@@ -49,6 +49,9 @@ read the master while it is still stopping. The job was re-run.
 
 Fix idea: `endServer` waits for `clients` too (the same TERM → KILL steps for `[...list, ...clients]`), each by its recorded start time.
 
+**Fixed on #392 (2026-12-02), that idea:** `endServer` waits for `[...list, ...clients]` and sends TERM, then KILL, to what is left of
+both. Test ES1 in `src_vs_code/src/test/itestEndServer.test.ts` (red before the fix: "endServer answered while the client still ran").
+
 ## Test plan
 
 - 1: a fake transport with no location: lock, then unlock → the lock is cleared after the gesture (or the list leaves the account out,
