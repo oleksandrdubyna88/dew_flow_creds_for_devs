@@ -211,7 +211,7 @@ async function declineAllOf(
   try {
     result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Declining ${shares.length} shared item(s)…` },
-      () => declineAll(shares, (share) => sharing.removeOwnShare(share, 'declined')),
+      () => declineAll(shares, (share) => sharing.removeOwnShareOrThrow(share, 'declined')),
     );
   } finally {
     declining = false;

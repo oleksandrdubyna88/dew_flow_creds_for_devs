@@ -13,7 +13,10 @@
 import { isServerLocation } from './vaultTransport';
 
 export interface SyncLocationChangeHost {
+  /** The location saved now, read when the change is made (not when the dialog opened: a second dialog may have saved another). */
   current(): string | undefined;
+  /** Every account with this email: the location is kept per email, so all of them move together. */
+  accountIdsOf(email: string): readonly string[];
   save(email: string, location: string): Promise<void>;
   forgetKey(accountId: string): void;
 }
@@ -27,7 +30,7 @@ function samePlace(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** Saves the location; true when it is another place, and then the cached key is forgotten. */
+/** Saves the location; true when it is another place, and then the cached key of every account with the email is forgotten. */
 export async function changeSyncLocation(
   account: { accountId: string; email: string },
   location: string,
@@ -37,7 +40,7 @@ export async function changeSyncLocation(
   await host.save(account.email, location);
   const moved = before === undefined || !samePlace(before, location);
   if (moved) {
-    host.forgetKey(account.accountId);
+    new Set([account.accountId, ...host.accountIdsOf(account.email)]).forEach((id) => host.forgetKey(id));
   }
   return moved;
 }

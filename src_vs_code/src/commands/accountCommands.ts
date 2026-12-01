@@ -348,7 +348,9 @@ ${detail}
     }
     // A new place is another vault: its cached key is forgotten, or the next sync calls it tampered (2026-12-01).
     await changeSyncLocation(element.account, location, {
-      current: () => current,
+      current: () => nasPathFor(element.account),
+      accountIdsOf: (email) =>
+        storage.getAccounts().filter((one) => one.email.toLowerCase() === email.toLowerCase()).map((one) => one.accountId),
       save: setAccountNasPath,
       forgetKey: (accountId) => vaultKeys.clearCache(accountId),
     });

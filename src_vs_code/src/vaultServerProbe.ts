@@ -78,6 +78,12 @@ export async function probeVaultServer(location: string, fetchFn: Fetch): Promis
   } catch (error) {
     return { kind: 'refused', text: unreachableText(location, error) };
   }
-  const body = await response.text().catch(() => '');
+  // A body that breaks off says nothing about what kind of server it is: it is a broken connection.
+  let body: string;
+  try {
+    body = await response.text();
+  } catch (error) {
+    return { kind: 'refused', text: unreachableText(location, error) };
+  }
   return classifyHealth(location, response.status, body);
 }

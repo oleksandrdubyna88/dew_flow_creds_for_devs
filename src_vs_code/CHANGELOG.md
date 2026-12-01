@@ -19,7 +19,8 @@ work stopped after an hour of quiet. A value that you set yourself does not chan
 The account icon in the tree is green while the vault is unlocked, and grey while it is locked (the owner, 2026-11-27). Before,
 it was green only when sync could run with nobody there (a sync location AND a stored Sync PIN), so an account with no sync
 location stayed grey while the vault was open, and the tree did not show whether the vault was open. What sync still lacks is
-still the sentence on the account row, and *Sync* still reports it.
+still the sentence on the account row, and *Sync* still reports it. Every lock turns the icon grey at once, also a lock
+that a corporate deactivation makes.
 
 ### Fixed — a lock can be opened on a computer where no account has a vault yet
 
@@ -40,14 +41,15 @@ the lock with one click. The lock there guards no stored key, and a restart of V
 
 The sender row and the *Shared with me* row have a *Decline All* button next to *Accept All* (the owner, 2026-12-01: declining
 nineteen items took nineteen clicks). One modal names the count. Each item is removed on its own, so one that fails does not stop
-the rest, and the message after says how many were declined and how many were not.
+the rest, and the message after says how many were declined and how many were not. An item whose account is gone, or has no
+sync location, while it runs counts as not declined, with the reason.
 
 ### Fixed — a sync location URL that is not a vault server is said, not saved
 
 *Set Sync Location… → Vault server URL…* saved any `http(s)://` text, and a wrong one (on 2026-12-01, a name with no DNS
 record) made every later sync fail in the background with nothing on screen. Now the URL's `/api/health` is read first, and the
 URL is saved only when it answers as a Cred Vault Server (`"service": "cred-vault-server"`). A name that is not found, no answer
-in 10 seconds, or a site that is not a vault server is said in an error, and nothing is saved. A vault server that reports a
+in 10 seconds, an answer that breaks off, or a site that is not a vault server is said in an error, and nothing is saved. A vault server that reports a
 problem is saved only after *Use it anyway*. A git remote URL is not checked this way.
 
 ### Fixed — a new sync location no longer reads as a tampered vault
@@ -56,7 +58,8 @@ Changing an account's sync location kept the master key cached from the vault at
 the new place's vault with that key; when the new place held another vault (on 2026-12-01: a vault just made in a folder,
 then the server's older one), the signature check failed and the sync said the file was "modified at the sync location"
 and paused. Now a new location forgets the cached key, and the next sync unlocks the vault that is there with the PIN or
-the security key. Saving the same place again (another case of a URL, a trailing slash) keeps it.
+the security key. Saving the same place again (another case of a URL, a trailing slash) keeps it. Every account with that email
+forgets its key, because the location is kept per email.
 
 ### Added — an hourly warning while an account has no sync location
 

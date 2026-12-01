@@ -32,3 +32,15 @@ export function makeLockNow(deps: LockNowDeps): (notice: string) => void {
     deps.say(lockNotice(notice, closedForms));
   };
 }
+
+/**
+ * Every lock repaints, whoever locked. A corporate deactivation calls `vaultKeys.lock()` directly (`evictAndLock`)
+ * and skips `lockNow`, so its account row kept the green "unlocked" icon until the next repaint (CodeRabbit, #400).
+ * *Lock Vaults* and the idle timer then repaint twice; a repaint is idempotent.
+ */
+export function repaintOnLock(
+  vaultKeys: { onDidLock: (listener: () => void) => { dispose(): void } },
+  refreshReadiness: () => Promise<unknown>,
+): { dispose(): void } {
+  return vaultKeys.onDidLock(() => void refreshReadiness());
+}

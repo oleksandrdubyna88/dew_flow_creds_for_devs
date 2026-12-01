@@ -89,9 +89,14 @@ test('VP9 another network failure names its words, and nothing is saved', async 
   assert.match(text, /not saved/);
 });
 
-test('VP10 a body that cannot be read counts as no body: refused, not thrown', async () => {
+test('VP10 a body that cannot be read is a broken connection, not another server: refused, not thrown', async () => {
+  // CodeRabbit, #400: an empty body stood in for the failed read, and the sentence said "not a Cred Vault Server".
   const answer = await probeVaultServer(URL, () =>
     Promise.resolve({ status: 200, text: () => Promise.reject(new Error('stream broke')) }),
   );
   assert.equal(answer.kind, 'refused');
+  const text = textOf(answer);
+  assert.match(text, /cannot be reached: stream broke/);
+  assert.doesNotMatch(text, /not a Cred Vault Server/);
+  assert.match(text, /not saved/);
 });

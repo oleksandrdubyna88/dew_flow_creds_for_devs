@@ -3137,18 +3137,28 @@ between them — and labelled for the key, a person with no key reads it as "not
 presses the other one.
 
 **An account with no vault (2026-12-01).** The unlock reads the vault from the account's sync location; with
-none (`transports.forAccount` is `undefined`) or no file there, `noVaultUnlock.ts` (pure) decides, from facts
-read in settings with no network read:
+none (`transports.forAccount` is `undefined`) or no file there, `noVaultUnlock.ts` (pure) decides. Its facts come from
+`noVaultHost` in `keyCommands.ts`: the picked account's location from settings, and the vault file of the picked
+account and of every other account of the window, each read through its transport (`readVault`, a network read
+for a vault server). Each file is `absent` (no transport, or no file), `present`, or `unknown` (the read threw, for
+example a server that is offline). An `unknown` vault never counts as no vault. The first rule that holds answers:
 
 | Facts | Answer |
 |---|---|
-| not locked, or the picked account HAS a location (its vault is made by Sync, which asks for the PIN) | `No vault stored for <email> yet.`, as before |
-| locked, the picked account has no location, another account of the window has one | an error naming the accounts that sync: their vault is what the one shared lock opens with |
-| locked, and NO account of the window has a location | a modal, *Unlock anyway?* with one button; the facts are read again after it; *Unlock* → `VaultKeys.unlockWithNothingToCheck()` (the lock's bookkeeping only, no key), a message, a repaint |
+| not locked | `No vault stored for <email> yet.`, with or without the location (`noVaultSentence`), as before |
+| the picked account's vault is `present` or `unknown` now | an error: the vault changed while the person was asked; run *Unlock Vault…* again |
+| another account's vault is `unknown` | an error naming those accounts: the lock is not opened without a check |
+| another account's vault is `present` | an error naming the accounts that have a vault: their vault is what the one shared lock opens with |
+| locked, and every vault is `absent` (with a location or without) | a modal, *Unlock anyway?* with one button; the facts are read again after it; *Unlock* → `VaultKeys.unlockWithNothingToCheck()` (the lock's bookkeeping only, no key), a message, a repaint |
 
-Before it, a computer where no account syncs had no way out of a lock but closing every window (the owner's
+A location with no file there is the same as no location (NV1b): Sync makes the vault later, and asks for the PIN
+then. Before it, a computer where no account syncs had no way out of a lock but closing every window (the owner's
 pilot check, 2026-11-27). The lock is in memory only, so a restart of VS Code already cleared it; the modal gives
-a person at the keyboard nothing more. The tests: `noVaultUnlock.test.ts` (NV1-NV9).
+a person at the keyboard nothing more. The tests: `noVaultUnlock.test.ts` (NV1-NV9, NV11, NV12).
+
+**Every lock repaints (2026-12-01).** `repaintOnLock` (`lockNow.ts`) hooks `refreshReadiness` to `VaultKeys.onDidLock`.
+A corporate deactivation locks through `evictAndLock`, which skips `lockNow`, and its row kept the green unlocked
+icon until the next repaint (CodeRabbit, #400). The test: `lockNow.test.ts`.
 
 ### The two viewers share their arithmetic (audit A1)
 

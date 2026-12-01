@@ -29,6 +29,7 @@ import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
 import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, unlockWithNoVault } from '../noVaultUnlock';
 import { nasPathFor } from '../nasPaths';
+import { repaintOnLock } from '../lockNow';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
   readonly lockNow: (notice: string) => void;
@@ -42,6 +43,8 @@ export interface KeyCommandsHost {
 
 export function registerKeyCommands(host: KeyCommandsHost): void {
   const { keyHost, lockNow, refreshReadiness, register, storage, sync, transports, vaultKeys } = host;
+  // The emitter is disposed with `vaultKeys` (extension.ts pushes it to the subscriptions), and its listeners with it.
+  repaintOnLock(vaultKeys, refreshReadiness);
 
   register('credSshManager.addSecurityKey', async (target) => {
     const account = await accountFromTargetOrPick(target, storage, 'Add a security key to…');
