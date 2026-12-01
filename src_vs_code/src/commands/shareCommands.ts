@@ -186,7 +186,10 @@ export function registerShareCommands(host: ShareCommandsHost): void {
   });
 }
 
-/** One modal with the count, then each share removed on its own (`shareDeclineAll.ts`). */
+/** True while a Decline All runs: a second click is told so, not run beside it (coai, 2026-12-01). */
+let declining = false;
+
+/** One modal with the count, then each share removed on its own (`shareDeclineAll.ts`), under a progress notification. */
 async function declineAllOf(
   sharing: SharingManager,
   shares: SharingManager['ownShares'],
@@ -199,7 +202,20 @@ async function declineAllOf(
   if (confirmed !== DECLINE_ALL) {
     return;
   }
-  const result = await declineAll(shares, (share) => sharing.removeOwnShare(share, 'declined'));
+  if (declining) {
+    void vscode.window.showInformationMessage('Decline All is still running.');
+    return;
+  }
+  declining = true;
+  let result: Awaited<ReturnType<typeof declineAll>>;
+  try {
+    result = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Declining ${shares.length} shared item(s)…` },
+      () => declineAll(shares, (share) => sharing.removeOwnShare(share, 'declined')),
+    );
+  } finally {
+    declining = false;
+  }
   void sharing.reload();
   const said = declineAllSentence(result);
   void (said.kind === 'info' ? vscode.window.showInformationMessage(said.text) : vscode.window.showErrorMessage(said.text));

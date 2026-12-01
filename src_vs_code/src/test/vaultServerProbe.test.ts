@@ -6,13 +6,13 @@ import { ProbeAnswer, classifyHealth, healthUrl, probeVaultServer, VAULT_SERVICE
 const textOf = (answer: ProbeAnswer): string => ('text' in answer ? answer.text : '');
 
 /**
- * A sync location URL is saved only when it is a Cred Vault Server (the owner, 2026-12-01: `https://creds.remsoft.dev`
+ * A sync location URL is saved only when it is a Cred Vault Server (the owner, 2026-12-01: `https://vault.example.com`
  * had no DNS record and was saved without a word). The bodies below are the real ones of that day.
  */
 
 const VAULT_OK = '{"status":"ok","service":"cred-vault-server","storage":"writable"}';
 const COAI_HUB = '{"ok":true,"version":"0.16.3"}';
-const URL = 'https://credsfordevs.remsoft.dev';
+const URL = 'https://vault-server.example.com';
 
 test('VP1 the health URL is the base with its trailing slashes trimmed, plus /api/health', () => {
   assert.equal(healthUrl(URL), `${URL}/api/health`);
@@ -26,7 +26,7 @@ test('VP2 the real vault server body with 200 is accepted', () => {
 });
 
 test('VP3 a site that answers 200 but is not a vault server (the coai hub) is refused, and nothing is saved', () => {
-  const answer = classifyHealth('https://coai.remsoft.dev', 200, COAI_HUB);
+  const answer = classifyHealth('https://hub.example.com', 200, COAI_HUB);
   assert.equal(answer.kind, 'refused');
   assert.match(textOf(answer), /not a Cred Vault Server/);
   assert.match(textOf(answer), /HTTP 200/);
@@ -58,15 +58,15 @@ test('VP6 the probe asks the /api/health URL and accepts the real answer', async
 });
 
 test('VP7 a name with no DNS record (ENOTFOUND in the cause) is refused in words: no DNS record, not saved', async () => {
-  const answer = await probeVaultServer('https://creds.remsoft.dev', () => {
-    const cause = new Error('getaddrinfo ENOTFOUND creds.remsoft.dev');
+  const answer = await probeVaultServer('https://vault.example.com', () => {
+    const cause = new Error('getaddrinfo ENOTFOUND vault.example.com');
     return Promise.reject(new Error('fetch failed', { cause }));
   });
   assert.equal(answer.kind, 'refused');
   const text = textOf(answer);
   assert.match(text, /no DNS record/);
   assert.match(text, /not saved/);
-  assert.match(text, /^https:\/\/creds\.remsoft\.dev /);
+  assert.match(text, /^https:\/\/vault\.example\.com /);
 });
 
 test('VP8 no answer in time is refused: did not answer', async () => {

@@ -2804,14 +2804,27 @@ No test of the suite ends a real `ssh` with exit code 0 while its text holds the
 
 **Step 11 on the release commit (2026-11-27, `a63dee35`, extension 1.24.0).** The whole set of the real runs ran once more, from a fresh checkout of the merged release commit and before the tag, and passed with 0 FAIL, nothing repeated: the rig 1735 `ok`, M11 656, M10 41 (9 on the host, 32 inside), M13 25, test 34 on the older client 8 `ok` (its child 21 tests, 18 pass, 0 fail, 3 skipped) and on the newer client 21 of 21, with the shared rules at `cd19c173`. The one counterpart record that differs from the run on `89a9667e` is `m7-c-collision-k1` (5 authentication attempts, was 4), from the per-connection counter of #394. The numbers and the reading are in `research/PLAN_person_roads_pin_host_key.md`, §10.5.
 
-## A lock on a computer where no account syncs (2026-12-01)
+## A lock on a computer where no account has a vault (2026-12-01)
 
 | Suite | Tests (the guarantee) |
 |---|---|
-| `noVaultUnlock.test.ts` (9) | **NV1-NV3** the decision: locked with no account syncing asks; another account syncing names it and never opens; not locked, or the picked account has a location, is the old answer · **NV4** *Unlock* opens the lock, repaints, says so · **NV5** Cancel opens nothing and says nothing · **NV6** an account that syncs: no modal, no unlock, the sentence names it · **NV7** an account gains a location while the modal is open: the second read refuses · **NV8** not locked: the old sentence word for word · **NV9** on a real `VaultKeys`: `lock()` then `unlockWithNothingToCheck()` clears the lock and caches no key |
+| `noVaultUnlock.test.ts` (12) | **NV1, NV1b** locked with no account holding a readable vault asks, also when a location is set but holds no vault file · **NV2** another account with a vault names it and never opens · **NV3** not locked opens nothing · **NV4** *Unlock* opens the lock, repaints, says so · **NV5** Cancel opens nothing and says nothing · **NV6** an account with a vault: no modal, no unlock, the sentence names it · **NV7** a vault appears on another account while the modal is open: the second read refuses · **NV8** not locked: the sentence names the missing step (a location, or a first *Sync Now*) · **NV9** on a real `VaultKeys`: `lock()` then `unlockWithNothingToCheck()` clears the lock and caches no key · **NV11** another vault that cannot be read now is not "no vault": refused, named · **NV12** the picked account's own vault appears or cannot be read during the modal: refused |
 
 The command's flow runs through its host (`NoVaultUnlockHost`); the VS Code modal and messages themselves are
-the host's two lines in `keyCommands.ts`, not driven here (no VS Code host in the unit run).
+the host's lines in `keyCommands.ts`, not driven here (no VS Code host in the unit run).
+
+## Shared with me: Decline All; the sync location URL check; the hourly no-sync warning (2026-12-01)
+
+| Suite | Tests (the guarantee) |
+|---|---|
+| `shareDeclineAll.test.ts` (DA1-DA6) | every share is tried in order; a failure does not stop the rest; the counts and the first error; the question names the count (singular and plural) and the sender when there is one; the closing sentence is info when all went, an error with the counts when not |
+| `vaultServerProbe.test.ts` (VP1-VP10) | the probe reads `<url>/api/health` (trailing slashes trimmed); the real vault server body passes; the coai hub's 200 body, a non-JSON body and an unreadable body are refused; a vault server reporting `unhealthy` asks; no DNS record, a timeout and a refused connection are each said in words, with "not saved" |
+| `syncLocationChange.test.ts` (SL1-SL3) | a new sync location (or a first one) forgets the account's cached key, so the next sync does not check another vault with it and call it tampered; the same place again (a trailing slash, a URL's case) keeps the key, and the location is still saved |
+| `syncLocationNag.test.ts` (SN1-SN5) | only accounts with no location are named; one and several accounts read right and say the data can be lost; the timer values (60 minutes, the first after one) and the button |
+| `promptSites.test.ts` | the five new prompts (the unlock question, the URL check's warning, the hourly notification and its account pick, *Decline All*) are person-only rows; the count is 177 |
+
+The commands' VS Code wiring (`accountCommands.ts` `serverAccepted` and `nagOnce`, `shareCommands.ts` `declineAllOf`)
+is not driven here, like every command (no VS Code host in the unit run).
 
 ## What none of them covers
 

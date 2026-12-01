@@ -11,7 +11,7 @@ import { loadWithVscode, StubEventEmitter } from './vscodeStub';
  */
 
 const EMAIL = 'me@corp.com';
-const noSync: NoVaultUnlockFacts = { locked: true, pickedLocation: undefined, vaultEmails: [] };
+const noSync: NoVaultUnlockFacts = { locked: true, pickedLocation: undefined, pickedVault: 'absent', vaultEmails: [], unreadEmails: [] };
 
 test('NV1 locked, and no account of the window has a vault: the person is asked', () => {
   assert.deepEqual(noVaultAnswer(noSync), { kind: 'confirm' });
@@ -108,6 +108,25 @@ test('NV8 not locked: no modal, and the sentence names the missing step — a lo
   const there = host(true, [{ ...noSync, locked: false, pickedLocation: 'C:\\sync' }]);
   await unlockWithNoVault(EMAIL, there);
   assert.deepEqual(there.said, [`error: No vault stored for ${EMAIL} in C:\\sync yet. Run Sync Now (NAS) to make it.`]);
+});
+
+test('NV11 another vault that cannot be read now is not "no vault": no modal, no unlock, and the account is named (coai, 2026-12-01)', async () => {
+  assert.deepEqual(noVaultAnswer({ ...noSync, unreadEmails: ['b@corp.com'] }), { kind: 'unread', unread: ['b@corp.com'] });
+  const h = host(true, [{ ...noSync, unreadEmails: ['b@corp.com'] }]);
+  await unlockWithNoVault(EMAIL, h);
+  assert.equal(h.asked, 0);
+  assert.equal(h.unlocked, 0);
+  assert.match(h.said.join('\n'), /^error: The vault of b@corp\.com could not be read now/m);
+});
+
+test('NV12 the picked account\'s own vault appears (or cannot be read) while the modal is open: the look again refuses', async () => {
+  for (const pickedVault of ['present', 'unknown'] as const) {
+    const h = host(true, [noSync, { ...noSync, pickedVault }]);
+    await unlockWithNoVault(EMAIL, h);
+    assert.equal(h.asked, 1);
+    assert.equal(h.unlocked, 0, pickedVault);
+    assert.match(h.said.join('\n'), /changed while you were asked/);
+  }
 });
 
 test('NV9 on a real VaultKeys: the unlock with nothing to check clears the lock and makes no key', () => {

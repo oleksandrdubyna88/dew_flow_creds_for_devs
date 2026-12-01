@@ -40,12 +40,11 @@ export async function declineAll<T>(
   shares: readonly T[],
   remove: (share: T) => Promise<void>,
 ): Promise<DeclineAllResult> {
-  const errors: string[] = [];
+  // One at a time, in order: the server sees one removal after another, as from the single Decline.
+  let errors: readonly string[] = [];
   for (const share of shares) {
     const error = await tryRemove(share, remove);
-    if (error !== undefined) {
-      errors.push(error);
-    }
+    errors = error === undefined ? errors : [...errors, error];
   }
   return { declined: shares.length - errors.length, failed: errors.length, firstError: errors[0] };
 }

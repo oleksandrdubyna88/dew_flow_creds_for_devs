@@ -4,10 +4,15 @@ import { NAG_EVERY_MS, NAG_FIRST_MS, NAG_SET, nagText, unsyncedEmails } from '..
 
 /** An account with no sync location is said in red every 60 minutes (the owner, 2026-12-01). */
 
-const accounts = [
-  { email: 'a@corp.com', location: undefined as string | undefined },
+interface Account {
+  email: string;
+  location: string | undefined;
+}
+
+const accounts: readonly Account[] = [
+  { email: 'a@corp.com', location: undefined },
   { email: 'b@corp.com', location: 'C:\\sync' },
-  { email: 'c@corp.com', location: undefined as string | undefined },
+  { email: 'c@corp.com', location: undefined },
 ];
 
 test('SN1 only the accounts with no location are named, in order', () => {

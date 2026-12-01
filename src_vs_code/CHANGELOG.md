@@ -30,7 +30,9 @@ check, 2026-11-27). "No file" is not only "no location": on 2026-12-01 a locatio
 and sync does not run while the window is locked, so the file could not appear. Now, when the vaults are locked and NO account
 of the window has a readable vault file, *Unlock Vault…* asks once ("No account in this window has a sync vault yet, so there
 is no PIN or security key to check. Unlock anyway?") and *Unlock* opens the lock. No key is made. When another account has a
-vault, the sentence names it: that vault is what the lock opens with. When the window is not locked, the sentence names the
+vault, the sentence names it: that vault is what the lock opens with. A vault that cannot be read now (an offline server, a
+disconnected share) is not counted as none: the lock stays, and the sentence names it. The picked account's own vault is read
+again after the question too. When the window is not locked, the sentence names the
 missing step: a sync location, or a first *Sync Now (NAS)*. What this costs: on such a computer, a person at the keyboard opens
 the lock with one click. The lock there guards no stored key, and a restart of VS Code already cleared it.
 
@@ -47,6 +49,14 @@ record) made every later sync fail in the background with nothing on screen. Now
 URL is saved only when it answers as a Cred Vault Server (`"service": "cred-vault-server"`). A name that is not found, no answer
 in 10 seconds, or a site that is not a vault server is said in an error, and nothing is saved. A vault server that reports a
 problem is saved only after *Use it anyway*. A git remote URL is not checked this way.
+
+### Fixed — a new sync location no longer reads as a tampered vault
+
+Changing an account's sync location kept the master key cached from the vault at the old place. The next sync checked
+the new place's vault with that key; when the new place held another vault (on 2026-12-01: a vault just made in a folder,
+then the server's older one), the signature check failed and the sync said the file was "modified at the sync location"
+and paused. Now a new location forgets the cached key, and the next sync unlocks the vault that is there with the PIN or
+the security key. Saving the same place again (another case of a URL, a trailing slash) keeps it.
 
 ### Added — an hourly warning while an account has no sync location
 

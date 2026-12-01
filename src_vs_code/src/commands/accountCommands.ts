@@ -28,6 +28,7 @@ import { setAccountBackupInterval } from '../backupPaths';
 import { setAccountNasPath } from '../nasPaths';
 import { describeError } from '../describeError';
 import { parseGitRemote } from '../gitRemote';
+import { changeSyncLocation } from '../syncLocationChange';
 import { probeVaultServer } from '../vaultServerProbe';
 import { NAG_EVERY_MS, NAG_FIRST_MS, NAG_SET, nagText, unsyncedEmails } from '../syncLocationNag';
 export interface AccountCommandsHost {
@@ -345,7 +346,12 @@ ${detail}
     if (location === undefined || location.length === 0) {
       return;
     }
-    await setAccountNasPath(element.account.email, location);
+    // A new place is another vault: its cached key is forgotten, or the next sync calls it tampered (2026-12-01).
+    await changeSyncLocation(element.account, location, {
+      current: () => current,
+      save: setAccountNasPath,
+      forgetKey: (accountId) => vaultKeys.clearCache(accountId),
+    });
     void vscode.window.showInformationMessage(
       `${element.account.email} now syncs to ${location}.`,
     );
@@ -483,17 +489,24 @@ function startSyncLocationNag(storage: StorageManager): void {
 }
 
 async function nagOnce(storage: StorageManager): Promise<void> {
-  const accounts = storage.getAccounts();
-  const emails = unsyncedEmails(accounts, nasPathFor);
-  if (emails.length === 0) {
+  const missing = storage.getAccounts().filter((account) => nasPathFor(account) === undefined);
+  if (missing.length === 0) {
     return;
   }
-  if ((await vscode.window.showErrorMessage(nagText(emails), NAG_SET)) !== NAG_SET) {
+  if ((await vscode.window.showErrorMessage(nagText(unsyncedEmails(missing, nasPathFor)), NAG_SET)) !== NAG_SET) {
     return;
   }
-  const email = emails.length === 1 ? emails[0] : await vscode.window.showQuickPick(emails, { title: NAG_SET });
-  const account = accounts.find((candidate) => candidate.email === email);
-  if (account !== undefined) {
-    await vscode.commands.executeCommand('credSshManager.setAccountNasPath', { kind: 'account', account });
+  // The account itself is carried, and the provider shown: one email can be two accounts (coai, 2026-12-01).
+  const picked =
+    missing.length === 1
+      ? missing[0]
+      : (
+          await vscode.window.showQuickPick(
+            missing.map((account) => ({ label: account.email, description: account.provider, account })),
+            { title: NAG_SET },
+          )
+        )?.account;
+  if (picked !== undefined) {
+    await vscode.commands.executeCommand('credSshManager.setAccountNasPath', { kind: 'account', account: picked });
   }
 }

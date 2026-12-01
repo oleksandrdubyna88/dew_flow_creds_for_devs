@@ -27,7 +27,7 @@ import { showRecoveryCodeView } from '../recoveryCodeView';
 import { isRecoveryCodeError } from '../recoveryCode';
 import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
-import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, unlockWithNoVault } from '../noVaultUnlock';
+import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, unlockWithNoVault } from '../noVaultUnlock';
 import { nasPathFor } from '../nasPaths';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
@@ -419,16 +419,17 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
 /** What `unlockWithNoVault` reads and does, from this window: each other account's vault file is read again. */
 function noVaultHost(host: KeyCommandsHost, account: StoredAccount): NoVaultUnlockHost {
   const { refreshReadiness, storage, transports, vaultKeys } = host;
-  const hasVault = async (other: StoredAccount): Promise<boolean> =>
-    (await transports.forAccount(other)?.readVault(other).catch(() => undefined)) !== undefined;
   return {
     facts: async () => {
       const others = storage.getAccounts().filter((other) => other.accountId !== account.accountId);
-      const found = await Promise.all(others.map(hasVault));
+      const [picked, ...seen] = await Promise.all([account, ...others].map((one) => vaultSeen(transports, one)));
+      const emailsWhere = (state: VaultSeen): string[] => others.filter((_, i) => seen[i] === state).map((other) => other.email);
       return {
         locked: vaultKeys.isLocked(),
         pickedLocation: nasPathFor(account),
-        vaultEmails: others.filter((_, i) => found[i]).map((other) => other.email),
+        pickedVault: picked,
+        vaultEmails: emailsWhere('present'),
+        unreadEmails: emailsWhere('unknown'),
       };
     },
     confirm: async () =>
@@ -438,4 +439,17 @@ function noVaultHost(host: KeyCommandsHost, account: StoredAccount): NoVaultUnlo
     say: (kind, text) =>
       void (kind === 'info' ? vscode.window.showInformationMessage(text) : vscode.window.showErrorMessage(text)),
   };
+}
+
+/** One account's vault file: read, absent, or not readable now (a read that throws is `unknown`, never `absent`). */
+async function vaultSeen(transports: TransportFactory, account: StoredAccount): Promise<VaultSeen> {
+  const transport = transports.forAccount(account);
+  if (transport === undefined) {
+    return 'absent';
+  }
+  try {
+    return (await transport.readVault(account)) === undefined ? 'absent' : 'present';
+  } catch {
+    return 'unknown';
+  }
 }

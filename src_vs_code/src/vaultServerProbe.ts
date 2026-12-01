@@ -1,7 +1,7 @@
 /**
  * Is this URL a Cred Vault Server? Asked once, when a person sets it as a sync location.
  *
- * <p>The owner, 2026-12-01: a location of `https://creds.remsoft.dev` (a name with no DNS record) was saved
+ * <p>The owner, 2026-12-01: a location of `https://vault.example.com` (a name with no DNS record) was saved
  * without a word, and every sync after it failed in the background. The real server was another name. Its
  * `/api/health` answers without a token, `{"status":"ok","service":"cred-vault-server","storage":"writable"}`
  * (`Program.cs`, `HealthDto`), and a different site can answer 200 there too (the coai hub does), so the

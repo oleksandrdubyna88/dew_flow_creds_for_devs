@@ -19,26 +19,44 @@
  * <p>Pure and `vscode`-free, in the shape of `lockState.ts`; the command wires it.</p>
  */
 
+/** What one read of a vault file found. A read that failed is not "no vault" (coai, 2026-12-01): an offline server
+ * or a disconnected share hides a vault whose key would be skipped. */
+export type VaultSeen = 'absent' | 'present' | 'unknown';
+
 export interface NoVaultUnlockFacts {
   /** The vaults are locked now. */
   locked: boolean;
-  /** The picked account's sync location, or undefined when it has none. Its vault file is not there. */
+  /** The picked account's sync location, or undefined when it has none. */
   pickedLocation: string | undefined;
-  /** The other accounts of this window whose vault file can be read now. */
+  /** The picked account's vault, read again: `absent` when the command began. */
+  pickedVault: VaultSeen;
+  /** The other accounts of this window whose vault file was read. */
   vaultEmails: readonly string[];
+  /** The other accounts whose vault could not be read now. */
+  unreadEmails: readonly string[];
 }
 
 export type NoVaultAnswer =
   | { kind: 'nothing-stored' }
+  | { kind: 'picked-changed' }
+  | { kind: 'unread'; unread: readonly string[] }
   | { kind: 'use-vault'; withVault: readonly string[] }
   | { kind: 'confirm' };
 
+/** In order: the first rule that holds answers. */
+const RULES: readonly ((facts: NoVaultUnlockFacts) => NoVaultAnswer | undefined)[] = [
+  (facts) => (facts.locked ? undefined : { kind: 'nothing-stored' }),
+  (facts) => (facts.pickedVault === 'absent' ? undefined : { kind: 'picked-changed' }),
+  (facts) => (facts.unreadEmails.length === 0 ? undefined : { kind: 'unread', unread: facts.unreadEmails }),
+  (facts) => (facts.vaultEmails.length === 0 ? undefined : { kind: 'use-vault', withVault: facts.vaultEmails }),
+];
+
 export function noVaultAnswer(facts: NoVaultUnlockFacts): NoVaultAnswer {
-  if (!facts.locked) {
-    return { kind: 'nothing-stored' };
-  }
-  if (facts.vaultEmails.length > 0) {
-    return { kind: 'use-vault', withVault: facts.vaultEmails };
+  for (const rule of RULES) {
+    const answer = rule(facts);
+    if (answer !== undefined) {
+      return answer;
+    }
   }
   return { kind: 'confirm' };
 }
@@ -64,10 +82,21 @@ export function noVaultSentence(email: string, location: string | undefined): st
     : `No vault stored for ${email} in ${location} yet. Run Sync Now (NAS) to make it.`;
 }
 
-function refusal(email: string, facts: NoVaultUnlockFacts, answer: Exclude<NoVaultAnswer, { kind: 'confirm' }>): string {
-  return answer.kind === 'nothing-stored'
-    ? noVaultSentence(email, facts.pickedLocation)
-    : `${email} has no vault yet, so it cannot open the lock. Unlock with an account that has one: ${answer.withVault.join(', ')}.`;
+type Refused = Exclude<NoVaultAnswer, { kind: 'confirm' }>;
+
+const SENTENCES: { readonly [K in Refused['kind']]: (email: string, facts: NoVaultUnlockFacts, answer: Extract<Refused, { kind: K }>) => string } = {
+  'nothing-stored': (email, facts) => noVaultSentence(email, facts.pickedLocation),
+  'picked-changed': (email) =>
+    `The vault of ${email} changed while you were asked (it is there now, or it could not be read). Run Unlock Vault… again.`,
+  unread: (_email, _facts, answer) =>
+    `The vault of ${answer.unread.join(', ')} could not be read now, so the lock is not opened without a check. Try again when it can be read, or unlock with that account.`,
+  'use-vault': (email, _facts, answer) =>
+    `${email} has no vault yet, so it cannot open the lock. Unlock with an account that has one: ${answer.withVault.join(', ')}.`,
+};
+
+function refusal(email: string, facts: NoVaultUnlockFacts, answer: Refused): string {
+  const sentence = SENTENCES[answer.kind] as (email: string, facts: NoVaultUnlockFacts, answer: Refused) => string;
+  return sentence(email, facts, answer);
 }
 
 export async function unlockWithNoVault(email: string, host: NoVaultUnlockHost): Promise<void> {
