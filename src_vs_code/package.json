@@ -734,6 +734,18 @@
         "icon": "$(check-all)"
       },
       {
+        "command": "credSshManager.declineAllFromSender",
+        "title": "Decline All from Sender…",
+        "category": "CredsForDevs",
+        "icon": "$(close-all)"
+      },
+      {
+        "command": "credSshManager.declineAllShares",
+        "title": "Decline All Shared…",
+        "category": "CredsForDevs",
+        "icon": "$(close-all)"
+      },
+      {
         "command": "credSshManager.restoreFromTrash",
         "title": "Restore",
         "category": "CredsForDevs",
@@ -1674,6 +1686,16 @@
           "command": "credSshManager.acceptAllShares",
           "when": "view == credSshManagerView && viewItem == sharedRoot",
           "group": "inline@0"
+        },
+        {
+          "command": "credSshManager.declineAllFromSender",
+          "when": "view == credSshManagerView && viewItem == sharedSender",
+          "group": "inline@1"
+        },
+        {
+          "command": "credSshManager.declineAllShares",
+          "when": "view == credSshManagerView && viewItem == sharedRoot",
+          "group": "inline@1"
         },
         {
           "command": "credSshManager.editNode",

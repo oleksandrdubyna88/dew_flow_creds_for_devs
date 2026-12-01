@@ -15,6 +15,7 @@ import { showEntityForm } from '../entityFormPanel';
 import { SharePayload } from '../types';
 import { serializeFields } from '../entityFields';
 import { admitLeaving, isNotForExport } from '../exportScope';
+import { DECLINE_ALL, declineAll, declineAllQuestion, declineAllSentence } from '../shareDeclineAll';
 export interface ShareCommandsHost {
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
   readonly shareInbox: ShareInbox;
@@ -171,4 +172,35 @@ export function registerShareCommands(host: ShareCommandsHost): void {
   register('credSshManager.acceptAllShares', async () => {
     await shareInbox.acceptMany([...sharing.ownShares]);
   });
+
+  register('credSshManager.declineAllFromSender', async (target) => {
+    const element = asElement(target);
+    if (element?.kind !== 'sharedSender') {
+      return;
+    }
+    await declineAllOf(sharing, sharing.ownShares.filter((s) => s.item.fromEmail === element.email), element.email);
+  });
+
+  register('credSshManager.declineAllShares', async () => {
+    await declineAllOf(sharing, [...sharing.ownShares], undefined);
+  });
+}
+
+/** One modal with the count, then each share removed on its own (`shareDeclineAll.ts`). */
+async function declineAllOf(
+  sharing: SharingManager,
+  shares: SharingManager['ownShares'],
+  fromEmail: string | undefined,
+): Promise<void> {
+  if (shares.length === 0) {
+    return;
+  }
+  const confirmed = await vscode.window.showWarningMessage(declineAllQuestion(shares.length, fromEmail), { modal: true }, DECLINE_ALL);
+  if (confirmed !== DECLINE_ALL) {
+    return;
+  }
+  const result = await declineAll(shares, (share) => sharing.removeOwnShare(share, 'declined'));
+  void sharing.reload();
+  const said = declineAllSentence(result);
+  void (said.kind === 'info' ? vscode.window.showInformationMessage(said.text) : vscode.window.showErrorMessage(said.text));
 }

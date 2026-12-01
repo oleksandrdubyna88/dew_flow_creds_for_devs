@@ -11,23 +11,26 @@ import { loadWithVscode, StubEventEmitter } from './vscodeStub';
  */
 
 const EMAIL = 'me@corp.com';
-const noSync: NoVaultUnlockFacts = { locked: true, pickedHasLocation: false, syncedEmails: [] };
+const noSync: NoVaultUnlockFacts = { locked: true, pickedLocation: undefined, vaultEmails: [] };
 
-test('NV1 locked, and no account of the window syncs: the person is asked', () => {
+test('NV1 locked, and no account of the window has a vault: the person is asked', () => {
   assert.deepEqual(noVaultAnswer(noSync), { kind: 'confirm' });
 });
 
-test('NV2 another account syncs: that one opens the lock, never the account with nothing to check', () => {
-  assert.deepEqual(noVaultAnswer({ ...noSync, syncedEmails: ['b@corp.com'] }), {
-    kind: 'use-synced',
-    synced: ['b@corp.com'],
+test('NV1b a location with no vault file in it is no vault (the owner, 2026-12-01: only dated backups there)', () => {
+  assert.deepEqual(noVaultAnswer({ ...noSync, pickedLocation: 'C:\\sync' }), { kind: 'confirm' });
+});
+
+test('NV2 another account has a vault: that one opens the lock, never the account with nothing to check', () => {
+  assert.deepEqual(noVaultAnswer({ ...noSync, vaultEmails: ['b@corp.com'] }), {
+    kind: 'use-vault',
+    withVault: ['b@corp.com'],
   });
 });
 
-test('NV3 not locked, or the picked account has a location: the old answer, nothing is opened', () => {
+test('NV3 not locked: nothing is opened, whatever else is true', () => {
   assert.deepEqual(noVaultAnswer({ ...noSync, locked: false }), { kind: 'nothing-stored' });
-  assert.deepEqual(noVaultAnswer({ ...noSync, pickedHasLocation: true }), { kind: 'nothing-stored' });
-  assert.deepEqual(noVaultAnswer({ ...noSync, pickedHasLocation: true, syncedEmails: ['b@corp.com'] }), {
+  assert.deepEqual(noVaultAnswer({ ...noSync, locked: false, pickedLocation: 'C:\\sync', vaultEmails: ['b@corp.com'] }), {
     kind: 'nothing-stored',
   });
 });
@@ -43,7 +46,7 @@ function host(
     refreshed: 0,
     asked: 0,
     said: [] as string[],
-    facts: (): NoVaultUnlockFacts => facts[Math.min(read++, facts.length - 1)],
+    facts: (): Promise<NoVaultUnlockFacts> => Promise.resolve(facts[Math.min(read++, facts.length - 1)]),
     confirm: (): Promise<boolean> => {
       h.asked += 1;
       return Promise.resolve(answer);
@@ -80,16 +83,16 @@ test('NV5 Cancel: nothing opens and nothing is said', async () => {
   assert.deepEqual(h.said, []);
 });
 
-test('NV6 an account that syncs: no modal, no unlock, and the sentence names the account to unlock', async () => {
-  const h = host(true, [{ ...noSync, syncedEmails: ['b@corp.com'] }]);
+test('NV6 an account with a vault: no modal, no unlock, and the sentence names the account to unlock', async () => {
+  const h = host(true, [{ ...noSync, vaultEmails: ['b@corp.com'] }]);
   await unlockWithNoVault(EMAIL, h);
   assert.equal(h.asked, 0);
   assert.equal(h.unlocked, 0);
-  assert.match(h.said.join('\n'), /^error: .*no sync location.*b@corp\.com/m);
+  assert.match(h.said.join('\n'), /^error: .*has no vault yet.*b@corp\.com/m);
 });
 
 test('NV7 an account gains a location while the modal is open: the look again refuses', async () => {
-  const h = host(true, [noSync, { ...noSync, syncedEmails: ['b@corp.com'] }]);
+  const h = host(true, [noSync, { ...noSync, vaultEmails: ['b@corp.com'] }]);
   await unlockWithNoVault(EMAIL, h);
   assert.equal(h.asked, 1);
   assert.equal(h.unlocked, 0);
@@ -97,11 +100,14 @@ test('NV7 an account gains a location while the modal is open: the look again re
   assert.match(h.said.join('\n'), /b@corp\.com/);
 });
 
-test('NV8 not locked: the old sentence, word for word, and no modal', async () => {
+test('NV8 not locked: no modal, and the sentence names the missing step — a location, or a first Sync Now', async () => {
   const h = host(true, [{ ...noSync, locked: false }]);
   await unlockWithNoVault(EMAIL, h);
   assert.equal(h.asked, 0);
-  assert.deepEqual(h.said, [`error: No vault stored for ${EMAIL} yet.`]);
+  assert.deepEqual(h.said, [`error: No vault stored for ${EMAIL} yet: it has no sync location. Set one, then run Sync Now (NAS).`]);
+  const there = host(true, [{ ...noSync, locked: false, pickedLocation: 'C:\\sync' }]);
+  await unlockWithNoVault(EMAIL, there);
+  assert.deepEqual(there.said, [`error: No vault stored for ${EMAIL} in C:\\sync yet. Run Sync Now (NAS) to make it.`]);
 });
 
 test('NV9 on a real VaultKeys: the unlock with nothing to check clears the lock and makes no key', () => {

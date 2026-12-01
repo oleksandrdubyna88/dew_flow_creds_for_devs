@@ -21,16 +21,39 @@ it was green only when sync could run with nobody there (a sync location AND a s
 location stayed grey while the vault was open, and the tree did not show whether the vault was open. What sync still lacks is
 still the sentence on the account row, and *Sync* still reports it.
 
-### Fixed — a lock can be opened on a computer where no account syncs
+### Fixed — a lock can be opened on a computer where no account has a vault yet
 
-*Unlock Vault…* reads the vault from the account's sync location. With no location it said `No vault stored for … yet.` and
-stopped, so on a computer where no account syncs, a lock (the command or the idle auto-lock) stayed until every VS Code window
-was closed, and with it every SSH login window stayed ended (found in the owner's check, 2026-11-27). Now, when the vaults are
-locked and NO account of the window has a sync location, *Unlock Vault…* asks once ("No account in this window syncs, so there
-is no PIN or security key to check. Unlock anyway?") and *Unlock* opens the lock. No key is made. When another account syncs,
-the sentence names it: that account's vault is what the lock opens with. An account that has a location but no vault yet
-answers as before. What this costs: on such a computer, a person at the keyboard opens the lock with one click. The lock there
-guards no stored key, and a restart of VS Code already cleared it.
+*Unlock Vault…* checks the PIN or the security key against the vault file in the account's sync location: the PIN and every key
+are slots in that file. With no file it said `No vault stored for … yet.` and stopped, so a lock (the command or the idle
+auto-lock) stayed until every VS Code window was closed, and with it every SSH login window stayed ended (found in the owner's
+check, 2026-11-27). "No file" is not only "no location": on 2026-12-01 a location was set, but it held only dated backups,
+and sync does not run while the window is locked, so the file could not appear. Now, when the vaults are locked and NO account
+of the window has a readable vault file, *Unlock Vault…* asks once ("No account in this window has a sync vault yet, so there
+is no PIN or security key to check. Unlock anyway?") and *Unlock* opens the lock. No key is made. When another account has a
+vault, the sentence names it: that vault is what the lock opens with. When the window is not locked, the sentence names the
+missing step: a sync location, or a first *Sync Now (NAS)*. What this costs: on such a computer, a person at the keyboard opens
+the lock with one click. The lock there guards no stored key, and a restart of VS Code already cleared it.
+
+### Added — *Decline All* in Shared with me
+
+The sender row and the *Shared with me* row have a *Decline All* button next to *Accept All* (the owner, 2026-12-01: declining
+nineteen items took nineteen clicks). One modal names the count. Each item is removed on its own, so one that fails does not stop
+the rest, and the message after says how many were declined and how many were not.
+
+### Fixed — a sync location URL that is not a vault server is said, not saved
+
+*Set Sync Location… → Vault server URL…* saved any `http(s)://` text, and a wrong one (on 2026-12-01, a name with no DNS
+record) made every later sync fail in the background with nothing on screen. Now the URL's `/api/health` is read first, and the
+URL is saved only when it answers as a Cred Vault Server (`"service": "cred-vault-server"`). A name that is not found, no answer
+in 10 seconds, or a site that is not a vault server is said in an error, and nothing is saved. A vault server that reports a
+problem is saved only after *Use it anyway*. A git remote URL is not checked this way.
+
+### Added — an hourly warning while an account has no sync location
+
+While an account has no sync location, an error notification names it every 60 minutes (the first one a minute after the
+window opens): its data is stored on this computer only and can be lost. *Set Sync Location…* in the notification sets one.
+The owner's case, 2026-12-01: a reinstall of Windows removed the setting, and for five weeks nothing synced and nothing said so.
+What this costs: a person who keeps a vault on one computer on purpose sees the notification every hour.
 
 ## [1.24.2] — 2026-11-27 — Changed — security — the list answers name no node that the agent may not view: dependsOn, folder, command references, parent
 

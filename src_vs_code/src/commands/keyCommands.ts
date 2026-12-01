@@ -28,6 +28,7 @@ import { isRecoveryCodeError } from '../recoveryCode';
 import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
 import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, unlockWithNoVault } from '../noVaultUnlock';
+import { nasPathFor } from '../nasPaths';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
   readonly lockNow: (notice: string) => void;
@@ -415,18 +416,21 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
   });
 }
 
-/** What `unlockWithNoVault` reads and does, from this window: the locations come from settings, so no read goes out. */
+/** What `unlockWithNoVault` reads and does, from this window: each other account's vault file is read again. */
 function noVaultHost(host: KeyCommandsHost, account: StoredAccount): NoVaultUnlockHost {
   const { refreshReadiness, storage, transports, vaultKeys } = host;
+  const hasVault = async (other: StoredAccount): Promise<boolean> =>
+    (await transports.forAccount(other)?.readVault(other).catch(() => undefined)) !== undefined;
   return {
-    facts: () => ({
-      locked: vaultKeys.isLocked(),
-      pickedHasLocation: transports.forAccount(account) !== undefined,
-      syncedEmails: storage
-        .getAccounts()
-        .filter((other) => other.accountId !== account.accountId && transports.forAccount(other) !== undefined)
-        .map((other) => other.email),
-    }),
+    facts: async () => {
+      const others = storage.getAccounts().filter((other) => other.accountId !== account.accountId);
+      const found = await Promise.all(others.map(hasVault));
+      return {
+        locked: vaultKeys.isLocked(),
+        pickedLocation: nasPathFor(account),
+        vaultEmails: others.filter((_, i) => found[i]).map((other) => other.email),
+      };
+    },
     confirm: async () =>
       (await vscode.window.showWarningMessage(NO_VAULT_CONFIRM, { modal: true }, NO_VAULT_UNLOCK)) === NO_VAULT_UNLOCK,
     unlock: () => vaultKeys.unlockWithNothingToCheck(),
