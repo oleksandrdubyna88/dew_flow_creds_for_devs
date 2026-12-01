@@ -525,6 +525,11 @@ socket with the listener's port in `Host` and its key in a header; the listener 
 bridge's scope. No secret crosses: the laptop performs the use and only the output returns. A set `CREDS_BROKER_SOCKET` (the released
 road, which forwards to the MAIN broker port and so reaches the whole broker, cause D5) still wins over a note.
 
+**The vault's lock drives the bridges** (`extension.ts`): `VaultKeys.onDidLock` closes every bridge
+(`bridgeSessions.lockAll`) and `onDidUnlock` brings back the ones the lock closed (`unlockAll`). Every road to an unlock
+fires `onDidUnlock`: a PIN, a security key, and since 2026-12-01 the unlock of a window where no account has a vault yet
+(`unlockWithNothingToCheck`, decided by `noVaultUnlock.ts`; NV10).
+
 **The new flow is off in every build that ships** (`bridgeFlowSwitch.ts`, `BRIDGE_FLOW_ENABLED = false`): with it off the extension
 opens the released road and writes no note, so the clients behave as before. Details: [module_extension.md](module_extension.md)
 (*The 72-hour slice of the scoped Remote Bridge*) and [module_mcp.md](module_mcp.md) (*A Remote Bridge's note*). Plan:
