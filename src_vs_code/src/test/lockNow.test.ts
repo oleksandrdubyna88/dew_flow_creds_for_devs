@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeLockNow, repaintOnLock } from '../lockNow';
+import { StubEventEmitter } from './vscodeStub';
 
 /**
  * `lockNow` — the one function the idle timer and *Lock Vaults* both go through (#197, E2.1 review).
@@ -67,14 +68,12 @@ test('every call locks again: the idle timer and the command are not one-shot', 
 test('every lock repaints, whoever locked: a corporate deactivation calls lock() directly', () => {
   // CodeRabbit, #400: `evictAndLock` skips `lockNow`, so the account row kept the green "unlocked" icon until the
   // next repaint. The repaint is hooked to the lock event, as the SSH windows are.
-  const listeners: Array<() => void> = [];
+  const locked = new StubEventEmitter<void>();
   let repaints = 0;
-  const subscription = repaintOnLock(
-    { onDidLock: (listener: () => void) => (listeners.push(listener), { dispose: () => listeners.splice(0) }) },
-    () => ((repaints += 1), Promise.resolve()),
-  );
-  listeners.forEach((listener) => listener()); // the lock event, as `VaultKeys.lock()` fires it
+  const subscription = repaintOnLock({ onDidLock: locked.event }, () => ((repaints += 1), Promise.resolve()));
+  locked.fire(); // the lock event, as `VaultKeys.lock()` fires it
   assert.equal(repaints, 1);
   subscription.dispose();
-  assert.equal(listeners.length, 0, 'disposing it stops the repaint');
+  locked.fire();
+  assert.equal(repaints, 1, 'disposing it stops the repaint');
 });
