@@ -1,6 +1,6 @@
 # Post-deploy checks — cred vault server
 
-Per [`.agents/conventions/common/post-deploy-checks.md`](.agents/conventions/common/post-deploy-checks.md).
+Per [`.agents/conventions/common/release-deploy.md`](.agents/conventions/common/release-deploy.md) § Post-deploy checks.
 Every item below is something a green build cannot tell you, because it is decided by the host rather
 than by the code: the reverse proxy, the certificate, an environment variable, and whether the deploy
 happened at all. Twelve is the cap; there are seven.

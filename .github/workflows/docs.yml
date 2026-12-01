@@ -111,9 +111,18 @@ jobs:
             || { echo "the sentence is missing:"; cat "$scratch/stderr"; exit 1; }
 
       # Every submodule pin must equal its remote's tip — "a rule change and the pin
-      # bumps are one task" is a check, not a habit.
+      # bumps are one task" is a check, not a habit. On a pull request the check only warns: a lagging
+      # conventions pin is usually a Dependabot bump on its way, and the weekly conventions-pin-schedule
+      # run (and a push to main) fail on it.
       - name: Pin check
-        run: node .agents/conventions/tools/pin-check.mjs
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            node .agents/conventions/tools/pin-check.mjs --warn
+          else
+            node .agents/conventions/tools/pin-check.mjs
+          fi
 
       # The Claude host adapter, which nothing else can notice going wrong: a session that never
       # received the rules behaves exactly like one that received them and chose badly.
