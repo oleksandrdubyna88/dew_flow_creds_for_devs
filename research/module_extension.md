@@ -3136,6 +3136,20 @@ is the GENERAL unlock — `unlockPlan` decides between a key touch, a typed PIN,
 between them — and labelled for the key, a person with no key reads it as "not for me" and
 presses the other one.
 
+**An account with no vault (2026-12-01).** The unlock reads the vault from the account's sync location; with
+none (`transports.forAccount` is `undefined`) or no file there, `noVaultUnlock.ts` (pure) decides, from facts
+read in settings with no network read:
+
+| Facts | Answer |
+|---|---|
+| not locked, or the picked account HAS a location (its vault is made by Sync, which asks for the PIN) | `No vault stored for <email> yet.`, as before |
+| locked, the picked account has no location, another account of the window has one | an error naming the accounts that sync: their vault is what the one shared lock opens with |
+| locked, and NO account of the window has a location | a modal, *Unlock anyway?* with one button; the facts are read again after it; *Unlock* → `VaultKeys.unlockWithNothingToCheck()` (the lock's bookkeeping only, no key), a message, a repaint |
+
+Before it, a computer where no account syncs had no way out of a lock but closing every window (the owner's
+pilot check, 2026-11-27). The lock is in memory only, so a restart of VS Code already cleared it; the modal gives
+a person at the keyboard nothing more. The tests: `noVaultUnlock.test.ts` (NV1-NV9).
+
 ### The two viewers share their arithmetic (audit A1)
 
 `viewerOptions.ts` (pure): the field-to-secret ladder both viewers used to carry twice is one

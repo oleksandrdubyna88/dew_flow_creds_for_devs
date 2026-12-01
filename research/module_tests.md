@@ -2804,6 +2804,15 @@ No test of the suite ends a real `ssh` with exit code 0 while its text holds the
 
 **Step 11 on the release commit (2026-11-27, `a63dee35`, extension 1.24.0).** The whole set of the real runs ran once more, from a fresh checkout of the merged release commit and before the tag, and passed with 0 FAIL, nothing repeated: the rig 1735 `ok`, M11 656, M10 41 (9 on the host, 32 inside), M13 25, test 34 on the older client 8 `ok` (its child 21 tests, 18 pass, 0 fail, 3 skipped) and on the newer client 21 of 21, with the shared rules at `cd19c173`. The one counterpart record that differs from the run on `89a9667e` is `m7-c-collision-k1` (5 authentication attempts, was 4), from the per-connection counter of #394. The numbers and the reading are in `research/PLAN_person_roads_pin_host_key.md`, §10.5.
 
+## A lock on a computer where no account syncs (2026-12-01)
+
+| Suite | Tests (the guarantee) |
+|---|---|
+| `noVaultUnlock.test.ts` (9) | **NV1-NV3** the decision: locked with no account syncing asks; another account syncing names it and never opens; not locked, or the picked account has a location, is the old answer · **NV4** *Unlock* opens the lock, repaints, says so · **NV5** Cancel opens nothing and says nothing · **NV6** an account that syncs: no modal, no unlock, the sentence names it · **NV7** an account gains a location while the modal is open: the second read refuses · **NV8** not locked: the old sentence word for word · **NV9** on a real `VaultKeys`: `lock()` then `unlockWithNothingToCheck()` clears the lock and caches no key |
+
+The command's flow runs through its host (`NoVaultUnlockHost`); the VS Code modal and messages themselves are
+the host's two lines in `keyCommands.ts`, not driven here (no VS Code host in the unit run).
+
 ## What none of them covers
 
 Named rather than implied, because the rule asks for exactly this.
