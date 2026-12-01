@@ -9,7 +9,7 @@ import { EntityMetadata } from '../types';
 
 /**
  * Every place that builds a shell word for a shell WE do not control the parse of (E1.S2 review, F1-sweep;
- * `common/security.md` § "A measure applied at SOME of its sites").
+ * `common/one-road-in.md` § "A decision lives on one road in").
  *
  * <p>Two PowerShell holes were found one at a time by a reviewer: `quoteFor('powershell', …)` doubled only the ASCII
  * `'` (PowerShell also reads U+2018, U+2019, U+201A and U+201B as single quotes), and the Windows `"…"` word of
