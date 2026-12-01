@@ -33,6 +33,8 @@ import { repaintOnLock } from '../lockNow';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
   readonly lockNow: (notice: string) => void;
+  /** Where a lock's failed repaint is written (the diagnostic channel). */
+  readonly log: { warn(source: string, message: string): void };
   readonly refreshReadiness: () => Promise<Map<string, SyncReadiness>>;
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
   readonly storage: StorageManager;
@@ -42,9 +44,9 @@ export interface KeyCommandsHost {
 }
 
 export function registerKeyCommands(host: KeyCommandsHost): void {
-  const { keyHost, lockNow, refreshReadiness, register, storage, sync, transports, vaultKeys } = host;
+  const { keyHost, lockNow, log, refreshReadiness, register, storage, sync, transports, vaultKeys } = host;
   // The emitter is disposed with `vaultKeys` (extension.ts pushes it to the subscriptions), and its listeners with it.
-  repaintOnLock(vaultKeys, refreshReadiness);
+  repaintOnLock(vaultKeys, refreshReadiness, log);
 
   register('credSshManager.addSecurityKey', async (target) => {
     const account = await accountFromTargetOrPick(target, storage, 'Add a security key to…');

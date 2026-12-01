@@ -3156,9 +3156,20 @@ then. Before it, a computer where no account syncs had no way out of a lock but 
 pilot check, 2026-11-27). The lock is in memory only, so a restart of VS Code already cleared it; the modal gives
 a person at the keyboard nothing more. The tests: `noVaultUnlock.test.ts` (NV1-NV9, NV11, NV12).
 
-**Every lock repaints (2026-12-01).** `repaintOnLock` (`lockNow.ts`) hooks `refreshReadiness` to `VaultKeys.onDidLock`.
-A corporate deactivation locks through `evictAndLock`, which skips `lockNow`, and its row kept the green unlocked
-icon until the next repaint (CodeRabbit, #400). The test: `lockNow.test.ts`.
+**Every lock repaints (2026-12-01).** `repaintOnLock` (`lockNow.ts`, wired in `registerKeyCommands`) hooks
+`refreshReadiness` to `VaultKeys.onDidLock`, so every lock repaints: *Lock Vaults*, the idle timer, and a corporate
+deactivation, which locks through `evictAndLock` and skips `lockNow` (its row kept the green unlocked icon; CodeRabbit,
+#400). `lockNow` itself no longer repaints. A repaint that fails is written to the diagnostic log (source `lock`); the
+rows then wait for the next sync cycle. The tests: `lockNow.test.ts`, `commandWiring.test.ts` W1.
+
+**A new sync location forgets the cached key (2026-12-01).** `syncLocationChange.ts` (pure), called by *Set Sync
+Location…* (`accountCommands.ts`). A key cached from the vault at the old place, checked against the vault at the new
+place, fails the signature check, and the sync says the file was tampered with. So the change reads the saved location
+when it is made (not before the dialogs), saves the new one, and when it is another place forgets the cached key of
+every account with that email (the location is kept per email). One place has one spelling: a trailing slash, and the
+case of a URL's scheme and host, do not count; a URL's path and query do, because the transport sends them as saved.
+Changes run one after the other in the window (a promise queue), so two at once never compare with a place the other is
+replacing. The tests: `syncLocationChange.test.ts` (SL1-SL8), `commandWiring.test.ts` W3, W4.
 
 ### The two viewers share their arithmetic (audit A1)
 

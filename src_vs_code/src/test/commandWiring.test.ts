@@ -36,6 +36,7 @@ test('W1 any lock repaints the account rows: the key commands hook the repaint t
   mod.registerKeyCommands({
     keyHost: {} as never,
     lockNow: () => undefined,
+    log: { warn: () => undefined },
     refreshReadiness: () => ((repaints += 1), Promise.resolve(new Map())),
     register: registry().register,
     storage: {} as never,

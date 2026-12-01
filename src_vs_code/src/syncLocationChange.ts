@@ -23,8 +23,8 @@ export interface SyncLocationChangeHost {
 
 /**
  * One spelling per place: a trailing slash is the same place, and so is another case of a URL's scheme and host. The
- * case of a URL's path is significant: the transport sends the path as saved, and a server may hold another vault
- * there (CodeRabbit, #400).
+ * path and the query are kept as written: the transport sends them as saved, and a server or a proxy may hold another
+ * vault there (CodeRabbit and coai, #400).
  */
 function samePlace(a: string, b: string): boolean {
   return spelling(a) === spelling(b);
@@ -38,7 +38,7 @@ function spelling(location: string): string {
 function urlSpelling(url: string): string {
   try {
     const parsed = new URL(url);
-    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}${parsed.search}`;
   } catch {
     return url;
   }

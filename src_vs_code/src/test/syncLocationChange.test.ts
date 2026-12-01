@@ -111,3 +111,11 @@ test('SL7 two changes at once run one after the other: the second reads the plac
     'forget acc-1',
   ]);
 });
+
+test('SL8 another URL query is another place: a proxy may pick the vault by it', async () => {
+  // coai, #400: the spelling kept the origin and the path only.
+  const h = host('https://vault.example.com/base?tenant=a');
+  assert.equal(await changeSyncLocation(ACCOUNT, 'https://vault.example.com/base?tenant=b', h), true);
+  const same = host('https://vault.example.com/base?tenant=a');
+  assert.equal(await changeSyncLocation(ACCOUNT, 'https://Vault.Example.com/base?tenant=a', same), false);
+});
