@@ -47,9 +47,19 @@ jobs:
             echo "bot=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "bot=true" >> "$GITHUB_OUTPUT"
           # First action: forget any earlier "yes". Turned on again below only if the guard passes now.
           gh pr merge --disable-auto "$PR_URL" || true
+          # This repository has other Dependabot ecosystems (nuget, npm, docker, github-actions). Their PRs are not
+          # conventions bumps: the guard would refuse them (the diff is not the mount) and, with this check
+          # required, they could never merge. Only a PR whose diff touches the mount goes to the guard; a PR
+          # that touches the mount AND other files is still refused by the guard.
+          FILES=$(gh pr diff "$PR_URL" --name-only)
+          if grep -qxF "$MOUNT" <<< "$FILES"; then
+            echo "bot=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "a Dependabot PR that does not touch $MOUNT — not a conventions bump, nothing to decide"
+            echo "bot=false" >> "$GITHUB_OUTPUT"
+          fi
       - if: steps.who.outputs.bot == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
