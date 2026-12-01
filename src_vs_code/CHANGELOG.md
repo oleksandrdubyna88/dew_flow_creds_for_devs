@@ -58,7 +58,7 @@ Changing an account's sync location kept the master key cached from the vault at
 the new place's vault with that key; when the new place held another vault (on 2026-12-01: a vault just made in a folder,
 then the server's older one), the signature check failed and the sync said the file was "modified at the sync location"
 and paused. Now a new location forgets the cached key, and the next sync unlocks the vault that is there with the PIN or
-the security key. Saving the same place again (another case of a URL, a trailing slash) keeps it. Every account with that email
+the security key. Saving the same place again (another case of a URL's scheme or host, a trailing slash) keeps it; another case of a URL's path is another place. Two changes at once run one after the other. Every account with that email
 forgets its key, because the location is kept per email.
 
 ### Added — an hourly warning while an account has no sync location

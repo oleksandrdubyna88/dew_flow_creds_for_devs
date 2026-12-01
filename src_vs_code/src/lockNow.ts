@@ -28,7 +28,7 @@ export function makeLockNow(deps: LockNowDeps): (notice: string) => void {
   return (notice) => {
     deps.vaultKeys.lock();
     const closedForms = deps.closeForms();
-    void deps.refreshReadiness();
+    repaint(deps.refreshReadiness);
     deps.say(lockNotice(notice, closedForms));
   };
 }
@@ -42,5 +42,13 @@ export function repaintOnLock(
   vaultKeys: { onDidLock: (listener: () => void) => { dispose(): void } },
   refreshReadiness: () => Promise<unknown>,
 ): { dispose(): void } {
-  return vaultKeys.onDidLock(() => void refreshReadiness());
+  return vaultKeys.onDidLock(() => repaint(refreshReadiness));
+}
+
+/**
+ * A repaint that fails (a keychain read in `refreshReadiness` rejected) leaves the rows as they were until the next
+ * sync cycle repaints them; the lock itself is done. Caught here, so it is never an unhandled rejection (CodeRabbit, #400).
+ */
+function repaint(refreshReadiness: () => Promise<unknown>): void {
+  refreshReadiness().catch(() => undefined);
 }

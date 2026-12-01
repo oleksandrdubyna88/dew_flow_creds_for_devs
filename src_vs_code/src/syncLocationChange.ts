@@ -21,17 +21,48 @@ export interface SyncLocationChangeHost {
   forgetKey(accountId: string): void;
 }
 
-/** One spelling per place: a trailing slash is the same place, and a URL's case is not significant. */
+/**
+ * One spelling per place: a trailing slash is the same place, and so is another case of a URL's scheme and host. The
+ * case of a URL's path is significant: the transport sends the path as saved, and a server may hold another vault
+ * there (CodeRabbit, #400).
+ */
 function samePlace(a: string, b: string): boolean {
-  const norm = (location: string): string => {
-    const trimmed = location.trim().replace(/[/\\]+$/, '');
-    return isServerLocation(trimmed) ? trimmed.toLowerCase() : trimmed;
-  };
-  return norm(a) === norm(b);
+  return spelling(a) === spelling(b);
 }
 
+function spelling(location: string): string {
+  const trimmed = location.trim().replace(/[/\\]+$/, '');
+  return isServerLocation(trimmed) ? urlSpelling(trimmed) : trimmed;
+}
+
+function urlSpelling(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * One change at a time, in this window: the read of the saved place, the save, and the forgetting run together. Two
+ * changes at once (the hourly warning's *Set Sync Location…* beside another) could each compare with a place the other
+ * was replacing, and a key of the other vault stayed cached (coai and CodeRabbit, #400).
+ */
+let queue: Promise<unknown> = Promise.resolve();
+
 /** Saves the location; true when it is another place, and then the cached key of every account with the email is forgotten. */
-export async function changeSyncLocation(
+export function changeSyncLocation(
+  account: { accountId: string; email: string },
+  location: string,
+  host: SyncLocationChangeHost,
+): Promise<boolean> {
+  const run = queue.then(() => change(account, location, host));
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+async function change(
   account: { accountId: string; email: string },
   location: string,
   host: SyncLocationChangeHost,

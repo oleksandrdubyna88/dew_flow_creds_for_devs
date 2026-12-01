@@ -77,3 +77,22 @@ test('every lock repaints, whoever locked: a corporate deactivation calls lock()
   locked.fire();
   assert.equal(repaints, 1, 'disposing it stops the repaint');
 });
+
+test('a repaint that fails is caught, on Lock Vaults and on any lock: no unhandled rejection', async () => {
+  // CodeRabbit, #400: the promise of refreshReadiness() was dropped with `void`; a rejected keychain read escaped.
+  const escaped: unknown[] = [];
+  const onEscape = (reason: unknown): void => void escaped.push(reason);
+  process.on('unhandledRejection', onEscape);
+  try {
+    const failing = (): Promise<unknown> => Promise.reject(new Error('keychain read failed'));
+    const locked = new StubEventEmitter<void>();
+    repaintOnLock({ onDidLock: locked.event }, failing);
+    locked.fire();
+    makeLockNow({ vaultKeys: { lock: () => undefined }, closeForms: () => 0, refreshReadiness: failing, say: () => undefined })('Locked.');
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', onEscape);
+  }
+  assert.deepEqual(escaped, []);
+});

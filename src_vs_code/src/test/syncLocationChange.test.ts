@@ -67,3 +67,47 @@ test('SL5 every account with the email forgets its key: the location is kept per
   await changeSyncLocation(ACCOUNT, 'https://vault.example.com', h);
   assert.deepEqual(h.forgotten, ['acc-1', 'acc-2'], 'each once');
 });
+
+test('SL6 the case of a URL path is another place: the transport sends the path as saved', async () => {
+  // CodeRabbit, #400: the whole URL was lowercased, so /TeamA and /teama kept the key of the other vault.
+  const h = host('https://vault.example.com/TeamA');
+  assert.equal(await changeSyncLocation(ACCOUNT, 'https://vault.example.com/teama', h), true);
+  assert.deepEqual(h.forgotten, ['acc-1']);
+  const same = host('https://vault.example.com/TeamA');
+  assert.equal(await changeSyncLocation(ACCOUNT, 'HTTPS://VAULT.example.com/TeamA/', same), false, 'scheme and host case, a slash');
+});
+
+test('SL7 two changes at once run one after the other: the second reads the place the first saved', async () => {
+  // coai and CodeRabbit, #400: both read the old place before either saved, and the slow save of the first one
+  // ("the same place, keep the key") landed after the second had moved and a sync had cached the new key.
+  let saved = 'https://vault.example.com/a';
+  const events: string[] = [];
+  let releaseFirst: () => void = () => undefined;
+  const h: SyncLocationChangeHost = {
+    current: () => (events.push(`read ${saved}`), saved),
+    accountIdsOf: () => [],
+    save: (_email, location) => {
+      events.push(`save ${location}`);
+      const done = (): void => {
+        saved = location;
+        events.push(`saved ${location}`);
+      };
+      return location.endsWith('/a') ? new Promise((resolve) => (releaseFirst = () => (done(), resolve()))) : (done(), Promise.resolve());
+    },
+    forgetKey: (id) => void events.push(`forget ${id}`),
+  };
+  const first = changeSyncLocation(ACCOUNT, 'https://vault.example.com/a', h);
+  const second = changeSyncLocation(ACCOUNT, 'https://vault.example.com/b', h);
+  await new Promise((resolve) => setImmediate(resolve));
+  releaseFirst();
+  assert.deepEqual([await first, await second], [false, true]);
+  assert.deepEqual(events, [
+    'read https://vault.example.com/a',
+    'save https://vault.example.com/a',
+    'saved https://vault.example.com/a',
+    'read https://vault.example.com/a',
+    'save https://vault.example.com/b',
+    'saved https://vault.example.com/b',
+    'forget acc-1',
+  ]);
+});
