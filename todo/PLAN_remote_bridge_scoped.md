@@ -1170,6 +1170,12 @@ and the server's sockets were read alongside. Times are UTC.
 | 6 | **pass** | Wi-Fi off about one minute: the PC retried, the bridge was open again at 18:19:01 under a new socket, about a minute after the network came back, with no click; a `creds-mcp` call from the same Claude session worked. The old `ssh` ended on the server at 18:20:57, about 4 minutes after the drop; both sockets listened in between |
 | 7 | **refusal: pass; "back after unlock": fail as built** | After *Lock Vaults* a call is refused. The unlock is impossible on this PC: no account has a sync location, so every account answers "No vault stored … yet", while the lock itself needs no vault file. A new window starts unlocked but answers "the bridge … is kept by another window", because the locked window keeps renewing its hold. Only closing every window brought the bridge back (restored at activation in 3 s, no click) |
 
+**Check 7 again, 2026-12-01, pilot afee8b0 (the #400 unlock and NV10):** "back after unlock" **passes**. The PC's log: *Lock
+Vaults* at 16:39:25 UTC made the bridge to the server `locked`; after *Unlock Vault…* it went `connecting` at 16:40:32 and `open` at
+16:40:34, with no click. A second lock at 16:41:15 came back the same way (`connecting` 16:41:28, `open` 16:41:30). The unlock went
+through the account's vault this time: the PC had its sync location set again that day (the PIN, then the security key added
+again), so the no-vault question of #400 was not the road.
+
 **Findings that the flip must answer** (none is a fault of checks 1-6):
 
 - **F-M7-1 · The holding window keeps a closed bridge.** A window whose vault is locked (by a person or by the idle auto-lock) keeps
