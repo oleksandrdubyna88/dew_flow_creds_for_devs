@@ -33,6 +33,68 @@ What the new flow does, when a later release turns it on:
 The `creds` and `creds-mcp` clients of this release look for that note when `CREDS_BROKER_SOCKET` is not set. While the flow is
 off no note is written, so they work as before, and the pasted setup block still wins over a note.
 
+### Changed — the idle auto-lock is 12 hours by default
+
+`credSshManager.autoLockMinutes` is **720** (12 hours) by default; it was 60. The owner asked for it on 2026-11-27: with 60, a
+vault that nobody used for an hour locked, and a lock ends every SSH login window and closes every Remote Bridge, so an agent's
+work stopped after an hour of quiet. A value that you set yourself does not change. To keep the old behaviour, set it to `60`
+(or use *Set Auto-Lock…*). What this costs: on a computer that you leave unlocked, the cached master key stays in memory up to
+12 idle hours instead of one. Closing VS Code still locks, and *Lock Vaults* still locks at once.
+
+### Changed — an account icon is green while the vault is unlocked
+
+The account icon in the tree is green while the vault is unlocked, and grey while it is locked (the owner, 2026-11-27). Before,
+it was green only when sync could run with nobody there (a sync location AND a stored Sync PIN), so an account with no sync
+location stayed grey while the vault was open, and the tree did not show whether the vault was open. What sync still lacks is
+still the sentence on the account row, and *Sync* still reports it. Every lock turns the icon grey at once, also a lock
+that a corporate deactivation makes.
+
+### Fixed — a lock can be opened on a computer where no account has a vault yet
+
+*Unlock Vault…* checks the PIN or the security key against the vault file in the account's sync location: the PIN and every key
+are slots in that file. With no file it said `No vault stored for … yet.` and stopped, so a lock (the command or the idle
+auto-lock) stayed until every VS Code window was closed, and with it every SSH login window stayed ended (found in the owner's
+check, 2026-11-27). "No file" is not only "no location": on 2026-12-01 a location was set, but it held only dated backups,
+and sync does not run while the window is locked, so the file could not appear. Now, when the vaults are locked and NO account
+of the window has a readable vault file, *Unlock Vault…* asks once ("No account in this window has a sync vault yet, so there
+is no PIN or security key to check. Unlock anyway?") and *Unlock* opens the lock. No key is made. When another account has a
+vault, the sentence names it: that vault is what the lock opens with. A vault that cannot be read now (an offline server, a
+disconnected share) is not counted as none: the lock stays, and the sentence names it. The picked account's own vault is read
+again after the question too. When the window is not locked, the sentence names the
+missing step: a sync location, or a first *Sync Now (NAS)*. What this costs: on such a computer, a person at the keyboard opens
+the lock with one click. The lock there guards no stored key, and a restart of VS Code already cleared it.
+
+### Added — *Decline All* in Shared with me
+
+The sender row and the *Shared with me* row have a *Decline All* button next to *Accept All* (the owner, 2026-12-01: declining
+nineteen items took nineteen clicks). One modal names the count. Each item is removed on its own, so one that fails does not stop
+the rest, and the message after says how many were declined and how many were not. An item whose account is gone, or has no
+sync location, while it runs counts as not declined, with the reason.
+
+### Fixed — a sync location URL that is not a vault server is said, not saved
+
+*Set Sync Location… → Vault server URL…* saved any `http(s)://` text, and a wrong one (on 2026-12-01, a name with no DNS
+record) made every later sync fail in the background with nothing on screen. Now the URL's `/api/health` is read first, and the
+URL is saved only when it answers as a Cred Vault Server (`"service": "cred-vault-server"`). A name that is not found, no answer
+in 10 seconds, an answer that breaks off, or a site that is not a vault server is said in an error, and nothing is saved. A vault server that reports a
+problem is saved only after *Use it anyway*. A git remote URL is not checked this way.
+
+### Fixed — a new sync location no longer reads as a tampered vault
+
+Changing an account's sync location kept the master key cached from the vault at the old place. The next sync checked
+the new place's vault with that key; when the new place held another vault (on 2026-12-01: a vault just made in a folder,
+then the server's older one), the signature check failed and the sync said the file was "modified at the sync location"
+and paused. Now a new location forgets the cached key, and the next sync unlocks the vault that is there with the PIN or
+the security key. Saving the same place again (another case of a URL's scheme or host, a trailing slash) keeps it; a URL's path or query written otherwise is another place. Two changes at once run one after the other. Every account with that email
+forgets its key, because the location is kept per email.
+
+### Added — an hourly warning while an account has no sync location
+
+While an account has no sync location, an error notification names it every 60 minutes (the first one a minute after the
+window opens): its data is stored on this computer only and can be lost. *Set Sync Location…* in the notification sets one.
+The owner's case, 2026-12-01: a reinstall of Windows removed the setting, and for five weeks nothing synced and nothing said so.
+What this costs: a person who keeps a vault on one computer on purpose sees the notification every hour.
+
 ## [1.24.2] — 2026-11-27 — Changed — security — the list answers name no node that the agent may not view: dependsOn, folder, command references, parent
 
 ### Changed — security — the list answers name no node that the agent may not view (N1, N4, N5, N6)

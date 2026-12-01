@@ -181,15 +181,32 @@ export class SharingManager {
    * second method is the duplicate that drifts.</p>
    */
   async removeOwnShare(share: OwnedShare, outcome?: ShareOutcome): Promise<void> {
+    const target = this.shareTarget(share);
+    if (typeof target !== 'string') {
+      await target.transport.removeShare(target.account, share, outcome);
+    }
+  }
+
+  /**
+   * As `removeOwnShare`, but a share that cannot be removed now throws why. *Decline All* counts each share it
+   * removed, and a quiet return for an account that is gone, or has no sync location, counted as one.
+   */
+  async removeOwnShareOrThrow(share: OwnedShare, outcome?: ShareOutcome): Promise<void> {
+    const target = this.shareTarget(share);
+    if (typeof target === 'string') {
+      throw new Error(target);
+    }
+    await target.transport.removeShare(target.account, share, outcome);
+  }
+
+  /** Where a share of mine is removed from, or why it cannot be removed now. */
+  private shareTarget(share: OwnedShare): { account: StoredAccount; transport: VaultTransport } | string {
     const account = this.storage.getAccount(share.accountId);
     if (account === undefined) {
-      return;
+      return 'its account is no longer in this window';
     }
     const transport = this.transports.forAccount(account);
-    if (transport === undefined) {
-      return;
-    }
-    await transport.removeShare(account, share, outcome);
+    return transport === undefined ? `${account.email} has no sync location` : { account, transport };
   }
 
 }

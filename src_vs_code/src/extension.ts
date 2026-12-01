@@ -372,7 +372,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const lockNow = makeLockNow({
     vaultKeys,
     closeForms: () => formPanels.closeAll(),
-    refreshReadiness: () => refreshReadiness(), // declared below; read at the first lock, not now
     say: (message) => void vscode.window.showInformationMessage(message),
   });
 
@@ -872,7 +871,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerRecoveryCommands({ breakGlassSessions, context, pinStore, register, storage, transports, vaultKeys });
   registerOrgCommands({ provider, refreshOrgPolicy: (a) => refreshOrgPolicy(orgPolicyHost, a), register, storage, transports });
-  registerKeyCommands({ keyHost, lockNow, refreshReadiness, register, storage, sync, transports, vaultKeys });
+  registerKeyCommands({ keyHost, lockNow, log, refreshReadiness, register, storage, sync, transports, vaultKeys });
 
   /**
    * Install one of the two published binaries — `creds` for a terminal, `creds-mcp` for an agent.

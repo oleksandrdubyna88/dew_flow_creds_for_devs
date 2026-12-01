@@ -53,6 +53,10 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   'commands/accountCommands.ts#registerAccountCommands#showWarningMessage#5': PERSON,
   'commands/accountCommands.ts#registerAccountCommands#showWarningMessage#6': PERSON,
   'commands/accountCommands.ts#registerAccountCommands#showWarningMessage#7': PERSON,
+  // The sync-location URL check and the hourly no-sync-location notification (2026-12-01): the person's own command and a timer.
+  'commands/accountCommands.ts#serverAccepted#showWarningMessage#1': PERSON,
+  'commands/accountCommands.ts#nagOnce#showErrorMessage#1': PERSON,
+  'commands/accountCommands.ts#nagOnce#showQuickPick#1': PERSON,
   'commands/agentCommands.ts#registerAgentCommands#showInformationMessage#1': PERSON,
   'commands/agentCommands.ts#registerAgentCommands#showInputBox#1': PERSON,
   'commands/agentCommands.ts#registerAgentCommands#showQuickPick#1': PERSON,
@@ -72,6 +76,8 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   'commands/keyCommands.ts#registerKeyCommands#showWarningMessage#3': PERSON,
   'commands/keyCommands.ts#registerKeyCommands#showWarningMessage#4': PERSON,
   'commands/keyCommands.ts#registerKeyCommands#showWarningMessage#5': PERSON,
+  // *Unlock Vault…* on an account with no vault, on a computer where no account syncs (2026-12-01): the person's own command.
+  'commands/keyCommands.ts#noVaultHost#showWarningMessage#1': PERSON,
   'commands/orgMemberCommands.ts#pickRole#showQuickPick#1': PERSON,
   'commands/orgMemberCommands.ts#pickShareDefault#showQuickPick#1': PERSON,
   'commands/orgProjectCommands.ts#pickFolderFate#showQuickPick#1': PERSON,
@@ -87,6 +93,8 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   'commands/recoveryCommands.ts#registerRecoveryCommands#showWarningMessage#2': PERSON,
   'commands/recoveryCommands.ts#registerRecoveryCommands#showWarningMessage#3': PERSON,
   'commands/shareCommands.ts#registerShareCommands#showWarningMessage#1': PERSON,
+  // *Decline All…* in Shared with me (2026-12-01): the person's own click.
+  'commands/shareCommands.ts#declineAllOf#showWarningMessage#1': PERSON,
   'commands/treeMutationCommands.ts#registerTreeMutationCommands#showInformationMessage#1': PERSON,
   'commands/treeMutationCommands.ts#registerTreeMutationCommands#showInputBox#1': PERSON,
   'commands/treeMutationCommands.ts#registerTreeMutationCommands#showInputBox#2': PERSON,

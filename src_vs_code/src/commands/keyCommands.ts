@@ -27,9 +27,14 @@ import { showRecoveryCodeView } from '../recoveryCodeView';
 import { isRecoveryCodeError } from '../recoveryCode';
 import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
+import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, unlockWithNoVault } from '../noVaultUnlock';
+import { nasPathFor } from '../nasPaths';
+import { repaintOnLock } from '../lockNow';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
   readonly lockNow: (notice: string) => void;
+  /** Where a lock's failed repaint is written (the diagnostic channel). */
+  readonly log: { warn(source: string, message: string): void };
   readonly refreshReadiness: () => Promise<Map<string, SyncReadiness>>;
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
   readonly storage: StorageManager;
@@ -39,7 +44,9 @@ export interface KeyCommandsHost {
 }
 
 export function registerKeyCommands(host: KeyCommandsHost): void {
-  const { keyHost, lockNow, refreshReadiness, register, storage, sync, transports, vaultKeys } = host;
+  const { keyHost, lockNow, log, refreshReadiness, register, storage, sync, transports, vaultKeys } = host;
+  // The emitter is disposed with `vaultKeys` (extension.ts pushes it to the subscriptions), and its listeners with it.
+  repaintOnLock(vaultKeys, refreshReadiness, log);
 
   register('credSshManager.addSecurityKey', async (target) => {
     const account = await accountFromTargetOrPick(target, storage, 'Add a security key to…');
@@ -348,7 +355,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
     const transport = transports.forAccount(account);
     const raw = transport === undefined ? undefined : await transport.readVault(account);
     if (raw === undefined) {
-      void vscode.window.showErrorMessage(`No vault stored for ${account.email} yet.`);
+      await unlockWithNoVault(account.email, noVaultHost(host, account));
       return;
     }
     try {
@@ -412,4 +419,42 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       'Vaults locked. Background sync is paused until you unlock; your saved credentials still work locally.',
     );
   });
+}
+
+/** What `unlockWithNoVault` reads and does, from this window: each other account's vault file is read again. */
+function noVaultHost(host: KeyCommandsHost, account: StoredAccount): NoVaultUnlockHost {
+  const { refreshReadiness, storage, transports, vaultKeys } = host;
+  return {
+    facts: async () => {
+      const others = storage.getAccounts().filter((other) => other.accountId !== account.accountId);
+      const [picked, ...seen] = await Promise.all([account, ...others].map((one) => vaultSeen(transports, one)));
+      const emailsWhere = (state: VaultSeen): string[] => others.filter((_, i) => seen[i] === state).map((other) => other.email);
+      return {
+        locked: vaultKeys.isLocked(),
+        pickedLocation: nasPathFor(account),
+        pickedVault: picked,
+        vaultEmails: emailsWhere('present'),
+        unreadEmails: emailsWhere('unknown'),
+      };
+    },
+    confirm: async () =>
+      (await vscode.window.showWarningMessage(NO_VAULT_CONFIRM, { modal: true }, NO_VAULT_UNLOCK)) === NO_VAULT_UNLOCK,
+    unlock: () => vaultKeys.unlockWithNothingToCheck(),
+    refresh: refreshReadiness,
+    say: (kind, text) =>
+      void (kind === 'info' ? vscode.window.showInformationMessage(text) : vscode.window.showErrorMessage(text)),
+  };
+}
+
+/** One account's vault file: read, absent, or not readable now (a read that throws is `unknown`, never `absent`). */
+async function vaultSeen(transports: TransportFactory, account: StoredAccount): Promise<VaultSeen> {
+  const transport = transports.forAccount(account);
+  if (transport === undefined) {
+    return 'absent';
+  }
+  try {
+    return (await transport.readVault(account)) === undefined ? 'absent' : 'present';
+  } catch {
+    return 'unknown';
+  }
 }
