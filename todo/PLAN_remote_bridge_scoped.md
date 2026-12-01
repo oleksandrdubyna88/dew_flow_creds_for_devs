@@ -1187,7 +1187,8 @@ again), so the no-vault question of #400 was not the road.
   Older than the slice, but the slice makes the lock close a bridge, so it now stops an agent's work. **Fixed on PR #400
   (2026-12-01, `noVaultUnlock.ts`):** when the window is locked and no account of the window syncs, *Unlock Vault…* asks "Unlock
   anyway?" and clears the lock; when another account syncs, it names that account. In pilot afee8b0 the unlock also fires
-  `onDidUnlock`, so a bridge that the lock closed comes back (NV10); #392 takes that line after #400 merges.
+  `onDidUnlock`, so a bridge that the lock closed comes back (NV10); #400 merged 2026-12-01 (2c67b373), and #392 took main and that
+  line with its test (NV10, `noVaultUnlock.test.ts`) the same day.
 - **F-M7-3 · A CLI alias lives in one window.** An alias enabled in a window that does not hold the bridge is not served through it:
   `creds ls` on the server answered "no entry is enabled for the CLI yet".
 - **F-M7-4 · The VSIX install needs a reload of every window.** A window not reloaded runs the Marketplace build, and *Open Remote

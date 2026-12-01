@@ -140,3 +140,19 @@ test('NV9 on a real VaultKeys: the unlock with nothing to check clears the lock 
   assert.equal(cache.has(ACCOUNT.accountId), false);
   assert.equal(cache.size, 0);
 });
+
+test('NV10 the unlock with nothing to check says so: a bridge that the lock closed comes back', () => {
+  // The owner's pilot check 7 (2026-12-01): the bridges listen to `onDidUnlock` (extension.ts), and an unlock with
+  // nothing to check is still an unlock. A window that was not locked fires nothing.
+  const mod = loadWithVscode<VaultKeysModule>('../vaultKeys', { EventEmitter: StubEventEmitter });
+  const keys = new mod.VaultKeys(secretStorage(new Map()));
+  let unlocks = 0;
+  keys.onDidUnlock(() => {
+    unlocks += 1;
+  });
+  keys.lock();
+  keys.unlockWithNothingToCheck();
+  assert.equal(unlocks, 1, 'the bridge closed by the lock stayed closed');
+  keys.unlockWithNothingToCheck();
+  assert.equal(unlocks, 1, 'an unlock of a window that was not locked fired the event');
+});

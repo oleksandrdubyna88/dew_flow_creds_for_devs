@@ -3154,7 +3154,8 @@ example a server that is offline). An `unknown` vault never counts as no vault. 
 A location with no file there is the same as no location (NV1b): Sync makes the vault later, and asks for the PIN
 then. Before it, a computer where no account syncs had no way out of a lock but closing every window (the owner's
 pilot check, 2026-11-27). The lock is in memory only, so a restart of VS Code already cleared it; the modal gives
-a person at the keyboard nothing more. The tests: `noVaultUnlock.test.ts` (NV1-NV9, NV11, NV12).
+a person at the keyboard nothing more. The unlock fires `onDidUnlock` as an interactive one does, so a Remote Bridge that the lock closed comes back (NV10).
+The tests: `noVaultUnlock.test.ts` (NV1-NV12).
 
 **Every lock repaints (2026-12-01).** `repaintOnLock` (`lockNow.ts`, wired in `registerKeyCommands`) hooks
 `refreshReadiness` to `VaultKeys.onDidLock`, so every lock repaints: *Lock Vaults*, the idle timer, and a corporate

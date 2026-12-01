@@ -62,7 +62,8 @@ vault, the sentence names it: that vault is what the lock opens with. A vault th
 disconnected share) is not counted as none: the lock stays, and the sentence names it. The picked account's own vault is read
 again after the question too. When the window is not locked, the sentence names the
 missing step: a sync location, or a first *Sync Now (NAS)*. What this costs: on such a computer, a person at the keyboard opens
-the lock with one click. The lock there guards no stored key, and a restart of VS Code already cleared it.
+the lock with one click. The lock there guards no stored key, and a restart of VS Code already cleared it. The unlock
+is an unlock like any other: what the lock stopped, a Remote Bridge too, starts again.
 
 ### Added — *Decline All* in Shared with me
 

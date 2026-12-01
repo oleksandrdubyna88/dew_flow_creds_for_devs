@@ -365,11 +365,11 @@ export class VaultKeys {
 
   /**
    * A person opened the lock where there is nothing to check: no account of the window syncs, so there is no
-   * vault, no wrap and no key (`noVaultUnlock.ts` decides when). The same bookkeeping as an interactive unlock;
-   * no key is made or cached.
+   * vault, no wrap and no key (`noVaultUnlock.ts` decides when). The same bookkeeping as an interactive unlock,
+   * and the same `onDidUnlock`, so a bridge that the lock closed comes back (NV10); no key is made or cached.
    */
   unlockWithNothingToCheck(): void {
-    this.lockState.noteUnlocked(Date.now());
+    this.noteUnlocked();
   }
 
   /** The user touched a stored secret. Postpones auto-lock; does not unlock anything. */
