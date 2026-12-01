@@ -79,7 +79,7 @@ updates:
       prefix: "ci(deps)"
 
   # The shared rules mount (branch = release in .gitmodules): a bump PR each time a person promotes a new
-  # release, merged by conventions-autobump.yml when its guard and the required checks agree.
+  # release. It is merged by hand until the shared auto-merge workflow is installed.
   - package-ecosystem: gitsubmodule
     directory: "/"
     schedule:
