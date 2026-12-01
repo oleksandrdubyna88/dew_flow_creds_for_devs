@@ -115,3 +115,17 @@ test('NV9 on a real VaultKeys: the unlock with nothing to check clears the lock 
   assert.equal(cache.has(ACCOUNT.accountId), false);
   assert.equal(cache.size, 0);
 });
+
+test('NV10 the unlock with nothing to check says the vault opened, so a Remote Bridge that the lock closed comes back; not when it was open', () => {
+  const mod = loadWithVscode<VaultKeysModule>('../vaultKeys', { EventEmitter: StubEventEmitter });
+  const keys = new mod.VaultKeys(secretStorage(new Map()));
+  let opened = 0;
+  keys.onDidUnlock(() => {
+    opened += 1;
+  });
+  keys.unlockWithNothingToCheck();
+  assert.equal(opened, 0, 'a vault that was not locked does not say it opened');
+  keys.lock();
+  keys.unlockWithNothingToCheck();
+  assert.equal(opened, 1);
+});

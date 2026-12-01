@@ -369,7 +369,8 @@ export class VaultKeys {
    * no key is made or cached.
    */
   unlockWithNothingToCheck(): void {
-    this.lockState.noteUnlocked(Date.now());
+    // Through `noteUnlocked`, so `onDidUnlock` fires and a Remote Bridge that the lock closed comes back (change 11.1, S2).
+    this.noteUnlocked();
   }
 
   /** The user touched a stored secret. Postpones auto-lock; does not unlock anything. */
