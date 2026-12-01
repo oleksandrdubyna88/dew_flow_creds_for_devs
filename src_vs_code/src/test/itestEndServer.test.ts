@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { test } from 'node:test';
@@ -24,33 +24,42 @@ interface Serving {
   alive(one: One): boolean;
 }
 
-/** A client that takes 1 s to end after a SIGTERM, as a master connection may, and says when its handler is in place. */
-async function slowClient(): Promise<{ one: One; ended: Promise<void> }> {
-  const child = spawn(process.execPath, [
-    '-e',
-    "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1000)); setInterval(() => undefined, 1000); console.log('ready');",
-  ]);
-  const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()));
-  await new Promise<void>((resolve) => child.stdout.once('data', () => resolve()));
-  const pid = child.pid ?? -1;
-  return { one: { pid, start: createRequire(__filename)(SERVING).startOf(pid) }, ended };
+/** The client's script: it takes 1 s to end after a SIGTERM, as a master connection may, and says when its handler is in place. */
+const SLOW = "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1000)); setInterval(() => undefined, 1000); console.log('ready');";
+
+/** Waits (at most 5 s) for the child's first output; an exit or an error first is a failure, not a hang. */
+function ready(child: ChildProcessWithoutNullStreams): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the client did not say ready within 5 s')), 5_000);
+    const done = (error?: Error): void => {
+      clearTimeout(timer);
+      if (error === undefined) {
+        resolve();
+      } else {
+        reject(error);
+      }
+    };
+    child.stdout.once('data', () => done());
+    child.once('exit', (code) => done(new Error(`the client ended before it was ready (exit ${String(code)})`)));
+    child.once('error', (error) => done(error));
+  });
 }
 
-test('ES1 endServer answers only after a client that is slow to end is gone (item 5, the leg 0 race)', { skip: process.platform !== 'linux' }, async () => {
+test('ES1 endServer answers only after a client that is slow to end is gone (item 5, the leg 0 race)', { skip: process.platform !== 'linux' }, async (t) => {
   const serving = createRequire(__filename)(SERVING) as Serving;
-  const { one, ended } = await slowClient();
+  // Bounded: the child is killed after 30 s whatever happens.
+  const child = spawn(process.execPath, ['-e', SLOW], { timeout: 30_000, killSignal: 'SIGKILL' });
+  const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  t.after(async () => {
+    // ChildProcess.kill sends nothing once Node has seen the exit, so a reused pid is never signalled.
+    child.kill('SIGKILL');
+    await ended;
+  });
+  await ready(child);
+  const one: One = { pid: child.pid ?? -1, start: serving.startOf(child.pid ?? -1) };
   assert.equal(serving.alive(one), true, 'the client did not start');
   // A listener that already ended: nothing below it is listed, so only the client is left to wait for.
   const server = { sshd: { exited: true, done: Promise.resolve(), child: { kill: () => true } }, identity: { pid: -1, start: undefined } };
-  try {
-    await serving.endServer(server, [one], { list: [], error: undefined });
-    assert.equal(serving.alive(one), false, 'endServer answered while the client still ran');
-  } finally {
-    try {
-      process.kill(one.pid, 'SIGKILL');
-    } catch {
-      // it is gone
-    }
-    await ended;
-  }
+  await serving.endServer(server, [one], { list: [], error: undefined });
+  assert.equal(serving.alive(one), false, 'endServer answered while the client still ran');
 });
