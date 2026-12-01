@@ -1178,11 +1178,19 @@ and the server's sockets were read alongside. Times are UTC.
   window should be able to take it.
 - **F-M7-2 · Lock is one-way with no sync location.** *Lock Vaults* sets an in-memory mark; *Unlock* needs the vault file from the
   account's sync location, so on a PC with none, nothing unlocks but a new window. The unlock list also offers accounts with no vault.
-  Older than the slice, but the slice makes the lock close a bridge, so it now stops an agent's work.
+  Older than the slice, but the slice makes the lock close a bridge, so it now stops an agent's work. **Fixed on PR #400
+  (2026-12-01, `noVaultUnlock.ts`):** when the window is locked and no account of the window syncs, *Unlock Vault…* asks "Unlock
+  anyway?" and clears the lock; when another account syncs, it names that account. In pilot afee8b0 the unlock also fires
+  `onDidUnlock`, so a bridge that the lock closed comes back (NV10); #392 takes that line after #400 merges.
 - **F-M7-3 · A CLI alias lives in one window.** An alias enabled in a window that does not hold the bridge is not served through it:
   `creds ls` on the server answered "no entry is enabled for the CLI yet".
 - **F-M7-4 · The VSIX install needs a reload of every window.** A window not reloaded runs the Marketplace build, and *Open Remote
   Bridge…* there takes the old road (a token, no scope); the owner hit it first. In the doc since 232e17e8.
+- **F-M7-5 · VS Code's auto-update replaces the pilot.** The pilot carries the version of the Marketplace build it was made from
+  (1.24.1 then). On 2026-11-29 the Marketplace published 1.24.2, and VS Code replaced the pilot with it, with no message; the
+  owner's restarts after that ran the Marketplace build (seen 2026-12-01 in the installed extension's `package.json`). The doc now
+  says to clear *Auto Update* after the install. Pilot afee8b0 (1.24.2, with the #400 unlock) was installed 2026-12-01; checks
+  8-10 run on it.
 - Older than the slice, recorded as todos: *Run with Secrets* closes its terminal as the command ends, so a person cannot read the
   output; a bash script run from the tree on Windows passes a Windows path to WSL's `bash`, which cannot find it.
 

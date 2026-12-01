@@ -16,6 +16,9 @@ agent's work until every window is closed.
 Fix ideas (none chosen): an unlock with no vault file clears the lock after a person's gesture (the lock guards the cached key and
 the Sync PIN, and neither exists then); or the list shows only accounts with a vault and says why the others are missing.
 
+**Fixed on PR #400 (2026-12-01), the first idea:** `src_vs_code/src/noVaultUnlock.ts` asks "Unlock anyway?" when no account of
+the window syncs, and names the account that syncs when one does (tests NV1-NV9). This item is done when #400 merges.
+
 ## 2. *Run with Secrets* closes its terminal as the command ends
 
 A short command (`echo`) opens the masked terminal, runs, and the terminal is gone before a person can read the output

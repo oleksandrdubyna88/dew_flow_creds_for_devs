@@ -23,7 +23,10 @@ with changes). The commit is in every file name.
 ## 2. Install
 
 **On the PC.** VS Code → Extensions → `...` → *Install from VSIX…* → the pilot VSIX → reload the window. It replaces the
-Marketplace version. It has the same version number, so VS Code does not update it back by itself.
+Marketplace version. Then right-click CredsForDevs in Extensions and clear **Auto Update**. The pilot has the version number
+of the Marketplace build it was made from, so VS Code keeps it only until the Marketplace publishes a newer version. On
+2026-11-29 the Marketplace's 1.24.2 replaced pilot 1.24.1 with no message, and the restarts after that ran the Marketplace build
+(F-M7-5). To check: the extension's name in Extensions is *CredsForDevs (Remote Bridge pilot)*.
 
 **On the server.** Copy the `linux-x64` folder (for example with `scp -r`), then, as the login that runs Claude Code:
 
