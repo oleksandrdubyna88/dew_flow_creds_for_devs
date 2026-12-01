@@ -530,7 +530,7 @@ jobs:
 
   # Same shape as server-release, and here for the same reason: the defect was at all three sites,
   # so the fix is at all three. Fixing only the one that was noticed is the failure
-  # .agents/conventions/common/security.md calls "a measure applied at SOME of its sites".
+  # .agents/conventions/common/one-road-in.md ("A decision lives on one road in") names: a measure applied at only SOME of its sites.
   cli-release:
     name: publish cli release
     needs: [cli-binaries, cli-sign]
