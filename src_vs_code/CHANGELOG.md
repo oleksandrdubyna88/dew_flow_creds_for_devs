@@ -33,6 +33,32 @@ What the new flow does, when a later release turns it on:
 The `creds` and `creds-mcp` clients of this release look for that note when `CREDS_BROKER_SOCKET` is not set. While the flow is
 off no note is written, so they work as before, and the pasted setup block still wins over a note.
 
+### Changed — the idle auto-lock is 12 hours by default
+
+`credSshManager.autoLockMinutes` is **720** (12 hours) by default; it was 60. The owner asked for it on 2026-11-27: with 60, a
+vault that nobody used for an hour locked, and a lock ends every SSH login window and closes every Remote Bridge, so an agent's
+work stopped after an hour of quiet. A value that you set yourself does not change. To keep the old behaviour, set it to `60`
+(or use *Set Auto-Lock…*). What this costs: on a computer that you leave unlocked, the cached master key stays in memory up to
+12 idle hours instead of one. Closing VS Code still locks, and *Lock Vaults* still locks at once.
+
+### Changed — an account icon is green while the vault is unlocked
+
+The account icon in the tree is green while the vault is unlocked, and grey while it is locked (the owner, 2026-11-27). Before,
+it was green only when sync could run with nobody there (a sync location AND a stored Sync PIN), so an account with no sync
+location stayed grey while the vault was open, and the tree did not show whether the vault was open. What sync still lacks is
+still the sentence on the account row, and *Sync* still reports it.
+
+### Fixed — a lock can be opened on a computer where no account syncs
+
+*Unlock Vault…* reads the vault from the account's sync location. With no location it said `No vault stored for … yet.` and
+stopped, so on a computer where no account syncs, a lock (the command or the idle auto-lock) stayed until every VS Code window
+was closed, and with it every SSH login window stayed ended (found in the owner's check, 2026-11-27). Now, when the vaults are
+locked and NO account of the window has a sync location, *Unlock Vault…* asks once ("No account in this window syncs, so there
+is no PIN or security key to check. Unlock anyway?") and *Unlock* opens the lock. No key is made. When another account syncs,
+the sentence names it: that account's vault is what the lock opens with. An account that has a location but no vault yet
+answers as before. What this costs: on such a computer, a person at the keyboard opens the lock with one click. The lock there
+guards no stored key, and a restart of VS Code already cleared it.
+
 ## [1.24.2] — 2026-11-27 — Changed — security — the list answers name no node that the agent may not view: dependsOn, folder, command references, parent
 
 ### Changed — security — the list answers name no node that the agent may not view (N1, N4, N5, N6)

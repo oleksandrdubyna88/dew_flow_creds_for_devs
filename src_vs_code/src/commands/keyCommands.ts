@@ -27,6 +27,7 @@ import { showRecoveryCodeView } from '../recoveryCodeView';
 import { isRecoveryCodeError } from '../recoveryCode';
 import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
+import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, unlockWithNoVault } from '../noVaultUnlock';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
   readonly lockNow: (notice: string) => void;
@@ -348,7 +349,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
     const transport = transports.forAccount(account);
     const raw = transport === undefined ? undefined : await transport.readVault(account);
     if (raw === undefined) {
-      void vscode.window.showErrorMessage(`No vault stored for ${account.email} yet.`);
+      await unlockWithNoVault(account.email, noVaultHost(host, account));
       return;
     }
     try {
@@ -412,4 +413,25 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       'Vaults locked. Background sync is paused until you unlock; your saved credentials still work locally.',
     );
   });
+}
+
+/** What `unlockWithNoVault` reads and does, from this window: the locations come from settings, so no read goes out. */
+function noVaultHost(host: KeyCommandsHost, account: StoredAccount): NoVaultUnlockHost {
+  const { refreshReadiness, storage, transports, vaultKeys } = host;
+  return {
+    facts: () => ({
+      locked: vaultKeys.isLocked(),
+      pickedHasLocation: transports.forAccount(account) !== undefined,
+      syncedEmails: storage
+        .getAccounts()
+        .filter((other) => other.accountId !== account.accountId && transports.forAccount(other) !== undefined)
+        .map((other) => other.email),
+    }),
+    confirm: async () =>
+      (await vscode.window.showWarningMessage(NO_VAULT_CONFIRM, { modal: true }, NO_VAULT_UNLOCK)) === NO_VAULT_UNLOCK,
+    unlock: () => vaultKeys.unlockWithNothingToCheck(),
+    refresh: refreshReadiness,
+    say: (kind, text) =>
+      void (kind === 'info' ? vscode.window.showInformationMessage(text) : vscode.window.showErrorMessage(text)),
+  };
 }
