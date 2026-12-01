@@ -1,7 +1,7 @@
 # Side findings of the Remote Bridge pilot check (2026-11-27)
 
 > Status: **not started, a stub, 2026-11-27.** Found during the owner's check of the 72-hour slice (M7,
-> [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md), *M7 record*). All three are older than the slice; the slice's own
+> [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md), *M7 record*). All of them are older than the slice; the slice's own
 > findings (F-M7-1, F-M7-3) stay in that plan.
 
 ## 1. Lock is one-way on a computer with no sync location (F-M7-2)
@@ -39,6 +39,16 @@ passes `shell: false`, and `spawn` gets the path as one argument of an argv list
 it. Read on 2026-12-01: it looks like a false positive. `main` requires every conversation resolved, so #392 cannot merge while it
 is open. Before the merge: the owner dismisses the alert as a false positive (or says how), and the thread is resolved.
 
+## 5. The integration check "leg 0: the master … are gone" can fail by a race
+
+CI run 46742035117 (#392, 5b2d11a6, a docs-only commit, 2026-12-01) failed the required job *typecheck · test · package* on one
+check: `leg 0: the master, its session and K1 are gone` with `{"error":null,"alive":[],"masterAlive":true,"gone":true}`. It passed
+on the seven runs before it. `endServer` (`src_vs_code/scripts/itestServing.cjs:172`) sends SIGTERM to `clients` (the master), but
+`noneAlive` waits only for `list` (the listener's descendants), so the check in `src_vs_code/scripts/itestListenerStop.cjs:93` can
+read the master while it is still stopping. The job was re-run.
+
+Fix idea: `endServer` waits for `clients` too (the same TERM → KILL steps for `[...list, ...clients]`), each by its recorded start time.
+
 ## Test plan
 
 - 1: a fake transport with no location: lock, then unlock → the lock is cleared after the gesture (or the list leaves the account out,
@@ -47,6 +57,8 @@ is open. Before the merge: the owner dismisses the alert as a false positive (or
 - 3: on Windows, a bash script's path given to WSL's `bash` is a `/mnt/<drive>/…` path, or the run says that no bash is usable.
 - 4: none (a decision on an alert); the existing `dbContainerCommand` tests hold that the build runs with `shell: false`, if they do,
   and one is added if they do not.
+- 5: a client that ignores SIGTERM for 1 s: `endServer` answers only after it is gone (or after the KILL), and `alive(master)` is
+  false at the check. RED first: the same client with today's `endServer` is still alive at the answer.
 
 ## Definition of done
 
