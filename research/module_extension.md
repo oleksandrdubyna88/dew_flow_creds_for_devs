@@ -3136,6 +3136,41 @@ is the GENERAL unlock — `unlockPlan` decides between a key touch, a typed PIN,
 between them — and labelled for the key, a person with no key reads it as "not for me" and
 presses the other one.
 
+**An account with no vault (2026-12-01).** The unlock reads the vault from the account's sync location; with
+none (`transports.forAccount` is `undefined`) or no file there, `noVaultUnlock.ts` (pure) decides. Its facts come from
+`noVaultHost` in `keyCommands.ts`: the picked account's location from settings, and the vault file of the picked
+account and of every other account of the window, each read through its transport (`readVault`, a network read
+for a vault server). Each file is `absent` (no transport, or no file), `present`, or `unknown` (the read threw, for
+example a server that is offline). An `unknown` vault never counts as no vault. The first rule that holds answers:
+
+| Facts | Answer |
+|---|---|
+| not locked | `No vault stored for <email> yet.`, with or without the location (`noVaultSentence`), as before |
+| the picked account's vault is `present` or `unknown` now | an error: the vault changed while the person was asked; run *Unlock Vault…* again |
+| another account's vault is `unknown` | an error naming those accounts: the lock is not opened without a check |
+| another account's vault is `present` | an error naming the accounts that have a vault: their vault is what the one shared lock opens with |
+| locked, and every vault is `absent` (with a location or without) | a modal, *Unlock anyway?* with one button; the facts are read again after it; *Unlock* → `VaultKeys.unlockWithNothingToCheck()` (the lock's bookkeeping only, no key), a message, a repaint |
+
+A location with no file there is the same as no location (NV1b): Sync makes the vault later, and asks for the PIN
+then. Before it, a computer where no account syncs had no way out of a lock but closing every window (the owner's
+pilot check, 2026-11-27). The lock is in memory only, so a restart of VS Code already cleared it; the modal gives
+a person at the keyboard nothing more. The tests: `noVaultUnlock.test.ts` (NV1-NV9, NV11, NV12).
+
+**Every lock repaints (2026-12-01).** `repaintOnLock` (`lockNow.ts`, wired in `registerKeyCommands`) hooks
+`refreshReadiness` to `VaultKeys.onDidLock`, so every lock repaints: *Lock Vaults*, the idle timer, and a corporate
+deactivation, which locks through `evictAndLock` and skips `lockNow` (its row kept the green unlocked icon; CodeRabbit,
+#400). `lockNow` itself no longer repaints. A repaint that fails is written to the diagnostic log (source `lock`); the
+rows then wait for the next sync cycle. The tests: `lockNow.test.ts`, `commandWiring.test.ts` W1.
+
+**A new sync location forgets the cached key (2026-12-01).** `syncLocationChange.ts` (pure), called by *Set Sync
+Location…* (`accountCommands.ts`). A key cached from the vault at the old place, checked against the vault at the new
+place, fails the signature check, and the sync says the file was tampered with. So the change reads the saved location
+when it is made (not before the dialogs), saves the new one, and when it is another place forgets the cached key of
+every account with that email (the location is kept per email). One place has one spelling: a trailing slash, and the
+case of a URL's scheme and host, do not count; a URL's path and query do, because the transport sends them as saved.
+Changes run one after the other in the window (a promise queue), so two at once never compare with a place the other is
+replacing. The tests: `syncLocationChange.test.ts` (SL1-SL8), `commandWiring.test.ts` W3, W4.
+
 ### The two viewers share their arithmetic (audit A1)
 
 `viewerOptions.ts` (pure): the field-to-secret ladder both viewers used to carry twice is one

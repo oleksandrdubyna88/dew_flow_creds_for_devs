@@ -2147,7 +2147,7 @@ item), `package.json` descriptions (per setting) and exported constants (`KEYS_S
 |---|---|
 | `vaultKeysLock.test.ts` (+5, and one renamed) | *an answer given across a lock is said in the agent log* (`"prod": answered "Allow for 10 minutes" after the vaults were locked — allowed once, no window was opened`) and *with no lock in between logs no fence line* · *a lock listener subscribed BEFORE the agent's that throws does not stop the agent's windows ending* (`rig` takes a `subscribeFirst` hook; the error is in `StubEventEmitter.reported`) · *lockNow ends the SSH windows* (`makeLockNow` over the real `VaultKeys`) · *a lock after VaultKeys is disposed is harmless* · the unlock guard is renamed *an unlock opens no window of its own* and drops `storePin` (the interactive unlock is used because the silent route refuses while locked; `typed` answers its prompt) |
 | `sshAgentManagerRow.test.ts` (+7) | the `fenced-key` log line · *a lock with a key loaded writes the reason line* · *a lock with no key loaded is silent: no log line and no output channel* (the world counts `channels`) · *a lock after the manager is disposed is harmless* · *the row shows the end on BOTH clocks* (wall set back after five minutes → the monotonic end, `W+7`) and *the wall deadline when it is the earlier end* · *a window that has ended but is still in the book is dropped and the row repainted, even when no timer is pending* (delay 0) |
-| `lockNow.test.ts` (4, new) | `makeLockNow` with recording fakes: lock, then close forms, repaint, say — in that order · the notice as told · the closed forms named · every call locks again |
+| `lockNow.test.ts` (6) | `makeLockNow` with recording fakes: lock, then close forms, say — in that order · the notice as told · the closed forms named · every call locks again · `repaintOnLock`: every lock event repaints, and disposing it stops that · a repaint that fails is written to the log, never an unhandled rejection (#400) |
 | `addKeyToAgentReference.test.ts` (+2) | Remove from SSH Agent on a connection unloads the KEY; on a dangling reference it unloads nothing and now says so (it used to return silently — the three handlers share `keyRowOrWarn`) |
 | `treeRowText.test.ts` (1 rewritten) | the window text is not filter text, asserted on the REAL filter (`nodeHaystack` / `matchesTerms`), not on `describeTarget`, which it never went through |
 
@@ -2803,6 +2803,29 @@ SIGKILL still leaves its listener, what it forked, the bridge's `ssh` and one fo
 No test of the suite ends a real `ssh` with exit code 0 while its text holds the verification line: X9 to X14 answer through the stand-in of the runner. That a real client's run of this kind goes on through the two roads is E3's M5 (h), with (g) of the same run as its control (the same text with exit code 255). The smoke (section 10) has no such leg: its leg 1 ends with 0 and prints no such line, its leg 2 ends with 255.
 
 **Step 11 on the release commit (2026-11-27, `a63dee35`, extension 1.24.0).** The whole set of the real runs ran once more, from a fresh checkout of the merged release commit and before the tag, and passed with 0 FAIL, nothing repeated: the rig 1735 `ok`, M11 656, M10 41 (9 on the host, 32 inside), M13 25, test 34 on the older client 8 `ok` (its child 21 tests, 18 pass, 0 fail, 3 skipped) and on the newer client 21 of 21, with the shared rules at `cd19c173`. The one counterpart record that differs from the run on `89a9667e` is `m7-c-collision-k1` (5 authentication attempts, was 4), from the per-connection counter of #394. The numbers and the reading are in `research/PLAN_person_roads_pin_host_key.md`, §10.5.
+
+## A lock on a computer where no account has a vault (2026-12-01)
+
+| Suite | Tests (the guarantee) |
+|---|---|
+| `noVaultUnlock.test.ts` (12) | **NV1, NV1b** locked with no account holding a readable vault asks, also when a location is set but holds no vault file · **NV2** another account with a vault names it and never opens · **NV3** not locked opens nothing · **NV4** *Unlock* opens the lock, repaints, says so · **NV5** Cancel opens nothing and says nothing · **NV6** an account with a vault: no modal, no unlock, the sentence names it · **NV7** a vault appears on another account while the modal is open: the second read refuses · **NV8** not locked: the sentence names the missing step (a location, or a first *Sync Now*) · **NV9** on a real `VaultKeys`: `lock()` then `unlockWithNothingToCheck()` clears the lock and caches no key · **NV11** another vault that cannot be read now is not "no vault": refused, named · **NV12** the picked account's own vault appears or cannot be read during the modal: refused |
+
+The command's flow runs through its host (`NoVaultUnlockHost`); the VS Code modal and messages themselves are
+the host's lines in `keyCommands.ts`, not driven here (no VS Code host in the unit run).
+
+## Shared with me: Decline All; the sync location URL check; the hourly no-sync warning (2026-12-01)
+
+| Suite | Tests (the guarantee) |
+|---|---|
+| `shareDeclineAll.test.ts` (DA1-DA6) | every share is tried in order; a failure does not stop the rest; the counts and the first error; the question names the count (singular and plural) and the sender when there is one; the closing sentence is info when all went, an error with the counts when not |
+| `vaultServerProbe.test.ts` (VP1-VP10) | the probe reads `<url>/api/health` (trailing slashes trimmed); the real vault server body passes; the coai hub's 200 body, a non-JSON body and an unreadable body are refused; a vault server reporting `unhealthy` asks; no DNS record, a timeout and a refused connection are each said in words, with "not saved" |
+| `syncLocationChange.test.ts` (SL1-SL8) | a new sync location (or a first one) forgets the account's cached key, so the next sync does not check another vault with it and call it tampered; the same place again (a trailing slash, a URL's case) keeps the key, and the location is still saved; the saved location is read when the change is made (SL4); every account with the email forgets its key (SL5); the case of a URL path is another place (SL6); two changes at once run one after the other, the second reading the place the first saved (SL7); another URL query is another place (SL8) |
+| `commandWiring.test.ts` (W1-W4) | the CodeRabbit fixes on #400 through the command registration, each red without its production line: any lock repaints the rows (a corporate deactivation skips *Lock Vaults*); *Decline All* counts a share it could not remove as not declined, with the reason; *Set Sync Location…* compares with the place saved while its dialog was open and forgets the key of every account with the email; the same place keeps the keys |
+| `syncLocationNag.test.ts` (SN1-SN5) | only accounts with no location are named; one and several accounts read right and say the data can be lost; the timer values (60 minutes, the first after one) and the button |
+| `promptSites.test.ts` | the five new prompts (the unlock question, the URL check's warning, the hourly notification and its account pick, *Decline All*) are person-only rows; the count is 177 |
+
+The commands' VS Code wiring (`accountCommands.ts` `serverAccepted` and `nagOnce`, `shareCommands.ts` `declineAllOf`)
+is not driven here, like every command (no VS Code host in the unit run).
 
 ## What none of them covers
 

@@ -206,3 +206,18 @@ test('the deduped team view counts one person at one location once', async () =>
 
   assert.equal(w.manager.team.length, 1, 'two accounts seeing one shared folder is one colleague');
 });
+
+test('a strict removal (Decline All) says why a share could not be removed, and removes nothing', async () => {
+  // CodeRabbit, #400: the plain removal returns quietly when the account is gone or has no sync location, and
+  // Decline All counted that quiet return as a declined share. The share stayed on the server.
+  let removed = 0;
+  const w = world({
+    transports: { a1: undefined },
+  });
+  await assert.rejects(() => w.manager.removeOwnShareOrThrow(share('gone-account', 's1', 1), 'declined'), /no longer in this window/);
+  await assert.rejects(() => w.manager.removeOwnShareOrThrow(share('a1', 's2', 1), 'declined'), /me@corp\.com has no sync location/);
+
+  const live = world({ transports: { a1: { removeShare: () => { removed += 1; return Promise.resolve(); } } } });
+  await live.manager.removeOwnShareOrThrow(share('a1', 's3', 1), 'declined');
+  assert.equal(removed, 1, 'a share with a live account and location is removed');
+});
