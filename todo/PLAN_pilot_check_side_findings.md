@@ -17,7 +17,8 @@ Fix ideas (none chosen): an unlock with no vault file clears the lock after a pe
 the Sync PIN, and neither exists then); or the list shows only accounts with a vault and says why the others are missing.
 
 **Fixed on PR #400 (2026-12-01), the first idea:** `src_vs_code/src/noVaultUnlock.ts` asks "Unlock anyway?" when no account of
-the window syncs, and names the account that syncs when one does (tests NV1-NV9). This item is done when #400 merges.
+the window syncs, and names the account that syncs when one does (tests NV1-NV9). **Done:** #400 merged 2026-12-01 (2c67b373),
+and #392 took it with NV10 (the unlock brings a closed bridge back).
 
 ## 2. *Run with Secrets* closes its terminal as the command ends
 
@@ -30,12 +31,22 @@ rather than vanishing). Seen on Windows, VS Code, 2026-11-27.
 The run typed `bash 'c:\Users\…\keys\<pid>\script-<id>.sh'` into PowerShell. On this PC `bash` is WSL's, which reads the backslashes
 as escapes: `No such file or directory`. The trust modal before it still recorded the first run, so an agent's bridged run worked.
 
+## 4. An open CodeQL thread on #392 blocks its merge
+
+Code scanning alert 80 (2026-11-26, "Unsafe shell command constructed from library input") sits on
+`src_vs_code/src/commands/dbContainerCommand.ts:29`: the recipe path built from `extensionPath` reaches `runBounded`. That call
+passes `shell: false`, and `spawn` gets the path as one argument of an argv list (`containerDb.ts` `buildArgv`), so no shell reads
+it. Read on 2026-12-01: it looks like a false positive. `main` requires every conversation resolved, so #392 cannot merge while it
+is open. Before the merge: the owner dismisses the alert as a false positive (or says how), and the thread is resolved.
+
 ## Test plan
 
 - 1: a fake transport with no location: lock, then unlock → the lock is cleared after the gesture (or the list leaves the account out,
   by the fix chosen). RED first.
 - 2: the masked terminal stays open after the child ends until a key or a close (a test on the pseudo-terminal's `close`).
 - 3: on Windows, a bash script's path given to WSL's `bash` is a `/mnt/<drive>/…` path, or the run says that no bash is usable.
+- 4: none (a decision on an alert); the existing `dbContainerCommand` tests hold that the build runs with `shell: false`, if they do,
+  and one is added if they do not.
 
 ## Definition of done
 
