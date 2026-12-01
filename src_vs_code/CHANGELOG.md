@@ -21,6 +21,17 @@ it was green only when sync could run with nobody there (a sync location AND a s
 location stayed grey while the vault was open, and the tree did not show whether the vault was open. What sync still lacks is
 still the sentence on the account row, and *Sync* still reports it.
 
+### Fixed — a lock can be opened on a computer where no account syncs
+
+*Unlock Vault…* reads the vault from the account's sync location. With no location it said `No vault stored for … yet.` and
+stopped, so on a computer where no account syncs, a lock (the command or the idle auto-lock) stayed until every VS Code window
+was closed, and with it every SSH login window stayed ended (found in the owner's check, 2026-11-27). Now, when the vaults are
+locked and NO account of the window has a sync location, *Unlock Vault…* asks once ("No account in this window syncs, so there
+is no PIN or security key to check. Unlock anyway?") and *Unlock* opens the lock. No key is made. When another account syncs,
+the sentence names it: that account's vault is what the lock opens with. An account that has a location but no vault yet
+answers as before. What this costs: on such a computer, a person at the keyboard opens the lock with one click. The lock there
+guards no stored key, and a restart of VS Code already cleared it.
+
 ## [1.24.2] — 2026-11-27 — Changed — security — the list answers name no node that the agent may not view: dependsOn, folder, command references, parent
 
 ### Changed — security — the list answers name no node that the agent may not view (N1, N4, N5, N6)

@@ -348,6 +348,15 @@ export class VaultKeys {
     void vscode.window.showWarningMessage(standing);
   }
 
+  /**
+   * A person opened the lock where there is nothing to check: no account of the window syncs, so there is no
+   * vault, no wrap and no key (`noVaultUnlock.ts` decides when). The same bookkeeping as an interactive unlock;
+   * no key is made or cached.
+   */
+  unlockWithNothingToCheck(): void {
+    this.lockState.noteUnlocked(Date.now());
+  }
+
   /** The user touched a stored secret. Postpones auto-lock; does not unlock anything. */
   noteUserActivity(): void {
     this.lockState.noteUserActivity(Date.now());
