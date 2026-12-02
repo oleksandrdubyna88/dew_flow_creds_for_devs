@@ -28,7 +28,7 @@ import type { EntityMetadata } from './types';
  * forwards nothing. That is how this survived a review: there is no error to notice, and the
  * unit test asserting `-A` is in the argv was green the entire time. It proved the flag was
  * SENT. Whether anything received it is a fact about a different process. See the shared rule
- * <i>A measure you have not OBSERVED working is a comment</i>.</p>
+ * <i>A delegated control is a request until observed</i> (`common/one-road-in.md`).</p>
  *
  * <p><b>Both substitutions happen only when the entity asks for agent forwarding</b>, because
  * that is the only case where either is load-bearing and both cost something elsewhere: the

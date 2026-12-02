@@ -15,6 +15,7 @@ import { showEntityForm } from '../entityFormPanel';
 import { SharePayload } from '../types';
 import { serializeFields } from '../entityFields';
 import { admitLeaving, isNotForExport } from '../exportScope';
+import { DECLINE_ALL, declineAll, declineAllQuestion, declineAllSentence } from '../shareDeclineAll';
 export interface ShareCommandsHost {
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
   readonly shareInbox: ShareInbox;
@@ -171,4 +172,51 @@ export function registerShareCommands(host: ShareCommandsHost): void {
   register('credSshManager.acceptAllShares', async () => {
     await shareInbox.acceptMany([...sharing.ownShares]);
   });
+
+  register('credSshManager.declineAllFromSender', async (target) => {
+    const element = asElement(target);
+    if (element?.kind !== 'sharedSender') {
+      return;
+    }
+    await declineAllOf(sharing, sharing.ownShares.filter((s) => s.item.fromEmail === element.email), element.email);
+  });
+
+  register('credSshManager.declineAllShares', async () => {
+    await declineAllOf(sharing, [...sharing.ownShares], undefined);
+  });
+}
+
+/** True while a Decline All runs: a second click is told so, not run beside it (coai, 2026-12-01). */
+let declining = false;
+
+/** One modal with the count, then each share removed on its own (`shareDeclineAll.ts`), under a progress notification. */
+async function declineAllOf(
+  sharing: SharingManager,
+  shares: SharingManager['ownShares'],
+  fromEmail: string | undefined,
+): Promise<void> {
+  if (shares.length === 0) {
+    return;
+  }
+  const confirmed = await vscode.window.showWarningMessage(declineAllQuestion(shares.length, fromEmail), { modal: true }, DECLINE_ALL);
+  if (confirmed !== DECLINE_ALL) {
+    return;
+  }
+  if (declining) {
+    void vscode.window.showInformationMessage('Decline All is still running.');
+    return;
+  }
+  declining = true;
+  let result: Awaited<ReturnType<typeof declineAll>>;
+  try {
+    result = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Declining ${shares.length} shared item(s)…` },
+      () => declineAll(shares, (share) => sharing.removeOwnShareOrThrow(share, 'declined')),
+    );
+  } finally {
+    declining = false;
+  }
+  void sharing.reload();
+  const said = declineAllSentence(result);
+  void (said.kind === 'info' ? vscode.window.showInformationMessage(said.text) : vscode.window.showErrorMessage(said.text));
 }

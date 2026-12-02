@@ -3136,6 +3136,42 @@ is the GENERAL unlock — `unlockPlan` decides between a key touch, a typed PIN,
 between them — and labelled for the key, a person with no key reads it as "not for me" and
 presses the other one.
 
+**An account with no vault (2026-12-01).** The unlock reads the vault from the account's sync location; with
+none (`transports.forAccount` is `undefined`) or no file there, `noVaultUnlock.ts` (pure) decides. Its facts come from
+`noVaultHost` in `keyCommands.ts`: the picked account's location from settings, and the vault file of the picked
+account and of every other account of the window, each read through its transport (`readVault`, a network read
+for a vault server). Each file is `absent` (no transport, or no file), `present`, or `unknown` (the read threw, for
+example a server that is offline). An `unknown` vault never counts as no vault. The first rule that holds answers:
+
+| Facts | Answer |
+|---|---|
+| not locked | `No vault stored for <email> yet.`, with or without the location (`noVaultSentence`), as before |
+| the picked account's vault is `present` or `unknown` now | an error: the vault changed while the person was asked; run *Unlock Vault…* again |
+| another account's vault is `unknown` | an error naming those accounts: the lock is not opened without a check |
+| another account's vault is `present` | an error naming the accounts that have a vault: their vault is what the one shared lock opens with |
+| locked, and every vault is `absent` (with a location or without) | a modal, *Unlock anyway?* with one button; the facts are read again after it; *Unlock* → `VaultKeys.unlockWithNothingToCheck()` (the lock's bookkeeping only, no key), a message, a repaint |
+
+A location with no file there is the same as no location (NV1b): Sync makes the vault later, and asks for the PIN
+then. Before it, a computer where no account syncs had no way out of a lock but closing every window (the owner's
+pilot check, 2026-11-27). The lock is in memory only, so a restart of VS Code already cleared it; the modal gives
+a person at the keyboard nothing more. The unlock fires `onDidUnlock` as an interactive one does, so a Remote Bridge that the lock closed comes back (NV10).
+The tests: `noVaultUnlock.test.ts` (NV1-NV12).
+
+**Every lock repaints (2026-12-01).** `repaintOnLock` (`lockNow.ts`, wired in `registerKeyCommands`) hooks
+`refreshReadiness` to `VaultKeys.onDidLock`, so every lock repaints: *Lock Vaults*, the idle timer, and a corporate
+deactivation, which locks through `evictAndLock` and skips `lockNow` (its row kept the green unlocked icon; CodeRabbit,
+#400). `lockNow` itself no longer repaints. A repaint that fails is written to the diagnostic log (source `lock`); the
+rows then wait for the next sync cycle. The tests: `lockNow.test.ts`, `commandWiring.test.ts` W1.
+
+**A new sync location forgets the cached key (2026-12-01).** `syncLocationChange.ts` (pure), called by *Set Sync
+Location…* (`accountCommands.ts`). A key cached from the vault at the old place, checked against the vault at the new
+place, fails the signature check, and the sync says the file was tampered with. So the change reads the saved location
+when it is made (not before the dialogs), saves the new one, and when it is another place forgets the cached key of
+every account with that email (the location is kept per email). One place has one spelling: a trailing slash, and the
+case of a URL's scheme and host, do not count; a URL's path and query do, because the transport sends them as saved.
+Changes run one after the other in the window (a promise queue), so two at once never compare with a place the other is
+replacing. The tests: `syncLocationChange.test.ts` (SL1-SL8), `commandWiring.test.ts` W3, W4.
+
 ### The two viewers share their arithmetic (audit A1)
 
 `viewerOptions.ts` (pure): the field-to-secret ladder both viewers used to carry twice is one
@@ -4088,8 +4124,10 @@ flips it). The pieces, in the order a call meets them:
   4. *The refusal before the dialog* (V5). `wallSuppliersOf(vault, { profiles, platform })` (both required, so a wiring that forgets them does not compile) answers the agent-forwarding refusal first and then, for a database entry whose client has no served row on this system, `{ code: 'not_supported', message: BRIDGE_USE_REFUSED(name), detail: DR1 }`, reading the entry's details and never the stored connection.
      `Refusal` has an optional `detail`, `usable` hands it to `respondError`, and the journal holds DR1 for the agent's generic body; the grant of the call is dropped and nobody is asked. The gate in `run` stays (asked twice). **No production code wires a wall yet** (E2.2 wires it, through this function, with the production table and `process.platform`); the scenarios' wall is built by the same function. *Observed, not as the spec's §S7.8 reads:* a bridged token call rides a grant of its own, so the token lives on and a second call with it is refused the same way before the dialog; it is not answered as an unknown token.
      Tests: `dbCliLauncher.test.ts` (Q1-Q3, Q11b, Q12, Q12b, Q13), `bridgedDbProfile.test.ts` (DP14, DP14b, DP18, DP18b, DP19), `bridgedDbClient.test.ts` (DC1-DC13), `bridgedDbDoors.test.ts` (DG5-DG11, DC13, DG2b) over `bridgedDbQueryWorld.ts`, `bridgeWallSource.test.ts` (BW3).
-  5. *What is served* (V8, `BRIDGED_DB_PROFILES` in `bridgedDbProfile.ts`). The row `sqlcmd`/`linux` serves the ODBC client (`odbc-sqlcmd`) at two recorded builds, each with the driver its legs ran on:
-     `17.11.0001.1` `Linux` with the driver 17.11.1.1, and `18.7.0001.1` `Linux` with 18.7.1.1 (the record: CI run 45390171118 at 35d59423; the production run 45397047469 on the turning commit). The ODBC
+  5. *What is served* (V8, `BRIDGED_DB_PROFILES` in `bridgedDbProfile.ts`). The row `sqlcmd`/`linux` serves the ODBC client (`odbc-sqlcmd`) at three recorded builds, each with the driver its legs ran on:
+     `17.11.0001.1` `Linux` with the driver 17.11.1.1, and `18.7.0001.1` `Linux` with 18.7.1.1 (the record: CI run 45390171118 at 35d59423; the production run 45397047469 on the turning commit), and
+     `18.7.0001.1` `Linux` with 18.7.2.1 (the record: CI run 46769962967 at 6fec3c19, the owner's decision of 2026-12-02, after Microsoft's repository moved the driver; since then the ubuntu-24.04 job installs
+     18.7.1.1 by its package version, `ODBC_DRIVER_PIN`, and ubuntu-latest takes the repository's driver, so that each served build has its job in the lock, DP22). The ODBC
      client's authentication lives in its driver library, which its version line does not name (L11), so the check also reads the `Driver=` path of *ODBC Driver 17/18 for SQL Server* from the ODBC configuration
      the bridged environment gives it (`/etc/odbcinst.ini`), binds the driver file's real path, size and modification time beside the executable's, and reads the driver's version from the file's name
      (`libmsodbcsql-18.7.so.1.1` is 18.7.1.1). A driver it cannot find or read is DR7; a kept verdict is dropped when its driver changes. On Windows no `sqlcmd` row is served, so a bridged query is refused by the gate first (DR1) and the check is never asked; were a row served there, the driver lookup would find no file to bind (the drivers are in the registry) and the ODBC client would be DR7.
@@ -4306,6 +4344,37 @@ characters (one `_` for a run, forty code points at most), so every line about a
 ceiling that means a loop (`asking` and `silent`; a `busy` answer and the dialog budget write no line) and the handler-failure line of
 `unanswered`, read `— bridge=<name>` from `auditGrantMark(bridge)` with the context the door handed `handle` (the one that keys the
 window the first was refused in), and `—` off a bridge; the handler-failure line's classification does not move.
+
+**The 72-hour slice of the scoped Remote Bridge (change 11.1, 2026-11-25 to 11-27; PR #392; plan `todo/PLAN_remote_bridge_scoped.md`,
+*The 72-hour slice*).** Built for one setup (one Windows laptop, one Ubuntu login, one bridge), and **off in every build that ships**:
+
+- *The switch* (`bridgeFlowSwitch.ts`, §4.5). `BRIDGE_FLOW_ENABLED = false`. `registerAgentCommands` reads `host.bridgeFlow ??
+  BRIDGE_FLOW_ENABLED`; production hands no `bridgeFlow`, the person-roads world hands `true`. Off: *Open Remote Bridge…* is
+  `legacyBridgeOpen.ts` (the released road: a token minted, `ssh -R` to the MAIN broker port, the setup block offered), *Close* is
+  `bridges.stop`, nothing is restored, and the context key `credSshManager.bridgeFlow` keeps *Prepare Database Container* out of the
+  palette. `bridgeFlowSwitch.test.ts` holds the constant `false` and `package.json` without `activationEvents` (D19); E4.1 flips both.
+  The release gate's row rigs (`itestPinnedRoads.cjs` `openLeg`) open the road that ships (`bridgeFlow: false`).
+- *S1, the open* (`scopedBridgeOpen.ts`). `connectScoped` opens a listener of the bridge's own (`agentServer.openBridgeListener`, a
+  port and a 32-byte key, behind E1's wall), forwards a fresh socket path to THAT listener, and `bridgeNoteWriter.ts` writes the note
+  (`{socket, port, brokerPort, key, serverName, openedAt}`) with a one-shot `ssh` (`buildNoteArgv`, the note on stdin, never in argv)
+  into `~/.creds-for-devs/bridge/<id>.json`: `umask 077`, a hidden temp file, then `mv`, and only when the forwarded socket is the
+  login's own with mode 600 (`noteWriteCommand`). The person picks the scope first (`pickScope`, every bridgeable entry of the account).
+- *S2, the session* (`bridgeSession.ts`, `bridgeSessions.ts`, `bridgeOptIns.ts`). One session per bridge, owned by one window
+  (`windowLock.ts`): a fresh socket and key per connection, reconnect with backoff, the note published only if the window still owns
+  the bridge and the vault is unlocked at that moment. Lock revokes, Close cancels and removes the opt-in, and a held reconnect publishes
+  nothing after either. The opt-ins come back at activation and at every unlock (`restoreScopedBridges`). A socket check that finds the
+  socket missing, or a host that refused the saved key (`HostKeyTold.refused`), closes the session.
+- *S3, database clients in a container* (`containerDb.ts`, `containerDbQuery.ts`, `commands/dbContainerCommand.ts`). On Windows a
+  bridged query runs its client with `wslc run --rm --pull never --cap-drop ALL --user 65534:65534`; the password is in a 0600 env file
+  in `storageDir/db-env`, removed in `finally` and swept at activation (`dbContainerAtActivation`). The image is
+  `creds-db-sqlcmd:<sha256(recipe)[0:16]>`, built by *Prepare Database Container* from `containers/db-sqlcmd.Containerfile`. The
+  profile table (`bridgedDbProfile.ts`) has the container as a platform; the ODBC `sqlcmd` row on it is served by CI job
+  `bridged-db-container` (the lock: `scripts/lib/dbServedJobs.cjs`, fail-closed per platform).
+- *S4, stored commands and scripts* (`runSite.ts`, `bridgedRun.ts`, `storedRun.ts`). `decideRunSite`: *Runs on* `windows` runs on this
+  computer, with the `creds://` values in the child's environment and masked output; unset or `linux` runs on the server over the
+  bridge's own SSH entry, a script's body on stdin into `~/.creds-for-devs/run/r.XXXX`, removed on exit. Refused: references or injected
+  variables that would go to the server, macOS, an entry with an SSH link. The site is checked again at the run (`SITE_CHANGED`), and
+  command trust comes before any run.
 
 **A signed envelope without its signature is tampered, not legacy** (`verifyEnvelopeMac`,
 `requireIntactEnvelope`). The envelope MAC exists for one threat, named where it is computed: on a

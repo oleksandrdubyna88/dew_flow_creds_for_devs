@@ -9,7 +9,7 @@ import { EntityMetadata } from '../types';
 
 /**
  * Every place that builds a shell word for a shell WE do not control the parse of (E1.S2 review, F1-sweep;
- * `common/security.md` § "A measure applied at SOME of its sites").
+ * `common/one-road-in.md` § "A decision lives on one road in").
  *
  * <p>Two PowerShell holes were found one at a time by a reviewer: `quoteFor('powershell', …)` doubled only the ASCII
  * `'` (PowerShell also reads U+2018, U+2019, U+201A and U+201B as single quotes), and the Windows `"…"` word of
@@ -103,6 +103,7 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'envProbe.ts', line: 'return `if ($env:${name}) { "${name}: SET (len=$($env:${name}.Length))" } else { "${name}: NOT SET" }`;', parser: 'powershell', vault: 'none', because: 'the name passed isValidEnvName, [A-Za-z_][A-Za-z0-9_]*' },
     { file: 'envProbe.ts', line: 'return `if [ -n "$${name}" ]; then echo "${name}: SET (len=\\${#${name}})"; else echo "${name}: NOT SET"; fi`;', parser: 'posix', vault: 'none', because: 'the same validated name' },
     { file: 'gitRemote.ts', line: 'env.GIT_SSH_COMMAND = `ssh -i "${auth.keyPath}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`;', parser: 'posix', vault: 'none', because: 'git runs it with sh; the key path is materializePrivateKey under the extension storage, the id through safeFileComponent' },
+    { file: 'sshBridge.ts', line: '`{ { [ -S "$s" ] && [ "$(stat -c \'%u %a\' "$s")" = "$(id -u) 600" ]; } || { echo \'${SOCKET_NOT_OWN}\' >&2; exit 3; }; }`,', parser: 'posix', vault: 'none', because: 'the note command\'s socket check (change 11.1, S2): `$s` is a path that passed SAFE_SOCKET_PATH (rooted, [A-Za-z0-9._/-] only) and SOCKET_NOT_OWN is a constant with no quote' },
     { file: 'gitSigningConfig.ts', line: 'commands.push(`git config --global gpg.ssh.program "${WINDOWS_SSH_KEYGEN}"`);', parser: 'cmd-or-powershell', vault: 'none', because: 'a constant path, copied for the person to paste' },
     { file: 'gitSigningConfig.ts', line: '? `$env:SSH_AUTH_SOCK = "${socketPath}"`', parser: 'powershell', vault: 'none', because: 'the agent\'s own pipe name, copied for the person to paste' },
     { file: 'gitSigningConfig.ts', line: ': `export SSH_AUTH_SOCK="${socketPath}"`;', parser: 'posix', vault: 'none', because: 'the agent\'s own socket path, copied for the person to paste' },
