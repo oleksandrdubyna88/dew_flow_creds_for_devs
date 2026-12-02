@@ -1155,7 +1155,7 @@ except the items marked **gap filled**, which a reader should look at first.
 - **Gates.** The coai plan gate: `proceed` (3 findings, all accepted). The coai code gate: `proceed` (3 accepted; 2 rejected with
   reasons). CI is green except the two `bridged PS1 · linux` jobs, which fail on `main` too.
 
-#### M7 record (the owner's check, 2026-11-27, pilot 0462c92; check 8 in part on 2026-12-01; checks 9-10 not run yet)
+#### M7 record (the owner's check, 2026-11-27, pilot 0462c92; check 8 passed 2026-12-02 on pilot d7110e3; checks 9-10 not run yet)
 
 Run by the owner on the Windows PC and the Ubuntu server, by `research/PILOT_remote_bridge_owner_check.md`. The PC's CredsForDevs log
 and the server's sockets were read alongside. Times are UTC.
@@ -1184,6 +1184,14 @@ windows of those restarts logged "kept by another window" (F-M7-1). **Not seen y
 The PC's system log (events 1074, 6005, 6006, read 2026-12-02) shows the last one on 2026-11-30 at 13:35 UTC, under the Marketplace
 build (F-M7-5); nor were the old tmux session's `creds-mcp` and the old note read after a restart. So check 8 as written, a
 Windows *Restart*, is still to run once, on pilot d7110e3.
+
+**Check 8, 2026-12-02, pilot d7110e3: pass** (the owner: "after the restart everything worked"). The bridge was open at 11:19:13 UTC
+(restored at activation). Windows *Restart* (event 1074, "Shutdown Type: restart") at 11:25:00 UTC; the PC's log saw the bridge's
+`ssh` end at 11:25:06. Boot at 11:25:44. VS Code opened at 11:27:30; at 11:27:45 *restoring the bridge*, `open` at 11:27:47, with no
+click; no unlock was logged in that window before the restore. The other window logged "kept by another window" (F-M7-1). On the
+server, read at 11:34 UTC: `~/.creds-for-devs/bridge/` (0700) held one note, mode 0600, written 11:27:48, so the old note was gone.
+From the SAME Claude session on the server as before the restart, `creds_list` listed the four entries in the scope and two runs of
+`pilot-echo` answered exit 0 with `<CREDS_MASKED:CREDS_REF_1>`, with nothing done on the server.
 
 **Findings that the flip must answer** (none is a fault of checks 1-6):
 
