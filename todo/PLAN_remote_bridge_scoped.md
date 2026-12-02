@@ -1155,7 +1155,7 @@ except the items marked **gap filled**, which a reader should look at first.
 - **Gates.** The coai plan gate: `proceed` (3 findings, all accepted). The coai code gate: `proceed` (3 accepted; 2 rejected with
   reasons). CI is green except the two `bridged PS1 · linux` jobs, which fail on `main` too.
 
-#### M7 record (the owner's check, 2026-11-27, pilot 0462c92; checks 8 and 9 on 2026-12-02, pilot d7110e3; check 10 not run yet)
+#### M7 record (the owner's check, 2026-11-27, pilot 0462c92; checks 8-10 on 2026-12-02, pilot d7110e3; check 3 not run)
 
 Run by the owner on the Windows PC and the Ubuntu server, by `research/PILOT_remote_bridge_owner_check.md`. The PC's CredsForDevs log
 and the server's sockets were read alongside. Times are UTC.
@@ -1200,6 +1200,17 @@ Startup is on (`HiberbootEnabled=1`): the Fast Startup narrowing of Q9 did not a
 **the vault was open with no gesture** (the owner: "creds unlocked itself when VS Code opened"), and at 12:00:21 the bridge was
 restored, `open` at 12:00:24; Claude on the server kept its access. This is Q9 as decided (2026-11-06: a reboot clears the hold, and
 the bridge comes back by itself even if it was locked before). See F-M7-6 for why the vault opened.
+
+**Check 10, 2026-12-02, pilot d7110e3: pass** (the owner: "it stayed closed"). *Close Remote Bridge* in the holding window: `closed`
+at 12:06:50 UTC. Windows *Restart* (event 1074, "Shutdown Type: restart") at 12:07:25; boot type 0x0. After VS Code opened (12:09:13),
+neither window logged a restore or an `open`. On the server at 12:11: the note of 12:00:25 and its socket FILE stay, but nothing
+listens on the socket (`ss -lx`), and `creds ls` answers "no CredsForDevs window is running here": the client passes the stale note
+over, as built. (Check 9's *Shut down* is event 1074 "Shutdown Type: power off" at 11:57:33.)
+
+**M7 as run:** checks 1, 2, 4-6, 8 and 10 pass; 7 passes since pilot afee8b0 (it failed as built on 0462c92); 9 is recorded as Q9 decided, with F-M7-6; **3 (a bridged
+database query) was not run**: no SQL Server was at hand on 2026-11-27.
+
+**Findings that the flip must answer** (none is a fault of checks 1-6):
 
 - **F-M7-1 · The holding window keeps a closed bridge.** A window whose vault is locked (by a person or by the idle auto-lock) keeps
   the hold of `bridge-owners/<hash>/holder.json` and its bridge stays down; another, unlocked window logs "kept by another window" and
