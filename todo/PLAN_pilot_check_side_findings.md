@@ -1,6 +1,6 @@
 # Side findings of the Remote Bridge pilot check (2026-11-27)
 
-> Status: **not started, a stub, 2026-11-27.** Found during the owner's check of the 72-hour slice (M7,
+> Status: **items 1, 4 and 5 done (2026-12-02); 2 and 3 open.** Stub of 2026-11-27. Found during the owner's check of the 72-hour slice (M7,
 > [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md), *M7 record*). All of them are older than the slice; the slice's own
 > findings (F-M7-1, F-M7-3) stay in that plan.
 
@@ -38,6 +38,9 @@ Code scanning alert 80 (2026-11-26, "Unsafe shell command constructed from libra
 passes `shell: false`, and `spawn` gets the path as one argument of an argv list (`containerDb.ts` `buildArgv`), so no shell reads
 it. Read on 2026-12-01: it looks like a false positive. `main` requires every conversation resolved, so #392 cannot merge while it
 is open. Before the merge: the owner dismisses the alert as a false positive (or says how), and the thread is resolved.
+
+**Done (2026-12-02):** the owner chose to dismiss it; alert 80 is dismissed as a false positive with that reason, and GitHub resolved its
+thread on #392.
 
 ## 5. The integration check "leg 0: the master … are gone" can fail by a race
 
