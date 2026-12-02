@@ -1,0 +1,98 @@
+# PLAN — every window shows every open bridge, a green dot on an open one, and a Bridges section to close any
+
+> Status: **plan only, nothing implemented yet, 2026-12-02.** Scope: the VS Code extension's Remote Bridge rows and tree (finding F-M7-8 of
+> [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md), and the owner's two asks of 2026-12-02).
+
+## Symptom and goal
+
+The owner's check 10 (2026-12-02, pilot d7110e3): with two VS Code windows on one PC, the window that holds a bridge shows its row as open;
+the other window shows the same row as closed and offers *Open Remote Bridge…*, which only logs "kept by another window" (F-M7-8). The
+owner, 2026-12-02:
+
+1. An open bridge shows as open in **every** VS Code window of the PC.
+2. A **green dot** stands right of the entry's name while its bridge is up.
+3. A **Bridges** section at the very top of the tree (above the Search row). Expanded, it lists **every** active bridge of the PC, whichever
+   window holds it, each with a checkbox; clearing the checkbox closes that bridge.
+
+Done when: in window B (not the holder), the row of a bridge held by window A reads `:bridged`, shows the dot while A's session is `open`,
+offers *Close Remote Bridge*, and that Close (or clearing the checkbox in B's Bridges section) ends A's bridge within one heartbeat plus
+one poll (about 8 s); after it, both windows show it closed.
+
+## Why it happens (verified)
+
+- The row's state is this window's only: `src_vs_code/src/extension.ts:206` `provider.isBridged = … bridgeSessions.has(key) ||
+  bridges.isOpen(key)`; `BridgeSessions.has` (`src_vs_code/src/bridgeSessions.ts:75-78`) reads this window's own map.
+- What windows share today is the owner lock only: `windowOwnership` (`bridgeSessions.ts:26-56`) takes a `WindowLock` in
+  `<storage>/bridge-owners/<sha256(key)[0:32]>/` (`bridgeWiring.ts:42`), whose `holder.json` holds `{ id, at }` beaten every
+  `HEARTBEAT_MS` = 4 s; a holder older than `LOCK_TTL_MS` = 15 s is dead (`windowLock.ts:67-70`). It says nothing of the key or the state.
+- The menu pairs: `:bridged` offers *Close*, `:nobridge` offers *Open* (`treeRowText.ts:207-211`, `package.json` `viewItem` clauses).
+- The root rows: `getChildren` puts `{ kind: 'search' }` first (`treeDataProvider.ts:352`). The tree view is made with
+  `vscode.window.createTreeView` (`extension.ts:231`), so `onDidChangeCheckboxState` is there (engine `^1.93.0`).
+
+## Design
+
+**A board beside each owner lock.** The holding window writes `state.json` = `{ key, state, at }` into the same owner folder:
+at every session state change and at every heartbeat (atomic: a draft, then `rename`, as `WindowLock.write` does). It deletes it when it
+lets the lock go. `key` is `<accountId>:<nodeId>` (no secret: the same ids the tree already persists); `state` is the `SessionState`.
+
+**Every window reads the board** (new `src_vs_code/src/bridgeBoard.ts`, no `vscode`): every 4 s it lists the owner folders and keeps an
+entry only when its `holder.json` is fresh (`now - at < LOCK_TTL_MS`) **and** its `state.json` parses and is not `closed`. A changed
+set repaints the tree. A missing, empty or broken file is "no entry", never a throw.
+
+**The row.** `isBridged` = this window's session, or the old road, or a live board entry. The dot: the description starts with `🟢`
+when the state is `open` (this window's session state, else the board's). Not for `connecting`, `waiting` or `locked`: those are not up.
+
+**Close from any window.** *Close Remote Bridge* on a bridge this window holds: as today. On one another window holds: write
+`close-request.json` = `{ at }` into its owner folder; the holder reads it at each heartbeat, closes the session (the same `close` path,
+so its lock and `state.json` go) and deletes the request. The asking window waits up to 10 s for the board entry to go, then says
+"closed" or "still open in another window; that window did not answer". A request older than 30 s is ignored and deleted by whoever
+reads it, so a request for a dead holder does not close a later bridge.
+
+**The Bridges section.** A new root `{ kind: 'bridgesRoot' }` above Search, label `Bridges`, description `N open` (or `none`), collapsed
+by default and remembered like every root. Its children `{ kind: 'bridgeRow', key }`: label the entry's name (looked up in this window's
+storage by key; the key when the entry is unknown here), description the state and `this window` / `another window`, the dot when open,
+`checkboxState: Checked`. Clearing a checkbox runs the same Close as above. With none open: one inert row "No bridge is open". The view
+sets `manageCheckboxStateManually: true`.
+
+Out of scope: a different VS Code profile or another PC (another storage folder); the old road (`SshBridgeManager`, the switch of §4.5 off)
+stays this window's only; F-M7-1 (a locked holder keeps the hold).
+
+## Files
+
+- New `src_vs_code/src/bridgeBoard.ts`: write/delete `state.json`, read the board, write/read/clear `close-request.json`. Pure, an injected
+  fs (the `LockFs` shape) and clock.
+- `src_vs_code/src/bridgeSessions.ts`: `onState` and each beat also write the board; a beat reads the close request.
+- New `src_vs_code/src/bridgesSection.ts`: the root and row items (the tree provider is at 798 lines, so not there).
+- `src_vs_code/src/treeDataProvider.ts`, `src_vs_code/src/types.ts`: the two kinds, the dot in the row description.
+- `src_vs_code/src/extension.ts`: the poll, `isBridged`, the checkbox handler; `src_vs_code/src/commands/agentCommands.ts`: Close of a
+  bridge held elsewhere.
+- `src_vs_code/package.json`: no new command (the checkbox is the action).
+- Docs: `research/module_extension.md` (the board, its diagram), `research/module_tests.md`, `src_vs_code/CHANGELOG.md`.
+
+## Growth budget
+
+- `state.json`: one per held bridge (a handful per PC), about 100 bytes; retired by the holder's release; a crashed holder leaves it, and it
+  is ignored because its `holder.json` goes stale (15 s); the next take of that lock overwrites it.
+- `close-request.json`: at most one per bridge; retired by the holder at its next beat, or by any reader after 30 s.
+- The poll: one `readdir` and two small reads per owner folder every 4 s per window; no process is spawned.
+
+## Build order
+
+1. `bridgeBoard.ts` and its tests (RED first). 2. The holder writes the board and obeys a request. 3. `isBridged` + the dot.
+4. The Bridges section + checkbox. 5. Close of a bridge held elsewhere. 6. Docs, CHANGELOG, then the pilot on the PC.
+
+## Test plan
+
+- BB1: a written state reads back; a stale `holder.json` (16 s) hides it; a broken or empty `state.json` is no entry; `closed` is no entry.
+- BB2: a close request is seen by the holder's beat, the session closes, the request and the state are gone.
+- BB3: a request older than 30 s is ignored and deleted.
+- BB4: `entityContextValue` gets `:bridged` for a board-only bridge; the description starts with `🟢` only for `open`.
+- BB5: the section lists two bridges of two "windows" (two `BridgeSessions` over one temp folder), `N open`, and the empty row with none.
+- BB6: clearing a checkbox of a bridge another `BridgeSessions` holds ends it within one beat (a fake clock).
+- Pilot: the owner, two windows, check 10 again plus the dot and the section.
+
+## Definition of done
+
+The tests above pass with the full suite; the docs say how windows share bridge state; F-M7-8 in
+[PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md) points here as fixed; the owner's pilot check passes; this file moves to
+`research/`.
