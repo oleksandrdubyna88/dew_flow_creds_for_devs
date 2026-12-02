@@ -107,7 +107,7 @@ import { setEnvCollection } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
 import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
-import { onBridgeCheckbox, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
+import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
 import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { vaultRefSource } from './vaultRefSource';
@@ -198,7 +198,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
   );
   // S2 and F-M7-8: this window's bridge sessions, and the board of the bridges every window holds (`bridgeBoardWiring.ts`).
-  const { sessions: bridgeSessions, board: bridgeBoard } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider });
+  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider });
   // T24b: the doors the MCP switches do not show, read here where the sources live.
   const doorSources: DoorSources = {
     aliasesFor: cliAliasesFor,
@@ -211,7 +211,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // T23: the has:cli filter and the viewer's CLI row ask the SAME reverse lookup.
   provider.hasCliAlias = (accountId, nodeId) =>
     aliasFor(aliasMap(), accountId, nodeId) !== undefined;
-  context.subscriptions.push({ dispose: () => bridges.dispose() }, { dispose: () => bridgeSessions.dispose() }, { dispose: () => bridgeBoard.watch.dispose() });
+  context.subscriptions.push({ dispose: () => bridges.dispose() }, { dispose: () => bridgeSessions.dispose() }, { dispose: () => bridgeBoard?.watch.dispose() });
 
   // Never let decrypted SSH key material outlive a session: clear any that a
   // crash left behind, and clear again on shutdown (see deactivate()).
@@ -895,7 +895,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
-  context.subscriptions.push(onBridgeCheckbox(treeView, agentApi.closeAnywhere, tellCloseOutcome, (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, () => provider.refresh()));
+  context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
   registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));
   // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
   void vscode.commands.executeCommand('setContext', BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED);

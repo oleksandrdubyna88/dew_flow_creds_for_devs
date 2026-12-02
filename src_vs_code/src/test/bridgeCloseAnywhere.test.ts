@@ -177,3 +177,29 @@ test('no entry and a stale lock (its holder is dead): nobody holds it, so this w
   assert.deepEqual(r.log.closeHere, ['acct:node-1']);
   assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false);
 });
+
+test('no entry on the board and the lock cannot be read: no-answer, this window does not close it, no restore record goes, and the board is polled', async () => {
+  const unreadable = async (file: string): Promise<string | undefined> => {
+    if (file.endsWith(HOLDER_FILE)) {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    }
+    return nodeBoardFs().readFile(file);
+  };
+  const r = rig('close-no-entry-unreadable-lock', {}, false);
+  await hold(r.folder);
+  const outcome = await closeAnywhereOf({ ...r.deps, board: { io: { ...r.deps.board!.io, readFile: unreadable }, watch: r.deps.board!.watch } })('acct', 'node-1');
+  assert.equal(outcome, 'no-answer', 'whether another window holds it is not known: the bridge may well be open');
+  assert.deepEqual(r.log.closeHere, [], 'this window must not close what it cannot tell is its own');
+  assert.deepEqual(r.log.removeOptIn, [], 'and the restore record of a bridge that may be open stays');
+  assert.equal(r.log.polls, 1, 'the board is polled, so the row is drawn from what it says');
+  assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false, 'nobody was asked: there is no holder to ask');
+});
+
+test('no entry and no holder.json in a folder that is there: nobody holds it, so this window\'s own Close answers', async () => {
+  const r = rig('close-no-entry-no-holder-file', {}, false);
+  await fsp.mkdir(r.folder, { recursive: true });
+  assert.equal(await r.close('acct', 'node-1'), 'not-open');
+  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
+  assert.deepEqual(r.log.removeOptIn, []);
+  assert.equal(r.log.polls, 0);
+});

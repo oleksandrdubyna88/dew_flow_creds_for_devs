@@ -21,10 +21,13 @@ import { LOCK_TTL_MS } from './windowLock';
 export const HOLDER_FILE = 'holder.json';
 export const STATE_FILE = 'state.json';
 export const REQUEST_FILE = 'close-request.json';
-/** A close request older than this is nobody's: whoever reads it deletes it. */
-export const REQUEST_TTL_MS = 30_000;
 /** How long a window that asked another to close a bridge waits for the lock to be let go. */
 export const CLOSE_WAIT_MS = 10_000;
+/**
+ * A close request older than this is nobody's: whoever reads it deletes it. The same span as the asker's wait, counted from the same
+ * instant, so a holder never obeys a request after its asker has told the person "still open".
+ */
+export const REQUEST_TTL_MS = CLOSE_WAIT_MS;
 /** How often a window reads the board (the lock's heartbeat). */
 export const BOARD_POLL_MS = 4_000;
 
@@ -41,6 +44,8 @@ export interface BoardFs {
   rename(from: string, to: string): Promise<void>;
   /** Removes one file; a file that is not there is no error. */
   removeFile(file: string): Promise<void>;
+  /** Whether `path` is there; `false` only when it is not, and a throw on any other error. */
+  exists(path: string): Promise<boolean>;
   now(): number;
 }
 
@@ -143,10 +148,13 @@ export async function readBoard(io: BoardFs, ownersDir: string): Promise<readonl
   return entries.filter((entry): entry is BoardEntry => entry !== undefined).sort((a, b) => a.key.localeCompare(b.key));
 }
 
-/** Asks the holder of `entry` to close it. `false` when the request could not be written (the folder is gone: the lock was let go). */
-export async function requestClose(io: BoardFs, entry: Pick<BoardEntry, 'folder' | 'id'>): Promise<boolean> {
+/**
+ * Asks the holder of `entry` to close it, as of `at` (the start of the asker's wait). `false` when the request could not be written (the
+ * folder is gone: the lock was let go).
+ */
+export async function requestClose(io: BoardFs, entry: Pick<BoardEntry, 'folder' | 'id'>, at: number = io.now()): Promise<boolean> {
   try {
-    await writeAtomic(io, nodePath.join(entry.folder, REQUEST_FILE), entry.id, JSON.stringify({ id: entry.id, at: io.now() }));
+    await writeAtomic(io, nodePath.join(entry.folder, REQUEST_FILE), entry.id, JSON.stringify({ id: entry.id, at }));
     return true;
   } catch {
     return false;
@@ -177,11 +185,11 @@ function isRequestFor(request: Record<string, unknown> | undefined, id: string, 
 /** What the lock of a bridge says to a window that asked acquisition `id` to close it. */
 export type LockReading =
   | { readonly kind: 'held' }
-  /** No live holder: the folder or `holder.json` is gone, or it names another acquisition that went stale. */
+  /** No live holder: the folder is gone, or `holder.json` names another acquisition that went stale. */
   | { readonly kind: 'released' }
   /** Another acquisition holds it NOW (a reloaded window took it again): not closed. */
   | { readonly kind: 'taken'; readonly id: string }
-  /** `holder.json` cannot be read or is not a holder: never taken for a close. */
+  /** `holder.json` cannot be read, is not a holder, or is not written yet in a folder that is there (a take in progress): never a close. */
   | { readonly kind: 'unknown' };
 
 /** Reads the lock of `folder` for a window that asked acquisition `id` to close. Never throws. */
@@ -192,7 +200,13 @@ export async function lockState(io: BoardFs, folder: string, id: string): Promis
   } catch {
     return { kind: 'unknown' };
   }
-  return raw === undefined ? { kind: 'released' } : readingOf(holderOf(raw), id, io.now());
+  return raw === undefined ? folderReading(io, folder) : readingOf(holderOf(raw), id, io.now());
+}
+
+/** No `holder.json`: released only when the folder is gone too; a folder without it is a take between its `mkdir` and its write. */
+async function folderReading(io: BoardFs, folder: string): Promise<LockReading> {
+  const there = await io.exists(folder).catch(() => undefined);
+  return there === false ? { kind: 'released' } : { kind: 'unknown' };
 }
 
 /** A holder read back, as a {@link LockReading}. The asked acquisition still named, even stale, is `held`: a frozen holder may wake. */
@@ -217,12 +231,13 @@ export async function closeElsewhere(
   sleep: (ms: number) => Promise<void>,
   waitMs: number = CLOSE_WAIT_MS,
 ): Promise<'closed' | 'no-answer'> {
-  await requestClose(io, entry);
-  const until = io.now() + waitMs;
+  const at = io.now();
+  await requestClose(io, entry, at);
+  const until = at + waitMs;
   const asked = new Set([entry.id]);
   let target = entry.id;
   for (let reading = await lockState(io, entry.folder, target); reading.kind !== 'released'; reading = await lockState(io, entry.folder, target)) {
-    target = await askNewHolder(io, entry.folder, reading, asked, target);
+    target = await askNewHolder(io, { folder: entry.folder, at }, reading, asked, target);
     if (io.now() >= until) {
       return 'no-answer';
     }
@@ -232,12 +247,13 @@ export async function closeElsewhere(
 }
 
 /** A lock another acquisition took: it is asked to close too, once. Answers the id now waited for (`current` when nothing changed). */
-async function askNewHolder(io: BoardFs, folder: string, reading: LockReading, asked: Set<string>, current: string): Promise<string> {
+async function askNewHolder(io: BoardFs, request: { readonly folder: string; readonly at: number }, reading: LockReading, asked: Set<string>, current: string): Promise<string> {
   if (reading.kind !== 'taken' || asked.has(reading.id)) {
     return current;
   }
   asked.add(reading.id);
-  await requestClose(io, { folder, id: reading.id });
+  // Dated as the first request: it expires when the asker stops waiting, like that one.
+  await requestClose(io, { folder: request.folder, id: reading.id }, request.at);
   return reading.id;
 }
 
@@ -250,6 +266,7 @@ export function nodeBoardFs(): BoardFs {
     writeFile: (file, text) => fsp.writeFile(file, text, 'utf8'),
     rename: (from, to) => fsp.rename(from, to),
     removeFile: (file) => fsp.rm(file, { force: true }),
+    exists: (path) => fsp.stat(path).then(() => true, (error: unknown) => (absent(error) ? false : Promise.reject(error))),
     now: () => Date.now(),
   };
 }

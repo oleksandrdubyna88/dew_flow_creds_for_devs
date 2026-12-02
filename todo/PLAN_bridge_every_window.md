@@ -45,8 +45,10 @@ when the state is `open` (this window's session state, else the board's). Not fo
 **Close from any window.** *Close Remote Bridge* on a bridge this window holds: as today. On one another window holds: write
 `close-request.json` = `{ id, at }` (the `id` the board showed) into its owner folder; the holder reads it at each heartbeat and acts only on its own `id`; closes the session (the same `close` path,
 so its lock and `state.json` go) and deletes the request. The asking window waits up to 10 s until the lock has no live holder (`holder.json` gone, or another acquisition's gone stale): only that is "closed". A lock another acquisition took meanwhile (a reloaded window restored the bridge) is not closed: that acquisition is asked once too. An unreadable file is "unknown", never success. With no board entry but a fresh lock, the request goes to that lock's id (its restore record is not this window's to drop). The holder that honours a request drops the restore record itself, and a second clear of a row whose close is in flight is ignored. Then it says
-"closed" or "still open in another window; that window did not answer". A request older than 30 s is ignored and deleted by whoever
-reads it, so a request for a dead holder does not close a later bridge.
+"closed" or "still open in another window; that window did not answer". A request is dated at the start of the asker's wait; one
+10 s old (`REQUEST_TTL_MS` = the wait) is ignored and deleted by whoever reads it, so a holder never obeys it after the asker said "still
+open", and a request for a dead holder does not close a later bridge. A folder without `holder.json` (a take in progress) is "unknown".
+While a section close runs, its row says `closing…`; a close that throws is logged and told.
 
 **The Bridges section.** A new root `{ kind: 'bridgesRoot' }` above Search, label `Bridges`, description `N held, M open` (or `none`), collapsed
 by default and remembered like every root. Its children `{ kind: 'bridgeRow', key }`: label the entry's name (looked up in this window's
@@ -75,7 +77,7 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 
 - `state.json`: one per held bridge (a handful per PC), about 100 bytes; retired by the holder's release; a crashed holder leaves it, and it
   is ignored because its `holder.json` goes stale (15 s); the next take of that lock overwrites it.
-- `close-request.json`: at most one per bridge; retired by the holder at its next beat, or by any reader after 30 s.
+- `close-request.json`: at most one per bridge; retired by the holder at its next beat, or by any reader after 10 s.
 - The poll: one `readdir` and two small reads per owner folder every 4 s per window; no process is spawned.
 
 ## Changes
@@ -83,6 +85,7 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 - 2026-12-02, plan round 1 (coai, 1 of 2 reviewers): state and close request bound to the lock acquisition id; close confirmed by the lock; an unconfirmed close re-checks the row.
 - 2026-12-02, own code review (an Opus judge, 8 findings): "closed" only with no live holder (a re-taken lock is asked once); the holder drops the restore record; a fresh lock without a state is closed there; overlapping reads ordered; the section only with the new flow.
 - re-reviewed 2026-12-02
+- 2026-12-02, coai code round (4 of 8 reviewers, 9 of 10 findings taken): a request lives as long as the asker waits; a folder without a holder is unknown; an unreadable lock closes nothing; no board with the flow off; a `closing…` row; a failed close is logged and told.
 
 ## Build order
 
@@ -93,7 +96,7 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 
 - BB1: a written state reads back; a stale `holder.json` (16 s) hides it; a broken or empty `state.json` is no entry; `closed` is no entry.
 - BB2: a close request is seen by the holder's beat, the session closes, the request and the state are gone.
-- BB3: a request older than 30 s is ignored and deleted; a request with another acquisition's `id` is ignored (release and re-take while a request waits).
+- BB3: a request 10 s old (the asker's wait) is ignored and deleted; a request with another acquisition's `id` is ignored (release and re-take while a request waits).
 - BB3b: a fresh `holder.json` of a new acquisition beside an old `state.json` is no entry.
 - BB3c: the asker reports "closed" only when the lock no longer names the id; an unreadable `holder.json` during the wait is not success.
 - BB4: `entityContextValue` gets `:bridged` for a board-only bridge; the description starts with `🟢` only for `open`.

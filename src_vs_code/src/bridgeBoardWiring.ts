@@ -7,6 +7,7 @@ import type { BridgeSource } from './bridgesSection';
 import { entityKey } from './entityFlags';
 import type { BridgeRowData, TreeElement } from './types';
 import type { CloseOutcome } from './bridgeCloseAnywhere';
+import { describeError } from './describeError';
 
 /**
  * The wiring of the bridge board into a window (F-M7-8, `todo/PLAN_bridge_every_window.md`): the watch every window runs, what a row asks
@@ -19,7 +20,17 @@ export interface BridgeViews {
   /** The old road (§4.5 off): this window's only. */
   readonly legacyOpen: (key: string) => boolean;
   readonly watch: Pick<BoardWatch, 'all' | 'entryFor'>;
+  /** The keys whose Close from the Bridges section is still running: their rows say "closing…". */
+  readonly closing: ReadonlySet<string>;
 }
+
+/** The watch of `board`, or the empty one when the flow is off. */
+function watchOf(board: { readonly watch: BoardWatch } | undefined): Pick<BoardWatch, 'all' | 'entryFor'> {
+  return board === undefined ? NO_BOARD : board.watch;
+}
+
+/** The board of a window whose new flow is off: nothing is on it, so nothing of another window is drawn or offered (§4.5). */
+const NO_BOARD: Pick<BoardWatch, 'all' | 'entryFor'> = { all: () => [], entryFor: () => undefined };
 
 /** The board of this PC's bridges, read every few seconds; `onChange` repaints the tree. */
 export function startBridgeBoard(storageDir: string, onChange: () => void): { readonly io: BoardFs; readonly watch: BoardWatch } {
@@ -48,19 +59,21 @@ export function windowBridges(given: {
   readonly legacyOpen: (key: string) => boolean;
   readonly flowOn: boolean;
   readonly tree: BridgeTree;
-}): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } } {
+}): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } | undefined; readonly closing: Set<string> } {
   const { tree } = given;
+  const closing = new Set<string>();
   const sessions = bridgeSessionsOf(given.storageDir, given.unlocked, (key, state) => {
     given.log(`${key} ${state}`);
     tree.refresh();
     // This window's own change reaches its Bridges section without waiting for the next read of the board.
-    setTimeout(() => void board.watch.poll().catch(() => undefined), 250);
+    setTimeout(() => void board?.watch.poll().catch(() => undefined), 250);
   });
-  const board = startBridgeBoard(given.storageDir, () => tree.refresh());
-  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: board.watch };
+  // Off, no board is read at all: a row is offered Close only for what this window can close (`closeAnywhere` skips the board too).
+  const board = given.flowOn ? startBridgeBoard(given.storageDir, () => tree.refresh()) : undefined;
+  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: watchOf(board), closing };
   tree.isBridged = (accountId, nodeId) => isBridgedAnywhere(views, accountId, nodeId);
   tree.bridgeSource = given.flowOn ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) } : undefined;
-  return { sessions, board };
+  return { sessions, board, closing };
 }
 
 /** Whether a bridge to the entry is held by ANY window of this PC: the row then offers Close, wherever it is looked at. */
@@ -90,34 +103,57 @@ function clearedBridge(element: TreeElement, state: vscode.TreeItemCheckboxState
 
 /** The rows of the Bridges section: every board entry, marked when this window holds it. */
 export function bridgeRowsOf(views: BridgeViews): readonly BridgeRowData[] {
-  return views.watch.all().map((entry) => ({ key: entry.key, accountId: entry.accountId, nodeId: entry.nodeId, state: entry.state, here: views.sessions.has(entry.key) }));
+  return views.watch.all().map((entry) => ({ key: entry.key, accountId: entry.accountId, nodeId: entry.nodeId, state: entry.state, here: views.sessions.has(entry.key), closing: views.closing.has(entry.key) }));
 }
 
-/** A cleared checkbox in the Bridges section closes that bridge; an unconfirmed close repaints, and the row comes back checked. */
-export function onBridgeCheckbox(
-  treeView: vscode.TreeView<TreeElement>,
-  closeAnywhere: (accountId: string, nodeId: string) => Promise<CloseOutcome>,
-  tell: (name: string, outcome: CloseOutcome) => void,
-  nameOf: (accountId: string, nodeId: string) => string | undefined,
-  refresh: () => void,
-): vscode.Disposable {
-  // A close that waits for another window takes up to 10 s; a repaint meanwhile draws the row checked, and a second clear must not ask again.
-  const closing = new Set<string>();
-  return treeView.onDidChangeCheckboxState((event) => {
+/** What the Bridges section's checkbox needs. */
+export interface BridgeCheckbox {
+  readonly treeView: vscode.TreeView<TreeElement>;
+  /** Shared with the rows (`windowBridges`): a key in it is drawn "closing…", and a second clear of it asks nothing. */
+  readonly closing: Set<string>;
+  readonly closeAnywhere: (accountId: string, nodeId: string) => Promise<CloseOutcome>;
+  readonly tell: (name: string, outcome: CloseOutcome) => void;
+  /** A Close that threw: the log keeps the detail, the person is told it failed. */
+  readonly failed: (name: string, error: unknown) => void;
+  readonly nameOf: (accountId: string, nodeId: string) => string | undefined;
+  readonly refresh: () => void;
+}
+
+/**
+ * A cleared checkbox in the Bridges section closes that bridge. While the close runs (up to 10 s when another window holds it) the row
+ * says "closing…"; afterwards the tree is drawn from the board, so a bridge still open comes back checked.
+ */
+export function onBridgeCheckbox(box: BridgeCheckbox): vscode.Disposable {
+  return box.treeView.onDidChangeCheckboxState((event) => {
     for (const row of event.items.map(([element, state]) => clearedBridge(element, state))) {
-      if (row === undefined || closing.has(row.key)) {
+      if (row === undefined || box.closing.has(row.key)) {
         continue;
       }
-      const { accountId, nodeId, key } = row;
-      closing.add(key);
-      void closeAnywhere(accountId, nodeId)
-        .then((outcome) => tell(nameOf(accountId, nodeId) ?? key, outcome), () => undefined)
-        .finally(() => {
-          closing.delete(key);
-          refresh();
-        });
+      closeRow(box, row);
     }
   });
+}
+
+function closeRow(box: BridgeCheckbox, row: BridgeRowData): void {
+  const { accountId, nodeId, key } = row;
+  const name = box.nameOf(accountId, nodeId) ?? key;
+  box.closing.add(key);
+  box.refresh();
+  void box
+    .closeAnywhere(accountId, nodeId)
+    .then((outcome) => box.tell(name, outcome), (error: unknown) => box.failed(name, error))
+    .finally(() => {
+      box.closing.delete(key);
+      box.refresh();
+    });
+}
+
+/** What a Close that threw tells: the log line with the detail, and a warning to the person. */
+export function reportCloseFailure(log: (line: string) => void): (name: string, error: unknown) => void {
+  return (name, error) => {
+    log(`closing the bridge to "${name}" failed: ${describeError(error)}`);
+    void vscode.window.showWarningMessage(`The bridge to "${name}" could not be closed. The CredsForDevs log says why.`);
+  };
 }
 
 /** What a Close tells the person, for each way it ended. */

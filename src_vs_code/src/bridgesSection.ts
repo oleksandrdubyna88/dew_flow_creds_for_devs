@@ -28,6 +28,9 @@ export function withBridgeDot(description: string, state: string | undefined): s
 
 /** What a row of the section says right of the name: the dot when up, the state, and which window holds it. */
 export function bridgeRowDescription(row: BridgeRowData): string {
+  if (row.closing === true) {
+    return `closing… · ${row.here ? 'this window' : 'another window'}`;
+  }
   return withBridgeDot(`${row.state} · ${row.here ? 'this window' : 'another window'}`, row.state);
 }
 
@@ -57,6 +60,11 @@ export function bridgesRootItem(rows: readonly BridgeRowData[], collapsible: vsc
   return item;
 }
 
+/** A held bridge is checked; one whose Close is still running is not. */
+function checkboxOf(row: BridgeRowData): vscode.TreeItemCheckboxState {
+  return row.closing === true ? vscode.TreeItemCheckboxState.Unchecked : vscode.TreeItemCheckboxState.Checked;
+}
+
 /** One row of the section. `nameOf` finds the entry's name in this window's vault; the key stands in when this window does not know it. */
 export function bridgeRowItem(row: BridgeRowData | undefined, nameOf: (accountId: string, nodeId: string) => string | undefined): vscode.TreeItem {
   if (row === undefined) {
@@ -69,7 +77,7 @@ export function bridgeRowItem(row: BridgeRowData | undefined, nameOf: (accountId
   item.id = `bridgeRow:${row.key}`;
   item.contextValue = 'bridgeRow';
   item.description = bridgeRowDescription(row);
-  item.checkboxState = vscode.TreeItemCheckboxState.Checked;
+  item.checkboxState = checkboxOf(row);
   item.tooltip = `${row.here ? 'This window' : 'Another VS Code window'} holds this bridge (${row.state}). Clear the checkbox to close it.`;
   return item;
 }

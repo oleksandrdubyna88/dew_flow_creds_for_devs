@@ -5,6 +5,7 @@ import { after, test } from 'node:test';
 import {
   BoardWatch,
   type BoardFs,
+  CLOSE_WAIT_MS,
   HOLDER_FILE,
   REQUEST_FILE,
   REQUEST_TTL_MS,
@@ -324,7 +325,7 @@ test('BB3c: a lock another acquisition took meanwhile (a reloaded window restore
   };
   assert.equal(await closeElsewhere(a.r.io, a.entry, sleep), 'closed');
   assert.ok(round >= 3, 'it kept waiting while another acquisition held the lock');
-  assert.deepEqual(asked, { id: 'lock-2', at: asked === undefined ? 0 : (asked as { at: number }).at }, 'the new holder was asked to close, by its own id');
+  assert.deepEqual(asked, { id: 'lock-2', at: T0 }, 'the new holder was asked to close, by its own id, and the request carries the date of the first one (the start of the wait)');
 });
 
 test('BB3c: a lock another acquisition took and holds to the deadline is no-answer, never closed', async () => {
@@ -344,7 +345,7 @@ test('BB3c: a holder.json of another acquisition that has itself gone stale is r
 
 test('BB3c: a lock already let go before the first look is closed without sleeping', async () => {
   const a = await asking('board-close-already');
-  await fsp.rm(a.holder);
+  await fsp.rm(a.folder, { recursive: true, force: true }); // the release removes the whole folder
   assert.equal(await closeElsewhere(a.r.io, a.entry, a.sleep), 'closed');
   assert.deepEqual(a.slept, []);
 });
@@ -404,6 +405,86 @@ test('BB3c: an unreadable holder.json that later turns out released is closed (u
   assert.equal(await closeElsewhere(a.r.io, a.entry, sleep), 'closed');
 });
 
+test('BB3c: an owner folder with no holder.json (a take between its mkdir and its write) is no-answer for the whole wait, never closed', async () => {
+  const a = await asking('board-close-folder-no-holder');
+  await fsp.rm(a.holder);
+  assert.equal(await exists(a.folder), true, 'fixture: the folder is there, holder.json is not');
+  assert.equal(await closeElsewhere(a.r.io, a.entry, a.sleep), 'no-answer');
+  assert.ok(a.r.clock.t - T0 >= CLOSE_WAIT_MS, 'it waited the whole wait');
+  assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'unknown' });
+});
+
+test('BB3c: a folder with no holder.json that the holder\'s release then removes is closed (the folder going is the release)', async () => {
+  const a = await asking('board-close-nohold-then-gone');
+  await fsp.rm(a.holder);
+  const sleep = async (ms: number): Promise<void> => {
+    await a.sleep(ms);
+    await fsp.rm(a.folder, { recursive: true, force: true });
+  };
+  assert.equal(await closeElsewhere(a.r.io, a.entry, sleep), 'closed');
+});
+
+test('BB3c: a folder whose existence cannot be told (exists throws) is unknown, never released', async () => {
+  const a = await asking('board-close-exists-throws', { exists: () => Promise.reject(new Error('EACCES: permission denied')) });
+  await fsp.rm(a.holder);
+  assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'unknown' });
+  assert.equal(await closeElsewhere(a.r.io, a.entry, a.sleep), 'no-answer');
+});
+
+test('BB1: nodeBoardFs.exists says true for a file and a folder, false only for a missing path, and rejects on any other error', async () => {
+  const r = rig('board-nodefs-exists');
+  const io = nodeBoardFs();
+  const dir = ownedDir(scope, 'board-nodefs-exists-dir');
+  const file = path.join(dir, 'there.json');
+  await fsp.writeFile(file, 'x');
+  assert.equal(await io.exists(dir), true);
+  assert.equal(await io.exists(file), true);
+  assert.equal(await io.exists(path.join(r.owners, 'nothing')), false);
+  await assert.rejects(io.exists(path.join(file, 'below-a-file')), 'ENOTDIR is not "absent"');
+});
+
+test('BB3: the request lives exactly as long as the asker waits (REQUEST_TTL_MS is CLOSE_WAIT_MS)', () => {
+  assert.equal(REQUEST_TTL_MS, CLOSE_WAIT_MS);
+});
+
+test('BB3: closeElsewhere dates its request at the start of its wait, so a holder reading it at the asker\'s deadline does not obey it', async () => {
+  const a = await asking('board-req-dated-at-start');
+  let dated: unknown;
+  const sleep = async (ms: number): Promise<void> => {
+    if (dated === undefined) {
+      dated = JSON.parse(await fsp.readFile(path.join(a.folder, REQUEST_FILE), 'utf8')) as unknown;
+    }
+    await a.sleep(ms);
+  };
+  assert.equal(await closeElsewhere(a.r.io, a.entry, sleep), 'no-answer');
+  assert.deepEqual(dated, { id: 'lock-1', at: T0 }, 'the date is the start of the wait');
+  assert.ok(a.r.clock.t - T0 >= CLOSE_WAIT_MS, 'fixture: the asker has reached its deadline and said no-answer');
+
+  // The request file is still there: nobody took it. The holder's beat at the asker's deadline must not act on it.
+  assert.equal(await exists(path.join(a.folder, REQUEST_FILE)), true, 'fixture: the request is on the board');
+  assert.equal(await takeCloseRequest(a.r.io, a.folder, 'lock-1'), false, 'a holder never closes after the asker told the person "still open"');
+  assert.equal(await exists(path.join(a.folder, REQUEST_FILE)), false, 'and the stale request is deleted');
+});
+
+test('BB3: a request a holder reads one millisecond before the asker\'s deadline is still obeyed (the boundary is the asker\'s wait, no earlier)', async () => {
+  const a = await asking('board-request-before-deadline');
+  assert.equal(await closeElsewhere(a.r.io, a.entry, a.sleep), 'no-answer');
+  a.r.clock.t = T0 + CLOSE_WAIT_MS - 1;
+  assert.equal(await takeCloseRequest(a.r.io, a.folder, 'lock-1'), true);
+});
+
+test('BB3: a request the asker dated at the start of its wait is not made younger by being written later (requestClose takes the date it is given)', async () => {
+  const r = rig('board-request-given-date');
+  const folder = await publish(r, 'acct', 'node-1', 'lock-1');
+  r.clock.t = T0 + 9_000;
+  assert.equal(await requestClose(r.io, { folder, id: 'lock-1' }, T0), true);
+  assert.deepEqual(JSON.parse(await fsp.readFile(path.join(folder, REQUEST_FILE), 'utf8')) as unknown, { id: 'lock-1', at: T0 });
+  r.clock.t = T0 + CLOSE_WAIT_MS;
+  assert.equal(await takeCloseRequest(r.io, folder, 'lock-1'), false, 'dated T0, it is expired at T0 + CLOSE_WAIT_MS');
+  assert.equal(await requestClose(r.io, { folder, id: 'lock-1' }), true);
+  assert.equal((JSON.parse(await fsp.readFile(path.join(folder, REQUEST_FILE), 'utf8')) as { at: number }).at, r.clock.t, 'with no date given it is dated now');
+});
+
 test('BB3c: lockState says held, taken (another live acquisition), released or unknown', async () => {
   const a = await asking('board-lockstate');
   assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'held' });
@@ -412,7 +493,9 @@ test('BB3c: lockState says held, taken (another live acquisition), released or u
   assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'held' }, 'the asked acquisition, even stale, is held: a frozen window may wake and still obey');
   assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-2'), { kind: 'released' }, 'another acquisition that is stale holds nothing');
   await fsp.rm(a.holder);
-  assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'released' }, 'no holder file');
+  assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'unknown' }, 'no holder file in a folder that is there: a take between its mkdir and its write, not a release');
+  await fsp.rm(a.folder, { recursive: true, force: true });
+  assert.deepEqual(await lockState(a.r.io, a.folder, 'lock-1'), { kind: 'released' }, 'the folder is gone too');
 });
 
 test('BoardWatch: poll() calls onChange only when the set of key|state|id changed', async () => {

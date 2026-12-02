@@ -535,6 +535,8 @@ export interface BridgeRowData {
   /** A `SessionState` of `bridgeSession.ts` other than `closed`. */
   readonly state: string;
   readonly here: boolean;
+  /** A Close of it from the Bridges section is still running (absent: not). */
+  readonly closing?: boolean;
 }
 
 export type TreeElement =

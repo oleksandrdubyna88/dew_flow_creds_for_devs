@@ -77,7 +77,12 @@ const ProviderClass = ((): new (storage: unknown, uri: unknown) => Provider => {
   }
 })();
 
-const SSH_NODE: TreeNode = { id: 'e1', name: 'Prod server', type: 'entity', details: { id: 'e1', name: 'Prod server', isSshEnabled: true, host: 'prod.example.com' } as never };
+/** The ssh entry's details, built as the real type (`EntityMetadata`), so a new required field breaks the build here. */
+function sshDetails(overrides: Partial<NonNullable<TreeNode['details']>> = {}): NonNullable<TreeNode['details']> {
+  return { id: 'e1', name: 'Prod server', isSshEnabled: true, host: 'prod.example.com', ...overrides };
+}
+
+const SSH_NODE: TreeNode = { id: 'e1', name: 'Prod server', type: 'entity', details: sshDetails() };
 
 function fakeStorage() {
   const accounts = [{ accountId: 'a1', email: 'one@example.com', provider: 'microsoft' }];

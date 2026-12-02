@@ -4379,8 +4379,8 @@ window the first was refused in), and `—` off a bridge; the handler-failure li
 **The bridge board: every window sees every open bridge (F-M7-8; plan `todo/PLAN_bridge_every_window.md`).** The owner lock of a bridge
 belongs to one window, so before this change only that window knew the bridge was up: the other window showed the row as closed and
 offered *Open Remote Bridge…*. Now the windows of one PC share what the bridge is doing through files, beside the lock. It works where
-sessions work: with the new flow on (§4.5). With the flow off, the Bridges section is there and empty, and only the old road's own row
-shows the dot, in its own window.
+sessions work: with the new flow on (§4.5). With the flow off there is no board, no Bridges section and no dot: no window reads or
+writes the board, and a row offers Close only for the old road's bridge of its own window.
 
 | module | what it owns |
 |---|---|
@@ -4403,25 +4403,27 @@ crashed leaves nothing a window believes, and a new holder never inherits the st
 entry", never an error.
 
 *The row and the dot.* A row is `:bridged` (and offers *Close Remote Bridge*) when this window holds the bridge, or the old road does,
-or the board has an entry. A green dot stands right of the entry's name while the state is `open`; `connecting`, `waiting` and `locked`
+or the board has an entry. With the flow on, a green dot stands right of the entry's name while the state is `open`; `connecting`, `waiting` and `locked`
 are not up, so they have none. This window's own state wins over the board's, because it is current.
 
 *The Bridges section.* A root above the Search row, collapsed until the person opens it, with a row for each held bridge: the entry's
 name (the key when this window does not know the entry), the state, `this window` or `another window`, and a checkbox that is set. With
-no bridge, one inert row says so. Clearing a checkbox runs the same Close as the entry's menu. The view keeps its checkboxes by hand
+no bridge, one inert row says so. Clearing a checkbox runs the same Close as the entry's menu; while it runs (up to 10 s), the row
+says `closing…` with its checkbox clear, and a second clear asks nothing. A Close that fails is written to the log and the person is told. The view keeps its checkboxes by hand
 (`manageCheckboxStateManually`), so a click on the root cannot clear its rows. After the Close the tree is drawn again from the board,
 so a bridge that is still open shows its checkbox set again.
 
 *Close from any window.* A bridge this window holds closes as before. For one another window holds, this window writes
 `close-request.json` with the `id` it read from the board. The holder reads the file at its next beat, and obeys it only when the `id` is
 its own: it closes the session, so its lock and its files go, and it deletes the request. The asking window waits up to 10 s. It says
-"closed" only when the lock has no live holder: `holder.json` is gone, or names another `id` that went stale. A lock another
+"closed" only when the lock has no live holder: the owner folder is gone, or `holder.json` names another `id` that went stale. A
+folder that is there without `holder.json` is a take in progress, so it is "unknown". A lock another
 acquisition holds now (a reloaded window restored the bridge) is not closed: that acquisition is asked once too. A file it cannot read
-is "unknown", not success. After 10 s it says the bridge is still open in another window. With no board entry but a fresh lock, the
+is "unknown", not success; with no board entry, a lock it cannot read closes nothing and keeps the restore record. After 10 s it says the bridge is still open in another window. With no board entry but a fresh lock, the
 request goes to that lock's `id`. The restore record of the bridge is dropped by the holder when it obeys a request, and by the asking
-window only after "closed", so a bridge that stays open is still restored. A second clear of a row whose close is still running is
-ignored. The section, the dot and the board read exist only with the new flow (`BRIDGE_FLOW_ENABLED`). A request older than 30 s is deleted by whoever reads it, so a request for a holder that is gone cannot close a later
-bridge.
+window only after "closed", so a bridge that stays open is still restored. A request is dated at the start of the asker's wait (a second
+one, to a new acquisition, too), and one 10 s old or older is deleted by whoever reads it: a holder never obeys a request after its
+asker said "still open", and a request for a holder that is gone cannot close a later bridge.
 
 ```mermaid
 sequenceDiagram

@@ -34,19 +34,33 @@ function boardFor(deps: CloseAnywhereDeps, key: string): Board | undefined {
   return deps.flowOn && !deps.holdsHere(key) ? deps.board : undefined;
 }
 
+/** Where the bridge to a key is held, as far as this window can tell. */
+type Where =
+  | { readonly kind: 'here' }
+  | { readonly kind: 'there'; readonly board: Board; readonly entry: Pick<BoardEntry, 'folder' | 'id'> }
+  /** Its lock could not be read: whether another window holds it is not known, so nothing is closed and no restore record goes. */
+  | { readonly kind: 'unknown'; readonly board: Board };
+
 /**
- * The board and the holder of a bridge another window holds, or `undefined` when this window must close it itself. The board's entry
- * first; with none (its state not written yet, or this window's read is old), a fresh lock still counts: that window holds it, and its
- * restore record is not this window's to drop.
+ * Where the bridge to `key` is held. The board's entry first; with none (its state not written yet, or this window's read is old), a
+ * fresh lock still counts: that window holds it, and its restore record is not this window's to drop.
  */
-async function heldElsewhere(deps: CloseAnywhereDeps, key: string): Promise<{ readonly board: Board; readonly entry: Pick<BoardEntry, 'folder' | 'id'> } | undefined> {
+async function whereHeld(deps: CloseAnywhereDeps, key: string): Promise<Where> {
   const board = boardFor(deps, key);
   if (board === undefined) {
-    return undefined;
+    return { kind: 'here' };
   }
-  const folder = board.watch.folderOf(key);
-  const entry = board.watch.entryFor(key) ?? (await freshHolder(board.io, folder).then((holder) => (holder === undefined ? undefined : { folder, id: holder.id }), () => undefined));
-  return entry === undefined ? undefined : { board, entry };
+  const entry = board.watch.entryFor(key);
+  return entry === undefined ? lockOf(board, board.watch.folderOf(key)) : { kind: 'there', board, entry };
+}
+
+/** The lock of `folder` when the board has no entry: a fresh holder is another window's, none is this window's, an unreadable one unknown. */
+async function lockOf(board: Board, folder: string): Promise<Where> {
+  const holder = await freshHolder(board.io, folder).then((found) => found ?? null, () => undefined);
+  if (holder === undefined) {
+    return { kind: 'unknown', board };
+  }
+  return holder === null ? { kind: 'here' } : { kind: 'there', board, entry: { folder, id: holder.id } };
 }
 
 /** This window's own Close. */
@@ -66,8 +80,15 @@ async function closeThere(deps: CloseAnywhereDeps, there: { readonly board: Boar
 
 export function closeAnywhereOf(deps: CloseAnywhereDeps): (accountId: string, nodeId: string) => Promise<CloseOutcome> {
   return async (accountId, nodeId) => {
-    const there = await heldElsewhere(deps, entityKey(accountId, nodeId));
-    return there === undefined ? closeHere(deps, accountId, nodeId) : closeThere(deps, there, accountId, nodeId);
+    const where = await whereHeld(deps, entityKey(accountId, nodeId));
+    if (where.kind === 'here') {
+      return closeHere(deps, accountId, nodeId);
+    }
+    if (where.kind === 'unknown') {
+      await where.board.watch.poll();
+      return 'no-answer';
+    }
+    return closeThere(deps, where, accountId, nodeId);
   };
 }
 
