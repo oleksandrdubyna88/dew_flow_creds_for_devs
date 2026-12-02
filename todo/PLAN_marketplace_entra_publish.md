@@ -1,6 +1,6 @@
 # PLAN — the extension reaches the Marketplace through trusted publishing (OIDC), not a global PAT
 
-> Status: **approved 2026-12-02 by the coai plan round (session ba0c0ef4, `proceed`, 1 of 2 reviewers; 3 findings accepted); change 1.1 the same day: the road is trusted publishing. S0 (E1) is built on the branch and not merged. Next: the owner's policy (O1) and S2 (E2), not built.**
+> Status: **approved 2026-12-02 by the coai plan round (session ba0c0ef4, `proceed`, 1 of 2 reviewers; 3 findings accepted); change 1.1 the same day: the road is trusted publishing. S0 (E1) is merged (#413, `de9906e4`, 2026-12-02); its dry run V0 waits for the owner. Next: the owner's policy (O1) and S2 (E2), not built.**
 > Scope: the `extension` jobs of `.github/workflows/release.yml`, the GitHub `marketplace` environment, `src_vs_code/docs/PUBLISHING.md`, the workflow tests, and the owner's one-time setup on the Marketplace publisher page; this repository only (§9). No Azure. No product code, no server, no contract change.
 
 ## Plan changes
