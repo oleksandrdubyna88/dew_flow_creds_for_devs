@@ -26,6 +26,9 @@ test('DP21: the production table, the jobs\' list and the workflow agree: every 
   assert.deepEqual(BRIDGED_DB_PROFILES.filter((row) => row.served).map((row) => `${row.client}/${row.platform}`), ['sqlcmd/linux', 'sqlcmd/container'], 'the turned rows');
   assert.deepEqual(lockProblems({ rows: BRIDGED_DB_PROFILES, jobs: SERVED_JOBS, workflow: WORKFLOW, legsOf }), []);
   assert.deepEqual(Object.keys(SERVED_JOBS).sort(), ['bridged-db-container', 'bridged-ps1-linux-ubuntu-22.04', 'bridged-ps1-linux-ubuntu-24.04', 'bridged-ps1-linux-ubuntu-latest'], 'each Linux PS1 image\'s job finds its build, and the container job the image\'s');
+  const driversOf = (job: string): (string | undefined)[] => (SERVED_JOBS as Record<string, { driver?: string }[]>)[job].map((entry) => entry.driver);
+  assert.deepEqual(driversOf('bridged-ps1-linux-ubuntu-24.04'), ['18.7.1.1'], '24.04 holds the first 18.7 driver, installed by its exact package version');
+  assert.deepEqual(driversOf('bridged-ps1-linux-ubuntu-latest'), ['18.7.2.1'], 'ubuntu-latest takes the repository\'s driver, served on run 46769962967');
   for (const harness of [...Object.values(HARNESS_OF), CONTAINER_HARNESS] as string[]) {
     assert.equal(fs.existsSync(path.join(__dirname, '..', '..', 'scripts', harness)), true, `${harness} is a file of scripts/`);
   }
@@ -76,7 +79,7 @@ test('DP20 (T82): the ODBC candidate lists its driver; a build the production ta
   assert.equal(odbc.mode, 'CANDIDATE', 'a build the production table does not serve');
   const odbcBuilds = (rowIn(odbc.rows, 'sqlcmd').clients as DbServedClient[])[0].builds;
   assert.deepEqual(odbcBuilds.at(-1), { version: '18.6.0001.1', tag: 'Linux', driver: '18.6.1.1', record: 'candidate: this run' }, 'put in after the served builds');
-  assert.equal(odbcBuilds.length, 3, 'the two served builds stay');
+  assert.equal(odbcBuilds.length, 4, 'the three served builds stay');
   assert.equal(tableWith(BRIDGED_DB_PROFILES, 'linux', 'odbc-sqlcmd', { version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1' }).mode, 'PRODUCTION', 'a served build is read from the production table alone');
   assert.equal(tableWith(BRIDGED_DB_PROFILES, 'linux', 'odbc-sqlcmd', { version: '18.7.0001.1', tag: 'Linux', driver: '18.6.1.1' }).mode, 'CANDIDATE', 'the same client over another driver is not the served build');
 
@@ -224,7 +227,7 @@ test('T86: a job name the list does not hold is MISSING for a family the product
   const assessed = assessFamily('sqlcmd', ledgerOf([]));
   const typo = lockCheck({ family: 'sqlcmd', platform: 'linux', job: 'bridged-ps1-linux-ubuntu-2204', ci: true, rows: BRIDGED_DB_PROFILES, assessed, ledger: [] });
   assert.match(typo.join('\n'), /MISSING sqlcmd odbc-sqlcmd[\s\S]*is not in the list of dbServedJobs\.cjs/);
-  assert.equal(typo.length, 2, 'both served builds of the row');
+  assert.equal(typo.length, 3, 'every served build of the row');
   assert.deepEqual(lockCheck({ family: 'psql', platform: 'linux', job: 'database-clients-ubuntu-24.04', ci: true, rows: BRIDGED_DB_PROFILES, assessed: assessFamily('psql', ledgerOf([])), ledger: [] }), [], 'psql on Linux is not served: a job with no list is fine');
 });
 
@@ -317,4 +320,14 @@ test('T91: the container ledger is judged by the container legs on the container
   assert.match(lockOf('container', containerLines('PRODUCTION', { 'CI-envfile': 'NOT REMOVED' })).join('\n'), /MISSING .*the leg CI-envfile FAIL/, 'a leg that failed');
   assert.match(lockOf('container', containerLines('CANDIDATE')).join('\n'), /MISSING .*under the production table/, 'a candidate run is not the served build');
   assert.deepEqual(lockOf('linux', containerLines('PRODUCTION')), [], 'the Linux lock expects no container build');
+});
+
+test('DP22 (the owner, 2026-12-02): the 24.04 PS1 job installs the ODBC driver its list names, by exact package version; ubuntu-latest takes the repository\'s', () => {
+  // Microsoft's repository moved msodbcsql18 to 18.7.2.1 (run 46769962967): with no pin no job ran the first 18.7 driver any more, and the lock found it MISSING.
+  const pin = /ODBC_DRIVER_PIN: \$\{\{ matrix\.os == 'ubuntu-24\.04' && '(\d+\.\d+\.\d+\.\d+)-1' \|\| '' \}\}/.exec(WORKFLOW);
+  assert.ok(pin, 'the PS1 job names the driver package of 24.04');
+  const listed = (SERVED_JOBS as Record<string, { driver?: string }[]>)['bridged-ps1-linux-ubuntu-24.04'].map((entry) => entry.driver);
+  assert.deepEqual(listed, [pin[1]], 'the pinned package is the build the job must find');
+  assert.match(WORKFLOW, /pkgs="msodbcsql18=\$ODBC_DRIVER_PIN \$pkgs"/, 'the install takes the pin when the job has one');
+  assert.match(WORKFLOW, /apt-get -o Acquire::Retries=3 install -y --no-install-recommends \$pkgs/, 'the install line installs the list it built');
 });

@@ -660,7 +660,7 @@ jobs:
   # tag and by digest. A RECORD: it fails only for the rig's own faults.
   #
   # ON EACH UBUNTU IMAGE (the third run had it on `ubuntu-latest` only, with an ODBC build, 18.6, that PA1 did not run): the ODBC `sqlcmd` is the one the image's own `database clients` job runs, so a verdict on
-  # a build has its legs on that build: 22.04 has its own `sqlcmd` (ODBC 17.11, in `/usr/local/bin`), and 24.04 and `ubuntu-latest` get `mssql-tools18` (18.7 at the time of writing) from Microsoft's apt repository,
+  # a build has its legs on that build: 22.04 has its own `sqlcmd` (ODBC 17.11, in `/usr/local/bin`), and 24.04 and `ubuntu-latest` get `mssql-tools18` (18.7 at the time of writing) from Microsoft's apt repository (24.04 with the driver 18.7.1.1 by its package version, so that a served build keeps its job: the owner, 2026-12-02),
   # whose signing key is checked against a checksum first. A build that the repository moves is recorded by the job's own lines (the client's version, the ODBC driver library it loaded, the runner image), not pinned: a
   # row is judged per recorded build (§S7.7), and the lead decided that an ODBC `sqlcmd` verdict is bound to its driver as well (spec L11).
   bridged-ps1-linux:
@@ -704,6 +704,9 @@ jobs:
         run: echo "BRIDGED_BUILDS_FILE=$RUNNER_TEMP/bridged-builds.jsonl" >> "$GITHUB_ENV"
 
       - name: Install the Kerberos tools, go-sqlcmd (pinned, checked) and the ODBC sqlcmd of this image
+        env:
+          # The ODBC driver package of 24.04, by exact version: the job of the first served 18.7 driver (`dbServedJobs.cjs`). ubuntu-latest takes the repository's driver.
+          ODBC_DRIVER_PIN: ${{ matrix.os == 'ubuntu-24.04' && '18.7.1.1-1' || '' }}
         run: |
           set -eu
           # The policy that keeps packages' services from starting is put back as it was on every way out of the step (a trap), and at once after the install.
@@ -730,7 +733,10 @@ jobs:
             sudo gpg --dearmor --yes -o /usr/share/keyrings/microsoft-prod.gpg "$RUNNER_TEMP/microsoft.asc"
             echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/$(lsb_release -rs)/prod $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/mssql-release.list
             sudo apt-get -o Acquire::Retries=3 update
-            sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends mssql-tools18 unixodbc
+            pkgs="mssql-tools18 unixodbc"
+            if [ -n "$ODBC_DRIVER_PIN" ]; then pkgs="msodbcsql18=$ODBC_DRIVER_PIN $pkgs"; fi
+            # shellcheck disable=SC2086 # a list of package words
+            sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends $pkgs
             odbc=/opt/mssql-tools18/bin/sqlcmd
           fi
           test -x "$odbc"

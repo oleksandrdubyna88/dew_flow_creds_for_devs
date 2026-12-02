@@ -25,6 +25,8 @@ What the new flow does, when a later release turns it on:
   your computer (`wslc`). The password goes in a private file that is removed after the run, never on a command line. Only the
   ODBC `sqlcmd` in that container is served. The command *Prepare Database Container* builds the image. It shows in the Command
   Palette only when the new flow is on.
+- **The ODBC driver 18.7.2.1 on Linux.** Microsoft's repository now installs the ODBC driver 18.7.2.1. A bridged `sqlcmd` query on
+  Linux is served with it, as with 18.7.1.1 and 17.11.1.1: all its checks passed in CI.
 - **Stored commands and scripts.** An agent's stored script runs on the server as your login there. A stored command whose entry
   says it runs on Windows runs on your computer, with the password in the child's environment and masked in its output. A
   script's form has no *Runs on* field yet, so a script that holds a `creds://` reference or puts variables into its environment

@@ -26,7 +26,8 @@ const odbcLinux = (version, driver) => ({ client: 'sqlcmd', platform: 'linux', v
 const SERVED_JOBS = {
   'bridged-ps1-linux-ubuntu-22.04': [odbcLinux('17.11.0001.1', '17.11.1.1')],
   'bridged-ps1-linux-ubuntu-24.04': [odbcLinux('18.7.0001.1', '18.7.1.1')],
-  'bridged-ps1-linux-ubuntu-latest': [odbcLinux('18.7.0001.1', '18.7.1.1')],
+  // The driver 18.7.2.1, served on run 46769962967 (the owner, 2026-12-02): ubuntu-latest takes the repository's driver; 24.04 installs 18.7.1.1 by its package version (the workflow's `ODBC_DRIVER_PIN`).
+  'bridged-ps1-linux-ubuntu-latest': [odbcLinux('18.7.0001.1', '18.7.2.1')],
   // The ODBC `sqlcmd` in the image (change 11.1, S3), turned on the record of run 45893005996: the container legs of `containerSqlcmdRules`.
   'bridged-db-container': [{ client: 'sqlcmd', platform: 'container', vendor: 'odbc-sqlcmd', version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1', legs: CONTAINER_LEGS }],
 };

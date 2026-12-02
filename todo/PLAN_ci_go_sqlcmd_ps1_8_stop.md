@@ -1,6 +1,6 @@
 # CI: the `bridged PS1 · linux` probe stops on PS1-8-flag (go-sqlcmd)
 
-> Status: **cause found 2026-12-02; the fix waits for the owner's choice (below).** Stub of 2026-12-01. Found while reading the CI of PR #392 and PR #400. The same two jobs fail on `main`
+> Status: **fixed on #392 (2026-12-02, the owner chose option 1); waits for green linux jobs.** Stub of 2026-12-01. Found while reading the CI of PR #392 and PR #400. The same two jobs fail on `main`
 > (`ci · extension`, runs of 2026-11-27 and later), so this is not a fault of either PR. The jobs are not required checks.
 
 ## What fails
@@ -44,7 +44,12 @@ query there is refused (the DR8 sentence). The table moves only on a record.
 2. **Pin the CI driver** to `msodbcsql18=18.7.1.1-1` in the two jobs. The jobs go green, but CI then no longer sees the build that
    people get from the repository, against the design above, and a laptop with 18.7.2.1 stays refused.
 
-Recommended: 1. Not done yet: it waits for the owner's word.
+Recommended: 1.
+
+**The owner chose 1 (2026-12-02).** Done on #392: the build `18.7.0001.1` with the driver 18.7.2.1 is served on the record of run
+46769962967 at 6fec3c19 (`bridgedDbProfile.ts`); the lock lists it for `ubuntu-latest`, and the 24.04 job installs 18.7.1.1 by its
+package version (`ODBC_DRIVER_PIN` in `ci-extension.yml`), so each served build keeps a job. Tests DP1, DP20, DP21, T86 and the new
+DP22 were red first. Left: both linux jobs green on #392's CI, then this file moves to `research/`.
 
 ## Definition of done
 
