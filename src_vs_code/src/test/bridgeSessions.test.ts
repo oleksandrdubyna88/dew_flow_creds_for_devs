@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
 import { BridgeSessions, windowOwnership, type Ownership } from '../bridgeSessions';
 import type { BridgeConnection } from '../bridgeSession';
+import { HEARTBEAT_MS, type LockFs, nodeLockFs } from '../windowLock';
+import { STATE_FILE, ownerFolderOf } from '../bridgeBoard';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -142,4 +145,69 @@ test('F-M7-8: a close another window asked for that fails to end the bridge (its
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
+});
+
+test('F-M7-8: a Close whose stop throws keeps the connection, so a second Close stops it again before the lock goes', async () => {
+  let releases = 0;
+  const ownership = (): Promise<Ownership> => Promise.resolve({ owns: () => true, release: () => Promise.resolve(void (releases += 1)) });
+  const sessions = new BridgeSessions({ takeOwnership: ownership, unlocked: () => true, onState: () => undefined });
+  let stops = 0;
+  const stop = (): void => {
+    stops += 1;
+    if (stops === 1) {
+      throw new Error('the listener would not close');
+    }
+  };
+  const connect = (): Promise<BridgeConnection> =>
+    Promise.resolve({ remotePath: '/tmp/s-retry.sock', exited: new Promise<void>(() => undefined), stop, publish: () => Promise.resolve({ ok: true }) });
+  await sessions.open('acct:srv', connect);
+  await assert.rejects(sessions.close('acct:srv'), /would not close/);
+  assert.equal(sessions.has('acct:srv'), true, 'the first Close ended nothing');
+  assert.equal(releases, 0, 'so the lock is still held');
+  assert.equal(await sessions.close('acct:srv'), true);
+  assert.equal(stops, 2, 'the second Close stopped the connection the first could not');
+  assert.equal(releases, 1);
+});
+
+test('F-M7-8: a heartbeat that ends after the release does not make the bridge ours again, nor write its state into a folder taken anew', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const owners = path.join(ownedDir(scope, 'late-beat'), 'bridge-owners');
+  const real = nodeLockFs();
+  let armed = false;
+  let reads = 0;
+  let open: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let reachedNow: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    reachedNow = resolve;
+  });
+  // The beat reads the holder twice (beat, then holds): the second read has said "ours" and waits until the release is done.
+  const io: LockFs = {
+    ...real,
+    readFile: async (file) => {
+      const text = await real.readFile(file);
+      reads += armed ? 1 : 0;
+      if (armed && reads === 2) {
+        reachedNow();
+        await gate;
+      }
+      return text;
+    },
+  };
+  const own = await windowOwnership(owners, io)('acct:srv');
+  assert.ok(own !== undefined);
+  own.publish?.('open');
+  armed = true;
+  t.mock.timers.tick(HEARTBEAT_MS);
+  await reached;
+  armed = false;
+  await own.release();
+  const folder = ownerFolderOf(owners, 'acct:srv');
+  await fsp.mkdir(folder, { recursive: true });
+  open();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(own.owns(), false, 'the late beat does not make it ours again');
+  assert.equal(await fsp.stat(path.join(folder, STATE_FILE)).then(() => true, () => false), false, 'and writes no state into the new take');
 });

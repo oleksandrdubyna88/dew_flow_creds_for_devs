@@ -90,6 +90,7 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 - 2026-12-02, coai code round (4 of 8 reviewers, 9 of 10 findings taken): a request lives as long as the asker waits; a folder without a holder is unknown; an unreadable lock closes nothing; no board with the flow off; a `closing…` row; a failed close is logged and told.
 - 2026-12-02, PR #412 CodeRabbit: with no board entry, a folder without `holder.json` or a broken one is unknown (no Close here); the no-answer message no longer claims another window; a failed release while obeying a request still drops the record, but a stop that throws (the session still held) keeps it (whole-plan re-review).
 - re-reviewed 2026-12-02 (an Opus judge, whole plan against the code: text fixed; follow-ups: a holder frozen past 15 s with no board entry is closed "here" and loses its restore record; a beat that resolves after `release()` can republish into a folder the same window re-took)
+- 2026-12-02, PR #412 CodeRabbit round 2: the late-beat follow-up is fixed (a beat that ends after `release()` never makes the lock ours again); a stop that throws keeps the connection, so a second Close stops it before the lock goes.
 
 ## Build order
 

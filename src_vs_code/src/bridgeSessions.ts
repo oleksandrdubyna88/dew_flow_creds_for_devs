@@ -46,15 +46,20 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
       return undefined;
     }
     let ours = true;
+    // Set by `release()` and never cleared: a beat already running when the bridge is let go must not make it ours again.
+    let released = false;
     const { publish, republish } = statePublisher(board, folder, { id: held.id, ...splitBridgeKey(key) }, () => ours);
-    const onBeat = async (still: boolean): Promise<void> => {
-      ours = still;
-      if (!still) {
-        return;
-      }
+    /** A beat that found the lock still ours: the state again, and a close request another window left for this acquisition. */
+    const whileOurs = async (): Promise<void> => {
       republish();
       if (await takeCloseRequest(board, folder, held.id)) {
         onCloseRequest?.();
+      }
+    };
+    const onBeat = async (still: boolean): Promise<void> => {
+      ours = still && !released;
+      if (ours) {
+        await whileOurs();
       }
     };
     const beat = setInterval(() => {
@@ -70,6 +75,7 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
       owns: () => ours,
       release: async () => {
         clearInterval(beat);
+        released = true;
         ours = false;
         await lock.release(held);
       },

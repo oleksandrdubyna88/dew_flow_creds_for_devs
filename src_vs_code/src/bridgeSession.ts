@@ -129,9 +129,9 @@ export class BridgeSession {
   private end(): void {
     this.generation += 1;
     this.cancelTimer();
-    const connection = this.current;
+    // Forgotten only once stopped: a stop that throws leaves the connection known, so the next Close stops it again before the lock goes.
+    this.current?.stop();
     this.current = undefined;
-    connection?.stop();
   }
 
   private cancelTimer(): void {
