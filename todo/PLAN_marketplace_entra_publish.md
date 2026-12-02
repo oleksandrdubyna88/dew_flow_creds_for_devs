@@ -7,6 +7,8 @@
 
 > Epoch 1 · approved 2026-12-02 · by reviewers · state: open
 
+- 1.1 · 2026-12-02 · owner · approach, epics — D0 is decided: trusted publishing (`vsce publish --oidc`), not Entra; E2 and §4 are rewritten for it
+
 ## 1. The symptom and the goal
 
 **What runs today.** An `extension-v*` tag, or a `workflow_dispatch` with `target: extension`
