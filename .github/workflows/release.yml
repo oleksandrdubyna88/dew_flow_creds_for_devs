@@ -838,13 +838,27 @@ jobs:
         shell: bash
         run: gh release edit "$GITHUB_REF_NAME" --draft=false
 
+  # The extension's release is three jobs (todo/PLAN_marketplace_entra_publish.md, 3.3), split along the line it always had, so that the
+  # .vsix is an artifact BEFORE anything publishes (a late failure no longer loses it) and each job holds only what it needs:
+  #
+  #   extension              builds, tests, packages, uploads `extension-vsix`.            contents: read
+  #   extension-marketplace  the ONLY place that publishes; ends at the gallery gate.      contents: read, environment `marketplace`
+  #   extension-release      writes the notes and makes release-please's draft public.     contents: write
+  #
+  # A `workflow_dispatch` with `target: extension` on a BRANCH is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing,
+  # because every `vsce publish` carries the tag condition in its own `if:`. That guard reads the ref only (plan D3): a dispatch on an
+  # `extension-v*` TAG ref passes it and can publish that tagged version, so nobody dispatches on a tag. A repair is *Re-run failed jobs* on the
+  # tag's run: it is safe (`--skip-duplicate`), and it is green only when the public gallery serves the package THIS run built.
   extension:
     name: publish extension
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write   # attach the .vsix to a GitHub release
+      contents: read
+    # The notes job titles the release with it, and a step of this job cannot be read from another job. It is empty on a dispatch.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         working-directory: src_vs_code
@@ -912,25 +926,180 @@ jobs:
       - name: Package
         run: npx vsce package --out creds-for-devs.vsix
 
-      - name: Publish to the Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -z "${VSCE_PAT}" ]; then
-            echo "VSCE_PAT secret is not set — see docs/PUBLISHING.md."
-            exit 1
-          fi
-          npx vsce publish --packagePath creds-for-devs.vsix --pat "${VSCE_PAT}"
-
+      # The artifact, uploaded BEFORE anything publishes: the next job publishes exactly this file, and a failure after the publish no longer
+      # loses it (run 43094879535 published 1.21.3 and then failed to upload).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension-vsix
           path: src_vs_code/creds-for-devs.vsix
 
+  # The only job that publishes. It needs no test or build tooling beyond the lock file's vsce, so it installs with `--ignore-scripts`, and the
+  # environment `marketplace` admits only `main` and the tags `extension-v*`: a dispatch from any other branch is refused before a step runs.
+  # Step by step: PLAN_marketplace_entra_publish_E1.md, E1.1.
+  extension-marketplace:
+    name: publish to the Marketplace
+    needs: extension
+    if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
+    runs-on: ubuntu-latest
+    # The gallery gate may ask for ten minutes before it gives up.
+    timeout-minutes: 30
+    environment: marketplace
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      # ONE checkout, with the whole history. A second one would `git clean -ffdx` node_modules and the downloaded .vsix away (the action cleans
+      # by default), and a depth-1 clone cannot show that a tag behind the tip of main is an ancestor of it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Provenance guards against ACCIDENTS (a run on the wrong commit), not against someone who can change this workflow at that commit.
+      # The real boundaries are outside it: the ruleset that lets only the release App create `extension-v*` tags, the pull-request protection
+      # of main, and the single collaborator.
+      - name: The commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main: an extension is released from main."
+            exit 1
+          fi
+
+      # The pin and the version of the job `extension`. Each job has its own runner, so that job's Node 22 does not carry over.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.x
+
+      # vsce 4.1.0 needs Node 22 or newer. Red on every run, the dry run too: a runner image that moved is found before a release is.
+      - name: Node 22 is what runs
+        run: |
+          version=$(node --version)
+          echo "node ${version}"
+          case "${version}" in
+            v22.*) ;;
+            *)
+              echo "::error::Node is ${version}, and vsce 4.1.0 needs Node 22 or newer: actions/setup-node did not give it."
+              exit 1
+              ;;
+          esac
+
+      # The lock file decides which vsce runs. No lifecycle scripts (SonarCloud githubactions:S6505), and `npx --no-install` below refuses to
+      # download anything else.
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-vsix
+          path: src_vs_code
+
+      # The switch (3.4). Unset means the stored PAT until the Entra path exists; `manual` is the break-glass path, where a person uploaded this
+      # run's artifact by hand and the gate below checks it. It prints the path it took and never skips by "exit 0".
+      - name: Choose the publish path
+        id: mode
+        env:
+          MARKETPLACE_AUTH: ${{ vars.MARKETPLACE_AUTH }}
+        run: |
+          case "${MARKETPLACE_AUTH}" in
+            ""|pat) chosen=pat ;;
+            manual) chosen=manual ;;
+            entra)
+              echo "::error::MARKETPLACE_AUTH is entra, but the Entra path is not built yet (todo/PLAN_marketplace_entra_publish.md, S2). Unset it, or set pat or manual."
+              exit 1
+              ;;
+            *)
+              echo "::error::MARKETPLACE_AUTH is not one of: pat, entra, manual (unset means pat)."
+              exit 1
+              ;;
+          esac
+          echo "path=${chosen}" >> "$GITHUB_OUTPUT"
+          echo "::notice::the publish path is ${chosen}"
+
+      # --- the Entra path (S2, epic E2) goes here -------------------------------------------------------------------------------------------
+
+      # --- the PAT path: the dated rollback. The stored token is in THESE two steps' env only, and a missing secret is red, as it always was.
+      - name: The stored PAT authenticates
+        if: steps.mode.outputs.path == 'pat'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "${VSCE_PAT}" ]; then
+            echo "::error::VSCE_PAT secret is not set — see docs/PUBLISHING.md."
+            exit 1
+          fi
+          if ! npx --no-install vsce verify-pat "$(node -p "require('./package.json').publisher")" --pat "${VSCE_PAT}"; then
+            echo "::error::The stored PAT was refused: it is retired, expired or lacks Marketplace (Manage) — docs/PUBLISHING.md"
+            exit 1
+          fi
+
+      # The tag guard: only an `extension-v*` tag uploads. A dispatch on a branch is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
+      # pass this step; it does NOT show which package is published, and the gallery gate below does.
+      - name: Publish to the Marketplace with the stored PAT
+        if: steps.mode.outputs.path == 'pat' && startsWith(github.ref, 'refs/tags/extension-v')
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "${VSCE_PAT}" ]; then
+            echo "::error::VSCE_PAT secret is not set — see docs/PUBLISHING.md."
+            exit 1
+          fi
+          echo "::warning::published with the stored PAT, the dated rollback (docs/PUBLISHING.md): Azure DevOps ends global PATs."
+          if ! npx --no-install vsce publish --skip-duplicate --packagePath creds-for-devs.vsix --pat "${VSCE_PAT}"; then
+            echo "::error::If this is a 401 or a 403, the stored PAT is retired or expired — docs/PUBLISHING.md"
+            exit 1
+          fi
+
+      # --- the manual path: no upload step. The person uploaded this run's artifact at https://marketplace.visualstudio.com/manage.
+
+      # The gallery gate, on EVERY path, with no `if:` on the path and the last step: one version is one set of bytes. On a tag the public
+      # gallery must serve the EXACT tagged version, and that package must have the SHA-256 of this run's artifact; it never reads the newest
+      # version of anything. On a dispatch nothing was published, so the step prints the gallery's answer for the manifest's version and
+      # asserts nothing: the flag is the negation of the publish step's tag condition.
+      - name: The gallery serves this run's package
+        timeout-minutes: 15
+        env:
+          VERSION: ${{ needs.extension.outputs.version }}
+          REPORT_ONLY: ${{ !startsWith(github.ref, 'refs/tags/extension-v') && '--report-only' || '' }}
+        run: |
+          if [ -n "${REPORT_ONLY}" ]; then
+            VERSION=$(node -p "require('./package.json').version")
+          fi
+          : "${VERSION:?the build job gave no version for this tag}"
+          node scripts/gallery-identity.cjs --version "${VERSION}" --package creds-for-devs.vsix ${REPORT_ONLY:+"${REPORT_ONLY}"}
+
+  # Needs BOTH jobs: a failed publish, or a gallery that serves other bytes, never makes the release public. Only a tag gets here.
+  extension-release:
+    name: GitHub release for the extension
+    needs: [extension, extension-marketplace]
+    if: startsWith(github.ref, 'refs/tags/extension-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # attach the .vsix to a GitHub release
+      contents: write
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      # For package.json and CHANGELOG.md; the notes step runs node.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.x
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-vsix
+          path: src_vs_code
+
       # Its own CHANGELOG section, so the release page says what changed instead of
       # repeating the tag. Falls back to a link rather than failing the release.
       - name: Release notes from the CHANGELOG
-        if: startsWith(github.ref, 'refs/tags/extension-v')
         run: |
           node -e "
             const fs = require('node:fs');
@@ -944,9 +1113,9 @@ jobs:
           "
 
       - name: GitHub release with the .vsix attached
-        if: startsWith(github.ref, 'refs/tags/extension-v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.extension.outputs.version }}
         run: |
           # Upload onto release-please's DRAFT, never create — see the server job's header.
           #
@@ -957,6 +1126,6 @@ jobs:
           # release-please writes to RELEASES.md here instead.
           gh release upload "$GITHUB_REF_NAME" creds-for-devs.vsix --clobber
           gh release edit "$GITHUB_REF_NAME" \
-            --title "CredsForDevs ${{ steps.version.outputs.version }}" \
+            --title "CredsForDevs ${VERSION}" \
             --notes-file RELEASE_NOTES.md \
             --draft=false
