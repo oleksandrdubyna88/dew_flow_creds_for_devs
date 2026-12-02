@@ -1155,7 +1155,7 @@ except the items marked **gap filled**, which a reader should look at first.
 - **Gates.** The coai plan gate: `proceed` (3 findings, all accepted). The coai code gate: `proceed` (3 accepted; 2 rejected with
   reasons). CI is green except the two `bridged PS1 · linux` jobs, which fail on `main` too.
 
-#### M7 record (the owner's check, 2026-11-27, pilot 0462c92; check 8 passed 2026-12-02 on pilot d7110e3; checks 9-10 not run yet)
+#### M7 record (the owner's check, 2026-11-27, pilot 0462c92; checks 8 and 9 on 2026-12-02, pilot d7110e3; check 10 not run yet)
 
 Run by the owner on the Windows PC and the Ubuntu server, by `research/PILOT_remote_bridge_owner_check.md`. The PC's CredsForDevs log
 and the server's sockets were read alongside. Times are UTC.
@@ -1193,7 +1193,13 @@ server, read at 11:34 UTC: `~/.creds-for-devs/bridge/` (0700) held one note, mod
 From the SAME Claude session on the server as before the restart, `creds_list` listed the four entries in the scope and two runs of
 `pilot-echo` answered exit 0 with `<CREDS_MASKED:CREDS_REF_1>`, with nothing done on the server.
 
-**Findings that the flip must answer** (none is a fault of checks 1-6):
+**Check 9, 2026-12-02, pilot d7110e3: recorded (a finding by design, not pass or fail).** The owner locked the vault before the
+shutdown; a call from the server then did not work. The PC's log: `locked` at 11:57:12 and 11:57:17 UTC (one line per window).
+Windows went down at 11:57:41 (event 6006) and booted at 11:58:19 with **boot type 0x0, a full boot** (event 27), although Fast
+Startup is on (`HiberbootEnabled=1`): the Fast Startup narrowing of Q9 did not apply to this power cycle. VS Code opened at 12:00:04;
+**the vault was open with no gesture** (the owner: "creds unlocked itself when VS Code opened"), and at 12:00:21 the bridge was
+restored, `open` at 12:00:24; Claude on the server kept its access. This is Q9 as decided (2026-11-06: a reboot clears the hold, and
+the bridge comes back by itself even if it was locked before). See F-M7-6 for why the vault opened.
 
 - **F-M7-1 · The holding window keeps a closed bridge.** A window whose vault is locked (by a person or by the idle auto-lock) keeps
   the hold of `bridge-owners/<hash>/holder.json` and its bridge stays down; another, unlocked window logs "kept by another window" and
@@ -1215,6 +1221,14 @@ From the SAME Claude session on the server as before the restart, `creds_list` l
   owner's restarts after that ran the Marketplace build (seen 2026-12-01 in the installed extension's `package.json`). The doc now
   says to clear *Auto Update* after the install. Pilot afee8b0 (1.24.2, with the #400 unlock) was installed 2026-12-01; checks
   8-10 run on it.
+- **F-M7-6 · A lock does not outlive a new start (check 9).** *Lock Vaults* is a mark in memory (`lockState.ts`), and the Sync PIN
+  stays in the OS keychain; after a restart of VS Code or of Windows the mark is gone, so the stored PIN opens the vault with no
+  gesture and the bridge is restored. Q9 accepts it for a reboot; the owner saw it as "unlocked by itself". A lock that should hold
+  across a power cycle needs the mark stored (beside the hold of §4.7), which the slice did not build.
+- **F-M7-7 · Two windows restored the same bridge (seen once, 2026-12-02).** At 11:56:14 and 11:56:15 UTC both windows of one start
+  logged *restoring the bridge* and `open` for the same bridge id (both `locked` later, 11:57:12 and 11:57:17). In every other start
+  the second window logged "kept by another window". Whether two `ssh` processes then served one socket was not read; the claim of
+  `bridge-owners/<hash>/holder.json` by two windows that start together is to be checked.
 - Older than the slice, recorded as todos: *Run with Secrets* closes its terminal as the command ends, so a person cannot read the
   output; a bash script run from the tree on Windows passes a Windows path to WSL's `bash`, which cannot find it.
 
