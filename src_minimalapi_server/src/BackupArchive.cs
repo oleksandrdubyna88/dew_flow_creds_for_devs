@@ -114,7 +114,7 @@ public static class BackupArchive
     /// temporary caught mid-rename is a half-written record with no value to a restore.</para>
     /// <para><c>org/backup/</c> is an archive inside an archive — and, worse, the sealed backup key,
     /// which is the one secret that must never travel with the data it opens.</para>
-    /// <para>"A measure applied at SOME of its sites" is this codebase's most repeated defect, and the
+    /// <para>A measure applied at only SOME of its sites (`common/one-road-in.md`, "A decision lives on one road in") is this codebase's most repeated defect, and the
     /// sealed key is the file it would be worst for, so the decision is made here and nowhere else.</para>
     /// </remarks>
     public static bool Excluded(string relativePath)
