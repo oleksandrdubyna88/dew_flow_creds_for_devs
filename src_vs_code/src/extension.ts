@@ -207,7 +207,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // F-M7-8: every window reads the bridges every window holds, so a row and the Bridges section agree in all of them.
   const bridgeBoard = startBridgeBoard(storageDir, () => provider.refresh());
   const bridgeViews: BridgeViews = { sessions: bridgeSessions, legacyOpen: (key) => bridges.isOpen(key), watch: bridgeBoard.watch };
-  provider.bridgeSource = { stateOf: (accountId, nodeId) => bridgeStateAnywhere(bridgeViews, accountId, nodeId), rows: () => bridgeRowsOf(bridgeViews) };
+  // Only with the new flow (§4.5): off, no window writes the board, and a section that says "none" beside an old-road bridge would be false.
+  provider.bridgeSource = BRIDGE_FLOW_ENABLED ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(bridgeViews, accountId, nodeId), rows: () => bridgeRowsOf(bridgeViews) } : undefined;
   // Answered per row, never cached: a bridge that is reconnecting or waiting for the unlock is still this window's.
   // A session's bridge (the new flow) or the old road's (the switch of §4.5 off): either is this window's.
   provider.isBridged = (accountId, nodeId) => isBridgedAnywhere(bridgeViews, accountId, nodeId);

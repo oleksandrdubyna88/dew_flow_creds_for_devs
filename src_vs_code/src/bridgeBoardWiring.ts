@@ -66,19 +66,21 @@ export function onBridgeCheckbox(
   nameOf: (accountId: string, nodeId: string) => string | undefined,
   refresh: () => void,
 ): vscode.Disposable {
+  // A close that waits for another window takes up to 10 s; a repaint meanwhile draws the row checked, and a second clear must not ask again.
+  const closing = new Set<string>();
   return treeView.onDidChangeCheckboxState((event) => {
     for (const row of event.items.map(([element, state]) => clearedBridge(element, state))) {
-      if (row === undefined) {
+      if (row === undefined || closing.has(row.key)) {
         continue;
       }
       const { accountId, nodeId, key } = row;
-      void closeAnywhere(accountId, nodeId).then(
-        (outcome) => {
+      closing.add(key);
+      void closeAnywhere(accountId, nodeId)
+        .then((outcome) => tell(nameOf(accountId, nodeId) ?? key, outcome), () => undefined)
+        .finally(() => {
+          closing.delete(key);
           refresh();
-          tell(nameOf(accountId, nodeId) ?? key, outcome);
-        },
-        () => refresh(),
-      );
+        });
     }
   });
 }

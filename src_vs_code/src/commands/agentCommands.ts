@@ -8,7 +8,7 @@ import { folderHooks } from '../mcpFolderHooks';
 import { CredsAgentServer } from '../credsAgentServer';
 import { AliasMap, aliasFor, withoutAlias, describeAliasProblem, withAlias } from '../cliAliases';
 import { SshBridgeManager } from '../sshBridgeManager';
-import type { BridgeSessions } from '../bridgeSessions';
+import { type BridgeSessions, splitBridgeKey } from '../bridgeSessions';
 import { createDiagnosticLog } from '../diagnosticLog';
 import { CredsProduct, CREDS_MCP, CREDS_CLI } from '../credsInstall';
 import { CredTreeDataProvider } from '../treeDataProvider';
@@ -108,6 +108,10 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     return bridgeSessions.close(entityKey(accountId, serverId));
   };
   // F-M7-8: the person's Close from any window (`bridgeCloseAnywhere.ts`).
+  bridgeSessions.whenClosedByRequest = (key) => {
+    const { accountId, nodeId } = splitBridgeKey(key);
+    optIns.remove({ accountId, serverId: nodeId });
+  };
   const closeAnywhere = closeAnywhereOf({ flowOn, holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn: (accountId, serverId) => optIns.remove({ accountId, serverId }), board: host.bridgeBoard });
 
   /**

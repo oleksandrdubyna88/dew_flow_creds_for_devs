@@ -94,7 +94,7 @@ function holderOf(raw: string | undefined): { readonly id: string; readonly at: 
 }
 
 /** The holder of `folder` while it is fresh (it beat within {@link LOCK_TTL_MS}), else `undefined`. */
-async function freshHolder(io: BoardFs, folder: string): Promise<{ readonly id: string } | undefined> {
+export async function freshHolder(io: BoardFs, folder: string): Promise<{ readonly id: string } | undefined> {
   const holder = holderOf(await io.readFile(nodePath.join(folder, HOLDER_FILE)));
   return holder !== undefined && io.now() - holder.at < LOCK_TTL_MS ? holder : undefined;
 }
@@ -164,7 +164,8 @@ export async function takeCloseRequest(io: BoardFs, folder: string, id: string):
     return false;
   }
   const ours = isRequestFor(objectOf(raw), id, io.now());
-  await io.removeFile(file);
+  // A delete that fails must not stop the close it was for: a second read of the same request closes nothing new.
+  await io.removeFile(file).catch(() => undefined);
   return ours;
 }
 
@@ -173,28 +174,42 @@ function isRequestFor(request: Record<string, unknown> | undefined, id: string, 
   return request?.id === id && typeof request.at === 'number' && now - request.at < REQUEST_TTL_MS;
 }
 
-/** Whether the lock still names acquisition `id`: `held`, `released` (absent, or another acquisition's), or `unknown` (unreadable). */
-export async function lockState(io: BoardFs, folder: string, id: string): Promise<'held' | 'released' | 'unknown'> {
+/** What the lock of a bridge says to a window that asked acquisition `id` to close it. */
+export type LockReading =
+  | { readonly kind: 'held' }
+  /** No live holder: the folder or `holder.json` is gone, or it names another acquisition that went stale. */
+  | { readonly kind: 'released' }
+  /** Another acquisition holds it NOW (a reloaded window took it again): not closed. */
+  | { readonly kind: 'taken'; readonly id: string }
+  /** `holder.json` cannot be read or is not a holder: never taken for a close. */
+  | { readonly kind: 'unknown' };
+
+/** Reads the lock of `folder` for a window that asked acquisition `id` to close. Never throws. */
+export async function lockState(io: BoardFs, folder: string, id: string): Promise<LockReading> {
   let raw: string | undefined;
   try {
     raw = await io.readFile(nodePath.join(folder, HOLDER_FILE));
   } catch {
-    return 'unknown';
+    return { kind: 'unknown' };
   }
-  return raw === undefined ? 'released' : holderStateOf(holderOf(raw), id);
+  return raw === undefined ? { kind: 'released' } : readingOf(holderOf(raw), id, io.now());
 }
 
-/** A holder read back: `unknown` when its file is not a holder, else whether it names acquisition `id`. */
-function holderStateOf(holder: { readonly id: string } | undefined, id: string): 'held' | 'released' | 'unknown' {
+/** A holder read back, as a {@link LockReading}. The asked acquisition still named, even stale, is `held`: a frozen holder may wake. */
+function readingOf(holder: { readonly id: string; readonly at: number } | undefined, id: string, now: number): LockReading {
   if (holder === undefined) {
-    return 'unknown';
+    return { kind: 'unknown' };
   }
-  return holder.id === id ? 'held' : 'released';
+  if (holder.id === id) {
+    return { kind: 'held' };
+  }
+  return now - holder.at < LOCK_TTL_MS ? { kind: 'taken', id: holder.id } : { kind: 'released' };
 }
 
 /**
- * Closes a bridge another window holds: the request, then a wait of at most `waitMs` for that acquisition's lock to be let go. Only the
- * lock says `closed`: a state file that went missing or a file that cannot be read is never taken for one.
+ * Closes a bridge another window holds: the request, then a wait of at most `waitMs` for the lock to have no live holder. Only the lock
+ * says `closed`: a state file that went missing, a file that cannot be read, or a lock another acquisition took meanwhile (a reloaded
+ * window restored the bridge) is never one. That new acquisition is asked once too: the person asked to close this bridge, not one id.
  */
 export async function closeElsewhere(
   io: BoardFs,
@@ -204,13 +219,26 @@ export async function closeElsewhere(
 ): Promise<'closed' | 'no-answer'> {
   await requestClose(io, entry);
   const until = io.now() + waitMs;
-  while ((await lockState(io, entry.folder, entry.id)) !== 'released') {
+  const asked = new Set([entry.id]);
+  let target = entry.id;
+  for (let reading = await lockState(io, entry.folder, target); reading.kind !== 'released'; reading = await lockState(io, entry.folder, target)) {
+    target = await askNewHolder(io, entry.folder, reading, asked, target);
     if (io.now() >= until) {
       return 'no-answer';
     }
     await sleep(250);
   }
   return 'closed';
+}
+
+/** A lock another acquisition took: it is asked to close too, once. Answers the id now waited for (`current` when nothing changed). */
+async function askNewHolder(io: BoardFs, folder: string, reading: LockReading, asked: Set<string>, current: string): Promise<string> {
+  if (reading.kind !== 'taken' || asked.has(reading.id)) {
+    return current;
+  }
+  asked.add(reading.id);
+  await requestClose(io, { folder, id: reading.id });
+  return reading.id;
 }
 
 /** The real filesystem, as the board sees it. */
@@ -230,6 +258,8 @@ export function nodeBoardFs(): BoardFs {
 export class BoardWatch {
   private entries: readonly BoardEntry[] = [];
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** The number of the newest read started: an older read that ends later must not put back what a newer one saw gone. */
+  private started = 0;
 
   constructor(
     private readonly io: BoardFs,
@@ -238,14 +268,18 @@ export class BoardWatch {
   ) {}
 
   start(): void {
-    void this.poll();
-    this.timer = setInterval(() => void this.poll(), BOARD_POLL_MS);
+    void this.poll().catch(() => undefined);
+    this.timer = setInterval(() => void this.poll().catch(() => undefined), BOARD_POLL_MS);
     this.timer.unref?.();
   }
 
   /** Reads the board once; answers whether it changed. Also called after this window's own change, so a repaint needs no wait. */
   async poll(): Promise<boolean> {
+    const mine = ++this.started;
     const next = await readBoard(this.io, this.ownersDir);
+    if (mine !== this.started) {
+      return false;
+    }
     const signature = (list: readonly BoardEntry[]): string => list.map((entry) => `${entry.key}|${entry.state}|${entry.id}`).join('\n');
     if (signature(next) === signature(this.entries)) {
       return false;
@@ -257,6 +291,11 @@ export class BoardWatch {
 
   all(): readonly BoardEntry[] {
     return this.entries;
+  }
+
+  /** The owner folder of `key` on this board. */
+  folderOf(key: string): string {
+    return ownerFolderOf(this.ownersDir, key);
   }
 
   entryFor(key: string): BoardEntry | undefined {

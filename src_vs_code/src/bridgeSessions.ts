@@ -46,26 +46,27 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
       return undefined;
     }
     let ours = true;
+    const { publish, republish } = statePublisher(board, folder, { id: held.id, ...splitBridgeKey(key) }, () => ours);
+    const onBeat = async (still: boolean): Promise<void> => {
+      ours = still;
+      if (!still) {
+        return;
+      }
+      republish();
+      if (await takeCloseRequest(board, folder, held.id)) {
+        onCloseRequest?.();
+      }
+    };
     const beat = setInterval(() => {
       void lock
         .beat(held)
         .then(() => lock.holds(held))
-        .then(async (still) => {
-          ours = still;
-          if (still && (await takeCloseRequest(board, folder, held.id))) {
-            onCloseRequest?.();
-          }
-        })
+        .then(onBeat)
         .catch(() => undefined);
     }, HEARTBEAT_MS);
     beat.unref();
-    // One write at a time, in order: a later state never lands under an earlier one.
-    let writes = Promise.resolve();
-    const { accountId, nodeId } = splitBridgeKey(key);
     return {
-      publish: (state) => {
-        writes = writes.then(() => (ours && state !== 'closed' ? writeState(board, folder, { id: held.id, accountId, nodeId, state }) : undefined)).catch(() => undefined);
-      },
+      publish,
       owns: () => ours,
       release: async () => {
         clearInterval(beat);
@@ -74,6 +75,21 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
       },
     };
   };
+}
+
+/**
+ * The board's writer of one acquisition (F-M7-8): one write at a time, in order, so a later state never lands under an earlier one; only
+ * while `ours`; never `closed` (the release removes the folder). `republish` writes the last state again at a beat, so one write that
+ * failed (a file held by a scanner on Windows) does not hide the bridge from the other windows for good.
+ */
+function statePublisher(board: BoardFs, folder: string, who: { readonly id: string; readonly accountId: string; readonly nodeId: string }, ours: () => boolean): { publish(state: SessionState): void; republish(): void } {
+  let writes = Promise.resolve();
+  let last: SessionState | undefined;
+  const publish = (state: SessionState): void => {
+    last = state;
+    writes = writes.then(() => (ours() && state !== 'closed' ? writeState(board, folder, { ...who, state }) : undefined)).catch(() => undefined);
+  };
+  return { publish, republish: () => (last === undefined ? undefined : publish(last)) };
 }
 
 interface Held {
@@ -132,7 +148,7 @@ export class BridgeSessions {
   /** A new session for `key` under this window's ownership, replacing this window's own; `undefined` when another window owns it. */
   private async start(key: string, connect: (first: boolean) => Promise<BridgeConnection | undefined>): Promise<BridgeSession | undefined> {
     await this.close(key);
-    const ownership = await this.deps.takeOwnership(key, () => void this.close(key));
+    const ownership = await this.deps.takeOwnership(key, () => void this.closeByRequest(key));
     if (ownership === undefined) {
       return undefined;
     }
@@ -151,6 +167,19 @@ export class BridgeSessions {
     this.held.set(key, { session, ownership });
     ownership.publish?.(session.state);
     return session;
+  }
+
+  /**
+   * Set by the commands: what a close asked by ANOTHER window also does here, in the holder (its restore record goes, so the bridge does
+   * not come back at the next unlock or reboot, whether or not the asking window saw the close).
+   */
+  whenClosedByRequest: ((key: string) => void) | undefined;
+
+  /** Another window asked, through the board, to close `key`: the same Close as the person's here, then `whenClosedByRequest`. */
+  private async closeByRequest(key: string): Promise<void> {
+    if (await this.close(key)) {
+      this.whenClosedByRequest?.(key);
+    }
   }
 
   /** Close `key`'s bridge: no reconnect, the owner lock let go. `true` when there was one. */

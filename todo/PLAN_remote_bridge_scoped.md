@@ -1244,7 +1244,7 @@ database query) was not run**: no SQL Server was at hand on 2026-11-27.
   one row read "open" and the other window showed every bridge closed. Only the holding window's row has `:bridged` and so *Close
   Remote Bridge* (`package.json`, `view/item/context`, `viewItem =~ /:bridged/`); the other window's row has `:nobridge` and offers
   *Open Remote Bridge…*, which only logs "kept by another window". The person cannot tell, in that window, that a bridge is open or
-  where to close it. A row should read "open in another window" and say where to close it (or close it from any window), with F-M7-1.
+  where to close it. A row should read "open in another window" and say where to close it (or close it from any window), with F-M7-1. Fixed by [PLAN_bridge_every_window.md](PLAN_bridge_every_window.md) (branch fix/bridge-every-window, not merged yet).
 - Older than the slice, recorded as todos: *Run with Secrets* closes its terminal as the command ends, so a person cannot read the
   output; a bash script run from the tree on Windows passes a Windows path to WSL's `bash`, which cannot find it.
 

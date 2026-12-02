@@ -31,9 +31,9 @@ one poll (about 8 s); after it, both windows show it closed.
 
 ## Design
 
-**A board beside each owner lock.** The holding window writes `state.json` = `{ id, key, state, at }` into the same owner folder, where `id` is its lock acquisition id (the `Holding.id` of `windowLock.ts`):
-at every session state change and at every heartbeat (atomic: a draft, then `rename`, as `WindowLock.write` does). It deletes it when it
-lets the lock go. `key` is `<accountId>:<nodeId>` (no secret: the same ids the tree already persists); `state` is the `SessionState`.
+**A board beside each owner lock.** The holding window writes `state.json` = `{ id, accountId, nodeId, state, at }` into the same owner folder, where `id` is its lock acquisition id (the `Holding.id` of `windowLock.ts`):
+at every session state change and at every heartbeat (atomic: a draft, then `rename`, as `WindowLock.write` does). The release of the lock removes the folder, and the file with it.
+The key is `<accountId>:<nodeId>` (no secret: the same ids the tree already persists); `state` is the `SessionState`.
 
 **Every window reads the board** (new `src_vs_code/src/bridgeBoard.ts`, no `vscode`): every 4 s it lists the owner folders and keeps an
 entry only when its `holder.json` is fresh (`now - at < LOCK_TTL_MS`) **and** its `state.json` parses, is not `closed`, and names the SAME `id` as `holder.json` (a crashed holder's state under a new holder is no entry). A changed
@@ -44,15 +44,17 @@ when the state is `open` (this window's session state, else the board's). Not fo
 
 **Close from any window.** *Close Remote Bridge* on a bridge this window holds: as today. On one another window holds: write
 `close-request.json` = `{ id, at }` (the `id` the board showed) into its owner folder; the holder reads it at each heartbeat and acts only on its own `id`; closes the session (the same `close` path,
-so its lock and `state.json` go) and deletes the request. The asking window waits up to 10 s for `holder.json` to be gone or to name another `id` (the lock released: authoritative); an unreadable file is "unknown", never success. Then it says
+so its lock and `state.json` go) and deletes the request. The asking window waits up to 10 s until the lock has no live holder (`holder.json` gone, or another acquisition's gone stale): only that is "closed". A lock another acquisition took meanwhile (a reloaded window restored the bridge) is not closed: that acquisition is asked once too. An unreadable file is "unknown", never success. With no board entry but a fresh lock, the request goes to that lock's id (its restore record is not this window's to drop). The holder that honours a request drops the restore record itself, and a second clear of a row whose close is in flight is ignored. Then it says
 "closed" or "still open in another window; that window did not answer". A request older than 30 s is ignored and deleted by whoever
 reads it, so a request for a dead holder does not close a later bridge.
 
-**The Bridges section.** A new root `{ kind: 'bridgesRoot' }` above Search, label `Bridges`, description `N open` (or `none`), collapsed
+**The Bridges section.** A new root `{ kind: 'bridgesRoot' }` above Search, label `Bridges`, description `N held, M open` (or `none`), collapsed
 by default and remembered like every root. Its children `{ kind: 'bridgeRow', key }`: label the entry's name (looked up in this window's
 storage by key; the key when the entry is unknown here), description the state and `this window` / `another window`, the dot when open,
 `checkboxState: Checked`. Clearing a checkbox runs the same Close as above; when the close is not confirmed, the row is drawn checked again (a repaint from the board). With none open: one inert row "No bridge is open". The view
 sets `manageCheckboxStateManually: true`.
+
+The section, the dot and the board read exist only with the new flow (`BRIDGE_FLOW_ENABLED`, on in the pilot): off, no window writes the board.
 
 Out of scope: a different VS Code profile or another PC (another storage folder); the old road (`SshBridgeManager`, the switch of §4.5 off)
 stays this window's only; F-M7-1 (a locked holder keeps the hold).
@@ -79,6 +81,8 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 ## Changes
 
 - 2026-12-02, plan round 1 (coai, 1 of 2 reviewers): state and close request bound to the lock acquisition id; close confirmed by the lock; an unconfirmed close re-checks the row.
+- 2026-12-02, own code review (an Opus judge, 8 findings): "closed" only with no live holder (a re-taken lock is asked once); the holder drops the restore record; a fresh lock without a state is closed there; overlapping reads ordered; the section only with the new flow.
+- re-reviewed 2026-12-02
 
 ## Build order
 

@@ -4376,6 +4376,77 @@ window the first was refused in), and `—` off a bridge; the handler-failure li
   variables that would go to the server, macOS, an entry with an SSH link. The site is checked again at the run (`SITE_CHANGED`), and
   command trust comes before any run.
 
+**The bridge board: every window sees every open bridge (F-M7-8; plan `todo/PLAN_bridge_every_window.md`).** The owner lock of a bridge
+belongs to one window, so before this change only that window knew the bridge was up: the other window showed the row as closed and
+offered *Open Remote Bridge…*. Now the windows of one PC share what the bridge is doing through files, beside the lock. It works where
+sessions work: with the new flow on (§4.5). With the flow off, the Bridges section is there and empty, and only the old road's own row
+shows the dot, in its own window.
+
+| module | what it owns |
+|---|---|
+| `bridgeBoard.ts` | the files of the board, the read of them, the close request, `closeElsewhere`, and `BoardWatch` (no `vscode`) |
+| `bridgeSessions.ts` | `windowOwnership`: at each state change the holder writes its state; at each beat it reads the close request |
+| `bridgeCloseAnywhere.ts` | the person's Close from any window: this window's own, or the request to the holder (no `vscode`) |
+| `bridgesSection.ts` | the Bridges root and its rows, and the dot (`withBridgeDot`) |
+| `bridgeBoardWiring.ts` | the watch of a window, the row's questions (`isBridgedAnywhere`, `bridgeStateAnywhere`), the checkbox, the words after a Close |
+
+*The files.* One folder per bridge, `<globalStorage>/bridge-owners/<sha256(key)[0:32]>/` (`key` is `<accountId>:<nodeId>`). It holds
+`holder.json` (the lock: `{ id, at }`, beaten every 4 s), `state.json` (`{ id, accountId, nodeId, state, at }`) and, for a moment,
+`close-request.json` (`{ id, at }`). Each file names the lock's acquisition `id`. A file is written whole, then renamed. No secret is in
+them. The release of the lock removes the folder, and the files with it.
+
+*Who writes, who reads.* Only the holder writes `state.json`, at each change of the session's state, one write at a time and in order.
+Every window, the holder too, reads the board every 4 s (`BoardWatch`) and repaints when it changed. A window believes an entry only
+while `holder.json` is fresh (15 s, the lock's own limit) and `state.json` names the same `id` and a live state. So a holder that
+crashed leaves nothing a window believes, and a new holder never inherits the state of an old one. A missing, empty or broken file is "no
+entry", never an error.
+
+*The row and the dot.* A row is `:bridged` (and offers *Close Remote Bridge*) when this window holds the bridge, or the old road does,
+or the board has an entry. A green dot stands right of the entry's name while the state is `open`; `connecting`, `waiting` and `locked`
+are not up, so they have none. This window's own state wins over the board's, because it is current.
+
+*The Bridges section.* A root above the Search row, collapsed until the person opens it, with a row for each held bridge: the entry's
+name (the key when this window does not know the entry), the state, `this window` or `another window`, and a checkbox that is set. With
+no bridge, one inert row says so. Clearing a checkbox runs the same Close as the entry's menu. The view keeps its checkboxes by hand
+(`manageCheckboxStateManually`), so a click on the root cannot clear its rows. After the Close the tree is drawn again from the board,
+so a bridge that is still open shows its checkbox set again.
+
+*Close from any window.* A bridge this window holds closes as before. For one another window holds, this window writes
+`close-request.json` with the `id` it read from the board. The holder reads the file at its next beat, and obeys it only when the `id` is
+its own: it closes the session, so its lock and its files go, and it deletes the request. The asking window waits up to 10 s. It says
+"closed" only when `holder.json` is gone or names another `id`; a file it cannot read is "unknown", not success. After 10 s it says the
+bridge is still open in another window. Only after "closed" is the restore record of the bridge dropped, so a bridge that stays open
+is still restored. A request older than 30 s is deleted by whoever reads it, so a request for a holder that is gone cannot close a later
+bridge.
+
+```mermaid
+sequenceDiagram
+    participant A as Window A (holds the bridge)
+    participant F as Owner folder (bridge-owners/key)
+    participant B as Window B (any other window)
+    A->>F: take the lock, write holder.json (id)
+    loop every 4 s
+        A->>F: beat holder.json
+        B->>F: read holder.json and state.json
+    end
+    A->>F: state changes to open: write state.json (id, open)
+    B->>B: id equal and holder fresh: row is bridged, green dot
+    Note over B: person closes the bridge (menu or checkbox)
+    B->>F: write close-request.json (id)
+    A->>F: next beat: read close-request.json
+    alt the request names the id of A
+        A->>A: close the session
+        A->>F: delete the request, release the lock (folder removed)
+        B->>F: read holder.json: gone or another id
+        B->>B: say closed, drop the restore record
+    else no answer within 10 s
+        B->>B: say still open in another window, keep the restore record
+    end
+```
+
+*What it does not cover.* Another VS Code profile or another PC has another storage folder, so its bridges are not on this board. The old
+road (the switch of §4.5 off) stays per window: its row shows the dot in its own window, and no other window sees it.
+
 **A signed envelope without its signature is tampered, not legacy** (`verifyEnvelopeMac`,
 `requireIntactEnvelope`). The envelope MAC exists for one threat, named where it is computed: on a
 shared-folder transport a write-capable attacker can forge the owner account or **delete unlock

@@ -1,4 +1,4 @@
-import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere } from './bridgeBoard';
+import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere, freshHolder } from './bridgeBoard';
 import { entityKey } from './entityFlags';
 
 /**
@@ -20,7 +20,7 @@ export interface CloseAnywhereDeps {
   /** Drops the restore record of the bridge. */
   readonly removeOptIn: (accountId: string, nodeId: string) => void;
   /** The board; absent, a Close reaches this window's bridges only. */
-  readonly board?: { readonly io: BoardFs; readonly watch: Pick<BoardWatch, 'entryFor' | 'poll'> };
+  readonly board?: { readonly io: BoardFs; readonly watch: Pick<BoardWatch, 'entryFor' | 'folderOf' | 'poll'> };
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
@@ -33,13 +33,18 @@ function boardFor(deps: CloseAnywhereDeps, key: string): Board | undefined {
   return deps.flowOn && !deps.holdsHere(key) ? deps.board : undefined;
 }
 
-/** The board and its entry of a bridge another window holds, or `undefined` when this window must close it itself. */
-function heldElsewhere(deps: CloseAnywhereDeps, key: string): { readonly board: Board; readonly entry: BoardEntry } | undefined {
+/**
+ * The board and the holder of a bridge another window holds, or `undefined` when this window must close it itself. The board's entry
+ * first; with none (its state not written yet, or this window's read is old), a fresh lock still counts: that window holds it, and its
+ * restore record is not this window's to drop.
+ */
+async function heldElsewhere(deps: CloseAnywhereDeps, key: string): Promise<{ readonly board: Board; readonly entry: Pick<BoardEntry, 'folder' | 'id'> } | undefined> {
   const board = boardFor(deps, key);
   if (board === undefined) {
     return undefined;
   }
-  const entry = board.watch.entryFor(key);
+  const folder = board.watch.folderOf(key);
+  const entry = board.watch.entryFor(key) ?? (await freshHolder(board.io, folder).then((holder) => (holder === undefined ? undefined : { folder, id: holder.id }), () => undefined));
   return entry === undefined ? undefined : { board, entry };
 }
 
@@ -49,7 +54,7 @@ async function closeHere(deps: CloseAnywhereDeps, accountId: string, nodeId: str
 }
 
 /** The request to the holding window, and the restore record dropped once its lock is let go. */
-async function closeThere(deps: CloseAnywhereDeps, there: { readonly board: Board; readonly entry: BoardEntry }, accountId: string, nodeId: string): Promise<CloseOutcome> {
+async function closeThere(deps: CloseAnywhereDeps, there: { readonly board: Board; readonly entry: Pick<BoardEntry, 'folder' | 'id'> }, accountId: string, nodeId: string): Promise<CloseOutcome> {
   const outcome = await closeElsewhere(there.board.io, there.entry, deps.sleep ?? realSleep);
   if (outcome === 'closed') {
     deps.removeOptIn(accountId, nodeId);
@@ -59,8 +64,8 @@ async function closeThere(deps: CloseAnywhereDeps, there: { readonly board: Boar
 }
 
 export function closeAnywhereOf(deps: CloseAnywhereDeps): (accountId: string, nodeId: string) => Promise<CloseOutcome> {
-  return (accountId, nodeId) => {
-    const there = heldElsewhere(deps, entityKey(accountId, nodeId));
+  return async (accountId, nodeId) => {
+    const there = await heldElsewhere(deps, entityKey(accountId, nodeId));
     return there === undefined ? closeHere(deps, accountId, nodeId) : closeThere(deps, there, accountId, nodeId);
   };
 }
