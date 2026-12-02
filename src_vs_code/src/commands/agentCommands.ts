@@ -41,6 +41,9 @@ import { BridgeOptIns } from '../bridgeOptIns';
 import { writeBridgeNote } from '../bridgeNoteWriter';
 import { BRIDGE_FLOW_ENABLED } from '../bridgeFlowSwitch';
 import { openLegacyBridge } from '../legacyBridgeOpen';
+import type { BoardFs, BoardWatch } from '../bridgeBoard';
+import { type CloseOutcome, closeAnywhereOf } from '../bridgeCloseAnywhere';
+import { tellCloseOutcome } from '../bridgeBoardWiring';
 import { buildAgentSnippet, buildKindSnippet } from '../agentShareSnippet';
 import { copySecret, copiedMessage } from '../secretClipboard';
 import { signingPublicLine } from '../gitSigningKey';
@@ -78,9 +81,16 @@ export interface AgentCommandsHost {
   readonly listBridgeable: (accountId: string) => Promise<readonly McpEntry[]>;
   /** The switch of the new flow (§4.5). Production leaves it out, so the constant of `bridgeFlowSwitch.ts` decides; a test world turns it on here. */
   readonly bridgeFlow?: boolean;
+  /** The board of the bridges every window holds (F-M7-8): a Close reaches a bridge another window holds. Absent: this window's only. */
+  readonly bridgeBoard?: { readonly io: BoardFs; readonly watch: BoardWatch };
 }
 
-export function registerAgentCommands(host: AgentCommandsHost): void {
+/** What the commands give back to the extension: the one Close the Bridges section's checkbox runs too. */
+export interface AgentCommandsApi {
+  readonly closeAnywhere: (accountId: string, nodeId: string) => Promise<CloseOutcome>;
+}
+
+export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi {
   const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, setAliasMap, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
 
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
@@ -97,6 +107,8 @@ export function registerAgentCommands(host: AgentCommandsHost): void {
     optIns.remove({ accountId, serverId });
     return bridgeSessions.close(entityKey(accountId, serverId));
   };
+  // F-M7-8: the person's Close from any window (`bridgeCloseAnywhere.ts`).
+  const closeAnywhere = closeAnywhereOf({ flowOn, holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn: (accountId, serverId) => optIns.remove({ accountId, serverId }), board: host.bridgeBoard });
 
   /**
    * Point a WSL shell at the relay, once, and turn the relay on.
@@ -409,15 +421,9 @@ export function registerAgentCommands(host: AgentCommandsHost): void {
     if (accountId === undefined || node === undefined) {
       return;
     }
-    const closed = await closeScoped(accountId, node.id);
+    const outcome = await closeAnywhere(accountId, node.id);
     provider.refresh();
-    void vscode.window.showInformationMessage(
-      closed
-        ? `The bridge to "${node.name}" is closed.`
-        // The row said "bridged" and the map disagreed — the ssh died between the render and
-        // the click. Say so rather than claiming to have closed something that was already gone.
-        : `"${node.name}" had no bridge open — it had already ended.`,
-    );
+    tellCloseOutcome(node.name, outcome);
   });
 
   register('credSshManager.openRemoteBridge', async (...args: unknown[]) => {
@@ -751,6 +757,7 @@ export function registerAgentCommands(host: AgentCommandsHost): void {
     void restoreScopedBridges(scopedHost, optIns);
     host.onDidUnlock?.(() => void restoreScopedBridges(scopedHost, optIns));
   }
+  return { closeAnywhere };
 }
 
 /** What *Ask for Every Use Again* tells the person: which of the two things is true of this key. */

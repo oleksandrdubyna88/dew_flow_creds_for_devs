@@ -1,0 +1,98 @@
+import * as nodePath from 'node:path';
+import * as vscode from 'vscode';
+import { BoardWatch, type BoardFs, nodeBoardFs } from './bridgeBoard';
+import type { BridgeSessions } from './bridgeSessions';
+import { BRIDGE_OWNERS_DIR } from './bridgeWiring';
+import { entityKey } from './entityFlags';
+import type { BridgeRowData, TreeElement } from './types';
+import type { CloseOutcome } from './bridgeCloseAnywhere';
+
+/**
+ * The wiring of the bridge board into a window (F-M7-8, `todo/PLAN_bridge_every_window.md`): the watch every window runs, what a row asks
+ * of it, and the Bridges section's checkbox.
+ */
+
+/** What a row needs to know of the bridges: this window's sessions, the old road's bridges, and the board. */
+export interface BridgeViews {
+  readonly sessions: Pick<BridgeSessions, 'has' | 'stateOf'>;
+  /** The old road (§4.5 off): this window's only. */
+  readonly legacyOpen: (key: string) => boolean;
+  readonly watch: Pick<BoardWatch, 'all' | 'entryFor'>;
+}
+
+/** The board of this PC's bridges, read every few seconds; `onChange` repaints the tree. */
+export function startBridgeBoard(storageDir: string, onChange: () => void): { readonly io: BoardFs; readonly watch: BoardWatch } {
+  const io = nodeBoardFs();
+  const watch = new BoardWatch(io, nodePath.join(storageDir, BRIDGE_OWNERS_DIR), onChange);
+  watch.start();
+  return { io, watch };
+}
+
+/** Whether a bridge to the entry is held by ANY window of this PC: the row then offers Close, wherever it is looked at. */
+export function isBridgedAnywhere(views: BridgeViews, accountId: string, nodeId: string): boolean {
+  const key = entityKey(accountId, nodeId);
+  return views.sessions.has(key) || views.legacyOpen(key) || views.watch.entryFor(key) !== undefined;
+}
+
+/** The state of that bridge: this window's own first (it is current), then the board's. `undefined` when none is held. */
+export function bridgeStateAnywhere(views: BridgeViews, accountId: string, nodeId: string): string | undefined {
+  const key = entityKey(accountId, nodeId);
+  return views.sessions.stateOf(key) ?? legacyState(views, key) ?? views.watch.entryFor(key)?.state;
+}
+
+/** The old road's bridge has no states: running is up. */
+function legacyState(views: BridgeViews, key: string): string | undefined {
+  return views.legacyOpen(key) ? 'open' : undefined;
+}
+
+/** The bridge of a row whose checkbox was just cleared; `undefined` for any other change. */
+function clearedBridge(element: TreeElement, state: vscode.TreeItemCheckboxState): BridgeRowData | undefined {
+  if (element.kind !== 'bridgeRow' || state !== vscode.TreeItemCheckboxState.Unchecked) {
+    return undefined;
+  }
+  return element.row;
+}
+
+/** The rows of the Bridges section: every board entry, marked when this window holds it. */
+export function bridgeRowsOf(views: BridgeViews): readonly BridgeRowData[] {
+  return views.watch.all().map((entry) => ({ key: entry.key, accountId: entry.accountId, nodeId: entry.nodeId, state: entry.state, here: views.sessions.has(entry.key) }));
+}
+
+/** A cleared checkbox in the Bridges section closes that bridge; an unconfirmed close repaints, and the row comes back checked. */
+export function onBridgeCheckbox(
+  treeView: vscode.TreeView<TreeElement>,
+  closeAnywhere: (accountId: string, nodeId: string) => Promise<CloseOutcome>,
+  tell: (name: string, outcome: CloseOutcome) => void,
+  nameOf: (accountId: string, nodeId: string) => string | undefined,
+  refresh: () => void,
+): vscode.Disposable {
+  return treeView.onDidChangeCheckboxState((event) => {
+    for (const row of event.items.map(([element, state]) => clearedBridge(element, state))) {
+      if (row === undefined) {
+        continue;
+      }
+      const { accountId, nodeId, key } = row;
+      void closeAnywhere(accountId, nodeId).then(
+        (outcome) => {
+          refresh();
+          tell(nameOf(accountId, nodeId) ?? key, outcome);
+        },
+        () => refresh(),
+      );
+    }
+  });
+}
+
+/** What a Close tells the person, for each way it ended. */
+export function tellCloseOutcome(name: string, outcome: CloseOutcome): void {
+  if (outcome === 'no-answer') {
+    void vscode.window.showWarningMessage(`The bridge to "${name}" is still open in another VS Code window: that window did not answer. Close it there, or close that window.`);
+    return;
+  }
+  void vscode.window.showInformationMessage(
+    outcome === 'closed'
+      ? `The bridge to "${name}" is closed.`
+      // The row said "bridged" and nothing held it: the bridge ended between the render and the click. Say so rather than claiming a close.
+      : `"${name}" had no bridge open — it had already ended.`,
+  );
+}

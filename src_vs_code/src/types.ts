@@ -527,7 +527,21 @@ export interface OwnedShare {
 }
 
 /** Element type of the sidebar tree. */
+/** One bridge of the Bridges section (`bridgesSection.ts`): the board's entry, and whether THIS window holds it. */
+export interface BridgeRowData {
+  readonly key: string;
+  readonly accountId: string;
+  readonly nodeId: string;
+  /** A `SessionState` of `bridgeSession.ts` other than `closed`. */
+  readonly state: string;
+  readonly here: boolean;
+}
+
 export type TreeElement =
+  /** The Bridges section, above the filter row (the owner, 2026-12-02): every bridge held on this PC, whichever window holds it. */
+  | { kind: 'bridgesRoot' }
+  /** One row of that section; `row: undefined` is its inert "No bridge is open" row. */
+  | { kind: 'bridgeRow'; row: BridgeRowData | undefined }
   /** The filter row, pinned above the first account. Carries no data — the term lives on
    *  the provider, so typing does not rebuild the element identity. */
   | { kind: 'search' }

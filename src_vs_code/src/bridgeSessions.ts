@@ -1,6 +1,5 @@
-import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
-import * as path from 'node:path';
+import { type BoardFs, nodeBoardFs, ownerFolderOf, takeCloseRequest, writeState } from './bridgeBoard';
 import { BridgeSession, type BridgeConnection, type SessionState } from './bridgeSession';
 import { HEARTBEAT_MS, type LockFs, WindowLock, nodeLockFs } from './windowLock';
 
@@ -17,16 +16,31 @@ import { HEARTBEAT_MS, type LockFs, WindowLock, nodeLockFs } from './windowLock'
 export interface Ownership {
   owns(): boolean;
   release(): Promise<void>;
+  /** Puts the bridge's state on the board every window reads (F-M7-8). Absent where no board is kept (a test of the sessions alone). */
+  publish?(state: SessionState): void;
 }
 
-/** Takes the owner lock of `key` in `ownersDir`, or `undefined` when another window holds it. */
-export type TakeOwnership = (key: string) => Promise<Ownership | undefined>;
+/**
+ * Takes the owner lock of `key` in `ownersDir`, or `undefined` when another window holds it. `onCloseRequest` is called when another
+ * window asks, through the board, to close this bridge.
+ */
+export type TakeOwnership = (key: string, onCloseRequest?: () => void) => Promise<Ownership | undefined>;
 
-/** The production owner: a {@link WindowLock} per bridge, beaten every {@link HEARTBEAT_MS}, asked after each beat whether it is still ours. */
-export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs()): TakeOwnership {
-  return async (key) => {
+/** `<accountId>:<nodeId>` (`entityKey`) split at its LAST colon: a node id is a UUID and has none, an account id may. */
+export function splitBridgeKey(key: string): { readonly accountId: string; readonly nodeId: string } {
+  const at = key.lastIndexOf(':');
+  return { accountId: key.slice(0, at), nodeId: key.slice(at + 1) };
+}
+
+/**
+ * The production owner: a {@link WindowLock} per bridge, beaten every {@link HEARTBEAT_MS}, asked after each beat whether it is still ours.
+ * While ours, each beat also reads the board's close request for this acquisition, and `publish` writes the state beside the lock.
+ */
+export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), board: BoardFs = nodeBoardFs()): TakeOwnership {
+  return async (key, onCloseRequest) => {
     await fs.promises.mkdir(ownersDir, { recursive: true });
-    const lock = new WindowLock(path.join(ownersDir, crypto.createHash('sha256').update(key).digest('hex').slice(0, 32)), io);
+    const folder = ownerFolderOf(ownersDir, key);
+    const lock = new WindowLock(folder, io);
     const held = await lock.take();
     if (held === undefined) {
       return undefined;
@@ -36,12 +50,22 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs()): T
       void lock
         .beat(held)
         .then(() => lock.holds(held))
-        .then((still) => {
+        .then(async (still) => {
           ours = still;
-        }, () => undefined);
+          if (still && (await takeCloseRequest(board, folder, held.id))) {
+            onCloseRequest?.();
+          }
+        })
+        .catch(() => undefined);
     }, HEARTBEAT_MS);
     beat.unref();
+    // One write at a time, in order: a later state never lands under an earlier one.
+    let writes = Promise.resolve();
+    const { accountId, nodeId } = splitBridgeKey(key);
     return {
+      publish: (state) => {
+        writes = writes.then(() => (ours && state !== 'closed' ? writeState(board, folder, { id: held.id, accountId, nodeId, state }) : undefined)).catch(() => undefined);
+      },
       owns: () => ours,
       release: async () => {
         clearInterval(beat);
@@ -77,6 +101,11 @@ export class BridgeSessions {
     return held !== undefined && held.session.state !== 'closed';
   }
 
+  /** The state of this window's own bridge to `key`, or `undefined` when this window keeps none. */
+  stateOf(key: string): SessionState | undefined {
+    return this.has(key) ? this.held.get(key)?.session.state : undefined;
+  }
+
   remotePathFor(key: string): string | undefined {
     return this.held.get(key)?.session.remotePath;
   }
@@ -103,7 +132,7 @@ export class BridgeSessions {
   /** A new session for `key` under this window's ownership, replacing this window's own; `undefined` when another window owns it. */
   private async start(key: string, connect: (first: boolean) => Promise<BridgeConnection | undefined>): Promise<BridgeSession | undefined> {
     await this.close(key);
-    const ownership = await this.deps.takeOwnership(key);
+    const ownership = await this.deps.takeOwnership(key, () => void this.close(key));
     if (ownership === undefined) {
       return undefined;
     }
@@ -115,10 +144,12 @@ export class BridgeSessions {
         if (state === 'closed') {
           void this.forget(key, session);
         }
+        ownership.publish?.(state);
         this.deps.onState(key, state);
       },
     });
     this.held.set(key, { session, ownership });
+    ownership.publish?.(session.state);
     return session;
   }
 
