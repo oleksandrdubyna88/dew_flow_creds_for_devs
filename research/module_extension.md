@@ -8494,6 +8494,23 @@ rasteriser that draws the same key glyph as `media/icon.svg` and encodes the PNG
 The Marketplace rejects an SVG in the `icon` field, and a committed binary nobody can regenerate is
 worse than a script. Full publishing procedure: `src_vs_code/docs/PUBLISHING.md`.
 
+### The release publishes through three jobs, and a dry run publishes nothing (2026-12-02)
+
+`.github/workflows/release.yml` splits the extension's release so that the `.vsix` is an artifact before anything publishes:
+`extension` (build, test, package, upload `extension-vsix`; `contents: read`), `extension-marketplace` (environment `marketplace`; the only
+job with a `vsce publish`) and `extension-release` (`contents: write`; the notes and the public GitHub release, titled from the build job's
+output). The publish step carries the tag condition in its own `if:`, so a `workflow_dispatch` builds, tests, packages and runs
+`vsce verify-pat`, and uploads nothing; `--skip-duplicate` lets *Re-run failed jobs* pass a version that is already published. The switch
+`MARKETPLACE_AUTH` (unset or `pat`: the stored PAT; `manual`: a person uploaded the artifact; `entra`: red until that path exists) picks
+the path, and every path ends at the gallery gate, which `extension-release` needs green.
+
+`scripts/gallery-identity.cjs` asks the public gallery, with no credential, for the package of one exact version and compares its SHA-256
+with the artifact: *same*, *different* (red at once) or *unknown* (red after 10 minutes of asking every 30 s; a 404, a 429, a 5xx, a network
+error, a timeout and an oversized body are not answers). It never reads "the newest version". Its decision takes `fetch` and the clock as
+arguments (`galleryIdentity.test.ts`, with a real `fetch` over loopback for gzip); `releaseExtension.test.ts` reads the workflow through
+`workflowShape.ts` (the slicer it shares with `releaseSigning.test.ts`) and runs the scripts of its steps under `bash` with `npx`, `node` and
+`git` replaced. What no test shows: that the gallery answers as measured by hand against 1.24.2, and that the Marketplace accepts an upload.
+
 ### The front door leads with the broker, and the claims have tests (2026-09-06)
 
 The root `README.md` was a monorepo introduction — `# dew_flow_creds_for_devs` over a "two products,

@@ -373,7 +373,7 @@ deploy/acme-test    by hand, never in CI: run.sh owns its run. The compose proje
 
 docs · plans        plan-lifecycle.mjs + pin-check.mjs + leftovers-check.mjs (--profile node) from the shared submodule
 
-release             tag-driven: server-v* -> image, extension-v* -> Marketplace,
+release             tag-driven: server-v* -> image, extension-v* -> Marketplace (three jobs: build, publish, GitHub release),
                     cli-v* / mcp-v* -> the `creds` / `creds-mcp` binaries (Windows ones through the signing workflow, below)
 ```
 
@@ -404,6 +404,13 @@ Two further properties worth naming:
 Releases are tag-driven and per product — `server-v*` publishes a multi-arch image and moves
 `:latest`; `extension-v*` publishes to the Marketplace and **refuses while the publisher id is
 still a placeholder**. A tag never ships both.
+
+The extension's release is three jobs: `extension` builds, tests, packages and uploads the `.vsix`; `extension-marketplace`
+(environment `marketplace`, `contents: read`) is the only job that publishes, and it ends at the **gallery gate**
+(`src_vs_code/scripts/gallery-identity.cjs`), which compares the SHA-256 of the package the public gallery serves for the exact tagged
+version with this run's artifact; `extension-release` needs both and makes the GitHub release public. Only an `extension-v*` tag uploads: a
+`workflow_dispatch` is a dry run that publishes nothing. The credential is the stored PAT, a dated rollback, behind the switch
+`MARKETPLACE_AUTH` (`src_vs_code/docs/PUBLISHING.md`).
 
 **The Windows binaries go through a signing workflow before they are published; releases stay unsigned until the
 owner activates a provider (2026-11-03, [PLAN_windows_code_signing.md](../todo/PLAN_windows_code_signing.md)).**
