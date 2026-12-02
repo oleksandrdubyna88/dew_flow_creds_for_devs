@@ -94,7 +94,8 @@ The last publish, 1.24.2 on 2026-11-27, worked with it (F15).
   has gone out through Entra (§3.4);
 - the switch goes to Entra only after the owner's setup **and** a check that does not publish (§3.4);
 - a real upload happens only on an `extension-v*` tag. A dispatch is a dry run (D3);
-- a re-run of a release is idempotent (`--skip-duplicate`).
+- a re-run of a release is idempotent (`--skip-duplicate`), and it is green only when the gallery
+  serves the package that this run built (the gallery gate, 3.3).
 
 The fail-closed behaviour (step 4) and the order "Marketplace first, GitHub release second" are kept.
 
@@ -112,7 +113,7 @@ This plan does not depend on it: each fact that this plan uses has its source in
 | F4 | `--azure-credential` asks for scope `499b84ac-…/.default` through a chain: `EnvironmentCredential`, `AzureCliCredential`, `ManagedIdentityCredential`, and two more. So an `azure/login` session is enough when no `AZURE_*` variable is in the step's environment. | the npm package `@vscode/vsce@4.1.0`, `out/auth.js` (read 2026-12-01; its hash equals the lock file's `integrity`) |
 | F5 | **A PAT beats `--azure-credential`.** `getPAT` returns `options.pat` before it looks at `azureCredential`, and `--pat` **defaults to `process.env.VSCE_PAT`** on `publish` and on `verify-pat`. With `VSCE_PAT` in the step's environment, `--azure-credential` is silently ignored. Only `--oidc` drops the default. | `@vscode/vsce@4.1.0`, `out/publish.js` (`getPAT`), `out/main.js` (`publish` and `verify-pat` options), read 2026-12-01 |
 | F6 | `vsce verify-pat [publisher] --azure-credential` succeeds for **any** publisher role, Reader included. A green result proves membership, not publish rights. `vsce show` takes no credential. `verify-pat` has no `--oidc` option. | `@vscode/vsce@4.1.0`, `out/store.js` (`verifyPat`), `out/main.js` (`show`, `verify-pat`), read 2026-12-01 |
-| F7 | This repository runs vsce **4.1.0** (`src_vs_code/package.json:95` `^4.1.0`, `src_vs_code/package-lock.json:1529-1530`) and `@azure/identity` 4.14.1 (`package-lock.json:129-130`). `--azure-credential` and `--skip-duplicate` are in 4.1.0. **This plan needs no vsce bump.** The newest stable release is 4.1.1 (2026-11-12); its notes name a `vsce-sign` bump and one dev dependency. vsce 4.1.0 needs Node 22 or newer, and the job uses `22.x` (`release.yml:862-866`). | this repository and `gh api repos/microsoft/vscode-vsce/releases`, read 2026-12-01 |
+| F7 | This repository runs vsce **4.1.0** (`src_vs_code/package.json:97` `^4.1.0`, `src_vs_code/package-lock.json:1529-1530`) and `@azure/identity` 4.14.1 (`package-lock.json:129-130`). `--azure-credential` and `--skip-duplicate` are in 4.1.0. **This plan needs no vsce bump.** The newest stable release is 4.1.1 (2026-11-12); its notes name a `vsce-sign` bump and one dev dependency. vsce 4.1.0 needs Node 22 or newer, and the job uses `22.x` (`release.yml:862-866`). | this repository and `gh api repos/microsoft/vscode-vsce/releases`, read 2026-12-01 |
 | F8 | Federated credential: issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`. A subject must match exactly; a wrong one is accepted at creation and fails silently at exchange. At most 20 credentials per identity; no wildcards. | <https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity> |
 | F9 | A job that references an environment presents a subject ending in `:environment:<NAME>`, and needs `id-token: write`. | <https://docs.github.com/en/actions/reference/security/oidc> |
 | F10 | **This repository emits the IMMUTABLE subject:** `gh api repos/oleksandrdubyna88/dew_flow_creds_for_devs/actions/oidc/customization/sub` → `use_immutable_subject: true`, prefix `repo:oleksandrdubyna88@71817001/dew_flow_creds_for_devs@1343621986`. So the subject to trust is `repo:oleksandrdubyna88@71817001/dew_flow_creds_for_devs@1343621986:environment:marketplace`. | API read 2026-12-01, the same answer as on 2026-10-09; <https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects> |
@@ -122,6 +123,7 @@ This plan does not depend on it: each fact that this plan uses has its source in
 | F14 | **An organization-scoped PAT publishes, as a temporary workaround.** A collaborator of `microsoft/vscode-docs` keeps a pinned issue with the steps: a PAT for one Azure DevOps organization (any organization of the publisher's Microsoft account), scope *Marketplace → Manage*. A Marketplace team member wrote on 2026-10-21: *"An organization-scoped PAT can serve as a temporary workaround"*. One publisher reported a real publish with it on 2026-10-20. This contradicts `PUBLISHING.md:90-91` and the vsce 401 hint. Not checked here. | <https://github.com/microsoft/vscode-docs/issues/10526>; <https://github.com/microsoft/vscode-docs/pull/10519>; <https://github.com/microsoft/vsmarketplace/issues/2121> (read 2026-12-01) |
 | F15 | Three runs of `release.yml` in this repository. **46068886151** (tag `extension-v1.24.2`, 2026-11-27): green, *"Published remsoftdev.creds-for-devs v1.24.2."* with the PAT. **43094879535** (tag `extension-v1.21.3`, 2026-11-11): the publish passed, then `actions/upload-artifact` failed. **42792112748** (`workflow_dispatch` from a branch that was not `main`, 2026-11-10): it reached the publish step and stopped at *"remsoftdev.creds-for-devs v1.18.0 already exists."* | `gh run view <id>`, read 2026-12-01 |
 | F16 | Two jobs of `release.yml` hold `id-token: write` today: `cli-sign` (`:521-523`) and `mcp-sign` (`:771-773`). A test allows only these two: `src_vs_code/src/test/releaseSigning.test.ts:319-327` (T4 of `todo/PLAN_windows_code_signing.md`). Another test finds the job `extension` by its name: `src_vs_code/src/test/workflowMount.test.ts:125`, `:207`. | this repository, read 2026-12-01 |
+| F17 | **The public gallery serves the bytes that were uploaded.** For 1.24.2 the package from the gallery has SHA-256 `467ed3e6…b8f2b2bf`, by both URL shapes (`…/publishers/remsoftdev/vsextensions/creds-for-devs/<version>/vspackage` on `marketplace.visualstudio.com`, and the `assetbyname` shape of 3.3). The asset `creds-for-devs.vsix` of the GitHub release `extension-v1.24.2` has the same digest. For 1.24.1 the gallery (the `vspackage` shape) and the release asset are equal too (`a33323da…352f89a1`). The wire body can be gzip; the hash is of the decoded body. An absent version (`9.99.99`) answers **404** on both shapes. Not measured: how long after an upload the gallery serves a new version; whether `vsce package` gives equal bytes twice. | `curl` to the two URLs, and `gh api repos/oleksandrdubyna88/dew_flow_creds_for_devs/releases/tags/<tag>` (`.assets[].digest`), read 2026-12-02 |
 
 **Not confirmed — each one is checked by a step below:**
 
@@ -188,8 +190,8 @@ with lifecycle scripts, nor the tests.
 | Job | Does | Permissions | Environment |
 |---|---|---|---|
 | `extension` | `release.yml:852-913` unchanged: checkout, the shared rules, install, typecheck, test, the publisher and version guards, package. Then the upload of `extension-vsix` (`:925-928`). **The publish step and the release steps leave.** It gains `outputs: version: ${{ steps.version.outputs.version }}`, because `:960` reads that step and a different job cannot. It keeps its name: a test finds it by the name (F16). | `contents: read` (it no longer writes the release) | — |
-| `extension-marketplace` (new) | `needs: extension`, with the same `if:` as `extension` (`:843`); `defaults.run.working-directory: src_vs_code`. **One** checkout, with `fetch-depth: 0`. A second checkout would `git clean -ffdx` away `node_modules` and the downloaded `.vsix`, because the action's default is `clean: true`. Provenance comes next (below), then `npm ci --ignore-scripts`, so the lock file decides which vsce runs (F7). Then download `extension-vsix` with `path: src_vs_code`, using the pin `actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2` already used at `release.yml:237`. Then the steps below, in this order. | `contents: read`; S2 adds `id-token: write` | `marketplace` |
-| `extension-release` (new) | `needs: [extension, extension-marketplace]`, `if:` tag; `defaults.run.working-directory: src_vs_code`. Checkout, for `package.json` and `CHANGELOG.md`, and the artifact with `path: src_vs_code`. Then `release.yml:932-962`, with its `GH_TOKEN` env (`:948-949`) and **one** change: the title at `:960` reads `needs.extension.outputs.version`. | `contents: write` | — |
+| `extension-marketplace` (new) | `needs: extension`, with the same `if:` as `extension` (`:843`); `defaults.run.working-directory: src_vs_code`. **One** checkout, with `fetch-depth: 0`. A second checkout would `git clean -ffdx` away `node_modules` and the downloaded `.vsix`, because the action's default is `clean: true`. Provenance comes next (below), then `actions/setup-node` with Node 22 and a check of the Node version (below), then `npm ci --ignore-scripts`, so the lock file decides which vsce runs (F7). Then download `extension-vsix` with `path: src_vs_code`, using the pin `actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2` already used at `release.yml:237`. Then the steps below, in this order. | `contents: read`; S2 adds `id-token: write` | `marketplace` |
+| `extension-release` (new) | `needs: [extension, extension-marketplace]`, `if:` tag; `defaults.run.working-directory: src_vs_code`. Checkout, for `package.json` and `CHANGELOG.md`, the same `actions/setup-node` step (the notes step runs `node`, `:935`), and the artifact with `path: src_vs_code`. Then `release.yml:932-962`, with its `GH_TOKEN` env (`:948-949`) and **one** change: the title at `:960` reads `needs.extension.outputs.version`. | `contents: write` | — |
 
 `extension-marketplace`, step by step:
 
@@ -197,6 +199,11 @@ with lifecycle scripts, nor the tests.
 - provenance: git merge-base --is-ancestor "$GITHUB_SHA" origin/main, right after the single fetch-depth: 0
   checkout and before anything is installed (a depth-1 clone cannot prove that a tag behind main's tip
   is an ancestor)
+- actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0   with: node-version: 22.x   (no cache: input)
+  # the pin and the version of the job `extension` (:862-864). Each job has its own runner, so that job's
+  # Node 22 does not carry over. vsce 4.1.0 needs Node 22 or newer (F7).
+- node --version   # printed; RED unless it starts with "v22." — on every run, the dry run too
+- npm ci --ignore-scripts;  then the download of extension-vsix into src_vs_code
 - id: mode   # writes path=pat|entra|manual and prints it as a notice; never "exit 0 to skip"
   # unset -> pat until S3 (after S3: entra);  pat -> pat;  entra -> entra;  manual -> manual
   # entra before S2 -> RED ("the Entra path is not built yet");  ANY other value -> RED, naming the three
@@ -214,17 +221,50 @@ with lifecycle scripts, nor the tests.
   # a failure prints: "If this is a 401 or a 403, the stored PAT is retired or expired — docs/PUBLISHING.md"
   # every run of this step prints a warning: "published with the stored PAT, the dated rollback"
 
-# --- the manual path; if path == 'manual'
-- npx vsce show remsoftdev.creds-for-devs --json   (parse .versions[0].version from the JSON; vsce show exits 0
-  for any existing extension, so the exit code proves nothing. On a tag: fail unless it EQUALS
-  needs.extension.outputs.version; polled every 30 s for up to 10 min, printing what the gallery serves
-  each time, because a hand upload takes minutes to show; red on timeout. On a dispatch: print it.)
+# --- the manual path; if path == 'manual': no upload step. The person uploaded this run's artifact by hand.
+
+# --- the gallery gate (S0): the LAST step, on EVERY path, with no `if:` on the path
+- node scripts/gallery-identity.cjs --version "$VERSION" --package creds-for-devs.vsix
+  # VERSION comes through env: from needs.extension.outputs.version on a tag.
+  # On a tag: the gallery must serve the EXACT tagged version, and that package must have the SHA-256 of
+  # this run's artifact. It never reads .versions[0].
+  # On a dispatch: VERSION is the manifest's version, and the step adds --report-only: it prints the
+  # gallery's answer and asserts nothing. The flag has the negation of the publish steps' tag condition.
 ```
 
-Every step but `mode` carries an `if:` on `steps.mode.outputs.path`. Environment-scoped variables
-cannot be read in a job-level `if:`, so the switch has to be step-level. **`azure/login` sits directly
-before the two Entra vsce steps**: the az session exchanges the short-lived GitHub assertion when vsce
-asks for the Azure DevOps token, so nothing slow belongs in between. T1 pins that order.
+Each login, `verify-pat` and publish step carries an `if:` on `steps.mode.outputs.path`. Environment-scoped
+variables cannot be read in a job-level `if:`, so the switch has to be step-level. **`azure/login` sits
+directly before the two Entra vsce steps**: the az session exchanges the short-lived GitHub assertion when
+vsce asks for the Azure DevOps token, so nothing slow belongs in between. T1 pins that order.
+
+**The gallery gate (`src_vs_code/scripts/gallery-identity.cjs`).** One version is one set of bytes.
+`--skip-duplicate` takes "the version exists" as success. It does not show that the published package
+is this run's artifact, and `extension-release` would then attach other bytes to the GitHub release.
+A hand upload has the same risk. So each path ends at one gate, and `extension-release` needs it green:
+
+1. The gate asks the public gallery for the package of one exact version, with no credential:
+   `GET https://remsoftdev.gallery.vsassets.io/_apis/public/gallery/publisher/remsoftdev/extension/creds-for-devs/<version>/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage`.
+   The version is in the URL. A newer version in the gallery changes nothing, so an older tag can be
+   recovered.
+2. **200:** it computes the SHA-256 of the decoded body and of `creds-for-devs.vsix`, and prints both.
+   Equal: green. Different: red at once, with *"the gallery serves a different package for
+   <version>"*. Then see item 5.
+3. **Each other result is not an answer:** 404 (the version is not served, F17), 429, a 5xx, a network
+   error, a timeout, a body larger than 50 MB (the package is about 1.3 MB). The gate asks again each
+   30 s for at most 10 minutes, because a new upload shows after minutes. Each request has its own
+   timeout. The gate prints each result. At the deadline it is red: *"the identity is not established"*.
+   **A failed download is never a success.**
+4. **After a red at the deadline:** select *Re-run failed jobs* later. The job downloads the same
+   artifact, the publish step skips, and the gate asks again.
+5. **The reconciliation, after "a different package":** nobody re-runs to green. The owner chooses one of
+   two. Either the gallery's package is the truth for that version: the owner attaches the gallery's
+   package to the draft release and makes the draft public by hand, and the run stays red. Or the next
+   patch version is released. Two sets of bytes are never published for one version.
+6. ***Re-run all jobs* builds a new `.vsix`.** It is not measured that the new bytes are equal (F17).
+   So for a published version that run is red at the gate, and that is correct. Use *Re-run failed jobs*.
+
+The gate reads only what the gallery answers; it changes nothing. F17 shows that the comparison is
+sound: the gallery serves the uploaded bytes.
 
 Notes:
 
@@ -236,15 +276,16 @@ Notes:
 - **The environment guards the refs.** `marketplace` admits tag `extension-v*` and branch `main`.
   Branch `main` is there for the dry run and the probe. A dispatch from any other branch is refused
   by the environment. Today that dispatch reaches the publish step (F15).
-- **A dispatch against a tag ref publishes.** `workflow_dispatch` accepts `extension-v1.2.3` as its
-  ref, and then the tag guard is true. That is the same as a re-run of the tag's own run: the tag was
-  made by the release App (D2), and the publish is idempotent.
-- **`--skip-duplicate`** makes a re-run idempotent. vsce prints *"Version <v> is already published.
-  Skipping publish."* and exits 0 (F7). A publish can succeed on the server and time out on the
-  client, and a later job can fail after the publish (F15). The version is still guarded by the
-  tag/manifest check (`:897-908`), and the tag by the ruleset (D2). `PUBLISHING.md:32-33`
-  ("Re-tagging the same version fails at `vsce publish`") changes in S0 to say that a re-run of a
-  published version is now green and does nothing.
+- **A dispatch against a tag ref passes the tag guard.** `workflow_dispatch` accepts `extension-v1.2.3`
+  as its ref. The tag was made by the release App (D2). For a published version the publish step skips.
+  That run built a new `.vsix`, so the gallery gate is red unless the bytes are equal (item 6 above).
+- **`--skip-duplicate`** lets a re-run pass the publish step. vsce prints *"Version <v> is already
+  published. Skipping publish."* and exits 0 (F7). A publish can succeed on the server and time out on
+  the client, and a later job can fail after the publish (F15). The version is still guarded by the
+  tag/manifest check (`:897-908`), and the tag by the ruleset (D2). **The flag does not show which
+  package is published; the gallery gate does.** `PUBLISHING.md:32-33` ("Re-tagging the same version
+  fails at `vsce publish`") changes in S0 to say that *Re-run failed jobs* on a published version skips
+  the upload, and is green only when the gallery serves this run's package.
 - **The vsix is the build's artifact, never a rebuild.** `vsce publish --packagePath` runs no
   `vscode:prepublish`. The artifact keeps the repository's default retention. Nothing here is a
   rollback source; the GitHub release is.
@@ -271,7 +312,7 @@ An environment variable `MARKETPLACE_AUTH` in `marketplace` chooses the path:
 | unset | **`pat` until S3.** After S3: `entra`. The `mode` step prints the path that it took. |
 | `pat` | The stored PAT, with today's command plus `--skip-duplicate` and the tag guard. It reads the repository secret, which stays until S3. |
 | `entra` | The Entra path of 3.3. Before S2 it is red. |
-| `manual` | **Break-glass.** The person has uploaded the `.vsix` by hand (F3). The job only checks that the gallery serves the tagged version, then succeeds, so `extension-release` runs and the GitHub release does not stay a draft. Without this value a hand upload would leave the release stuck: `extension-release` needs this job green. |
+| `manual` | **Break-glass.** The person has uploaded the `.vsix` by hand (F3). The job uploads nothing. The gallery gate (3.3) checks that the gallery serves the exact tagged version with the bytes of this run's artifact. Then the job succeeds, so `extension-release` runs and the GitHub release does not stay a draft. Without this value a hand upload would leave the release stuck: `extension-release` needs this job green. |
 | anything else | red, listing the accepted values |
 
 **Why unset means `pat` now.** The text of 2026-10-09 made Entra the default, because the owner's
@@ -317,7 +358,7 @@ The publish step's own error and its hint show the end (§1), and each `pat` run
    This prints the profile `id`, which O5 pastes. It is an identifier, not a secret. It is the cheapest
    first answer to N6, and it runs before any Node setup.
 
-   2b. `setup-node`, then `npm ci --ignore-scripts` in `src_vs_code`. This runs before any `vsce`, so
+   2b. `setup-node` (the pin and the Node 22 of 3.3), then `npm ci --ignore-scripts` in `src_vs_code`. This runs before any `vsce`, so
    `npx vsce` resolves the lock file's 4.1.0 (F7) from `node_modules/.bin`. A fresh runner has no vsce
    of its own, and `npx` with nothing installed would fetch whatever version is newest.
 3. `env -u VSCE_PAT npx vsce verify-pat remsoftdev --azure-credential`, with **no**
@@ -459,7 +500,7 @@ S0 and S1 need nothing from Azure. They start now.
 | Step | What | Who | When |
 |---|---|---|---|
 | O3, part 1 | the environment `marketplace` with its ref rule | owner (or the agent, on the owner's word) | before S0 and S1 merge |
-| **S0** | PR: the PAT path made safe. The three jobs (3.3) and the switch (3.4) with the paths `pat` and `manual`; the tag guard on the publish step; `--skip-duplicate`; the failure hint. No Entra code, no `id-token`. Tests T0. Docs: `PUBLISHING.md:20-23` and `:116-117` (what the workflow does), `:32-33` (`--skip-duplicate`), `:35-37` (the dispatch is a dry run), `:39-48` and `:84-93` (the PAT is the dated rollback; the repairs of §1; `:41-42` "on the organisation that owns the publisher" contradicts `:90` "All accessible organizations", and F14 changes both), `:143-152` (a check "the publish credential authenticates": the dry run; and the PAT expiry line). Also `research/architecture.md:376` and `:404-406`, and `research/module_extension.md:8421-8426`, where they describe the publish. NOT the root `POST_DEPLOY.md`, which is the server deploy checklist; its `:51-53` says that extension checks belong with the extension. That also keeps S0 out of `ci-server.yml`'s push `paths` (`:19`), so merging it does not rebuild the server image. | agent | now |
+| **S0** | PR: the PAT path made safe. The three jobs (3.3) and the switch (3.4) with the paths `pat` and `manual`; the tag guard on the publish step; `--skip-duplicate`; the Node setup and the gallery gate (3.3); the failure hint. No Entra code, no `id-token`. Tests T0 and T3. Docs: `PUBLISHING.md:20-23` and `:116-117` (what the workflow does), `:32-33` (`--skip-duplicate`), `:35-37` (the dispatch is a dry run), `:39-48` and `:84-93` (the PAT is the dated rollback; the repairs of §1; `:41-42` "on the organisation that owns the publisher" contradicts `:90` "All accessible organizations", and F14 changes both), `:143-152` (a check "the publish credential authenticates": the dry run; and the PAT expiry line). Also `research/architecture.md:376` and `:404-406`, and `research/module_extension.md:8490-8495`, where they describe the publish. NOT the root `POST_DEPLOY.md`, which is the server deploy checklist; its `:51-53` says that extension checks belong with the extension. That also keeps S0 out of `ci-server.yml`'s push `paths` (`:19`), so merging it does not rebuild the server image. | agent | now |
 | V0 | After S0 merges: dispatch `release.yml` with `target: extension` on `main`. It is a dry run now. It must be green and must publish nothing. | agent | after S0 |
 | **S1** | PR: `marketplace-identity.yml` (3.5) + test T2. With `check_pat` it answers N7 as soon as the environment exists. | agent | now |
 | D0 | the road | owner | before O0 |
@@ -468,7 +509,7 @@ S0 and S1 need nothing from Azure. They start now.
 | **S2** | PR: the Entra path. The three Entra steps of 3.3; `id-token: write` on `extension-marketplace`; `entra` stops being red. Tests T1, and `releaseSigning.test.ts:319-327` now allows three holders (F16). `PUBLISHING.md`: Entra first, the PAT section marked as the dated rollback. **S2 does not start before O6 is green.** | agent | after O6 |
 | O8 | the flip, with its dry run (V7) | owner | after S2 |
 | R1 | The next `extension-v*` tag publishes through Entra, observed (V4). It is the proof of the publish right. This repository made 17 `extension-v*` tags in 2026-11, so R1 comes with the normal work. If none is due within 14 days after the flip, the owner decides whether to cut a patch release. | owner + agent | after O8 |
-| **S3** | PR: delete the `pat` path and `check_pat`; unset now means `entra`; `PUBLISHING.md` loses the PAT section; `src_vs_code/package.json:80` `"publish": "vsce publish"` is the local PAT route, and it is removed, or `PUBLISHING.md` says that it is break-glass only. Then O9. | agent, owner | 14 days after R1 |
+| **S3** | PR: delete the `pat` path and `check_pat`; unset now means `entra`; `PUBLISHING.md` loses the PAT section; `src_vs_code/package.json:82` `"publish": "vsce publish"` is the local PAT route, and it is removed, or `PUBLISHING.md` says that it is break-glass only. Then O9. | agent, owner | 14 days after R1 |
 | — | **the announced end of global PATs (F1)** | | **2027-01-27** |
 
 S1 comes before S2 because it proves each Azure and Marketplace step with nothing at stake. If O5
@@ -485,7 +526,8 @@ so the three defects of §1 are repaired before the owner's setup.
 - after the flip, while the PAT works: `MARKETPLACE_AUTH=pat` + *Re-run failed jobs*;
 - when the PAT is dead, or after S3: download `creds-for-devs.vsix` from the run's artifact, upload it
   at the management page (F3), then set `MARKETPLACE_AUTH=manual` and *Re-run failed jobs*. The gallery
-  check passes, and `extension-release` makes the draft public;
+  gate passes, because the uploaded file is the run's artifact, and `extension-release` makes the draft
+  public;
 - before S0 is merged: the two repairs of §1;
 - a broken S0 or S2 is reverted by a revert PR.
 
@@ -508,9 +550,13 @@ shared test module, and both test files use it. A second copy of the slicer is n
   - `extension-marketplace` declares `environment: marketplace`; it has exactly one checkout, with
     `fetch-depth: 0`; the provenance step comes right after it and before `npm ci`; its install is
     `npm ci --ignore-scripts`; every `npx` in it is `npx --no-install`;
+  - `extension-marketplace` has an `actions/setup-node` step before `npm ci`, with the commit of
+    `release.yml:862` and `node-version: 22.x`, and the Node version check comes directly after it;
+  - the gallery gate is the last step of `extension-marketplace`, it has no `if:` on the path, and no
+    step of the job reads `.versions[0]`; `--report-only` is given only when the ref is not an
+    `extension-v*` tag;
   - `mode` takes unset as `pat`, rejects unknown values, and is red for `entra` (until S2);
-  - the `manual` step compares the served version with `needs.extension.outputs.version` rather than
-    trusting `vsce show`'s exit code;
+  - the `manual` path has no upload step, and on a tag the gate gets `needs.extension.outputs.version`;
   - `extension-release` `needs` both jobs, so a failed publish never makes the release public, and
     its title reads `needs.extension.outputs.version`, never `steps.version`;
   - both new jobs set `working-directory: src_vs_code` and download the artifact into it.
@@ -529,6 +575,24 @@ shared test module, and both test files use it. A second copy of the slicer is n
   **Break-it:** put `VSCE_PAT: ${{ secrets.VSCE_PAT }}` back into the Entra publish step, and separately
   drop its `env -u VSCE_PAT`. Watch T1 fail naming F5 each time, then restore and watch it pass. Both
   outputs go in the PR.
+- **T3 (S0) — the gallery gate, proven with no publish and no network.** The decision is one function
+  of `gallery-identity.cjs`, with the `fetch` and the clock passed in. Its tests run in `npm test`,
+  which the job `extension` runs before each publish. The fixture is a `fetch` that answers from a map
+  of version → bytes:
+  - 200 with equal bytes → `same`;
+  - 200 with different bytes → `different`, with no second request;
+  - 404, then 200 with equal bytes → `same` (the poll);
+  - 404 until the deadline → `unknown`, and the exit code is not 0;
+  - 429, a 5xx, a thrown network error, a request timeout and a body above the limit, each until the
+    deadline → `unknown`, never `same`;
+  - **a newer version is present:** the fixture holds 1.0.0 and 1.1.0. Asked for 1.0.0 with the bytes
+    of 1.0.0, the answer is `same`. Asked for 1.0.0 with the bytes of 1.1.0, it is `different`;
+  - the URL comes from one function of publisher, name and version, and a version that is not
+    `major.minor.patch` is refused before a request is made;
+  - with `--report-only` each answer is printed and the exit code is 0.
+
+  **Break-it:** make a failed download return `same`, and separately make the function read the newest
+  version. Watch T3 fail each time, then restore and watch it pass. Both outputs go in the PR.
 - **T2 (S1)**: the probe workflow is dispatch-only, in `marketplace`, and contains no `vsce publish`.
   It runs `npm ci --ignore-scripts` before its first `vsce`. Its Entra `verify-pat` starts with
   `env -u VSCE_PAT` and has no `continue-on-error`, and its `vsce show` runs only after a successful
@@ -541,8 +605,9 @@ shared test module, and both test files use it. A second copy of the slicer is n
 On the real services:
 
 - **V0 (after S0)** — a dispatch of `release.yml` with `target: extension` on `main` is green. Its
-  `extension-marketplace` log shows the path `pat`, a passed `verify-pat`, and no `Publishing '…'`
-  line. `extension-release` is skipped.
+  `extension-marketplace` log shows a Node version that starts with `v22.`, the path `pat`, a passed
+  `verify-pat`, and no `Publishing '…'` line. The gallery gate prints the gallery's answer for the
+  manifest's version. `extension-release` is skipped.
 - **V1 (O4)** — the probe prints a profile `id`. This proves the credential, the immutable subject
   (F10) and `azure/login`.
 - **V2 (O6)** — `verify-pat --azure-credential` prints *"The Personal Access Token verification
@@ -568,8 +633,12 @@ On the real services:
 - **V7 (O8)** — the dry run of the flip: the same dispatch as V0, with the path `entra`. The log shows
   the `azure/login` step and a passed `verify-pat --azure-credential`, and no `Publishing '…'` line.
 - **V8 (the first tag after S0)** — the first real release on the new jobs, still on the PAT: the log
-  shows the path `pat` and `Published …`, and the GitHub release becomes public after it. A real
-  publish is the only proof of the new publish step itself.
+  shows the path `pat` and `Published …`, the gallery gate prints two equal hashes, and the GitHub
+  release becomes public after it. A real publish is the only proof of the new publish step itself.
+- **V9 (after S0, no publish)** — the gate against the real gallery. On a developer machine, run
+  `gallery-identity.cjs` for a published version with the asset of its GitHub release: the answer is
+  `same`. Run it with a different `.vsix`: the answer is `different`. F17 is this check done by hand
+  with `curl` on 2026-12-02.
 
 ## 7. Growth surfaces
 
@@ -595,6 +664,10 @@ None that grows without a bound in our hands:
   with trusted publishing.
 - **No Azure subscription.** O0 is the first Azure step for that reason. Trusted publishing needs
   none (D0).
+- **The gallery gate adds a wait to each release, and it depends on the public gallery.** The wait is
+  the time until the gallery serves the new version (not measured, F17). If the gallery is slow or
+  refuses, the run is red at the deadline. *Re-run failed jobs* repairs it, and the upload is not
+  repeated.
 - **Splitting the job changes which job writes the release.** T0's assertions on `extension-release`
   and V8's ordering check exist for that reason.
 - **S0 changes the release path while it is on the PAT.** V0 proves it without a publish. V8 proves
@@ -637,8 +710,9 @@ there), and S2 widens its test T4 (§8).
 - [ ] The environment `marketplace` exists with its ref rule (tag `extension-v*` + `main`) before the
       first run that names it.
 - [ ] S0 merged; T0 watched failing without the tag condition and without `--skip-duplicate`, and
-      passing with them; V0 observed (a green dry run, nothing published); V8 observed on the next
-      real tag; `PUBLISHING.md`, `architecture.md` and `module_extension.md` describe the three jobs,
+      passing with them; T3 watched failing with a failed download taken as `same`, and passing
+      without it; V0 and V9 observed (a green dry run on Node 22, nothing published; the gate answers
+      `same` and `different` against the real gallery); V8 observed on the next real tag; `PUBLISHING.md`, `architecture.md` and `module_extension.md` describe the three jobs,
       the dry run and the repairs.
 - [ ] S1 merged; V3 observed (the stored PAT authenticates), and V5 and V6.
 - [ ] O0–O7 done and recorded (§11): the identity, a federated credential with the immutable subject,
@@ -673,6 +747,10 @@ Identifiers and dates only, never a secret.
 
 The plan is not approved yet, so it has no change ledger. This list is the record.
 
+- **The plan review of 2026-12-02 added three things to 3.3:** the Node 22 setup and check in
+  `extension-marketplace`; the gallery gate, which compares the published package with the built one
+  (F17, T3, V9); and the exact-version check in place of `.versions[0]`. After `main` was merged into
+  the branch, three references moved again and are corrected (`package.json`, `module_extension.md`).
 - **Moved references.** Every `file:line` of this repository was read again on `3f418d98`. `release.yml` grew from 749 to
   962 lines, and the `extension` job moved from `:644-749` to `:841-962`. `PUBLISHING.md` did not move.
 - **vsce.** 4.0.0 → 4.1.0 in the lock file. Nothing to bump. F4, F5 and F6 hold in 4.1.0.
@@ -684,3 +762,8 @@ The plan is not approved yet, so it has no change ledger. This list is the recor
 - **The build order changed:** S0 is new and comes first (§5).
 - **T1's first line was wrong on today's code:** `cli-sign` and `mcp-sign` hold `id-token: write` (F16).
 - **The twins are no longer a dependency** (§2, §9). The owner's dates of 2026-10 are removed.
+
+## 13. Open questions for the owner
+
+- **D0 is still open** (§3.6): the Entra road, or trusted publishing (`vsce publish --oidc`). This plan
+  is built on the Entra road. S0 needs neither of the two.
