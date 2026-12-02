@@ -324,10 +324,15 @@ test('T91: the container ledger is judged by the container legs on the container
 
 test('DP22 (the owner, 2026-12-02): the 24.04 PS1 job installs the ODBC driver its list names, by exact package version; ubuntu-latest takes the repository\'s', () => {
   // Microsoft's repository moved msodbcsql18 to 18.7.2.1 (run 46769962967): with no pin no job ran the first 18.7 driver any more, and the lock found it MISSING.
-  const pin = /ODBC_DRIVER_PIN: \$\{\{ matrix\.os == 'ubuntu-24\.04' && '(\d+\.\d+\.\d+\.\d+)-1' \|\| '' \}\}/.exec(WORKFLOW);
+  // The smallest slice: the PS1 job's own install step (from its name to the next step of the job).
+  const job = WORKFLOW.slice(WORKFLOW.indexOf('\n  bridged-ps1-linux:\n'));
+  const from = job.indexOf('- name: Install the Kerberos tools, go-sqlcmd');
+  assert.ok(from > 0, 'the PS1 job has its install step');
+  const step = job.slice(from, job.indexOf('\n      - ', from));
+  const pin = /ODBC_DRIVER_PIN: \$\{\{ matrix\.os == 'ubuntu-24\.04' && '(\d+\.\d+\.\d+\.\d+)-1' \|\| '' \}\}/.exec(step);
   assert.ok(pin, 'the PS1 job names the driver package of 24.04');
   const listed = (SERVED_JOBS as Record<string, { driver?: string }[]>)['bridged-ps1-linux-ubuntu-24.04'].map((entry) => entry.driver);
   assert.deepEqual(listed, [pin[1]], 'the pinned package is the build the job must find');
-  assert.match(WORKFLOW, /pkgs="msodbcsql18=\$ODBC_DRIVER_PIN \$pkgs"/, 'the install takes the pin when the job has one');
-  assert.match(WORKFLOW, /apt-get -o Acquire::Retries=3 install -y --no-install-recommends \$pkgs/, 'the install line installs the list it built');
+  assert.match(step, /pkgs="msodbcsql18=\$ODBC_DRIVER_PIN \$pkgs"/, 'the install takes the pin when the job has one');
+  assert.match(step, /apt-get -o Acquire::Retries=3 install -y --no-install-recommends \$pkgs/, 'the install line installs the list it built');
 });
