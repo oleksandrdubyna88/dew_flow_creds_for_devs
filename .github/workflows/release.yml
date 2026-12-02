@@ -845,9 +845,10 @@ jobs:
   #   extension-marketplace  the ONLY place that publishes; ends at the gallery gate.      contents: read, environment `marketplace`
   #   extension-release      writes the notes and makes release-please's draft public.     contents: write
   #
-  # A `workflow_dispatch` with `target: extension` is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing, because
-  # every `vsce publish` carries the tag condition in its own `if:`. A re-run of a failed job is safe (`--skip-duplicate`), and it is green
-  # only when the public gallery serves the package THIS run built.
+  # A `workflow_dispatch` with `target: extension` on a BRANCH is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing,
+  # because every `vsce publish` carries the tag condition in its own `if:`. That guard reads the ref only (plan D3): a dispatch on an
+  # `extension-v*` TAG ref passes it and can publish that tagged version, so nobody dispatches on a tag. A repair is *Re-run failed jobs* on the
+  # tag's run: it is safe (`--skip-duplicate`), and it is green only when the public gallery serves the package THIS run built.
   extension:
     name: publish extension
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
@@ -1030,7 +1031,7 @@ jobs:
           fi
           npx --no-install vsce verify-pat "$(node -p "require('./package.json').publisher")" --pat "${VSCE_PAT}"
 
-      # The tag guard: only an `extension-v*` tag uploads. A dispatch is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
+      # The tag guard: only an `extension-v*` tag uploads. A dispatch on a branch is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
       # pass this step; it does NOT show which package is published, and the gallery gate below does.
       - name: Publish to the Marketplace with the stored PAT
         if: steps.mode.outputs.path == 'pat' && startsWith(github.ref, 'refs/tags/extension-v')
@@ -1111,6 +1112,7 @@ jobs:
       - name: GitHub release with the .vsix attached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.extension.outputs.version }}
         run: |
           # Upload onto release-please's DRAFT, never create — see the server job's header.
           #
@@ -1121,6 +1123,6 @@ jobs:
           # release-please writes to RELEASES.md here instead.
           gh release upload "$GITHUB_REF_NAME" creds-for-devs.vsix --clobber
           gh release edit "$GITHUB_REF_NAME" \
-            --title "CredsForDevs ${{ needs.extension.outputs.version }}" \
+            --title "CredsForDevs ${VERSION}" \
             --notes-file RELEASE_NOTES.md \
             --draft=false

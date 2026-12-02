@@ -43,12 +43,22 @@ Three things worth knowing:
   package of THIS run. *Re-run all jobs* builds a new `.vsix`; for a version that is already
   published that run is red at the gallery gate, and that is correct.
 
-`workflow_dispatch` → *release* → `extension` is a **dry run**. It builds, tests, packages and checks
-that the publish credential authenticates (`vsce verify-pat`), and it **publishes nothing**: only an
-`extension-v*` tag uploads. The environment `marketplace` admits `main` and the tags `extension-v*`
-only, so a dispatch from any other branch is refused before a step runs. The dry run skips the
-version check against a tag and the GitHub release. At its end the gallery gate prints what the
-gallery serves for the manifest's version (an unpublished version answers 404) and asserts nothing.
+`workflow_dispatch` → *release* → `extension` **on a branch** is a **dry run**. It builds, tests, packages
+and checks that the publish credential authenticates (`vsce verify-pat`), and it **publishes
+nothing**: the publish step's guard reads the ref, and a branch ref is not an `extension-v*` tag. The
+environment `marketplace` admits `main` and the tags `extension-v*` only, so a dispatch from any other
+branch is refused before a step runs. The dry run skips the version check against a tag and the GitHub
+release.
+
+**Never dispatch on a tag.** A dispatch whose ref is an `extension-v*` tag passes the same ref-only
+guard and can publish that tagged version. (An event-aware guard is proposed in the plan,
+`todo/PLAN_marketplace_entra_publish.md` §8; until it lands, this is a rule for people.) A repair is
+*Re-run failed jobs* on the tag's run, never a new dispatch.
+
+At the end of a dry run the gallery gate prints what the gallery serves for the manifest's version. Its
+output begins with "report only: this run published nothing". The manifest's version is usually
+already published, and the dry run rebuilt the `.vsix`, so *another package* is the expected answer
+there: nothing is wrong, and there is nothing to reconcile.
 
 ### The environment `marketplace` and the switch
 
@@ -110,18 +120,39 @@ organization of the publisher's Microsoft account), scope *Marketplace → Manag
 machine, which publishes nothing:
 
 ```bash
-npx vsce verify-pat remsoftdev --pat <token>
+read -rs VSCE_PAT; export VSCE_PAT      # a prompt that does not echo; paste the token
+npx vsce verify-pat remsoftdev
+unset VSCE_PAT
 ```
+
+Never put the token on a command line: it would sit in the shell history and in the process list.
+vsce 4.1.0 reads `VSCE_PAT` as the default of `--pat`.
 
 Put it in the same secret (`gh secret set VSCE_PAT -R <owner>/<repo>`) and select *Re-run failed jobs*
 on the tag's run. The workflow does not change.
 
-**Second repair: by hand.** Download `extension-vsix` from the tag's run (the job `extension` has
-uploaded it before anything publishes), upload `creds-for-devs.vsix` at
-<https://marketplace.visualstudio.com/manage>, set `MARKETPLACE_AUTH=manual` (above), and select
-*Re-run failed jobs*. The gallery gate checks the upload and `extension-release` makes the draft
-public. Set the variable back afterwards. If the artifact is gone, check out the tag, run `npm ci` and
-`npx vsce package --out creds-for-devs.vsix` in `src_vs_code`, and upload that.
+**Second repair: by hand.**
+
+- *While the run's artifact exists:* download `extension-vsix` from the tag's run (the job `extension` has
+  uploaded it before anything publishes), upload `creds-for-devs.vsix` at
+  <https://marketplace.visualstudio.com/manage>, set `MARKETPLACE_AUTH=manual` (above), and select
+  *Re-run failed jobs*. The gallery gate checks the upload and `extension-release` makes the draft
+  public. Set the variable back afterwards.
+- *When the artifact has expired:* a re-run fails at the artifact download, and a file you build
+  yourself is not checked by any gate. So finish the GitHub release by hand with the **gallery's**
+  package, which is the truth for that version. If the version is not published yet, check out the
+  tag, run `npm ci` and `npx vsce package --out creds-for-devs.vsix` in `src_vs_code`, and upload that
+  at the management page first. Then download what the gallery serves, with the address the gate uses:
+
+```bash
+curl -fsSL --compressed -o creds-for-devs.vsix \
+  "https://remsoftdev.gallery.vsassets.io/_apis/public/gallery/publisher/remsoftdev/extension/creds-for-devs/<version>/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+head -c 4 creds-for-devs.vsix | xxd                                # 504b 0304: a zip, not an error page
+unzip -p creds-for-devs.vsix extension/package.json | grep '"version"'   # the version you mean
+sha256sum creds-for-devs.vsix                                       # write it in the release notes
+gh release upload <tag> creds-for-devs.vsix --clobber
+gh release edit <tag> --draft=false --title "CredsForDevs <version>" --notes-file <notes>
+```
 
 ### The gallery gate
 
@@ -131,7 +162,8 @@ with the artifact of this run. A newer version in the gallery changes nothing, s
 recovered.
 
 - **Equal:** green.
-- **Not served yet (404), 429, a 5xx, a network error, a timeout, a body over 50 MB:** none of these is
+- **Not served yet (404), 429, a 5xx, a network error, a timeout, a body over 50 MB, or a 200 whose
+  body is not a zip (an empty body, an error page):** none of these is
   an answer. The gate asks again every 30 seconds for at most 10 minutes, because a new upload shows
   after minutes, and then it is red with *"the identity is not established"*. A failed download is
   never a success. Select *Re-run failed jobs* later: the publish step skips, and the gate asks again.
@@ -257,7 +289,7 @@ It is the only way to notice that something the extension needs was excluded by 
 
 ### The publish credential authenticates, with nothing published
 
-Dispatch *release* with `target: extension` on `main` (the dry run above). Its
+Dispatch *release* with `target: extension` on the branch `main`, never on a tag (the dry run above). Its
 `extension-marketplace` log must show a Node version that starts with `v22.`, the path `pat`, a passed
 `verify-pat`, and no `Publishing '…'` line. The gallery gate prints the gallery's answer for the
 manifest's version, and `extension-release` is skipped. Do this before a release when the stored PAT

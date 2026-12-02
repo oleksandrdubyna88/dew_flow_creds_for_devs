@@ -13,7 +13,8 @@ import type { Step } from './workflowShape';
  * <p>The extension's release is three jobs. `extension` builds, tests, packages and uploads the `.vsix`; `extension-marketplace` (in the
  * environment `marketplace`) is the ONLY place that publishes, and it ends at the gallery gate; `extension-release` makes the GitHub release
  * public and needs both. The cornerstone is the tag guard: every `vsce publish` carries the tag condition in its own `if:`, so a
- * `workflow_dispatch` is a dry run that never publishes (D3). A guard that nobody has seen work is a request, so the steps' scripts are RUN here
+ * `workflow_dispatch` on a BRANCH is a dry run that publishes nothing (D3). The guard reads the ref only: a dispatch on an `extension-v*` tag
+ * ref passes it and can publish that tagged version, so nobody dispatches on a tag (an event-aware guard is proposed in the plan, §8). A guard that nobody has seen work is a request, so the steps' scripts are RUN here
  * (with `npx` and `node` replaced by functions, in a cleared environment), and the wiring that only GitHub can evaluate (an expression, a pin,
  * an order) is pinned by reading the text.</p>
  *
@@ -316,6 +317,12 @@ test('the gate step asks for the tagged version on a tag, for the manifest\'s ve
   assert.doesNotMatch(lost.out, /^node scripts\/gallery-identity/m, 'no gate was started');
 });
 
+test('no `run:` of the three extension jobs holds an expression: a value reaches a script through `env:`, never pasted into its source', () => {
+  const scripts = [upload, marketplace, release].flatMap((body) => stepsOf(body).map((s) => runOf(s) ?? ''));
+  assert.ok(scripts.filter((r) => r !== '').length >= 15, 'the scan reads the scripts of the three jobs');
+  assert.deepEqual(scripts.filter((r) => r.includes('${{')), [], 'an expression in a run: is pasted into the shell source before bash parses it');
+});
+
 test('extension-release needs both jobs, runs on a tag only with contents: write, and titles the release from the build job\'s output', () => {
   assert.deepEqual(needsOf(release).sort(), ['extension', 'extension-marketplace'], 'a failed publish never makes the release public');
   assert.equal(jobKey(release, 'if'), TAG);
@@ -323,10 +330,10 @@ test('extension-release needs both jobs, runs on a tag only with contents: write
   const releasing = stepsOf(release);
   const title = stepsRunning(/gh release edit/, releasing);
   assert.equal(title.length, 1);
-  assert.ok(commandsOf(title[0]!).includes('--title "CredsForDevs ${{ needs.extension.outputs.version }}"'), 'the title reads the output of the build job');
+  assert.ok(commandsOf(title[0]!).includes('--title "CredsForDevs ${VERSION}"'), 'the title reads the build job\'s output through the environment');
   assert.equal(releasing.some((s) => s.text.includes('steps.version')), false, 'another job\'s step cannot be read');
   assert.ok(commandsOf(title[0]!).includes('--draft=false') && commandsOf(title[0]!).includes('--notes-file RELEASE_NOTES.md'));
-  assert.deepEqual(envOf(title[0]!), { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' });
+  assert.deepEqual(envOf(title[0]!), { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}', VERSION: '${{ needs.extension.outputs.version }}' });
   const setup = releasing.find((s) => s.uses?.startsWith('actions/setup-node@'));
   assert.equal(setup?.uses, stepsOf(upload).find((s) => s.uses?.startsWith('actions/setup-node@'))?.uses, 'the notes step runs node');
   assert.equal(withKey(setup!, 'node-version'), '22.x');

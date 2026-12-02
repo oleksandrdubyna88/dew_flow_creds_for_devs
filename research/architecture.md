@@ -409,7 +409,7 @@ The extension's release is three jobs: `extension` builds, tests, packages and u
 (environment `marketplace`, `contents: read`) is the only job that publishes, and it ends at the **gallery gate**
 (`src_vs_code/scripts/gallery-identity.cjs`), which compares the SHA-256 of the package the public gallery serves for the exact tagged
 version with this run's artifact; `extension-release` needs both and makes the GitHub release public. Only an `extension-v*` tag uploads: a
-`workflow_dispatch` is a dry run that publishes nothing. The credential is the stored PAT, a dated rollback, behind the switch
+`workflow_dispatch` on a branch is a dry run that publishes nothing (the guard reads the ref only, so a dispatch on an `extension-v*` tag ref can publish that tag's version: nobody dispatches on a tag, and the plan proposes an event-aware guard). The credential is the stored PAT, a dated rollback, behind the switch
 `MARKETPLACE_AUTH` (`src_vs_code/docs/PUBLISHING.md`).
 
 **The Windows binaries go through a signing workflow before they are published; releases stay unsigned until the
