@@ -1229,6 +1229,11 @@ the bridge comes back by itself even if it was locked before). See F-M7-6 for wh
   logged *restoring the bridge* and `open` for the same bridge id (both `locked` later, 11:57:12 and 11:57:17). In every other start
   the second window logged "kept by another window". Whether two `ssh` processes then served one socket was not read; the claim of
   `bridge-owners/<hash>/holder.json` by two windows that start together is to be checked.
+- **F-M7-8 · A window that does not hold the bridge shows it as closed (the owner, 2026-12-02, before check 10).** With two windows,
+  one row read "open" and the other window showed every bridge closed. Only the holding window's row has `:bridged` and so *Close
+  Remote Bridge* (`package.json`, `view/item/context`, `viewItem =~ /:bridged/`); the other window's row has `:nobridge` and offers
+  *Open Remote Bridge…*, which only logs "kept by another window". The person cannot tell, in that window, that a bridge is open or
+  where to close it. A row should read "open in another window" and say where to close it (or close it from any window), with F-M7-1.
 - Older than the slice, recorded as todos: *Run with Secrets* closes its terminal as the command ends, so a person cannot read the
   output; a bash script run from the tree on Windows passes a Windows path to WSL's `bash`, which cannot find it.
 
