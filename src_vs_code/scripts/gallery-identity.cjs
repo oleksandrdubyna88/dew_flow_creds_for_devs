@@ -13,14 +13,16 @@
 //   200, equal      -> same        (exit 0)
 //   200, different  -> different   (exit 1, at once: nothing will make two sets of bytes one)
 //   anything else   -> not an answer: 404 (the version is not served yet), 429, a 5xx, a network error, a request that passed its ceiling, a body
-//                      over the limit. The gate asks again each interval until the deadline, and then says `unknown` (exit 1): the identity is
+//                      over the limit, and a 200 whose body is not a zip (an empty body, an HTML or JSON error page: it does not begin with `PK\x03\x04`). The gate asks again each interval until the deadline, and then says `unknown` (exit 1): the identity is
 //                      not established. A failed download is never a success.
 //
 // The version is in the address, so a newer version in the gallery changes nothing and an older tag can still be recovered. The gate never reads
 // "the newest version" of anything.
 //
-// `--report-only` is for a dry run (a dispatch, which publishes nothing): it asks ONCE, because on a dry run a 404 is the expected answer and ten
-// minutes of waiting for it is waste, prints the answer, and asserts nothing (exit 0). A usage error is still exit 2.
+// `--report-only` is for a dry run (a dispatch on a branch, which publishes nothing). Its output begins "report only: this run published nothing". It
+// asks ONCE, because ten minutes of waiting for a version that nobody published is waste, prints the answer, and asserts nothing (exit 0). The
+// answer is not the normal case of a 404: the manifest's version is usually ALREADY published, and the dry run REBUILT the .vsix, so `different` is
+// expected there, and there is nothing to reconcile. A usage error is still exit 2.
 //
 // The decision (`decide`) takes `fetch` and the clock as arguments, so its tests need no network and no waiting. What they cannot show is how the
 // real gallery answers: that was measured by hand (F17) and is checked again by hand after a change (V9).
@@ -35,6 +37,8 @@ const VERSION_SHAPE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 /** A publisher id or an extension name: it goes into a host name and a path, so nothing else may. */
 const NAME_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const MIB = 1024 * 1024;
+/** Every zip, and so every `.vsix`, begins with this signature. A 200 that does not is an error page, not a package. */
+const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
 const DEFAULTS = Object.freeze({
   /** Between two asks: a new upload shows after minutes. */
@@ -93,6 +97,7 @@ async function ask(fetchLike, url, { clock, requestTimeoutMs, maxBytes }) {
     }
     const body = await readBounded(response, maxBytes);
     if (body === undefined) return { answered: false, why: `the body is larger than ${maxBytes} bytes` };
+    if (!body.subarray(0, ZIP_MAGIC.length).equals(ZIP_MAGIC)) return { answered: false, why: `HTTP 200, but the body (${body.length} bytes) is not a zip package` };
     return { answered: true, sha256: sha256Of(body) };
   } catch (error) {
     const reason = signal.aborted ? `no answer within ${requestTimeoutMs} ms` : String(error?.message ?? error);
@@ -129,6 +134,13 @@ function describe(decision, reportOnly) {
   const { verdict, version, localSha256, gallerySha256, attempts } = decision;
   if (verdict === 'same') {
     return [`the gallery serves ${version} with sha256 ${gallerySha256}, which is equal to this run's package`];
+  }
+  if (verdict === 'different' && reportOnly) {
+    return [
+      `the gallery serves another package for ${version}: expected on a dry run, which rebuilt the .vsix, and nothing here is wrong`,
+      `  gallery:  ${gallerySha256}`,
+      `  this run: ${localSha256}`,
+    ];
   }
   if (verdict === 'different') {
     return [`the gallery serves a different package for ${version}`, `  gallery:  ${gallerySha256}`, `  this run: ${localSha256}`, 'see docs/PUBLISHING.md, "The gallery serves a different package"'];
@@ -173,6 +185,7 @@ async function run(argv, io) {
   try {
     const { version, packageFile, reportOnly } = parseArgs(argv);
     const url = galleryUrl(manifest.publisher, manifest.name, version); // refuses a bad version before the file is read or a request made
+    if (reportOnly) out('report only: this run published nothing; the answer below asserts nothing, and a version that is already published is expected to differ because this run rebuilt the .vsix');
     out(`asking ${url}`);
     const limits = { ...DEFAULTS, ...io.limits, ...(reportOnly ? { deadlineMs: 0 } : {}) };
     const decision = await decide({ ...limits, publisher: manifest.publisher, name: manifest.name, version, localSha256: hashOfFile(readFile, packageFile), fetch: fetchLike, clock, log: out });

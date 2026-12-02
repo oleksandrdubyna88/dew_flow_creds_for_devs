@@ -26,7 +26,10 @@ const EXPECTED_URL_1_24_2 =
   'https://remsoftdev.gallery.vsassets.io/_apis/public/gallery/publisher/remsoftdev/extension/creds-for-devs/1.24.2/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage';
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-const bytesOf = (text: string): Buffer => Buffer.from(text, 'utf8');
+/** The first four bytes of every zip, and so of every `.vsix`: the one thing the gate asks of a body before it hashes it. */
+const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+/** A package body: the zip signature, then `text`. */
+const bytesOf = (text: string): Buffer => Buffer.concat([ZIP_MAGIC, Buffer.from(text, 'utf8')]);
 const ONE_ZERO = bytesOf('package of 1.0.0');
 const ONE_ONE = bytesOf('package of 1.1.0 (newer)');
 
@@ -166,6 +169,10 @@ const NOT_ANSWERS: ReadonlyArray<{ name: string; replies: Reply[]; clock?: { tim
   { name: 'a 5xx', replies: [() => new Response('', { status: 503 })] },
   { name: 'a thrown network error', replies: [new Error('getaddrinfo ENOTFOUND')] },
   { name: 'a request that never answers and meets its own ceiling', replies: ['hang'], clock: { timeouts: true } },
+  { name: 'a 200 with an empty body', replies: [() => new Response('', { status: 200 })] },
+  { name: 'a 200 that is an HTML error page', replies: [() => new Response('<html><body>Service unavailable</body></html>', { status: 200 })] },
+  { name: 'a 200 that is a JSON error', replies: [() => new Response('{"message":"rate limited"}', { status: 200 })] },
+  { name: 'a 200 that begins PK but is shorter than the signature', replies: [() => new Response('PK', { status: 200 })] },
   { name: 'a body larger than the limit', replies: [() => new Response(Buffer.alloc(11), { status: 200 })], maxBytes: 10 },
   {
     name: 'a body larger than the limit that says nothing of its size in advance',
@@ -188,10 +195,11 @@ for (const c of NOT_ANSWERS) {
   });
 }
 
-test('a body at exactly the limit is an answer (the companion of the oversized body)', async () => {
-  const gallery = scripted([() => new Response(Buffer.alloc(10), { status: 200 })]);
+test('a body at exactly the limit is an answer (the companion of the oversized body), and so is any body that begins with the zip signature', async () => {
+  const atLimit = Buffer.concat([ZIP_MAGIC, Buffer.alloc(6)]);
+  const gallery = scripted([() => new Response(atLimit, { status: 200 })]);
 
-  const got = await decide(options({ fetch: gallery.fetch, clock: fakeClock(), maxBytes: 10, localSha256: sha256(Buffer.alloc(10)) }));
+  const got = await decide(options({ fetch: gallery.fetch, clock: fakeClock(), maxBytes: 10, localSha256: sha256(atLimit) }));
 
   assert.equal(got.verdict, 'same');
 });
@@ -244,10 +252,10 @@ test('an unknown flag, a missing flag and an unreadable package fail with a usag
   assert.deepEqual(gallery.urls, [], 'no request on a usage error');
 });
 
-test('--report-only prints each answer and the exit code is 0; the gate asks once, because on a dry run a 404 is the expected answer', async () => {
+test('--report-only prints each answer and the exit code is 0; the gate asks once, because on a dry run a 404 is not the normal case but waiting for it is waste', async () => {
   const cases: ReadonlyArray<{ name: string; gallery: Recorded; says: string }> = [
     { name: 'same', gallery: registry({ '1.0.0': ONE_ZERO }), says: 'is equal to' },
-    { name: 'different', gallery: registry({ '1.0.0': ONE_ONE }), says: 'a different package' },
+    { name: 'different', gallery: registry({ '1.0.0': ONE_ONE }), says: 'another package' },
     { name: 'unknown', gallery: registry({}), says: 'the identity is not established' },
   ];
   for (const c of cases) {
@@ -259,6 +267,24 @@ test('--report-only prints each answer and the exit code is 0; the gate asks onc
     assert.equal(c.gallery.urls.length, 1, `${c.name}: one request`);
     assert.deepEqual(clock.sleeps, [], `${c.name}: no waiting`);
   }
+});
+
+test('--report-only says first that this run published nothing, that a published version is expected to differ, and does not send the reader to the reconciliation', async () => {
+  const different = cli([...GATE_ARGS, '--report-only'], registry({ '1.0.0': ONE_ONE }), fakeClock());
+  const same = cli([...GATE_ARGS, '--report-only'], registry({ '1.0.0': ONE_ZERO }), fakeClock());
+  const real = cli(GATE_ARGS, registry({ '1.0.0': ONE_ONE }), fakeClock());
+
+  await different.exit;
+  await same.exit;
+  await real.exit;
+  assert.ok(different.lines[0]!.startsWith('report only: this run published nothing'), different.lines[0]);
+  assert.ok(same.lines[0]!.startsWith('report only: this run published nothing'), 'the first line, whatever the answer');
+  const printed = different.lines.join('\n');
+  assert.ok(printed.includes('rebuilt'), `says that the dry run rebuilt the .vsix: ${printed}`);
+  assert.ok(printed.includes('expected'), 'an already-published version is expected to differ');
+  assert.doesNotMatch(printed, /PUBLISHING|reconcil|The gallery serves a different package/, 'the dry run has nothing to reconcile');
+  assert.doesNotMatch(real.lines.join('\n'), /report only/, 'the companion: a tag run says nothing of the kind');
+  assert.ok(real.lines.join('\n').includes('PUBLISHING.md'), 'and a tag run still sends the reader to the reconciliation');
 });
 
 test('without --report-only the exit code is 0 for same and 1 for different and for unknown', async () => {
