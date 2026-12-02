@@ -1,7 +1,7 @@
-# PLAN — the extension reaches the Marketplace through Microsoft Entra ID, not a global PAT
+# PLAN — the extension reaches the Marketplace through trusted publishing (OIDC), not a global PAT
 
-> Status: **approved 2026-12-02 by the coai plan round (session ba0c0ef4, `proceed`, 1 of 2 reviewers; 3 findings accepted); nothing implemented yet. Next: E1 (S0 and S1), not built. Owner decision D0 (§3.6) is open.**
-> Scope: the `extension` job of `.github/workflows/release.yml`, one new dispatch-only workflow, the GitHub `marketplace` environment, `src_vs_code/docs/PUBLISHING.md`, the workflow tests, and the owner's one-time Azure and Marketplace setup; this repository only (§9). No product code, no server, no contract change.
+> Status: **approved 2026-12-02 by the coai plan round (session ba0c0ef4, `proceed`, 1 of 2 reviewers; 3 findings accepted); change 1.1 the same day: the road is trusted publishing. S0 (E1) is built on the branch and not merged. Next: the owner's policy (O1) and S2 (E2), not built.**
+> Scope: the `extension` jobs of `.github/workflows/release.yml`, the GitHub `marketplace` environment, `src_vs_code/docs/PUBLISHING.md`, the workflow tests, and the owner's one-time setup on the Marketplace publisher page; this repository only (§9). No Azure. No product code, no server, no contract change.
 
 ## Plan changes
 
@@ -11,7 +11,9 @@
 
 ## 1. The symptom and the goal
 
-**What runs today.** An `extension-v*` tag, or a `workflow_dispatch` with `target: extension`
+**What runs today, on `main` before S0.** In this plan a line number of `release.yml` or of
+`PUBLISHING.md` is a line on `main` before S0, unless the text says "on the S0 branch". An
+`extension-v*` tag, or a `workflow_dispatch` with `target: extension`
 (`release.yml:19-37`, `:843`), runs one job, `extension` (`release.yml:841-962`):
 
 1. `npm ci`, typecheck and tests (`:868-882`);
@@ -50,11 +52,12 @@ repairs are in the stories document of E1, "Before S0 is merged".
 
 **Goal.** An `extension-v*` tag publishes to the Marketplace with **no stored long-lived credential**:
 
-- a short-lived Microsoft Entra ID token, obtained through GitHub Actions OIDC, does the publishing;
-- only a job in a protected `marketplace` environment can obtain that token;
+- a Marketplace credential that lives 15 minutes does the publishing. vsce gets it in exchange for
+  the GitHub Actions OIDC token of the job (trusted publishing, F13);
+- only a job of `release.yml` in the protected `marketplace` environment can get that credential;
 - the PAT path stays behind a switch as a **dated rollback**. It is deleted after one real release
-  has gone out through Entra (§3.4);
-- the switch goes to Entra only after the owner's setup **and** a check that does not publish (§3.4);
+  has gone out through trusted publishing (§3.4);
+- the switch goes to `oidc` only after the owner's setup **and** a check that does not publish (§3.4);
 - a real upload happens only on an `extension-v*` tag. A dispatch is a dry run (D3);
 - a re-run of a release is idempotent (`--skip-duplicate`), and it is green only when the gallery
   serves the package that this run built (the gallery gate, 3.3).
@@ -70,44 +73,30 @@ document of E1.
 | # | Fact | Source |
 |---|---|---|
 | F1 | **The end of global PATs moved from 2026-12-01 to 2027-01-27.** The page shows *December 1, 2026* struck out with the edit time 2026-10-23, then *"January 27, 2027 – All existing global PATs will be fully decommissioned. Tokens will stop working after this date. (Update 10/23: This retirement has been postponed to avoid disruption during the December holiday season.)"* New global PATs can be created until then (*"Update 03/05"*). | <https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/> (2025-12-12; the raw HTML read 2026-12-01) |
-| F2 | The VS Code guide (DateApproved 11/25/2026) **still says** *"On December 1, 2026, global Personal Access Tokens (PATs) in Azure DevOps are retired."* It names two secure methods: for GitHub Actions *"Publish with GitHub Actions and Trusted Publishing"* (F13), and for Azure Pipelines *"Publish from Azure Pipelines with Microsoft Entra ID"*. The Entra steps are: a **user-assigned managed identity** with role Reader; a federated credential; the identity's id read with `az rest -u https://app.vssps.visualstudio.com/_apis/profile/profiles/me --resource 499b84ac-1321-427f-aa17-267ca6975798` (*"the `id` field"*); that id *"as a member of your publisher"* with role **Contributor**; then `vsce publish --azure-credential` (vsce ≥ 2.26.1). The Entra recipe is written for Azure Pipelines. There is no GitHub Actions example for it. | <https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace> (source file in `microsoft/vscode-docs`, read 2026-12-01) |
+| F2 | The VS Code guide (DateApproved 12/2/2026) **still says** *"On December 1, 2026, global Personal Access Tokens (PATs) in Azure DevOps are retired."* For GitHub Actions it names one secure method: *"Publish with GitHub Actions and Trusted Publishing"* (F13). It names the Microsoft Entra method for Azure Pipelines only. | <https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace> (source file in `microsoft/vscode-docs`, read 2026-12-02) |
 | F3 | Uploading a `.vsix` by hand on the management page is a documented way to publish, and needs no PAT. | same page, *"Publish an extension"* (read 2026-12-01); <https://marketplace.visualstudio.com/manage> |
-| F4 | `--azure-credential` asks for scope `499b84ac-…/.default` through a chain: `EnvironmentCredential`, `AzureCliCredential`, `ManagedIdentityCredential`, and two more. So an `azure/login` session is enough when no `AZURE_*` variable is in the step's environment. | the npm package `@vscode/vsce@4.1.0`, `out/auth.js` (read 2026-12-01; its hash equals the lock file's `integrity`) |
-| F5 | **A PAT beats `--azure-credential`.** `getPAT` returns `options.pat` before it looks at `azureCredential`, and `--pat` **defaults to `process.env.VSCE_PAT`** on `publish` and on `verify-pat`. With `VSCE_PAT` in the step's environment, `--azure-credential` is silently ignored. Only `--oidc` drops the default. | `@vscode/vsce@4.1.0`, `out/publish.js` (`getPAT`), `out/main.js` (`publish` and `verify-pat` options), read 2026-12-01 |
-| F6 | `vsce verify-pat [publisher] --azure-credential` succeeds for **any** publisher role, Reader included. A green result proves membership, not publish rights. `vsce show` takes no credential. `verify-pat` has no `--oidc` option. | `@vscode/vsce@4.1.0`, `out/store.js` (`verifyPat`), `out/main.js` (`show`, `verify-pat`), read 2026-12-01 |
-| F7 | This repository runs vsce **4.1.0** (`src_vs_code/package.json:97` `^4.1.0`, `src_vs_code/package-lock.json:1529-1530`) and `@azure/identity` 4.14.1 (`package-lock.json:129-130`). `--azure-credential` and `--skip-duplicate` are in 4.1.0. **This plan needs no vsce bump.** The newest stable release is 4.1.1 (2026-11-12); its notes name a `vsce-sign` bump and one dev dependency. vsce 4.1.0 needs Node 22 or newer, and the job uses `22.x` (`release.yml:862-866`). | this repository and `gh api repos/microsoft/vscode-vsce/releases`, read 2026-12-01 |
-| F8 | Federated credential: issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`. A subject must match exactly; a wrong one is accepted at creation and fails silently at exchange. At most 20 credentials per identity; no wildcards. | <https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity> |
-| F9 | A job that references an environment presents a subject ending in `:environment:<NAME>`, and needs `id-token: write`. | <https://docs.github.com/en/actions/reference/security/oidc> |
-| F10 | **This repository emits the IMMUTABLE subject:** `gh api repos/oleksandrdubyna88/dew_flow_creds_for_devs/actions/oidc/customization/sub` → `use_immutable_subject: true`, prefix `repo:oleksandrdubyna88@71817001/dew_flow_creds_for_devs@1343621986`. So the subject to trust is `repo:oleksandrdubyna88@71817001/dew_flow_creds_for_devs@1343621986:environment:marketplace`. | API read 2026-12-01, the same answer as on 2026-10-09; <https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-github-immutable-subjects> |
-| F11 | `azure/login` v3.1.0 (2026-09-10) is commit `a641126d1b8aa4d1fa005f4f92df94a3a4c4c906`, and it is still the newest release. Its inputs are `client-id`, `tenant-id` and `allow-no-subscriptions`. | `gh api repos/Azure/login/releases` and `…/commits/v3.1.0`, read 2026-12-01; `Azure/login · action.yml` |
-| F12 | Environment variables and secrets reach only jobs that reference the environment. "Selected branches and tags" limits the refs that may deploy. Required reviewers work on public repositories, and this one is public. **A run that names an environment that does not exist creates it, with no rule:** *"Running a workflow that references an environment that does not exist will create an environment with the referenced name."* This repository has no `marketplace` environment (`gh api …/environments`, read 2026-12-01). | <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>; the quote: <https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments> (source file in `github/docs`, read 2026-12-01) |
-| F13 | **Trusted publishing (`vsce publish --oidc`, no Azure) is public.** vsce 4.1.0 (2026-10-28) shows it in `--help` (PR #1348) and its README has a *"Trusted publishing"* section. The VS Code guide (F2) and Microsoft Learn (2026-10-28) name it as the method for GitHub Actions: a policy on the publisher's *Trusted Publishing* page with the repository owner, the repository, the workflow file and, as an option, the environment. Learn names the Entra identity as the method for Azure Pipelines. The Marketplace credential lives 15 minutes. vsce 4.1.0 has no dry check for it (F6). Two public reports say that it works from GitHub Actions with vsce 4.1.0 (2026-10-28, 2026-10-30), one of them with an environment. Not checked here: the `remsoftdev` publisher page. | `@vscode/vsce@4.1.0` `README.md`, `out/oidc.js`, `out/main.js`; <https://learn.microsoft.com/en-us/azure/devops/extend/publish/overview#publish-with-oidc-trusted-publishing>; `microsoft/vscode-vsce` release v4.1.0 and issue #1275 (all read 2026-12-01) |
+| F5 | **With `--oidc` a stored PAT cannot win.** `--pat` defaults to `process.env.VSCE_PAT` on `publish` and on `verify-pat`. But the `publish` action passes `pat: oidc ? undefined : pat`, and `getPAT` returns the OIDC credential before it looks at a PAT. The README says of `--oidc`: *"It does not fall back to a PAT when token acquisition or exchange fails."* | the npm package `@vscode/vsce@4.1.0`: `out/main.js`, `out/publish.js` (`getPAT`), `README.md` (read 2026-12-02; the package's hash equals the lock file's `integrity`) |
+| F6 | **vsce has no dry command for `--oidc`.** `verify-pat` takes `--pat` and `--azure-credential` only, in 4.1.0 and on the `main` branch of `microsoft/vscode-vsce`. `verify-pat` with a PAT passes for **any** publisher role, so it proves that the token authenticates, not the right to upload. `vsce show` takes no credential. | `@vscode/vsce@4.1.0`, `out/main.js`, `out/store.js` (`verifyPat`); `src/main.ts` on `main` (read 2026-12-02) |
+| F7 | This repository runs vsce **4.1.0** (`src_vs_code/package.json:97` `^4.1.0`, `src_vs_code/package-lock.json:1529-1530`). `--oidc` and `--skip-duplicate` are in 4.1.0 (`out/main.js:172`, `:207` of the package). **This plan needs no vsce bump.** The newest stable release is 4.1.1 (2026-11-12); its notes name a `vsce-sign` bump and one dev dependency. vsce 4.1.0 needs Node 22 or newer, and the job uses `22.x` (`release.yml:862-866`). | this repository and `gh api repos/microsoft/vscode-vsce/releases`, read 2026-12-01 |
+| F9 | A job needs `permissions: id-token: write` to request its GitHub OIDC token. vsce requests the token for the audience `marketplace.visualstudio.com`, and it says so when the permission is missing. | <https://docs.github.com/en/actions/reference/security/oidc>; `@vscode/vsce@4.1.0`, `out/oidc.js` (read 2026-12-02) |
+| F10 | The `sub` claim of this repository's OIDC token has the **immutable** form: `gh api repos/oleksandrdubyna88/dew_flow_creds_for_devs/actions/oidc/customization/sub` → `use_immutable_subject: true`, prefix `repo:oleksandrdubyna88@71817001/dew_flow_creds_for_devs@1343621986`. No source says which claims a Marketplace policy compares (N2). | API read 2026-12-01 |
+| F12 | Environment variables and secrets reach only jobs that reference the environment. "Selected branches and tags" limits the refs that may deploy. Required reviewers work on public repositories, and this one is public. **A run that names an environment that does not exist creates it, with no rule:** *"Running a workflow that references an environment that does not exist will create an environment with the referenced name."* The environment `marketplace` exists since 2026-12-02, with branch `main` and tag `extension-v*`, no secret, no variable and no reviewer (`gh api …/environments/marketplace`, read 2026-12-02). | <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>; the quote: <https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments> (source file in `github/docs`, read 2026-12-01) |
+| F13 | **Trusted publishing (`vsce publish --oidc`), as the VS Code guide gives it.** The policy is made on the publisher's page at marketplace.visualstudio.com/manage: *Trusted Publishing*, then *Create*, with five fields. **Policy name**. **Repository owner**: *"The exact GitHub organization or user login that owns the repository"*. **Repository**: *"The repository name without the owner"*. **Workflow**: *"The workflow filename under `.github/workflows`"*. **Environment**: *"If the workflow uses a GitHub environment, enter its exact name … Otherwise, leave this field empty."* The job needs `id-token: write` and runs `vsce publish --oidc`. *"The Marketplace credential expires after 15 minutes. Each GitHub OIDC token can be exchanged only once."* The note about 48 hours is for a private repository; this one is public. The guide has an open TODO for the minimum vsce version. vsce 4.1.0 (2026-10-28) shows `--oidc` in `--help` (PR #1348) and exchanges the token at `POST /_apis/gallery/token?api-version=7.2-preview.1`. Microsoft Learn (page date 2026-10-28) gives the same steps and says: *"To further limit access, optionally restrict the policy to a specific GitHub environment."* One user reports that a policy is set on the publisher, and that the form has no field for one extension (2026-11-05). Two public reports of a real publish with vsce 4.1.0 (2026-10-28, 2026-10-30), one of them with an environment and `--packagePath`. Not checked here: the page of `remsoftdev` (N1). | the guide of F2, *"Publish with GitHub Actions and Trusted Publishing"* (read 2026-12-02); <https://learn.microsoft.com/en-us/azure/devops/extend/publish/overview#publish-with-oidc-trusted-publishing> (read 2026-12-01); `@vscode/vsce@4.1.0` `README.md`, `out/oidc.js`, `out/main.js` (read 2026-12-02); `microsoft/vscode-vsce` release v4.1.0 and issue #1275 |
 | F14 | **An organization-scoped PAT publishes, as a temporary workaround.** A collaborator of `microsoft/vscode-docs` keeps a pinned issue with the steps: a PAT for one Azure DevOps organization (any organization of the publisher's Microsoft account), scope *Marketplace → Manage*. A Marketplace team member wrote on 2026-10-21: *"An organization-scoped PAT can serve as a temporary workaround"*. One publisher reported a real publish with it on 2026-10-20. This contradicts `PUBLISHING.md:90-91` and the vsce 401 hint. Not checked here. | <https://github.com/microsoft/vscode-docs/issues/10526>; <https://github.com/microsoft/vscode-docs/pull/10519>; <https://github.com/microsoft/vsmarketplace/issues/2121> (read 2026-12-01) |
 | F15 | Three runs of `release.yml` in this repository. **46068886151** (tag `extension-v1.24.2`, 2026-11-27): green, *"Published remsoftdev.creds-for-devs v1.24.2."* with the PAT. **43094879535** (tag `extension-v1.21.3`, 2026-11-11): the publish passed, then `actions/upload-artifact` failed. **42792112748** (`workflow_dispatch` from a branch that was not `main`, 2026-11-10): it reached the publish step and stopped at *"remsoftdev.creds-for-devs v1.18.0 already exists."* | `gh run view <id>`, read 2026-12-01 |
-| F16 | Two jobs of `release.yml` hold `id-token: write` today: `cli-sign` (`:521-523`) and `mcp-sign` (`:771-773`). A test allows only these two: `src_vs_code/src/test/releaseSigning.test.ts:319-327` (T4 of `todo/PLAN_windows_code_signing.md`). Another test finds the job `extension` by its name: `src_vs_code/src/test/workflowMount.test.ts:125`, `:207`. | this repository, read 2026-12-01 |
+| F16 | Two jobs of `release.yml` hold `id-token: write` today: `cli-sign` (`:521-523`) and `mcp-sign` (`:771-773`). A test allows only these two: `src_vs_code/src/test/releaseSigning.test.ts:176-184` on the S0 branch (T4 of `todo/PLAN_windows_code_signing.md`). Both call the signing workflow of another repository, whose job runs in the environment `release-signing` (`:188` of that test file). Another test finds the job `extension` by its name: `src_vs_code/src/test/workflowMount.test.ts:125`, `:207`. | this repository, read 2026-12-02 |
 
 **Not confirmed — each one is checked by a step below:**
 
-- **N1** — Which Marketplace UI adds the identity (*Members → Add*), and that it takes the profile `id`
-  and not a client, object or resource id. Microsoft Learn now names both *"the service principal or
-  managed identity"* as a publisher member (F13), for Azure Pipelines. One secondary source said on
-  2026-10-09 that an app registration fails at publish
-  (<https://dev.to/emrecodes/publishing-to-the-vs-code-marketplace-with-ci-4p2h>). Checked at O5.
-- **N2** — Whether `remsoftdev`, a publisher created with a Microsoft account
-  (`src_vs_code/docs/PUBLISHING.md:77-82`), accepts an identity from an Entra tenant. Checked at O5/O6.
-- **N3** — Whether the identity needs an Azure role. F2's Reader is for a subscription-scoped Azure
-  Pipelines connection, and `allow-no-subscriptions: true` needs none. So no role is assigned. If the
-  probe's login fails, Reader is granted on the identity's resource group, and that is recorded.
-- **N4** — Whether the portal's "GitHub Actions" scenario can produce the immutable subject (F10). Not
-  checked, so the credential is created with an explicit subject.
+- **N1** — What the *Trusted Publishing* page of `remsoftdev` shows, and whether its form has the five
+  fields of F13. Nobody opened it for this plan. Checked at O1.
+- **N2** — Which claims the policy compares, and whether it accepts this repository's token, whose
+  `sub` has the immutable form (F10). The owner's login and the repository's name are separate claims
+  of the token, so a match is probable. The first token exchange shows it (V7).
+- **N3** — Whether the Marketplace accepts a token exchange that no upload follows, and whether vsce's
+  own module can be called for that (3.5). V7 shows it. If not, R1 is the first proof.
 - **N5** — The stored PAT's **expiry date**. Secrets are write-only from here. The owner records it
   (O7).
-- **N6** — Whether the Entra road works from GitHub Actions at all. Microsoft documents it for Azure
-  Pipelines only (F2, F13). There the identity is already known to an Azure DevOps organization. It is
-  an inference that `profiles/me` answers for an identity that belongs to none. V1 shows it.
-  - **If it fails:** add the identity to a free Azure DevOps organization connected to the same tenant
-    (Stakeholder access), then re-run O4.
-  - **If that fails too:** the Entra road stops, and D0 is answered with trusted publishing.
 - **N7, N8** — the state of the stored PAT on a given day, and the error text of a retired PAT: in
   the stories document of E1, "Before S0 is merged".
 
@@ -115,28 +104,27 @@ document of E1.
 
 ### 3.1 The road
 
-`--azure-credential` + a user-assigned managed identity + GitHub OIDC through `azure/login` (F2, F4,
-F7). This is the road that the owner named on 2026-12-01.
+`vsce publish --oidc`: trusted publishing (F13). The owner makes one policy on the publisher's page.
+The publish job has `id-token: write`. vsce exchanges the job's GitHub OIDC token for a Marketplace
+credential that lives 15 minutes. Nothing is stored: no secret, no id in a variable, no Azure. The
+owner chose this road on 2026-12-02 (D0).
 
-Trusted publishing (`--oidc`) is the method that Microsoft names for GitHub Actions, and it needs no
-Azure subscription (F13). The choice between the two roads is owner decision **D0** (§3.6). S0 (§5) is
-the same on both roads, so it does not wait for D0.
+Entra (`vsce publish --azure-credential` with a managed identity) was the earlier road of this plan.
+It was dropped because trusted publishing needs no Azure subscription and no identity, and it is the
+method that Microsoft names for GitHub Actions (F2).
 
 Manual upload (F3) is the break-glass path, not the plan. An organization-scoped PAT (F14) is a
 repair for the rollback, not the plan.
 
-### 3.2 Close the PAT-wins trap first (F5)
+### 3.2 The stored PAT cannot win on the OIDC path (F5)
 
-A "migration" that leaves the old `env:` block in place keeps publishing with the PAT. It would pass
-review, and it would break on the day the PAT stops. `verify-pat` reads `VSCE_PAT` the same way, so a
-green preflight could be the PAT too. Three layers:
+With `--oidc`, vsce does not read the PAT, and it does not fall back to one (F5). The plan still
+keeps the two credentials apart, so that a release on the path `oidc` proves that path:
 
-- **Structural.** Every `run:` that passes `--azure-credential`, in the release job and in the probe,
-  is `env -u VSCE_PAT npx vsce … --azure-credential`. The variable cannot reach vsce, whatever `env:`
-  someone adds at step, job or workflow level. A separate guard step would not work: `env:` is per
-  step, so it would never see a variable added to the publish step.
-- **Absent.** No `VSCE_PAT` key in any Entra step's, that job's or the workflow's `env:`.
-- **Pinned.** T1 (§6) fails on either.
+- no OIDC step has `VSCE_PAT` or a `secrets.` value in its `env:`, and neither has the job or the
+  workflow;
+- `secrets.VSCE_PAT` is only in the two `pat` steps (T0 pins that since S0);
+- T1 (§6) fails on either.
 
 ### 3.3 Three jobs instead of one
 
@@ -161,28 +149,34 @@ rules that the steps keep:
   authenticates (`verify-pat`), and it publishes nothing (D3). T0 pins the condition on every
   `vsce publish`.
 - **The environment guards the refs.** `marketplace` admits tag `extension-v*` and branch `main`.
-  Branch `main` is there for the dry run and the probe. A dispatch from any other branch is refused
+  Branch `main` is there for the dry run. A dispatch from any other branch is refused
   by the environment. Today that dispatch reaches the publish step (F15).
 - **`--skip-duplicate`** lets a re-run pass the publish step: vsce exits 0 when the version exists (F7).
   **The flag does not show which package is published; the gallery gate does.**
-- **The gallery gate: one version is one set of bytes.** Each path (`pat`, `entra`, `manual`) ends at
+- **The gallery gate: one version is one set of bytes.** Each path (`pat`, `oidc`, `manual`) ends at
   one step. On a tag it compares the SHA-256 of the package that the public gallery serves for the
   exact tagged version with this run's artifact. Equal: green. Different: red, and the owner reconciles
   by hand. A failed download is never a success: the step is red after 10 minutes of tries.
   `extension-release` needs it green. The URL, the cases and the measurement (F17) are in E1.2.
-- **The Entra steps (S2)**, each with `if:` on the path `entra`, in this order:
-  `azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0` with `client-id` and `tenant-id` from
-  `vars.AZURE_CLIENT_ID` and `vars.AZURE_TENANT_ID` and `allow-no-subscriptions: true`; then
-  `env -u VSCE_PAT npx vsce verify-pat remsoftdev --azure-credential` (the membership preflight, F6);
-  then `env -u VSCE_PAT npx vsce publish --skip-duplicate --packagePath creds-for-devs.vsix --azure-credential`
-  (tag only). Nothing slow belongs between the login and the two vsce steps: the az session exchanges
-  the short-lived GitHub assertion when vsce asks for the token. T1 pins that order. The `mode` step is
-  red for `entra` when `vars.AZURE_CLIENT_ID` is missing.
+- **The OIDC steps (S2)**, each with `if:` on the path `oidc`:
+  - on a dispatch only, the dry check of 3.5;
+  - on a tag only, `npx --no-install vsce publish --oidc --skip-duplicate --packagePath creds-for-devs.vsix`,
+    with no `VSCE_PAT` in its `env:`. A failure prints a hint: *"If the token exchange failed, compare
+    the policy on the publisher's Trusted Publishing page with: the owner, the repository,
+    `release.yml`, `marketplace` — docs/PUBLISHING.md"*.
+
+  S2 gives `extension-marketplace` the permission `id-token: write`, and no other extension job gets
+  it. vsce 4.1.0 has `--oidc`, so nothing is bumped (F7, F13). S2 also renames the reserved value of
+  the `mode` step. S0 built it as `entra`; it becomes `oidc` in the step, in its test, in
+  `PUBLISHING.md:67` and `:78` (on the S0 branch), and in the comment at `gallery-identity.cjs:6`.
+- **What the policy reaches.** It names `release.yml` and the environment `marketplace`. `cli-sign`
+  and `mcp-sign` are jobs of `release.yml` with `id-token: write` (F16), but they run in the
+  environment `release-signing` of the signing workflow. So the Environment field of the policy is
+  what keeps them out, and it is never left empty (O1). T1 pins that `extension-marketplace` is the
+  only job of `release.yml` that names `marketplace`.
 - **Provenance guards against accidents, not against a writer** (E1.1). The real boundaries are outside
   the workflow: the tag ruleset (D2), `main`'s pull-request protection, and the single collaborator.
-- **Actions stay pinned by SHA.** The `azure/login` pin is re-resolved at implementation (F11).
-  Dependabot's `github-actions` ecosystem (`.github/dependabot.yml:67`) keeps it fresh.
-- **`AZURE_*` values go to `azure/login` as `with:` inputs**, never exported into the vsce step (F4).
+- **No new action.** The OIDC path adds no `uses:` line: vsce requests the token itself (F9).
 - **Every `npx vsce` in this plan means `npx --no-install vsce`**, which refuses to download.
 - **Each new job has `timeout-minutes`**, as every job of this workflow has.
 
@@ -192,27 +186,27 @@ An environment variable `MARKETPLACE_AUTH` in `marketplace` chooses the path:
 
 | `MARKETPLACE_AUTH` | Path |
 |---|---|
-| unset | **`pat` until S3.** After S3: `entra`. The `mode` step prints the path that it took. |
+| unset | **`pat` until S3.** After S3: `oidc`. The `mode` step prints the path that it took. |
 | `pat` | The stored PAT, with today's command plus `--skip-duplicate` and the tag guard. It reads the repository secret, which stays until S3. |
-| `entra` | The Entra path of 3.3. Before S2 it is red. |
+| `oidc` | The OIDC path of 3.3. Before S2 it is red: the step that S0 built knows this value as `entra`. |
 | `manual` | **Break-glass.** The person has uploaded the `.vsix` by hand (F3). The job uploads nothing. The gallery gate (3.3) checks that the gallery serves the exact tagged version with the bytes of this run's artifact. Then the job succeeds, so `extension-release` runs and the GitHub release does not stay a draft. Without this value a hand upload would leave the release stuck: `extension-release` needs this job green. |
 | anything else | red, listing the accepted values |
 
-**Why unset means `pat`.** The owner's setup has not started, and the owner's word (2026-12-01) is
-that the PAT publishes until the setup is complete. So the switch starts on the PAT, and going to
-Entra is one deliberate act.
+**Why unset means `pat`.** The owner's policy (O1) is not made yet, and the owner's word (2026-12-01)
+is that the PAT publishes until the setup is complete. So the switch starts on the PAT, and going to
+`oidc` is one deliberate act.
 
-**The flip.** It needs all of these first: O0–O7 are done; the probe is green (V1, V2, V3); the owner saw
-the role **Contributor** on the Members page; S2 is merged. Then:
+**The flip.** It needs all of these first: the policy exists (O1); S0 and S2 are merged; a dry run on
+the path `pat` is green (V3); the PAT's expiry is recorded (O7). Then:
 
-1. `gh variable set MARKETPLACE_AUTH --env marketplace --body entra -R oleksandrdubyna88/dew_flow_creds_for_devs`;
-2. at once, dispatch `release.yml` with `target: extension` on `main`. After S0 this is a dry run. It
-   must be green: the release workflow's own login and `verify-pat` pass, and nothing is published (V7);
+1. `gh variable set MARKETPLACE_AUTH --env marketplace --body oidc -R oleksandrdubyna88/dew_flow_creds_for_devs`;
+2. at once, dispatch `release.yml` with `target: extension` on `main`. It is a dry run. It must be
+   green: the token exchange of 3.5 passes, and nothing is published (V7);
 3. if it is red, set the variable back to `pat`.
 
-**What no dry check proves.** `verify-pat` passes for any role (F6). The right to upload shows only
-in a real publish. That proof is R1, the next real release after the flip. If R1 fails, nothing is
-published, and the rollback below repairs it in the same run.
+**What no dry check proves.** The dry check proves the policy and the permission. It does not prove an
+upload. The right to upload shows only in a real publish. That proof is R1, the next real release
+after the flip. If R1 fails, nothing is published, and the rollback below repairs it in the same run.
 
 **Rolling back.** Set `MARKETPLACE_AUTH=pat`, then *Re-run failed jobs*. That re-runs
 `extension-marketplace` and the `extension-release` it held back, on the same artifact.
@@ -222,50 +216,33 @@ published, and the rollback below repairs it in the same run.
 - the day Azure DevOps stops the stored PAT: possible from 2026-12-01, announced for 2027-01-27 (F1,
   F2). An organization-scoped PAT in the same secret keeps the path alive after that (F14);
 - the PAT's own expiry (N5, O7);
-- **S3**, which deletes the `pat` path and `check_pat`. S3 is due 14 days after R1. `manual` stays.
+- **S3**, which deletes the `pat` path. S3 is due 14 days after R1. `manual` stays.
 
-**The `pat` step has no date refusal.** The Entra path does not exist yet, so a date refusal would
+**The `pat` step has no date refusal.** The OIDC path does not exist yet, so a date refusal would
 stop the only path that publishes. Microsoft moved the date once (F1), so a date in the workflow
 would be wrong again. The publish step's own error and its hint show the end (§1), and each `pat` run
 prints a warning.
 
-### 3.5 The probe workflow, kept as the dry check
+### 3.5 The dry check of the OIDC path
 
-`.github/workflows/marketplace-identity.yml` (S1) is `workflow_dispatch` only. It has one job in
-`marketplace`, with `contents: read` and `id-token: write`, and no `vsce publish`. It prints the
-identity's profile `id` for O5 and proves membership with `verify-pat --azure-credential`. With the
-input `check_pat` it proves that the stored PAT authenticates, without publishing and with no Azure
-setup (N7). It stays after the migration, as the cheap answer to "does publishing still
-authenticate?". Its steps, T2 and V5 are in the stories document of E1 (E1.4).
+vsce has no dry command for `--oidc` (F6). The dry check is one step of `extension-marketplace` (S2),
+on the path `oidc` and on a dispatch only. In it, `node` calls `getOIDCCredential(publisher)` of
+vsce's own module `@vscode/vsce/out/oidc`. That is the token request and the exchange that
+`vsce publish --oidc` makes first (F13). The step prints that the exchange passed, or vsce's error
+text. It does not print the credential, and it does not keep it.
+
+- A pass proves the policy (owner, repository, workflow, environment) and `id-token: write`. It does
+  not prove an upload.
+- It is not a documented command (N3). The module is not in vsce's public API. So a unit test in
+  `npm test` asserts that the module resolves and exports `getOIDCCredential`: a vsce bump that moves
+  it is red at the bump, not at the flip.
+- A release does not use it. On a tag only the documented `vsce publish --oidc` runs.
+- The stored PAT has its dry check since S0: the `verify-pat` step of the path `pat` (V3).
 
 ### 3.6 Owner decisions
 
-- **D0 — the road: Entra or trusted publishing. Open.**
-  - **The facts:** Microsoft names trusted publishing as the method for GitHub Actions, and the
-    Entra identity as the method for Azure Pipelines (F2, F13). The vsce that this repository runs has
-    `--oidc` (F7, F13).
-  - **Trusted publishing needs:** one form on the publisher's *Trusted Publishing* page (owner
-    `oleksandrdubyna88`, repository `dew_flow_creds_for_devs`, workflow `release.yml`, environment
-    `marketplace`). No Azure subscription, no identity, no `azure/login`, no `AZURE_*` variables.
-    N1, N2, N3, N4 and N6 do not apply to it.
-  - **What is not known about it:** nobody opened the `remsoftdev` publisher page for this plan.
-    vsce 4.1.0 has no dry check for `--oidc` (F6), so the first proof is a real release, with the PAT
-    as the rollback. A policy is per publisher, not per extension. Whether the form accepts a
-    repository with immutable subjects (F10) is not checked.
-  - **Recommended:** before O0, the owner opens the *Trusted Publishing* page of `remsoftdev` and looks
-    (two minutes). If the form is there, trusted publishing is the shorter and the documented road.
-  - **Until the owner answers, this plan is the Entra road,** by the owner's word of 2026-12-01.
-  - **If the owner takes trusted publishing:** §3.1, the two Entra steps of 3.3, the probe's steps 1–3,
-    O0–O2 and O4–O6 are written again, as a change in `## Plan changes`. S0, the switch, the tag guard,
-    `--skip-duplicate`, the `manual` path and S3 stay.
-- **D1 — one identity for the publisher, or one per repository.**
-  - **Recommended: one.** A user-assigned managed identity `remsoftdev-marketplace-publisher`. This
-    plan gives it one federated credential, for this repository (1 of 20, F8).
-  - **Why one is enough:** the Contributor role is per publisher, so separate identities do not narrow
-    anything. Another repository adds its own credential later, by its own plan (§9).
-  - **Either choice works with this plan**, because the code reads `vars.AZURE_CLIENT_ID`.
-  - It is not the signing identity of `todo/PLAN_windows_code_signing.md` (D8 there): that one may
-    sign, this one may publish.
+- **D0 — the road: trusted publishing (`vsce publish --oidc`).** Decided by the owner on 2026-12-02.
+  Not Entra: 3.1.
 - **D2 — a required reviewer on `marketplace`.** Recommended: no. The tag is the human decision, and
   the tag is already guarded:
   - ruleset **23780086 "release tags"** (`gh api repos/oleksandrdubyna88/dew_flow_creds_for_devs/rulesets/23780086`,
@@ -278,8 +255,8 @@ authenticate?". Its steps, T2 and V5 are in the stories document of E1 (E1.4).
   - the only collaborator is the owner.
 
   So the people who can reach the environment are the people who can release today with `VSCE_PAT`,
-  and this plan does not widen that set. O3 re-reads the ruleset, and V6 proves it (V6 is in E1.5). If the ruleset is
-  ever relaxed, D2 becomes **yes**. The owner may choose yes now; no code changes either way.
+  and this plan does not widen that set. V6 reads the ruleset again (V6 is in E1.4). If the ruleset
+  is ever relaxed, D2 becomes **yes**. The owner may choose yes now; no code changes either way.
 - **D3 — the untagged dispatch does not publish.**
   - Only an `extension-v*` tag ref uploads (3.3). A dispatch is the dry run. Today the dispatch
     publishes from `main` without a tag, and `PUBLISHING.md:35-37` documents that ("for a re-run after
@@ -290,92 +267,56 @@ authenticate?". Its steps, T2 and V5 are in the stories document of E1 (E1.4).
 
 ## 4. Owner steps, once (no code)
 
-The list is in the order of the work. The ids (O0–O9) are the names that the other sections use.
-**Nothing in this list goes into a GitHub secret.** The two Azure values are identifiers, and they go
-into environment **variables**.
+**Nothing goes into a GitHub secret, and no id goes into a GitHub variable.** There is no Azure step.
+The one value that is set in GitHub is the switch `MARKETPLACE_AUTH`, at the flip.
 
-1. **O3, part 1 — GitHub: make the environment `marketplace`. It needs no Azure, and S0 and S1 need
-   it first** (F12: a run that names a missing environment creates it with no rule).
-   - *Settings → Environments → New environment*, name `marketplace`.
-   - *Deployment branches and tags → Selected branches and tags*: add branch `main` and tag
-     `extension-v*`.
-   - Add no secret. Do not set `MARKETPLACE_AUTH`: unset means the PAT (3.4).
-   - D2 decides whether it gets a reviewer.
-2. **O0 — Azure: a subscription exists** in your Entra tenant (portal.azure.com → *Subscriptions*).
-   A managed identity is an Azure resource, so it needs one.
-   - If there is none, create a **pay-as-you-go** subscription, not a free trial. A trial is disabled
-     when it ends, and what then happens to the identity was not checked.
-   - Add a budget alert of, say, 1 USD. The identity itself costs nothing.
-   - The same subscription serves `todo/PLAN_windows_code_signing.md` (O1 there).
-   - Answer D0 before this step.
-3. **O1 — Azure: create the identity.**
-   - Create a resource group `rg-marketplace-publishing`.
-   - In it, create a *User Assigned Managed Identity* named `remsoftdev-marketplace-publisher`.
-   - Assign **no** role (N3).
-   - Copy two values: the identity's **Client ID** (on the identity's *Overview* page), and the
-     **Directory (tenant) ID** (on *Microsoft Entra ID → Overview*).
-4. **O2 — Azure: make the identity trust this repository.**
-   - First re-read the subject prefix:
-     `gh api repos/oleksandrdubyna88/dew_flow_creds_for_devs/actions/oidc/customization/sub`.
-   - On the identity: *Federated credentials → Add credential → Other issuer*.
-     - Issuer: `https://token.actions.githubusercontent.com`
-     - Subject: `repo:oleksandrdubyna88@71817001/dew_flow_creds_for_devs@1343621986:environment:marketplace` (F10)
-     - Audience: `api://AzureADTokenExchange`
-     - Name: `creds-marketplace`
-   - Copy the subject exactly. A wrong subject is accepted here and fails later (F8).
-   - The same thing in Cloud Shell:
-     `az identity federated-credential create --name creds-marketplace --identity-name remsoftdev-marketplace-publisher --resource-group rg-marketplace-publishing --issuer https://token.actions.githubusercontent.com --subject '<subject above>' --audiences api://AzureADTokenExchange`.
-5. **O3, part 2 — GitHub: put the two ids into the environment `marketplace`, as variables.**
-   - `AZURE_CLIENT_ID` = the Client ID of O1.
-   - `AZURE_TENANT_ID` = the Directory (tenant) ID of O1.
-   - `gh variable set AZURE_CLIENT_ID --env marketplace -R oleksandrdubyna88/dew_flow_creds_for_devs`
-     (and the same for the tenant).
-6. **O4, O5, O6 — the identity becomes a member of the publisher. This needs S1 merged.**
-   - **O4:** dispatch *marketplace-identity* on `main`. The run is red at `verify-pat`, as expected.
-     Step 2 prints the profile `id`. Copy it.
-   - **O5:** at <https://marketplace.visualstudio.com/manage>, open `remsoftdev` → *Members → Add*,
-     paste the id, and choose role **Contributor** (F2, N1).
-   - **O6:** dispatch the probe again. It must be green. That proves membership only (F6), so check
-     the role on the Members page by eye. Then dispatch it once more with `check_pat`; it must be
-     green, which proves the rollback.
-7. **O7 — record the stored PAT's expiry** in §11. Read it at dev.azure.com → *User settings →
+1. **O3 — GitHub: the environment `marketplace`. Done on 2026-12-02.** It admits branch `main` and
+   tag `extension-v*`, and it holds no secret and no variable (F12). D2 decides whether it gets a
+   reviewer.
+2. **O1 — Marketplace: make the Trusted Publishing policy.** You can make it at any time: no job can
+   use it before S2 is merged.
+   - Sign in at <https://marketplace.visualstudio.com/manage> and open the publisher `remsoftdev`.
+   - Select *Trusted Publishing*, then *Create* (F13).
+   - **Policy name:** `creds-for-devs release` (a free text).
+   - **Repository owner:** `oleksandrdubyna88`
+   - **Repository:** `dew_flow_creds_for_devs`
+   - **Workflow:** `release.yml` (the file name only, with no folder).
+   - **Environment:** `marketplace`. Do not leave this field empty (3.3).
+   - Select *Create*.
+   - Record in §11 what the page and the form showed (N1). If the form has a field that is not in
+     this list, stop and say so before you fill it.
+3. **O7 — record the stored PAT's expiry** in §11. Read it at dev.azure.com → *User settings →
    Personal access tokens*. Note there also whether the token is global ("All accessible
-   organizations"). S0 moves the date into `src_vs_code/docs/PUBLISHING.md`. **The rollback is only
-   as long as the PAT.** If the PAT is global, or if it expires before the flip, the owner chooses one
-   of two things and records the choice in §11:
-   - **replace it now** with an organization-scoped PAT in the same secret (F14), then run the probe
-     with `check_pat`;
+   organizations"). **The rollback is only as long as the PAT.** If the PAT is global, or if it
+   expires before the flip, choose one of two things and record the choice in §11:
+   - **replace it now** with an organization-scoped PAT in the same secret (F14), then ask for a dry
+     run (V3);
    - **declare the rollback to be manual upload only** (F3). The `pat` path then only waits for S3.
-8. **O8 — the flip, after S2.** The three steps of 3.4. The owner does it, or says the word and the
-   agent does it.
-9. **O9 — after R1 and S3: retire the PAT.**
+4. **O8 — the flip, after S2 is merged.** The three steps of 3.4. The owner does it, or says the word
+   and the agent does it.
+5. **O9 — after R1 and S3: retire the PAT.**
    - `gh secret delete VSCE_PAT -R oleksandrdubyna88/dew_flow_creds_for_devs`.
    - Revoke the token on dev.azure.com **once no repository still needs it**. On 2026-10-09 it was
      possibly shared with the twins: `dew_flow_connect_other_ais` held a `VSCE_PAT` repository secret,
      and `wsl_care` held one as an environment secret (§9).
+   - The policy of O1 stays. From then on it is the only publish credential.
 
 ## 5. Build order
 
-S0 and S1 need nothing from Azure. They start now.
-
 | Step | What | Who | When |
 |---|---|---|---|
-| O3, part 1 | the environment `marketplace` with its ref rule | owner (or the agent, on the owner's word) | before S0 and S1 merge |
-| **S0** | PR: the PAT path made safe. The three jobs (3.3) and the switch (3.4) with the paths `pat` and `manual`; the tag guard on the publish step; `--skip-duplicate`; the Node setup and the gallery gate (3.3); the failure hint. No Entra code, no `id-token`. Tests T0 and T3. Docs: the list is in E1.3. | agent | now |
-| V0 | After S0 merges: dispatch `release.yml` with `target: extension` on `main`. It is a dry run now. It must be green and must publish nothing. | agent | after S0 |
-| **S1** | PR: `marketplace-identity.yml` (3.5) + test T2. With `check_pat` it answers N7 as soon as the environment exists. | agent | now |
-| D0 | the road | owner | before O0 |
-| O0–O2, O3 part 2 | subscription, identity, trust, the two variables | owner | the owner's time |
-| O4–O7 | profile id, membership, dry proof, PAT expiry | owner | after S1 |
-| **S2** | PR: the Entra path. The three Entra steps of 3.3; `id-token: write` on `extension-marketplace`; `entra` stops being red. Tests T1, and `releaseSigning.test.ts:319-327` now allows three holders (F16). `PUBLISHING.md`: Entra first, the PAT section marked as the dated rollback. **S2 does not start before O6 is green.** | agent | after O6 |
-| O8 | the flip, with its dry run (V7) | owner | after S2 |
-| R1 | The next `extension-v*` tag publishes through Entra, observed (V4). It is the proof of the publish right. This repository made 17 `extension-v*` tags in 2026-11, so R1 comes with the normal work. If none is due within 14 days after the flip, the owner decides whether to cut a patch release. | owner + agent | after O8 |
-| **S3** | PR: delete the `pat` path and `check_pat`; unset now means `entra`; `PUBLISHING.md` loses the PAT section; `src_vs_code/package.json:82` `"publish": "vsce publish"` is the local PAT route, and it is removed, or `PUBLISHING.md` says that it is break-glass only. Then O9. | agent, owner | 14 days after R1 |
+| O3 | the environment `marketplace` | owner | done 2026-12-02 |
+| **S0** | PR: the PAT path made safe (E1). Built on the branch `ci/marketplace-entra-publish`: `1d851cc8` (the gallery gate), `10e3b0cf` (the three jobs, the switch, the tag guard), `857c5630` (the documents). | agent | built; not merged |
+| V0 | After S0 merges: dispatch `release.yml` with `target: extension` on `main`. It is a dry run. It must be green and must publish nothing. | agent | after S0 |
+| O1, O7 | the policy; the PAT's expiry | owner | the owner's time |
+| **S2** | PR: the OIDC path (3.3, 3.5). `id-token: write` on `extension-marketplace`; the two OIDC steps; the value `oidc` in place of `entra`. Tests T1, and T4 of `releaseSigning.test.ts` (`:176-184` on the S0 branch) now allows three holders (F16). `PUBLISHING.md`: trusted publishing first, the PAT section marked as the dated rollback. S2 does not wait for O1; the flip waits for both. | agent | after S0 |
+| O8 | the flip, with its dry run (V7) | owner | after O1 and S2 |
+| R1 | The next `extension-v*` tag publishes through OIDC, observed (V4). It is the proof of the publish right. This repository made 17 `extension-v*` tags in 2026-11, so R1 comes with the normal work. If none is due within 14 days after the flip, the owner decides whether to cut a patch release. | owner + agent | after O8 |
+| **S3** | PR: delete the `pat` path; unset now means `oidc`; `PUBLISHING.md` loses the PAT section; `src_vs_code/package.json:82` `"publish": "vsce publish"` is the local PAT route, and it is removed, or `PUBLISHING.md` says that it is break-glass only. Then O9. | agent, owner | 14 days after R1 |
 | — | **the announced end of global PATs (F1)** | | **2027-01-27** |
 
-S1 comes before S2 because it proves each Azure and Marketplace step with nothing at stake. If O5
-fails (N1/N2), S2 does not start, and D0 is answered with trusted publishing. S0 does not wait for
-any of that: its value is the same on both roads.
+S1, the probe workflow of the earlier road, is not built and is not in this plan: the dry run of S0
+checks the stored PAT, and the step of 3.5 checks the policy.
 
 **Rollback:**
 
@@ -391,49 +332,53 @@ A tag is never moved.
 
 ## 6. Test and verification plan
 
-The tests and checks of S0 and S1 are in the stories document of E1
-([PLAN_marketplace_entra_publish_E1.md](PLAN_marketplace_entra_publish_E1.md)): T0 and T3 (S0), T2
-(S1), and V0, V5, V6, V8 and V9. The tests go in `src_vs_code/src/test/`.
+The tests and checks of S0 are in the stories document of E1
+([PLAN_marketplace_entra_publish_E1.md](PLAN_marketplace_entra_publish_E1.md)): T0 and T3, and V0,
+V5, V6, V8 and V9. The tests go in `src_vs_code/src/test/`.
 
 - **T1 (S2)**:
   - the jobs with `id-token: write` are exactly `cli-sign`, `mcp-sign` and `extension-marketplace`
-    (F16), and `extension-marketplace` declares `environment: marketplace`;
-  - every command carrying `--azure-credential` starts with `env -u VSCE_PAT`;
-  - `VSCE_PAT` is in no Entra step's `env:`, nor in the job's or the workflow's;
-  - `azure/login@` is followed by a 40-hex SHA and immediately by the two Entra vsce steps;
-  - the Entra publish step has the tag condition (T0's rule covers it).
+    (F16);
+  - `extension-marketplace` is the only job of `release.yml` that declares `environment: marketplace`;
+  - `--oidc` appears only in `extension-marketplace`, and the step with `vsce publish --oidc` has the
+    tag condition, `--skip-duplicate` and `--packagePath creds-for-devs.vsix` (T0's rule covers it);
+  - no OIDC step has `VSCE_PAT` or a `secrets.` value in its `env:`, and neither has the job or the
+    workflow;
+  - the dry check step runs only on the path `oidc` and only when the ref is not an `extension-v*`
+    tag, and its command does not print what `getOIDCCredential` returns;
+  - `mode` accepts `oidc`, and `entra` is an unknown value: red;
+  - `release.yml` has no `azure/login` and no `AZURE_`;
+  - a unit test: `@vscode/vsce/out/oidc` resolves from `src_vs_code` and exports the function
+    `getOIDCCredential` (3.5).
 
-  **Break-it:** put `VSCE_PAT: ${{ secrets.VSCE_PAT }}` back into the Entra publish step, and separately
-  drop its `env -u VSCE_PAT`. Watch T1 fail naming F5 each time, then restore and watch it pass. Both
-  outputs go in the PR.
+  **Break-it:** remove the tag condition from the OIDC publish step, and separately put
+  `VSCE_PAT: ${{ secrets.VSCE_PAT }}` into its `env:`. Watch T1 fail each time, then restore and watch
+  it pass. Both outputs go in the PR.
 - `npm run typecheck` and `npm test` in `src_vs_code`, the server suite (untouched, as a guard), and
-  `ci-server.yml`'s actionlint job (`ci-server.yml:425-426`) over the two workflow files.
+  `ci-server.yml`'s actionlint job (`ci-server.yml:425-426`) over `release.yml`.
 - `plan-lifecycle.mjs` and `pin-check.mjs` of `.agents/conventions/tools/`.
 
 On the real services:
 
-- **V1 (O4)** — the probe prints a profile `id`. This proves the credential, the immutable subject
-  (F10) and `azure/login`.
-- **V2 (O6)** — `verify-pat --azure-credential` prints *"The Personal Access Token verification
-  succeeded for the publisher 'remsoftdev'."* That is the literal string in vsce's `store` module,
-  even for an Entra token. It proves membership (F6).
-- **V3 (O6)** — `check_pat` passes, so the rollback is alive.
-- **V4 (R1)** — the tag's `extension-marketplace` log shows the path `entra` and `Published
-  remsoftdev.creds-for-devs v<version>.`, with no `VSCE_PAT` in its environment. `npx vsce show
-  remsoftdev.creds-for-devs` serves that version within minutes. The GitHub release became public
-  only after that. **V4 is the only proof of the publish right** (3.4).
-- **V7 (O8)** — the dry run of the flip: the same dispatch as V0, with the path `entra`. The log shows
-  the `azure/login` step and a passed `verify-pat --azure-credential`, and no `Publishing '…'` line.
+- **V3 (before the flip)** — a dry run on the path `pat` passes its `verify-pat` step, so the rollback
+  is alive. It is the run of V0, done again before the flip.
+- **V7 (O8)** — the dry run of the flip: the same dispatch, on the path `oidc`. The log shows that the
+  token exchange passed, and no `Publishing '…'` line. It answers N2 and N3.
+- **V4 (R1)** — the tag's `extension-marketplace` log shows the path `oidc` and `Published
+  remsoftdev.creds-for-devs v<version>.`, with no `VSCE_PAT` in the step's environment. The gallery
+  gate prints two equal hashes. The GitHub release became public only after that. **V4 is the only
+  proof of the publish right** (3.4). One public report says that the policy's page shows the run
+  that used it (F13); record that if it does.
 
 ## 7. Growth surfaces
 
 None that grows without a bound in our hands:
 
-- the probe keeps nothing;
 - the `extension-vsix` artifact already exists (`release.yml:925-928`) and its retention is unchanged;
-- the identity holds one federated credential (1 of 20, F8);
+- the publisher's page holds one policy for this repository, and the Marketplace credential lives 15
+  minutes and is not stored (F13);
 - each run of a job in `marketplace` leaves one deployment record at GitHub: about 20 a month at the
-  rate of 2026-11 (17 extension tags, plus dry runs and probe runs). GitHub holds them; they are a
+  rate of 2026-11 (17 extension tags, plus dry runs). GitHub holds them; they are a
   few hundred bytes each, and nothing here reads them;
 - the rollback path has an end (3.4), and S3 deletes it.
 
@@ -441,12 +386,23 @@ None that grows without a bound in our hands:
 
 - **The PAT stops after S0 and before the flip.** The publish step goes red and prints the hint. The
   repairs: a new PAT in the same secret (F14) and *Re-run failed jobs*; or the manual path of §5.
-- **The Entra road is not the documented road for GitHub Actions (F2, F13, N6).** D0 is the answer.
-  S1 proves the road before S2 starts.
-- **N1/N2 fail at O5.** The plan stops before any release code depends on them. D0 is then answered
-  with trusted publishing.
-- **No Azure subscription.** O0 is the first Azure step for that reason. Trusted publishing needs
-  none (D0).
+- **The policy does not match (N1, N2).** The dry run of the flip is red at the token exchange, the
+  switch goes back to `pat`, and nothing was at stake. If the form of O1 is not the form of F13, the
+  owner stops at O1.
+- **A policy is set on the publisher (F13).** So the credential of this job can publish each extension
+  of `remsoftdev`. The boundary is who can change `release.yml` on `main` and who can make an
+  `extension-v*` tag (D2). The job itself uploads only this run's `.vsix`.
+- **The dry check calls a module that is not vsce's public API (N3).** T1 has a test for it, and a
+  release does not use it.
+- **A dispatch on an `extension-v*` tag ref** (found by the code review of S0). The tag guard reads
+  the ref only. So a `workflow_dispatch` on a tag ref passes it, and it can publish a tagged version
+  that is not published yet. A dispatch with `target: server` on such a ref also runs the extension
+  jobs, because their `if:` is true for the ref. S0 keeps D3 as approved: the release App made the
+  tag (D2), and the gallery gate compares the bytes. **Proposed for the next change, with E2:** a guard
+  that reads the event too, `github.event_name == 'push'`, on the publish steps.
+- **The deadline of the gallery gate is not measured.** Nobody compared its 10 minutes with the time
+  that the Marketplace takes to validate and serve a new version. V8 records how long the gate
+  waited. **Proposed for the next change:** a deadline of 20 minutes.
 - **The risks of S0** (the wait at the gallery gate, the job split, the change of the release path on
   the PAT) are in the stories document of E1.
 - **S2 widens a test of the signing plan** (F16; T4 of `todo/PLAN_windows_code_signing.md`, `:431`
@@ -459,42 +415,38 @@ None that grows without a bound in our hands:
 
 **This plan is for this repository only** (the owner, 2026-12-01). The twin plans
 `dew_flow_connect_other_ais · todo/PLAN_marketplace_entra_publish.md` and
-`wsl_care · todo/PLAN_marketplace_entra_publish.md` are not started. Their text is from 2026-10-09
-and was not changed on 2026-12-01. No step of this plan waits for a twin, and no fact of this plan is
-held only in a twin (§2).
+`wsl_care · todo/PLAN_marketplace_entra_publish.md` are not started. Their text is from 2026-10-09 and
+describes the Entra road; it was not changed. No step of this plan waits for a twin, and no fact of
+this plan is held only in a twin (§2).
 
 | Item | This plan | The twins (not started) |
 |---|---|---|
-| Managed identity + `remsoftdev` membership | built here (O1, O5). It is per publisher, so it can serve the twins later (D1). | each twin's own plan adds its own federated credential. |
-| Federated credential | `creds-marketplace`, this repository's immutable subject | their own; not made by this plan |
+| Trusted Publishing policy | made here at O1, for this repository, its `release.yml` and its environment | each twin needs its own policy on the same publisher page, by its own plan |
 | Workflow, environment, tests, docs | here | theirs. On 2026-10-09 the coai publish **skipped** with a warning when unconfigured, where this one **fails**; each keeps its own contract. |
 | `VSCE_PAT` | deleted here at O9 | their secrets are not touched. The token itself is revoked only when no repository needs it. |
-| D0, F1, F13, F14 | recorded here on 2026-12-01 | not in the twins' text. They apply to the twins in the same way. |
+| D0, F1, F13, F14 | recorded here | not in the twins' text. They apply to the twins in the same way. |
 
-**Disjoint:** no file is shared. Noted for `wsl_care`'s author and not edited from here (read
-2026-10-09, not read again on 2026-12-01): its `.github/workflows/release-extension.yml:51` sketched
-the name-only subject, but `wsl_care` also answered `use_immutable_subject: true`. The same comment
-put `--azure-credential` on `vsce show`, which takes no credential.
+**Disjoint:** no file is shared.
 
-Inside this repository there is one more boundary: `todo/PLAN_windows_code_signing.md`. It shares
-the subscription question (O0 here, O1 there), it names this plan's identity as a different one (D8
-there), and S2 widens its test T4 (§8).
+Inside this repository there is one more boundary: `todo/PLAN_windows_code_signing.md`. That plan
+names three things of this plan that are gone with the Entra road: the shared Azure subscription
+(`:367` there), a Marketplace identity (`:312-313` there) and the `azure/login` pin of this plan's old
+F11 (`:121` there). That plan keeps its own Azure road. Its three lines are corrected at its next
+change, not from here. S2 still widens its test T4 (§8).
 
 ## 10. Definition of Done
 
-- [ ] D0 answered by the owner, and recorded in §11.
-- [ ] E1 is done: the "Done when" list of its stories document (the environment, S0 and S1).
-- [ ] O0–O7 done and recorded (§11): the identity, a federated credential with the immutable subject,
-      the two variables, the Contributor member, and the PAT expiry. V1 and V2 observed.
+- [ ] E1 is done: the "Done when" list of its stories document (the environment and S0).
+- [ ] O1 done and recorded (§11): the policy with its five fields. O7 recorded.
 - [ ] S2 merged; `id-token: write` on `cli-sign`, `mcp-sign` and `extension-marketplace` and on no
-      other job; T1 watched failing with `VSCE_PAT` in the Entra step and passing without it;
-      `PUBLISHING.md` says Entra first.
-- [ ] The flip done with its dry run (V7).
-- [ ] One real `extension-v*` release published through Entra and observed (V4), before the stored PAT
+      other job; T1 watched failing without the tag condition and with `VSCE_PAT` in the OIDC step, and
+      passing after the restore; `PUBLISHING.md` says trusted publishing first.
+- [ ] The flip done: V3 before it, and its dry run V7.
+- [ ] One real `extension-v*` release published through OIDC and observed (V4), before the stored PAT
       stops (announced: 2027-01-27).
 - [ ] S3 merged within 14 days after R1; `VSCE_PAT` deleted here; the token revoked once no
       repository needs it.
-- [ ] Deviations recorded, N1–N8 as observed, and the plan promoted to `research/` with
+- [ ] Deviations recorded, the N items as observed, and the plan promoted to `research/` with
       `IMPLEMENTED <date>`.
 
 ## 11. Recorded by the owner
@@ -503,43 +455,43 @@ Identifiers and dates only, never a secret.
 
 | Item | Value | Date |
 |---|---|---|
-| D0 — the road (Entra / trusted publishing), and what the *Trusted Publishing* page showed | | |
-| O0 — subscription exists (yes/no, offer type) | | |
-| O1 — identity client id / tenant id | | |
-| O4 — profile `id` | | |
-| O5 — what the Members UI asked for (N1) | | |
+| D0 — the road | trusted publishing (`vsce publish --oidc`) | 2026-12-02 |
+| O3 — the environment `marketplace` | exists: branch `main` and tag `extension-v*`; no secret, no variable | 2026-12-02 |
+| O1 — the policy's name, and what the page and the form showed (N1) | | |
 | O7 — `VSCE_PAT` expiry; global or organization-scoped; the choice of O7 | | |
 | O8 — the date of the flip | | |
-| R1 — the first release through Entra (tag, run id) | | |
+| R1 — the first release through OIDC (tag, run id) | | |
 
 ## 12. Open questions for the owner
 
-- **D0 is still open** (§3.6): the Entra road, or trusted publishing (`vsce publish --oidc`). This plan
-  is built on the Entra road. S0 needs neither of the two.
+- D0 is decided: trusted publishing (2026-12-02).
+- **Open, for the next change (§8):** a guard that reads the event on the publish steps, and a
+  deadline of 20 minutes for the gallery gate. Each one changes the approved design, so each one gets
+  its own line in `## Plan changes`.
+- D2, a reviewer on `marketplace`: the recommended answer is no, until the owner says yes.
 
 ## Epics
 
 Three epics, in this order. Each epic's stories are one document,
 `todo/PLAN_marketplace_entra_publish_E<n>.md`, written when that epic starts.
 
-### E1 — the release path made safe on the PAT, and the probe (S0, S1)
+### E1 — the release path made safe on the PAT (S0)
 
-- **Goal.** The defects of §1 that need no Azure are repaired, and the dry checks exist.
-- **Scope.** S0 and S1 of §5.
-- **Depends on.** The environment `marketplace` (O3, part 1). Not on D0, and not on Azure.
+- **Goal.** The defects of §1 that need no new credential are repaired, and the dry run exists.
+- **Scope.** S0 of §5. Built on the branch, not merged.
+- **Depends on.** The environment `marketplace` (O3, done).
 - **Done when.** The "Done when" list of its stories document.
 - **Cornerstones.** The publish guard: the tag condition on each `vsce publish`, and the gallery gate.
 - **Stories.** [PLAN_marketplace_entra_publish_E1.md](PLAN_marketplace_entra_publish_E1.md).
 
-### E2 — the Entra path and the flip (S2, O8, R1)
+### E2 — the OIDC path and the flip (O1, S2, O8, R1)
 
-- **Goal.** An `extension-v*` tag publishes with no stored long-lived credential.
-- **Scope.** The owner's O0–O7, S2 with T1, the flip O8 with V7, and R1 with V4.
-- **Depends on.** E1; D0 answered with Entra (with trusted publishing, this epic is written again
-  first, D0); O6 green.
-- **Done when.** The lines of §10 for O0–O7, S2, the flip and R1.
-- **Cornerstones.** The credential boundary: which jobs hold `id-token: write` (T1), and the PAT-wins
-  trap (3.2).
+- **Goal.** An `extension-v*` tag publishes with no stored credential.
+- **Scope.** The owner's O1 and O7, S2 with T1, the flip O8 with V7, and R1 with V4.
+- **Depends on.** E1 merged. The flip also needs O1.
+- **Done when.** The lines of §10 for O1, S2, the flip and R1.
+- **Cornerstones.** The credential boundary: which jobs hold `id-token: write` and name `marketplace`
+  (T1), and what the policy names (O1).
 
 ### E3 — the PAT retired (S3, O9)
 
