@@ -4385,7 +4385,7 @@ shows the dot, in its own window.
 | module | what it owns |
 |---|---|
 | `bridgeBoard.ts` | the files of the board, the read of them, the close request, `closeElsewhere`, and `BoardWatch` (no `vscode`) |
-| `bridgeSessions.ts` | `windowOwnership`: at each state change the holder writes its state; at each beat it reads the close request |
+| `bridgeSessions.ts` | `windowOwnership`: at each state change and at each beat the holder writes its state; at each beat it reads the close request |
 | `bridgeCloseAnywhere.ts` | the person's Close from any window: this window's own, or the request to the holder (no `vscode`) |
 | `bridgesSection.ts` | the Bridges root and its rows, and the dot (`withBridgeDot`) |
 | `bridgeBoardWiring.ts` | the watch of a window, the row's questions (`isBridgedAnywhere`, `bridgeStateAnywhere`), the checkbox, the words after a Close |
@@ -4395,7 +4395,8 @@ shows the dot, in its own window.
 `close-request.json` (`{ id, at }`). Each file names the lock's acquisition `id`. A file is written whole, then renamed. No secret is in
 them. The release of the lock removes the folder, and the files with it.
 
-*Who writes, who reads.* Only the holder writes `state.json`, at each change of the session's state, one write at a time and in order.
+*Who writes, who reads.* Only the holder writes `state.json`: at each change of the session's state, and again at each beat (so one write that failed does not
+hide the bridge for good), one write at a time and in order.
 Every window, the holder too, reads the board every 4 s (`BoardWatch`) and repaints when it changed. A window believes an entry only
 while `holder.json` is fresh (15 s, the lock's own limit) and `state.json` names the same `id` and a live state. So a holder that
 crashed leaves nothing a window believes, and a new holder never inherits the state of an old one. A missing, empty or broken file is "no
@@ -4414,9 +4415,12 @@ so a bridge that is still open shows its checkbox set again.
 *Close from any window.* A bridge this window holds closes as before. For one another window holds, this window writes
 `close-request.json` with the `id` it read from the board. The holder reads the file at its next beat, and obeys it only when the `id` is
 its own: it closes the session, so its lock and its files go, and it deletes the request. The asking window waits up to 10 s. It says
-"closed" only when `holder.json` is gone or names another `id`; a file it cannot read is "unknown", not success. After 10 s it says the
-bridge is still open in another window. Only after "closed" is the restore record of the bridge dropped, so a bridge that stays open
-is still restored. A request older than 30 s is deleted by whoever reads it, so a request for a holder that is gone cannot close a later
+"closed" only when the lock has no live holder: `holder.json` is gone, or names another `id` that went stale. A lock another
+acquisition holds now (a reloaded window restored the bridge) is not closed: that acquisition is asked once too. A file it cannot read
+is "unknown", not success. After 10 s it says the bridge is still open in another window. With no board entry but a fresh lock, the
+request goes to that lock's `id`. The restore record of the bridge is dropped by the holder when it obeys a request, and by the asking
+window only after "closed", so a bridge that stays open is still restored. A second clear of a row whose close is still running is
+ignored. The section, the dot and the board read exist only with the new flow (`BRIDGE_FLOW_ENABLED`). A request older than 30 s is deleted by whoever reads it, so a request for a holder that is gone cannot close a later
 bridge.
 
 ```mermaid
@@ -4435,9 +4439,9 @@ sequenceDiagram
     B->>F: write close-request.json (id)
     A->>F: next beat: read close-request.json
     alt the request names the id of A
-        A->>A: close the session
+        A->>A: close the session, drop the restore record
         A->>F: delete the request, release the lock (folder removed)
-        B->>F: read holder.json: gone or another id
+        B->>F: read holder.json: no live holder
         B->>B: say closed, drop the restore record
     else no answer within 10 s
         B->>B: say still open in another window, keep the restore record
