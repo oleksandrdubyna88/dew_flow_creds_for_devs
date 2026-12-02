@@ -1,4 +1,5 @@
 import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere, freshHolder } from './bridgeBoard';
+import { splitBridgeKey } from './bridgeSessions';
 import { entityKey } from './entityFlags';
 
 /**
@@ -67,5 +68,13 @@ export function closeAnywhereOf(deps: CloseAnywhereDeps): (accountId: string, no
   return async (accountId, nodeId) => {
     const there = await heldElsewhere(deps, entityKey(accountId, nodeId));
     return there === undefined ? closeHere(deps, accountId, nodeId) : closeThere(deps, there, accountId, nodeId);
+  };
+}
+
+/** What the holder does when another window's request closed its bridge to `key`: the restore record goes (set on the sessions). */
+export function closedByRequestOf(removeOptIn: CloseAnywhereDeps['removeOptIn']): (key: string) => void {
+  return (key) => {
+    const { accountId, nodeId } = splitBridgeKey(key);
+    removeOptIn(accountId, nodeId);
   };
 }

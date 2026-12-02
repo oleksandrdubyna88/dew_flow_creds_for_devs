@@ -8,7 +8,7 @@ import { folderHooks } from '../mcpFolderHooks';
 import { CredsAgentServer } from '../credsAgentServer';
 import { AliasMap, aliasFor, withoutAlias, describeAliasProblem, withAlias } from '../cliAliases';
 import { SshBridgeManager } from '../sshBridgeManager';
-import { type BridgeSessions, splitBridgeKey } from '../bridgeSessions';
+import type { BridgeSessions } from '../bridgeSessions';
 import { createDiagnosticLog } from '../diagnosticLog';
 import { CredsProduct, CREDS_MCP, CREDS_CLI } from '../credsInstall';
 import { CredTreeDataProvider } from '../treeDataProvider';
@@ -42,7 +42,7 @@ import { writeBridgeNote } from '../bridgeNoteWriter';
 import { BRIDGE_FLOW_ENABLED } from '../bridgeFlowSwitch';
 import { openLegacyBridge } from '../legacyBridgeOpen';
 import type { BoardFs, BoardWatch } from '../bridgeBoard';
-import { type CloseOutcome, closeAnywhereOf } from '../bridgeCloseAnywhere';
+import { type CloseOutcome, closeAnywhereOf, closedByRequestOf } from '../bridgeCloseAnywhere';
 import { tellCloseOutcome } from '../bridgeBoardWiring';
 import { buildAgentSnippet, buildKindSnippet } from '../agentShareSnippet';
 import { copySecret, copiedMessage } from '../secretClipboard';
@@ -88,6 +88,8 @@ export interface AgentCommandsHost {
 /** What the commands give back to the extension: the one Close the Bridges section's checkbox runs too. */
 export interface AgentCommandsApi {
   readonly closeAnywhere: (accountId: string, nodeId: string) => Promise<CloseOutcome>;
+  /** What the holder does when another window's request closed one of its bridges: its restore record goes. */
+  readonly closedByRequest: (key: string) => void;
 }
 
 export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi {
@@ -108,11 +110,8 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     return bridgeSessions.close(entityKey(accountId, serverId));
   };
   // F-M7-8: the person's Close from any window (`bridgeCloseAnywhere.ts`).
-  bridgeSessions.whenClosedByRequest = (key) => {
-    const { accountId, nodeId } = splitBridgeKey(key);
-    optIns.remove({ accountId, serverId: nodeId });
-  };
-  const closeAnywhere = closeAnywhereOf({ flowOn, holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn: (accountId, serverId) => optIns.remove({ accountId, serverId }), board: host.bridgeBoard });
+  const removeOptIn = (accountId: string, serverId: string): void => optIns.remove({ accountId, serverId });
+  const closeAnywhere = closeAnywhereOf({ flowOn, holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn, board: host.bridgeBoard });
 
   /**
    * Point a WSL shell at the relay, once, and turn the relay on.
@@ -761,7 +760,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     void restoreScopedBridges(scopedHost, optIns);
     host.onDidUnlock?.(() => void restoreScopedBridges(scopedHost, optIns));
   }
-  return { closeAnywhere };
+  return { closeAnywhere, closedByRequest: closedByRequestOf(removeOptIn) };
 }
 
 /** What *Ask for Every Use Again* tells the person: which of the two things is true of this key. */

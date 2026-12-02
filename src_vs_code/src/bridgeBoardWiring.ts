@@ -2,7 +2,8 @@ import * as nodePath from 'node:path';
 import * as vscode from 'vscode';
 import { BoardWatch, type BoardFs, nodeBoardFs } from './bridgeBoard';
 import type { BridgeSessions } from './bridgeSessions';
-import { BRIDGE_OWNERS_DIR } from './bridgeWiring';
+import { BRIDGE_OWNERS_DIR, bridgeSessionsOf } from './bridgeWiring';
+import type { BridgeSource } from './bridgesSection';
 import { entityKey } from './entityFlags';
 import type { BridgeRowData, TreeElement } from './types';
 import type { CloseOutcome } from './bridgeCloseAnywhere';
@@ -26,6 +27,40 @@ export function startBridgeBoard(storageDir: string, onChange: () => void): { re
   const watch = new BoardWatch(io, nodePath.join(storageDir, BRIDGE_OWNERS_DIR), onChange);
   watch.start();
   return { io, watch };
+}
+
+/** What the tree takes from the window's bridges: what a row asks, and the Bridges section's source. */
+export interface BridgeTree {
+  isBridged: ((accountId: string, nodeId: string) => boolean) | undefined;
+  bridgeSource: BridgeSource | undefined;
+  refresh(): void;
+}
+
+/**
+ * This window's bridges (S2: a session keeps each bridge; reconnect, Lock, Close) and the board of every window's (F-M7-8), wired into
+ * the tree. Rows are answered per call, never cached: a bridge that is reconnecting or waiting for the unlock is still held. The section
+ * and the dot exist only with the new flow (§4.5): off, no window writes the board, and "none" beside an old-road bridge would be false.
+ */
+export function windowBridges(given: {
+  readonly storageDir: string;
+  readonly unlocked: () => boolean;
+  readonly log: (line: string) => void;
+  readonly legacyOpen: (key: string) => boolean;
+  readonly flowOn: boolean;
+  readonly tree: BridgeTree;
+}): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } } {
+  const { tree } = given;
+  const sessions = bridgeSessionsOf(given.storageDir, given.unlocked, (key, state) => {
+    given.log(`${key} ${state}`);
+    tree.refresh();
+    // This window's own change reaches its Bridges section without waiting for the next read of the board.
+    setTimeout(() => void board.watch.poll().catch(() => undefined), 250);
+  });
+  const board = startBridgeBoard(given.storageDir, () => tree.refresh());
+  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: board.watch };
+  tree.isBridged = (accountId, nodeId) => isBridgedAnywhere(views, accountId, nodeId);
+  tree.bridgeSource = given.flowOn ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) } : undefined;
+  return { sessions, board };
 }
 
 /** Whether a bridge to the entry is held by ANY window of this PC: the row then offers Close, wherever it is looked at. */

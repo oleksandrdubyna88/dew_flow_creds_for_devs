@@ -106,8 +106,8 @@ import { onPath } from './installFlow';
 import { setEnvCollection } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
-import { bridgeScopesOf, bridgeSessionsOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
-import { type BridgeViews, bridgeRowsOf, bridgeStateAnywhere, isBridgedAnywhere, onBridgeCheckbox, startBridgeBoard, tellCloseOutcome } from './bridgeBoardWiring';
+import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
+import { onBridgeCheckbox, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
 import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { vaultRefSource } from './vaultRefSource';
@@ -197,21 +197,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       provider.refresh();
     },
   );
-  // S2: a session keeps each bridge (reconnect, Lock, Close); `vaultKeys` is read only when a session asks, long after it exists.
-  const bridgeSessions = bridgeSessionsOf(storageDir, () => !vaultKeys.isLocked(), (key, state) => {
-    log.info('bridge', `${key} ${state}`);
-    provider.refresh();
-    // This window's own change reaches its Bridges section without waiting for the next read of the board.
-    setTimeout(() => void bridgeBoard.watch.poll(), 250);
-  });
-  // F-M7-8: every window reads the bridges every window holds, so a row and the Bridges section agree in all of them.
-  const bridgeBoard = startBridgeBoard(storageDir, () => provider.refresh());
-  const bridgeViews: BridgeViews = { sessions: bridgeSessions, legacyOpen: (key) => bridges.isOpen(key), watch: bridgeBoard.watch };
-  // Only with the new flow (§4.5): off, no window writes the board, and a section that says "none" beside an old-road bridge would be false.
-  provider.bridgeSource = BRIDGE_FLOW_ENABLED ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(bridgeViews, accountId, nodeId), rows: () => bridgeRowsOf(bridgeViews) } : undefined;
-  // Answered per row, never cached: a bridge that is reconnecting or waiting for the unlock is still this window's.
-  // A session's bridge (the new flow) or the old road's (the switch of §4.5 off): either is this window's.
-  provider.isBridged = (accountId, nodeId) => isBridgedAnywhere(bridgeViews, accountId, nodeId);
+  // S2 and F-M7-8: this window's bridge sessions, and the board of the bridges every window holds (`bridgeBoardWiring.ts`).
+  const { sessions: bridgeSessions, board: bridgeBoard } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider });
   // T24b: the doors the MCP switches do not show, read here where the sources live.
   const doorSources: DoorSources = {
     aliasesFor: cliAliasesFor,
@@ -907,7 +894,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys });
 
   const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
-  // The Bridges section: a cleared checkbox closes that bridge, whichever window holds it.
+  bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
   context.subscriptions.push(onBridgeCheckbox(treeView, agentApi.closeAnywhere, tellCloseOutcome, (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, () => provider.refresh()));
   registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));
   // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
