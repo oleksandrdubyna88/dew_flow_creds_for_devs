@@ -1,6 +1,6 @@
 # CI: the `bridged PS1 · linux` probe stops on PS1-8-flag (go-sqlcmd)
 
-> Status: **not started, a stub, 2026-12-01.** Found while reading the CI of PR #392 and PR #400. The same two jobs fail on `main`
+> Status: **cause found 2026-12-02; the fix waits for the owner's choice (below).** Stub of 2026-12-01. Found while reading the CI of PR #392 and PR #400. The same two jobs fail on `main`
 > (`ci · extension`, runs of 2026-11-27 and later), so this is not a fault of either PR. The jobs are not required checks.
 
 ## What fails
@@ -14,17 +14,37 @@ stops with:
 The control and the flag half both show an NTLM sign-in (`SSPI handshake failed … 0x80090308`) for user `RIGDOM\probe`, with and
 without `--authentication-method=SqlPassword`. The ODBC `sqlcmd` half records a plain SQL login for the name as written, as before.
 
-## What is not known yet
+## The real cause (read 2026-12-02, run 46769962967 at 6fec3c19)
 
-- Whether the go-sqlcmd on the newer runner images changed (the version is in the job log), or the probe's STOP is the designed
-  result ("stays refused") that the job should record rather than fail on.
-- Why `ubuntu-22.04` passes.
+The go-sqlcmd STOP above is **not** what fails the job. Every linux job prints it, 22.04 too, as a RECORD ONLY line ("the pair is
+refused"), and 22.04 passes. The failing jobs end with:
 
-## Plan
+> MISSING sqlcmd odbc-sqlcmd 18.7.0001.1 "Linux" on linux with the driver 18.7.1.1: no client on this image was read by the real
+> check as this build under the production table
 
-1. Read the go-sqlcmd version on the 22.04 and the 24.04 jobs; compare.
-2. Read the parent plan's §7 row PS1 (`todo/PLAN_remote_bridge_scoped.md`) and the probe script: is a STOP meant to fail the job?
-3. Either the probe records the refusal and passes (the bridge keeps go-sqlcmd refused), or the flag is fixed. A test first.
+- go-sqlcmd is the same on every job: v1.10.0, the same SHA-256 (the workflow pins it).
+- 22.04 runs the image's own ODBC `sqlcmd` 17.11 (driver 17.11.1.1), which the lock expects: it passes.
+- 24.04 and `ubuntu-latest` (now Ubuntu 26.04) install `mssql-tools18` from Microsoft's apt repository with no version pin. The
+  repository moved the driver: the jobs recorded `msodbcsql18 18.7.2.1-1` (library `libmsodbcsql-18.7.so.2.1`), and every ODBC leg
+  of the job passed on it. The lock (`src_vs_code/scripts/lib/dbServedJobs.cjs:28-29`) expects the served build with the driver
+  18.7.1.1 (`src_vs_code/src/bridgedDbProfile.ts:62`), so it reports it MISSING.
+- The workflow says this is by design (`.github/workflows/ci-extension.yml`, the comment of `bridged-ps1-linux`): a build that the
+  repository moves is recorded, not pinned, and a row is judged per recorded build.
+- The container row is not touched: its image pins the driver by package revision.
+
+Effect on people: a laptop whose ODBC driver is 18.7.2.1 has a build that the production table does not serve, so a bridged `sqlcmd`
+query there is refused (the DR8 sentence). The table moves only on a record.
+
+## Options (a decision for the owner: it changes what the gate serves)
+
+1. **Serve the new build** (the plan's own road, `PLAN_remote_bridge_scoped.md` §4.11: a row turns in the commit that records its
+   run). Add `{ version: '18.7.0001.1', tag: 'Linux', driver: '18.7.2.1', record: 'run 46769962967 at 6fec3c19' }` beside the
+   18.7.1.1 build, and the 24.04 and `ubuntu-latest` jobs of the lock expect 18.7.2.1. People on either driver are served. Tests
+   first (`bridgedDbProfile.test.ts`, `bridgedDbLock.test.ts`).
+2. **Pin the CI driver** to `msodbcsql18=18.7.1.1-1` in the two jobs. The jobs go green, but CI then no longer sees the build that
+   people get from the repository, against the design above, and a laptop with 18.7.2.1 stays refused.
+
+Recommended: 1. Not done yet: it waits for the owner's word.
 
 ## Definition of done
 
