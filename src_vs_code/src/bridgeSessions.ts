@@ -52,7 +52,9 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     /** A beat that found the lock still ours: the state again, and a close request another window left for this acquisition. */
     const whileOurs = async (): Promise<void> => {
       republish();
-      if (await takeCloseRequest(board, folder, held.id)) {
+      // Checked again after the read, in the same step as the call: a release while it waited may already have let a new bridge of this
+      // key be opened, and the callback closes by key.
+      if ((await takeCloseRequest(board, folder, held.id)) && !released) {
         onCloseRequest?.();
       }
     };

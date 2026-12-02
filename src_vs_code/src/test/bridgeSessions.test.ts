@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import { BridgeSessions, windowOwnership, type Ownership } from '../bridgeSessions';
 import type { BridgeConnection } from '../bridgeSession';
 import { HEARTBEAT_MS, type LockFs, nodeLockFs } from '../windowLock';
-import { STATE_FILE, ownerFolderOf } from '../bridgeBoard';
+import { HOLDER_FILE, REQUEST_FILE, STATE_FILE, type BoardFs, nodeBoardFs, ownerFolderOf } from '../bridgeBoard';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -210,4 +210,45 @@ test('F-M7-8: a heartbeat that ends after the release does not make the bridge o
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(own.owns(), false, 'the late beat does not make it ours again');
   assert.equal(await fsp.stat(path.join(folder, STATE_FILE)).then(() => true, () => false), false, 'and writes no state into the new take');
+});
+
+test('F-M7-8: a close request a beat read just before the release does not reach the callback, which closes by key and could end a new bridge', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const owners = path.join(ownedDir(scope, 'late-request'), 'bridge-owners');
+  const real = nodeBoardFs();
+  let armed = false;
+  let open: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let reachedNow: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    reachedNow = resolve;
+  });
+  // The beat has read a request for its own acquisition, and waits until the release is done.
+  const board: BoardFs = {
+    ...real,
+    readFile: async (file) => {
+      const text = await real.readFile(file);
+      if (armed && file.endsWith(REQUEST_FILE)) {
+        armed = false;
+        reachedNow();
+        await gate;
+      }
+      return text;
+    },
+  };
+  let asked = 0;
+  const own = await windowOwnership(owners, nodeLockFs(), board)('acct:srv', () => void (asked += 1));
+  assert.ok(own !== undefined);
+  const folder = ownerFolderOf(owners, 'acct:srv');
+  const { id } = JSON.parse(await fsp.readFile(path.join(folder, HOLDER_FILE), 'utf8')) as { id: string };
+  await fsp.writeFile(path.join(folder, REQUEST_FILE), JSON.stringify({ id, at: Date.now() }));
+  armed = true;
+  t.mock.timers.tick(HEARTBEAT_MS);
+  await reached;
+  await own.release();
+  open();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(asked, 0, 'the released acquisition asks nothing to close');
 });

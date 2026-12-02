@@ -4428,7 +4428,8 @@ window only after "closed", so a bridge that stays open is still restored. A loc
 (a folder a scanner holds) still drops the record, because the session is already gone, and rejects nothing into the extension host; until that lock goes stale
 (15 s) every window still shows the entry as open, and the asker says the close could not be confirmed. A stop that throws leaves the
 session held with its connection, so a second Close stops it again before the lock goes, and the record stays. A heartbeat that
-finishes after `release()` never makes the lock ours again, so it writes no state into a folder the same window took anew. A request is dated at the start of the asker's wait (a second
+finishes after `release()` never makes the lock ours again, so it writes no state into a folder the same window took anew, and a
+close request it read before the release is not passed on (the callback closes by key, so it could end a new bridge of that key). A request is dated at the start of the asker's wait (a second
 one, to a new acquisition, too), and one 10 s old or older is deleted by the holder that reads it (one left for a crashed holder stays until the next take breaks the stale
 folder): a holder never obeys a request after its
 asker said "still open", and a request for a holder that is gone cannot close a later bridge.
