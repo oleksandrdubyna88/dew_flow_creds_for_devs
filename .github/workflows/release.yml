@@ -1029,7 +1029,10 @@ jobs:
             echo "::error::VSCE_PAT secret is not set — see docs/PUBLISHING.md."
             exit 1
           fi
-          npx --no-install vsce verify-pat "$(node -p "require('./package.json').publisher")" --pat "${VSCE_PAT}"
+          if ! npx --no-install vsce verify-pat "$(node -p "require('./package.json').publisher")" --pat "${VSCE_PAT}"; then
+            echo "::error::The stored PAT was refused: it is retired, expired or lacks Marketplace (Manage) — docs/PUBLISHING.md"
+            exit 1
+          fi
 
       # The tag guard: only an `extension-v*` tag uploads. A dispatch on a branch is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
       # pass this step; it does NOT show which package is published, and the gallery gate below does.
