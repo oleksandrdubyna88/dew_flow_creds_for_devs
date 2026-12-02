@@ -1,6 +1,6 @@
 # PLAN — Marketplace through trusted publishing, E1: the release path made safe on the PAT (S0)
 
-> Status: **S0 is built on the branch `ci/marketplace-entra-publish` (`1d851cc8`, `10e3b0cf`, `857c5630`), 2026-12-02; not merged. The stories of epic E1 of [PLAN_marketplace_entra_publish.md](PLAN_marketplace_entra_publish.md), which the coai plan round approved on 2026-12-02.**
+> Status: **S0 is merged (#413, `de9906e4`, 2026-12-02); the checks on a real run (V0 and the ones after a release) are not done yet. The stories of epic E1 of [PLAN_marketplace_entra_publish.md](PLAN_marketplace_entra_publish.md), which the coai plan round approved on 2026-12-02.**
 > Scope: the `extension` job of `.github/workflows/release.yml`, `src_vs_code/scripts/gallery-identity.cjs`, the workflow tests in `src_vs_code/src/test/`, `src_vs_code/docs/PUBLISHING.md` and two `research/` files. No OIDC code, and no `id-token` for the extension jobs: that is S2.
 
 The parent plan holds the goal, the facts F1–F16, the decisions, the owner steps, the build order and
