@@ -1,17 +1,14 @@
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { header, job, jobBlock, jobKey, jobsOf, needsOf, readWorkflow, stepKey, stepNamed, stepsOf, uploadsOf, withKey } from './workflowShape';
 
 /**
  * The release pipeline is wired to sign the Windows binaries of `creds` and `creds-mcp`
  * (todo/PLAN_windows_code_signing.md, §6 T1–T5 and T7). Releases stay unsigned, with a warning,
  * until the owner activates a signing provider.
  *
- * <p>This reads `release.yml` as text, like `credsInstall.test.ts` does: `src_vs_code` has no YAML
- * parser and this adds none. A job is the lines under `  <name>:`, a step is the lines under
- * `      - `, and a comment line is dropped first, so a sentence that explains a rule can never
- * satisfy it or break it.</p>
+ * <p>This reads `release.yml` as text, through `workflowShape.ts` (the slicer it shares with `releaseExtension.test.ts`): `src_vs_code` has no YAML
+ * parser and this adds none.</p>
  *
  * <p>The signing itself cannot run without Azure. What a test CAN pin is the wiring through which
  * signing runs once a provider is active: the release jobs wait for the signing jobs, nothing else
@@ -20,7 +17,6 @@ import { test } from 'node:test';
  * compared with `'true'`.</p>
  */
 
-const WORKFLOW = path.join(__dirname, '..', '..', '..', '.github', 'workflows', 'release.yml');
 const SIGN_WORKFLOW = 'oleksandrdubyna88/dew_flow_release_signing/.github/workflows/sign-windows.yml';
 /** The commit the tag `v1.1.0` of the signing repository points at (its squash commit on `main`). */
 const SIGN_WORKFLOW_SHA = 'a9a7eccdf76306d8fdbc67fc917cf8d5a362d851';
@@ -28,145 +24,6 @@ const SIGN_WORKFLOW_SHA = 'a9a7eccdf76306d8fdbc67fc917cf8d5a362d851';
 const REQUIRED_EXPRESSION = "${{ startsWith(github.ref, 'refs/tags/') || inputs.required }}";
 /** The switch is read from a REPOSITORY variable and compared, so only the exact string `true` turns it on. */
 const SWITCH_EXPRESSION = "${{ vars.ALLOW_UNSIGNED_RELEASES == 'true' }}";
-
-/** The file with LF endings and no comment lines. A Windows checkout may hold CRLF. */
-function readWorkflow(): string {
-  const text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
-  return text
-    .split('\n')
-    .filter((line) => !/^\s*#/.test(line))
-    .join('\n');
-}
-
-/** Everything before `jobs:` — the workflow-level keys. */
-function header(text: string): string {
-  const at = text.search(/^jobs:\s*$/m);
-  assert.ok(at >= 0, 'release.yml has no `jobs:` key');
-  return text.slice(0, at);
-}
-
-/** The jobs of the file: name → its text (the lines after its `  <name>:` line). */
-function jobsOf(text: string): Map<string, string> {
-  const at = text.search(/^jobs:\s*$/m);
-  assert.ok(at >= 0, 'release.yml has no `jobs:` key');
-  const lines = text.slice(at).split('\n').slice(1);
-  const jobs = new Map<string, string[]>();
-  let current: string[] | undefined;
-  for (const line of lines) {
-    const head = /^  ([A-Za-z0-9_-]+):\s*$/.exec(line);
-    if (head) {
-      current = [];
-      jobs.set(head[1]!, current);
-    } else if (current) {
-      current.push(line);
-    }
-  }
-  return new Map([...jobs].map(([name, body]) => [name, body.join('\n')]));
-}
-
-function job(jobs: Map<string, string>, name: string): string {
-  const body = jobs.get(name);
-  assert.ok(body !== undefined, `release.yml has no job named ${name}; it has ${[...jobs.keys()].join(', ')}`);
-  return body;
-}
-
-interface Step {
-  /** The step's lines, its keys re-indented to 8 spaces (the dash line included). */
-  readonly text: string;
-  readonly name: string | undefined;
-  readonly uses: string | undefined;
-}
-
-/** The step-level key's value, or undefined. A `with:` key is 10 spaces deep and never matches. */
-function stepKey(step: string, key: string): string | undefined {
-  return new RegExp(`^ {8}${key}:[ \\t]*(\\S.*)$`, 'm').exec(step)?.[1]?.trim();
-}
-
-function stepsOf(jobText: string): Step[] {
-  const at = jobText.search(/^ {4}steps:\s*$/m);
-  assert.ok(at >= 0, 'the job has no steps');
-  const parts = jobText
-    .slice(at)
-    .split('\n')
-    .slice(1)
-    .reduce<string[][]>((all, line) => {
-      if (/^ {6}- /.test(line)) {
-        all.push([line.replace(/^ {6}- /, '        ')]);
-      } else if (all.length > 0) {
-        all[all.length - 1]!.push(line);
-      }
-      return all;
-    }, []);
-  return parts.map((lines) => {
-    const text = lines.join('\n');
-    return { text, name: stepKey(text, 'name'), uses: stepKey(text, 'uses') };
-  });
-}
-
-function stepNamed(steps: Step[], name: string): Step {
-  const found = steps.filter((s) => s.name === name);
-  assert.equal(found.length, 1, `expected exactly one step named "${name}", found ${found.length}`);
-  return found[0]!;
-}
-
-function uploadsOf(steps: Step[]): Step[] {
-  return steps.filter((s) => s.uses?.startsWith('actions/upload-artifact@'));
-}
-
-/** A key of the step's `with:` block (10 spaces deep). */
-function withKey(step: Step, key: string): string | undefined {
-  return new RegExp(`^ {10}${key}:[ \\t]*(\\S.*)$`, 'm').exec(step.text)?.[1]?.trim();
-}
-
-/** A job-level scalar (4 spaces deep). */
-function jobKey(jobText: string, key: string): string | undefined {
-  return new RegExp(`^ {4}${key}:[ \\t]*(\\S.*)$`, 'm').exec(jobText)?.[1]?.trim();
-}
-
-/** The job-level block under `key:` (children 6 spaces deep) as key → value. */
-function jobBlock(jobText: string, key: string): Record<string, string> {
-  const lines = jobText.split('\n');
-  const at = lines.findIndex((l) => l === `    ${key}:`);
-  const out: Record<string, string> = {};
-  if (at < 0) {
-    return out;
-  }
-  for (const line of lines.slice(at + 1)) {
-    const m = /^ {6}([A-Za-z0-9_-]+):[ \t]*(.*)$/.exec(line);
-    if (!m) {
-      break;
-    }
-    out[m[1]!] = m[2]!.trim();
-  }
-  return out;
-}
-
-/** The `- item` lines under a job-level `key:` with no inline value (items 6 spaces deep). */
-function blockListOf(jobText: string, key: string): string[] {
-  const lines = jobText.split('\n');
-  const at = lines.findIndex((l) => l === `    ${key}:`);
-  if (at < 0) {
-    return [];
-  }
-  const out: string[] = [];
-  for (const line of lines.slice(at + 1)) {
-    const m = /^ {6}- (\S+)\s*$/.exec(line);
-    if (!m) {
-      break;
-    }
-    out.push(m[1]!);
-  }
-  return out;
-}
-
-/** `needs:` as a list, whether written `a`, `[a, b]` or a block. */
-function needsOf(jobText: string): string[] {
-  const inline = jobKey(jobText, 'needs');
-  if (inline === undefined) {
-    return blockListOf(jobText, 'needs');
-  }
-  return inline.replace(/^\[|\]$/g, '').split(',').map((s) => s.trim()).filter((s) => s.length > 0);
-}
 
 /** The RIDs of the job's matrix that run on Windows. */
 function windowsRidsOf(jobText: string): string[] {
