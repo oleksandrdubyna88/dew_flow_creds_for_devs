@@ -165,20 +165,22 @@ async function stopListener(server) {
  * Ends a serving sshd and everything it forked, bounded: (a) its descendants are listed now (`descendantsOfListener`: never the descendants
  * of a pid that sshd no longer has), beside `taken` (a list made earlier, before a client was ended: afterwards a remote command is no
  * descendant any more); (b) the clients still running are ended by their recorded pids;
- * (c) at most 3 s for the rest to go with them; (d) TERM to what is left, at most 2 s, then KILL, at most 2 s, each only to a pid whose start
- * time is still the recorded one; (e) the listener, by `endChild`. `taken` is `{ list, error }` of an earlier `descendantsOf`. Answers
+ * (c) at most 3 s for them and the rest to go; (d) TERM to what is left of both, at most 2 s, then KILL, at most 2 s, each only to a pid
+ * whose start time is still the recorded one; (e) the listener, by `endChild`. `taken` is `{ list, error }` of an earlier `descendantsOf`. Answers
  * `{ list, error }`, for T21 and T39: an `error` of either listing makes the check fail. Never throws.
  */
 async function endServer(server, clients, taken) {
   const now = await descendantsOfListener(server);
   const list = [...taken.list, ...now.list];
   const error = taken.error ?? now.error;
+  // The clients are waited for too: a master that is still stopping after its SIGTERM is not gone (item 5 of the pilot's side findings).
+  const ending = [...list, ...clients];
   signalAll(clients, 'SIGTERM');
-  if (!(await noneAlive(3_000, list))) {
-    signalAll(list, 'SIGTERM');
-    if (!(await noneAlive(2_000, list))) {
-      signalAll(list, 'SIGKILL');
-      await noneAlive(2_000, list);
+  if (!(await noneAlive(3_000, ending))) {
+    signalAll(ending, 'SIGTERM');
+    if (!(await noneAlive(2_000, ending))) {
+      signalAll(ending, 'SIGKILL');
+      await noneAlive(2_000, ending);
     }
   }
   await endChild(server.sshd);
