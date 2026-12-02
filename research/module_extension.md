@@ -8506,7 +8506,9 @@ the path, and every path ends at the gallery gate, which `extension-release` nee
 
 `scripts/gallery-identity.cjs` asks the public gallery, with no credential, for the package of one exact version and compares its SHA-256
 with the artifact: *same*, *different* (red at once) or *unknown* (red after 10 minutes of asking every 30 s; a 404, a 429, a 5xx, a network
-error, a timeout, an oversized body and a 200 that is not a zip are not answers). It never reads "the newest version". Its decision takes `fetch` and the clock as
+error, a timeout, an oversized body and a 200 that is not a zip are not answers). Those red results hold on a tag only: on a branch dispatch
+the step passes `--report-only`, asks once and exits 0 for every result, so a green dry run does not show that the packages match. It
+never reads "the newest version". Its decision takes `fetch` and the clock as
 arguments (`galleryIdentity.test.ts`, with a real `fetch` over loopback for gzip); `releaseExtension.test.ts` reads the workflow through
 `workflowShape.ts` (the slicer it shares with `releaseSigning.test.ts`) and runs the scripts of its steps under `bash` with `npx`, `node` and
 `git` replaced. What no test shows: that the gallery answers as measured by hand against 1.24.2, and that the Marketplace accepts an upload.

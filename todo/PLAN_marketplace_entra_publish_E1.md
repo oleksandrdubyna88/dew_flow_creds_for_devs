@@ -42,10 +42,13 @@ before S0.
 
    Two other red results are not this problem: *"VSCE_PAT secret is not set"* (the secret is missing),
    and *"already exists."* (the version is published; see the third defect in the parent's §1).
-3. Nothing is published, and nothing is half-published. The steps after the publish do not run. So
-   the run holds **no** `extension-vsix` artifact, and release-please's draft stays a draft.
+3. The steps after the publish do not run. So the run holds **no** `extension-vsix` artifact, and
+   release-please's draft stays a draft. A red publish does not prove that nothing is published (the
+   Marketplace may accept the upload before the client times out): ask the gallery for the exact
+   version before any repair.
 4. **The first repair to try, when the cause is the PAT:** make an organization-scoped PAT (F14).
-   Check it on your own machine with `npx vsce verify-pat remsoftdev --pat <token>`; that publishes
+   Check it on your own machine with `npx vsce verify-pat remsoftdev`, the token in `VSCE_PAT` read
+   by a prompt that does not echo (`PUBLISHING.md`, never on the command line); that publishes
    nothing. Put it in the same secret
    (`gh secret set VSCE_PAT -R oleksandrdubyna88/dew_flow_creds_for_devs`), and select
    *Re-run failed jobs* on the tag's run. The workflow does not change.
@@ -178,11 +181,12 @@ A hand upload has the same risk. So each path ends at one gate, and `extension-r
    `GET https://remsoftdev.gallery.vsassets.io/_apis/public/gallery/publisher/remsoftdev/extension/creds-for-devs/<version>/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage`.
    The version is in the URL. A newer version in the gallery changes nothing, so an older tag can be
    recovered.
-2. **200:** it computes the SHA-256 of the decoded body and of `creds-for-devs.vsix`, and prints both.
+2. **200 with a zip body** (it begins `PK\x03\x04`): it computes the SHA-256 of the decoded body and of `creds-for-devs.vsix`, and prints both.
    Equal: green. Different: red at once, with *"the gallery serves a different package for
    <version>"*. Then see item 5.
 3. **Each other result is not an answer:** 404 (the version is not served, F17), 429, a 5xx, a network
-   error, a timeout, a body larger than 50 MB (the package is about 1.3 MB). The gate asks again each
+   error, a timeout, a body larger than 50 MB (the package is about 1.3 MB), a 200 whose body is not
+   a zip. The gate asks again each
    30 s for at most 10 minutes, because a new upload shows after minutes. Each request has its own
    timeout. The gate prints each result. At the deadline it is red: *"the identity is not established"*.
    **A failed download is never a success.**

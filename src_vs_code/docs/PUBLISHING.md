@@ -101,7 +101,10 @@ access tokens*, note whether the token is global, and write both on this line.
 
 ### When the publish step is red
 
-Nothing is half-published: the steps after the publish do not run, so the release stays a draft.
+The steps after the publish do not run, so the GitHub release stays a draft. A red publish step does
+not prove that the Marketplace has no such version: it may have accepted the upload before the client
+timed out. Before any upload by hand, ask the gallery for that exact version (the `curl` below); if it
+answers with a zip, the version is published and *Re-run failed jobs* lets the gate decide.
 The log of *Publish to the Marketplace with the stored PAT* shows `Publishing 'remsoftdev.creds-for-devs
 v<version>'...` and then an `##[error]` line. These texts are read from the vsce 4.1.0 source, not yet
 observed:
@@ -133,25 +136,34 @@ on the tag's run. The workflow does not change.
 
 **Second repair: by hand.**
 
-- *While the run's artifact exists:* download `extension-vsix` from the tag's run (the job `extension` has
+- *While the run's artifact exists and the run is less than 30 days old* (GitHub re-runs a run only
+  within 30 days of its first attempt): download `extension-vsix` from the tag's run (the job `extension` has
   uploaded it before anything publishes), upload `creds-for-devs.vsix` at
   <https://marketplace.visualstudio.com/manage>, set `MARKETPLACE_AUTH=manual` (above), and select
   *Re-run failed jobs*. The gallery gate checks the upload and `extension-release` makes the draft
   public. Set the variable back afterwards.
-- *When the artifact has expired:* a re-run fails at the artifact download, and a file you build
-  yourself is not checked by any gate. So finish the GitHub release by hand with the **gallery's**
+- *When the artifact has expired, or the run is 30 days old or older:* a re-run fails at the artifact
+  download or is not offered, and a file you build yourself is not checked by any gate. So finish the GitHub release by hand with the **gallery's**
   package, which is the truth for that version. If the version is not published yet, check out the
   tag, run `npm ci` and `npx vsce package --out creds-for-devs.vsix` in `src_vs_code`, and upload that
   at the management page first. Then download what the gallery serves, with the address the gate uses:
 
+The block runs in a subshell that stops at the first failed command, so the draft is made public only
+after the download, both checks and the upload have succeeded. A 404 means the gallery does not serve
+the version yet: wait a few minutes and run the block again.
+
 ```bash
-curl -fsSL --compressed -o creds-for-devs.vsix \
-  "https://remsoftdev.gallery.vsassets.io/_apis/public/gallery/publisher/remsoftdev/extension/creds-for-devs/<version>/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
-head -c 4 creds-for-devs.vsix | xxd                                # 504b 0304: a zip, not an error page
-unzip -p creds-for-devs.vsix extension/package.json | grep '"version"'   # the version you mean
-sha256sum creds-for-devs.vsix                                       # write it in the release notes
-gh release upload <tag> creds-for-devs.vsix --clobber
-gh release edit <tag> --draft=false --title "CredsForDevs <version>" --notes-file <notes>
+(
+  set -euo pipefail
+  VERSION=<version>; TAG=extension-v$VERSION
+  curl -fsSL --compressed -o creds-for-devs.vsix \
+    "https://remsoftdev.gallery.vsassets.io/_apis/public/gallery/publisher/remsoftdev/extension/creds-for-devs/$VERSION/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+  [ "$(head -c 4 creds-for-devs.vsix | xxd -p)" = 504b0304 ]          # a zip, not an error page
+  unzip -p creds-for-devs.vsix extension/package.json | grep -q "\"version\": \"$VERSION\""
+  sha256sum creds-for-devs.vsix                                       # write it in the release notes
+  gh release upload "$TAG" creds-for-devs.vsix --clobber
+  gh release edit "$TAG" --draft=false --title "CredsForDevs $VERSION" --notes-file <notes>
+)
 ```
 
 ### The gallery gate
@@ -222,8 +234,8 @@ The Marketplace authenticates through Azure DevOps, which is not obvious the fir
    kind Azure DevOps is retiring (see the dated rollback above), and vsce's own 401 hint still asks for
    it. Microsoft's Marketplace team named an **organization-scoped token a temporary workaround** on
    2026-10-21 (<https://github.com/microsoft/vsmarketplace/issues/2121>). This repository has not yet
-   published with one: check it with `npx vsce verify-pat remsoftdev --pat <token>` before you rely
-   on it.
+   published with one: check it with `npx vsce verify-pat remsoftdev`, the token in `VSCE_PAT` as in
+   *First repair* above (never on the command line), before you rely on it.
 4. **Scopes: Custom defined → Marketplace → Manage.**
 5. Copy the token. It is shown once.
 

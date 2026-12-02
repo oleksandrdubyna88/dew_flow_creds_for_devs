@@ -58,7 +58,8 @@ repairs are in the stories document of E1, "Before S0 is merged".
 - the PAT path stays behind a switch as a **dated rollback**. It is deleted after one real release
   has gone out through trusted publishing (§3.4);
 - the switch goes to `oidc` only after the owner's setup **and** a check that does not publish (§3.4);
-- a real upload happens only on an `extension-v*` tag. A dispatch is a dry run (D3);
+- a real upload happens only on an `extension-v*` tag ref. A dispatch on a branch is a dry run (D3);
+  a dispatch on an `extension-v*` tag ref passes the ref-only guard and can publish (§8);
 - a re-run of a release is idempotent (`--skip-duplicate`), and it is green only when the gallery
   serves the package that this run built (the gallery gate, 3.3).
 
@@ -258,7 +259,8 @@ text. It does not print the credential, and it does not keep it.
   and this plan does not widen that set. V6 reads the ruleset again (V6 is in E1.4). If the ruleset
   is ever relaxed, D2 becomes **yes**. The owner may choose yes now; no code changes either way.
 - **D3 — the untagged dispatch does not publish.**
-  - Only an `extension-v*` tag ref uploads (3.3). A dispatch is the dry run. Today the dispatch
+  - Only an `extension-v*` tag ref uploads (3.3). A dispatch on a branch is the dry run; a dispatch
+    on a tag ref is not one (§8). Today the dispatch
     publishes from `main` without a tag, and `PUBLISHING.md:35-37` documents that ("for a re-run after
     a transient failure").
   - **Why:** a dispatch reached the publish step from a branch that was not `main` (F15). The flip
