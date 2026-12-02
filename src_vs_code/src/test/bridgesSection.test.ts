@@ -48,6 +48,7 @@ interface WiringModule {
   bridgeRowsOf(views: Views): readonly BridgeRowData[];
   onBridgeCheckbox(box: Checkbox): unknown;
   reportCloseFailure(log: (line: string) => void): (name: string, error: unknown) => void;
+  tellCloseOutcome(name: string, outcome: 'closed' | 'not-open' | 'no-answer'): void;
   windowBridges(given: {
     storageDir: string;
     unlocked: () => boolean;
@@ -513,4 +514,13 @@ test('windowBridges with the flow off still answers for this window\'s own old-r
     made.board?.watch.dispose();
     made.sessions.dispose();
   }
+});
+
+test('a close that is not confirmed says so, and does not claim that another window holds the bridge (a lock that cannot be read answers the same)', () => {
+  warnings.length = 0;
+  wiring.tellCloseOutcome('Prod server', 'no-answer');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? '', /could not be confirmed/);
+  assert.match(warnings[0] ?? '', /may still be open/);
+  assert.doesNotMatch(warnings[0] ?? '', /is still open in another VS Code window/);
 });

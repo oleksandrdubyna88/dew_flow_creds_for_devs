@@ -159,7 +159,8 @@ export function reportCloseFailure(log: (line: string) => void): (name: string, 
 /** What a Close tells the person, for each way it ended. */
 export function tellCloseOutcome(name: string, outcome: CloseOutcome): void {
   if (outcome === 'no-answer') {
-    void vscode.window.showWarningMessage(`The bridge to "${name}" is still open in another VS Code window: that window did not answer. Close it there, or close that window.`);
+    // Not "another window holds it": a lock that could not be read gives this answer too, and then nobody knows who holds it.
+    void vscode.window.showWarningMessage(`The close of the bridge to "${name}" could not be confirmed: it may still be open. If another VS Code window holds it, close it there.`);
     return;
   }
   void vscode.window.showInformationMessage(

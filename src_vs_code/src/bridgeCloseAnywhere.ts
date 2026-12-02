@@ -1,4 +1,4 @@
-import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere, freshHolder } from './bridgeBoard';
+import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere, lockState } from './bridgeBoard';
 import { splitBridgeKey } from './bridgeSessions';
 import { entityKey } from './entityFlags';
 
@@ -54,13 +54,17 @@ async function whereHeld(deps: CloseAnywhereDeps, key: string): Promise<Where> {
   return entry === undefined ? lockOf(board, board.watch.folderOf(key)) : { kind: 'there', board, entry };
 }
 
-/** The lock of `folder` when the board has no entry: a fresh holder is another window's, none is this window's, an unreadable one unknown. */
+/**
+ * The lock of `folder` when the board has no entry, read as `lockState` reads it for a close (no acquisition asked yet, so any live holder
+ * is `taken`): a live holder is another window's; none (the folder gone, or a holder gone stale) is this window's to close; anything
+ * else (a folder without `holder.json`, an empty or broken one, a read that failed) is unknown, and closes nothing.
+ */
 async function lockOf(board: Board, folder: string): Promise<Where> {
-  const holder = await freshHolder(board.io, folder).then((found) => found ?? null, () => undefined);
-  if (holder === undefined) {
-    return { kind: 'unknown', board };
+  const reading = await lockState(board.io, folder, '');
+  if (reading.kind === 'taken') {
+    return { kind: 'there', board, entry: { folder, id: reading.id } };
   }
-  return holder === null ? { kind: 'here' } : { kind: 'there', board, entry: { folder, id: holder.id } };
+  return reading.kind === 'released' ? { kind: 'here' } : { kind: 'unknown', board };
 }
 
 /** This window's own Close. */

@@ -177,7 +177,12 @@ export class BridgeSessions {
 
   /** Another window asked, through the board, to close `key`: the same Close as the person's here, then `whenClosedByRequest`. */
   private async closeByRequest(key: string): Promise<void> {
-    if (await this.close(key)) {
+    const had = this.held.has(key);
+    // The session is ended and forgotten before the lock is let go; a release that fails (a folder a scanner holds on Windows) must not
+    // keep the restore record of a bridge that is closed, nor reject into the extension host: the lock goes stale and is broken later.
+    // The record goes only when the session really went: a stop that threw leaves it held, and then its record must stay.
+    await this.close(key).catch(() => undefined);
+    if (had && !this.held.has(key)) {
       this.whenClosedByRequest?.(key);
     }
   }

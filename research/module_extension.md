@@ -4406,7 +4406,8 @@ entry", never an error.
 or the board has an entry. With the flow on, a green dot stands right of the entry's name while the state is `open`; `connecting`, `waiting` and `locked`
 are not up, so they have none. This window's own state wins over the board's, because it is current.
 
-*The Bridges section.* A root above the Search row, collapsed until the person opens it, with a row for each held bridge: the entry's
+*The Bridges section.* A root above the Search row, collapsed until the person opens it, whose description counts them (`N held, M
+open`, with the dot in front when one is open), with a row for each held bridge: the entry's
 name (the key when this window does not know the entry), the state, `this window` or `another window`, and a checkbox that is set. With
 no bridge, one inert row says so. Clearing a checkbox runs the same Close as the entry's menu; while it runs (up to 10 s), the row
 says `closing…` with its checkbox clear, and a second clear asks nothing. A Close that fails is written to the log and the person is told. The view keeps its checkboxes by hand
@@ -4419,10 +4420,16 @@ its own: it closes the session, so its lock and its files go, and it deletes the
 "closed" only when the lock has no live holder: the owner folder is gone, or `holder.json` names another `id` that went stale. A
 folder that is there without `holder.json` is a take in progress, so it is "unknown". A lock another
 acquisition holds now (a reloaded window restored the bridge) is not closed: that acquisition is asked once too. A file it cannot read
-is "unknown", not success; with no board entry, a lock it cannot read closes nothing and keeps the restore record. After 10 s it says the bridge is still open in another window. With no board entry but a fresh lock, the
+is "unknown", not success; with no board entry, a lock it cannot read (a folder without `holder.json`, an empty or broken one) closes nothing and keeps the restore
+record. After 10 s, or for such a lock, it says the close could not be confirmed and the bridge may still be open; it does not claim
+another window holds it. With no board entry but a fresh lock, the
 request goes to that lock's `id`. The restore record of the bridge is dropped by the holder when it obeys a request, and by the asking
-window only after "closed", so a bridge that stays open is still restored. A request is dated at the start of the asker's wait (a second
-one, to a new acquisition, too), and one 10 s old or older is deleted by whoever reads it: a holder never obeys a request after its
+window only after "closed", so a bridge that stays open is still restored. A lock release that fails while the holder obeys a request
+(a folder a scanner holds) still drops the record, because the session is already gone, and rejects nothing into the extension host; until that lock goes stale
+(15 s) every window still shows the entry as open, and the asker says the close could not be confirmed. A stop that throws leaves the
+session held, and then the record stays. A request is dated at the start of the asker's wait (a second
+one, to a new acquisition, too), and one 10 s old or older is deleted by the holder that reads it (one left for a crashed holder stays until the next take breaks the stale
+folder): a holder never obeys a request after its
 asker said "still open", and a request for a holder that is gone cannot close a later bridge.
 
 ```mermaid
@@ -4446,12 +4453,12 @@ sequenceDiagram
         B->>F: read holder.json: no live holder
         B->>B: say closed, drop the restore record
     else no answer within 10 s
-        B->>B: say still open in another window, keep the restore record
+        B->>B: say the close could not be confirmed, keep the restore record
     end
 ```
 
 *What it does not cover.* Another VS Code profile or another PC has another storage folder, so its bridges are not on this board. The old
-road (the switch of §4.5 off) stays per window: its row shows the dot in its own window, and no other window sees it.
+road (the switch of §4.5 off) stays per window: it has no dot and no section, and no other window sees it.
 
 **A signed envelope without its signature is tampered, not legacy** (`verifyEnvelopeMac`,
 `requireIntactEnvelope`). The envelope MAC exists for one threat, named where it is computed: on a

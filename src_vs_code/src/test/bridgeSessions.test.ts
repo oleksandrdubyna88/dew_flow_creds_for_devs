@@ -89,3 +89,57 @@ test('S2: a first open that fails leaves no bridge and lets the ownership go', a
   assert.equal(sessions.has('a:1'), false);
   assert.deepEqual(released, ['a:1']);
 });
+
+test('F-M7-8: a close another window asked for drops the restore record even when the lock release fails, and leaves no rejection unhandled', async () => {
+  let askClose: (() => void) | undefined;
+  const ownership = (_key: string, onCloseRequest?: () => void): Promise<Ownership> => {
+    askClose = onCloseRequest;
+    return Promise.resolve({ owns: () => true, release: () => Promise.reject(Object.assign(new Error('EBUSY: the folder is held'), { code: 'EBUSY' })) });
+  };
+  const sessions = new BridgeSessions({ takeOwnership: ownership, unlocked: () => true, onState: () => undefined });
+  const closedByRequest: string[] = [];
+  sessions.whenClosedByRequest = (key) => void closedByRequest.push(key);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const c = connections();
+    await sessions.open('acct:srv', c.connect);
+    assert.ok(askClose !== undefined, 'the sessions gave the owner a close-request callback');
+    askClose();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(sessions.has('acct:srv'), false, 'the bridge is closed');
+    assert.equal(c.made[0].stopped, true);
+    assert.deepEqual(closedByRequest, ['acct:srv'], 'the restore record goes although the release failed');
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('F-M7-8: a close another window asked for that fails to end the bridge (its stop throws) keeps the restore record, and rejects nothing', async () => {
+  let askClose: (() => void) | undefined;
+  const ownership = (_key: string, onCloseRequest?: () => void): Promise<Ownership> => {
+    askClose = onCloseRequest;
+    return Promise.resolve({ owns: () => true, release: () => Promise.resolve() });
+  };
+  const sessions = new BridgeSessions({ takeOwnership: ownership, unlocked: () => true, onState: () => undefined });
+  const closedByRequest: string[] = [];
+  sessions.whenClosedByRequest = (key) => void closedByRequest.push(key);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const connect = (): Promise<BridgeConnection> =>
+      Promise.resolve({ remotePath: '/tmp/s-stuck.sock', exited: new Promise<void>(() => undefined), stop: () => { throw new Error('the listener would not close'); }, publish: () => Promise.resolve({ ok: true }) });
+    await sessions.open('acct:srv', connect);
+    assert.ok(askClose !== undefined);
+    askClose();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(sessions.has('acct:srv'), true, 'the bridge is still held');
+    assert.deepEqual(closedByRequest, [], 'so its restore record stays');
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
