@@ -9,9 +9,13 @@ name: coderabbit · request review
 # `pull_request`, not `pull_request_target`: GitHub now refuses `pull_request_target` on public repositories unless an Actions
 # policy allows it (the runs ended in `startup_failure` from 2026-12-02). Under `pull_request` a pull request from a fork or from
 # Dependabot gets a read-only token and cannot comment, so the job skips those instead of failing.
+#
+# `synchronize` too: under `pull_request` a pull request that opens with a merge conflict gets no run at all, so its `opened`
+# is lost. Its first push after the conflict is fixed asks instead. On a push the job asks only when no request was posted yet,
+# so it does not comment on every push.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, synchronize]
 
 permissions:
   pull-requests: write
@@ -26,4 +30,14 @@ jobs:
       - name: Comment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body "@coderabbitai review"
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          if [ "$ACTION" = "synchronize" ]; then
+            asked=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '[.comments[] | select(.body == "@coderabbitai review")] | length')
+            if [ "$asked" != "0" ]; then
+              echo "A review was already asked for on #$PR; CodeRabbit reviews later pushes by itself."
+              exit 0
+            fi
+          fi
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "@coderabbitai review"
