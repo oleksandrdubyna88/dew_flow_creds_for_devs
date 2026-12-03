@@ -150,7 +150,13 @@ test('BB2: a close request window B writes is obeyed by window A at its next hea
     assert.equal(aConn.made[0]?.stopped, true, 'and ended its connection');
     assert.deepEqual(await until(() => readBoard(io, owners), (entries) => entries.length === 0), [], 'the board is empty after it');
     assert.ok(a.states.includes('closed'), 'the window was told the session closed (the tree repaints)');
-    assert.deepEqual(closedByRequest, [KEY], 'the holder dropped its restore record: the bridge does not come back after a reboot');
+    // Waited for, not read at once: the record goes after `close()` has finished, and that includes the release that removes the
+    // folder, so the board can read empty a moment before it.
+    assert.deepEqual(
+      await until(() => Promise.resolve([...closedByRequest]), (keys) => keys.length > 0),
+      [KEY],
+      'the holder dropped its restore record: the bridge does not come back after a reboot',
+    );
   } finally {
     a.sessions.dispose();
   }
