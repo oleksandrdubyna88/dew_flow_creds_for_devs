@@ -47,7 +47,9 @@ const SYSTEMS: readonly DbPlatform[] = ['linux', 'win32', 'darwin', 'container']
 
 /**
  * The served rows, each with the builds its legs ran on (E1.7 spec §S7.7): the record names the candidate run whose legs (w) were green on that build, never the run of the commit that turned it.
- * The ODBC `sqlcmd` on Linux: run 45390171118 at 35d59423, one job per image (ubuntu-22.04: 17.11.0001.1 with the driver 17.11.1.1; ubuntu-24.04 and ubuntu-latest: 18.7.0001.1 with 18.7.1.1).
+ * The ODBC `sqlcmd` on Linux: run 45390171118 at 35d59423, one job per image (ubuntu-24.04 and ubuntu-latest: 18.7.0001.1 with 18.7.1.1).
+ * The ODBC `sqlcmd` 17.12.0001.1 with the driver 17.12.1.1 on ubuntu-22.04 (the image 20261129.378.1 ships it and no 17.11): run 47119036568 at 9064e8c7, every ODBC leg green on it
+ * (the owner's decision, 2026-12-03). It replaces the build 17.11.0001.1 with 17.11.1.1 of run 45390171118.
  * The ODBC driver 18.7.2.1 under the same `sqlcmd` (Microsoft's repository moved to it): run 46769962967 at 6fec3c19, the ubuntu-24.04 and ubuntu-latest jobs, every ODBC leg
  * green on it (the owner's decision, 2026-12-02; `research/PLAN_ci_go_sqlcmd_ps1_8_stop.md`). From then on the 24.04 job installs the driver 18.7.1.1 by its package version.
  * The ODBC `sqlcmd` in the container ({@link CONTAINER_SQLCMD_ROW}): run 45893005996 at a9311e09.
@@ -60,7 +62,7 @@ const SERVED_HOSTS: readonly DbProfileRow[] = [
     clients: [{
       vendor: 'odbc-sqlcmd',
       builds: [
-        { version: '17.11.0001.1', tag: 'Linux', driver: '17.11.1.1', record: 'run 45390171118 at 35d59423' },
+        { version: '17.12.0001.1', tag: 'Linux', driver: '17.12.1.1', record: 'run 47119036568 at 9064e8c7' },
         { version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1', record: 'run 45390171118 at 35d59423' },
         { version: '18.7.0001.1', tag: 'Linux', driver: '18.7.2.1', record: 'run 46769962967 at 6fec3c19' },
       ],
