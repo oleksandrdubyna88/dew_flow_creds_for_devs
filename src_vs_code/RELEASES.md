@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.25.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.24.2...extension-v1.25.0) (2026-12-03)
+
+
+### Features
+
+* **bridge:** the 72-hour slice — a working Remote Bridge (change 11.1) ([#392](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/392)) ([e684b76](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e684b76c01caa4fa4a186027eef1f00bf5fddf9f))
+* **extension:** 12 h auto-lock; green icon while unlocked; unlock with no vault; Decline All; a sync URL is checked; an hourly no-sync warning ([#400](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/400)) ([2c67b37](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/2c67b37309e551b072174acb5711dc2ea8824662))
+
+
+### Bug Fixes
+
+* **bridge:** every window sees every open bridge — a green dot, a Bridges section, Close from any window (F-M7-8) ([#412](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/412)) ([bcb7b42](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/bcb7b42c4be6884913fae645a590573e26c6b6b6))
+* **bridge:** the ODBC sqlcmd served on ubuntu-22.04 moves to 17.12.0001.1 (driver 17.12.1.1) ([#417](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/417)) ([ec28fc2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/ec28fc2938eaa8bae1fde15e19feff574471fb6b))
+
 ## [1.24.2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.24.1...extension-v1.24.2) (2026-11-27)
 
 
