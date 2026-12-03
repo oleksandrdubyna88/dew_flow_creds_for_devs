@@ -660,7 +660,7 @@ jobs:
   # tag and by digest. A RECORD: it fails only for the rig's own faults.
   #
   # ON EACH UBUNTU IMAGE (the third run had it on `ubuntu-latest` only, with an ODBC build, 18.6, that PA1 did not run): the ODBC `sqlcmd` is the one the image's own `database clients` job runs, so a verdict on
-  # a build has its legs on that build: 22.04 has its own `sqlcmd` (ODBC 17.11, in `/usr/local/bin`), and 24.04 and `ubuntu-latest` get `mssql-tools18` (18.7 at the time of writing) from Microsoft's apt repository (24.04 with the driver 18.7.1.1 by its package version, so that a served build keeps its job: the owner, 2026-12-02),
+  # a build has its legs on that build: 22.04 has its own `sqlcmd` (ODBC 17.12 since the image 20261129.378.1, 17.11 before; in `/usr/local/bin`), and 24.04 and `ubuntu-latest` get `mssql-tools18` (18.7 at the time of writing) from Microsoft's apt repository (24.04 with the driver 18.7.1.1 by its package version, so that a served build keeps its job: the owner, 2026-12-02),
   # whose signing key is checked against a checksum first. A build that the repository moves is recorded by the job's own lines (the client's version, the ODBC driver library it loaded, the runner image), not pinned: a
   # row is judged per recorded build (§S7.7), and the lead decided that an ODBC `sqlcmd` verdict is bound to its driver as well (spec L11).
   bridged-ps1-linux:
@@ -725,7 +725,7 @@ jobs:
           echo "92516d98c63d99b0994de5b61350c91f6915f9b76f139a59039fbcb225c2e987  $HOME/go-sqlcmd.tar.bz2" | sha256sum -c -
           tar -xjf "$HOME/go-sqlcmd.tar.bz2" -C "$HOME/go-sqlcmd"
           echo "BRIDGED_SQLCMD_GO=$HOME/go-sqlcmd/sqlcmd" >> "$GITHUB_ENV"
-          # The ODBC sqlcmd: the image's own when it has one on PATH (22.04: 17.11), else mssql-tools18 from Microsoft's repository, as the `database clients` job installs it.
+          # The ODBC sqlcmd: the image's own when it has one on PATH (22.04: 17.12), else mssql-tools18 from Microsoft's repository, as the `database clients` job installs it.
           odbc="$(command -v sqlcmd || true)"
           if [ -z "$odbc" ]; then
             curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/microsoft.asc" https://packages.microsoft.com/keys/microsoft.asc

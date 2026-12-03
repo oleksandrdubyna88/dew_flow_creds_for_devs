@@ -1055,7 +1055,8 @@ mutations' runs; M11.
 
 | Build | Image (job) | Driver file |
 |---|---|---|
-| 17.11.0001.1 `Linux` | ubuntu-22.04 (`bridged-ps1-linux-ubuntu-22.04`), image 20261116.365.1 | `libmsodbcsql-17.11.so.1.1` (17.11.1.1; packages msodbcsql17 and mssql-tools 17.11.1.1-1) |
+| 17.11.0001.1 `Linux` (served until 2026-12-03) | ubuntu-22.04 (`bridged-ps1-linux-ubuntu-22.04`), image 20261116.365.1 | `libmsodbcsql-17.11.so.1.1` (17.11.1.1; packages msodbcsql17 and mssql-tools 17.11.1.1-1) |
+| 17.12.0001.1 `Linux` (served from 2026-12-03, the owner; the record is run 47119036568 at 9064e8c7, every ODBC leg pass; it replaces the 17.11 row above, which the image no longer carries) | ubuntu-22.04 (`bridged-ps1-linux-ubuntu-22.04`), image 20261129.378.1 | `libmsodbcsql-17.12.so.1.1` (17.12.1.1; packages msodbcsql17 and mssql-tools 17.12.1.1-1) |
 | 18.7.0001.1 `Linux` | ubuntu-24.04 and ubuntu-latest (`bridged-ps1-linux-ubuntu-24.04`, `…-ubuntu-latest`) | `libmsodbcsql-18.7.so.1.1` (18.7.1.1; packages msodbcsql18 and mssql-tools18 18.7.1.1-1) |
 
 | Leg | Its control, shown | As launched |

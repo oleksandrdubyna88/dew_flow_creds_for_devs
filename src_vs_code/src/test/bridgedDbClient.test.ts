@@ -58,7 +58,7 @@ const LINES: readonly Line[] = [
   { id: 'go-sqlcmd 1.10.0, every Linux job and windows-latest', client: 'sqlcmd', platform: 'linux', stdout: GO_SQLCMD, vendor: 'go-sqlcmd', version: '1.10.0', tag: '' },
   { id: 'the ODBC sqlcmd 18.6.0001.1, the PS1 Linux job', client: 'sqlcmd', platform: 'linux', stdout: ODBC('18.6.0001.1', 'Linux'), vendor: 'odbc-sqlcmd', version: '18.6.0001.1', tag: 'Linux', driver: '18.6.1.1' },
   { id: 'the ODBC sqlcmd 18.7.0001.1, ubuntu-24.04 and ubuntu-latest', client: 'sqlcmd', platform: 'linux', stdout: ODBC('18.7.0001.1', 'Linux'), vendor: 'odbc-sqlcmd', version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1' },
-  { id: 'the ODBC sqlcmd 17.11.0001.1, ubuntu-22.04', client: 'sqlcmd', platform: 'linux', stdout: ODBC('17.11.0001.1', 'Linux'), vendor: 'odbc-sqlcmd', version: '17.11.0001.1', tag: 'Linux', driver: '17.11.1.1' },
+  { id: 'the ODBC sqlcmd 17.12.0001.1, ubuntu-22.04', client: 'sqlcmd', platform: 'linux', stdout: ODBC('17.12.0001.1', 'Linux'), vendor: 'odbc-sqlcmd', version: '17.12.0001.1', tag: 'Linux', driver: '17.12.1.1' },
   { id: 'the ODBC sqlcmd 16.0.1000.6 on Windows, the PS1 Windows job', client: 'sqlcmd', platform: 'win32', stdout: ODBC('16.0.1000.6', 'NT'), vendor: 'odbc-sqlcmd', version: '16.0.1000.6', tag: 'NT' },
   { id: 'the ODBC sqlcmd 15.0.1300.359 on Windows, windows-latest', client: 'sqlcmd', platform: 'win32', stdout: ODBC('15.0.1300.359', 'NT'), vendor: 'odbc-sqlcmd', version: '15.0.1300.359', tag: 'NT' },
   { id: 'MariaDB 10.11.14, Distrib, ubuntu-24.04', client: 'mysql', platform: 'linux', stdout: '/home/runner/mariadb-client/usr/bin/mariadb  Ver 15.1 Distrib 10.11.14-MariaDB, for debian-linux-gnu (x86_64) using  EditLine wrapper\n', vendor: 'mariadb', version: '10.11.14', tag: '-MariaDB, for debian-linux-gnu (x86_64) using  EditLine wrapper' },
@@ -503,7 +503,7 @@ test('DC13: the check takes no exec slot: two calls for one file at once start o
 const ODBC_FILE = '/opt/found/bin/sqlcmd';
 const ODBCINST = '/etc/odbcinst.ini';
 const DRIVER_18 = '/opt/microsoft/msodbcsql18/lib64/libmsodbcsql-18.6.so.1.1';
-const DRIVER_17 = '/opt/microsoft/msodbcsql17/lib64/libmsodbcsql-17.11.so.1.1';
+const DRIVER_17 = '/opt/microsoft/msodbcsql17/lib64/libmsodbcsql-17.12.so.1.1';
 const iniOf = (driver18: string): string =>
   `[ODBC Driver 17 for SQL Server]\nDescription=Microsoft ODBC Driver 17 for SQL Server\nDriver=${DRIVER_17}\nUsageCount=1\n\n[ODBC Driver 18 for SQL Server]\nDescription=Microsoft ODBC Driver 18 for SQL Server\nDriver=${driver18}\nUsageCount=1\n`;
 const ODBC_ROWS = [rowOf('sqlcmd', 'linux', served('odbc-sqlcmd', build('18.6.0001.1', 'Linux', '18.6.1.1')))];
@@ -535,15 +535,15 @@ test('DC14a: a recorded ODBC client is served only with the driver file its odbc
   assert.equal(world.runs.length, 1, 'one version spawn for two calls');
 });
 
-test('DC14b: the section is the one of the client\'s own major version: the 17.11 client reads "ODBC Driver 17 for SQL Server" and its driver libmsodbcsql-17.11.so.1.1', async (t) => {
-  const rows = [rowOf('sqlcmd', 'linux', served('odbc-sqlcmd', build('17.11.0001.1', 'Linux', '17.11.1.1')))];
+test('DC14b: the section is the one of the client\'s own major version: the 17.12 client reads "ODBC Driver 17 for SQL Server" and its driver libmsodbcsql-17.12.so.1.1', async (t) => {
+  const rows = [rowOf('sqlcmd', 'linux', served('odbc-sqlcmd', build('17.12.0001.1', 'Linux', '17.12.1.1')))];
   const world = rig(t, [() => Promise.resolve({ exitCode: 0, stdout: LINES[11].stdout, stderr: '' })], {
     rows, extra: new Map([[ODBC_FILE, { size: 10, mtimeMs: 100 }], [DRIVER_17, { size: 900, mtimeMs: 70 }]]), texts: new Map([[ODBCINST, iniOf(DRIVER_18)]]),
   });
 
   const answer = await world.check({ client: 'sqlcmd' });
 
-  assert.equal(driverOfAnswer(answer)?.version, '17.11.1.1');
+  assert.equal(driverOfAnswer(answer)?.version, '17.12.1.1');
   assert.equal(driverOfAnswer(answer)?.path, DRIVER_17);
 });
 
