@@ -106,7 +106,8 @@ import { onPath } from './installFlow';
 import { setEnvCollection } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
-import { bridgeScopesOf, bridgeSessionsOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
+import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
+import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
 import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { vaultRefSource } from './vaultRefSource';
@@ -196,14 +197,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       provider.refresh();
     },
   );
-  // S2: a session keeps each bridge (reconnect, Lock, Close); `vaultKeys` is read only when a session asks, long after it exists.
-  const bridgeSessions = bridgeSessionsOf(storageDir, () => !vaultKeys.isLocked(), (key, state) => {
-    log.info('bridge', `${key} ${state}`);
-    provider.refresh();
-  });
-  // Answered per row, never cached: a bridge that is reconnecting or waiting for the unlock is still this window's.
-  // A session's bridge (the new flow) or the old road's (the switch of §4.5 off): either is this window's.
-  provider.isBridged = (accountId, nodeId) => bridgeSessions.has(entityKey(accountId, nodeId)) || bridges.isOpen(entityKey(accountId, nodeId));
+  // S2 and F-M7-8: this window's bridge sessions, and the board of the bridges every window holds (`bridgeBoardWiring.ts`).
+  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider });
   // T24b: the doors the MCP switches do not show, read here where the sources live.
   const doorSources: DoorSources = {
     aliasesFor: cliAliasesFor,
@@ -216,7 +211,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // T23: the has:cli filter and the viewer's CLI row ask the SAME reverse lookup.
   provider.hasCliAlias = (accountId, nodeId) =>
     aliasFor(aliasMap(), accountId, nodeId) !== undefined;
-  context.subscriptions.push({ dispose: () => bridges.dispose() }, { dispose: () => bridgeSessions.dispose() });
+  context.subscriptions.push({ dispose: () => bridges.dispose() }, { dispose: () => bridgeSessions.dispose() }, { dispose: () => bridgeBoard?.watch.dispose() });
 
   // Never let decrypted SSH key material outlive a session: clear any that a
   // crash left behind, and clear again on shutdown (see deactivate()).
@@ -236,6 +231,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // other command still acts on the row that was clicked, which is what makes turning
     // this on safe for the other forty-odd of them.
     canSelectMany: true,
+    // The Bridges section's checkboxes are each their own bridge: checking the root must not check its rows.
+    manageCheckboxStateManually: true,
   });
 
   // Which rows were open, kept in globalState so they survive a reload and a reboot.
@@ -896,7 +893,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys });
 
-  registerAgentCommands({ MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
+  const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
+  bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
+  context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
   registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));
   // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
   void vscode.commands.executeCommand('setContext', BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED);
