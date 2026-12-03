@@ -121,6 +121,9 @@ jobs:
           # settings/hooks (tools/adapter-check.mjs fails on any edit), so they are excluded from ANALYSIS for the same
           # reason: an issue in them is fixed in dew_flow_conventions and arrives with the next pin bump.
           #
+          # `javascript:S1313` and `typescript:S1313` — "hardcoded IP address" — are ignored in `dbServedJobs.cjs` and `bridgedDbProfile.ts` only:
+          # a driver version string such as 17.12.1.1 reads as an IPv4 address; owner's decision 2026-12-03, creds #417.
+          #
           dotnet-sonarscanner begin \
             /k:"remsoftdev_dew_flow_creds_for_devs" \
             /o:"remsoftdev" \
@@ -132,7 +135,7 @@ jobs:
             /d:sonar.exclusions="**/bin/**,**/obj/**,**/node_modules/**,deploy/**,.claude/hooks/**,src_service_defaults/tests/Leftovers/DarwinLayoutTests.cs,src_service_defaults/tests/Leftovers/DarwinNativeTests.cs,src_service_defaults/tests/Leftovers/ErrnoTests.cs,src_service_defaults/tests/Leftovers/LayoutGateTests.cs,src_service_defaults/tests/Leftovers/LeftoversAuditTests.cs,src_service_defaults/tests/Leftovers/LeftoversGuardScriptsTests.cs,src_service_defaults/tests/Leftovers/LeftoversGuardTests.cs,src_service_defaults/tests/Leftovers/LeftoversJanitorTests.cs,src_service_defaults/tests/Leftovers/LeftoversRepositoryGuardTests.cs,src_service_defaults/tests/Leftovers/LeftoversSweepTests.cs,src_service_defaults/tests/Leftovers/LivenessStateTests.cs,src_service_defaults/tests/Leftovers/LivenessTests.cs,src_service_defaults/tests/Leftovers/NativeDarwinTests.cs,src_service_defaults/tests/Leftovers/NativeTests.cs,src_service_defaults/tests/Leftovers/OwnedTests.cs,src_service_defaults/tests/Leftovers/OwnerTests.cs,src_service_defaults/tests/Leftovers/RunnerFactsTests.cs,src_service_defaults/tests/Leftovers/ScopeTests.cs,src_service_defaults/tests/Support/Leftovers/DarwinFifoChild.cs,src_service_defaults/tests/Support/Leftovers/DarwinLayout.cs,src_service_defaults/tests/Support/Leftovers/DirectoryLinks.cs,src_service_defaults/tests/Support/Leftovers/Errno.cs,src_service_defaults/tests/Support/Leftovers/LeftoversAudit.cs,src_service_defaults/tests/Support/Leftovers/LeftoversAuditException.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuard.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardDocker.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardExemptions.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardFiles.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardLiterals.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardScripts.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardText.cs,src_service_defaults/tests/Support/Leftovers/LeftoversGuardTokens.cs,src_service_defaults/tests/Support/Leftovers/LeftoversSelfTest.cs,src_service_defaults/tests/Support/Leftovers/LeftoversSweep.cs,src_service_defaults/tests/Support/Leftovers/LeftoversSweepFixture.cs,src_service_defaults/tests/Support/Leftovers/Liveness.cs,src_service_defaults/tests/Support/Leftovers/Native.cs,src_service_defaults/tests/Support/Leftovers/NativeDarwin.cs,src_service_defaults/tests/Support/Leftovers/Owned.cs,src_service_defaults/tests/Support/Leftovers/OwnedDir.cs,src_service_defaults/tests/Support/Leftovers/OwnedScope.cs,src_service_defaults/tests/Support/Leftovers/OwnedToken.cs,src_service_defaults/tests/Support/Leftovers/Owner.cs,src_service_defaults/tests/Support/Leftovers/OwnerFixtures.cs,src_service_defaults/tests/Support/Leftovers/OwnerToken.cs,src_service_defaults/tests/Support/Leftovers/OwnerVectors.cs,src_service_defaults/tests/Support/Leftovers/PosixFifo.cs,src_service_defaults/tests/Support/Leftovers/Removal.cs,src_service_defaults/tests/Support/Leftovers/RepositoryRoot.cs,src_service_defaults/tests/Support/Leftovers/Scope.cs,src_service_defaults/tests/Support/Leftovers/UnmatchablePid.cs,src_service_defaults/tests/Support/Leftovers/Unremovable.cs,src_service_defaults/tests/Support/Leftovers/WindowsOwnership.cs" \
             /d:sonar.coverage.exclusions="**/tests/**,**/*.Tests/**,**/scripts/**,**/http/**" \
             /d:sonar.cpd.exclusions="src_vs_code/src/help*.ts" \
-            /d:sonar.issue.ignore.multicriteria="e1,e2,e3,e4,e5,e6" \
+            /d:sonar.issue.ignore.multicriteria="e1,e2,e3,e4,e5,e6,e7,e8" \
             /d:sonar.issue.ignore.multicriteria.e1.ruleKey="typescript:S1523" \
             /d:sonar.issue.ignore.multicriteria.e1.resourceKey="src_vs_code/src/test/miniDom.ts" \
             /d:sonar.issue.ignore.multicriteria.e2.ruleKey="typescript:S1523" \
@@ -144,7 +147,11 @@ jobs:
             /d:sonar.issue.ignore.multicriteria.e5.ruleKey="typescript:S2068" \
             /d:sonar.issue.ignore.multicriteria.e5.resourceKey="src_vs_code/src/remoteWindowMessage.ts" \
             /d:sonar.issue.ignore.multicriteria.e6.ruleKey="typescript:S2612" \
-            /d:sonar.issue.ignore.multicriteria.e6.resourceKey="src_vs_code/src/keyInstaller.ts"
+            /d:sonar.issue.ignore.multicriteria.e6.resourceKey="src_vs_code/src/keyInstaller.ts" \
+            /d:sonar.issue.ignore.multicriteria.e7.ruleKey="javascript:S1313" \
+            /d:sonar.issue.ignore.multicriteria.e7.resourceKey="src_vs_code/scripts/lib/dbServedJobs.cjs" \
+            /d:sonar.issue.ignore.multicriteria.e8.ruleKey="typescript:S1313" \
+            /d:sonar.issue.ignore.multicriteria.e8.resourceKey="src_vs_code/src/bridgedDbProfile.ts"
       - name: Build
         run: |
           dotnet build dew_flow_creds_for_devs.slnx -c Release --no-incremental

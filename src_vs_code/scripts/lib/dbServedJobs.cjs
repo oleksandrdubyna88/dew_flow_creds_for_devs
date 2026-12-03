@@ -18,13 +18,13 @@ const harnessOf = (build) => (build.platform === 'container' ? CONTAINER_HARNESS
 
 /**
  * Per job (the value of `BRIDGED_DB_JOB`): the served builds it must find. An entry is `{ client, platform, vendor, version, tag, driver?, legs }`: the row's client and platform, the build exactly as the
- * row records it, and the ids of its legs (`legsOf` in `dbAssertRules.cjs` for the vendor). The ODBC `sqlcmd` on Linux, turned on the record of run 45390171118: each image's job must find its build.
+ * row records it, and the ids of its legs (`legsOf` in `dbAssertRules.cjs` for the vendor). The ODBC `sqlcmd` on Linux, turned on the record of run 45390171118 (ubuntu-22.04: moved to 17.12.0001.1 on the record of run 47119036568, the owner, 2026-12-03): each image's job must find its build.
  */
 const CONTAINER_LEGS = ['CI-0', 'CI-1', 'PS1-1', 'PE1-7', 'PS1-8', 'PS1-9-control', 'PS1-9', 'PS1-4-control', 'PS1-4', 'CI-argv', 'CI-envfile'];
 const ODBC_LEGS = ['PS1-0', 'PS1-1', 'PS1-5', 'PE1-7', 'PS1-9-control', 'PS1-9', 'PS1-4-control', 'PS1-4'];
 const odbcLinux = (version, driver) => ({ client: 'sqlcmd', platform: 'linux', vendor: 'odbc-sqlcmd', version, tag: 'Linux', driver, legs: ODBC_LEGS });
 const SERVED_JOBS = {
-  'bridged-ps1-linux-ubuntu-22.04': [odbcLinux('17.11.0001.1', '17.11.1.1')],
+  'bridged-ps1-linux-ubuntu-22.04': [odbcLinux('17.12.0001.1', '17.12.1.1')],
   'bridged-ps1-linux-ubuntu-24.04': [odbcLinux('18.7.0001.1', '18.7.1.1')],
   // The driver 18.7.2.1, served on run 46769962967 (the owner, 2026-12-02): ubuntu-latest takes the repository's driver; 24.04 installs 18.7.1.1 by its package version (the workflow's `ODBC_DRIVER_PIN`).
   'bridged-ps1-linux-ubuntu-latest': [odbcLinux('18.7.0001.1', '18.7.2.1')],
