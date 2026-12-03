@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { BridgeRowData, TreeElement } from './types';
 
 /**
- * The Bridges section (the owner, 2026-12-02; `todo/PLAN_bridge_every_window.md`): a root above the Search row that lists every bridge
+ * The Bridges section (the owner, 2026-12-02; `research/PLAN_bridge_every_window.md`): a root above the Search row that lists every bridge
  * held on this PC, whichever VS Code window holds it (the board of `bridgeBoard.ts`). Each row has a checkbox; clearing it closes that
  * bridge (`extension.ts`, the tree view's checkbox event). And the green dot an entry's row shows while its bridge is up.
  */

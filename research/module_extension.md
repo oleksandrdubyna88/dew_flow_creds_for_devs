@@ -4376,7 +4376,7 @@ window the first was refused in), and `—` off a bridge; the handler-failure li
   variables that would go to the server, macOS, an entry with an SSH link. The site is checked again at the run (`SITE_CHANGED`), and
   command trust comes before any run.
 
-**The bridge board: every window sees every open bridge (F-M7-8; plan `todo/PLAN_bridge_every_window.md`).** The owner lock of a bridge
+**The bridge board: every window sees every open bridge (F-M7-8; plan `research/PLAN_bridge_every_window.md`).** The owner lock of a bridge
 belongs to one window, so before this change only that window knew the bridge was up: the other window showed the row as closed and
 offered *Open Remote Bridge…*. Now the windows of one PC share what the bridge is doing through files, beside the lock. It works where
 sessions work: with the new flow on (§4.5). With the flow off there is no board, no Bridges section and no dot: no window reads or

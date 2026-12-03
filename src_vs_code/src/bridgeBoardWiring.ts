@@ -10,7 +10,7 @@ import type { CloseOutcome } from './bridgeCloseAnywhere';
 import { describeError } from './describeError';
 
 /**
- * The wiring of the bridge board into a window (F-M7-8, `todo/PLAN_bridge_every_window.md`): the watch every window runs, what a row asks
+ * The wiring of the bridge board into a window (F-M7-8, `research/PLAN_bridge_every_window.md`): the watch every window runs, what a row asks
  * of it, and the Bridges section's checkbox.
  */
 

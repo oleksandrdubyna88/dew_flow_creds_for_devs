@@ -8,7 +8,7 @@ import { HEARTBEAT_MS } from '../windowLock';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
- * F-M7-8 (`todo/PLAN_bridge_every_window.md`), BB2: two windows are two `BridgeSessions` over ONE owners folder, each with the real
+ * F-M7-8 (`research/PLAN_bridge_every_window.md`), BB2: two windows are two `BridgeSessions` over ONE owners folder, each with the real
  * `windowOwnership` (the real lock and the real board files). The window that holds a bridge puts its state where the other one reads it, and
  * the other one can ask it to close, which it does at its next heartbeat. The heartbeat's `setInterval` is the one clock driven by hand here
  * (`mock.timers`); the files, the lock and the board are real.
