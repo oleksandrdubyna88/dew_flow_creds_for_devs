@@ -4,8 +4,12 @@ name: pr · title
 # title), so it has to say what changed in the family's own shape: `type: what changed`. The subject
 # is free text: proper nouns (SonarCloud, CodeRabbit, Dependabot) start with capitals, and a check
 # that rejected them rejected the first real pull request it met.
+#
+# `pull_request`, not `pull_request_target`: the check only reads the title with a read-only token, so it needs no run in the base
+# repository's context — and GitHub now refuses `pull_request_target` on public repositories unless an Actions policy allows it
+# (the runs ended in `startup_failure` from 2026-12-02).
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
