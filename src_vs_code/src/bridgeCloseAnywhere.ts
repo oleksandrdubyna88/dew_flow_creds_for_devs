@@ -3,7 +3,7 @@ import { splitBridgeKey } from './bridgeSessions';
 import { entityKey } from './entityFlags';
 
 /**
- * The person's Close of a Remote Bridge from ANY VS Code window (F-M7-8, `todo/PLAN_bridge_every_window.md`). This window's own bridge
+ * The person's Close of a Remote Bridge from ANY VS Code window (F-M7-8, `research/PLAN_bridge_every_window.md`). This window's own bridge
  * closes here; one another window holds is asked to close through the board, and is believed closed only when that window's lock is let
  * go. Its restore record (the bridge comes back after a reboot) goes only then: a bridge that stays open keeps it. Pure of `vscode`.
  */

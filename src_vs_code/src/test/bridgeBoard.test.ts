@@ -25,7 +25,7 @@ import { LOCK_TTL_MS } from '../windowLock';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
- * The bridge board (F-M7-8, `todo/PLAN_bridge_every_window.md`): what every window reads to see the bridges another window holds, and how it
+ * The bridge board (F-M7-8, `research/PLAN_bridge_every_window.md`): what every window reads to see the bridges another window holds, and how it
  * asks that window to close one. BB1 (what the board believes), BB3 (the close request), BB3b (a new holder beside an old state), BB3c (a close
  * is believed only when the lock says so). The filesystem is the real one in an owned temp folder; only the clock is injected, so a "16
  * seconds old" holder is made by arithmetic and no test waits.

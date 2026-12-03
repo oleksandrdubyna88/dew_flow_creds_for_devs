@@ -8,7 +8,7 @@ import { HEARTBEAT_MS } from '../windowLock';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
- * F-M7-8 (`todo/PLAN_bridge_every_window.md`), BB2: two windows are two `BridgeSessions` over ONE owners folder, each with the real
+ * F-M7-8 (`research/PLAN_bridge_every_window.md`), BB2: two windows are two `BridgeSessions` over ONE owners folder, each with the real
  * `windowOwnership` (the real lock and the real board files). The window that holds a bridge puts its state where the other one reads it, and
  * the other one can ask it to close, which it does at its next heartbeat. The heartbeat's `setInterval` is the one clock driven by hand here
  * (`mock.timers`); the files, the lock and the board are real.
@@ -150,7 +150,13 @@ test('BB2: a close request window B writes is obeyed by window A at its next hea
     assert.equal(aConn.made[0]?.stopped, true, 'and ended its connection');
     assert.deepEqual(await until(() => readBoard(io, owners), (entries) => entries.length === 0), [], 'the board is empty after it');
     assert.ok(a.states.includes('closed'), 'the window was told the session closed (the tree repaints)');
-    assert.deepEqual(closedByRequest, [KEY], 'the holder dropped its restore record: the bridge does not come back after a reboot');
+    // Waited for, not read at once: the record goes after `close()` has finished, and that includes the release that removes the
+    // folder, so the board can read empty a moment before it.
+    assert.deepEqual(
+      await until(() => Promise.resolve([...closedByRequest]), (keys) => keys.length > 0),
+      [KEY],
+      'the holder dropped its restore record: the bridge does not come back after a reboot',
+    );
   } finally {
     a.sessions.dispose();
   }
