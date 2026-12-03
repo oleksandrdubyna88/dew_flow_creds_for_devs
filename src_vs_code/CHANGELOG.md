@@ -31,6 +31,10 @@ What the new flow does, when a later release turns it on:
   says it runs on Windows runs on your computer, with the password in the child's environment and masked in its output. A
   script's form has no *Runs on* field yet, so a script that holds a `creds://` reference or puts variables into its environment
   is refused on a bridge, and the refusal says so.
+- **Every window sees every bridge.** A bridge that one VS Code window holds shows as open in every window of the computer, with a
+  green dot right of the entry's name while it is up. A *Bridges* section at the top of the tree lists them all, and clearing a
+  checkbox there closes that bridge. *Close Remote Bridge* works from any window: the window that holds the bridge closes it within
+  about 8 s, and the other window says "closed" only when it has. A second VS Code profile or another computer is not covered.
 
 The `creds` and `creds-mcp` clients of this release look for that note when `CREDS_BROKER_SOCKET` is not set. While the flow is
 off no note is written, so they work as before, and the pasted setup block still wins over a note.

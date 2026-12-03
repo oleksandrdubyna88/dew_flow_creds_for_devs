@@ -9,6 +9,11 @@ import { TreeElement } from './types';
  * enforces an 800-line ceiling, and remembering which rows were open pushed it to 815. This
  * builder reads nothing off the provider except the head it is handed, so it is the cheapest
  * thing in there to give its own file.</p>
+ *
+ * <p>The context value starts with `revision` and then carries the same `:cmd` / `:script`
+ * suffixes an entity would, so Run and Copy Command work on an old version exactly as on
+ * the current one — and nothing else does: no Edit, no Share, no Copy Password. A previous
+ * version is something to look at, run, or clone from; it is not something to change.</p>
  */
 
 /** Blue, so "this has been changed" is visible in the tree rather than only after opening it. */

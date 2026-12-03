@@ -44,6 +44,9 @@ export const MAX_REMEMBERED = 5000;
  */
 // eslint-disable-next-line complexity -- one arm per element kind; a switch reads worse here
 export function expansionKey(element: TreeElement): string | undefined {
+  if (element.kind === 'bridgesRoot') {
+    return 'bridgesRoot';
+  }
   if (element.kind === 'account') {
     return `account:${element.account.accountId}`;
   }

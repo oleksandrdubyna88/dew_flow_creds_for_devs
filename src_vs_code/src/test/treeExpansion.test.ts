@@ -120,6 +120,9 @@ test('every expandable row kind has a key, and every leaf has none', () => {
   assert.equal(expansionKey({ kind: 'teamScope', account: ACCOUNT }), 'teamScope:a1');
   assert.equal(expansionKey({ kind: 'serverScope', account: ACCOUNT }), 'serverScope:a1');
   assert.equal(expansionKey({ kind: 'sharedRoot' }), 'sharedRoot');
+  // The Bridges section's root is remembered open or closed like every root (F-M7-8); its rows are leaves.
+  assert.equal(expansionKey({ kind: 'bridgesRoot' }), 'bridgesRoot');
+  assert.equal(expansionKey({ kind: 'bridgeRow', row: undefined }), undefined);
   assert.equal(expansionKey({ kind: 'sharedSender', email: 'b@x.com' }), 'sharedSender:b@x.com');
 
   // Leaves answer nothing, so a caller cannot remember a row that has no twisty.

@@ -39,6 +39,7 @@ import { buildJudge, searchRowFor } from './providerSearch';
 import { revisionRowItem } from './revisionRowItem';
 import { depUri } from './depDecorations';
 import { folderColorKeyOf } from './folderColors';
+import { type BridgeSource, bridgeSectionChildren, bridgeSectionItem, withBridgeDot } from './bridgesSection';
 
 export const VIEW_ID = 'credSshManagerView';
 const DND_MIME = `application/vnd.code.tree.${VIEW_ID.toLowerCase()}`;
@@ -186,6 +187,8 @@ export class CredTreeDataProvider
    * every row is in until one is opened.</p>
    */
   isBridged: ((accountId: string, nodeId: string) => boolean) | undefined;
+  /** Set by the extension: the bridges of every window of this PC (F-M7-8); absent, no Bridges section and no dot. */
+  bridgeSource: BridgeSource | undefined;
   /** Whether a CLI alias points at this entry — filled by the extension (T23). */
   hasCliAlias: ((accountId: string, nodeId: string) => boolean) | undefined;
   signWindowLabel: (accountId: string, nodeId: string) => string = () => ''; // set by sshAgentWiring.ts (E2.2)
@@ -283,18 +286,6 @@ export class CredTreeDataProvider
   }
 
   /**
-   * One kept version, as a row under its entity.
-   *
-   * <p>The context value starts with `revision` and then carries the same `:cmd` / `:script`
-   * suffixes an entity would, so Run and Copy Command work on an old version exactly as on
-   * the current one — and nothing else does: no Edit, no Share, no Copy Password. A previous
-   * version is something to look at, run, or clone from; it is not something to change.</p>
-   */
-  private revisionItem(element: Extract<TreeElement, { kind: 'revision' }>): vscode.TreeItem {
-    return revisionRowItem(element, this.historyOf(element.accountId, element.node.id)[element.index]);
-  }
-
-  /**
    * Repaint now. Every mutation arrives here, so this is also where the filter's memoized
    * answers become void — and a repaint a keystroke was still waiting on is absorbed, since
    * this one carries the current term already.
@@ -349,7 +340,7 @@ export class CredTreeDataProvider
       // The filter row is FIRST, above everything, because that is where a filter has to
       // be to be found — and it stays visible when the filter hides every account, which
       // is the one moment an invisible clear button would be unrecoverable.
-      const roots: TreeElement[] = [{ kind: 'search' }];
+      const roots: TreeElement[] = [...(this.bridgeSource === undefined ? [] : [{ kind: 'bridgesRoot' } as const]), { kind: 'search' }];
       // What somebody else put there comes FIRST (T35). It was built last, under every account,
       // which with three accounts and forty entries is a place nobody scrolls to — and it is the
       // one root whose contents another person decides, so an arrival has to be visible without
@@ -368,7 +359,10 @@ export class CredTreeDataProvider
       }
       return roots;
     }
-    if (element.kind === 'search' || element.kind === 'separator') {
+    if (element.kind === 'bridgesRoot') {
+      return bridgeSectionChildren(this.bridgeSource?.rows() ?? []);
+    }
+    if (element.kind === 'search' || element.kind === 'separator' || element.kind === 'bridgeRow') {
       return [];
     }
     const terms = this.terms();
@@ -485,8 +479,11 @@ export class CredTreeDataProvider
     if (element.kind === 'search') {
       return this.searchItem();
     }
+    if (element.kind === 'bridgesRoot' || element.kind === 'bridgeRow') {
+      return bridgeSectionItem(element, this.bridgeSource?.rows() ?? [], this.collapsible(element, false), (a, n) => this.storage.getNode(a, n)?.name);
+    }
     if (element.kind === 'revision') {
-      return this.revisionItem(element);
+      return revisionRowItem(element, this.historyOf(element.accountId, element.node.id)[element.index]);
     }
     if (element.kind === 'teamScope' || element.kind === 'teamMember') {
       return teamRowFor(element, this, this.collapsible(element, false));
@@ -653,7 +650,7 @@ export class CredTreeDataProvider
     );
     // The description (`entityDescription`, `treeRowText.ts`): its join and why it is not a second tint.
     const waiting = waitingHint(node.details, this.waitingIds.has(entityKey(accountId, node.id)));
-    item.description = entityDescription(node, Date.now(), waiting.description, signWindow);
+    item.description = withBridgeDot(entityDescription(node, Date.now(), waiting.description, signWindow), this.bridgeSource?.stateOf(accountId, node.id));
     item.tooltip = buildTooltip(node, waiting.tooltip);
     // Single click only selects (the handler ignores it); a DOUBLE click
     // opens the read-only viewer. Actions live in the context menu.
