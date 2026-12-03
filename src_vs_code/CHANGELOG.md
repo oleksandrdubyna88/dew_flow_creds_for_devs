@@ -26,7 +26,7 @@ What the new flow does, when a later release turns it on:
   ODBC `sqlcmd` in that container is served. The command *Prepare Database Container* builds the image. It shows in the Command
   Palette only when the new flow is on.
 - **The ODBC driver 18.7.2.1 on Linux.** Microsoft's repository now installs the ODBC driver 18.7.2.1. A bridged `sqlcmd` query on
-  Linux is served with it, as with 18.7.1.1 and 17.11.1.1: all its checks passed in CI.
+  Linux is served with it, as with 18.7.1.1 and 17.12.1.1: all its checks passed in CI.
 - **The ODBC `sqlcmd` 17.12.0001.1 on Linux.** The GitHub image `ubuntu-22.04` now ships the ODBC `sqlcmd` 17.12.0001.1 with the driver
   17.12.1.1, and no 17.11. A bridged `sqlcmd` query on Linux is served with this build instead of 17.11.0001.1: all its checks passed in CI.
 - **Stored commands and scripts.** An agent's stored script runs on the server as your login there. A stored command whose entry
