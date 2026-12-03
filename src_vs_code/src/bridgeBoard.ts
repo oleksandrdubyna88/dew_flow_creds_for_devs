@@ -6,7 +6,7 @@ import { entityKey } from './entityFlags';
 import { LOCK_TTL_MS } from './windowLock';
 
 /**
- * The bridge board (F-M7-8, `todo/PLAN_bridge_every_window.md`): what every VS Code window of this PC reads to know the bridges ANOTHER
+ * The bridge board (F-M7-8, `research/PLAN_bridge_every_window.md`): what every VS Code window of this PC reads to know the bridges ANOTHER
  * window holds, and how it asks that window to close one.
  *
  * <p>It lives in the owner folders of `bridgeSessions.ts`: one folder per bridge, `<owners>/<sha256(key)[0:32]>/`, whose `holder.json` is the

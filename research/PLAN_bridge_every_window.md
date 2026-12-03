@@ -1,7 +1,7 @@
 # PLAN — every window shows every open bridge, a green dot on an open one, and a Bridges section to close any
 
-> Status: **open — the code is in PR #412 (2026-12-02); it waits for the owner's pilot check and word.** Scope: the VS Code extension's Remote Bridge rows and tree (finding F-M7-8 of
-> [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md), and the owner's two asks of 2026-12-02).
+> Status: **IMPLEMENTED, 2026-12-03** — merged as #412 (squash bcb7b42c); the owner's pilot check passed the same day (pilot `bcb7b42`, two windows: the dot, the Bridges section, Close from the other window). Not released yet. Follow-up: the open item at the end of ## Changes. Scope: the VS Code extension's Remote Bridge rows and tree (finding F-M7-8 of
+> [PLAN_remote_bridge_scoped.md](../todo/PLAN_remote_bridge_scoped.md), and the owner's two asks of 2026-12-02).
 
 ## Symptom and goal
 
@@ -91,6 +91,7 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 - 2026-12-02, PR #412 CodeRabbit: with no board entry, a folder without `holder.json` or a broken one is unknown (no Close here); the no-answer message no longer claims another window; a failed release while obeying a request still drops the record, but a stop that throws (the session still held) keeps it (whole-plan re-review).
 - re-reviewed 2026-12-02 (an Opus judge, whole plan against the code: text fixed; follow-ups: a holder frozen past 15 s with no board entry is closed "here" and loses its restore record; a beat that resolves after `release()` can republish into a folder the same window re-took)
 - 2026-12-02, PR #412 CodeRabbit rounds 2 and 3 (defect fixes inside the release fence, no new decision): the late-beat follow-up is fixed (a beat that ends after `release()` never makes the lock ours again, nor passes on a close request it read before); a stop that throws keeps the connection, so a second Close stops it before the lock goes.
+- 2026-12-03, done: #412 merged (bcb7b42c); the owner's pilot check passed ("check passes", pilot bcb7b42); the plan moves to `research/`. Open follow-up, not fixed: a holder frozen past 15 s with no board entry is closed "here" by another window, which drops its restore record.
 
 ## Build order
 
@@ -112,5 +113,5 @@ stays this window's only; F-M7-1 (a locked holder keeps the hold).
 ## Definition of done
 
 The tests above pass with the full suite; the docs say how windows share bridge state; F-M7-8 in
-[PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md) points here as fixed; the owner's pilot check passes; this file moves to
+[PLAN_remote_bridge_scoped.md](../todo/PLAN_remote_bridge_scoped.md) points here as fixed; the owner's pilot check passes; this file moves to
 `research/`.
