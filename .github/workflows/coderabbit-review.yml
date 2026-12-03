@@ -5,8 +5,12 @@ name: coderabbit · request review
 # review that is not there when the pull request is read five minutes later — so this asks, once,
 # the moment a pull request opens or is reopened. Pushes to an open PR are reviewed incrementally
 # by CodeRabbit itself after the first review.
+#
+# `pull_request`, not `pull_request_target`: GitHub now refuses `pull_request_target` on public repositories unless an Actions
+# policy allows it (the runs ended in `startup_failure` from 2026-12-02). Under `pull_request` a pull request from a fork or from
+# Dependabot gets a read-only token and cannot comment, so the job skips those instead of failing.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review]
 
 permissions:
@@ -17,7 +21,7 @@ jobs:
     name: ask CodeRabbit
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     steps:
       - name: Comment
         env:
