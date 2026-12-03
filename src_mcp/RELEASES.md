@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.11.1...mcp-v0.12.0) (2026-12-03)
+
+
+### Features
+
+* **bridge:** the 72-hour slice — a working Remote Bridge (change 11.1) ([#392](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/392)) ([e684b76](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e684b76c01caa4fa4a186027eef1f00bf5fddf9f))
+
 ## [0.11.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.11.0...mcp-v0.11.1) (2026-11-27)
 
 

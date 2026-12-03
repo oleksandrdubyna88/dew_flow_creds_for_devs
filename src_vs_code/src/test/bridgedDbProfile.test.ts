@@ -28,14 +28,14 @@ test('DP1: the table has a row for each client on linux, win32, darwin and the c
   assert.deepEqual(sqlcmd, [{
     client: 'sqlcmd', platform: 'linux', served: true,
     clients: [{ vendor: 'odbc-sqlcmd', builds: [
-      { version: '17.11.0001.1', tag: 'Linux', driver: '17.11.1.1', record: 'run 45390171118 at 35d59423' },
+      { version: '17.12.0001.1', tag: 'Linux', driver: '17.12.1.1', record: 'run 47119036568 at 9064e8c7' },
       { version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1', record: 'run 45390171118 at 35d59423' },
       { version: '18.7.0001.1', tag: 'Linux', driver: '18.7.2.1', record: 'run 46769962967 at 6fec3c19' },
     ] }],
   }, {
     client: 'sqlcmd', platform: 'container', served: true,
     clients: [{ vendor: 'odbc-sqlcmd', builds: [{ version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1', record: 'run 45893005996 at a9311e09' }] }],
-  }], 'the ODBC sqlcmd on Linux, the two builds of the candidate run and the driver 18.7.2.1 of run 46769962967 (the owner, 2026-12-02), each with its driver; the image\'s build in the container (S3); go-sqlcmd is not served');
+  }], 'the ODBC sqlcmd on Linux, the build 17.12 of run 47119036568 (the owner, 2026-12-03), the build 18.7 of the candidate run and the driver 18.7.2.1 of run 46769962967 (the owner, 2026-12-02), each with its driver; the image\'s build in the container (S3); go-sqlcmd is not served');
 });
 
 /** The production table with exactly one row served. */

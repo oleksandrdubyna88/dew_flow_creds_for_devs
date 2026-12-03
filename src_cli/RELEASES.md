@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.5.0...cli-v0.6.0) (2026-12-03)
+
+
+### Features
+
+* **bridge:** the 72-hour slice — a working Remote Bridge (change 11.1) ([#392](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/392)) ([e684b76](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e684b76c01caa4fa4a186027eef1f00bf5fddf9f))
+* **leftovers:** E2.5 — the two repository guards run in CI, the exemptions are marked, and module_tests.md gets its Test leftovers section ([#330](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/330)) ([b6cc6b3](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/b6cc6b359fa68b3257a91c60c1ca34e7d7b83d80))
+
 ## [0.5.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.4.4...cli-v0.5.0) (2026-11-09)
 
 
