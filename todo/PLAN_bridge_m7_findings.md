@@ -251,8 +251,11 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 - **Q1 (F-M7-6, the vault).** Should the **vault** stay locked after a VS Code restart (a stored lock mark)? Or does the bridge's hold
   alone answer "unlocked by itself"? **Default: the hold alone.** The vault opens as today, but a bridge locked before the restart stays
   closed until a person acts (Q9). The other answer means a new vault behaviour beyond the bridge.
-- **Q2 (check 3).** A SQL Server for the bridged query. **Default: a SQL Server 2022 container on the owner's PC with `wslc`**, test
-  data only, a throwaway password kept in the vault, and the container removed after the check.
+- **Q2 (check 3).** A SQL Server for the bridged query. **Default: a SQL Server 2022 container on the server the bridge reaches,
+  listening on that server's `127.0.0.1` only**, test data only, a throwaway password kept in the vault, and the container removed after
+  the check. *Corrected 2026-12-04:* the first default put the container on the owner's PC with `wslc`. That cannot work: a bridged
+  query runs `sqlcmd` on the server, which connects to the database itself (the parent's §9 database line), and a `wslc` port is
+  reachable only on the PC's Windows loopback. What runs the container on the server is the owner's choice.
 
 ## Build order
 
