@@ -22,9 +22,17 @@ export interface Ownership {
 
 /**
  * Takes the owner lock of `key` in `ownersDir`, or `undefined` when another window holds it. `onCloseRequest` is called when another
- * window asks, through the board, to close this bridge.
+ * window asks, through the board, to close this bridge; `onHeld` when a beat finds the bridge held by a lock (`bridgeHolds.ts`).
  */
-export type TakeOwnership = (key: string, onCloseRequest?: () => void) => Promise<Ownership | undefined>;
+export type TakeOwnership = (key: string, onCloseRequest?: () => void, onHeld?: () => void) => Promise<Ownership | undefined>;
+
+/** Options of {@link windowOwnership} beyond the folders. */
+export interface OwnershipOptions {
+  /** How a holder that broke in waits (a test drives it). */
+  readonly wait?: (ms: number) => Promise<void>;
+  /** Clause 5, read at every beat: whether `key` is held for THIS window (a lock in any window wrote a hold it has not acted since). */
+  readonly held?: (key: string) => boolean;
+}
 
 /** `<accountId>:<nodeId>` (`entityKey`) split at its LAST colon: a node id is a UUID and has none, an account id may. */
 export function splitBridgeKey(key: string): { readonly accountId: string; readonly nodeId: string } {
@@ -36,53 +44,85 @@ export function splitBridgeKey(key: string): { readonly accountId: string; reado
  * The production owner: a {@link WindowLock} per bridge, beaten every {@link HEARTBEAT_MS}, asked after each beat whether it is still ours.
  * While ours, each beat also reads the board's close request for this acquisition, and `publish` writes the state beside the lock.
  */
-export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), board: BoardFs = nodeBoardFs(), wait: (ms: number) => Promise<void> = sleep): TakeOwnership {
-  return async (key, onCloseRequest) => {
+export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), board: BoardFs = nodeBoardFs(), options: OwnershipOptions = {}): TakeOwnership {
+  return async (key, onCloseRequest, onHeld) => {
     await fs.promises.mkdir(ownersDir, { recursive: true });
     const folder = ownerFolderOf(ownersDir, key);
     const lock = new WindowLock(folder, io);
     const held = await lock.take();
-    if (held === undefined || !(await settled(lock, held, wait))) {
+    if (held === undefined || !(await settled(lock, held, options.wait ?? sleep))) {
       return undefined;
     }
-    let ours = true;
-    // Set by `release()` and never cleared: a beat already running when the bridge is let go must not make it ours again.
-    let released = false;
-    const { publish, republish } = statePublisher(board, folder, { id: held.id, ...splitBridgeKey(key) }, () => ours);
-    /** A beat that found the lock still ours: the state again, and a close request another window left for this acquisition. */
-    const whileOurs = async (): Promise<void> => {
-      republish();
-      // Checked again after the read, in the same step as the call: a release while it waited may already have let a new bridge of this
-      // key be opened, and the callback closes by key.
-      if ((await takeCloseRequest(board, folder, held.id)) && !released) {
-        onCloseRequest?.();
-      }
-    };
-    const onBeat = async (still: boolean): Promise<void> => {
-      ours = still && !released;
-      if (ours) {
-        await whileOurs();
-      }
-    };
-    const beat = setInterval(() => {
-      void lock
-        .beat(held)
-        .then(() => lock.holds(held))
-        .then(onBeat)
-        .catch(() => undefined);
-    }, HEARTBEAT_MS);
-    beat.unref();
-    return {
-      publish,
-      owns: () => ours,
-      release: async () => {
-        clearInterval(beat);
-        released = true;
-        ours = false;
-        await lock.release(held);
-      },
-    };
+    return ownedBridge({ lock, held, key, folder, board, isHeld: options.held }, { onCloseRequest, onHeld });
   };
+}
+
+interface Owned {
+  readonly lock: WindowLock;
+  readonly held: Holding;
+  readonly key: string;
+  readonly folder: string;
+  readonly board: BoardFs;
+  readonly isHeld: ((key: string) => boolean) | undefined;
+}
+
+/** The heartbeat of one acquisition, and the {@link Ownership} its session sees. */
+function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void; readonly onHeld?: () => void }): Ownership {
+  const { lock, held, key, folder, board } = owned;
+  let ours = true;
+  // Set by `release()` and never cleared: a beat already running when the bridge is let go must not make it ours again.
+  let released = false;
+  const { publish, republish } = statePublisher(board, folder, { id: held.id, ...splitBridgeKey(key) }, () => ours);
+  /** A beat that found the lock still ours: a hold closes it; else the state again, and a close request another window left. */
+  const whileOurs = async (): Promise<void> => {
+    if (heldNow(owned, calls.onHeld)) {
+      return;
+    }
+    republish();
+    // Checked again after the read, in the same step as the call: a release while it waited may already have let a new bridge of this
+    // key be opened, and the callback closes by key.
+    const asked = await takeCloseRequest(board, folder, held.id);
+    if (asked && !released) {
+      obey(calls.onCloseRequest);
+    }
+  };
+  const onBeat = async (still: boolean): Promise<void> => {
+    ours = still && !released;
+    if (ours) {
+      await whileOurs();
+    }
+  };
+  const beat = setInterval(() => {
+    void lock
+      .beat(held)
+      .then(() => lock.holds(held))
+      .then(onBeat)
+      .catch(() => undefined);
+  }, HEARTBEAT_MS);
+  beat.unref();
+  return {
+    publish,
+    owns: () => ours,
+    release: async () => {
+      clearInterval(beat);
+      released = true;
+      ours = false;
+      await lock.release(held);
+    },
+  };
+}
+
+function obey(callback: (() => void) | undefined): void {
+  callback?.();
+}
+
+/** A lock in another window (*Lock Vaults* is the person's word for the whole machine) closes this bridge within a beat (§4.7). */
+function heldNow(owned: Owned, onHeld: (() => void) | undefined): boolean {
+  if (owned.isHeld?.(owned.key) !== true) {
+    return false;
+  }
+  onHeld?.();
+  return true;
 }
 
 /**
@@ -177,7 +217,8 @@ export class BridgeSessions {
   /** A new session for `key` under this window's ownership, replacing this window's own; `undefined` when another window owns it. */
   private async start(key: string, connect: (first: boolean) => Promise<BridgeConnection | undefined>): Promise<BridgeSession | undefined> {
     await this.close(key);
-    const ownership = await this.deps.takeOwnership(key, () => void this.closeByRequest(key));
+    // Held by a lock: closed, the owner lock let go, and the restore record kept (a lock is not a Close).
+    const ownership = await this.deps.takeOwnership(key, () => void this.closeByRequest(key), () => void this.close(key).catch(() => undefined));
     if (ownership === undefined) {
       return undefined;
     }
@@ -225,6 +266,11 @@ export class BridgeSessions {
     held.session.close();
     await this.forget(key, held.session);
     return true;
+  }
+
+  /** The keys of the bridges this window keeps. */
+  keys(): string[] {
+    return [...this.held.keys()].filter((key) => this.has(key));
   }
 
   /** The vault locked: every connection ends now, and each session waits for the unlock. */

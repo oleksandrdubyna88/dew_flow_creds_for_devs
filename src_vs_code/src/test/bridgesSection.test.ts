@@ -125,6 +125,12 @@ test('withBridgeDot adds the green dot only for open: not for connecting, waitin
   }
 });
 
+test('H (PLAN_bridge_m7_findings): a held bridge\'s words follow the description; the session state locked adds none, as before', () => {
+  assert.equal(section.withBridgeDot('prod', 'locked: the account is blocked'), 'prod · locked: the account is blocked');
+  assert.equal(section.withBridgeDot('', 'locked at 10:00; unlock or Open here to bring it back'), 'locked at 10:00; unlock or Open here to bring it back');
+  assert.equal(section.withBridgeDot('prod', 'locked'), 'prod');
+});
+
 test('a row of the section is Checked, and its description names the state and which window holds it', () => {
   const here = section.bridgeRowItem(row({ here: true }), () => 'Prod server');
   assert.equal(here.label, 'Prod server');

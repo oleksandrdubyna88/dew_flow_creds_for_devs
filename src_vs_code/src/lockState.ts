@@ -79,6 +79,15 @@ export class LockState {
   }
 
   /**
+   * A bridge was claimed (a restore or an Open): the idle clock starts if nothing started it, and nothing else changes (the parent's
+   * §4.7, D18). `noteUnlocked` would be the wrong method: it clears the lock, so a lock landing during the connect would be undone with
+   * no gesture, and it would move a clock a person set.
+   */
+  armIdleClock(nowMs: number): void {
+    this.lastActivity ??= nowMs;
+  }
+
+  /**
    * Background work opened the vault. Deliberately records NOTHING: a sync cycle running
    * on a timer is not the user being present, and treating it as presence is exactly
    * what stopped auto-lock from ever firing.

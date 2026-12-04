@@ -20,10 +20,19 @@ export const BRIDGE_UP_DOT = '🟢';
 
 /** `description` with the dot in front when `state` is `open`; unchanged otherwise. */
 export function withBridgeDot(description: string, state: string | undefined): string {
+  if (isHeldWords(state)) {
+    // A held bridge (`bridgeHoldWiring.ts`, `heldWords`): no window holds it, and the row says why and what brings it back.
+    return [description, state].filter((part) => part !== '').join(' · ');
+  }
   if (state !== 'open') {
     return description;
   }
   return description === '' ? BRIDGE_UP_DOT : `${BRIDGE_UP_DOT} ${description}`;
+}
+
+function isHeldWords(state: string | undefined): state is string {
+  // Not the session state `locked` (this window's own bridge waiting for the unlock): only the held words, which say more after it.
+  return state !== undefined && state !== 'locked' && state.startsWith('locked');
 }
 
 /** What a row of the section says right of the name: the dot when up, the state, and which window holds it. */

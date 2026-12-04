@@ -155,6 +155,16 @@ lock still its own (nobody took it) and keeps its session.
   The 30 s takeover poll of §4.7 stays deferred, as in the slice.
 - **Close** removes the hold with the record.
 
+*As built (2026-12-04), changed from the text above:*
+- *Reopen is Open.* No separate *Reopen* action: *Open Remote Bridge…* is a person's act in that window (`noteUserActivity` before the
+  open), so the hold no longer stands there, and Open asks for the scope as usual.
+- *A touch clears the hold at the next trigger.* A touch is recorded at once, but the restore runs only at activation, at an unlock and
+  at Open; a touch alone does not start a restore.
+- *A corporate lock* also holds this window's own other bridges, as an idle lock would, because the whole window is locked.
+- *The holds are written only with the new flow on* (§4.5); with the switch off a lock does what it did before (`lockAll`).
+- Tests: `bridgeHolds.test.ts` (clause 5), `bridgeHoldWiring.test.ts` (the order of a lock's steps, the causes, a hold that cannot be
+  written, two windows on real files: B's *Lock Vaults* closes A's bridge at A's next beat; a mutation that drops the beat's read fails it).
+
 ### A — the alias (F-M7-3)
 
 Probe P3 first: the pilot logs, at each bridged `creds ls`, the count of aliases it reads from `globalState` and the count left after the

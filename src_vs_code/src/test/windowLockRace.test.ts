@@ -133,13 +133,13 @@ test('L, three windows: a holder that broke in waits a beat before it serves, an
     waited.push(ms);
     await fsp.writeFile(path.join(folder, 'holder.json'), JSON.stringify({ id: 'A', at: Date.now() }));
   };
-  const own = await windowOwnership(owners, nodeLockFs(), nodeBoardFs(), putBack)(key);
+  const own = await windowOwnership(owners, nodeLockFs(), nodeBoardFs(), { wait: putBack })(key);
   assert.deepEqual(waited, [BROKE_IN_WAIT_MS], 'C broke in, so it waited one beat and a second');
   assert.equal(own, undefined, 'and the lock was not its own after the wait: C serves nothing');
   assert.equal(JSON.parse(await fsp.readFile(path.join(folder, 'holder.json'), 'utf8')).id, 'A', 'C did not release A\'s lock');
 
   await fsp.rm(folder, { recursive: true });
-  const fresh = await windowOwnership(owners, nodeLockFs(), nodeBoardFs(), putBack)(key);
+  const fresh = await windowOwnership(owners, nodeLockFs(), nodeBoardFs(), { wait: putBack })(key);
   assert.notEqual(fresh, undefined, 'a claim on a free name serves at once');
   assert.deepEqual(waited, [BROKE_IN_WAIT_MS], 'with no wait');
   await fresh?.release();

@@ -42,8 +42,8 @@ export function bridgeWallOf(vault: McpVaultSource, scopes: BridgeScopes, refSou
 export const BRIDGE_OWNERS_DIR = 'bridge-owners';
 
 /** The bridges of this window, each kept by a session and owned by one window (change 11.1, S2). */
-export function bridgeSessionsOf(storageDir: string, unlocked: () => boolean, onState: BridgeSessionsDeps['onState']): BridgeSessions {
-  return new BridgeSessions({ takeOwnership: windowOwnership(nodePath.join(storageDir, BRIDGE_OWNERS_DIR)), unlocked, onState });
+export function bridgeSessionsOf(storageDir: string, unlocked: () => boolean, onState: BridgeSessionsDeps['onState'], held?: (key: string) => boolean): BridgeSessions {
+  return new BridgeSessions({ takeOwnership: windowOwnership(nodePath.join(storageDir, BRIDGE_OWNERS_DIR), undefined, undefined, { held }), unlocked, onState });
 }
 
 /** Where a bridged database client runs on this system (S3): on Windows in the Linux container, elsewhere on the system itself. */

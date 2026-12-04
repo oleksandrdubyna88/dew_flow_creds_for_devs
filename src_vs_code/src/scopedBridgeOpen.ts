@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import type { HoldVerdict } from './bridgeHolds';
 import * as vscode from 'vscode';
 import type { BridgeNote } from './bridgeNote';
 import type { BridgeOptIns, OptIn } from './bridgeOptIns';
@@ -18,7 +19,7 @@ import type { OpenBridge, SshBridgeManager } from './sshBridgeManager';
 import { isSafeSshTarget } from './sshCommand';
 import { scopePickDetail } from './runSite';
 import type { StorageManager } from './storageManager';
-import type { EntityMetadata } from './types';
+import type { EntityMetadata, TreeNode } from './types';
 import { type CallAuth, type ReadyCall, withWrittenKeyUntilExit } from './writtenKey';
 
 /**
@@ -42,6 +43,10 @@ export interface ScopedBridgeHost {
   readonly writeNote: typeof writeBridgeNote;
   /** Where a reconnect's reasons go: the person is not interrupted by a background attempt. */
   readonly log: (message: string) => void;
+  /** Clause 5 for this window (`bridgeHolds.ts`): a held bridge is not restored. Absent: nothing is held. */
+  readonly held?: (key: string) => HoldVerdict;
+  /** A claim starts the idle clock if nothing started it, without touching the lock (§4.7, D18). */
+  readonly armIdleClock?: () => void;
 }
 
 /** The words the person sees once a bridge is open: what works on the server, and the one thing that does not. */
@@ -220,12 +225,34 @@ export async function restoreScopedBridges(host: ScopedBridgeHost, optIns: Pick<
 async function restoreOne(host: ScopedBridgeHost, optIn: OptIn): Promise<void> {
   const key = entityKey(optIn.accountId, optIn.serverId);
   const node = host.storage.getNode(optIn.accountId, optIn.serverId);
-  if (host.sessions.has(key) || node?.details === undefined) {
+  if (!restorable(host, key, node)) {
     return;
   }
   const details = node.details;
   const restored = await host.sessions.restore(key, () => connectScoped(host, optIn.accountId, { id: node.id, name: node.name }, details, false));
+  armedIf(host, restored);
   host.log(restoredWords(restored, node.name));
+}
+
+/** Not kept here already, readable (the vault open), and not held by a lock. */
+function restorable(host: ScopedBridgeHost, key: string, node: TreeNode | undefined): node is TreeNode & { readonly details: EntityMetadata } {
+  return !host.sessions.has(key) && node?.details !== undefined && !heldHere(host, key, node.name);
+}
+
+/** Clause 5: a bridge a lock holds is not restored by this window, and the log says what brings it back. */
+function heldHere(host: ScopedBridgeHost, key: string, name: string): boolean {
+  if (host.held?.(key).held !== true) {
+    return false;
+  }
+  host.log(`the bridge to "${name}" is held by a lock: it comes back after an unlock or a touch of the vault in this window, Open, or a Windows restart`);
+  return true;
+}
+
+/** A claim starts the idle clock (§4.7, D18). */
+function armedIf(host: ScopedBridgeHost, restored: boolean): void {
+  if (restored) {
+    host.armIdleClock?.();
+  }
 }
 
 function restoredWords(restored: boolean, name: string): string {

@@ -81,6 +81,7 @@ export interface AgentCommandsHost {
   readonly listBridgeable: (accountId: string) => Promise<readonly McpEntry[]>;
   /** The switch of the new flow (§4.5). Production leaves it out, so the constant of `bridgeFlowSwitch.ts` decides; a test world turns it on here. */
   readonly bridgeFlow?: boolean;
+  readonly bridgeHolds?: { readonly verdict: NonNullable<ScopedBridgeHost['held']>; remove(key: string): void }; // the locks' holds (`bridgeHolds.ts`); absent with the flow off
   /** The board of the bridges every window holds (F-M7-8): a Close reaches a bridge another window holds. Absent: this window's only. */
   readonly bridgeBoard?: { readonly io: BoardFs; readonly watch: BoardWatch };
 }
@@ -96,7 +97,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
   const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, setAliasMap, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
 
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
-  const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, log: (message) => log.info('bridge', message) };
+  const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, log: (message) => log.info('bridge', message), held: host.bridgeHolds?.verdict, armIdleClock: () => vaultKeys.armIdleClock() };
   const optIns = new BridgeOptIns(storageDir, (message) => log.warn('bridge', message));
   // §4.5: off in every build that ships. Off, Open Remote Bridge is the released road (`legacyBridgeOpen.ts`) and nothing is restored.
   const flowOn = host.bridgeFlow ?? BRIDGE_FLOW_ENABLED;
@@ -106,11 +107,11 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     if (!flowOn) {
       return Promise.resolve(bridges.stop(entityKey(accountId, serverId)));
     }
-    optIns.remove({ accountId, serverId });
+    removeOptIn(accountId, serverId);
     return bridgeSessions.close(entityKey(accountId, serverId));
   };
-  // F-M7-8: the person's Close from any window (`bridgeCloseAnywhere.ts`).
-  const removeOptIn = (accountId: string, serverId: string): void => optIns.remove({ accountId, serverId });
+  // F-M7-8: the person's Close from any window (`bridgeCloseAnywhere.ts`). A Close takes the bridge's holds with its record (§4.7).
+  const removeOptIn = (accountId: string, serverId: string): void => void [optIns.remove({ accountId, serverId }), host.bridgeHolds?.remove(entityKey(accountId, serverId))];
   const closeAnywhere = closeAnywhereOf({ flowOn, holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn, board: host.bridgeBoard });
 
   /**
@@ -466,6 +467,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     // The scoped bridge (change 11.1, S1): a listener of this bridge's own behind E1's wall, the scope the person picks, and a note on
     // the server so `creds` and `creds-mcp` find it with nothing pasted. The old road forwarded to the main broker port with a pasted
     // token, which handed the server the whole broker (cause D5); it stays only behind the switch.
+    vaultKeys.noteUserActivity(); // Open is a person's act here: a lock's hold no longer stands in this window, so its beat keeps it (§4.7)
     const opened = await openScopedBridge(scopedHost, accountId, node, details);
     if (opened !== undefined) {
       optIns.add({ accountId, serverId: node.id });

@@ -1,4 +1,6 @@
+import * as os from 'node:os';
 import * as vscode from 'vscode';
+import type { HoldCause } from './bridgeHolds';
 import { LockState } from './lockState';
 import { isBoundVault } from './devLoginKeyOps';
 import {
@@ -120,6 +122,12 @@ export class VaultKeys {
    *  without a `vscode` runtime — see lockState.ts. */
   private readonly lockState = new LockState();
 
+  /** The cause of the last lock, read by the bridge holds when `onDidLock` fires (`todo/PLAN_bridge_m7_findings.md`, H). */
+  private lastLockCause: { readonly cause: HoldCause; readonly accountId?: string } = { cause: 'person' };
+
+  /** `os.uptime()` at the last person's act in this window (an unlock or a touch): what clears a bridge's hold here (§4.7). */
+  private personActUptime: number | undefined;
+
   constructor(private readonly secrets: vscode.SecretStorage) {}
 
   /**
@@ -190,7 +198,8 @@ export class VaultKeys {
    * Sync PIN sitting in the OS keychain, and the next automatic sync — five minutes
    * later by default — opened the vault again without asking anyone.</p>
    */
-  lock(): void {
+  lock(cause: HoldCause = 'person', accountId?: string): void {
+    this.lastLockCause = { cause, accountId };
     // Dropping the reference is not forgetting the key: it leaves the bytes in the
     // heap for the collector to move around at its convenience, and a dump taken in
     // between reads them. Locking is supposed to mean the key is gone.
@@ -209,9 +218,25 @@ export class VaultKeys {
     this.unlocked.dispose();
   }
 
+  /** Why the last lock happened: the idle timer, the person (*Lock Vaults*), or a corporate block of one account. */
+  lastLock(): { readonly cause: HoldCause; readonly accountId?: string } {
+    return this.lastLockCause;
+  }
+
+  /** The uptime of the last person's act in this window, or `undefined` when there was none since it started. */
+  lastPersonActUptime(): number | undefined {
+    return this.personActUptime;
+  }
+
+  /** A bridge was claimed: the idle clock starts if nothing started it; the lock is not touched (§4.7, D18). */
+  armIdleClock(): void {
+    this.lockState.armIdleClock(Date.now());
+  }
+
   /** The person opened the vault: the lock state learns it, and a vault that WAS locked says so. */
   private noteUnlocked(): void {
     const was = this.lockState.isLocked();
+    this.personActUptime = os.uptime();
     this.lockState.noteUnlocked(Date.now());
     if (was) {
       this.unlocked.fire();
@@ -374,6 +399,7 @@ export class VaultKeys {
 
   /** The user touched a stored secret. Postpones auto-lock; does not unlock anything. */
   noteUserActivity(): void {
+    this.personActUptime = os.uptime();
     this.lockState.noteUserActivity(Date.now());
   }
 

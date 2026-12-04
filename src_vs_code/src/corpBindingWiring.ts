@@ -150,10 +150,10 @@ export function standingGate(
  */
 export function evictAndLock(keys: {
   clearCache: (accountId?: string) => void;
-  lock: () => void;
+  lock: (cause: 'corporate', accountId: string) => void;
 }): (account: StoredAccount) => void {
   return (account) => {
     keys.clearCache(account.accountId);
-    keys.lock();
+    keys.lock('corporate', account.accountId);
   };
 }

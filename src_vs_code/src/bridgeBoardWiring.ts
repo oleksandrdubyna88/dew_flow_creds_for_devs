@@ -1,4 +1,6 @@
 import * as nodePath from 'node:path';
+import type { HoldVerdict } from './bridgeHolds';
+import { heldWords } from './bridgeHoldWiring';
 import * as vscode from 'vscode';
 import { BoardWatch, type BoardFs, nodeBoardFs } from './bridgeBoard';
 import type { BridgeSessions } from './bridgeSessions';
@@ -22,6 +24,8 @@ export interface BridgeViews {
   readonly watch: Pick<BoardWatch, 'all' | 'entryFor'>;
   /** The keys whose Close from the Bridges section is still running: their rows say "closing…". */
   readonly closing: ReadonlySet<string>;
+  /** A held bridge's words for its row (`bridgeHoldWiring.ts`), when no window holds it. */
+  readonly heldWords?: (key: string) => string | undefined;
 }
 
 /** The watch of `board`, or the empty one when the flow is off. */
@@ -59,6 +63,8 @@ export function windowBridges(given: {
   readonly legacyOpen: (key: string) => boolean;
   readonly flowOn: boolean;
   readonly tree: BridgeTree;
+  /** Clause 5 for this window (`bridgeHolds.ts`): a beat closes a held bridge, and the row says it is held. */
+  readonly held?: (key: string) => HoldVerdict;
 }): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } | undefined; readonly closing: Set<string> } {
   const { tree } = given;
   const closing = new Set<string>();
@@ -67,10 +73,10 @@ export function windowBridges(given: {
     tree.refresh();
     // This window's own change reaches its Bridges section without waiting for the next read of the board.
     setTimeout(() => void board?.watch.poll().catch(() => undefined), 250);
-  });
+  }, given.held === undefined ? undefined : (key) => given.held?.(key).held === true);
   // Off, no board is read at all: a row is offered Close only for what this window can close (`closeAnywhere` skips the board too).
   const board = given.flowOn ? startBridgeBoard(given.storageDir, () => tree.refresh()) : undefined;
-  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: watchOf(board), closing };
+  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: watchOf(board), closing, heldWords: (key) => (given.held === undefined ? undefined : heldWords(given.held(key))) };
   tree.isBridged = (accountId, nodeId) => isBridgedAnywhere(views, accountId, nodeId);
   tree.bridgeSource = given.flowOn ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) } : undefined;
   return { sessions, board, closing };
@@ -85,7 +91,12 @@ export function isBridgedAnywhere(views: BridgeViews, accountId: string, nodeId:
 /** The state of that bridge: this window's own first (it is current), then the board's. `undefined` when none is held. */
 export function bridgeStateAnywhere(views: BridgeViews, accountId: string, nodeId: string): string | undefined {
   const key = entityKey(accountId, nodeId);
-  return views.sessions.stateOf(key) ?? legacyState(views, key) ?? views.watch.entryFor(key)?.state;
+  return views.sessions.stateOf(key) ?? legacyState(views, key) ?? boardOrHeld(views, key);
+}
+
+/** Another window's bridge as the board shows it, else the words of a held one (no window holds it). */
+function boardOrHeld(views: BridgeViews, key: string): string | undefined {
+  return views.watch.entryFor(key)?.state ?? views.heldWords?.(key);
 }
 
 /** The old road's bridge has no states: running is up. */

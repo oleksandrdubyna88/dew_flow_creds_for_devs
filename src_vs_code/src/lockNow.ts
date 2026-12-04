@@ -23,9 +23,10 @@ export interface LockNowDeps {
   readonly say: (message: string) => void;
 }
 
-export function makeLockNow(deps: LockNowDeps): (notice: string) => void {
-  return (notice) => {
-    deps.vaultKeys.lock();
+/** `cause`: the idle timer says `idle`; *Lock Vaults* is the person's word for the whole machine (a bridge's hold, §4.7). */
+export function makeLockNow(deps: LockNowDeps): (notice: string, cause?: 'idle' | 'person') => void {
+  return (notice, cause = 'person') => {
+    deps.vaultKeys.lock(cause);
     const closedForms = deps.closeForms();
     deps.say(lockNotice(notice, closedForms));
   };

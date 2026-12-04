@@ -110,6 +110,7 @@ import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeW
 import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
 import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
+import { holdOnLock, holdVerdictOf, holdWindowOf } from './bridgeHoldWiring';
 import { vaultRefSource } from './vaultRefSource';
 
 /** Set in activate(); the module-level slot keeps editNode's signature unchanged. */
@@ -198,7 +199,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
   );
   // S2 and F-M7-8: this window's bridge sessions, and the board of the bridges every window holds (`bridgeBoardWiring.ts`).
-  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider });
+  // H (`todo/PLAN_bridge_m7_findings.md`): a lock writes holds that every window reads; only with the new flow (§4.5).
+  const holdWindow = holdWindowOf(storageDir, { lastLock: () => vaultKeys.lastLock(), lastPersonActUptime: () => vaultKeys.lastPersonActUptime(), get standingOf() { return vaultKeys.standingOf; } }, (id) => storage.getAccount(id), (line) => log.info('bridge', line));
+  const heldVerdict = BRIDGE_FLOW_ENABLED ? holdVerdictOf(holdWindow) : undefined;
+  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider, held: heldVerdict });
   // T24b: the doors the MCP switches do not show, read here where the sources live.
   const doorSources: DoorSources = {
     aliasesFor: cliAliasesFor,
@@ -271,7 +275,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Unlock coordinator (PIN / security keys / cached master keys).
   const vaultKeys = new VaultKeys(context.secrets);
   context.subscriptions.push(vaultKeys); // disposes the lock event with the extension
-  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()));
+  context.subscriptions.push(vaultKeys.onDidLock(BRIDGE_FLOW_ENABLED ? holdOnLock(holdWindow, bridgeSessions) : () => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()));
 
   // Transport per account (NAS folder or vault server) + sharing on top.
   const transports = new TransportFactory(storage, googleAuth);
@@ -379,6 +383,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (vaultKeys.dueForAutoLock(Date.now(), minutes)) {
       lockNow(
         `Vaults locked after ${minutes} minutes idle. Local credentials still work; sync resumes when you unlock.`,
+        'idle',
       );
     }
   }, 60_000);
@@ -506,7 +511,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const useActions = new UseActionRegistry();
   // What the reference resolver reads, and a Remote Bridge's wall over this machine's scope store (change 11.1, S1).
   const refSource = vaultRefSource(storage);
-  const bridgeWall = bridgeWallOf(storage, bridgeScopesOf(storageDir), refSource);
+  const bridgeWall = { ...bridgeWallOf(storage, bridgeScopesOf(storageDir), refSource), trace: (line: string) => log.info('bridge', line) };
   // Named rather than positional, and every one of them answered on the vault's side of the wall:
   // this class holds grants, not stored records, so it should no more read `burnPolicy` than it
   // reads a password. `brokerHooks.ts` carries the record of what the positional list cost.
@@ -893,7 +898,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys });
 
-  const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
+  const agentApi = registerAgentCommands({ bridgeHolds: heldVerdict === undefined ? undefined : { verdict: heldVerdict, remove: (key) => holdWindow.holds.remove(key) }, bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
   context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
   registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));

@@ -4393,6 +4393,8 @@ writes the board, and a row offers Close only for the old road's bridge of its o
 | `bridgeBoard.ts` | the files of the board, the read of them, the close request, `closeElsewhere`, and `BoardWatch` (no `vscode`) |
 | `bridgeSessions.ts` | `windowOwnership`: at each state change and at each beat the holder writes its state; at each beat it reads the close request |
 | `bridgeCloseAnywhere.ts` | the person's Close from any window: this window's own, or the request to the holder (no `vscode`) |
+| `bridgeHolds.ts` | the hold of a locked bridge: one file per bridge (and a corporate one), clause 5 read for one window (no `vscode`) |
+| `bridgeHoldWiring.ts` | what a lock writes and closes, in order, and the hold read for this window's beat, restore and row (no `vscode`) |
 | `bridgesSection.ts` | the Bridges root and its rows, and the dot (`withBridgeDot`) |
 | `bridgeBoardWiring.ts` | the watch of a window, the row's questions (`isBridgedAnywhere`, `bridgeStateAnywhere`), the checkbox, the words after a Close |
 
@@ -4419,6 +4421,29 @@ no bridge, one inert row says so. Clearing a checkbox runs the same Close as the
 says `closing…` with its checkbox clear, and a second clear asks nothing. A Close that fails is written to the log and the person is told. The view keeps its checkboxes by hand
 (`manageCheckboxStateManually`), so a click on the root cannot clear its rows. After the Close the tree is drawn again from the board,
 so a bridge that is still open shows its checkbox set again.
+
+*The hold of a locked bridge* (`todo/PLAN_bridge_m7_findings.md`, H; the parent plan's §4.7 and Q9). With the new flow on, every lock
+(`VaultKeys.lock(cause)`: `idle` from the auto-lock, `person` from *Lock Vaults*, `corporate` with the account from `evictAndLock`)
+first writes holds under `<storage>/bridges/holds/`, synchronously, then ends this window's connections, then closes each bridge it
+owns whose hold was written, which lets the owner lock go; the restore record stays. `idle` holds the bridges this window owns,
+`person` every restore record, `corporate` that account's records in a `.corporate.hold` file of their own. Each window reads a hold
+for itself: it stands until a person acts in that window later than the lock (`VaultKeys.lastPersonActUptime`, set by an unlock a person
+can answer and by a touch; Open is one), compared on `os.uptime()`. A reboot on Windows (uptime lower than at the lock) removes it; a
+corporate hold goes only when the account's standing gate answers `''` again; Close removes both. A holder's beat reads the hold and
+closes a held bridge (so *Lock Vaults* in one window closes a bridge another window owns within a beat), the restore skips a held bridge,
+a claim arms the idle clock (`LockState.armIdleClock`), and the row reads "locked at <time>; unlock or Open here to bring it back".
+
+```mermaid
+flowchart LR
+  L[lock: idle, person or corporate] --> W[write holds first]
+  W --> E[end this window's connections]
+  E --> C[close owned bridges whose hold was written: owner lock let go, restore record kept]
+  H[(bridges/holds)] --> B[holder's beat: held here? close]
+  H --> R[restore: held here? skip]
+  P[person's act in this window: unlock, touch, Open] -.clears for this window.-> H
+  X[Windows restart: uptime below the lock's] -.removes.-> H
+  K[Close] -.removes.-> H
+```
 
 *Close from any window.* A bridge this window holds closes as before. For one another window holds, this window writes
 `close-request.json` with the `id` it read from the board. The holder reads the file at its next beat, and obeys it only when the `id` is
