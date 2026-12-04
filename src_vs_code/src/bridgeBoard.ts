@@ -47,6 +47,8 @@ export interface BoardFs {
   /** Whether `path` is there; `false` only when it is not, and a throw on any other error. */
   exists(path: string): Promise<boolean>;
   now(): number;
+  /** Whether process `pid` runs. Absent: no holder is known alive past its beat, and a stale one reads as dead. */
+  alive?(pid: number): boolean;
 }
 
 /** One bridge another window (or this one) holds, as the board shows it. */
@@ -96,6 +98,22 @@ function objectOf(raw: string | undefined): Record<string, unknown> | undefined 
 function holderOf(raw: string | undefined): { readonly id: string; readonly at: number } | undefined {
   const record = objectOf(raw);
   return record !== undefined && typeof record.id === 'string' && typeof record.at === 'number' ? { id: record.id, at: record.at } : undefined;
+}
+
+/**
+ * The holder of `folder` when it went quiet past {@link LOCK_TTL_MS} while its process still runs: a window frozen (a debugger, a stall, a
+ * PC that slept), not a dead one. It may thaw and beat again with its bridge up, so a Close asks it like a live holder (the F-M7-8
+ * follow-up). `undefined` for a fresh holder, a dead one, or one that wrote no process id (an older build).
+ */
+export async function frozenHolder(io: BoardFs, folder: string): Promise<{ readonly id: string } | undefined> {
+  const raw = await io.readFile(nodePath.join(folder, HOLDER_FILE)).catch(() => undefined);
+  const holder = holderOf(raw);
+  return holder !== undefined && isFrozen(io, holder.at, objectOf(raw)?.pid) ? { id: holder.id } : undefined;
+}
+
+/** Quiet past the TTL, with a process id that still runs. */
+function isFrozen(io: BoardFs, at: number, pid: unknown): boolean {
+  return io.now() - at >= LOCK_TTL_MS && typeof pid === 'number' && io.alive?.(pid) === true;
 }
 
 /** The holder of `folder` while it is fresh (it beat within {@link LOCK_TTL_MS}), else `undefined`. */
@@ -268,7 +286,18 @@ export function nodeBoardFs(): BoardFs {
     removeFile: (file) => fsp.rm(file, { force: true }),
     exists: (path) => fsp.stat(path).then(() => true, (error: unknown) => (absent(error) ? false : Promise.reject(error))),
     now: () => Date.now(),
+    alive: processRuns,
   };
+}
+
+/** `kill(pid, 0)` sends nothing and says whether the process is there; `EPERM` means it is, under another user. */
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: string } | null)?.code === 'EPERM';
+  }
 }
 
 /** The board as this window last read it: read every {@link BOARD_POLL_MS}, and `onChange` (a repaint) only when it changed. */

@@ -554,7 +554,7 @@ self-consistent and missing the person's data, which is why no sweep could ever 
 
 | module | what it owns |
 |---|---|
-| `windowLock.ts` | the lock: an atomic `mkdir`, a heartbeat, a stale break, a fenced release |
+| `windowLock.ts` | the lock: an atomic claim (a `mkdir`, or on Windows a finished claim moved into place), a heartbeat with the holder's process id, a stale break that checks what it moved, a fenced release |
 | `leasedQueue.ts` | `SerialQueue` plus that lock; the wait, the skip, and the sweep's retry |
 | `leasedWrites.ts` | the only `vscode`-facing part: the status-bar notice, and the wiring |
 
@@ -581,9 +581,15 @@ Three things around it that are not decoration:
 builds a `StorageManager` with two arguments gets. That is the behaviour this extension had until
 now, so the fallback is a degradation to the previous guarantee rather than a failure.
 
-**The residual race is in `windowLock.ts`'s own header** rather than in a plan: breaking a stale lock
-is `remove` then `mkdir`, two operations, so a third window's fresh claim made in the instant between
-them can be removed. Microseconds wide, and it needs a holder to have already exceeded the TTL.
+**The residual race is in `windowLock.ts`'s own header** rather than in a plan. Breaking a stale lock is a rename aside and then a
+claim. A rename moves whatever stands at the name when it runs, so two windows that both judged one lock stale could move each
+other's fresh claim (F-M7-7: two windows restored one bridge after a reboot). The breaker therefore reads the holder in the folder it
+moved, and when that is not the holder it judged, it puts the folder back and takes nothing. On Windows a claim is built aside with its
+holder file and renamed into place: a folder rename onto an existing folder fails there with `EPERM` (measured in VS Code's Node 24,
+2026-12-04), while Linux replaces an empty target, so Linux keeps the `mkdir` and the write. A claim made after a stale break
+(`Holding.broke`) waits one heartbeat and a second before a bridge serves (`bridgeSessions.ts`, `settled`): a third window's holder
+that was moved aside by mistake learns at that beat that it lost. What remains is a holder frozen past the TTL, which can be broken
+while it still works.
 
 #### The read side, added in the UI tail
 
@@ -4423,7 +4429,9 @@ acquisition holds now (a reloaded window restored the bridge) is not closed: tha
 is "unknown", not success; with no board entry, a lock it cannot read (a folder without `holder.json`, an empty or broken one) closes nothing and keeps the restore
 record. After 10 s, or for such a lock, it says the close could not be confirmed and the bridge may still be open; it does not claim
 another window holds it. With no board entry but a fresh lock, the
-request goes to that lock's `id`. The restore record of the bridge is dropped by the holder when it obeys a request, and by the asking
+request goes to that lock's `id`. So does a stale lock whose holder process still runs (`frozenHolder`: `holder.json` carries the
+holder's `pid`, read with `process.kill(pid, 0)`): a frozen window, such as one on a PC that slept, thaws with its bridge up, so it
+is asked like a live holder. A stale lock whose process is gone, or that names no `pid`, is this window's to close. The restore record of the bridge is dropped by the holder when it obeys a request, and by the asking
 window only after "closed", so a bridge that stays open is still restored. A lock release that fails while the holder obeys a request
 (a folder a scanner holds) still drops the record, because the session is already gone, and rejects nothing into the extension host; until that lock goes stale
 (15 s) every window still shows the entry as open, and the asker says the close could not be confirmed. A stop that throws leaves the

@@ -219,3 +219,48 @@ test("no entry and no owner folder at all: nobody holds it, so this window's own
   assert.equal(await r.close('acct', 'node-1'), 'not-open');
   assert.deepEqual(r.log.closeHere, ['acct:node-1']);
 });
+
+/** The same deps, with a board whose filesystem answers `alive` as given. */
+function withAlive(deps: CloseAnywhereDeps, alive: (pid: number) => boolean): CloseAnywhereDeps {
+  const board = deps.board!;
+  return { ...deps, board: { ...board, io: { ...board.io, alive } } };
+}
+
+/** A lock its holder left quiet past the TTL, with the holder's process id (written with every beat since the F-M7-8 follow-up). */
+async function holdQuiet(folder: string, pid: number): Promise<void> {
+  await fsp.mkdir(folder, { recursive: true });
+  await fsp.writeFile(path.join(folder, HOLDER_FILE), JSON.stringify({ id: 'lock-7', at: T0 - 60_000, pid }));
+}
+
+test('F (the F-M7-8 follow-up): no entry and a stale lock whose holder process still runs (a frozen window): it is asked like a live holder, and its restore record goes only when it lets go', async () => {
+  let asked: unknown;
+  const r = rig('close-frozen-holder', {
+    // The frozen window thaws, beats, reads the request and lets its lock go.
+    sleep: async () => {
+      asked = JSON.parse(await fsp.readFile(path.join(r.folder, REQUEST_FILE), 'utf8')) as unknown;
+      await fsp.rm(r.folder, { recursive: true, force: true });
+    },
+  }, false);
+  const close = closeAnywhereOf(withAlive(r.deps, (pid) => pid === 4242));
+  await holdQuiet(r.folder, 4242);
+  assert.equal(await close('acct', 'node-1'), 'closed');
+  assert.deepEqual(asked, { id: 'lock-7', at: T0 }, 'the request names the frozen acquisition');
+  assert.deepEqual(r.log.closeHere, [], 'this window did not answer "closed" for a bridge another window may still keep up');
+  assert.deepEqual(r.log.removeOptIn, ['acct:node-1']);
+});
+
+test('F: a frozen holder that does not thaw in the wait: no-answer, and the restore record stays', async () => {
+  const r = rig('close-frozen-no-thaw', {}, false);
+  await holdQuiet(r.folder, 4242);
+  assert.equal(await closeAnywhereOf(withAlive(r.deps, () => true))('acct', 'node-1'), 'no-answer');
+  assert.deepEqual(r.log.removeOptIn, []);
+  assert.deepEqual(r.log.closeHere, []);
+});
+
+test('F: a stale lock whose holder process is gone (a crashed window) is still this window\'s to close, as before', async () => {
+  const r = rig('close-dead-holder', {}, false);
+  await holdQuiet(r.folder, 4242);
+  assert.equal(await closeAnywhereOf(withAlive(r.deps, () => false))('acct', 'node-1'), 'not-open');
+  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
+  assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false);
+});

@@ -64,6 +64,8 @@ export interface LockFs {
   /** When the directory itself was created; the fallback age when no holder file was written. */
   createdAt(dir: string): Promise<number | undefined>;
   now(): number;
+  /** This process, written with each beat, so a window can tell a frozen holder from a dead one (the F-M7-8 follow-up). */
+  pid?(): number;
 }
 
 /**
@@ -96,6 +98,7 @@ type Judged = { readonly holder: Holder } | { readonly createdAt: number };
 interface Holder {
   readonly id: string;
   readonly at: number;
+  readonly pid?: number;
 }
 
 export class WindowLock {
@@ -277,7 +280,7 @@ export class WindowLock {
   private async writeIn(dir: string, id: string): Promise<void> {
     const file = nodePath.join(dir, 'holder.json');
     const draft = `${file}.${id}`;
-    await this.io.writeFile(draft, JSON.stringify({ id, at: this.io.now() } satisfies Holder));
+    await this.io.writeFile(draft, JSON.stringify({ id, at: this.io.now(), pid: this.io.pid?.() } satisfies Holder));
     await this.io.rename(draft, file);
   }
 
@@ -353,6 +356,7 @@ export function nodeLockFs(): LockFs {
     remove: (dir) => fsp.rm(dir, { recursive: true, force: true }),
     createdAt: (dir) => fsp.stat(dir).then((stat) => stat.birthtimeMs || stat.ctimeMs, () => undefined),
     now: () => Date.now(),
+    pid: () => process.pid,
   };
 }
 

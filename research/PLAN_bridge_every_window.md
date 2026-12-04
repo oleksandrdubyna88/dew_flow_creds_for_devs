@@ -1,6 +1,6 @@
 # PLAN — every window shows every open bridge, a green dot on an open one, and a Bridges section to close any
 
-> Status: **IMPLEMENTED, 2026-12-03** — merged as #412 (squash bcb7b42c); the owner's pilot check passed the same day (pilot `bcb7b42`, two windows: the dot, the Bridges section, Close from the other window). Not released yet. Follow-up: the open item at the end of ## Changes. Scope: the VS Code extension's Remote Bridge rows and tree (finding F-M7-8 of
+> Status: **IMPLEMENTED, 2026-12-03** — merged as #412 (squash bcb7b42c); the owner's pilot check passed the same day (pilot `bcb7b42`, two windows: the dot, the Bridges section, Close from the other window). Released in extension 1.25.0 (2026-12-03) behind the switch of the parent's §4.5, which is off in that build, so no user reaches it until the parent's E4.1. Follow-up: the open item at the end of ## Changes. Scope: the VS Code extension's Remote Bridge rows and tree (finding F-M7-8 of
 > [PLAN_remote_bridge_scoped.md](../todo/PLAN_remote_bridge_scoped.md), and the owner's two asks of 2026-12-02).
 
 ## Symptom and goal

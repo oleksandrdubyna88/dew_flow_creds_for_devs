@@ -175,8 +175,9 @@ function shownAs(field: SlotField, fixture: Fixture): string[] {
     return [fixture.canon(fixture.plain)];
   }
   const now = Date.now();
-  // Either side of a period boundary: the code read a moment ago or the one read a moment later.
-  return [codeAt(fixture.plain, now), codeAt(fixture.plain, now + 1500)];
+  // Either side of a period boundary. This runs AFTER the viewer read, so the code shown may be from the period before `now`: a read
+  // at 29.9 s into a period and this call at 30.1 s flaked once in CI (#420). So a moment ago, now, and a moment later.
+  return [codeAt(fixture.plain, now - 1500), codeAt(fixture.plain, now), codeAt(fixture.plain, now + 1500)];
 }
 
 function codeAt(seed: string, at: number): string {

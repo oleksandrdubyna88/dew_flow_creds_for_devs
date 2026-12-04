@@ -173,6 +173,17 @@ F-M7-3 stays open until the alias shows in the server's listing.
 record **and** writes the close request for that acquisition. A holder that thaws reads the request at its next beat and closes. If the
 holder never thaws, the request goes with the folder at the next claim. Nothing else changes.
 
+*As built (2026-12-04), changed from the text above:* a stale holder is not always frozen. A window that crashed leaves the same
+folder, and Close must still work for it, as on main. A request expires after `REQUEST_TTL_MS` (10 s), and a PC that slept
+freezes a holder for hours. So:
+- the holder writes its process id with each beat (`holder.json` `pid`);
+- a stale holder whose process still runs (`process.kill(pid, 0)`) is asked like a live holder (`frozenHolder`, `bridgeBoard.ts`).
+  Its restore record goes only when it lets the lock go, and the person is told *no answer* when it does not thaw within the wait;
+- a stale holder whose process is gone, or that wrote no pid (an older build), is closed here, as on main.
+
+A pid that a reboot gave to another process reads as alive, so Close answers *no answer* until a window claims the bridge again. That
+fails toward *still open*. Tests: three cases in `bridgeCloseAnywhere.test.ts`; the frozen cases are RED on main.
+
 ### T — the TOTP test flake (side finding of #420)
 
 `test/pinSlotMatrix.test.ts:173-179`: `shownAs` computes `now` and `now + 1500` **after** the viewer read. A code read just before a 30 s
@@ -181,6 +192,7 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 ### D — docs
 
 - `research/PLAN_bridge_every_window.md` and F-M7-8 in the parent say "not released yet". The fix shipped in 1.25.0 behind the switch.
+  *Done 2026-12-04.*
 - Each finding in the parent gets a "fixed by" line when its fix merges.
 
 ## Deviations from the parent (§4.7)
@@ -235,7 +247,8 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
   - `armIdleClock` sets an unset clock only.
   - Two windows (BB-style, real files): A locks, and B with no person's act does not restore; B unlocks, and B restores.
 - **F:** a stale holder with no board entry. Close writes the request and removes the record; a thawed holder closes at its next beat.
-- **T:** the TOTP case at 29.9 s into a period passes (an injected clock).
+- **T:** the TOTP case at 29.9 s into a period passes. *As built:* the window is now `now - 1.5 s`, `now`, `now + 1.5 s`. No injected
+  clock: the fix is to the test's own helper, and it changes no product code.
 - The whole suite (`npm test` in `src_vs_code`) and the public-hygiene check before each push.
 
 ## Owner's checks (on the pilot)
