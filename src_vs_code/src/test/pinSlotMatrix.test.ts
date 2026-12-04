@@ -170,15 +170,20 @@ const FROM_VIEW: Readonly<Record<SlotField, (page: EntityViewOptions) => Promise
 };
 
 /** What the viewer should show: the plaintext, or for the seed the code it derives right now. */
-function shownAs(field: SlotField, fixture: Fixture): string[] {
+function shownAs(field: SlotField, fixture: Fixture, since: number): string[] {
   if (field !== 'totp') {
     return [fixture.canon(fixture.plain)];
   }
-  const now = Date.now();
-  // Either side of a period boundary. This runs AFTER the viewer read, so the code shown may be from the period before `now`: a read
-  // at 29.9 s into a period and this call at 30.1 s flaked once in CI (#420). So a moment ago, now, and a moment later.
-  return [codeAt(fixture.plain, now - 1500), codeAt(fixture.plain, now), codeAt(fixture.plain, now + 1500)];
+  // The viewer read its clock somewhere between `since` (taken before the viewer opened) and now: the code of every period in that
+  // span, and no other. A read at 29.9 s into a period checked at 30.1 s flaked once in CI (#420); a fixed span cannot.
+  const codes: string[] = [];
+  for (let at = since; at < Date.now() + TOTP_STEP_MS; at += TOTP_STEP_MS) {
+    codes.push(codeAt(fixture.plain, Math.min(at, Date.now())));
+  }
+  return codes;
 }
+
+const TOTP_STEP_MS = 30_000;
 
 function codeAt(seed: string, at: number): string {
   return totpSnapshot(seed, at)?.code ?? '';
@@ -287,10 +292,11 @@ async function rawSlots(w: World): Promise<Record<string, StoredSecret | undefin
 
 /** The live viewer — the first door; its one box grants the PIN for everything after it. */
 async function viewerShows(w: World, field: SlotField): Promise<void> {
+  const since = Date.now();
   await w.m.viewer.openEntityViewer(ACCOUNT, w.node(), w.storage, { cliAliases: [], codeAccess: false, bridgeOpen: false, wslRelay: false } as never);
   assert.equal(w.shown.length, 1, 'the viewer opened');
   const shown = await FROM_VIEW[field](w.shown[0]);
-  assert.ok(shownAs(field, w.fixture).includes(String(shown)), `the viewer did not show the ${field}: ${String(shown)}`);
+  assert.ok(shownAs(field, w.fixture, since).includes(String(shown)), `the viewer did not show the ${field}: ${String(shown)}`);
 }
 
 function gateOf(w: World): import('../pinGate').PinGate {
@@ -361,10 +367,12 @@ for (const field of Object.keys(FIXTURES) as SlotField[]) {
     const w = await world(field);
     const revision: Revision = { at: 1_700_000_000_000, name: w.details.name, details: w.details, secrets: { [field]: await locked(w.fixture.plain) } };
 
+    const since = Date.now();
     await w.m.viewer.openRevisionViewer(ACCOUNT, w.node(), revision, w.storage);
 
     assert.equal(w.shown.length, 1, 'the revision viewer opened');
-    assert.ok(shownAs(field, w.fixture).includes((await FROM_VIEW[field](w.shown[0])) ?? ''), `the kept ${field} was not shown`);
+    const kept = (await FROM_VIEW[field](w.shown[0])) ?? '';
+    assert.ok(shownAs(field, w.fixture, since).includes(kept), `the kept ${field} was not shown`);
     assert.equal(w.boxes(), 1, 'the live entry\'s door, once');
   });
 

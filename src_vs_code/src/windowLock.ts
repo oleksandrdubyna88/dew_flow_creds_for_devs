@@ -37,8 +37,9 @@ import * as crypto from 'node:crypto';
  * it serves (`Holding.broke`). On Windows a claim is built aside and moved into place whole, so no reader
  * sees a lock without its holder. What remains: a window can be broken while it is still working, if it
  * went longer than the TTL without a heartbeat — a host frozen for fifteen seconds, not a slow
- * operation, since work does not block the beat. Then two windows run until its next beat, and the
- * older one's `release` is fenced so it at least cannot remove the newer one's lock.</p>
+ * operation, since work does not block the beat. Then two windows run until its next beat, when the
+ * older one finds the lock is not its own and closes its bridge (`bridgeSessions.ts`, `onLost`); its
+ * `release` is fenced so it cannot remove the newer one's lock.</p>
  *
  * <p>Pure of `vscode`: the filesystem arrives as a port, so the claim, the stale break and the fenced
  * release are unit tests rather than something only two real windows could show.</p>
@@ -64,6 +65,8 @@ export interface LockFs {
   /** When the directory itself was created; the fallback age when no holder file was written. */
   createdAt(dir: string): Promise<number | undefined>;
   now(): number;
+  /** The names in the folder that holds `dir` (its siblings); an empty list when it is not there. Absent: no break is seen in progress. */
+  siblings?(dir: string): Promise<readonly string[]>;
   /** This process, written with each beat, so a window can tell a frozen holder from a dead one (the F-M7-8 follow-up). */
   pid?(): number;
 }
@@ -121,11 +124,27 @@ export class WindowLock {
    */
   async take(): Promise<Holding | undefined> {
     const claimed = await this.claim();
-    if (claimed !== undefined || !(await this.breakIfStale())) {
-      return claimed;
+    if (claimed !== undefined) {
+      return this.markedIfBreaking(claimed);
+    }
+    if (!(await this.breakIfStale())) {
+      return undefined;
     }
     const after = await this.claim();
     return after === undefined ? undefined : { ...after, broke: true };
+  }
+
+  /**
+   * A claim on a free name made while another window's stale break is in progress (its `.stale-` folder younger than the TTL stands
+   * beside the name) may have taken the name of a live claim that break moved aside by mistake: three windows at once. It waits a beat
+   * like a claim that broke in, so the moved holder learns it lost before this one serves (coai code review, 2026-12-04).
+   */
+  private async markedIfBreaking(claimed: Holding): Promise<Holding> {
+    const names = (await this.io.siblings?.(this.dir)) ?? [];
+    const prefix = `${nodePath.basename(this.dir)}.stale-`;
+    const now = this.io.now();
+    const breaking = names.some((name) => name.startsWith(prefix) && now - Number(name.slice(prefix.length).split('-')[0]) < LOCK_TTL_MS);
+    return breaking ? { ...claimed, broke: true } : claimed;
   }
 
   /** Whether the lock still names THIS acquisition: a holder broken after a frozen host learns it here (the Remote Bridge's owner, S2). */
@@ -351,6 +370,7 @@ export function nodeLockFs(): LockFs {
     },
     rename: (from, to) => fsp.rename(from, to),
     ...(process.platform === 'win32' ? { placeDir: placeDirOnWindows } : {}),
+    siblings: (dir) => fsp.readdir(nodePath.dirname(dir)).catch(() => []),
     writeFile: (file, text) => fsp.writeFile(file, text, 'utf8'),
     readFile: (file) => fsp.readFile(file, 'utf8').then((text) => text as string | undefined, () => undefined),
     remove: (dir) => fsp.rm(dir, { recursive: true, force: true }),

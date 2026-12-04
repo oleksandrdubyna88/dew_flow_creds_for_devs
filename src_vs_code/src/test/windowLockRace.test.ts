@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { after, test } from 'node:test';
-import { BROKE_IN_WAIT_MS, windowOwnership } from '../bridgeSessions';
+import { after, mock, test } from 'node:test';
+import { BROKE_IN_WAIT_MS, BridgeSessions, windowOwnership } from '../bridgeSessions';
 import { nodeBoardFs, ownerFolderOf } from '../bridgeBoard';
-import { LOCK_TTL_MS, type LockFs, WindowLock, nodeLockFs } from '../windowLock';
+import { HEARTBEAT_MS, LOCK_TTL_MS, type LockFs, WindowLock, nodeLockFs } from '../windowLock';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -143,4 +143,45 @@ test('L, three windows: a holder that broke in waits a beat before it serves, an
   assert.notEqual(fresh, undefined, 'a claim on a free name serves at once');
   assert.deepEqual(waited, [BROKE_IN_WAIT_MS], 'with no wait');
   await fresh?.release();
+});
+
+test('L (review): a holder whose beat finds its lock broken (a frozen host, or three windows) closes its bridge at once, and keeps the restore record', async (t) => {
+  const owners = path.join(ownedDir(scope, 'lost-lock'), 'bridge-owners');
+  mock.timers.enable({ apis: ['setInterval'] });
+  t.after(() => mock.timers.reset());
+  const closedByRequest: string[] = [];
+  const a = new BridgeSessions({ takeOwnership: windowOwnership(owners), unlocked: () => true, onState: () => undefined });
+  a.whenClosedByRequest = (key: string) => void closedByRequest.push(key);
+  try {
+    let stopped = false;
+    await a.open('acct:srv', () => Promise.resolve({ remotePath: '/tmp/s.sock', exited: new Promise<void>(() => undefined), stop: () => void (stopped = true), publish: () => Promise.resolve({ ok: true }) }));
+    // Another window broke the lock and claimed: its holder now stands at the name.
+    await fsp.writeFile(path.join(ownerFolderOf(owners, 'acct:srv'), 'holder.json'), JSON.stringify({ id: 'C', at: Date.now() }));
+    mock.timers.tick(HEARTBEAT_MS);
+    const deadline = Date.now() + 3_000;
+    while (a.has('acct:srv') && Date.now() < deadline) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(a.has('acct:srv'), false, 'the beat found the lock not its own and closed the bridge');
+    assert.equal(stopped, true, 'its connection ended');
+    assert.deepEqual(closedByRequest, [], 'the restore record is not dropped');
+    assert.equal(JSON.parse(await fsp.readFile(path.join(ownerFolderOf(owners, 'acct:srv'), 'holder.json'), 'utf8')).id, 'C', 'and C\'s lock stands');
+  } finally {
+    a.dispose();
+  }
+});
+
+test('L (review): a claim on a free name while another window\'s break is in progress (a fresh .stale- folder beside it) waits a beat; an old one does not', async () => {
+  const dir = path.join(ownedDir(scope, 'breaking-beside'), 'lock');
+  await fsp.mkdir(path.dirname(dir), { recursive: true });
+  await fsp.mkdir(`${dir}.stale-${Date.now()}-other`);
+  const during = await new WindowLock(dir, nodeLockFs(), () => 'C').take();
+  assert.equal(during?.broke, true, 'a third window\'s claim waits like one that broke in');
+  await fsp.rm(dir, { recursive: true });
+  await fsp.rm(`${path.dirname(dir)}`, { recursive: true });
+  await fsp.mkdir(path.dirname(dir), { recursive: true });
+  await fsp.mkdir(`${dir}.stale-${Date.now() - LOCK_TTL_MS * 2}-old`);
+  const later = await new WindowLock(dir, nodeLockFs(), () => 'D').take();
+  assert.notEqual(later, undefined);
+  assert.equal(later?.broke, undefined, 'an old .stale- folder is no break in progress');
 });

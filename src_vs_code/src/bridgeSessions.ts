@@ -24,7 +24,7 @@ export interface Ownership {
  * Takes the owner lock of `key` in `ownersDir`, or `undefined` when another window holds it. `onCloseRequest` is called when another
  * window asks, through the board, to close this bridge; `onHeld` when a beat finds the bridge held by a lock (`bridgeHolds.ts`).
  */
-export type TakeOwnership = (key: string, onCloseRequest?: () => void, onHeld?: () => void) => Promise<Ownership | undefined>;
+export type TakeOwnership = (key: string, onCloseRequest?: () => void, onHeld?: () => void, onLost?: () => void) => Promise<Ownership | undefined>;
 
 /** Options of {@link windowOwnership} beyond the folders. */
 export interface OwnershipOptions {
@@ -45,7 +45,7 @@ export function splitBridgeKey(key: string): { readonly accountId: string; reado
  * While ours, each beat also reads the board's close request for this acquisition, and `publish` writes the state beside the lock.
  */
 export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), board: BoardFs = nodeBoardFs(), options: OwnershipOptions = {}): TakeOwnership {
-  return async (key, onCloseRequest, onHeld) => {
+  return async (key, onCloseRequest, onHeld, onLost) => {
     await fs.promises.mkdir(ownersDir, { recursive: true });
     const folder = ownerFolderOf(ownersDir, key);
     const lock = new WindowLock(folder, io);
@@ -53,7 +53,7 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     if (held === undefined || !(await settled(lock, held, options.wait ?? sleep))) {
       return undefined;
     }
-    return ownedBridge({ lock, held, key, folder, board, isHeld: options.held }, { onCloseRequest, onHeld });
+    return ownedBridge({ lock, held, key, folder, board, isHeld: options.held }, { onCloseRequest, onHeld, onLost });
   };
 }
 
@@ -67,7 +67,7 @@ interface Owned {
 }
 
 /** The heartbeat of one acquisition, and the {@link Ownership} its session sees. */
-function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void; readonly onHeld?: () => void }): Ownership {
+function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void; readonly onHeld?: () => void; readonly onLost?: () => void }): Ownership {
   const { lock, held, key, folder, board } = owned;
   let ours = true;
   // Set by `release()` and never cleared: a beat already running when the bridge is let go must not make it ours again.
@@ -87,10 +87,15 @@ function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void
     }
   };
   const onBeat = async (still: boolean): Promise<void> => {
+    const was = ours;
     ours = still && !released;
     if (ours) {
       await whileOurs();
+      return;
     }
+    // The lock was broken under a live holder (a frozen host, or a claim moved aside with three windows at once): its connection must
+    // end now, not at its next retry, or two windows serve (the M7 review, 2026-12-04). The restore record stays.
+    obey(lostNow(was, released) ? calls.onLost : undefined);
   };
   const beat = setInterval(() => {
     void lock
@@ -110,6 +115,11 @@ function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void
       await lock.release(held);
     },
   };
+}
+
+/** Ours until this beat, and not let go by this window: the lock was broken under it. */
+function lostNow(was: boolean, released: boolean): boolean {
+  return was && !released;
 }
 
 function obey(callback: (() => void) | undefined): void {
@@ -218,7 +228,8 @@ export class BridgeSessions {
   private async start(key: string, connect: (first: boolean) => Promise<BridgeConnection | undefined>): Promise<BridgeSession | undefined> {
     await this.close(key);
     // Held by a lock: closed, the owner lock let go, and the restore record kept (a lock is not a Close).
-    const ownership = await this.deps.takeOwnership(key, () => void this.closeByRequest(key), () => void this.close(key).catch(() => undefined));
+    const closeKept = (): void => void this.close(key).catch(() => undefined);
+    const ownership = await this.deps.takeOwnership(key, () => void this.closeByRequest(key), closeKept, closeKept);
     if (ownership === undefined) {
       return undefined;
     }

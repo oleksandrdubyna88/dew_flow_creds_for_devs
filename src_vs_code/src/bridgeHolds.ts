@@ -40,6 +40,11 @@ export interface HoldFs {
   writeAtomic(file: string, text: string): void;
   /** A file that is not there is no error. */
   remove(file: string): void;
+  /**
+   * Removes `file` only while it still holds `text`: a newer hold written by another window between the read and the removal stays
+   * (coai code review, 2026-12-04). Moved aside, compared, and a newer one put back with a link that never replaces a newest one.
+   */
+  removeIfUnchanged(file: string, text: string): void;
 }
 
 /** What one window knows when it asks whether a key is held. */
@@ -77,6 +82,18 @@ export class BridgeHolds {
   }
 
   /**
+   * After this window claimed a bridge whose `idle` or `person` hold its own person's act had cleared: the hold goes, only if it is
+   * unchanged, so a reload of this window restores the bridge again (D8) and a newer lock's hold is never deleted.
+   */
+  clearAfterClaim(key: string, reading: HoldReading): void {
+    const file = this.fileOf(key, false);
+    const hold = this.read(file);
+    if (typeof hold !== 'string' && (actedSince(hold, reading) || actedAfterReset(hold, reading))) {
+      this.io.removeIfUnchanged(file, JSON.stringify(hold));
+    }
+  }
+
+  /**
    * Clause 5 of the claim predicate, read fresh: held, unless every hold standing on `key` is cleared for this window. A reboot reading
    * removes the `idle` or `person` file (every window would read the same); a lifted corporate block removes the corporate one.
    */
@@ -87,7 +104,7 @@ export class BridgeHolds {
 
   /** An `idle` or `person` hold: a reboot removes it for everyone; a person's act here clears it for this window only. */
   private localVerdict(key: string, reading: HoldReading): HoldVerdict {
-    return this.judge(this.fileOf(key, false), (hold) => (rebooted(hold, reading) ? 'remove' : actedSince(hold, reading) ? 'clear' : 'held'));
+    return this.judge(this.fileOf(key, false), (hold) => (rebooted(hold, reading) ? 'remove' : actedSince(hold, reading) || actedAfterReset(hold, reading) ? 'clear' : 'held'));
   }
 
   /** A `corporate` hold: removed when the account reads active again, else held whatever this window did. */
@@ -106,7 +123,7 @@ export class BridgeHolds {
 
   private apply(file: string, hold: HoldRecord, outcome: 'remove' | 'clear' | 'held'): HoldVerdict {
     if (outcome === 'remove') {
-      this.io.remove(file);
+      this.io.removeIfUnchanged(file, JSON.stringify(hold));
     }
     return outcome === 'held' ? heldBy(hold) : { held: false };
   }
@@ -137,6 +154,16 @@ function rebooted(hold: HoldRecord, reading: HoldReading): boolean {
 function actedSince(hold: HoldRecord, reading: HoldReading): boolean {
   const act = reading.personActUptime;
   return act !== undefined && reading.uptimeNow !== undefined && act > hold.uptimeAtLock && act <= reading.uptimeNow;
+}
+
+/**
+ * Where a reboot is not read (WSL's `wsl --shutdown`, a container, macOS), an uptime below the lock's still proves the kernel's count was
+ * reset since the lock, so ANY person's act in this window came after the lock and clears the hold here (a reading, never a removal).
+ * Without it a hold written late in a long boot would outlive every unlock until the new boot ran as long (coai code review, 2026-12-04).
+ */
+function actedAfterReset(hold: HoldRecord, reading: HoldReading): boolean {
+  const now = reading.uptimeNow;
+  return now !== undefined && now < hold.uptimeAtLock && reading.personActUptime !== undefined && reading.personActUptime <= now;
 }
 
 function heldBy(hold: HoldRecord | 'broken'): HoldVerdict {
@@ -198,5 +225,24 @@ export function nodeHoldFs(): HoldFs {
       fs.renameSync(draft, file);
     },
     remove: (file) => fs.rmSync(file, { force: true }),
+    removeIfUnchanged: (file, text) => removeIfUnchanged(file, text),
   };
+}
+
+function removeIfUnchanged(file: string, text: string): void {
+  const aside = `${file}.gone-${process.pid}.${crypto.randomUUID()}`;
+  try {
+    fs.renameSync(file, aside);
+  } catch {
+    return;
+  }
+  if (fs.readFileSync(aside, 'utf8') !== text) {
+    // A newer hold was moved: put it back with a link, which fails when a newest one stands at the name already (then that one is kept).
+    try {
+      fs.linkSync(aside, file);
+    } catch {
+      // EEXIST: a hold newer still stands; nothing to restore.
+    }
+  }
+  fs.rmSync(aside, { force: true });
 }

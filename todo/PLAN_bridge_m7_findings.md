@@ -1,6 +1,7 @@
 # PLAN — the M7 findings the bridge flip must answer: the lock's hold, two windows on one restore, the alias, the frozen holder
 
-> Status: **plan only, 2026-12-04** — not started. Scope: the VS Code extension's Remote Bridge ownership and lock handling
+> Status: **in progress, 2026-12-04** — L, F, T, D, H and the P3 probe line built on branch `docs/bridge-m7-findings` and passed the
+> coai code gate (fixes below); open: the pilot VSIX, the owner's checks, the A fix after P3, Q1 and Q2, the PR. Scope: the VS Code extension's Remote Bridge ownership and lock handling
 > (`src_vs_code/src/windowLock.ts`, `bridgeSessions.ts`, `scopedBridgeOpen.ts`, `bridgeCloseAnywhere.ts`, `lockState.ts`,
 > `vaultKeys.ts`) and one flaky test. It answers findings F-M7-1, F-M7-3, F-M7-6 and F-M7-7 and the F-M7-8 follow-up of
 > [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md) (§ *Findings that the flip must answer*). Its parent's E4.1 (the switch
@@ -211,6 +212,39 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
   lock, the board (#412) reads it, and the pipe is not needed for one setup.
 - **No 30 s takeover poll:** "A second window refuses ownership instead of taking it over" stays as the slice wrote it.
 - **The `bridges/<hash>.json` restore record of §4.7 stays `BridgeOptIns`** (the slice's opt-in file).
+- **A corporate hold is not lifted by an "active" reading in this build** (§4.7 clause 4 lifts it). A window's standing reads a cached
+  policy, which can still say "active" after an eviction: the eviction comes from the login-key route, not from the policy. So only
+  Close removes a corporate hold until a policy read newer than the hold is wired (a follow-up below).
+
+## As built after the coai code gate and an independent review (2026-12-04)
+
+- **A lost lock closes.** A holder whose beat finds its lock is not its own any more (a frozen host thawed, or three windows at once)
+  closes its bridge at that beat (`bridgeSessions.ts`, `onLost`), and keeps its restore record. Before, it only stopped writing the board,
+  and its connection stayed up.
+- **A claim made during another window's break waits too.** A claim on a free name while a `.stale-` folder younger than the TTL stands
+  beside it is marked `broke` and waits a beat before it serves (`windowLock.ts`, `markedIfBreaking`).
+- **A removal never deletes a newer hold.** `removeIfUnchanged` moves the file aside, compares it with what was read, and puts a newer
+  one back with a link (which never replaces a newest one).
+- **A reboot that the uptime cannot read (WSL, macOS).** An uptime below the lock's still proves a reset, so a person's act in the new
+  boot clears the hold in that window. Before, the hold outlived every unlock until the new boot ran as long as the old one.
+- **A hold cleared by this window's act goes after a claim** (`clearAfterClaim`), so a reload restores the bridge again (D8). A newer
+  hold, and any corporate hold, stay.
+- **Open checks the hold** after its own person's act: a corporate hold stops it with a warning. A restore reads the hold again after its
+  claim, and closes what a lock held meanwhile.
+- **Failures are reported.** A hold that cannot be written is a warning the person sees. A close that fails after a hold is logged. A hold
+  that cannot be read counts as held. A restore record that fails is logged and does not stop the others.
+- **The log's words** name only what brings a bridge back (an unlock or Open in this window, or a Windows restart); a touch starts no
+  restore, so it is not named.
+- **T:** the TOTP check accepts only the codes of the periods between the moment before the viewer opened and now, so it cannot flake.
+- **Declined:** moving the settle wait into `WindowLock` for `leasedQueue` too. `leasedQueue` is not changed by this branch, and its race
+  is the one main had; a follow-up below.
+
+## Follow-ups (not in this plan)
+
+- A corporate hold lifted by a policy read newer than the hold (§4.7 clause 4).
+- `leasedQueue`: a taker that broke in waits a beat, as the bridge does.
+- The `mkdir` road (Linux): a break that moves a folder between another window's `mkdir` and its holder write leaves no owner for one
+  TTL. The bridge comes back at the next unlock or Open; Windows uses the place road and is not affected.
 
 ## Questions for the owner (with the default this plan builds under)
 
@@ -257,15 +291,16 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
   - `armIdleClock` sets an unset clock only.
   - Two windows (BB-style, real files): A locks, and B with no person's act does not restore; B unlocks, and B restores.
 - **F:** a stale holder with no board entry. Close writes the request and removes the record; a thawed holder closes at its next beat.
-- **T:** the TOTP case at 29.9 s into a period passes. *As built:* the window is now `now - 1.5 s`, `now`, `now + 1.5 s`. No injected
-  clock: the fix is to the test's own helper, and it changes no product code.
+- **T:** the TOTP case at 29.9 s into a period passes. *As built:* the check accepts the codes of the periods between the moment before
+  the viewer opened and the check (see *As built after the coai code gate*). No product code changes.
 - The whole suite (`npm test` in `src_vs_code`) and the public-hygiene check before each push.
 
 ## Owner's checks (on the pilot)
 
 1. Two windows, one bridge. *Lock Vaults* in the non-holding window: the bridge closes within 5 s. The other window does not take it.
-   Unlock in either window: the bridge comes back in that window. (F-M7-1)
-2. Lock, then restart VS Code (not Windows): the bridge stays closed until an unlock or *Reopen*. Lock, then *Restart* Windows: the
+   Unlock in the locked window: the bridge comes back there. The other window was never locked, so it has no unlock: *Open* there brings
+   it back. (F-M7-1)
+2. Lock, then restart VS Code (not Windows): the bridge stays closed until an unlock or *Open*. Lock, then *Restart* Windows: the
    bridge comes back by itself (Q9). (F-M7-6)
 3. Five restarts of VS Code with two windows: each time exactly one window logs *restoring*, and the other logs "kept by another window". (F-M7-7)
 4. An alias enabled in the non-holding window, then `creds ls` on the server: the probe line is read from the log. (F-M7-3)

@@ -20,6 +20,7 @@ function memoryFs(): HoldFs & { readonly files: Map<string, string>; broken?: st
     },
     writeAtomic: (file: string, text: string) => void files.set(file, text),
     remove: (file: string) => void files.delete(file),
+    removeIfUnchanged: (file: string, text: string) => void (files.get(file) === text && files.delete(file)),
   };
   return io;
 }
@@ -134,4 +135,48 @@ test('H: which keys a lock holds, by its cause', () => {
   assert.deepEqual(keysToHold('idle', owned, records, accountOf), { local: ['a:1'], corporate: [] });
   assert.deepEqual(keysToHold('person', owned, records, accountOf), { local: ['a:1', 'a:2', 'b:3'], corporate: [] });
   assert.deepEqual(keysToHold('corporate', owned, records, accountOf, 'a'), { local: ['a:1'], corporate: ['a:1', 'a:2'] });
+});
+
+test('H (review): a reboot reading does not remove a newer hold written after it read the old one', () => {
+  const io = memoryFs();
+  const holds = new BridgeHolds('/h', io);
+  holds.write(hold());
+  const [file] = [...io.files.keys()];
+  // Between this window's read and its removal, another window locks again: the newer hold stands at the name.
+  const read = io.readFile;
+  let raced = false;
+  io.readFile = (name: string) => {
+    const text = read(name);
+    if (name === file && !raced) {
+      raced = true;
+      // Written in the new boot: its uptime at the lock is below this reading's, so it is no reboot's to remove.
+      io.files.set(file, JSON.stringify(hold({ cause: 'person', uptimeAtLock: 100, lockedAt: 9_000 })));
+    }
+    return text;
+  };
+  holds.verdict(KEY, reading({ uptimeNow: 120 }));
+  assert.equal(JSON.parse(io.files.get(file!)!).lockedAt, 9_000, 'the newer hold is still there');
+});
+
+test('H (review): where a reboot is not read, an uptime below the lock\'s still proves a reset, so a person\'s act in this boot clears the hold here', () => {
+  const io = memoryFs();
+  const holds = new BridgeHolds('/h', io);
+  holds.write(hold({ uptimeAtLock: 600_000 }));
+  const linux = { rebootReadable: false, uptimeNow: 700 };
+  assert.equal(holds.verdict(KEY, reading(linux)).held, true, 'no act yet: held');
+  assert.equal(holds.verdict(KEY, reading({ ...linux, personActUptime: 650 })).held, false);
+  assert.equal(io.files.size, 1, 'a reading, not a removal');
+});
+
+test('H (review): after a claim, the hold this window\'s act cleared goes, so a reload restores again; one the act did not clear stays', () => {
+  const io = memoryFs();
+  const holds = new BridgeHolds('/h', io);
+  holds.write(hold());
+  holds.clearAfterClaim(KEY, reading());
+  assert.equal(io.files.size, 1, 'no act since the lock: the hold stays');
+  holds.clearAfterClaim(KEY, reading({ personActUptime: 5_500 }));
+  assert.equal(io.files.size, 0);
+  holds.write(hold({ cause: 'corporate', accountId: 'acct' }));
+  holds.clearAfterClaim(KEY, reading({ personActUptime: 5_500 }));
+  assert.equal(io.files.size, 1, 'a corporate hold is never cleared by a claim');
 });

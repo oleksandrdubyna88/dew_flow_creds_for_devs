@@ -27,6 +27,7 @@ function memoryHolds(failOn?: string): { readonly holds: BridgeHolds; readonly f
       files.set(file, text);
     },
     remove: (file) => void files.delete(file),
+    removeIfUnchanged: (file, text) => void (files.get(file) === text && files.delete(file)),
   };
   return { holds: new BridgeHolds('/h', io), files };
 }

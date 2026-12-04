@@ -47,6 +47,10 @@ export interface ScopedBridgeHost {
   readonly held?: (key: string) => HoldVerdict;
   /** A claim starts the idle clock if nothing started it, without touching the lock (§4.7, D18). */
   readonly armIdleClock?: () => void;
+  /** A claim succeeded: the hold this window's act had cleared goes, so a reload restores the bridge again. */
+  readonly claimed?: (key: string) => void;
+  /** Open is a person's act in this window: a lock's idle or person hold no longer stands here, so the beat keeps the bridge (§4.7). */
+  readonly personAct?: () => void;
 }
 
 /** The words the person sees once a bridge is open: what works on the server, and the one thing that does not. */
@@ -194,7 +198,7 @@ function connectionOf(
  * is open, for the caller's check of its real permissions on the server; `undefined` when it is not (the reason was shown).
  */
 export async function openScopedBridge(host: ScopedBridgeHost, accountId: string, node: { id: string; name: string }, details: EntityMetadata): Promise<{ readonly remotePath: string } | undefined> {
-  const picked = await pickScope(host, accountId, node);
+  const picked = await pickUnlessHeld(host, accountId, node);
   if (picked === undefined) {
     return undefined;
   }
@@ -206,7 +210,7 @@ export async function openScopedBridge(host: ScopedBridgeHost, accountId: string
   }
   host.refresh();
   if (opened !== undefined) {
-    void vscode.window.showInformationMessage(SCOPED_BRIDGE_OPEN(node.name, picked.ids.length));
+    toldOpen(host, entityKey(accountId, node.id), node.name, picked.ids.length);
   }
   return opened;
 }
@@ -218,7 +222,8 @@ export async function openScopedBridge(host: ScopedBridgeHost, accountId: string
  */
 export async function restoreScopedBridges(host: ScopedBridgeHost, optIns: Pick<BridgeOptIns, 'list'>): Promise<void> {
   for (const optIn of optIns.list()) {
-    await restoreOne(host, optIn);
+    // One record that fails (a refused rename on Windows, a file a scanner holds) is logged and does not stop the others (the M7 review).
+    await restoreOne(host, optIn).catch((error: unknown) => host.log(`the bridge ${optIn.accountId}:${optIn.serverId} was not restored: ${String(error)}`));
   }
 }
 
@@ -230,8 +235,12 @@ async function restoreOne(host: ScopedBridgeHost, optIn: OptIn): Promise<void> {
   }
   const details = node.details;
   const restored = await host.sessions.restore(key, () => connectScoped(host, optIn.accountId, { id: node.id, name: node.name }, details, false));
-  armedIf(host, restored);
+  armedIf(host, restored, key);
   host.log(restoredWords(restored, node.name));
+  // A lock in another window may have written its hold while this one claimed and connected: read it again (coai code review, 2026-12-04).
+  if (restored && heldHere(host, key, node.name)) {
+    await host.sessions.close(key);
+  }
 }
 
 /** Not kept here already, readable (the vault open), and not held by a lock. */
@@ -239,19 +248,44 @@ function restorable(host: ScopedBridgeHost, key: string, node: TreeNode | undefi
   return !host.sessions.has(key) && node?.details !== undefined && !heldHere(host, key, node.name);
 }
 
+/** An Open that succeeded: the hold this act cleared goes, and the person is told what works on the server. */
+function toldOpen(host: ScopedBridgeHost, key: string, name: string, count: number): void {
+  host.claimed?.(key);
+  void vscode.window.showInformationMessage(SCOPED_BRIDGE_OPEN(name, count));
+}
+
+/** The scope pick, unless the bridge stays held after Open's own person's act. */
+async function pickUnlessHeld(host: ScopedBridgeHost, accountId: string, node: { id: string; name: string }): ReturnType<typeof pickScope> {
+  return heldAtOpen(host, entityKey(accountId, node.id), node.name) ? undefined : pickScope(host, accountId, node);
+}
+
+/**
+ * What still holds after Open's own person's act: a corporate block, which no local act lifts. Open stops there, as the restore does
+ * (coai code review, 2026-12-04: Open must not bypass the hold).
+ */
+function heldAtOpen(host: ScopedBridgeHost, key: string, name: string): boolean {
+  host.personAct?.();
+  if (host.held?.(key).held !== true) {
+    return false;
+  }
+  void vscode.window.showWarningMessage(`The bridge to "${name}" stays closed: its account is blocked by the server. It opens again when the server lifts the block.`);
+  return true;
+}
+
 /** Clause 5: a bridge a lock holds is not restored by this window, and the log says what brings it back. */
 function heldHere(host: ScopedBridgeHost, key: string, name: string): boolean {
   if (host.held?.(key).held !== true) {
     return false;
   }
-  host.log(`the bridge to "${name}" is held by a lock: it comes back after an unlock or a touch of the vault in this window, Open, or a Windows restart`);
+  host.log(`the bridge to "${name}" is held by a lock: it comes back after an unlock or Open in this window, or a Windows restart`);
   return true;
 }
 
 /** A claim starts the idle clock (§4.7, D18). */
-function armedIf(host: ScopedBridgeHost, restored: boolean): void {
+function armedIf(host: ScopedBridgeHost, restored: boolean, key: string): void {
   if (restored) {
     host.armIdleClock?.();
+    host.claimed?.(key);
   }
 }
 

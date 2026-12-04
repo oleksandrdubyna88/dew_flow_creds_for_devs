@@ -1,6 +1,5 @@
 import * as nodePath from 'node:path';
-import type { HoldVerdict } from './bridgeHolds';
-import { heldWords } from './bridgeHoldWiring';
+import { type AgentHolds, type WindowHolds, heldWords, holdOnLock, windowHoldsOf } from './bridgeHoldWiring';
 import * as vscode from 'vscode';
 import { BoardWatch, type BoardFs, nodeBoardFs } from './bridgeBoard';
 import type { BridgeSessions } from './bridgeSessions';
@@ -56,6 +55,8 @@ export interface BridgeTree {
  * the tree. Rows are answered per call, never cached: a bridge that is reconnecting or waiting for the unlock is still held. The section
  * and the dot exist only with the new flow (§4.5): off, no window writes the board, and "none" beside an old-road bridge would be false.
  */
+export { windowHoldsOf };
+
 export function windowBridges(given: {
   readonly storageDir: string;
   readonly unlocked: () => boolean;
@@ -63,9 +64,9 @@ export function windowBridges(given: {
   readonly legacyOpen: (key: string) => boolean;
   readonly flowOn: boolean;
   readonly tree: BridgeTree;
-  /** Clause 5 for this window (`bridgeHolds.ts`): a beat closes a held bridge, and the row says it is held. */
-  readonly held?: (key: string) => HoldVerdict;
-}): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } | undefined; readonly closing: Set<string> } {
+  /** This window's holds (`bridgeHoldWiring.ts`): a beat closes a held bridge, the row says it is held, a lock writes them. */
+  readonly holds?: WindowHolds;
+}): { readonly onLock: () => void; readonly agentHolds: AgentHolds | undefined; readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } | undefined; readonly closing: Set<string> } {
   const { tree } = given;
   const closing = new Set<string>();
   const sessions = bridgeSessionsOf(given.storageDir, given.unlocked, (key, state) => {
@@ -73,13 +74,27 @@ export function windowBridges(given: {
     tree.refresh();
     // This window's own change reaches its Bridges section without waiting for the next read of the board.
     setTimeout(() => void board?.watch.poll().catch(() => undefined), 250);
-  }, given.held === undefined ? undefined : (key) => given.held?.(key).held === true);
+  }, heldOf(given.holds));
   // Off, no board is read at all: a row is offered Close only for what this window can close (`closeAnywhere` skips the board too).
   const board = given.flowOn ? startBridgeBoard(given.storageDir, () => tree.refresh()) : undefined;
-  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: watchOf(board), closing, heldWords: (key) => (given.held === undefined ? undefined : heldWords(given.held(key))) };
+  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: watchOf(board), closing, heldWords: heldWordsOf(given.holds) };
   tree.isBridged = (accountId, nodeId) => isBridgedAnywhere(views, accountId, nodeId);
   tree.bridgeSource = given.flowOn ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) } : undefined;
-  return { sessions, board, closing };
+  return { onLock: onLockOf(given.holds, sessions), agentHolds: given.holds?.agent, sessions, board, closing };
+}
+
+/** Clause 5 for the beat, or none (the flow off). */
+function heldOf(holds: WindowHolds | undefined): ((key: string) => boolean) | undefined {
+  return holds === undefined ? undefined : (key) => holds.verdict(key).held;
+}
+
+function heldWordsOf(holds: WindowHolds | undefined): (key: string) => string | undefined {
+  return (key) => (holds === undefined ? undefined : heldWords(holds.verdict(key)));
+}
+
+/** With the holds, every lock writes them first and closes what it holds (§4.7); without, a lock does what it did before. */
+function onLockOf(holds: WindowHolds | undefined, sessions: BridgeSessions): () => void {
+  return holds === undefined ? () => sessions.lockAll() : holdOnLock(holds.window, sessions);
 }
 
 /** Whether a bridge to the entry is held by ANY window of this PC: the row then offers Close, wherever it is looked at. */

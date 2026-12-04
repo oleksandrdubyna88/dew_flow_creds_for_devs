@@ -588,8 +588,11 @@ moved, and when that is not the holder it judged, it puts the folder back and ta
 holder file and renamed into place: a folder rename onto an existing folder fails there with `EPERM` (measured in VS Code's Node 24,
 2026-12-04), while Linux replaces an empty target, so Linux keeps the `mkdir` and the write. A claim made after a stale break
 (`Holding.broke`) waits one heartbeat and a second before a bridge serves (`bridgeSessions.ts`, `settled`): a third window's holder
-that was moved aside by mistake learns at that beat that it lost. What remains is a holder frozen past the TTL, which can be broken
-while it still works.
+that was moved aside by mistake learns at that beat that it lost. So does a claim on a free name while another window's `.stale-`
+folder younger than the TTL stands beside it (`markedIfBreaking`). A holder whose beat finds the lock is not its own (a frozen host
+that thawed, or a claim moved aside) closes its bridge at that beat and keeps the restore record (`onLost`). What remains is the window
+of one beat in which a holder frozen past the TTL and its successor both run, and, on the `mkdir` road (Linux), a break that moves a
+folder between another window's `mkdir` and its holder write, which leaves no owner until the next unlock or Open.
 
 #### The read side, added in the UI tail
 
@@ -4428,10 +4431,15 @@ first writes holds under `<storage>/bridges/holds/`, synchronously, then ends th
 owns whose hold was written, which lets the owner lock go; the restore record stays. `idle` holds the bridges this window owns,
 `person` every restore record, `corporate` that account's records in a `.corporate.hold` file of their own. Each window reads a hold
 for itself: it stands until a person acts in that window later than the lock (`VaultKeys.lastPersonActUptime`, set by an unlock a person
-can answer and by a touch; Open is one), compared on `os.uptime()`. A reboot on Windows (uptime lower than at the lock) removes it; a
-corporate hold goes only when the account's standing gate answers `''` again; Close removes both. A holder's beat reads the hold and
-closes a held bridge (so *Lock Vaults* in one window closes a bridge another window owns within a beat), the restore skips a held bridge,
-a claim arms the idle clock (`LockState.armIdleClock`), and the row reads "locked at <time>; unlock or Open here to bring it back".
+can answer and by a touch; Open is one), compared on `os.uptime()`. A reboot on Windows (uptime lower than at the lock) removes it.
+Where a reboot is not read (WSL, macOS), an uptime below the lock's still proves a reset, so any person's act in the new boot clears it
+in that window. A corporate hold is removed only by Close in this build: the standing a window reads is a cached policy, which can still
+say "active" after an eviction. A removal by a reading moves the file aside and puts back a newer hold another window wrote meanwhile
+(`removeIfUnchanged`); a hold that cannot be read is held. After a claim, a hold this window's act cleared is removed the same way
+(`clearAfterClaim`), so a reload restores the bridge again. A holder's beat reads the hold and closes a held bridge (so *Lock Vaults* in
+one window closes a bridge another window owns within a beat); the restore skips a held bridge and reads the hold again after its
+claim; Open stops at a corporate hold with a warning; a claim arms the idle clock (`LockState.armIdleClock`); a hold that cannot be
+written is a warning the person sees; and the row reads "locked at <time>; unlock or Open here to bring it back".
 
 ```mermaid
 flowchart LR
@@ -4443,6 +4451,7 @@ flowchart LR
   P[person's act in this window: unlock, touch, Open] -.clears for this window.-> H
   X[Windows restart: uptime below the lock's] -.removes.-> H
   K[Close] -.removes.-> H
+  A[claim after a clearing act] -.removes if unchanged.-> H
 ```
 
 *Close from any window.* A bridge this window holds closes as before. For one another window holds, this window writes
