@@ -22,6 +22,14 @@ interface FakeFs extends LockFs {
   clock: number;
 }
 
+/** A folder moves with its files, as on a real filesystem: the stale break reads what it moved (F-M7-7). */
+function moveFiles(files: Map<string, string>, from: string, to: string): void {
+  for (const [file, text] of [...files].filter(([name]) => name.startsWith(`${from}/`))) {
+    files.delete(file);
+    files.set(to + file.slice(from.length), text);
+  }
+}
+
 function fakeFs(): FakeFs {
   const dirs = new Set<string>();
   const files = new Map<string, string>();
@@ -51,6 +59,7 @@ function fakeFs(): FakeFs {
         dirs.add(to);
         made.set(to, made.get(from) ?? io.clock);
         made.delete(from);
+        moveFiles(files, from, to);
         return Promise.resolve();
       }
       const text = files.get(from);

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import { type BoardFs, nodeBoardFs, ownerFolderOf, takeCloseRequest, writeState } from './bridgeBoard';
 import { BridgeSession, type BridgeConnection, type SessionState } from './bridgeSession';
-import { HEARTBEAT_MS, type LockFs, WindowLock, nodeLockFs } from './windowLock';
+import { HEARTBEAT_MS, type Holding, type LockFs, WindowLock, nodeLockFs } from './windowLock';
 
 /**
  * The Remote Bridges of this window, one session each (change 11.1, the 72-hour slice, S2), and the rule that ONE window owns a bridge.
@@ -36,13 +36,13 @@ export function splitBridgeKey(key: string): { readonly accountId: string; reado
  * The production owner: a {@link WindowLock} per bridge, beaten every {@link HEARTBEAT_MS}, asked after each beat whether it is still ours.
  * While ours, each beat also reads the board's close request for this acquisition, and `publish` writes the state beside the lock.
  */
-export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), board: BoardFs = nodeBoardFs()): TakeOwnership {
+export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), board: BoardFs = nodeBoardFs(), wait: (ms: number) => Promise<void> = sleep): TakeOwnership {
   return async (key, onCloseRequest) => {
     await fs.promises.mkdir(ownersDir, { recursive: true });
     const folder = ownerFolderOf(ownersDir, key);
     const lock = new WindowLock(folder, io);
     const held = await lock.take();
-    if (held === undefined) {
+    if (held === undefined || !(await settled(lock, held, wait))) {
       return undefined;
     }
     let ours = true;
@@ -84,6 +84,27 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     };
   };
 }
+
+/**
+ * A holder that broke a stale lock waits one beat and a second before it serves, then asks again whether the lock is its own: a holder it
+ * moved aside by mistake (three windows at once, `windowLock.ts`) learns at that beat that it lost, so two never serve at once (F-M7-7).
+ */
+async function settled(lock: WindowLock, held: Holding, wait: (ms: number) => Promise<void>): Promise<boolean> {
+  if (held.broke !== true) {
+    return true;
+  }
+  await wait(BROKE_IN_WAIT_MS);
+  if (await lock.holds(held)) {
+    return true;
+  }
+  await lock.release(held);
+  return false;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** How long a holder that broke in waits before it serves: one heartbeat of the holder it may have moved, and a second. */
+export const BROKE_IN_WAIT_MS = HEARTBEAT_MS + 1_000;
 
 /**
  * The board's writer of one acquisition (F-M7-8): one write at a time, in order, so a later state never lands under an earlier one; only

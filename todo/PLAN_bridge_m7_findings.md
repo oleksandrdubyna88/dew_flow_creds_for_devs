@@ -112,8 +112,11 @@ lock still its own (nobody took it) and keeps its session.
    only after a break waits `HEARTBEAT_MS` + 1 s and checks `holds` again before its session connects. A window that is not frozen
    learns at that beat that it lost the lock and closes, so two bridges never serve at once except behind a frozen host, the residual
    race the header already states.
-4. **The holder write is fenced to its own folder.** `write` checks after its rename that `holder.json` reads back its own id.
-   `claim` turns a write that failed (the folder was moved) into `undefined`, not a throw.
+4. **A holder write into a moved folder (the `mkdir` road).** `claim` turns a write that failed because its folder was moved into
+   `undefined`, not a throw, and claims only when `holder.json` reads back its own id. *As built (2026-12-04):* a read-back cannot see
+   the other case, a write that lands in the folder now at the name and replaces that window's holder. That window is always one that
+   broke in, so the wait of step 3 is what protects it: it finds the lock is not its own and serves nothing. A test pins it. On Windows
+   (the place road) the case cannot happen.
 5. The header comment states the residual race as it now is.
 
 ### H — the hold (F-M7-1, F-M7-6), the slice's part of §4.7 and Q9
@@ -197,7 +200,8 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 
 ## Build order
 
-1. P1 (the rename probe) and RED tests for L. Then L.
+1. P1 (the rename probe) and RED tests for L. Then L. *Done 2026-12-04:* P1 measured `EPERM` for a folder renamed onto an existing
+   folder (empty or not) in VS Code's Node 24 on Windows, and Linux replaces an empty target; the race test is RED on main and green with L.
 2. RED tests for F, then F. T and D in the same branch.
 3. H: the hold store (pure, with the clock, the uptime and the files injected), the lock cause, clause 5, the beat's read, the row and
    *Reopen*, `armIdleClock`, all with tests.
