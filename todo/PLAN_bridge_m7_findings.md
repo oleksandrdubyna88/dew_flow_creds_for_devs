@@ -107,9 +107,14 @@ lock still its own (nobody took it) and keeps its session.
    - If not, the break moved a **live** claim. It renames that folder back to `dir`, makes no claim, and `take` answers `undefined`. If
      the rename back fails because a third window claimed in between, the folder aside stays in place. The victim finds out at its next
      beat (`holds` → false) and closes, and only one window owns the lock.
-3. **The holder write is fenced to its own folder.** `write` checks after its rename that `holder.json` reads back its own id.
+3. **A claim that came through a stale break waits before it serves.** With three windows, B can move A's live claim aside and a third
+   window C can claim the free name before B renames A's folder back. A then still runs until its next beat. So a `take` that succeeded
+   only after a break waits `HEARTBEAT_MS` + 1 s and checks `holds` again before its session connects. A window that is not frozen
+   learns at that beat that it lost the lock and closes, so two bridges never serve at once except behind a frozen host, the residual
+   race the header already states.
+4. **The holder write is fenced to its own folder.** `write` checks after its rename that `holder.json` reads back its own id.
    `claim` turns a write that failed (the folder was moved) into `undefined`, not a throw.
-4. The header comment states the residual race as it now is.
+5. The header comment states the residual race as it now is.
 
 ### H — the hold (F-M7-1, F-M7-6), the slice's part of §4.7 and Q9
 
@@ -135,6 +140,12 @@ lock still its own (nobody took it) and keeps its session.
 
   A `corporate` hold is cleared only when the account reads active again (`lockedReason === ''`) or on *Close*. A malformed hold or a
   failed uptime read means held.
+
+  **Clearing (a) is a reading, not a removal.** Each window decides for itself, at each evaluation, that the hold is older than its own
+  last person's act, and the file stays. A newer hold that another window writes has a larger `uptimeAtLock` and is held again at the
+  next evaluation, so no window can delete a hold it did not read. Only *Close* removes a hold file, and so does the sweep of a hold that
+  reads as from an earlier boot (b). A reboot that the uptime misses (the new boot has run longer than the old one had at the lock before
+  any window evaluates) reads as held, and the row offers *Reopen*. That miss fails toward held, as §4.7 decided, and it has a test.
 - **Arming the idle clock (D18):** `LockState.armIdleClock(now)` does `lastActivity ??= now` and nothing else. Every claim calls it, so a
   restored bridge on an untouched window still locks after `autoLockMinutes`.
 - **Triggers:** a restore runs at activation and at every unlock (as today), and also after a hold is cleared by a touch or by *Reopen*.
@@ -149,7 +160,9 @@ scope filter. The owner enables an alias in the non-holding window and runs `cre
 - for candidate (a), read the alias map from a file in the shared storage folder, as the restore records already do;
 - for candidate (b), show the person, when they enable an alias, that its entry is outside the open bridge's scope.
 
-Either fix is a follow-up commit on this plan's branch.
+Either fix is a follow-up commit on this plan's branch. If the probe shows both counts non-zero and `creds ls` still answers "no entry",
+neither candidate is the cause: the next step is a trace of the bridged `creds ls` from the server's request to the broker's answer, and
+F-M7-3 stays open until the alias shows in the server's listing.
 
 ### F — the frozen holder (F-M7-8 follow-up)
 
@@ -197,7 +210,8 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 - **L:**
   - W-race: two `WindowLock`s on one real folder with a stale holder. B's read is held between its decision and its rename while A
     completes its break and claim. After that, exactly one `take` returns a holding, and A's holder file is intact. RED on main.
-  - The rename back when a third window claimed: the victim's `holds` is false at the next beat.
+  - The rename back when a third window claimed: the victim's `holds` is false at the next beat, and the third window's session does
+    not connect before that beat (the wait of step 3), driven through `BridgeSessions` with three windows.
   - A write into a folder that was moved: `claim` answers `undefined`.
   - The same tests on `windows-latest` (CI) for the rename semantics.
 - **H:**
@@ -208,6 +222,8 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
     - a person's act later than the hold clears it;
     - an agent's call does not;
     - a reload does not;
+    - a newer hold written after a window's person's act is held again in that window (the file is never removed by a clear);
+    - a new boot that has run longer than the old one had at the lock reads as held, and *Reopen* clears it;
     - `uptime < uptimeAtLock` clears an `idle` or `person` hold on Windows;
     - under WSL the reading counts as held;
     - a malformed file counts as held.
@@ -230,8 +246,8 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 
 ## Definition of Done
 
-- L, H, F, T and D merged with their tests, each test RED before its fix. The A fix merged or recorded as not needed, with the probe's
-  reading.
+- L, H, F, T and D merged with their tests, each test RED before its fix. The A fix merged, with the probe's reading and the alias shown
+  in the server's `creds ls` on the owner's PC.
 - The owner's checks 1-5 pass on a pilot from the merged commit and are recorded in the parent's M7 record in the same turn.
 - The parent's findings F-M7-1, 3, 6 and 7 and the F-M7-8 follow-up each say "fixed by" with the PR. This plan moves to `research/` as
   IMPLEMENTED.
