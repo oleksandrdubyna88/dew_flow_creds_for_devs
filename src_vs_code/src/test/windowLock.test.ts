@@ -22,9 +22,13 @@ interface FakeFs extends LockFs {
   clock: number;
 }
 
-/** A folder moves with its files, as on a real filesystem: the stale break reads what it moved (F-M7-7). */
+/**
+ * A folder moves with its files, as on a real filesystem: the stale break reads what it moved (F-M7-7). The lock joins its file names with
+ * `path.join`, so on Windows the separator after the folder is `\` (the CI job on `windows-latest`).
+ */
 function moveFiles(files: Map<string, string>, from: string, to: string): void {
-  for (const [file, text] of [...files].filter(([name]) => name.startsWith(`${from}/`))) {
+  const inside = (name: string): boolean => name.startsWith(`${from}/`) || name.startsWith(`${from}\\`);
+  for (const [file, text] of [...files].filter(([name]) => inside(name))) {
     files.delete(file);
     files.set(to + file.slice(from.length), text);
   }

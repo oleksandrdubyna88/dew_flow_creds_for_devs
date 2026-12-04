@@ -123,7 +123,7 @@ test('held elsewhere and the holder\'s lock cannot be read: no-answer, never clo
     }
     return nodeBoardFs().readFile(file);
   };
-  const r = rig('close-elsewhere-unreadable');
+  const r = rig('close-elsewhere-unread');
   await hold(r.folder);
   const outcome = await closeAnywhereOf({ ...r.deps, board: { io: { ...r.deps.board!.io, readFile: unreadable }, watch: r.deps.board!.watch } })('acct', 'node-1');
   assert.equal(outcome, 'no-answer');
@@ -157,7 +157,7 @@ test('the key looked up on the board is accountId:nodeId, so another bridge on t
 
 test('no entry on this window\'s board yet, but a fresh lock in the owner folder: held elsewhere all the same (asked by the lock\'s id, restore record dropped when it goes)', async () => {
   let asked: unknown;
-  const r = rig('close-fresh-lock-no-entry', {
+  const r = rig('close-fresh-no-entry', {
     sleep: async () => {
       asked = JSON.parse(await fsp.readFile(path.join(r.folder, REQUEST_FILE), 'utf8')) as unknown;
       await fsp.rm(r.folder, { recursive: true, force: true });
@@ -171,7 +171,7 @@ test('no entry on this window\'s board yet, but a fresh lock in the owner folder
 });
 
 test('no entry and a stale lock (its holder is dead): nobody holds it, so this window\'s own Close answers', async () => {
-  const r = rig('close-stale-lock-no-entry', {}, false);
+  const r = rig('close-stale-no-entry', {}, false);
   await hold(r.folder, 'lock-7', T0 - 60_000);
   assert.equal(await r.close('acct', 'node-1'), 'not-open');
   assert.deepEqual(r.log.closeHere, ['acct:node-1']);
@@ -185,7 +185,7 @@ test('no entry on the board and the lock cannot be read: no-answer, this window 
     }
     return nodeBoardFs().readFile(file);
   };
-  const r = rig('close-no-entry-unreadable-lock', {}, false);
+  const r = rig('close-noentry-unread', {}, false);
   await hold(r.folder);
   const outcome = await closeAnywhereOf({ ...r.deps, board: { io: { ...r.deps.board!.io, readFile: unreadable }, watch: r.deps.board!.watch } })('acct', 'node-1');
   assert.equal(outcome, 'no-answer', 'whether another window holds it is not known: the bridge may well be open');
@@ -196,7 +196,7 @@ test('no entry on the board and the lock cannot be read: no-answer, this window 
 });
 
 test('no entry and a folder that is there with no holder.json (a take between its mkdir and its write): unknown, so this window closes nothing and no restore record goes', async () => {
-  const r = rig('close-no-entry-no-holder-file', {}, false);
+  const r = rig('close-noentry-noholder', {}, false);
   await fsp.mkdir(r.folder, { recursive: true });
   assert.equal(await r.close('acct', 'node-1'), 'no-answer');
   assert.deepEqual(r.log.closeHere, [], 'closeScoped would drop the restore record of a bridge another window is taking');
@@ -206,7 +206,7 @@ test('no entry and a folder that is there with no holder.json (a take between it
 
 test('no entry and an empty or broken holder.json: unknown, so this window closes nothing', async () => {
   for (const [i, text] of ['', 'not json', '{}'].entries()) {
-    const r = rig(`close-no-entry-broken-holder-${i}`, {}, false);
+    const r = rig(`close-noentry-broken-${i}`, {}, false);
     await fsp.mkdir(r.folder, { recursive: true });
     await fsp.writeFile(path.join(r.folder, HOLDER_FILE), text);
     assert.equal(await r.close('acct', 'node-1'), 'no-answer', JSON.stringify(text));

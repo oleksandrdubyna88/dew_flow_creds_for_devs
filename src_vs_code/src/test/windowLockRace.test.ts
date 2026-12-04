@@ -100,7 +100,8 @@ test('L: a fresh lock is still refused, and a stale one is still broken, on the 
 
 test('L: a holder write that lands in another window\'s folder (the mkdir road) leaves one holder, and the replaced one does not hold', async () => {
   const dir = path.join(ownedDir(scope, 'moved-write'), 'bridge-owners', 'lock');
-  const io = nodeLockFs();
+  // The mkdir road on every platform: on Windows `nodeLockFs` builds a claim aside and renames it into place, which this case is not.
+  const { placeDir: _onWindows, ...io } = nodeLockFs();
   let swapped = false;
   const moving: LockFs = {
     ...io,
