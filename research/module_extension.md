@@ -554,7 +554,7 @@ self-consistent and missing the person's data, which is why no sweep could ever 
 
 | module | what it owns |
 |---|---|
-| `windowLock.ts` | the lock: an atomic claim (a `mkdir`, or on Windows a finished claim moved into place), a heartbeat with the holder's process id, a stale break that checks what it moved, a fenced release |
+| `windowLock.ts` | the lock: an atomic claim (a `mkdir`, or on Windows a finished claim moved into place), a heartbeat with the holder's process id, a stale break that checks what it moved, a fenced release (the folder's removal retried while Windows reports a busy file) |
 | `leasedQueue.ts` | `SerialQueue` plus that lock; the wait, the skip, and the sweep's retry |
 | `leasedWrites.ts` | the only `vscode`-facing part: the status-bar notice, and the wiring |
 

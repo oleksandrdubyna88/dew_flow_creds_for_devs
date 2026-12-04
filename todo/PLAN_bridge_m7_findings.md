@@ -236,6 +236,11 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 - **The log's words** name only what brings a bridge back (an unlock or Open in this window, or a Windows restart); a touch starts no
   restore, so it is not named.
 - **T:** the TOTP check accepts only the codes of the periods between the moment before the viewer opened and now, so it cannot flake.
+- **The first run on `windows-latest`** (dispatched on the branch, 2026-12-04) found one product fault and three test faults. The
+  product fault: a lock folder's removal could fail with `ENOTEMPTY` while a file in it was still being written, so a Close could fail
+  now and then on Windows; it now retries the codes Windows answers for a busy file (`fsp.rm` with `maxRetries`). The test faults: the fake
+  filesystem kept `path.join`'s `\\` and the given `/` apart, one `mkdir`-road case took the Windows road, and six folder names were
+  over the owner limit there.
 - **Declined:** moving the settle wait into `WindowLock` for `leasedQueue` too. `leasedQueue` is not changed by this branch, and its race
   is the one main had; a follow-up below.
 

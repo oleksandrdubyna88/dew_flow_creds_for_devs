@@ -84,6 +84,9 @@ export const LOCK_TTL_MS = 15_000;
 /** How often a holder refreshes its timestamp. Comfortably inside the TTL, and not chatty. */
 export const HEARTBEAT_MS = 4_000;
 
+/** The removal of a lock folder: recursive, quiet when it is gone, and retried on the codes Windows answers while a file is busy. */
+const REMOVE_RETRIES = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
+
 /** What a holder was given — the fencing id, unique to this ACQUISITION and not to the window. */
 export interface Holding {
   readonly id: string;
@@ -373,7 +376,9 @@ export function nodeLockFs(): LockFs {
     siblings: (dir) => fsp.readdir(nodePath.dirname(dir)).catch(() => []),
     writeFile: (file, text) => fsp.writeFile(file, text, 'utf8'),
     readFile: (file) => fsp.readFile(file, 'utf8').then((text) => text as string | undefined, () => undefined),
-    remove: (dir) => fsp.rm(dir, { recursive: true, force: true }),
+    // On Windows a folder whose file is still being written or deleted (a heartbeat landing during a release, a scanner) refuses its
+    // rmdir with ENOTEMPTY, EBUSY or EPERM; Node retries exactly those (the CI run on `windows-latest`, 2026-12-04).
+    remove: (dir) => fsp.rm(dir, REMOVE_RETRIES),
     createdAt: (dir) => fsp.stat(dir).then((stat) => stat.birthtimeMs || stat.ctimeMs, () => undefined),
     now: () => Date.now(),
     pid: () => process.pid,

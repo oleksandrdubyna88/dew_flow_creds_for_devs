@@ -22,16 +22,20 @@ interface FakeFs extends LockFs {
   clock: number;
 }
 
-/**
- * A folder moves with its files, as on a real filesystem: the stale break reads what it moved (F-M7-7). The lock joins its file names with
- * `path.join`, so on Windows the separator after the folder is `\` (the CI job on `windows-latest`).
- */
+/** A folder moves with its files, as on a real filesystem: the stale break reads what it moved (F-M7-7). */
 function moveFiles(files: Map<string, string>, from: string, to: string): void {
-  const inside = (name: string): boolean => name.startsWith(`${from}/`) || name.startsWith(`${from}\\`);
-  for (const [file, text] of [...files].filter(([name]) => inside(name))) {
+  for (const [file, text] of [...files].filter(([name]) => name.startsWith(`${from}/`))) {
     files.delete(file);
     files.set(to + file.slice(from.length), text);
   }
+}
+
+/**
+ * One spelling for every path the fake keeps. The lock joins its file names with `path.join`, which on Windows writes `\` for every
+ * separator, the leading one too, while the folder it was given keeps `/` (the CI job on `windows-latest`).
+ */
+function same(path: string): string {
+  return path.replace(/\\/g, '/');
 }
 
 function fakeFs(): FakeFs {
@@ -42,7 +46,8 @@ function fakeFs(): FakeFs {
     dirs,
     files,
     clock: 1_000_000,
-    mkdir: (dir) => {
+    mkdir: (raw) => {
+      const dir = same(raw);
       // The whole primitive: creating an existing directory is a FAILURE, never a success — and it
       // fails with a CODE, because only that code means contention. Anything else is a real
       // filesystem problem and must not be mistaken for a peer.
@@ -54,10 +59,11 @@ function fakeFs(): FakeFs {
       return Promise.resolve();
     },
     writeFile: (file, text) => {
-      files.set(file, text);
+      files.set(same(file), text);
       return Promise.resolve();
     },
-    rename: (from, to) => {
+    rename: (rawFrom, rawTo) => {
+      const [from, to] = [same(rawFrom), same(rawTo)];
       if (dirs.has(from)) {
         dirs.delete(from);
         dirs.add(to);
@@ -74,14 +80,15 @@ function fakeFs(): FakeFs {
       files.set(to, text);
       return Promise.resolve();
     },
-    readFile: (file) => Promise.resolve(files.get(file)),
-    remove: (dir) => {
+    readFile: (file) => Promise.resolve(files.get(same(file))),
+    remove: (raw) => {
+      const dir = same(raw);
       dirs.delete(dir);
       made.delete(dir);
       [...files.keys()].filter((f) => f.startsWith(dir)).forEach((f) => files.delete(f));
       return Promise.resolve();
     },
-    createdAt: (dir) => Promise.resolve(made.get(dir)),
+    createdAt: (dir) => Promise.resolve(made.get(same(dir))),
     now: () => io.clock,
   };
   return io;
