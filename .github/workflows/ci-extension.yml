@@ -646,6 +646,11 @@ jobs:
       # `ssh.exe -V` under `bridgedSshEnv(process.env, 'win32')` (WN1), the same without PROGRAMDATA, recorded and not asserted (WN2), a child of
       # node that prints the NAMES of its environment beside two names the parent holds (WN3), and `--version` of each database client the image
       # carries (WN4; a client that is not there is a case skipped as "not measured", never a pass). Every case prints a `PW1 <case>` line first.
+      # On Windows a folder rename onto an existing folder fails with EPERM (measured 2026-12-04), so a claim is built aside and renamed
+      # into place (`windowLock.ts`, `placeDirOnWindows`): these run that road on real files, which Linux never takes.
+      - name: The bridge's owner lock, stale break and holds on Windows (a claim renamed into place)
+        run: node --test out/test/windowLock.test.js out/test/windowLockRace.test.js out/test/bridgeHolds.test.js out/test/bridgeHoldWiring.test.js out/test/bridgeCloseAnywhere.test.js out/test/bridgeSessions.test.js
+
       - name: Bridged environment on Windows (ssh.exe -V, the child's names, the database clients)
         run: node --test out/test/bridgedEnvWindows.test.js
 

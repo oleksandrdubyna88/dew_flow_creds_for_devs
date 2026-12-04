@@ -273,7 +273,8 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
   - The rename back when a third window claimed: the victim's `holds` is false at the next beat, and the third window's session does
     not connect before that beat (the wait of step 3), driven through `BridgeSessions` with three windows.
   - A write into a folder that was moved: `claim` answers `undefined`.
-  - The same tests on `windows-latest` (CI) for the rename semantics.
+  - The same tests on `windows-latest` (CI) for the rename semantics. *As built:* a step of `ci · extension`'s `runner-windows` job runs the lock, race, hold and
+    Close tests there.
 - **H:**
   - The hold written before the close. A crash after the hold leaves a hold.
   - `idle` holds only the bridges this window owns; `person` holds every record; `corporate` uses its own file and is never cleared by
