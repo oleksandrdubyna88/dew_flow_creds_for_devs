@@ -247,7 +247,12 @@ boundary is then not in the set. The fix: the set is `now - 1500`, `now` and `no
 ## Follow-ups (not in this plan)
 
 - A corporate hold lifted by a policy read newer than the hold (§4.7 clause 4).
-- `leasedQueue`: a taker that broke in waits a beat, as the bridge does.
+- `leasedQueue`: a taker that broke in waits a beat, as the bridge does. *Note (2026-12-04):* the wait alone does not close this race
+  for `leasedQueue`. The bridge's wait works because the moved holder closes its bridge at its next beat (`onLost`). A `leasedQueue`
+  holder whose claim was moved keeps running its write: its beat only stops refreshing. So the fix needs a way for that holder to stop
+  or for the taker to see it still working (for example, the breaker keeps the moved claim folder when its put-back fails, and a taker
+  waits while a young `.stale-` folder with a live holder stands beside the name). Design this with the follow-up, not as a copy of
+  the bridge's wait.
 - The `mkdir` road (Linux): a break that moves a folder between another window's `mkdir` and its holder write leaves no owner for one
   TTL. The bridge comes back at the next unlock or Open; Windows uses the place road and is not affected.
 
