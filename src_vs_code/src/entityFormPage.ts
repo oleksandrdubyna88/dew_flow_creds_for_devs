@@ -19,6 +19,8 @@ import { initialDependencyRows } from './depGraph';
 import { accessMask, answersLadder, answersPolicy, normalizeMcpAccess } from './mcpAccess';
 import { MCP_SWITCHES, mcpAskHtml, mcpBarHtml, mcpSetSentence } from './mcpSwitches';
 import { FORM_SECTIONS } from './formSections';
+import { MAX_WINDOW_MS } from './allowWindows';
+import { ALLOW_WINDOW_MS } from './agentConsent';
 
 /**
  * The read-only footer under the MCP switches (T24b): every OTHER way an agent can reach this
@@ -129,6 +131,13 @@ function scriptLanguageOptions(current: string | undefined): string {
     (l) => `<option value="${l.id}" ${l.id === (current ?? 'bash') ? 'selected' : ''}>${l.label}</option>`,
   ).join('');
 }
+
+/**
+ * How long an allow window lets a signing request through unasked, for the forward-agent hint (#259). Read from
+ * the constants the agent enforces, so the hint cannot drift from them. The agent cannot yet tell a forwarded
+ * request from a local one (#271), so a forwarded request rides the same windows as a local one.
+ */
+const FORWARD_WINDOWS_TEXT = `${ALLOW_WINDOW_MS / 60_000} minutes for any signature, up to ${MAX_WINDOW_MS.login / 3_600_000} hours for SSH logins`;
 
 /**
  * The extra words the Type selector adds to a kind's own label.
@@ -344,7 +353,7 @@ export function renderHtml(options: EntityFormOptions): string {
     <p class="hint">Space-separated labels, shown on the row and matched by the filter.</p>
     <div class="check"><input id="agentForward" type="checkbox" ${d?.agentForward === true ? 'checked' : ''}>
       <label for="agentForward">Forward the SSH agent (<code>-A</code>)</label></div>
-    <p class="hint">Lets the remote host use your keys through the agent — needed to <code>git clone</code> from there. It also means anyone with root on that host can ask your agent to sign while you are connected; with this extension's agent, each such request still asks you.</p>
+    <p class="hint">Lets the remote host use your keys through the agent — needed to <code>git clone</code> from there. It also means anyone with root on that host can ask your agent to sign while you are connected — with this extension's agent each request asks you, except inside an allow window, where it signs without asking (${FORWARD_WINDOWS_TEXT}).</p>
     ${
       options.hasStoredHostKey
         ? `<label>Pinned host key</label>

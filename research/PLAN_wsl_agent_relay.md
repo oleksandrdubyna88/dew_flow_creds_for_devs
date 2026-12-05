@@ -98,7 +98,7 @@ not the socket's mode:
 - the socket is 0600 and lives in `/run/user/<uid>` when it exists, `/tmp` otherwise;
 - the relay is **opt-in and explicit** — it does not start itself.
 
-`ssh -A` from inside WSL onward to a remote host is a further hop and keeps D1's existing warning.
+`ssh -A` from inside WSL onward to a remote host is a further hop and keeps D1's existing warning (the hint under the *Forward the SSH agent (-A)* checkbox, made exact in #259; see `module_extension.md`).
 
 ## Build order
 
