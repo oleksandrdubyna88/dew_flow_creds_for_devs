@@ -729,13 +729,13 @@ test('the_form_hints_at_the_token_and_calls_the_wiring', () => {
   assert.equal(script.split('function updatePreview').length - 1, 1, 'one preview function, not a copy beside the moved one');
 });
 
-/** The hint paragraph under the forward-agent checkbox of an SSH entry's form, tags stripped. */
+/** The hint paragraph under the forward-agent checkbox of an SSH entry's form, as HTML (the phrases read have no tags). */
 function forwardAgentHint(): string {
   const html = renderHtml(options({ lockedKind: 'ssh' } as Partial<EntityFormOptions>));
   const after = html.slice(html.indexOf('for="agentForward"'));
   const hint = /<p class="hint">([\s\S]*?)<\/p>/.exec(after);
   assert.ok(hint, 'a hint paragraph follows the forward-agent checkbox');
-  return hint[1].replace(/<[^>]+>/g, '');
+  return hint[1];
 }
 
 test('the_forward_agent_hint_says_the_remote_host_can_sign_without_asking_inside_an_allow_window', () => {
