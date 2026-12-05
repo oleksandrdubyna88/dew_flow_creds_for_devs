@@ -6,11 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — a lock that a corporate server causes closes the open forms
+### Fixed
 
-When a corporate server deactivated the account, the vaults were locked but any open entry form stayed on screen with its
-text, secret included. Now every lock closes the open forms: the idle timer, *Lock Vaults*, a deactivation and any other.
-The *Lock Vaults* message still says how many forms it closed.
+- **Every vault lock closes the open entry forms.** When a corporate server deactivated the account, the vaults were locked
+  but any open entry form stayed on screen with its text, secret included. Now every lock closes the open forms: the idle
+  timer, *Lock Vaults*, a deactivation and any other. The *Lock Vaults* message still says how many forms it closed (#258).
+- **The *Forward the SSH agent (-A)* hint no longer says every request asks you.** Inside an allow window the agent signs without
+  asking, so the hint now says that the remote host can ask your agent to sign while you are connected, and that inside an allow
+  window it does so without asking: for 10 minutes for any signature, up to 12 hours for SSH logins (#259). The agent cannot yet
+  tell a forwarded request from a local one (#271), so a forwarded request rides the same windows.
 
 ## [1.25.0] — 2026-12-03 — Changed — the idle auto-lock is 12 hours; a green account icon while unlocked; Decline All; a new Remote Bridge flow, built and kept off
 

@@ -5702,6 +5702,13 @@ it asserts the negative half — that the MSYS client `PATH` would have given **
 either half turns it red with the real symptom (`Could not open a connection to your authentication
 agent`). Shared rule: *A measure you have not OBSERVED working is a comment*.
 
+**The checkbox's hint tells what forwarding gives the remote host** (#259). It lives in `entityFormPage.ts`, under
+*Forward the SSH agent (-A)*: anyone with root on that host can ask the agent to sign while the person is connected;
+each request asks, except inside an allow window, where it signs without asking. The window lengths in the sentence
+are read from `ALLOW_WINDOW_MS` and `MAX_WINDOW_MS.login`, so the text follows the agent. The agent cannot yet tell a
+forwarded request from a local one (open issue #271), so a forwarded request rides the same windows as a local one,
+including the long login windows; a test in `entityFormPage.test.ts` pins the sentence.
+
 
 ### The git transport (0.58.0)
 
