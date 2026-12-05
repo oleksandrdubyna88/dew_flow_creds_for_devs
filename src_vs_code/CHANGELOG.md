@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A request waiting behind the *Allow longer…* list is no longer refused when the list times out.** When the five
+  minutes ran out while the length list was open, the SSH agent refused every request waiting for that key and said
+  "A signing prompt … is still open from an earlier request — answer or close it", although the list is meant to go away
+  by itself. Now the timeout asks VS Code to close the list, the next request is asked once the list has ended, and no
+  notice appears; if the list is still there after two seconds, the old refusal and notice apply. A prompt that cannot be
+  closed (the first dialog) behaves as before, and nothing is ever signed by the request that timed out (#280).
 - **Every vault lock closes the open entry forms.** When a corporate server deactivated the account, the vaults were locked
   but any open entry form stayed on screen with its text, secret included. Now every lock closes the open forms: the idle
   timer, *Lock Vaults*, a deactivation and any other. The *Lock Vaults* message still says how many forms it closed (#258).
