@@ -24,7 +24,8 @@ import type { EntityMetadata, TreeNode } from './types';
 
 /** The agent, as the reconciler needs it — `SshAgentManager` satisfies it. */
 export interface AgentSide {
-  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string }>;
+  /** The served keys; `generation` is new on every serve, so a key served again under the same id is told apart. */
+  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string; generation: number }>;
   /** Whether a key is served from this keychain slot — answered from an index, never by walking the keys. */
   servesSlot(secretKey: string): boolean;
   retire(entityId: string): { name: string; fingerprint: string; windowed: boolean } | undefined;
@@ -42,7 +43,8 @@ export interface StorageSide {
   updateDetailsFields(accountId: string, id: string, fields: Partial<EntityMetadata>): Promise<void>;
 }
 
-type Refusal = { ok: false; reason: string; changed?: true };
+/** Why a key was not served: `changed` — read again; `pin` — the entry or its value is under an entry PIN, which an automatic read never asks. */
+export type Refusal = { ok: false; reason: string; changed?: true; pin?: true };
 export type Served = { ok: true; fingerprint: string } | Refusal;
 
 /** A key retired by a write of its slot, waiting for its replacement to be read. */
@@ -111,7 +113,7 @@ export function servable<K>(
   storage: Pick<StorageSide, 'getNode' | 'getAccount'>,
   accountId: string,
   details: EntityMetadata,
-  parsed: { ok: true; key: K } | { ok: false; reason: string },
+  parsed: { ok: true; key: K } | Refusal,
   written: boolean,
   closed: boolean,
 ): { ok: true; key: K } | Refusal {
@@ -140,6 +142,38 @@ export function markedButUnloaded(
   );
 }
 
+/** The refusal of a `load` whose key was removed while the agent's socket was still opening: nothing is published for it (#257). */
+export function removedWhileStarting(name: string): Refusal {
+  return { ok: false, reason: `"${name}" was removed from the SSH agent while it was starting, so it is not served.` };
+}
+
+/**
+ * Re-load every key an account marks `sshAgent` that is not served and not in the Trash — at startup (no call follows a sync).
+ * A key that stopped being loadable is said once, in the agent's log: it must not open a modal at every window start.
+ */
+export async function loadMarkedKeys(
+  marked: ReadonlyArray<{ accountId: string; details: EntityMetadata }>,
+  load: (accountId: string, details: EntityMetadata) => Promise<Served>,
+  log: (line: string) => void,
+): Promise<number> {
+  let loaded = 0;
+  for (const { accountId, details } of marked) {
+    const result = await load(accountId, details);
+    if (result.ok) {
+      loaded += 1;
+    } else {
+      log(`could not load "${details.name}": ${result.reason}`);
+    }
+  }
+  return loaded;
+}
+
+/** A bundle apply's two edges (`ProfileScope.apply`): while one writes an account, a replaced key of that account waits to be read. */
+const APPLY_EDGE: Readonly<Record<'begins' | 'ended', (applying: Set<string>, accountId: string) => unknown>> = {
+  begins: (applying, accountId) => applying.add(accountId),
+  ended: (applying, accountId) => applying.delete(accountId),
+};
+
 /** `work`, or a rejection once `ms` have passed — the timer is always cleared, and `work` is left to finish on its own. */
 function withinBound<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -157,6 +191,11 @@ export class KeyReconciler {
   private readonly queuedReads = new Set<string>();
   /** The keys one event has let go so far, for the one notice that event gives. */
   private readonly went: Array<{ name: string; why: Gone }> = [];
+  /**
+   * Accounts a bundle apply is writing now. A replaced key of one is read only when the apply has ended — also when it failed —
+   * so it is opened with the details the apply left: a slot can be written before the entry's PIN mark is.
+   */
+  private readonly applying = new Set<string>();
   /**
    * The async context this object was made in — outside every writer's lease. A task started from an event would inherit
    * the context of the write that emitted it, and a mark-clearing write made there would nest in that writer's lease
@@ -203,6 +242,16 @@ export class KeyReconciler {
   }
 
   /**
+   * The agent was disposed with its window: a read still under way decides nothing. Its answer clears no mark, says nothing and
+   * unloads nothing — a closed agent is no verdict on a key, which is served again at the next start.
+   */
+  stop(): void {
+    this.waiting.clear();
+    this.queuedReads.clear();
+    this.applying.clear();
+  }
+
+  /**
    * A keychain word alone (no tree or slot scope from this window) matters only when it is the private-key slot of a key that
    * is served or waiting to be read again — every other secret of the vault changes often and says nothing about a key.
    */
@@ -227,12 +276,20 @@ export class KeyReconciler {
 
   private decide(change: ProfileChange): void {
     this.agent.noteChange(change); // always: a read of a key not served yet must still see its slot written
+    this.noteApply(change);
     if (!this.worthChecking(change)) {
       return;
     }
     this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key));
     this.dropWaitingThatLeft(change);
     this.waitingNamed(change).forEach(([id]) => this.enqueueRead(id));
+  }
+
+  /** An apply began or ended in this account. Its end is a tree change too: the walk that follows queues the waiting keys' reads. */
+  private noteApply({ accountId, apply }: ProfileChange): void {
+    if (accountId !== undefined && apply !== undefined) {
+      APPLY_EDGE[apply](this.applying, accountId);
+    }
   }
 
   /** A re-read of this key, unless one is already queued and has not begun: it reads whatever is stored when it starts. */
@@ -365,16 +422,31 @@ export class KeyReconciler {
   private async settleOne(id: string): Promise<void> {
     const entry = this.waiting.get(id);
     if (entry !== undefined) {
-      await this.read(id, entry).catch((error: unknown) => this.unverified(id, entry, error));
+      await this.read(id, entry).catch((error: unknown) => this.unverified(id, entry, error, false));
     }
   }
 
-  private unverified(id: string, entry: Waiting, error: unknown): void {
+  /**
+   * A read that failed or never answered. Owned per ATTEMPT: when a load served the key after the attempt began (*Add to SSH
+   * Agent*), that load owns the key and this one revokes nothing and says nothing. Otherwise the key goes, and is unloaded,
+   * which is what makes `load` refuse the late answer.
+   */
+  private unverified(id: string, entry: Waiting, error: unknown, superseded: boolean): 'done' {
     if (this.waiting.get(id) !== entry) {
-      return; // the key was removed (and maybe added again) or a newer reconciliation owns it: drop this old read, touch nothing
+      return 'done'; // the key was removed (and maybe added again) or a newer reconciliation owns it: drop this old read, touch nothing
+    }
+    if (superseded) {
+      this.waiting.delete(id);
+      return 'done';
     }
     this.cannotServe(id, entry, `its stored key could not be verified (${String(error)})`, 'unchecked');
     this.agent.unload(id); // the read may still answer after this: unloading is what makes `load` refuse it
+    return 'done';
+  }
+
+  /** The generation the agent serves this key at now, if it serves it. */
+  private servedGeneration(id: string): number | undefined {
+    return this.agent.loadedOf(undefined).find((key) => key.entityId === id)?.generation;
   }
 
   /** Step 2 for one key: read it again, up to {@link READS} times while newer writes keep making the read stale. */
@@ -388,11 +460,30 @@ export class KeyReconciler {
   }
 
   private async readOnce(id: string, entry: Waiting): Promise<'again' | 'done'> {
-    if (this.waiting.get(id) !== entry) {
-      return 'done'; // unloaded by someone, or a newer reconciliation owns the key: nothing is left to serve
+    if (!this.mayRead(id, entry)) {
+      return 'done';
     }
     const details = this.storage.getNode(entry.accountId, id)?.details;
-    return details === undefined ? this.entryWent(id, entry) : this.verdict(id, entry, await withinBound(this.agent.load(entry.accountId, details), this.readTimeoutMs));
+    return details === undefined ? this.entryWent(id, entry) : this.attempt(id, entry, details);
+  }
+
+  /**
+   * Whether this reconciliation may read the key now: not when someone unloaded it or a newer reconciliation owns it, and not
+   * while an apply still writes its account — the apply's end reads it again.
+   */
+  private mayRead(id: string, entry: Waiting): boolean {
+    return this.waiting.get(id) === entry && !this.applying.has(entry.accountId);
+  }
+
+  /** One read of the key, within the bound; what superseded it is judged against the generation served when it began. */
+  private async attempt(id: string, entry: Waiting, details: EntityMetadata): Promise<'again' | 'done'> {
+    const before = this.servedGeneration(id);
+    try {
+      return this.verdict(id, entry, await withinBound(this.agent.load(entry.accountId, details), this.readTimeoutMs));
+    } catch (error) {
+      const now = this.servedGeneration(id);
+      return this.unverified(id, entry, error, now !== undefined && now !== before);
+    }
   }
 
   /** The entry went while its key waited to be read: that is a deletion, not "its key changed". */
@@ -408,7 +499,7 @@ export class KeyReconciler {
     } else if (result.changed === true) {
       return 'again';
     } else {
-      this.cannotServe(id, entry, result.reason, 'unusable');
+      this.cannotServe(id, entry, result.reason, result.pin === true ? 'pin' : 'unusable');
     }
     return 'done';
   }

@@ -10,12 +10,17 @@
  * is a change of the profile that names no slot (an account's removal, finished here or by a later sweep), and
  * `secretKey` is a write of a keychain slot that this window did not make — or the keychain's word of one it did (no
  * account is known then). A change with none of them is a write of the tree only.</p>
+ *
+ * <p>`apply` brackets a bundle apply (sync, restore, import): `begins` before its first write and `ended` after its last,
+ * also when it failed. Both are tree changes otherwise. Between them the tree and the slots of the account are half
+ * written: an entry's details (its PIN mark) can still be the old ones while its slot already holds the new value.</p>
  */
 
 /** What a write touched beyond the tree. */
 export interface ProfileScope {
   readonly entityId?: string;
   readonly whole?: true;
+  readonly apply?: 'begins' | 'ended';
 }
 
 export interface ProfileChange extends ProfileScope {
@@ -31,6 +36,10 @@ export type FaultReporter = (error: unknown) => void;
 
 /** The scope of a change that names no slot — an account's removal. */
 export const WHOLE_PROFILE: ProfileScope = Object.freeze({ whole: true });
+
+/** The two edges of a bundle apply. */
+export const APPLY_BEGINS: ProfileScope = Object.freeze({ apply: 'begins' });
+export const APPLY_ENDED: ProfileScope = Object.freeze({ apply: 'ended' });
 
 export class ProfileChanges {
   private readonly listeners = new Map<ProfileListener, FaultReporter>();

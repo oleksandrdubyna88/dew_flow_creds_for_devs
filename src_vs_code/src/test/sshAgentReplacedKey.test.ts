@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { stored } from '../storedSecret';
 import { realPrivateKey, unanswered } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
+import { ACCOUNT, marked, promptShown, rig, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
 
 /**
  * #257, the gap between a key being retired and its replacement being read — what a person or a lock can do in it.
@@ -134,9 +134,7 @@ test('S5 a signature held at its prompt while the key is replaced is refused whe
   const modal = unanswered();
   r.w.answers.push(modal.answer);
   const asking = r.gate().confirm({ entityId: 'k', name: 'k', fingerprint: 'x' }, { kind: 'auth' });
-  while (r.w.dialogs.length === 0) {
-    await new Promise((done) => setImmediate(done)); // the prompt is on screen
-  }
+  await promptShown(r, asking);
 
   const bundle = await r.storage.exportBundle(ACCOUNT);
   await r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: { ...bundle.privateKeys, k: realPrivateKey() } }); // an apply replaces the key mid-prompt
@@ -162,6 +160,21 @@ test('D1 a read that answers after the window closed serves nothing', async () =
   assert.equal(result.ok, false);
   assert.equal(r.agent.isLoaded('k'), false, 'no key was served by a manager that is gone');
   assert.equal(r.w.server(), undefined, 'and no agent was started for it');
+});
+
+test('D2 the window closing while a replaced key is read again is a cancellation: the mark stays, so the key is served at the next start', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const held = r.keychain.hold(slotOf('k'));
+
+  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey())); // a good key: the re-read would serve it
+  await held.reached;
+  r.agent.dispose(); // the window is closing
+  held.release();
+  await r.settled();
+
+  assert.equal(r.agent.isLoaded('k'), false, 'nothing is served by a manager that is gone');
+  assert.equal(marked(r, 'k'), true, 'a closed agent is no verdict on the key: its mark is not cleared');
 });
 
 test('M2 Remove from SSH Agent in the gap is not undone by the read that was under way', async () => {

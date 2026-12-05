@@ -1,8 +1,10 @@
+import * as assert from 'node:assert/strict';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { EntityMetadata, TreeNode } from '../types';
 import { StoredSecret, stored } from '../storedSecret';
 import type { ProfileListener } from '../profileChanges';
 import { privateKeySecretKey } from '../secretKeys';
+import { parseSshPrivateKey } from '../sshKeyParse';
 import type { SshAgentWiringDeps } from '../sshAgentWiring';
 import type { StorageManager } from '../storageManager';
 import { FakeServer, SIGNED_BYTES, World, agentEnv, realPrivateKey, storageDir, watchSecret, world } from './sshAgentWorld';
@@ -32,6 +34,40 @@ export async function startUpSweep(r: Rig): Promise<{ served: number; slotReads:
   r.keychain.reads.length = 0;
   const served = await r.agent.loadMarked();
   return { served, slotReads: r.keychain.reads.filter((key) => key.endsWith(':sshPrivateKey')) };
+}
+
+/** The fingerprint a key text is served with — read from the parser the agent uses, never guessed. */
+export function fingerprintOf(pem: string): string {
+  const parsed = parseSshPrivateKey(pem);
+  assert.ok(parsed.ok, 'the fixture is a key the parser accepts');
+  return parsed.key.fingerprint;
+}
+
+/** How long a test waits for a signing prompt to appear before it says the dialog did not appear. */
+const PROMPT_WAIT_MS = 2_000;
+
+/**
+ * Wait until the signing prompt of `asking` is on screen — the first of: the dialog appeared, the request was answered
+ * (it never asked), the wait ran out. The last two fail with "the dialog did not appear"; a loop on the dialogs alone would
+ * spin until the runner's global timeout when the request is refused before any dialog.
+ */
+export async function promptShown(r: Rig, asking: Promise<boolean>): Promise<void> {
+  let stop = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const shown = (async (): Promise<string> => {
+    while (!stop && r.w.dialogs.length === 0) {
+      await new Promise((next) => setImmediate(next));
+    }
+    return 'shown';
+  })();
+  const answered = asking.then(() => 'the request was answered first', () => 'the request failed first');
+  const late = new Promise<string>((done) => (timer = setTimeout(() => done(`nothing within ${PROMPT_WAIT_MS} ms`), PROMPT_WAIT_MS)));
+  const first = await Promise.race([shown, answered, late]);
+  stop = true;
+  clearTimeout(timer);
+  if (r.w.dialogs.length === 0) {
+    assert.fail(`the dialog did not appear: ${first}`);
+  }
 }
 
 /** What the suites ask of the storage. */

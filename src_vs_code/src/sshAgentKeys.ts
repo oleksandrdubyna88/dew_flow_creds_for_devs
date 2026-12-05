@@ -3,6 +3,8 @@ import { AgentKey } from './sshAgentServer';
 import { ParsedSshKey, parseSshPrivateKey } from './sshKeyParse';
 import { materializedKeyPath } from './materializedKeys';
 import type { OpenedSecret } from './secretOpener';
+import { pinFieldRefusal } from './pinGate';
+import type { StoredSecret } from './storedSecret';
 import { signForAgent } from './sshAgentSign';
 
 /**
@@ -39,9 +41,19 @@ export function parsedKey(content: string | undefined, name: string): { ok: true
   return parsed.ok ? { ok: true, key: parsed.key } : { ok: false, reason: `"${name}" cannot be served: ${parsed.reason}` };
 }
 
-/** The opened stored key, parsed — a stop (a refusal, a declined PIN) comes back as its own reason. */
-export function keyFromOpened(opened: OpenedSecret, name: string): { ok: true; key: ParsedSshKey } | { ok: false; reason: string } {
-  return opened.kind === 'stopped' ? { ok: false, reason: opened.reason } : parsedKey(opened.value, name);
+/**
+ * The opened stored key, parsed — a stop (a refusal, a declined PIN) comes back as its own reason, marked `pin` when the entry
+ * or the value read is under an entry PIN (`pinFieldRefusal`, the automatic opener's own test): the key is not broken, it needs its PIN.
+ */
+export function keyFromOpened(
+  opened: OpenedSecret,
+  owner: { readonly name: string; readonly pinProtected?: boolean },
+  stored: StoredSecret | undefined,
+): { ok: true; key: ParsedSshKey } | { ok: false; reason: string; pin?: true } {
+  if (opened.kind !== 'stopped') {
+    return parsedKey(opened.value, owner.name);
+  }
+  return pinFieldRefusal(owner, stored) === '' ? { ok: false, reason: opened.reason } : { ok: false, reason: opened.reason, pin: true };
 }
 
 /**

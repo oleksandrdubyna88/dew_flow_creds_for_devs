@@ -70,7 +70,7 @@ import { signsWithSha1 } from './sshAgentSign';
 import { LoadedKey, keyFromOpened, removeSocketFile, signingFor } from './sshAgentKeys';
 import type { ProfileChange } from './profileChanges';
 import { SlotStamps } from './slotStamps';
-import { KeyReconciler, markedButUnloaded, servable } from './sshAgentReconcile';
+import { AgentSide, KeyReconciler, Served, loadMarkedKeys, markedButUnloaded, removedWhileStarting, servable } from './sshAgentReconcile';
 import { StorageManager } from './storageManager';
 import { EntityMetadata, TreeNode } from './types';
 
@@ -241,21 +241,25 @@ export class SshAgentManager implements vscode.Disposable {
     accountId: string,
     details: EntityMetadata,
     open: SecretOpener = automaticOpenerFor(this.storage, accountId),
-  ): Promise<{ ok: true; fingerprint: string } | { ok: false; reason: string; changed?: true }> {
+  ): Promise<Served> {
     const stamp = this.stamps.of(accountId, details.id); // before the read: a write of THIS slot, or an unload, while it runs makes what was read stale (#257)
-    const opened = await open(details, await this.storage.getPrivateKey(accountId, details.id), undefined);
+    const stored = await this.storage.getPrivateKey(accountId, details.id);
+    const opened = keyFromOpened(await open(details, stored, undefined), details, stored);
     // No await from here to `serve`: the entry is still there, outside the Trash, its slot was not written or unloaded meanwhile, and the window is open.
-    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp, this.disposed);
+    const parsed = servable(this.storage, accountId, details, opened, this.stamps.of(accountId, details.id) !== stamp, this.disposed);
     if (!parsed.ok) {
       return parsed;
     }
-    this.serve(accountId, details, parsed.key);
+    const generation = this.serve(accountId, details, parsed.key);
     await this.ensureStarted();
+    if (this.generationOf(details.id) !== generation) {
+      return removedWhileStarting(details.name); // unloaded (or replaced) while the socket opened: this load did not serve it (#257)
+    }
     this.log(`loaded "${details.name}" (${parsed.key.fingerprint})`);
     return { ok: true, fingerprint: parsed.key.fingerprint };
   }
 
-  private serve(accountId: string, details: EntityMetadata, key: ParsedSshKey): void {
+  private serve(accountId: string, details: EntityMetadata, key: ParsedSshKey): number {
     // A key loaded again under the same id replaces the old object, which must stop signing at once.
     this.keys.get(details.id)?.revoke();
     // And it is a new generation: it inherits no window, however it got here (first load, re-load, restart).
@@ -271,6 +275,7 @@ export class SshAgentManager implements vscode.Disposable {
       identity: { publicBlob: key.publicBlob, comment: details.name },
       ...signingFor(key, details.name, (line) => this.log(line)),
     });
+    return this.generations;
   }
 
   /**
@@ -314,8 +319,8 @@ export class SshAgentManager implements vscode.Disposable {
   }
 
   /** The keys served for one account (every account when none is named), by entity id — what a reconciliation walks. */
-  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string }> {
-    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner, name }) => ({ entityId, accountId: owner, name }));
+  loadedOf(accountId: string | undefined): ReturnType<AgentSide['loadedOf']> {
+    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner, name, generation }) => ({ entityId, accountId: owner, name, generation }));
   }
 
   /** Whether a key is served from this keychain slot — by name, with no walk of the keys. */
@@ -386,20 +391,9 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.get(entityId)?.name ?? entityId;
   }
 
-  /** Re-load every key an account marks `sshAgent` — at startup (no call follows a sync). */
-  async loadMarked(): Promise<number> {
-    let loaded = 0;
-    for (const { accountId, details } of markedButUnloaded(this.storage, (id) => this.keys.has(id))) {
-      const result = await this.load(accountId, details);
-      if (result.ok) {
-        loaded += 1;
-      } else {
-        // Said once, in the channel: a key that stopped being loadable must not open a modal
-        // at every window start.
-        this.log(`could not load "${details.name}": ${result.reason}`);
-      }
-    }
-    return loaded;
+  /** Re-load every key an account marks `sshAgent` — at startup (no call follows a sync); a failure is said once, in the log (`loadMarkedKeys`). */
+  loadMarked(): Promise<number> {
+    return loadMarkedKeys(markedButUnloaded(this.storage, (id) => this.keys.has(id)), (accountId, details) => this.load(accountId, details), (line) => this.log(line));
   }
 
   private async ensureStarted(): Promise<void> {
@@ -421,6 +415,15 @@ export class SshAgentManager implements vscode.Disposable {
       log: (message) => this.log(message),
     });
     await server.listen();
+    this.publish(server, socketPath);
+  }
+
+  /** The socket is open: publish it — unless every key went while it opened (Remove, or the window closed): then it closes (#257). */
+  private publish(server: SshAgentServer, socketPath: string): void {
+    if (this.keys.size === 0) {
+      server.dispose();
+      return;
+    }
     this.server = server;
     // Every terminal opened afterwards finds the agent with no configuration at all.
     this.envCollection.replace('SSH_AUTH_SOCK', socketPath);
@@ -694,6 +697,7 @@ export class SshAgentManager implements vscode.Disposable {
     if (decision.window === undefined) {
       return decision.allow;
     }
+    this.checkAgainstVault(arrival.key.entityId); // trashed by another window while the prompt was open: unloaded NOW, so no window opens (#257)
     return this.openWindow(arrival.key, ticket, decision.window, { grantedAt, grantedAtMono });
   }
 
@@ -777,17 +781,11 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.has(details.sshKeyEntityId ?? details.id);
   }
 
-  /** Every served key object stops signing — before the map forgets them. */
-  private revokeAll(): void {
-    for (const key of this.keys.values()) {
-      key.revoke();
-    }
-  }
-
   dispose(): void {
     this.disposed = true;
+    this.reconciler.stop(); // a read still under way decides nothing about a key now (#257)
     this.turns.clear();
-    this.revokeAll();
+    this.keys.forEach((key) => key.revoke()); // every served key object stops signing — before the map forgets them
     this.keys.clear();
     this.windows.set(NO_WINDOWS);
     this.windows.dispose();

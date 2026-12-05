@@ -43,17 +43,22 @@ interface Recorded {
   nodes: Map<string, TreeNode>;
   /** The keys the fake agent serves now. */
   loaded: Set<string>;
+  /** The generation of each served key: a key served again under the same id is a new one ({@link servedAgain}). */
+  generations: Map<string, number>;
   /** How many times the reconciler walked the served keys (`loadedOf`) and asked the slot index (`servesSlot`). */
   walks: { loadedOf: number; servesSlot: number };
 }
 
 function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { updateDetailsFields?: StorageSide['updateDetailsFields'] } = {}): Setup {
-  const record: Recorded = { loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [], nodes: new Map(ids.map((id) => [id, nodeOf(id)])), loaded: new Set(ids), walks: { loadedOf: 0, servesSlot: 0 } };
+  const record: Recorded = {
+    loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [], nodes: new Map(ids.map((id) => [id, nodeOf(id)])), loaded: new Set(ids),
+    generations: new Map(ids.map((id) => [id, 1])), walks: { loadedOf: 0, servesSlot: 0 },
+  };
   const holder: { reconciler?: KeyReconciler } = {}; // the agent's `unload` tells the reconciler, as the real one does
   const agent: AgentSide = {
     loadedOf: () => {
       record.walks.loadedOf += 1;
-      return [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId }));
+      return [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId, generation: record.generations.get(entityId) ?? 0 }));
     },
     servesSlot: (secretKey) => {
       record.walks.servesSlot += 1;
@@ -87,6 +92,12 @@ function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { up
 }
 
 const written = (id: string): { accountId: string; entityId: string } => ({ accountId: ACCOUNT, entityId: id });
+
+/** *Add to SSH Agent* served the key again, as a new generation — the person's own load, which tells the reconciler nothing. */
+function servedAgain(s: Setup, id: string): void {
+  s.loaded.add(id);
+  s.generations.set(id, (s.generations.get(id) ?? 0) + 1);
+}
 
 test('C1 one key\'s slow re-read does not hold another key\'s', { timeout: 3000 }, async () => {
   const slow = deferred<Served>();
@@ -130,6 +141,28 @@ test('C8 the notice names the next step that fits the failure: fix a key that is
   assert.match(never.told[0], /could not be checked/);
   assert.match(never.told[0], /Try Add to SSH Agent again/);
   assert.doesNotMatch(never.told[0], /Fix the key/);
+
+  const pin = setup(['k'], () => Promise.resolve({ ok: false, reason: '"k" is protected with its own PIN, so it cannot be used automatically.', pin: true }));
+  pin.reconciler.onChange(written('k'));
+  await pin.reconciler.settled();
+  assert.match(pin.told[0], /needs its PIN/, 'a key under an entry PIN is not called broken');
+  assert.match(pin.told[0], /Add to SSH Agent and enter the PIN/);
+  assert.doesNotMatch(pin.told[0], /Fix the key/);
+});
+
+test('C11 a reconciler stopped with its window acts on no read that answers afterwards: no mark cleared, nothing said, nothing unloaded', async () => {
+  const late = deferred<Served>();
+  const s = setup(['k'], () => late.promise);
+
+  s.reconciler.onChange(written('k')); // retired, its re-read under way
+  await tick();
+  s.reconciler.stop(); // the agent is disposed with its window
+  late.resolve({ ok: false, reason: '"k" was not served: the SSH agent was closed with its window.' });
+  await s.reconciler.settled();
+
+  assert.deepEqual(s.marksCleared, [], 'a closed agent is no verdict on the key');
+  assert.deepEqual(s.told, []);
+  assert.deepEqual(s.unloaded, []);
 });
 
 test('C2b an OLD read that times out leaves alone a key the person removed and added again meanwhile', { timeout: 3000 }, async () => {
@@ -145,6 +178,21 @@ test('C2b an OLD read that times out leaves alone a key the person removed and a
   assert.deepEqual(s.unloaded, [], 'the old read does not unload what it does not own');
   assert.equal(s.loaded.has('k'), true, 'the key the person added is still served');
   assert.deepEqual(s.told, [], 'and nobody is told about a read that no longer matters');
+});
+
+test('C2c a read attempt that times out after Add to SSH Agent served the key again revokes nothing: the later load owns the key', { timeout: 3000 }, async () => {
+  const never = deferred<Served>();
+  const s = setup(['k'], () => never.promise);
+
+  s.reconciler.onChange(written('k')); // the key is replaced: retired, its re-read hangs
+  await tick();
+  servedAgain(s, 'k'); // the person adds it meanwhile: no Remove, so the reconciler still waits on its own read
+  await s.reconciler.settled(); // that read gives up at the bound
+
+  assert.deepEqual(s.unloaded, [], 'the timeout of a superseded attempt does not unload the key the person added');
+  assert.equal(s.loaded.has('k'), true);
+  assert.deepEqual(s.told, [], 'nobody is told about a read that no longer decides anything');
+  assert.deepEqual(s.marksCleared, [], 'and the mark the Add set stays');
 });
 
 test('C7 a keychain change that is no served key\'s slot walks nothing; a served key\'s slot, and every tree or whole-profile change, are still checked', async () => {

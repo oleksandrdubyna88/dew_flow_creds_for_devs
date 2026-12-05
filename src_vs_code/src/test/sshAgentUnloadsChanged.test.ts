@@ -149,6 +149,10 @@ test('U8 a key written under an entry PIN is let go without a prompt', async () 
   assert.equal(r.agent.isLoaded('k'), false);
   assert.match(r.w.logs.join('\n'), /protected with its own PIN/);
   assert.deepEqual(r.w.dialogs, [], 'an automatic path never prompts');
+  const notice = r.w.infos.join('\n');
+  assert.match(notice, /needs its PIN/, 'the person is told the key is fine and needs its PIN');
+  assert.match(notice, /Add to SSH Agent/, 'and where to give it');
+  assert.doesNotMatch(notice, /Fix the key/, 'a PIN-protected key is not broken');
 });
 
 test('U9 a rename, a field, a move or the mark itself changes nothing: same object, same window, no key read', async () => {

@@ -77,6 +77,8 @@ export interface World {
   windowName: string | undefined;
   /** The settings a `workspace.getConfiguration().get` reads, by bare key; unset reads the caller's fallback. */
   settings: Record<string, unknown>;
+  /** Set by a test to hold the stub socket's `listen()` open: called when it is reached, and the socket opens when it settles. */
+  listenHeld?: () => Promise<void>;
   /** Change a setting and tell every `onDidChangeConfiguration` listener, as VS Code does. */
   changeSetting(key: string, value: unknown): void;
 }
@@ -265,8 +267,8 @@ export function world(options: {
     }
 
     listen(): Promise<void> {
-      this.listening = true;
-      return Promise.resolve();
+      const opened = (): void => void (this.listening = true);
+      return w.listenHeld === undefined ? Promise.resolve(opened()) : w.listenHeld().then(opened);
     }
 
     dispose(): void {

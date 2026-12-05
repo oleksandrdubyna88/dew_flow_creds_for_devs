@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
-import { FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
 import { EscrowShareWrap } from './orgEscrowShareWrap';
@@ -942,12 +942,10 @@ export class StorageManager implements vscode.Disposable {
     return this.writes.run(() => this.applyBundle(accountId, incoming));
   }
 
-  private async applyBundle(accountId: string, incoming: BackupBundle): Promise<void> {
-    try {
-      await this.applyChecked(accountId, incoming);
-    } finally {
-      this.touch(accountId); // however it ended: whoever serves a key checks the tree as it now is (#257)
-    }
+  private applyBundle(accountId: string, incoming: BackupBundle): Promise<void> {
+    this.touch(accountId, APPLY_BEGINS); // before the first write: a key re-read in this account waits for the end (#257)
+    // However it ended: whoever serves a key checks the tree as it now is, and reads a replaced key with the details it left (#257).
+    return this.applyChecked(accountId, incoming).finally(() => this.touch(accountId, APPLY_ENDED));
   }
 
   private async applyChecked(accountId: string, incoming: BackupBundle): Promise<void> {

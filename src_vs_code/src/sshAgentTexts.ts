@@ -252,12 +252,17 @@ export function accountGoneNotice(names: readonly string[]): string {
   return `${names.length === 1 ? '1 key is' : `${names.length} keys are`} no longer served by the SSH agent: the account ${names.length === 1 ? 'it belongs' : 'they belong'} to was removed (${namesOf(names)}).`;
 }
 
-/** Why a changed key was let go: its new value `unusable` (not a key, cleared, PIN-sealed), or the read could not be `unchecked` (timed out, kept changing, failed). */
-export type UnservedCause = 'unusable' | 'unchecked';
+/**
+ * Why a changed key was let go: its new value `unusable` (not a key, cleared, damaged), the entry or the value under an entry
+ * `pin` (the key may be fine; an automatic read never asks for the PIN), or the read could not be `unchecked` (timed out, kept
+ * changing, failed).
+ */
+export type UnservedCause = 'unusable' | 'unchecked' | 'pin';
 
 const UNSERVED_TAIL: ReadonlyMap<UnservedCause, string> = new Map<UnservedCause, string>([
   ['unusable', 'its key changed and the new value cannot be used without asking. The reason is in "CredsForDevs: SSH Agent". Fix the key, then use Add to SSH Agent.'],
   ['unchecked', 'its key changed and the new value could not be checked. The reason is in "CredsForDevs: SSH Agent". Try Add to SSH Agent again.'],
+  ['pin', 'its key changed and the entry is protected with its own PIN, so the new key needs its PIN and the agent never asks for one on its own. Use Add to SSH Agent and enter the PIN.'],
 ]);
 
 /** A stored key changed (or vanished) and cannot be served, so the agent let it go (#257); the next step fits the cause, the reason is in the agent's log. */

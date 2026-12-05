@@ -41,6 +41,27 @@ test('E2 another window stores key B while a load reads key A: A is not served (
   assert.equal(r.agent.isLoaded('k'), false);
 });
 
+test('E4 Remove from SSH Agent while the agent is still opening its socket: the load refuses, the socket closes, and nothing is published', async () => {
+  const r = await rig();
+  const details = await r.add('k');
+  let reached = (): void => undefined;
+  let open = (): void => undefined;
+  const atListen = new Promise<void>((done) => (reached = done));
+  r.w.listenHeld = () => (reached(), new Promise<void>((done) => (open = done)));
+
+  const loading = r.agent.load(ACCOUNT, details); // the key is read and served, then the socket starts to listen, held
+  await atListen;
+  r.agent.unload('k'); // the person removes it: the agent has no socket yet to stop
+  open();
+
+  const result = await loading;
+  assert.equal(result.ok, false, 'the load does not say it served a key that is gone');
+  assert.match(result.ok ? '' : result.reason, /removed from the SSH agent while it was starting/);
+  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(r.w.env.SSH_AUTH_SOCK, undefined, 'no terminal is pointed at an agent with no key');
+  assert.equal(r.gate().listening, false, 'the socket that opened was closed again');
+});
+
 test('E3 an entry moved to the Trash while a load reads its key: the key is not served (guard: the vault re-check in servable)', async () => {
   const r = await rig();
   const details = await r.add('k');

@@ -49,6 +49,42 @@ test('S1c an apply over 20 other entries reads no private-key slot of them, and 
   assert.equal(r.agent.isLoaded('k'), false, 'the slot somebody holds was read, and its drop was told');
 });
 
+test('S1d an apply that replaces the key with one in the clear AND puts the entry under a PIN never serves it without the PIN', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const old = r.served('k');
+  const bundle = await r.storage.exportBundle(ACCOUNT);
+
+  await r.storage.importBundle(ACCOUNT, {
+    ...bundle,
+    nodes: bundle.nodes.map((n) => (n.id === 'k' && n.details !== undefined ? { ...n, details: { ...n.details, pinProtected: true } } : n)),
+    privateKeys: { ...bundle.privateKeys, k: realPrivateKey() }, // K2, in the clear, under an entry that now claims a PIN
+  });
+  await r.settled();
+
+  assert.equal(r.storage.getNode(ACCOUNT, 'k')?.details?.pinProtected, true, 'the apply really protected the entry');
+  assert.equal(signs(old), false, 'K1 was revoked when its slot was written');
+  assert.equal(r.agent.isLoaded('k'), false, 'K2 is not served: the entry now asks for its PIN, and an automatic read never asks');
+  assert.deepEqual(r.w.dialogs, [], 'nothing prompted');
+  assert.match(r.w.logs.join('\n'), /protected with its own PIN/, 'the reason is the PIN, read with the entry as the apply left it');
+});
+
+test('S1e an apply that ends with an unchanged key re-reads nothing: the key keeps its object and its window', async () => {
+  const r = await rig();
+  await r.serve('k');
+  await r.openWindow('k');
+  const old = r.served('k');
+  const bundle = await r.storage.exportBundle(ACCOUNT);
+  r.keychain.reads.length = 0;
+
+  await r.storage.importBundle(ACCOUNT, { ...bundle, nodes: bundle.nodes.map((n) => (n.id === 'k' ? { ...n, name: 'renamed' } : n)) });
+  await r.settled();
+
+  assert.equal(r.served('k'), old, 'the very object');
+  assert.equal(windowOpen(r, 'k'), true, 'and its window');
+  assert.equal(r.keychain.reads.filter((key) => key === slotOf('k')).length, 1, 'the apply\'s own compare read the slot, and nothing read it again');
+});
+
 test('S1 a sync that drops a key from an entry that stays unloads it', async () => {
   const r = await rig();
   await r.serve('k');
