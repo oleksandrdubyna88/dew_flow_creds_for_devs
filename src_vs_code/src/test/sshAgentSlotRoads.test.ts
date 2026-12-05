@@ -19,7 +19,8 @@ after(() => scope.close());
  * - it calls the storage's own writers (`.setPrivateKey(`, `.deletePrivateKey(`) — the road itself, listed so that a NEW
  *   object that offers the same writers has to be looked at —
  *
- * and fails on any file that is not listed with its reason, naming file and line.
+ * and fails on any file that is not listed with its reason, and on any listed file whose number of sites is not the one
+ * that was looked at, naming the file.
  */
 
 const SRC = path.join(__dirname, '..', '..', 'src');
@@ -27,22 +28,35 @@ const SRC = path.join(__dirname, '..', '..', 'src');
 /** What a line of source looks like when it is a way to write (or to name the key of) a private-key slot. */
 const ROADS = /\b(?:privateKeySecretKey|entitySecretKeys)\s*\(|\bSECRET_KINDS\b|\.\s*(?:setPrivateKey|deletePrivateKey)\s*\(|\b(?:setPrivateKey|deletePrivateKey)\s*:/g;
 
-/** Every module that reaches the slot, and why that is safe. Paths are relative to `src`, with `/`. */
-const KNOWN: Readonly<Record<string, string>> = {
-  'secretKeys.ts': 'defines the builders',
-  'storageManager.ts': 'getPrivateKey reads; setPrivateKey and deletePrivateKey write through putSecret and dropSecret, which touch with the entity id; the apply tells each slot it wrote',
-  'secretMaps.ts': 'the apply stores and drops through `storeSecretMaps` and `dropAbsentKinds`, whose callback `applyChecked` points at touch with the entity id',
-  'sshAgentReconcile.ts': 'compares a foreign keychain event with the slot of a served key; writes nothing',
-  'slotStamps.ts': 'names a slot to count a change against it; writes nothing',
-  'orphanSweep.ts': 'deletes the secrets of entities already gone from the tree, a change the agent heard when the tree was written',
-  'secretKinds.ts': 'lists what the extension can generate; writes nothing',
-  'entitySlots.ts': 'the slot table: its writers call the storage writers, which touch',
-  'entryWriter.ts': 'the entry write funnel: calls the storage writers, which touch',
-  'applyFormSecrets.ts': 'the form save: calls the storage writers, which touch',
-  'shareImport.ts': 'an accepted share: calls the storage writers, which touch',
-  'importCommands.ts': 'an import: calls the storage writers, which touch',
-  'syncPinRule.ts': 'decides what a merge may carry; writes nothing',
+/**
+ * Every module that reaches the slot: how many sites the sweep finds in it — each one looked at and sanctioned, so a NEW
+ * site in a listed file turns the guard red as a new file does — and why they are safe. Paths are relative to `src`, with `/`.
+ */
+const KNOWN: Readonly<Record<string, { sites: number; why: string }>> = {
+  'secretKeys.ts': { sites: 3, why: 'defines the builders' },
+  'storageManager.ts': { sites: 4, why: 'getPrivateKey reads; setPrivateKey and deletePrivateKey write through putSecret and dropSecret, which touch with the entity id; the apply tells each slot it wrote' },
+  'secretMaps.ts': { sites: 7, why: 'the apply stores and drops through `storeSecretMaps` and `dropAbsentKinds`, whose callback `applyChecked` points at touch with the entity id' },
+  'sshAgentReconcile.ts': { sites: 2, why: 'compares a foreign keychain event with the slot of a served key; writes nothing' },
+  'slotStamps.ts': { sites: 2, why: 'names a slot to count a change against it; writes nothing' },
+  'orphanSweep.ts': { sites: 1, why: 'deletes the secrets of entities already gone from the tree, a change the agent heard when the tree was written' },
+  'secretKinds.ts': { sites: 5, why: 'lists what the extension can generate; writes nothing' },
+  'entitySlots.ts': { sites: 3, why: 'the slot table: its writers call the storage writers, which touch' },
+  'entryWriter.ts': { sites: 4, why: 'the entry write funnel: calls the storage writers, which touch' },
+  'applyFormSecrets.ts': { sites: 3, why: 'the form save: calls the storage writers, which touch' },
+  'shareImport.ts': { sites: 1, why: 'an accepted share: calls the storage writers, which touch' },
+  'importCommands.ts': { sites: 2, why: 'an import: calls the storage writers, which touch' },
+  'syncPinRule.ts': { sites: 2, why: 'decides what a merge may carry; writes nothing' },
 };
+
+/** The files whose number of sites is not the one listed (or that are not listed): `file (found n, listed m)`. */
+export function unsanctioned(sites: readonly string[], known: Readonly<Record<string, { sites: number }>> = KNOWN): string[] {
+  const found = new Map<string, number>();
+  sites.forEach((site) => {
+    const file = site.slice(0, site.lastIndexOf(':'));
+    found.set(file, (found.get(file) ?? 0) + 1);
+  });
+  return [...found].filter(([file, count]) => known[file]?.sites !== count).map(([file, count]) => `${file} (found ${count}, listed ${known[file]?.sites ?? 0})`);
+}
 
 /** Source with comments blanked out (offsets and line breaks kept, so a match still has its line). */
 export function withoutComments(text: string): string {
@@ -66,8 +80,17 @@ function roadsIn(file: string, name: string): string[] {
 }
 
 test('every module that reaches a private-key slot is one the agent\'s event covers', () => {
-  const unknown = slotRoads(SRC).filter((site) => KNOWN[site.slice(0, site.lastIndexOf(':'))] === undefined);
-  assert.deepEqual(unknown, [], `a module reaches a private-key slot and the agent may not hear of its writes: ${unknown.join(', ')}`);
+  const unknown = unsanctioned(slotRoads(SRC));
+  assert.deepEqual(unknown, [], `a module reaches a private-key slot by a site nobody sanctioned, and the agent may not hear of its writes — look at it, then list it: ${unknown.join(', ')}`);
+});
+
+test('a NEW site in a file that is already listed is not sanctioned by the file\'s row (companion: the count is pinned, not only the name)', () => {
+  const listed = { 'shareImport.ts': { sites: 1 } };
+  assert.deepEqual(unsanctioned(['shareImport.ts:10'], listed), [], 'the one site that was looked at');
+  assert.deepEqual(unsanctioned(['shareImport.ts:10', 'shareImport.ts:90'], listed), ['shareImport.ts (found 2, listed 1)'], 'a second direct write in the same file');
+  assert.deepEqual(unsanctioned(['other.ts:1'], listed), ['other.ts (found 1, listed 0)'], 'a file that is not listed');
+  const real = slotRoads(SRC);
+  assert.deepEqual(unsanctioned([...real, 'shareImport.ts:99999']), ['shareImport.ts (found 2, listed 1)'], 'against the real list');
 });
 
 test('the scan finds the roads it knows, and the list holds no module the scan does not see (companion: it is not blind, and not stale)', () => {
