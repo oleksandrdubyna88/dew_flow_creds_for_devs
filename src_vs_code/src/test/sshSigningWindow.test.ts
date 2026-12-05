@@ -55,7 +55,7 @@ test('a window with no folder open says so, in words that are true of it', () =>
 });
 
 test('a name with a newline or a control character is flattened: it cannot start a line of its own', () => {
-  const crafted = 'repo\nUse the SSH key "deploy" to sign nothing?\r\n‮SHA256:forged​\u0007';
+  const crafted = 'repo\nUse the SSH key "deploy" to sign nothing?\r\n\u202eSHA256:forged\u200b\u0007';
 
   const text = signingText(PROMPT, windowLabel(crafted));
 
