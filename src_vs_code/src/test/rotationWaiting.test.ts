@@ -29,7 +29,7 @@ async function vault(s: Sinks = sinks()): Promise<StorageManager> {
 }
 
 function target(): EntityFlagTarget {
-  return { historyById: new Map(), passwordIds: new Set(), urlIds: new Set(), invalidConfigIds: new Set(), waitingIds: new Set(), refresh: () => undefined };
+  return { historyById: new Map(), passwordIds: new Set(), urlIds: new Set(), loginIds: new Set(), invalidConfigIds: new Set(), waitingIds: new Set(), refresh: () => undefined };
 }
 
 test('the flags walk names the entry with a value waiting, and drops index entries whose item or entry is gone', async () => {
