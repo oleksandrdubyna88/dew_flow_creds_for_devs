@@ -68,7 +68,7 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   'commands/exportCommand.ts#chooseForm#showQuickPick#1': PERSON,
   'commands/exportCommand.ts#plainForm#showWarningMessage#1': PERSON,
   'commands/exportCommand.ts#save#showSaveDialog#1': PERSON,
-  'commands/folderRunCommand.ts#ask#showWarningMessage#1': PERSON,
+  'commands/folderRunCommand.ts#askParts#showWarningMessage#1': PERSON,
   'commands/keyCommands.ts#registerKeyCommands#showQuickPick#1': PERSON,
   'commands/keyCommands.ts#registerKeyCommands#showQuickPick#2': PERSON,
   'commands/keyCommands.ts#registerKeyCommands#showWarningMessage#1': PERSON,

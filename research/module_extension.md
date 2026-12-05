@@ -2234,10 +2234,24 @@ refusal (the entry's OS, or a pinned shell this window cannot reach, `entryOpenR
 rows that passed everything before it, since only those would share a terminal); then `open` when a live terminal of the name
 exists in ANY shell (`liveTerminalsOfEntry`, because the pinned road's same-shell find would call another shell's terminal
 free), else `run`. Names and lines come from `details.name` and `resolveCommand`, never `executableLine` or `.commandArgs`.
-The cap is 32 rows WITH a line, `run` plus `open`, because `Close Open Terminals and Run` can type all of them and the modal
-shows all of them; a question over 4,000 characters, counted as it would be shown (escapes and `(new)` included), is refused the
-same way, naming the count (`beforeAsking`). Both numbers are chosen, not measured: from memory a native dialog does not scroll,
-which is the parent's hand check 8. Rows with no line do not count, and a folder with nothing to type says so
+One question holds at most 32 rows WITH a line, `run` plus `open`, and 4,000 characters counted as it is shown (escapes and `(new)`
+included); both numbers are chosen, not measured: from memory a native dialog does not scroll, which is the parent's hand check 8.
+A folder over either is NOT refused (#430, `PLAN_folder_run_pages.md`): `folderRunPages.ts` (pure) asks it in parts. `folderPages`
+tries the whole question (`folderQuestion`) first; when it fits it is the one question, byte for byte. Otherwise the items (the `run`
+rows, the `open` rows, the not-run rows, the subfolder names, in that order) are packed greedily and consecutively, each part within
+both caps as rendered, measured with a four-digit marker (`(part 9999 of 9999)`) so that whether a row fits does not depend on the
+number of parts. A part is titled `Run the entries of "F"? (part 2 of 4)` and says that nothing is typed until every part is accepted;
+each carries `READ_EACH_LINE` and the `(new)` note for its own lines; a section's numbering continues across parts (33 starts the second
+part of a run of 40). The last part alone carries `NOT_AWAITED` and the closing paragraph (and, when the folder's name was cut in the
+title at 60 characters, the whole name once); when that tail does not fit with the items left, it is a part of its own with no line on it.
+The earlier parts offer `Next`, the last the single question's buttons: the run is chosen once, on the last part. `fitRows` runs before
+the question: a row whose line alone on a part still exceeds 4,000 characters becomes a not-run row (`its line is N characters, too long
+to show in one question`), never cut, never typed; if every line row goes, `beforeAsking` reports the names and reasons with no modal
+(`beforeAsking` now stops only an empty folder or a folder with no line). A not-run name, reason or subfolder name that fits no part
+alone is cut with an explicit `… (N more characters)`; a line never is, and `folderPages` throws on a plan with such a line that did
+not go through `fitRows`. `folderRunCommand.ts` builds the snapshot and every part's text in one tick, shows the parts in turn, ends
+the click on a dismissal or an answer that is not a button of the part, and reaches `runChosen` only from the last part: the trust,
+chain, re-check and send are unchanged. Rows with no line do not count, and a folder with nothing to type says so
 with no modal. **The modal is always shown** (decision C), however trusted every line is: it lists each line whole, `(new)`
 before the name for a line not approved before on this machine (not one never run: trust is saved at approval, before the chain, so a line whose chain is then declined loses it), the rows that will not run and why, the subfolders, and what each
 button does. Approving trusts each typed line, one at a time (`trustCommand` reads and rewrites the whole list, so a
@@ -2245,7 +2259,7 @@ button does. Approving trusts each typed line, one at a time (`trustCommand` rea
 typed is the string that was approved (`row.line`, resolved once at the plan), so an entry edited while the modal sits changes
 nothing. Every name, line, reason and folder name that is SHOWN, in the modal and in the report, goes through
 `escapeControl` (`transitSecretReport.ts`: a vault that sync and Accept Share fill can hold a newline in a name,
-and one click vouches for up to 32 lines, so a name must not draw a row of its own); what is typed is never escaped. It covers
+and the last click vouches for every line of the run, whatever the number of parts, so a name must not draw a row of its own); what is typed is never escaped. It covers
 C0, DEL, C1, the line and paragraph separators and the bidi controls U+202A-E, U+2066-9, U+200E, U+200F and U+061C. It leaves `·` alone, which is legal and
 readable in a name with no `{name}`: the field separator is `logSafe`'s own addition, because only a log line has fields to forge.
 The chain's modal (`describeRunPlan`) takes the same escaper on every road, for the owner, each step and each line.

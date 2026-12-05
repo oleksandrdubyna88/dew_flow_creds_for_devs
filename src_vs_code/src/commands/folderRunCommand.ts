@@ -17,8 +17,6 @@ import {
   beforeAsking,
   chainStopped,
   failedAfterClosing,
-  folderButtons,
-  folderQuestion,
   folderTarget,
   lineRows,
   linesToType,
@@ -28,6 +26,7 @@ import {
   settleRow,
   sshStopped,
 } from '../folderRun';
+import { FolderPage, fitRows, folderPages } from '../folderRunPages';
 import { entryOpenRefusal, liveTerminalsOfEntry } from '../pinnedTerminal';
 import type { RemotePlan } from '../remoteLaunch';
 import { OwnedSessions, linkedNow, ownedSessions, recheckedLine } from '../sshRoad';
@@ -148,9 +147,9 @@ async function oneAtATime(folder: Folder, run: () => Promise<void>): Promise<voi
 }
 
 async function planAndAsk(host: RunCommandsHost, folder: Folder): Promise<void> {
-  const plan = planFolderRun(host.storage.getChildren(folder.accountId, folder.id), factsOf(host, folder));
   const isNew = (row: LineRow): boolean => !isCommandTrusted(host.context.globalState, row.id, row.line);
-  const stop = beforeAsking(folder.name, plan, isNew);
+  const plan = fitRows(folder.name, planFolderRun(host.storage.getChildren(folder.accountId, folder.id), factsOf(host, folder)), isNew);
+  const stop = beforeAsking(folder.name, plan);
   if (stop === undefined) {
     await ask(host, folder, plan, isNew);
   } else {
@@ -158,17 +157,29 @@ async function planAndAsk(host: RunCommandsHost, folder: Folder): Promise<void> 
   }
 }
 
-/** The modal, ALWAYS (decision C). The snapshot is read in the same tick as its text. */
+/**
+ * The question, ALWAYS (decision C), in as many parts as both caps need (#430). The snapshot and every part's text are made in
+ * the same tick, before the first part is shown; nothing is typed, trusted or closed until the LAST part is answered with one of
+ * its run buttons, and a dismissal of any part ends the click. The earlier parts offer `Next` only.
+ */
 async function ask(host: RunCommandsHost, folder: Folder, plan: FolderPlan, isNew: (row: LineRow) => boolean): Promise<void> {
   const snapshot = openTerminals(plan, folder);
-  const choice = await vscode.window.showWarningMessage(
-    folderQuestion(folder.name, plan, isNew),
-    { modal: true },
-    ...folderButtons(plan),
-  );
+  const choice = await askParts(folderPages(folder.name, plan, isNew));
   if (choice !== undefined) {
     await runChosen(host, folder, plan, { snapshot, closing: choice === CLOSE_AND_RUN });
   }
+}
+
+/** Each part in turn; the answer to the last, or `undefined` when a part is dismissed or answered with something that is not its button. */
+async function askParts(pages: readonly FolderPage[]): Promise<string | undefined> {
+  let choice: string | undefined;
+  for (const page of pages) {
+    choice = await vscode.window.showWarningMessage(page.text, { modal: true }, ...page.buttons);
+    if (choice === undefined || !page.buttons.includes(choice)) {
+      return undefined;
+    }
+  }
+  return choice;
 }
 
 /** Every live terminal of each open row's name, any shell. */

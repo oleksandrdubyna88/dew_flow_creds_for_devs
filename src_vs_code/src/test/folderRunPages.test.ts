@@ -16,8 +16,11 @@ const FACTS: FolderFacts = { shellRefusal: () => undefined, isOpen: () => false,
 
 const never = (): boolean => false;
 
-/** What a page leaves unused for a marker of one digit on each side, against the four-digit measure. */
-const SLACK = '(part 9999 of 9999)'.length - '(part 1 of 2)'.length;
+/**
+ * What a part of two leaves unused against the four-digit measure: the marker `(part 1 of 2)` against `(part 9999 of 9999)`, and the
+ * count in `This question has 2 parts.` against `9999`.
+ */
+const SLACK = '(part 9999 of 9999)'.length - '(part 1 of 2)'.length + ('9999'.length - '2'.length);
 
 function term(name: string, command: string, extra: Partial<EntityMetadata> = {}): TreeNode {
   const details: EntityMetadata = { id: name, name, isSshEnabled: false, isTerminal: true, command, commandArgs: [], ...extra };
@@ -37,10 +40,8 @@ interface Asked {
   readonly pages: readonly FolderPage[];
 }
 
-function ask(children: readonly TreeNode[], options: { folder?: string; facts?: FolderFacts; isNew?: (row: LineRow) => boolean } = {}): Asked {
-  const folder = options.folder ?? 'F';
-  const isNew = options.isNew ?? never;
-  const plan = fitRows(folder, planFolderRun(children, options.facts ?? FACTS), isNew);
+function ask(children: readonly TreeNode[], folder = 'F', facts: FolderFacts = FACTS, isNew: (row: LineRow) => boolean = never): Asked {
+  const plan = fitRows(folder, planFolderRun(children, facts), isNew);
   return { plan, pages: folderPages(folder, plan, isNew) };
 }
 
@@ -61,7 +62,7 @@ test('a_question_that_fits_is_one_page_and_is_todays_text_and_buttons', () => {
   const children = [...many(3), term('o', 'ls'), term('a b', 'ls'), subfolder('sub')];
   const facts: FolderFacts = { ...FACTS, isOpen: (name) => name === 'o' };
   const raw = planFolderRun(children, facts);
-  const asked = ask(children, { facts, isNew: (row) => row.name === 'e1' });
+  const asked = ask(children, 'F', facts, (row) => row.name === 'e1');
 
   assert.equal(fitRows('F', raw, never), raw, 'nothing is dropped from a question that fits');
   assert.equal(asked.pages.length, 1);
@@ -100,7 +101,7 @@ test('every_line_appears_whole_in_exactly_one_page_in_order_with_its_new_mark', 
   const children = lines.map((line, i) => term(`e${i}`, line));
   const isNew = (row: LineRow): boolean => row.name.endsWith('7');
 
-  const { pages } = ask(children, { isNew });
+  const { pages } = ask(children, 'F', FACTS, isNew);
 
   assertWithinBothCaps(pages);
   assert.ok(pages.length > 3, 'the long lines need several parts');
@@ -119,7 +120,7 @@ test('every_line_appears_whole_in_exactly_one_page_in_order_with_its_new_mark', 
 
 test('numbering_continues_within_a_section_across_pages', () => {
   const facts: FolderFacts = { ...FACTS, isOpen: (name) => name.startsWith('o') };
-  const { pages } = ask([...many(40), ...many(3, 'ls', 'o')], { facts });
+  const { pages } = ask([...many(40), ...many(3, 'ls', 'o')], 'F', facts);
 
   const second = pages[1].text;
   assert.match(second, /^33\. e32: /m, 'the run section goes on from 33');
@@ -138,7 +139,7 @@ test('an_escape_counts_as_what_it_shows_in_a_page', () => {
 
 test('earlier_pages_offer_only_next_and_the_last_page_offers_todays_buttons', () => {
   const facts: FolderFacts = { ...FACTS, isOpen: (name) => name.startsWith('o') };
-  const { plan, pages } = ask([...many(40), ...many(2, 'ls', 'o')], { facts });
+  const { plan, pages } = ask([...many(40), ...many(2, 'ls', 'o')], 'F', facts);
 
   assert.ok(pages.length >= 2);
   pages.slice(0, -1).forEach((page) => assert.deepEqual(page.buttons, [NEXT]));
@@ -148,7 +149,7 @@ test('earlier_pages_offer_only_next_and_the_last_page_offers_todays_buttons', ()
 
 test('the_run_is_explained_on_the_last_page_and_each_page_says_read_each_line', () => {
   const facts: FolderFacts = { ...FACTS, isOpen: (name) => name.startsWith('o') };
-  const { pages } = ask([...many(40), ...many(2, 'ls', 'o')], { facts });
+  const { pages } = ask([...many(40), ...many(2, 'ls', 'o')], 'F', facts);
   const last = pages.length - 1;
 
   pages.forEach((page, i) => {
@@ -212,7 +213,7 @@ test('every_line_too_long_reports_every_skipped_entry_with_no_modal', () => {
   const { plan } = ask([term('one', 'x'.repeat(4500)), term('two', 'y'.repeat(5000)), subfolder('s')]);
 
   assert.equal(lineRows(plan).length, 0);
-  const notice = beforeAsking('F', plan, never);
+  const notice = beforeAsking('F', plan);
   assert.equal(notice?.warning, true);
   assert.match(notice?.text ?? '', /^Typed 0 of 2 in "F"\. Not run: one — its line is 4500 characters.*; two — its line is 5000 characters/);
 });
@@ -234,7 +235,7 @@ test('not_run_rows_and_a_huge_name_never_make_a_page_too_long', () => {
 test('an_oversized_folder_name_is_bounded_in_the_title_and_packing_ends', () => {
   const folder = `big-${'f'.repeat(10000)}`;
 
-  const { pages } = ask(many(100), { folder });
+  const { pages } = ask(many(100), folder);
 
   assertWithinBothCaps(pages);
   assert.ok(pages.length >= 4);

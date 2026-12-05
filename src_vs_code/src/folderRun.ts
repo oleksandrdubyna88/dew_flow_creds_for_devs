@@ -11,17 +11,20 @@ import { USES_CONFIG, usesConfig } from './vpnLauncher';
  *
  * <p>A row's `line` is resolved once, here, and it is the string that is trusted and typed. What is SHOWN of a name, a line
  * or a folder is `escapeControl` of it (`shown`): a vault that sync and Accept Share fill can hold a newline in a name, and
- * one click in the modal vouches for up to {@link MAX_FOLDER_LINES} lines, so a name must not be able to draw a row of its
- * own. Values are immutable.</p>
+ * the last click of the run vouches for every line (a question holds up to {@link MAX_FOLDER_LINES}; a bigger folder is asked in
+ * parts, `folderRunPages.ts`), so a name must not be able to draw a row of its own. Values are immutable.</p>
  */
 
 /** A name, a line or a reason as the person sees it: control characters become visible escapes. Never what is typed. */
 const shown = escapeControl;
 
-/** The modal must show every line, and from memory a native dialog does not scroll (the parent's hand check 8). */
+/**
+ * The most lines ONE question shows: it must show every line it vouches for, and from memory a native dialog does not scroll
+ * (the parent's hand check 8). A folder with more is asked in parts (`folderRunPages.ts`), each within this cap.
+ */
 export const MAX_FOLDER_LINES = 32;
 
-/** The longest question the folder run asks: chosen, not measured, for the same reason as {@link MAX_FOLDER_LINES}. */
+/** The longest ONE question the folder run asks: chosen, not measured, for the same reason as {@link MAX_FOLDER_LINES}. */
 export const MAX_QUESTION_CHARACTERS = 4000;
 
 export const RUN = 'Run';
@@ -199,33 +202,16 @@ export interface FolderNotice {
   readonly warning: boolean;
 }
 
-/** What stops the run before the modal: an empty folder, nothing with a line, or a question too long to show. `undefined` means ask. */
-export function beforeAsking(folderName: string, plan: FolderPlan, isNew: (row: LineRow) => boolean): FolderNotice | undefined {
-  if (lineRows(plan).length === 0) {
-    return nothingToType(folderName, plan);
-  }
-  const refusal = capRefusal(folderName, plan) ?? sizeRefusal(folderName, plan, isNew);
-  return refusal === undefined ? undefined : { text: refusal, warning: true };
+/**
+ * What stops the run before the modal: an empty folder, or nothing with a line (the rows named, with their reasons). `undefined`
+ * means ask. A folder with many or long lines is asked in parts (`folderRunPages.ts`), never refused for its size.
+ */
+export function beforeAsking(folderName: string, plan: FolderPlan): FolderNotice | undefined {
+  return lineRows(plan).length === 0 ? nothingToType(folderName, plan) : undefined;
 }
 
 function nothingToType(folderName: string, plan: FolderPlan): FolderNotice {
   return plan.rows.length === 0 ? { text: emptyFolderNote(folderName), warning: false } : reportNotice(folderName, notRunRows(plan));
-}
-
-/** Refused when more than `MAX_FOLDER_LINES` rows have a line: the closing button can type every one, and the modal shows every one. */
-function capRefusal(folderName: string, plan: FolderPlan): string | undefined {
-  const count = lineRows(plan).length;
-  return count > MAX_FOLDER_LINES
-    ? `"${shown(folderName)}" has ${count} entries that could run, and a folder run takes at most ${MAX_FOLDER_LINES}, because its question has to show every line. Nothing was typed. Move some into a subfolder: a subfolder is not run.`
-    : undefined;
-}
-
-/** Refused when the question, as it would be shown, is over `MAX_QUESTION_CHARACTERS`: an escape counts as what it shows. */
-function sizeRefusal(folderName: string, plan: FolderPlan, isNew: (row: LineRow) => boolean): string | undefined {
-  const count = folderQuestion(folderName, plan, isNew).length;
-  return count > MAX_QUESTION_CHARACTERS
-    ? `The question for "${shown(folderName)}" would run to ${count} characters, and a folder run shows at most ${MAX_QUESTION_CHARACTERS}, because the question has to show every line. Nothing was typed. Shorten a line, or move some entries into a subfolder: a subfolder is not run.`
-    : undefined;
 }
 
 /** `Run` when a line has no terminal open, the closing button when any has; with only open rows, the closing button alone. */
@@ -234,7 +220,7 @@ export function folderButtons(plan: FolderPlan): readonly string[] {
   return [...(rows.some((r) => r.kind === 'run') ? [RUN] : []), ...(rows.some((r) => r.kind === 'open') ? [CLOSE_AND_RUN] : [])];
 }
 
-const NOT_AWAITED =
+export const NOT_AWAITED =
   'The lines do not wait for each other, and a sibling named under Depends on is not awaited. Any other dependency an entry asks to run first runs before any line, each waited for.';
 
 const CLOSING =
@@ -247,41 +233,51 @@ export function folderQuestion(folderName: string, plan: FolderPlan, isNew: (row
   const open = rows.filter((row) => row.kind === 'open');
   return [
     `Run the entries of "${shown(folderName)}"?`,
-    lineSection('Typed, each into a new terminal:', run, isNew),
-    lineSection('Terminal already open:', open, isNew),
+    lineSection(RUN_TITLE, run, isNew),
+    lineSection(OPEN_TITLE, open, isNew),
     notRunSection(plan),
     subfolderSentence(plan.subfolders),
     NOT_AWAITED,
     closingParagraph(run, open),
-    rows.some(isNew) ? '(new) marks a line that has not been run on this machine.' : '',
+    rows.some(isNew) ? NEW_NOTE : '',
     READ_EACH_LINE,
   ]
     .filter((section) => section.length > 0)
     .join('\n\n');
 }
 
-function lineSection(title: string, rows: readonly LineRow[], isNew: (row: LineRow) => boolean): string {
-  const lines = rows.map((row, i) => `${i + 1}. ${isNew(row) ? '(new) ' : ''}${shown(row.name)}: ${shown(row.line)}`);
+export const RUN_TITLE = 'Typed, each into a new terminal:';
+export const OPEN_TITLE = 'Terminal already open:';
+export const NEW_NOTE ='(new) marks a line that has not been run on this machine.';
+
+/** The section's rows, numbered from `from` (a part of a longer question goes on from where the part before it ended). */
+export function lineSection(title: string, rows: readonly LineRow[], isNew: (row: LineRow) => boolean, from = 1): string {
+  const lines = rows.map((row, i) => `${from + i}. ${isNew(row) ? '(new) ' : ''}${shown(row.name)}: ${shown(row.line)}`);
   return rows.length === 0 ? '' : [title, ...lines].join('\n');
 }
 
-function notRunRows(plan: FolderPlan): readonly NotRunRow[] {
+export function notRunRows(plan: FolderPlan): readonly NotRunRow[] {
   return plan.rows.filter((row): row is NotRunRow => row.kind === 'notRun');
 }
 
 function notRunSection(plan: FolderPlan): string {
-  const groups = reasonGroups(notRunRows(plan));
+  return notRunText(notRunRows(plan));
+}
+
+/** `Not run:` and one line per distinct reason; empty when no row is named. */
+export function notRunText(rows: readonly { name: string; reason: string }[]): string {
+  const groups = reasonGroups(rows);
   return groups.length === 0 ? '' : ['Not run:', ...groups].join('\n');
 }
 
-function subfolderSentence(names: readonly string[]): string {
+export function subfolderSentence(names: readonly string[]): string {
   if (names.length === 0) {
     return '';
   }
   return names.length === 1 ? `1 subfolder is not run: ${shown(names[0])}.` : `${names.length} subfolders are not run: ${names.map(shown).join(', ')}.`;
 }
 
-function closingParagraph(run: readonly LineRow[], open: readonly LineRow[]): string {
+export function closingParagraph(run: readonly LineRow[], open: readonly LineRow[]): string {
   if (open.length === 0) {
     return '';
   }

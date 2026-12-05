@@ -1,9 +1,10 @@
 # PLAN — Run on a terminal folder asks in pages instead of refusing
 
-> Status: **plan only, nothing implemented yet, 2026-12-05.** Scope: `src_vs_code/src/folderRun.ts`, a new pure
-> `src_vs_code/src/folderRunPages.ts`, `src_vs_code/src/commands/folderRunCommand.ts`, their tests, the help in five languages,
-> the extension README, `research/module_extension.md`, `research/module_tests.md`, the CHANGELOG. Issue #430. Parent design:
-> [PLAN_terminal_folder_run.md](../research/PLAN_terminal_folder_run.md) §3 (the modal, the caps) and §Hand checks 8.
+> Status: **IMPLEMENTED, 2026-12-05**, on `fix/folder-run-pages`; deviations and what is open: § Delivery and deviations.
+
+Scope: `folderRun.ts`, the new pure `folderRunPages.ts`, `commands/folderRunCommand.ts`, their tests, the help in five languages, the
+extension README, `research/module_extension.md`, `research/module_tests.md`, the CHANGELOG. Issue #430. Parent design:
+[PLAN_terminal_folder_run.md](PLAN_terminal_folder_run.md) §3 (the modal, the caps) and §Hand checks 8.
 
 ## Symptom
 
@@ -168,10 +169,29 @@ pages). Run `node .agents/conventions/tools/plan-lifecycle.mjs` and the help tes
 
 ## Definition of Done
 
-- [ ] The tests above written first and watched failing, then green; `npm run typecheck` and `npm test` in `src_vs_code` green, lowered.
-- [ ] The five help articles, README, `module_extension.md`, `module_tests.md`, CHANGELOG updated; this plan promoted with its deviations.
-- [ ] `node .agents/conventions/tools/plan-lifecycle.mjs` and `pin-check.mjs` pass.
-- [ ] The coai plan gate (`review_plan`) at `proceed` before the tests; `review_code` on the finished branch; findings resolved.
+- [x] The tests above written first and watched failing, then green; `npm run typecheck` and `npm test` in `src_vs_code` green, lowered.
+- [x] The five help articles, README, `module_extension.md`, `module_tests.md`, CHANGELOG updated; this plan promoted with its deviations.
+- [x] `node .agents/conventions/tools/plan-lifecycle.mjs` and `pin-check.mjs` pass.
+- [x] The coai plan gate (`review_plan`) at `proceed` before the tests (the coordinator's gate, 3 of 4 findings accepted); [ ] `review_code` on the finished branch is the coordinator's next step.
+
+## Delivery and deviations
+
+Built as designed (D1-D9). Deviations, all small:
+
+- **The measure is wider than the plan said.** A part is measured with `(part 9999 of 9999)` AND `This question has 9999 parts`, so a
+  part of a run of two stays 9 characters under the cap (6 from the marker, 3 from the count), not 6. Tests use that slack
+  (`SLACK`) to hit the bound exactly.
+- **`beforeAsking(folderName, plan)` lost its `isNew` parameter** (it no longer measures anything); the S5 mutations M17-M21 are retired.
+- **An answer that is not a button of the part ends the click** (planned only for `Next`/dismiss): any non-listed answer, on any part,
+  types nothing. Test 17 became `a_part_that_is_not_the_last_never_runs_anything_whatever_it_is_answered`.
+- **Test names and counts differ from the list above:** 16 pure and 12 command tests (module_tests.md names them). The old
+  refusal tests were rewritten as "not refused" (`folderRun.test.ts`, `folderRunCommand.test.ts`, `folderRunEdges.test.ts`).
+- **Mutations:** two of the six listed were run (the bound `<` for `<=`, and `runChosen` from the first part); both went red. The
+  others are held by the tests that name them but were not each run.
+- **The help tests** gained one own-words regexp per language and `part 1 of 4`, `Next` in the verbatim list.
+
+Open: the owner's hand checks above (not run: nothing here drives a native dialog); the `review_code` round; a release (no version
+bump here). Nothing grows.
 
 ## Changes
 

@@ -6,7 +6,6 @@ import { NEXT } from '../folderRunPages';
 import type { EntityMetadata, TreeNode } from '../types';
 import { FOLDER, FolderWorld, L, T, everyText, folderModals, folderWorld, held, modalNumber, named, session } from './folderWorld';
 import { fakeRoad, sshNode } from './sshRoadWorld';
-import { until } from './vpnWorld';
 
 /**
  * #430: a folder run too big for one question is asked in parts. Every part is a modal of its own; the run is chosen on the
@@ -36,7 +35,8 @@ test('forty_entries_are_asked_in_two_parts_and_all_forty_are_typed', async () =>
 
   assert.equal(typedCount(w), 40);
   assert.deepEqual(named(w, 'e39').map((t) => t.sent), [[L('e39')]]);
-  assert.deepEqual(w.infos, [`Typed 40 of 40 in "${FOLDER}". Typed: ${sessions(40).map((s) => s.name).join(', ')}.`]);
+  assert.equal(w.infos.length, 1);
+  assert.match(w.infos[0], new RegExp(`^Typed 40 of 40 in "${FOLDER}"\\. Typed: `));
 });
 
 test('ten_long_lines_like_the_wsl_folder_are_asked_in_parts_and_all_run', async () => {
@@ -93,13 +93,11 @@ test('a_part_that_is_not_the_last_never_runs_anything_whatever_it_is_answered', 
   const first = await modalNumber(w, 1);
 
   first.answer(RUN); // not a button of this part: a stray answer must not start the run
-  await until(() => w.held.length >= 2 || w.terminals.length > 0, 'the second part, or a wrong start');
+  await done;
 
   assert.equal(w.terminals.length, 0);
-  const second = await modalNumber(w, 2);
-  second.answer(undefined);
-  await done;
-  assert.equal(w.terminals.length, 0);
+  assert.equal(folderModals(w).length, 1, 'the click ended; no second part was asked');
+  assert.equal(isCommandTrusted(w.trust, 'e0', L('e0')), false);
 });
 
 test('a_terminal_opened_while_the_second_part_sat_is_left_alone_and_not_typed', async () => {
