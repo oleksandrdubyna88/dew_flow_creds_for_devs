@@ -4802,6 +4802,33 @@ That last point is the subtle one, and `syncMerge.test.ts` covers it explicitly:
 backup cannot resurrect a deleted entry after tombstone GC"* and *"a genuinely new offline node
 (beyond the horizon) is NOT rejected as a phantom"*.
 
+### What a manual Sync Now says when there is nothing to do (#160)
+
+An entry's agent access (`details.mcp`) is vault data: it lives on the node, the node is in the
+snapshot, and `mergeProfiles` fingerprints the whole node, so unticking a switch in the entry form is a
+change like any other and is synced. The consent *stamp* — whether a person has answered the prompt — is
+the only machine-local part (`PLAN_agent_consent_policy.md`, D3/D4). The report was *"I unticked it, Sync
+Now says nothing to sync"*; the cause was never a missed change. With `autoSync` on, every save arms the
+5 s debounce and the cycle that follows pushes the edit without a message, so the click that comes later
+finds both sides equal and printed two zeros.
+
+- **`syncSummary.ts` (pure, no `vscode`)** builds the end-of-cycle sentence: work done keeps the old
+  sentence, which names its units; nothing to do says `Already in sync — nothing to pull or push.` and,
+  when a push is on record, when it was (`wallTime`, the offset a number), how long ago and what made it
+  (`by Sync Now`, `by background sync`, or `while <command>`: adding an account, changing the Sync PIN,
+  removing a project folder). A cycle where an account failed or stopped before comparing (locked,
+  tampered, an unreadable local tree, no sync location) never says *Already in sync*: all of them
+  failing prints nothing beyond their own messages, some of them prints `Sync finished with errors`.
+- **The record** is one small object per account, `syncReminder.lastPush.<accountId>` in `globalState`,
+  beside `syncReminder.lastOk.*` and shared by every window of the profile. `pushLogOver` (in
+  `syncReminder.ts`) validates what it reads; the manager takes it as its eighth constructor argument and
+  writes it after every write of a vault (`notePush`: the cycle, `pushAccount`, the PIN re-key). The
+  trigger is passed explicitly at each entry point and never inferred from `verbose`.
+- **Not done yet — the rest of `todo/PLAN_sync_says_what_already_happened.md`:** the one-gate queue so a
+  click during a running cycle is not lost and `pushAccount` cannot overlap another cycle (§3.1, 3.2, 3.4),
+  the quiet status-bar line (O3), the per-account key cleanup on account removal (§7), the measurements
+  M1-M3. Until the queue lands, a click while a cycle runs still returns without an answer.
+
 ## Transports
 
 `isServerLocation(location)` — `/^https?:\/\//` — is the entire routing rule. A URL means the

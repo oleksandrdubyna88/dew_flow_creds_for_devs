@@ -1,0 +1,145 @@
+import * as assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { TreeNode } from '../types';
+import { KEY, Parts, World, envelope, manager, world } from './syncWorld';
+
+/**
+ * Issue #160: an entry was open to agents; Edit, untick the switch, Save. The icon changed and the agent lost
+ * the entry, then Sync Now said "pulled changes for 0 profile(s), pushed the vault for 0 profile(s)".
+ *
+ * <p>The change WAS synced — a cycle that ran after the Save (the five-second background one) pushed it, and
+ * the person's click found nothing left to do. The sentence read as "nothing happened". These tests drive the
+ * real cycle through the harness the other sync tests share: the vault differs on the two sides in the
+ * `mcp` field alone, a cycle pushes it, and the next Sync Now has to say so.</p>
+ */
+
+const OPEN = { view: true, use: true };
+
+/** The entry as it is on this machine after the edit, and as the vault still has it. Only `details.mcp` differs. */
+function twoSidesOfOneEdit(): { local: TreeNode; remote: TreeNode } {
+  const details = { id: 'e1', name: 'prod db', kind: 'credential', isSshEnabled: false };
+  const entry = { id: 'e1', name: 'prod db', type: 'entity', parentId: null } as const;
+  return {
+    remote: { ...entry, updatedAt: 100, v: { M1: 1 }, details: { ...details, mcp: OPEN } } as unknown as TreeNode,
+    local: { ...entry, updatedAt: 200, v: { M1: 2 }, details: { ...details, mcp: {} } } as unknown as TreeNode,
+  };
+}
+
+/**
+ * The parts for a vault that still has the old entry: this machine's horizon has seen its own edit, the vault's has not.
+ * A node carrying a version vector adds it to the merged horizon, so "identical" needs the horizons equal as well.
+ */
+function stale(): { local: TreeNode; parts: Parts } {
+  const { local, remote } = twoSidesOfOneEdit();
+  const parts: Parts = {
+    raw: envelope(), key: KEY, localNodes: [local], remoteNodes: [remote],
+    localExtra: { horizon: { M1: 2 } }, remoteExtra: { horizon: { M1: 1 } }, pushLog: memoryLog(),
+  };
+  return { local, parts };
+}
+
+/** The vault after a push: it carries what this machine has. */
+function pushed(parts: Parts, local: TreeNode): void {
+  parts.remoteNodes = [local];
+  parts.remoteExtra = { horizon: { M1: 2 } };
+}
+
+/** What the extension wires over `globalState`, in memory. */
+function memoryLog(): { record(id: string, push: unknown): void; last(id: string): unknown } {
+  const map = new Map<string, unknown>();
+  return { record: (id, push) => void map.set(id, push), last: (id) => map.get(id) };
+}
+
+function lastToast(w: World): string {
+  return w.warnings[w.warnings.length - 1] ?? '';
+}
+
+test('Sync Now after a cycle already pushed an mcp-only change names that push', async () => {
+  const { local, parts } = stale();
+  const w = world();
+  const sync = manager(w, parts);
+
+  try {
+    await sync.pullAccount('a1'); // a cycle that is not the person's click pushes the edit
+    assert.equal(w.writes.length, 1, 'the mcp-only edit is a change, and the cycle pushed it');
+    pushed(parts, local);
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(w.writes.length, 1, 'the click had nothing left to push');
+  assert.match(lastToast(w), /^Already in sync/, lastToast(w));
+  assert.match(lastToast(w), /last pushed 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/, lastToast(w));
+  assert.match(lastToast(w), /while adding an account/, 'it says what pushed it');
+  assert.doesNotMatch(lastToast(w), /pushed the vault for 0 profile/, 'no pair of zeros that reads as "nothing happened"');
+});
+
+test('Sync Now with nothing to do and no push on record says only that it is in sync', async () => {
+  const { local, parts } = stale();
+  pushed(parts, local);
+  const w = world();
+  const sync = manager(w, parts);
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(lastToast(w), 'Already in sync — nothing to pull or push.');
+});
+
+test('Sync Now that did push keeps the sentence that names its units', async () => {
+  const w = world();
+  const sync = manager(w, stale().parts);
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
+});
+
+test('a manual Sync Now that pushes is itself recorded, so the next one can name it', async () => {
+  const { local, parts } = stale();
+  const w = world();
+  const sync = manager(w, parts);
+
+  try {
+    await sync.syncNow();
+    pushed(parts, local);
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.match(lastToast(w), /last pushed .* by Sync Now\./, lastToast(w));
+});
+
+test('a cycle that failed is never reported as "Already in sync"', async () => {
+  const w = world();
+  const sync = manager(w, stale().parts);
+  // A transport that throws: the cycle fails, the failure toast speaks, and no "finished" line follows.
+  (sync as unknown as { transports: { forAccount: () => unknown } }).transports = {
+    forAccount: () => ({ readVault: () => Promise.reject(new Error('share unreachable')) }),
+  };
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.ok(w.warnings.some((m) => /share unreachable/.test(m)), w.warnings.join(' | '));
+  assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
+});
+
+test('the extension hands the sync manager its push log, or the sentence above never has a record to name', () => {
+  const source = readFileSync(join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
+  assert.ok(source.includes('pushLogOver(context.globalState)'), 'extension.ts must pass pushLogOver(context.globalState) to the SyncManager');
+});

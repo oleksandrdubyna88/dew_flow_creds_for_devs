@@ -1,0 +1,118 @@
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { pushLogOver } from '../syncReminder';
+import { PushRecord, SummaryInput, ageOf, cycleSummary, isPushRecord, latestPush, syncSummary } from '../syncSummary';
+
+/**
+ * The end-of-cycle sentence of a manual Sync Now (issue #160), row by row. The offset is a number, so no
+ * test depends on the zone of the machine that runs it. 2026-09-26 14:15:02 UTC is 17:15:02 at UTC+03:00.
+ */
+
+const PUSHED_AT = Date.UTC(2026, 8, 26, 14, 15, 2);
+const MINUTE = 60_000;
+
+function input(overrides: Partial<SummaryInput> = {}): SummaryInput {
+  return { applied: 0, pushed: 0, failed: 0, checked: 1, now: PUSHED_AT + 40_000, offsetMinutes: 180, ...overrides };
+}
+
+const push = (trigger: PushRecord['trigger']): { push: PushRecord; email: string } => ({
+  push: { at: PUSHED_AT, trigger },
+  email: 'ada@example.com',
+});
+
+test('work done: the sentence names its units, as before', () => {
+  assert.equal(
+    syncSummary(input({ applied: 1, pushed: 2 })),
+    'Sync finished: pulled changes for 1 profile(s), pushed the vault for 2 profile(s).',
+  );
+});
+
+test('nothing to do and no push on record', () => {
+  assert.equal(syncSummary(input()), 'Already in sync — nothing to pull or push.');
+});
+
+test('nothing to do, and a background push is on record: it says when, how long ago and by what', () => {
+  assert.equal(
+    syncSummary(input({ latest: push('background') })),
+    'Already in sync — nothing to pull or push. This vault was last pushed 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.',
+  );
+});
+
+test('the push of the person\'s own click, and of another command, are told apart', () => {
+  assert.match(syncSummary(input({ latest: push('manual') })) ?? '', /, by Sync Now\.$/);
+  assert.match(syncSummary(input({ latest: push({ while: 'adding an account' }) })) ?? '', /, while adding an account\.$/);
+});
+
+test('several profiles: the count checked, and whose vault the push was', () => {
+  assert.equal(
+    syncSummary(input({ checked: 3, latest: push('background') })),
+    'Already in sync — 3 profile(s) checked, nothing to pull or push. The vault of ada@example.com was last pushed 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.',
+  );
+});
+
+test('a push dated in the future (a clock that moved back) reads "just now", never a negative age', () => {
+  assert.match(syncSummary(input({ now: PUSHED_AT - 5_000, latest: push('background') })) ?? '', /\(UTC\+03:00\), just now, by background sync\./);
+});
+
+test('every profile failed: no "finished" line, the failure messages already spoke', () => {
+  assert.equal(syncSummary(input({ failed: 2, checked: 2 })), undefined);
+});
+
+test('one failed, the rest idle: "finished with errors", never "Already in sync"', () => {
+  assert.equal(
+    syncSummary(input({ failed: 1, checked: 3, latest: push('background') })),
+    'Sync finished with errors: 1 profile(s) could not be synced — see above; the other 2 were already in sync.',
+  );
+});
+
+test('one failed, another did work: the work is still counted', () => {
+  assert.equal(
+    syncSummary(input({ applied: 1, failed: 1, checked: 2 })),
+    'Sync finished with errors: pulled changes for 1 profile(s), pushed the vault for 0 profile(s); 1 profile(s) could not be synced — see above.',
+  );
+});
+
+test('ages use the largest whole unit', () => {
+  assert.deepEqual(
+    [0, 59_999, MINUTE, 12 * MINUTE, 59 * MINUTE, 60 * MINUTE, 23 * 60 * MINUTE, 48 * 60 * MINUTE].map(ageOf),
+    ['0 s', '59 s', '1 min', '12 min', '59 min', '1 h', '23 h', '2 days'],
+  );
+});
+
+test('the most recent push among accounts wins, and none is none', () => {
+  const older = { push: { at: 1, trigger: 'manual' as const }, email: 'old@example.com' };
+  const newer = { push: { at: 2, trigger: 'background' as const }, email: 'new@example.com' };
+  assert.equal(latestPush([older, newer, { push: undefined, email: 'x@example.com' }])?.email, 'new@example.com');
+  assert.equal(latestPush([{ push: undefined, email: 'x@example.com' }]), undefined);
+});
+
+test('a stored value is a push record only when it says so', () => {
+  assert.equal(isPushRecord({ at: 1, trigger: 'manual' }), true);
+  assert.equal(isPushRecord({ at: 1, trigger: { while: 'x' } }), true);
+  for (const bad of [undefined, null, 'x', {}, { at: 'now', trigger: 'manual' }, { at: 1, trigger: 'other' }, { at: Number.NaN, trigger: 'manual' }]) {
+    assert.equal(isPushRecord(bad), false, JSON.stringify(bad));
+  }
+});
+
+test('the log over a memento keeps one record per account and ignores a damaged one', async () => {
+  const store = new Map<string, unknown>();
+  const memento = { get: <T>(key: string): T | undefined => store.get(key) as T | undefined, update: (key: string, value: unknown): Promise<void> => { store.set(key, value); return Promise.resolve(); } };
+  const log = pushLogOver(memento);
+  log.record('a1', { at: 5, trigger: 'background' });
+  log.record('a1', { at: 9, trigger: 'manual' });
+  assert.deepEqual(log.last('a1'), { at: 9, trigger: 'manual' });
+  assert.equal(log.last('a2'), undefined);
+  store.set('syncReminder.lastPush.a2', 'garbage');
+  assert.equal(log.last('a2'), undefined, 'a record that fails the check reads as none');
+  assert.deepEqual([...store.keys()].sort(), ['syncReminder.lastPush.a1', 'syncReminder.lastPush.a2']);
+});
+
+test('cycleSummary reads the log of every account it covered', () => {
+  const log = { record: (): void => undefined, last: (id: string): PushRecord | undefined => (id === 'a2' ? { at: PUSHED_AT, trigger: 'background' } : undefined) };
+  const text = cycleSummary({
+    applied: 0, pushed: 0, failed: 0, pushLog: log, now: PUSHED_AT + 5_000,
+    accounts: [{ accountId: 'a1', email: 'one@example.com' }, { accountId: 'a2', email: 'two@example.com' }],
+  });
+  assert.match(text ?? '', /^Already in sync — 2 profile\(s\) checked/);
+  assert.match(text ?? '', /The vault of two@example.com was last pushed .*, 5 s ago, by background sync\.$/);
+});

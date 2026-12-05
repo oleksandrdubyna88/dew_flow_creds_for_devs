@@ -116,6 +116,8 @@ export interface Parts {
   storedPin?: string;
   /** The keychain REFUSES to answer — a third state, and not the same as "no PIN stored". */
   storedPinThrows?: boolean;
+  /** Where the cycle remembers its last push — the memento-backed log in the extension, a plain map here. */
+  pushLog?: unknown;
 }
 
 export function world(): World {
@@ -235,6 +237,7 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
         w.logs.push(m);
       },
     },
+    parts.pushLog as never,
   );
 }
 

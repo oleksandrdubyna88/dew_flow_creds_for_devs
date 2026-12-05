@@ -39,6 +39,17 @@ test('a TOTP seed follows the winning node, and a changed seed counts as a chang
   assert.equal(remoteChanged, true, 'the remote side must be rewritten with the newer seed');
 });
 
+test('an entry whose only change is its agent access is a change the vault must receive (#160)', () => {
+  // Unticking the agent-access switch rewrites details.mcp and nothing else. The ladder is vault data, so the
+  // merged node carries the new one and the remote is rewritten — nothing is special-cased as machine-local.
+  const details = (mcp: object): Partial<TreeNode> => ({ details: { id: 'x', name: 'node-x', kind: 'credential', isSshEnabled: false, mcp } as never });
+  const local = snap({ nodes: [node('x', 200, { A: 2 }, details({}))] });
+  const remote = snap({ nodes: [node('x', 100, { A: 1 }, details({ view: true, use: true }))] });
+  const { merged, remoteChanged } = mergeProfiles(local, remote, NOW);
+  assert.deepEqual(merged.nodes[0]?.details?.mcp, {});
+  assert.equal(remoteChanged, true, 'the vault still has the switch on, so it must be rewritten');
+});
+
 test('a snapshot decoded from a pre-0.57 vault has no totps record and still merges', () => {
   const legacy = { ...snap({ nodes: [node('a', 100, { A: 1 })] }) } as Partial<ProfileSnapshot>;
   delete legacy.totps;

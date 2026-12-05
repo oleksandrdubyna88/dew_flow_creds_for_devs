@@ -1,6 +1,8 @@
 # PLAN — a manual Sync says what background sync already did, and a click is never lost
 
-> Status: **plan only, nothing implemented yet, 2026-09-26.** Plan gate passed (`good_enough`, 3 of 3 reviewers, one
+> Status: **partly implemented, 2026-12-05 — O1 and §3.3 only** (branch `fix/sync-after-settings-change`: `syncSummary.ts`, the per-account last-push
+> record, the explicit triggers, `Already in sync` naming the last push; steps 1, 4, 6, 8 in part, 10 and 12 in part). **Not done:** §3.1, §3.2, §3.4 and O2
+> (the one-gate queue), O3 (the status-bar line), the five-key cleanup on account removal (§7), M1-M3. Written 2026-09-26: **plan only, nothing implemented yet.** Plan gate passed (`good_enough`, 3 of 3 reviewers, one
 > round — §12). Scope: `src_vs_code/src` — `syncManager.ts`, `syncIdle.ts`, a new pure `syncSummary.ts`,
 > `requestTime.ts` (widened), `lockStatus.ts` / `statusBar.ts`, the wiring in `extension.ts`, the account-removal path,
 > and their tests. Issue #160. No server, contract or vault-format change.

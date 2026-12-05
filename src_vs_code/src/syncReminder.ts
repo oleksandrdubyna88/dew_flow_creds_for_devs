@@ -7,6 +7,8 @@
  * that unmounted, a server that stopped answering).</p>
  */
 
+import { PushLog, isPushRecord } from './syncSummary';
+
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 export const REMIND_EVERY_MS = 4 * 60 * 60 * 1000;
 
@@ -43,4 +45,26 @@ export function syncReminderDue(facts: SyncReminderFacts): SyncReminderVerdict {
     return { due: false };
   }
   return { due: true, staleDays: Math.floor(silentFor / (24 * 60 * 60 * 1000)) };
+}
+
+/** The slice of a `vscode.Memento` the push log needs — structural, so this module still imports no `vscode`. */
+interface PushMemento {
+  get<T>(key: string): T | undefined;
+  update(key: string, value: unknown): PromiseLike<void>;
+}
+
+/**
+ * The last push of each account's vault, kept beside the `syncReminder.lastOk.*` keys in `globalState` — shared by
+ * every window of the profile, so a click in one window can name the push another made (issue #160). One small
+ * record per account, overwritten in place. What comes back from storage is validated, never trusted.
+ */
+export function pushLogOver(memento: PushMemento): PushLog {
+  const keyOf = (accountId: string): string => `syncReminder.lastPush.${accountId}`;
+  return {
+    record: (accountId, push) => void memento.update(keyOf(accountId), push),
+    last: (accountId) => {
+      const stored = memento.get<unknown>(keyOf(accountId));
+      return isPushRecord(stored) ? stored : undefined;
+    },
+  };
 }

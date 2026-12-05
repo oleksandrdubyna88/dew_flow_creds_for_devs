@@ -1,9 +1,8 @@
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { emptySnapshot } from '../syncMerge';
 import { lockSecret } from '../secretEnvelope';
+import { cycleSummary } from '../syncSummary';
 import { TreeNode } from '../types';
 import { KEY, SIGNING_MASTER, World, envelope, manager, node, world } from './syncWorld';
 
@@ -57,11 +56,13 @@ test('a locked vault is REPORTED, not silently skipped forever', async () => {
 
   try {
     await sync.syncNow();
+    await settle(); // the notice is offered after an await; the "finished" line used to stand in for it (#160)
   } finally {
     sync.dispose();
   }
 
-  assert.ok(w.warnings.length > 0, 'the person is told which vault needs unlocking');
+  assert.ok(w.prompts.length > 0, 'the person is told which vault needs unlocking');
+  assert.ok(!w.warnings.some((m) => /Already in sync|Sync finished/.test(m)), 'and a vault that was not opened is not reported as in sync');
 });
 
 /** The notification is offered after an await, so let the microtasks behind it run. */
@@ -525,16 +526,11 @@ test('the sync summary says what its numbers count', () => {
   // Reported: six entities added under one account, and the summary read "pushed 1". Somebody
   // reasonably read that as a count of ENTITIES and asked whether five had been lost. It counts
   // profiles — one account's vault is one push however much changed inside it — and a number
-  // without a unit beside a number with one invites exactly that reading.
-  const summary = (applied: number, pushed: number): string =>
-    `Sync finished: pulled changes for ${applied} profile(s), pushed the vault for ${pushed} profile(s).`;
-
-  const source = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'syncManager.ts'), 'utf8');
-  assert.ok(
-    source.includes('pushed the vault for ${pushed} profile(s)'),
-    'the pushed count must name its unit, like the pulled one does',
-  );
-  assert.match(summary(0, 1), /pushed the vault for 1 profile\(s\)/);
+  // without a unit beside a number with one invites exactly that reading. The sentence is built in
+  // `syncSummary.ts` now; `syncSummary.test.ts` holds every row, this keeps the one that was reported.
+  const text = cycleSummary({ applied: 0, pushed: 1, failed: 0, accounts: [{ accountId: 'a1', email: 'me@example.com' }], pushLog: undefined, now: 0 });
+  assert.match(text ?? '', /pushed the vault for 1 profile\(s\)/);
+  assert.match(text ?? '', /pulled changes for 0 profile\(s\)/);
 });
 
 /**

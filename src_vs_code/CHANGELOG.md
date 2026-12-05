@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
+  switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the
+  vault for 0 profile(s)*. The change had been synced: with auto-sync on, a save is pushed a few seconds later without a message, and
+  your click found nothing left to do. The agent-access switches are part of the vault and sync like any other field. Sync Now now
+  says *Already in sync — nothing to pull or push.* and, when this window knows of one, names the last push — when it was, how long ago
+  and what made it (Sync Now, background sync, or a command such as adding an account). A cycle that could not look at a vault (locked,
+  tampered, unreadable, no sync location) is no longer reported as in sync, and when every vault failed it prints no *finished* line
+  after the failure messages (#160). The rest of the plan for this issue — a click during a running cycle is queued rather than lost,
+  and a quiet status-bar line after a background push — is not in this change.
+
 ## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
 
 ### Added
