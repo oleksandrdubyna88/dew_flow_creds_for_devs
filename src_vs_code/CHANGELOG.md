@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
+## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
 
 ### Added
 
@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by itself. Now the timeout asks VS Code to close the list, the next request is asked once the list has ended, and no
   notice appears; if the list is still there after two seconds, the old refusal and notice apply. A prompt that cannot be
   closed (the first dialog) behaves as before, and nothing is ever signed by the request that timed out (#280).
+- **A deleted, trashed or replaced SSH key no longer stays in the SSH agent.** The agent kept serving the old key from memory,
+  with its allow window, until *Remove from SSH Agent* or a window reload, even after its entry was deleted or given another key.
+  Now deleting a key entry, moving it to the Trash, removing its account, or a sync or restore that removes it unloads it at
+  once; saving a key into an entry the agent already serves serves it afresh with none of the old key's allow window, the same
+  key again included, so the next signature asks (any other entry still needs *Add to SSH Agent*); a new key that cannot be served without asking (cleared, not a key, protected by the entry's PIN) is
+  removed from the agent and you are told. A sync that did not change a key leaves it served, a PIN-protected key included.
+  A trashed key also loses its *Add to SSH Agent* mark, and a key that was trashed on another machine is no longer served at
+  the next start. A trash move made in another VS Code window is noticed at the next sync poll, and at the latest when a
+  signature is asked of the key, and again right before it is made, so a key trashed while its prompt is open signs nothing.
+  The notice for a key let go now says what to do: fix the key, or try *Add to SSH Agent* again (#257).
 - **Every vault lock closes the open entry forms.** When a corporate server deactivated the account, the vaults were locked
   but any open entry form stayed on screen with its text, secret included. Now every lock closes the open forms: the idle
   timer, *Lock Vaults*, a deactivation and any other. The *Lock Vaults* message still says how many forms it closed (#258).

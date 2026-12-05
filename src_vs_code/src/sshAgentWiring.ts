@@ -23,7 +23,7 @@ export interface SshAgentWiringDeps {
   readonly context: Pick<vscode.ExtensionContext, 'subscriptions'>;
   readonly storage: StorageManager;
   readonly storageDir: string;
-  readonly envCollection: vscode.GlobalEnvironmentVariableCollection;
+  readonly envCollection: Pick<vscode.GlobalEnvironmentVariableCollection, 'replace' | 'delete' | 'description'>;
   readonly vaultKeys: Pick<VaultKeys, 'noteUserActivity' | 'onDidLock' | 'isLocked' | 'dueForAutoLock'>;
   /** The tree: told to repaint when a window opens or ends, and given the text a key's row shows (E2.2). */
   readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel'>;
@@ -49,6 +49,21 @@ export function connectAgentToLock(
   sshAgent: Pick<SshAgentManager, 'endAllWindows'>,
 ): vscode.Disposable {
   return vaultKeys.onDidLock(() => sshAgent.endAllWindows('the vaults were locked'));
+}
+
+/**
+ * Every local write of a profile, and a keychain write by another window, reaches the agent (#257): a key whose entry
+ * was deleted, trashed or given another key stops signing at once, and its replacement is read again as a new
+ * generation (`sshAgentReconcile.ts`). Hooked to the storage's one event, not to a command, so a road nobody listed
+ * is still covered; a deleted subscription is a key that outlives its entry, which `wireSshAgent`'s test shows.
+ */
+export function connectAgentToStorage(
+  storage: Pick<StorageManager, 'onDidChangeProfile'>,
+  sshAgent: Pick<SshAgentManager, 'reconciler'>,
+): vscode.Disposable {
+  const { reconciler } = sshAgent;
+  // A failure the reconciler did not catch itself is a decision nobody made: no key stays served on its account.
+  return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error)) };
 }
 
 /**
@@ -94,7 +109,7 @@ export function connectAgentToSettings(
 export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   const { context, storage, storageDir, envCollection, vaultKeys, provider, onAddress } = deps;
   const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
-  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent));
+  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent), connectAgentToStorage(storage, sshAgent));
   connectAgentToTree(provider, sshAgent);
   void sshAgent.loadMarked().then(tellKeysServed);
   return sshAgent;

@@ -77,6 +77,8 @@ export interface World {
   windowName: string | undefined;
   /** The settings a `workspace.getConfiguration().get` reads, by bare key; unset reads the caller's fallback. */
   settings: Record<string, unknown>;
+  /** Set by a test to hold the stub socket's `listen()` open: called when it is reached, and the socket opens when it settles. */
+  listenHeld?: () => Promise<void>;
   /** Change a setting and tell every `onDidChangeConfiguration` listener, as VS Code does. */
   changeSetting(key: string, value: unknown): void;
 }
@@ -265,8 +267,8 @@ export function world(options: {
     }
 
     listen(): Promise<void> {
-      this.listening = true;
-      return Promise.resolve();
+      const opened = (): void => void (this.listening = true);
+      return w.listenHeld === undefined ? Promise.resolve(opened()) : w.listenHeld().then(opened);
     }
 
     dispose(): void {
@@ -377,18 +379,38 @@ function hooked(
   }
 }
 
+/** A plain entry of the vault. */
+const entityFor = (id: string): TreeNode => ({ id, name: id, type: 'entity', parentId: null });
+
+/** The entry a test gave the vault under this id: the nodes it listed — or, when it listed none, a plain entity for each key it gave. NOTHING for any other id. */
+function listed(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }, id: string): TreeNode | undefined {
+  return options.nodes === undefined ? forGivenKey(options.keys, id) : options.nodes.find((one) => one.id === id);
+}
+
+function forGivenKey(keys: Record<string, string | undefined> | undefined, id: string): TreeNode | undefined {
+  return Object.hasOwn(keys ?? {}, id) ? entityFor(id) : undefined;
+}
+
 /** The vault side of the agent: the keys it may open, the one account, and the nodes that ask to be served. */
 export function agentStorage(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }): {
   getPrivateKey(accountId: string, id: string): Promise<string | undefined>;
   getAccounts(): unknown[];
+  getAccount(accountId: string): unknown;
   getNodes(): TreeNode[];
+  getNode(accountId: string, id: string): TreeNode | undefined;
+  onDidChangeProfile(listener: (change: object) => void): () => void;
 } {
   Object.values(options.keys ?? {}).forEach((pem) => pem !== undefined && watchSecret(pem));
   return {
     getPrivateKey: (_a: string, id: string): Promise<string | undefined> =>
       Promise.resolve(options.keys?.[id]),
     getAccounts: (): unknown[] => [{ accountId: 'a1', email: 'me@corp.com', provider: 'google' }],
+    getAccount: (accountId: string): unknown => (accountId === 'a1' ? { accountId, email: 'me@corp.com', provider: 'google' } : undefined),
     getNodes: (): TreeNode[] => options.nodes ?? [],
+    // `load` serves only what is still in the vault (#257), so an entry the test never listed is NOT there: each test gives
+    // its entries — `nodes`, or a plain entity for every id of `keys` (`entityFor`).
+    getNode: (_a: string, id: string): TreeNode | undefined => listed(options, id),
+    onDidChangeProfile: (): (() => void) => () => undefined,
   };
 }
 
