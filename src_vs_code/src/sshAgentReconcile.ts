@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ProfileChange } from './profileChanges';
 import { isPrivateKeySlot, privateKeySecretKey } from './secretKeys';
 import { replacedNotice, unservedNotice } from './sshAgentTexts';
@@ -50,7 +51,10 @@ interface Waiting {
 }
 
 /** How often a read that a newer write made stale is read again before the key is let go. */
-const READS = 3;
+export const READS = 3;
+
+/** How long one re-read of a key may take before the key is let go as if the read had failed. */
+export const READ_TIMEOUT_MS = 15_000;
 
 /** Whether this change may have written some key slot: this entry's, a whole profile's, or one another window wrote. */
 function isSlotWrite(change: ProfileChange): boolean {
@@ -119,24 +123,46 @@ export function markedButUnloaded(
   );
 }
 
+/** `work`, or a rejection once `ms` have passed — the timer is always cleared, and `work` is left to finish on its own. */
+function withinBound<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 export class KeyReconciler {
-  private chain: Promise<void> = Promise.resolve();
+  /** One chain per key: a key's re-reads and its mark-clearing write run in order, and no key waits for another. */
+  private readonly chains = new Map<string, Promise<void>>();
   private readonly waiting = new Map<string, Waiting>();
+  /**
+   * The async context this object was made in — outside every writer's lease. A task started from an event would inherit
+   * the context of the write that emitted it, and a mark-clearing write made there would nest in that writer's lease
+   * (`leasedQueue.ts`) instead of taking its own turn.
+   */
+  private readonly outside = AsyncLocalStorage.snapshot();
 
   constructor(
     private readonly agent: AgentSide,
     private readonly storage: StorageSide,
     private readonly log: (line: string) => void,
     private readonly tell: (text: string) => void,
+    private readonly readTimeoutMs: number = READ_TIMEOUT_MS,
   ) {}
 
   /** Resolves when every reconciliation queued so far has ended — for a test, and for the wiring's disposal. */
   async settled(): Promise<void> {
-    let seen: Promise<void>;
+    let seen: Promise<void>[];
     do {
-      seen = this.chain;
-      await seen;
-    } while (seen !== this.chain); // a task may queue another while it runs
+      seen = [...this.chains.values()];
+      await Promise.all(seen);
+    } while (!this.sameChains(seen)); // a task may queue another while it runs
+  }
+
+  private sameChains(seen: readonly Promise<void>[]): boolean {
+    const now = [...this.chains.values()];
+    return now.length === seen.length && now.every((chain, i) => chain === seen[i]);
   }
 
   /** The storage's word that something changed. Never throws: a fault lets the keys it concerns go. */
@@ -152,9 +178,7 @@ export class KeyReconciler {
     this.agent.noteChange(change);
     this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key.accountId, key.entityId));
     this.dropWaitingThatLeft(change);
-    if (this.waitingFor(change).length > 0) {
-      this.enqueue();
-    }
+    this.waitingFor(change).forEach(([id]) => this.enqueue(id, () => this.settleOne(id)));
   }
 
   private checkServed(change: ProfileChange, accountId: string, id: string): void {
@@ -200,7 +224,7 @@ export class KeyReconciler {
     this.agent.stopWhenEmpty();
     this.log(`"${id}" is ${why === 'deleted' ? 'no longer in the vault' : 'in the Trash'}: not served`);
     if (why === 'trashed') {
-      this.enqueue(() => this.clearMark(accountId, id));
+      this.enqueue(id, () => this.clearMark(accountId, id));
     }
   }
 
@@ -208,15 +232,31 @@ export class KeyReconciler {
     return this.storage.updateDetailsFields(accountId, id, { sshAgent: undefined });
   }
 
-  /** Every reconciliation runs after the one before; a task that rejects is logged and never breaks the chain. */
-  private enqueue(task: () => Promise<void> = () => this.settleWaiting()): void {
-    this.chain = this.chain.then(task).catch((error: unknown) => this.log(`could not reconcile the agent's keys: ${String(error)}`));
+  /**
+   * Run a task after the ones before it FOR THIS KEY, in the context this object was made in. A task that rejects is
+   * logged and never breaks the key's chain; a chain that has ended is dropped, so the map holds only keys at work.
+   */
+  private enqueue(id: string, task: () => Promise<void>): void {
+    this.outside(() => {
+      const tail = (this.chains.get(id) ?? Promise.resolve())
+        .then(task)
+        .catch((error: unknown) => this.log(`could not reconcile the agent's keys: ${String(error)}`));
+      this.chains.set(id, tail);
+      void tail.then(() => this.chains.get(id) === tail && this.chains.delete(id));
+    });
   }
 
-  private async settleWaiting(): Promise<void> {
-    for (const [id, entry] of [...this.waiting]) {
-      await this.read(id, entry).catch((error: unknown) => this.cannotServe(id, entry, `its stored key could not be verified (${String(error)})`));
+  /** One key's re-read. A read that fails or never answers lets the key go, and unloads it so a late answer is refused. */
+  private async settleOne(id: string): Promise<void> {
+    const entry = this.waiting.get(id);
+    if (entry !== undefined) {
+      await this.read(id, entry).catch((error: unknown) => this.unverified(id, entry, error));
     }
+  }
+
+  private unverified(id: string, entry: Waiting, error: unknown): void {
+    this.cannotServe(id, entry, `its stored key could not be verified (${String(error)})`);
+    this.agent.unload(id); // the read may still answer after this: unloading is what makes `load` refuse it
   }
 
   /** Step 2 for one key: read it again, up to {@link READS} times while newer writes keep making the read stale. */
@@ -230,12 +270,17 @@ export class KeyReconciler {
   }
 
   private async readOnce(id: string, entry: Waiting): Promise<'again' | 'done'> {
-    const details = this.storage.getNode(entry.accountId, id)?.details;
-    if (this.waiting.get(id) !== entry || details === undefined) {
-      this.cannotServe(id, entry, 'its entry is gone');
-      return 'done';
+    if (this.waiting.get(id) !== entry) {
+      return 'done'; // unloaded by someone, or a newer reconciliation owns the key: nothing is left to serve
     }
-    return this.verdict(id, entry, await this.agent.load(entry.accountId, details));
+    const details = this.storage.getNode(entry.accountId, id)?.details;
+    return details === undefined ? this.entryWent(id, entry) : this.verdict(id, entry, await withinBound(this.agent.load(entry.accountId, details), this.readTimeoutMs));
+  }
+
+  /** The entry went while its key waited to be read: that is a deletion, not "its key changed". */
+  private entryWent(id: string, entry: Waiting): 'done' {
+    this.letGo(entry.accountId, id, whyGone(this.storage, entry.accountId, id) ?? 'deleted');
+    return 'done';
   }
 
   private verdict(id: string, entry: Waiting, result: Served): 'again' | 'done' {
@@ -269,7 +314,7 @@ export class KeyReconciler {
     this.agent.stopWhenEmpty();
     this.log(`"${entry.name}" is no longer served: ${reason}`);
     this.tell(unservedNotice(entry.name));
-    this.enqueue(() => this.clearMark(entry.accountId, id));
+    this.enqueue(id, () => this.clearMark(entry.accountId, id));
   }
 
   /** The decision itself failed: nothing is known, so nothing stays served for the accounts it concerns. */
