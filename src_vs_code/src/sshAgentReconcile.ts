@@ -311,6 +311,9 @@ export class KeyReconciler {
   }
 
   private unverified(id: string, entry: Waiting, error: unknown): void {
+    if (this.waiting.get(id) !== entry) {
+      return; // the key was removed (and maybe added again) or a newer reconciliation owns it: drop this old read, touch nothing
+    }
     this.cannotServe(id, entry, `its stored key could not be verified (${String(error)})`);
     this.agent.unload(id); // the read may still answer after this: unloading is what makes `load` refuse it
   }

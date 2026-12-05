@@ -14,7 +14,9 @@ const ACCOUNT = 'a1';
 const BOUND_MS = 40;
 const ok = (fingerprint = 'f1'): Served => ({ ok: true, fingerprint });
 
-const nodeOf = (id: string, marked = true): TreeNode => ({ id, name: id, type: 'entity', parentId: null, details: { id, name: id, kind: 'sshkey', sshAgent: marked ? true : undefined } as EntityMetadata });
+const detailsOf = (id: string, marked: boolean): EntityMetadata => ({ id, name: id, kind: 'sshkey', isSshEnabled: false, sshAgent: marked ? true : undefined });
+
+const nodeOf = (id: string, marked = true): TreeNode => ({ id, name: id, type: 'entity', parentId: null, details: detailsOf(id, marked) });
 
 /** A read a test settles itself. */
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -25,8 +27,12 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 
 const tick = (): Promise<void> => new Promise((done) => setImmediate(done));
 
-interface Setup {
+/** What the fakes record, plus the reconciler under test. */
+interface Setup extends Recorded {
   reconciler: KeyReconciler;
+}
+
+interface Recorded {
   loads: string[];
   served: string[];
   unloaded: string[];
@@ -34,40 +40,40 @@ interface Setup {
   logs: string[];
   told: string[];
   nodes: Map<string, TreeNode>;
+  /** The keys the fake agent serves now. */
+  loaded: Set<string>;
 }
 
 function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { updateDetailsFields?: StorageSide['updateDetailsFields'] } = {}): Setup {
-  const nodes = new Map(ids.map((id) => [id, nodeOf(id)]));
-  const loaded = new Set(ids);
-  const s = { loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [] } as unknown as Setup;
+  const record: Recorded = { loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [], nodes: new Map(ids.map((id) => [id, nodeOf(id)])), loaded: new Set(ids) };
+  const holder: { reconciler?: KeyReconciler } = {}; // the agent's `unload` tells the reconciler, as the real one does
   const agent: AgentSide = {
-    loadedOf: () => [...loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId })),
-    retire: (id) => (loaded.delete(id) ? { name: id, fingerprint: 'f1', windowed: false } : undefined),
+    loadedOf: () => [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId })),
+    retire: (id) => (record.loaded.delete(id) ? { name: id, fingerprint: 'f1', windowed: false } : undefined),
     unload: (id) => {
-      s.unloaded.push(id);
-      s.reconciler.forget(id);
-      return loaded.delete(id);
+      record.unloaded.push(id);
+      holder.reconciler?.forget(id);
+      return record.loaded.delete(id);
     },
     stopWhenEmpty: () => undefined,
     noteChange: () => undefined,
-    load: async (_account, details: EntityMetadata) => {
-      s.loads.push(details.id);
+    load: async (_account, details) => {
+      record.loads.push(details.id);
       const result = await load(details.id);
       if (result.ok) {
-        s.served.push(details.id);
+        record.served.push(details.id);
       }
       return result;
     },
   };
   const storage: StorageSide = {
     getAccount: () => ({ accountId: ACCOUNT }),
-    getNode: (_account, id) => nodes.get(id),
-    updateDetailsFields: extra.updateDetailsFields ?? ((_a, id) => (s.marksCleared.push(id), Promise.resolve())),
+    getNode: (_account, id) => record.nodes.get(id),
+    updateDetailsFields: extra.updateDetailsFields ?? ((_a, id) => (record.marksCleared.push(id), Promise.resolve())),
   };
-  const logs = (line: string): void => void s.logs.push(line);
-  const tell = (text: string): void => void s.told.push(text);
-  Object.assign(s, { nodes, reconciler: new KeyReconciler(agent, storage, logs, tell, BOUND_MS) });
-  return s;
+  const reconciler = new KeyReconciler(agent, storage, (line) => void record.logs.push(line), (text) => void record.told.push(text), BOUND_MS);
+  holder.reconciler = reconciler;
+  return { ...record, reconciler };
 }
 
 const written = (id: string): { accountId: string; entityId: string } => ({ accountId: ACCOUNT, entityId: id });
@@ -98,6 +104,21 @@ test('C2 a re-read that never answers ends at the bound: the key is let go, logg
   assert.equal(s.told.length, 1, 'the person is told once');
   assert.deepEqual(s.marksCleared, ['k']);
   assert.deepEqual(s.unloaded, ['k'], 'unloaded, which is what refuses the read that answers after the bound');
+});
+
+test('C2b an OLD read that times out leaves alone a key the person removed and added again meanwhile', { timeout: 3000 }, async () => {
+  const never = deferred<Served>();
+  const s = setup(['k'], () => never.promise);
+
+  s.reconciler.onChange(written('k')); // the key is replaced: retired, its re-read waits
+  await tick();
+  s.reconciler.forget('k'); // the person chooses Remove from SSH Agent ...
+  s.loaded.add('k'); // ... and Add to SSH Agent: a new key is served under the same id
+  await s.reconciler.settled(); // the old read gives up at the bound
+
+  assert.deepEqual(s.unloaded, [], 'the old read does not unload what it does not own');
+  assert.equal(s.loaded.has('k'), true, 'the key the person added is still served');
+  assert.deepEqual(s.told, [], 'and nobody is told about a read that no longer matters');
 });
 
 test('C3 a read that keeps going stale is read again, and let go after the bound of reads — no more', async () => {
