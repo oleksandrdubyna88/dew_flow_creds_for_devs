@@ -112,7 +112,19 @@ test('long_lines_split_by_characters_and_a_page_of_the_exact_bound_is_kept', () 
   assert.equal(kept.pages[0].text.length, 4000 - SLACK, 'the first row alone fills its page to the bound');
   assert.equal(numberedLines(kept.pages[0].text), 1);
   assert.equal(lineRows(over.plan).length, 1, 'one character more and the row fits no page');
-  assert.match(over.plan.rows[0].kind === 'notRun' ? over.plan.rows[0].reason : '', /^its line is 3\d\d\d characters, too long to show in one question/);
+  assert.match(over.plan.rows[0].kind === 'notRun' ? over.plan.rows[0].reason : '', /^its name and line together are 3\d\d\d characters, too long to show in one question/);
+});
+
+test('a_row_skipped_for_its_name_and_not_its_line_says_so_and_advises_the_name_or_the_line', () => {
+  const asked = ask([term('n'.repeat(4000), 'ls'), ...many(40)]);
+
+  const dropped = asked.plan.rows.find((row) => row.kind === 'notRun');
+
+  assert.ok(dropped && dropped.kind === 'notRun', 'the long-named row is not run');
+  assert.match(dropped.reason, /^its name and line together are 4002 characters, too long to show in one question/);
+  assert.match(dropped.reason, /shorten the name or the line to run it here$/);
+  assert.ok(!dropped.reason.includes('its line is'), 'it does not blame a two-character line');
+  assert.equal(lineRows(asked.plan).length, 40, 'the others are asked');
 });
 
 test('every_line_appears_whole_in_exactly_one_page_in_order_with_its_new_mark', () => {
@@ -286,7 +298,7 @@ test('a_line_that_fits_as_number_one_but_not_as_number_ten_is_not_run_and_packin
 
   const dropped = asTen.plan.rows[9];
   assert.equal(dropped.kind, 'notRun', 'one digit more and the row fits no part');
-  assert.match(dropped.kind === 'notRun' ? dropped.reason : '', /^its line is \d+ characters, too long to show in one question/);
+  assert.match(dropped.kind === 'notRun' ? dropped.reason : '', /^its name and line together are \d+ characters, too long to show in one question/);
   assertWithinBothCaps(asTen.pages);
   assert.equal(lineRows(asTen.plan).length, 9);
   assert.equal(fitsAsTen.plan.rows[9].kind, 'run', 'one character less and it fits as number ten');

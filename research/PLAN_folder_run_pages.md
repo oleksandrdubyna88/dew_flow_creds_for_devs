@@ -70,7 +70,7 @@ button reaches `runChosen`.
 
 **D6. One line too long for any page.** Today's whole-run refusal is gone, and so is "refuse because of one entry". A row whose
 line, alone on a page with the longest header (`(part 999 of 999)`), still renders over 4000 characters is made a **not-run row**
-with a reason (`its line is N characters, too long to show in one question (at most M): shorten it to run it here`), before the
+with a reason (`its line is N characters, too long to show in one question (at most M): shorten it to run it here`, or, when the line alone would fit and the name makes it too long, `its name and line together are N characters …: shorten the name or the line to run it here`), before the
 pages are built. It is never truncated and never typed, it is named in the not-run section and in the report, and the other
 entries run. The test is applied only when the whole question does not fit; a single-page question is unchanged. If every line row
 is dropped, the click reports as "nothing to type" with no modal (`nothingToType`), and that notice **names every skipped entry
@@ -92,9 +92,12 @@ and is the only authority to close, so a terminal opened while any page sat is n
 the whole page sequence, so a second click while any page is open still says it is already waiting. `trustAll` runs only after the
 last page is accepted.
 
-**D9. Size of the sequence.** No cap on the number of pages. The count is in every title, so the person knows how many questions
-come. Nothing is stored; the pages are in memory for one click, bounded by the number of entries (at least one row per page, at
-most 32). Growth budget: none (no table, cache, file or process).
+**D9. Size of the sequence.** At most `MAX_PARTS` = 99 pages (changed in code round 2; the first version had no cap, see Delivery and
+deviations). A person answers every page before anything runs, so the count is bounded; a run that would need more is refused
+before the first question (`partsRefusal`: the entries, the rows that will not run and the subfolders it has, the most a run
+takes, and the way out: move some into a subfolder). The count is in every title, so the person knows how many questions come, and
+every page is measured with the two digits of the bound. Nothing is stored; the pages are in memory for one click, bounded by
+the number of entries (at least one row per page, at most 32). Growth budget: none (no table, cache, file or process).
 
 ## Changed files
 
@@ -176,7 +179,9 @@ pages). Run `node .agents/conventions/tools/plan-lifecycle.mjs` and the help tes
 
 ## Delivery and deviations
 
-Built as designed (D1-D9). Deviations, all small:
+Built as designed (D1-D9), except D9, which changed in code round 2 (a bound of 99 parts: the unbounded sequence let a hostile or
+huge folder ask hundreds of questions and made the marker width unknowable), and the wording of D6's reason, which code round 4
+split in two (below). Deviations, all small:
 
 - **The measure is wider than the plan said.** A part is measured with `(part 99 of 99)` AND `This question has 99 parts` (four digits
   until code round 2, see below), so a part of a run of two stays 3 characters under the cap (2 from the marker, 1 from the count),
@@ -216,6 +221,11 @@ Built as designed (D1-D9). Deviations, all small:
   that answers nothing for another key and records every key written; membership against the stored list is a `Set`; the plan text
   and `module_extension.md` no longer say "one at a time"; the refusal for too many parts now says the limit is on everything the
   questions show (lines, not-run rows, subfolder names) and advises fewer entries, fewer or shorter names, or a subfolder.
+- **Code round 4 (coai), two findings, both accepted:** (0) D9 still said "no cap on the number of pages": rewritten for the 99-part
+  limit and its refusal; (1) a row skipped because its NAME and line together do not fit was told "its line is N characters …
+  shorten it", even for `ls`: when the line alone (no name) would fit, the reason is now `its name and line together are N
+  characters, too long to show in one question (…): shorten the name or the line to run it here`; a line that does not fit alone
+  keeps the old wording (red first: a 4,000-character name with `ls` was told `its line is 2 characters`).
 - **The help tests** gained one own-words regexp per language and `part 1 of 4`, `Next` in the verbatim list.
 
 Open: the owner's hand checks above (not run: nothing here drives a native dialog); the `review_code` round; a release (no version
@@ -224,4 +234,5 @@ bump here). Nothing grows.
 ## Changes
 
 - 2026-12-05, plan gate `proceed`, three findings accepted before any code: D7 gained the bounded folder name in the title (a); D6 names every skipped entry in the "nothing to type" notice; D4 has one placement rule for subfolder names (packed across pages). A fourth finding (make the real-window check a release gate) was rejected: the per-page caps are today's shipped caps, and the hand check stays the owner's, not gating.
-- 2026-12-05, code round 2: a bound on the parts (99) with a refusal before any question, one write of the trust list (`commandTrustBatch.ts`), packing over one list and an index, immutable counters in `fitRows`: see Delivery and deviations. The design decisions D1-D9 did not change.
+- 2026-12-05, code round 2: a bound on the parts (99) with a refusal before any question, one write of the trust list, packing over one list and an index, immutable counters in `fitRows`: see Delivery and deviations. D9 changed (no cap became 99 parts) and is rewritten above; D1-D8 did not change.
+- 2026-12-05, code round 4: D9 text brought in line with the code; a row skipped because its name and line together do not fit says so (see Deviations).

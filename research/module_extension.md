@@ -2257,8 +2257,9 @@ key), which reads the list once, adds the fingerprints not already in a set of t
 write), where a write per line would rewrite the whole list a hundred times for a hundred sessions. The refusal for too many parts
 counts everything the questions show (lines, rows not run, subfolder names) and advises accordingly.
 The earlier parts offer `Next`, the last the single question's buttons: the run is chosen once, on the last part. `fitRows` runs before
-the question: a row whose line alone on a part still exceeds 4,000 characters becomes a not-run row (`its line is N characters, too long
-to show in one question`), never cut, never typed; if every line row goes, `beforeAsking` reports the names and reasons with no modal
+the question: a row that alone on a part still exceeds 4,000 characters becomes a not-run row, never cut, never typed. The reason is
+`its line is N characters, too long to show in one question` when the line alone (with no name) does not fit, and
+`its name and line together are N characters, … shorten the name or the line` when it would (a long name with `ls`); if every line row goes, `beforeAsking` reports the names and reasons with no modal
 (`beforeAsking` now stops only an empty folder or a folder with no line). A not-run name, reason or subfolder name that fits no part
 alone is cut with an explicit `… (N more characters)`; a line never is, and `folderPages` throws on a plan with such a line that did
 not go through `fitRows`. `folderRunCommand.ts` builds the snapshot and every part's text in one tick, shows the parts in turn, ends

@@ -131,7 +131,7 @@ function fitRow(context: Context, row: FolderRow, seen: Seen): Fitted {
   if (row.kind === 'notRun') {
     return { row, seen };
   }
-  return { row: fitsAlone(context, row, seen[row.kind]) ? row : tooLong(row), seen: { ...seen, [row.kind]: seen[row.kind] + 1 } };
+  return { row: fitsAlone(context, row, seen[row.kind]) ? row : tooLong(context, row, seen[row.kind]), seen: { ...seen, [row.kind]: seen[row.kind] + 1 } };
 }
 
 /**
@@ -184,13 +184,17 @@ function fitsWhole(folderName: string, plan: FolderPlan, isNew: (row: LineRow) =
   return lineRows(plan).length <= MAX_FOLDER_LINES && folderQuestion(folderName, plan, isNew).length <= MAX_QUESTION_CHARACTERS;
 }
 
-function tooLong(row: LineRow): FolderRow {
-  return {
-    kind: 'notRun',
-    id: row.id,
-    name: row.name,
-    reason: `its line is ${shown(row.line).length} characters, too long to show in one question (a question holds at most ${MAX_QUESTION_CHARACTERS}): shorten it to run it here`,
-  };
+/**
+ * The row as a not-run row, with the reason that is true: when the line alone, with no name, would still fit a part, it is the name
+ * and the line together that do not fit (a long name with `ls`), and the advice is to shorten either.
+ */
+function tooLong(context: Context, row: LineRow, before: number): FolderRow {
+  const together = fitsAlone(context, { ...row, name: '' }, before);
+  const size = `${shown(row.name).length + shown(row.line).length} characters`;
+  const reason = together
+    ? `its name and line together are ${size}, too long to show in one question (a question holds at most ${MAX_QUESTION_CHARACTERS}): shorten the name or the line to run it here`
+    : `its line is ${shown(row.line).length} characters, too long to show in one question (a question holds at most ${MAX_QUESTION_CHARACTERS}): shorten it to run it here`;
+  return { kind: 'notRun', id: row.id, name: row.name, reason };
 }
 
 /** Whether the row, alone on a part that is not the last, numbered `before + 1` in its section, is within both caps. */
