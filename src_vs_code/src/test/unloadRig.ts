@@ -221,7 +221,7 @@ const NO_LOCK: SshAgentWiringDeps['vaultKeys'] = {
   dueForAutoLock: () => false,
   noteUserActivity: (): void => undefined,
 };
-const NO_TREE: SshAgentWiringDeps['provider'] = { refresh: (): void => undefined, signWindowLabel: (): string => '' };
+const NO_TREE: SshAgentWiringDeps['provider'] = { refresh: (): void => undefined, signWindowLabel: (): string => '', promptsPaused: (): boolean => false };
 
 /** A test's own subscriber: its faults fail the test rather than vanish. */
 const failTest = (error: unknown): never => {

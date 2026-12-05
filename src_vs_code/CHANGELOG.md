@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
+  request after request, each one a new signing prompt, until a tired person allowed one. Now a key shows at most 6 prompts
+  in a sliding 10 minutes; past that, its requests are refused without a prompt, and one log line and one notice say so. The
+  notice's **Resume Prompts** button lets the key ask again; once the notice is closed, the key's row says *prompts paused*
+  and **Resume SSH Agent Prompts** (on that row, or in the Command Palette) does the same. Prompts also come back once nothing has asked for 10 minutes
+  (a request refused meanwhile restarts those minutes), or when the key is removed from the agent and added again. A lock
+  does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
+  refused, so *Allow for 10 minutes* and a login window work as before (#260).
+
 ### Fixed
 
 - **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access

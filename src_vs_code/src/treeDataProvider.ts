@@ -195,6 +195,7 @@ export class CredTreeDataProvider
   /** Whether a CLI alias points at this entry — filled by the extension (T23). */
   hasCliAlias: ((accountId: string, nodeId: string) => boolean) | undefined;
   signWindowLabel: (accountId: string, nodeId: string) => string = () => ''; // set by sshAgentWiring.ts (E2.2)
+  promptsPaused: (accountId: string, nodeId: string) => boolean = () => false; // set by sshAgentWiring.ts (#260)
 
   constructor(
     private readonly storage: StorageManager,
@@ -632,9 +633,8 @@ export class CredTreeDataProvider
     // `label` and `iconPath` are both given explicitly below — a resourceUri only supplies
     // those two when they are absent.
     item.resourceUri = depUri(accountId, node.id);
-    const signWindow = this.signWindowLabel(accountId, node.id);
-    // Capability flags drive the context menu: only actions that are
-    // actually possible for THIS entity are offered.
+    const [signWindow, paused] = [this.signWindowLabel(accountId, node.id), this.promptsPaused(accountId, node.id)];
+    // Capability flags drive the context menu: only actions that are actually possible for THIS entity are offered.
     item.contextValue = entityContextValue(
       details,
       this.hasPassword(accountId, node.id),
@@ -643,6 +643,7 @@ export class CredTreeDataProvider
       this.urlIds.has(entityKey(accountId, node.id)),
       signWindow !== '',
       this.loginIds.has(entityKey(accountId, node.id)),
+      paused,
     );
     // Both the kind glyph and — where an agent may reach this entry — the access ladder, because
     // a row has exactly one icon slot. See `entityIcon` for what that costs and why.
@@ -654,7 +655,7 @@ export class CredTreeDataProvider
     );
     // The description (`entityDescription`, `treeRowText.ts`): its join and why it is not a second tint.
     const waiting = waitingHint(node.details, this.waitingIds.has(entityKey(accountId, node.id)));
-    item.description = withBridgeDot(entityDescription(node, Date.now(), waiting.description, signWindow), this.bridgeSource?.stateOf(accountId, node.id));
+    item.description = withBridgeDot(entityDescription(node, Date.now(), waiting.description, signWindow, paused), this.bridgeSource?.stateOf(accountId, node.id));
     item.tooltip = buildTooltip(node, waiting.tooltip);
     // Single click only selects (the handler ignores it); a DOUBLE click
     // opens the read-only viewer. Actions live in the context menu.
