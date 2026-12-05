@@ -4823,8 +4823,10 @@ finds both sides equal and printed two zeros.
   beside `syncReminder.lastOk.*` and shared by every window of the profile. `pushLogOver` (in
   `syncReminder.ts`) validates what it reads; the manager takes it as its eighth constructor argument and
   writes it after every write of a vault (`notePush`: the cycle, `pushAccount`, the PIN re-key), awaiting the
-  store: a refused write is logged and the push still counts. It is written inside the storage's write queue and only while the
-  account is still listed, so a push that ends after the account's removal leaves no record behind. The record holds the
+  store: a refused write is logged and the push still counts. The instant and the zone are read before the write queue is entered; inside the queue (the road the
+  account's removal runs in) only the check that the account is still listed and the save remain, so a push that ends after
+  the account's removal leaves no record behind. Any failure of the record, the queue's own included, is logged and swallowed:
+  it never aborts a push or the Set Sync PIN change. The record holds the
   UTC offset of the push (`offsetMinutes`), and the sentence tells the time in it; a record from before that field uses the
   zone's offset at that instant, and a stored value `wallTime` cannot print reads as no record. A manual Sync Now shows a
   failure even when background sync already warned about it. The trigger is passed explicitly at each entry

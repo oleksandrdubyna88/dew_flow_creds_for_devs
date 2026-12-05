@@ -243,3 +243,59 @@ test('a manual Sync Now shows the failure even when background sync already warn
   assert.equal(unreachable(), 2, 'the person asked, so the answer is shown again');
   assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
 });
+
+test('the push is recorded at the moment it finished, not when the write queue got free', async () => {
+  // A queue held open for five minutes: the push ended at 12:00, so the record says 12:00.
+  let now = Date.UTC(2026, 11, 5, 12, 0, 0);
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const log = memoryLog();
+  const w = world();
+  const sync = manager(w, { ...stale().parts, pushLog: log, holdWrites: held });
+  sync.clock = { now: () => now, offsetMinutesAt: () => 0 };
+
+  try {
+    const cycle = sync.syncNow();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the cycle is now waiting for the queue
+    now += 5 * 60_000;
+    release();
+    await cycle;
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal((log.last('a1') as PushRecord | undefined)?.at, Date.UTC(2026, 11, 5, 12, 0, 0));
+});
+
+test('a write queue that fails does not abort the Sync PIN change: the new PIN is still kept', async () => {
+  // The re-key has already written the new envelope to the sync location; a failing optional record must not stop the
+  // local half, or the vault is on the new PIN and this machine on the old.
+  const w = world();
+  w.pin = '482915-new-pin';
+  const sync = manager(w, { raw: envelope(), key: KEY, localNodes: [], remoteNodes: [], pushLog: memoryLog(), writesReject: true });
+
+  try {
+    await sync.setPin({ accountId: 'a1', email: 'me@corp.com', provider: 'google' });
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(w.writes.length, 1, 'the vault was re-written under the new PIN');
+  assert.deepEqual(w.savedPins, ['482915-new-pin'], 'and the PIN was kept here too');
+  assert.ok(w.logs.some((m) => /EACCES/.test(m)), 'the failed record is in the log: ' + w.logs.join(' | '));
+});
+
+test('a write queue that fails does not abort a push either', async () => {
+  const w = world();
+  const sync = manager(w, { ...stale().parts, writesReject: true });
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
+});

@@ -162,28 +162,40 @@ export const systemClock: SyncClock = {
   offsetMinutesAt: (epochMs) => -new Date(epochMs).getTimezoneOffset(),
 };
 
+/** What `notePush` needs from the extension, so the sentence's record stays free of `vscode` and of the storage. */
+export interface NotePorts {
+  readonly log: PushLog | undefined;
+  readonly clock: SyncClock;
+  /** A message with no secret in it, for the diagnostic log. */
+  readonly report: (message: string) => void;
+  /** The storage's write queue, the road an account's removal runs in. */
+  readonly queue: (work: () => Promise<void>) => Promise<void>;
+  /** Whether the account is still listed; asked inside the queue. */
+  readonly listed: () => boolean;
+}
+
 /**
  * What a cycle records when it wrote a vault: the time and what started it. Nothing when it wrote nothing.
  *
- * <p>The record is a convenience for a sentence, never a condition of the sync: a store that refuses the write
- * is reported to `report` (a message with no secret in it) and the push still counts.</p>
+ * <p>The instant and the zone are read BEFORE the queue is entered — a push that ended at 12:00 and waited for the
+ * queue until 12:05 is still a push of 12:00. Inside the queue only the check that the account is still listed and the
+ * save remain, so a push that ends after the account's removal leaves no record.</p>
+ *
+ * <p>The record is a convenience for a sentence, never a condition of the sync: anything that fails here — the store
+ * refusing the write, or the queue itself (a lock that cannot be claimed) — is reported and swallowed. The push already
+ * happened, and a failing optional record must never abort what follows it (the Set Sync PIN change keeps the new PIN).</p>
  */
-export async function notePush(
-  log: PushLog | undefined,
-  accountId: string,
-  pushed: boolean,
-  trigger: PushTrigger,
-  clock: SyncClock,
-  report: (message: string) => void,
-): Promise<void> {
-  if (!pushed) {
+export async function notePush(accountId: string, pushed: boolean, trigger: PushTrigger, ports: NotePorts): Promise<void> {
+  if (!pushed || ports.log === undefined) {
     return;
   }
+  const at = ports.clock.now();
+  const record: PushRecord = { at, trigger, offsetMinutes: ports.clock.offsetMinutesAt(at) };
+  const { log } = ports;
   try {
-    const at = clock.now();
-    await log?.record(accountId, { at, trigger, offsetMinutes: clock.offsetMinutesAt(at) });
+    await ports.queue(async () => (ports.listed() ? log.record(accountId, record) : undefined));
   } catch (error) {
-    report(`Could not remember when the vault of account ${accountId} was last pushed: ${describeError(error)}`);
+    ports.report(`Could not remember when the vault of account ${accountId} was last pushed: ${describeError(error)}`);
   }
 }
 

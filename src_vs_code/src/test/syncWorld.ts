@@ -87,6 +87,10 @@ export interface World {
    * about it is a different fact from what they were told.
    */
   prompts: { message: string; buttons: string[] }[];
+  /** The PIN the person types into the *Set Sync PIN* box. */
+  pin?: string;
+  /** Every PIN `savePin` was asked to keep, in order. */
+  savedPins: string[];
   /** The wrap list `encrypt` was handed, when the cycle passed one. Undefined = it did not. */
   escrowWraps?: unknown[];
   /** What the cycle wrote back into local storage, when it applied anything. */
@@ -125,6 +129,10 @@ export interface Parts {
   accountRemoved?: boolean;
   /** Set to `true` for as long as the storage's write queue is running something — what a test reads to know it was inside. */
   inWrites?: { value: boolean };
+  /** Held open until it resolves, inside the write queue, before the queued work runs. */
+  holdWrites?: Promise<void>;
+  /** The write queue itself fails (a lock that cannot be claimed). */
+  writesReject?: boolean;
 }
 
 export function world(): World {
@@ -136,6 +144,7 @@ export function world(): World {
     errors: [],
     logs: [],
     prompts: [],
+    savedPins: [],
     order: [],
     recorded: {},
   };
@@ -155,6 +164,7 @@ export function world(): World {
         w.errors.push(m);
         return Promise.resolve(undefined);
       },
+      showInputBox: (): Promise<string | undefined> => Promise.resolve(w.pin),
       showInformationMessage: (m: string): Promise<undefined> => {
         w.warnings.push(m);
         return Promise.resolve(undefined);
@@ -177,6 +187,10 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
     getAccount: (id: string): StoredAccount | undefined => (parts.accountRemoved === true || id !== A.accountId ? undefined : A),
     writes: {
       run: async <T>(work: () => Promise<T>): Promise<T> => {
+        if (parts.writesReject === true) {
+          throw new Error('EACCES: the lock cannot be claimed');
+        }
+        await parts.holdWrites;
         if (parts.inWrites !== undefined) {
           parts.inWrites.value = true;
         }
@@ -208,6 +222,11 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
   };
   const keys = {
     unlock: (): Promise<unknown> => Promise.resolve(parts.key),
+    savePin: (_account: unknown, pin: string): Promise<void> => {
+      w.savedPins.push(pin);
+      return Promise.resolve();
+    },
+    clearCache: (): void => undefined,
     storedPin: (): Promise<string | undefined> =>
       parts.storedPinThrows === true
         ? Promise.reject(new Error('the keychain refused'))

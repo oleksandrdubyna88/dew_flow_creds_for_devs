@@ -349,9 +349,9 @@ export class SyncManager implements vscode.Disposable {
   }
 
   private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
-    const record = (): Promise<void> => notePush(this.pushLog, accountId, pushed, trigger, this.clock, (m) => this.log?.error('sync', m));
-    // In the write queue the account's removal runs in, and only while it is still listed: a record made after the wipe is a key nobody removes.
-    return pushed ? this.storage.writes.run(() => (this.storage.getAccount(accountId) === undefined ? Promise.resolve() : record())) : Promise.resolve();
+    const { storage, clock, pushLog: log } = this;
+    const report = (m: string): void => this.log?.error('sync', m);
+    return notePush(accountId, pushed, trigger, { log, clock, report, queue: (work) => storage.writes.run(work), listed: () => storage.getAccount(accountId) !== undefined });
   }
 
   private stopTimers(): void {

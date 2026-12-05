@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pushLogOver } from '../syncReminder';
-import { PushLog, PushRecord, SummaryInput, SyncClock, ageOf, cycleSummary, isPushRecord, latestPush, notePush, syncSummary } from '../syncSummary';
+import { NotePorts, PushLog, PushRecord, SummaryInput, SyncClock, ageOf, cycleSummary, isPushRecord, latestPush, notePush, syncSummary } from '../syncSummary';
 
 /**
  * The end-of-cycle sentence of a manual Sync Now (issue #160), row by row. The offset is a number, so no
@@ -120,6 +120,11 @@ test('cycleSummary reads the log of every account it covered', () => {
   assert.match(text ?? '', /The vault of two@example.com was last pushed .*, 5 s ago, by background sync\.$/);
 });
 
+/** The ports of a push on a healthy machine: a queue that just runs the work, an account that is listed. */
+function ports(log: PushLog | undefined, clock: SyncClock, overrides: Partial<NotePorts> = {}): NotePorts {
+  return { log, clock, report: () => undefined, queue: (work) => work(), listed: () => true, ...overrides };
+}
+
 function clockAt(now: number, offsetMinutesAt: (epochMs: number) => number = () => 180): SyncClock {
   return { now: () => now, offsetMinutesAt };
 }
@@ -137,15 +142,15 @@ test('the push time is told in the offset AT the push, across a clock change', (
 test('the record carries the injected clock\'s instant, and nothing is recorded when nothing was pushed', async () => {
   const seen: [string, PushRecord][] = [];
   const log: PushLog = { record: (id, push) => { seen.push([id, push]); return Promise.resolve(); }, last: () => undefined };
-  await notePush(log, 'a1', false, 'manual', clockAt(111), () => undefined);
-  await notePush(log, 'a1', true, 'manual', clockAt(222), () => undefined);
+  await notePush('a1', false, 'manual', ports(log, clockAt(111)));
+  await notePush('a1', true, 'manual', ports(log, clockAt(222)));
   assert.deepEqual(seen, [['a1', { at: 222, trigger: 'manual', offsetMinutes: 180 }]]);
 });
 
 test('a store that refuses the record is reported without a secret, and the push still counts', async () => {
   const messages: string[] = [];
   const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: () => undefined };
-  await notePush(refusing, 'a1', true, 'background', clockAt(1), (m) => messages.push(m));
+  await notePush('a1', true, 'background', ports(refusing, clockAt(1), { report: (m) => void messages.push(m) }));
   assert.equal(messages.length, 1);
   assert.match(messages[0] ?? '', /Could not remember when the vault of account a1 was last pushed: .*quota exceeded/);
 });
@@ -154,7 +159,7 @@ test('the log over a memento that rejects the write rejects the record, which th
   const log = pushLogOver({ get: () => undefined, update: () => Promise.reject(new Error('disk full')) });
   await assert.rejects(() => log.record('a1', { at: 1, trigger: 'manual' }), /disk full/);
   const messages: string[] = [];
-  await notePush(log, 'a1', true, 'manual', clockAt(1), (m) => messages.push(m));
+  await notePush('a1', true, 'manual', ports(log, clockAt(1), { report: (m) => void messages.push(m) }));
   assert.match(messages.join(' '), /disk full/);
 });
 
@@ -168,3 +173,25 @@ test('a record from before the offset was kept falls back to the zone at that in
   const text = syncSummary(input({ offsetAt: () => 120, latest: { push: { at: PUSHED_AT, trigger: 'manual' }, email: 'ada@example.com' } }));
   assert.match(text ?? '', /last pushed 2026-09-26 16:15:02 \(UTC\+02:00\)/, text);
 });
+
+test('the instant is read before the queue is entered, and an unlisted account is not recorded', async () => {
+  let now = 100;
+  const seen: PushRecord[] = [];
+  const log: PushLog = { record: (_id, push) => { seen.push(push); return Promise.resolve(); }, last: () => undefined };
+  const clock: SyncClock = { now: () => now, offsetMinutesAt: () => 60 };
+  await notePush('a1', true, 'manual', ports(log, clock, { queue: (work) => { now = 999; return work(); } }));
+  assert.deepEqual(seen, [{ at: 100, trigger: 'manual', offsetMinutes: 60 }], 'the clock moving while the queue was busy changes nothing');
+  await notePush('a1', true, 'manual', ports(log, clock, { listed: () => false }));
+  assert.equal(seen.length, 1, 'the account is gone: nothing is written');
+});
+
+test('a queue that itself fails is reported and swallowed', async () => {
+  const messages: string[] = [];
+  const queue = (): Promise<void> => Promise.reject(new Error('EACCES'));
+  await notePush('a1', true, 'manual', ports(memoryLogOf(), clockAt(1), { queue, report: (m) => void messages.push(m) }));
+  assert.match(messages.join(' '), /EACCES/);
+});
+
+function memoryLogOf(): PushLog {
+  return { record: () => Promise.resolve(), last: () => undefined };
+}
