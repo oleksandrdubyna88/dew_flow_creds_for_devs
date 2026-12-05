@@ -128,11 +128,16 @@ export async function storeSecretMaps(chest: SecretChest, accountId: string, map
   }
 }
 
-/** One kind's values into the keychain, each only when it differs; `tell` hears each one written. */
+/**
+ * One kind's values into the keychain. The kind `tell` is given for (the private key) is compared first and stored only when
+ * it differs, and `tell` hears each one written; every other kind is stored as it always was, with no read before the write.
+ */
 async function storeKind(chest: SecretChest, keyOf: (entityId: string) => string, values: Record<string, string>, tell: KeySlotWritten | undefined): Promise<void> {
   for (const [entityId, value] of Object.entries(values)) {
-    if (await storeIfChanged(chest, keyOf(entityId), value)) {
-      tell?.(entityId);
+    if (tell === undefined) {
+      await chest.store(keyOf(entityId), value);
+    } else if (await storeIfChanged(chest, keyOf(entityId), value)) {
+      tell(entityId);
     }
   }
 }
