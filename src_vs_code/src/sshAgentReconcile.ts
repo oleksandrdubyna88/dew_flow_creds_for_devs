@@ -25,6 +25,8 @@ import type { EntityMetadata, TreeNode } from './types';
 /** The agent, as the reconciler needs it — `SshAgentManager` satisfies it. */
 export interface AgentSide {
   loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string }>;
+  /** Whether a key is served from this keychain slot — answered from an index, never by walking the keys. */
+  servesSlot(secretKey: string): boolean;
   retire(entityId: string): { name: string; fingerprint: string; windowed: boolean } | undefined;
   unload(entityId: string): boolean;
   stopWhenEmpty(): void;
@@ -101,15 +103,20 @@ function unservable(storage: Pick<StorageSide, 'getNode' | 'getAccount'>, accoun
   return written ? { ok: false, reason: `"${details.name}" was written while its key was being read, so the key read may be out of date. Try again.`, changed: true } : undefined;
 }
 
-/** What `load` may answer: the parsed key, or the reason it is not one — unless the entry went, or its slot was written, while it was read: then neither is final. */
+/**
+ * What `load` may answer: the parsed key, or the reason it is not one — unless the entry went, or its slot was written, while it
+ * was read (then neither is final: a refusal of an UNUSABLE value is as stale as a key), or the manager's window has closed.
+ */
 export function servable<K>(
   storage: Pick<StorageSide, 'getNode' | 'getAccount'>,
   accountId: string,
   details: EntityMetadata,
   parsed: { ok: true; key: K } | { ok: false; reason: string },
   written: boolean,
+  closed: boolean,
 ): { ok: true; key: K } | Refusal {
-  return unservable(storage, accountId, details, written) ?? parsed; // a refusal of an UNUSABLE value is as stale as a key: the slot may hold a valid one now
+  const refused = unservable(storage, accountId, details, written);
+  return refused ?? (parsed.ok && closed ? { ok: false, reason: `"${details.name}" was not served: the SSH agent was closed with its window.` } : parsed);
 }
 
 /** A key entity that asks to be served. */
@@ -202,10 +209,18 @@ export class KeyReconciler {
     return secretKey === undefined || change.entityId !== undefined || change.whole === true || this.isServedSlot(secretKey);
   }
 
+  /** By name first (a word that is no key slot is answered with no lookup), then the agent's slot index; the few keys waiting to be read again are checked one by one. */
   private isServedSlot(secretKey: string): boolean {
-    const served = this.agent.loadedOf(undefined).map((key): [string, string] => [key.accountId, key.entityId]);
-    const waiting = [...this.waiting].map(([id, entry]): [string, string] => [entry.accountId, id]);
-    return [...served, ...waiting].some(([accountId, id]) => privateKeySecretKey(accountId, id) === secretKey);
+    return isPrivateKeySlot(secretKey) && (this.agent.servesSlot(secretKey) || this.isWaitingSlot(secretKey));
+  }
+
+  private isWaitingSlot(secretKey: string): boolean {
+    for (const [id, entry] of this.waiting) {
+      if (privateKeySecretKey(entry.accountId, id) === secretKey) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private decide(change: ProfileChange): void {

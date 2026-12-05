@@ -248,7 +248,7 @@ export class SshAgentManager implements vscode.Disposable {
     const stamp = this.stamps.of(accountId, details.id); // before the read: a write of THIS slot, or an unload, while it runs makes what was read stale (#257)
     const opened = await open(details, await this.storage.getPrivateKey(accountId, details.id), undefined);
     // No await from here to `serve`: the entry is still there, outside the Trash, its slot was not written or unloaded meanwhile, and the window is open.
-    const parsed = this.readyToServe(accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp);
+    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp, this.disposed);
     if (!parsed.ok) {
       return parsed;
     }
@@ -258,17 +258,12 @@ export class SshAgentManager implements vscode.Disposable {
     return { ok: true, fingerprint: parsed.key.fingerprint };
   }
 
-  /** What was read, unless it must not be served: stale, gone from the vault, or read by a manager whose window has closed. */
-  private readyToServe(accountId: string, details: EntityMetadata, parsed: ReturnType<typeof keyFromOpened>, written: boolean): ReturnType<typeof servable<ParsedSshKey>> {
-    const checked = servable(this.storage, accountId, details, parsed, written);
-    return checked.ok && this.disposed ? { ok: false, reason: `"${details.name}" was not served: the SSH agent was closed with its window.` } : checked;
-  }
-
   private serve(accountId: string, details: EntityMetadata, key: ParsedSshKey): void {
     // A key loaded again under the same id replaces the old object, which must stop signing at once.
     this.keys.get(details.id)?.revoke();
     // And it is a new generation: it inherits no window, however it got here (first load, re-load, restart).
     this.windows.set(forgetKey(this.windows.current, details.id));
+    this.stamps.served(accountId, details.id);
     this.keys.set(details.id, {
       generation: ++this.generations,
       accountId,
@@ -308,6 +303,7 @@ export class SshAgentManager implements vscode.Disposable {
     const windowed = Object.keys(this.windowsFor(key.accountId, entityId)).length > 0;
     key.revoke();
     this.keys.delete(entityId);
+    this.stamps.retired(entityId);
     this.windows.set(forgetKey(this.windows.current, entityId));
     this.log(`unloaded "${key.name}"`);
     return { name: key.name, fingerprint: key.fingerprint, windowed };
@@ -323,6 +319,11 @@ export class SshAgentManager implements vscode.Disposable {
   /** The keys served for one account (every account when none is named), by entity id — what a reconciliation walks. */
   loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string }> {
     return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner, name }) => ({ entityId, accountId: owner, name }));
+  }
+
+  /** Whether a key is served from this keychain slot — by name, with no walk of the keys. */
+  servesSlot(secretKey: string): boolean {
+    return this.stamps.serves(secretKey);
   }
 
   /** The storage's word that something changed: a `load` that read the slot meanwhile compares what it counts (#257). */

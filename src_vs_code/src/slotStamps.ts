@@ -34,6 +34,29 @@ export class SlotStamps {
     }
   }
 
+  /** The slots of the keys served now, by entry id and by slot name: a keychain event is placed by name, never by walking the keys. */
+  private readonly serving = new Map<string, string>();
+  private readonly servingSlots = new Set<string>();
+
+  /** A key is served from this entry's slot. */
+  served(accountId: string, entityId: string): void {
+    this.retired(entityId);
+    const slot = privateKeySecretKey(accountId, entityId);
+    this.serving.set(entityId, slot);
+    this.servingSlots.add(slot);
+  }
+
+  /** The key stopped being served (retired, unloaded or replaced). */
+  retired(entityId: string): void {
+    this.servingSlots.delete(this.serving.get(entityId) ?? '');
+    this.serving.delete(entityId);
+  }
+
+  /** Whether a key is served from this keychain slot. */
+  serves(slot: string): boolean {
+    return this.servingSlots.has(slot);
+  }
+
   /** The key was unloaded: a read of it that started earlier must not serve it afterwards. */
   removed(entityId: string): void {
     bump(this.removals, entityId);

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentSide, KeyReconciler, READS, Served, StorageSide } from '../sshAgentReconcile';
+import { privateKeySecretKey } from '../secretKeys';
 import type { EntityMetadata, TreeNode } from '../types';
 
 /**
@@ -42,13 +43,22 @@ interface Recorded {
   nodes: Map<string, TreeNode>;
   /** The keys the fake agent serves now. */
   loaded: Set<string>;
+  /** How many times the reconciler walked the served keys (`loadedOf`) and asked the slot index (`servesSlot`). */
+  walks: { loadedOf: number; servesSlot: number };
 }
 
 function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { updateDetailsFields?: StorageSide['updateDetailsFields'] } = {}): Setup {
-  const record: Recorded = { loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [], nodes: new Map(ids.map((id) => [id, nodeOf(id)])), loaded: new Set(ids) };
+  const record: Recorded = { loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [], nodes: new Map(ids.map((id) => [id, nodeOf(id)])), loaded: new Set(ids), walks: { loadedOf: 0, servesSlot: 0 } };
   const holder: { reconciler?: KeyReconciler } = {}; // the agent's `unload` tells the reconciler, as the real one does
   const agent: AgentSide = {
-    loadedOf: () => [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId })),
+    loadedOf: () => {
+      record.walks.loadedOf += 1;
+      return [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId }));
+    },
+    servesSlot: (secretKey) => {
+      record.walks.servesSlot += 1;
+      return [...record.loaded].some((entityId) => privateKeySecretKey(ACCOUNT, entityId) === secretKey);
+    },
     retire: (id) => (record.loaded.delete(id) ? { name: id, fingerprint: 'f1', windowed: false } : undefined),
     unload: (id) => {
       record.unloaded.push(id);
@@ -156,6 +166,21 @@ test('C7 a keychain change that is no served key\'s slot walks nothing; a served
   await s.reconciler.settled();
   s.loaded.add('k');
   assert.ok(walked({ secretKey: 'a1_k:sshPrivateKey' }) > 0, 'the slot of a served key is checked');
+});
+
+test('C9 a keychain word is placed by its NAME: a word that is no key slot asks nothing, a key slot asks the index once and walks no key', () => {
+  const s = setup(['k'], () => Promise.resolve(ok()));
+  const asked = (secretKey: string): { loadedOf: number; servesSlot: number } => {
+    s.walks.loadedOf = 0;
+    s.walks.servesSlot = 0;
+    s.reconciler.onChange({ secretKey });
+    return { ...s.walks };
+  };
+
+  assert.deepEqual(asked('a1_k'), { loadedOf: 0, servesSlot: 0 }, 'a password slot: not even the index');
+  assert.deepEqual(asked('a1_k:notes'), { loadedOf: 0, servesSlot: 0 }, 'another kind of slot');
+  assert.deepEqual(asked('a1_other:sshPrivateKey'), { loadedOf: 0, servesSlot: 1 }, 'the slot of an entry not served: one question to the index, no walk');
+  assert.equal(asked('a1_k:sshPrivateKey').servesSlot, 1, 'the slot of a served key');
 });
 
 test('C3 a read that keeps going stale is read again, and let go after the bound of reads — no more', async () => {
