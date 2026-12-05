@@ -27,6 +27,13 @@ export const marked = (r: Rig, id: string): boolean | undefined => r.storage.get
 /** Whether any allow window of the entry's key is open. */
 export const windowOpen = (r: Rig, id: string): boolean => Object.keys(r.agent.windowsFor(ACCOUNT, id)).length > 0;
 
+/** The start-up sweep over what the vault holds now: how many keys it served, and which key slots it even tried to read. */
+export async function startUpSweep(r: Rig): Promise<{ served: number; slotReads: string[] }> {
+  r.keychain.reads.length = 0;
+  const served = await r.agent.loadMarked();
+  return { served, slotReads: r.keychain.reads.filter((key) => key.endsWith(':sshPrivateKey')) };
+}
+
 /** What the suites ask of the storage. */
 export interface RigStorage {
   upsertAccount(account: { accountId: string; email: string; provider: string }): Promise<void>;

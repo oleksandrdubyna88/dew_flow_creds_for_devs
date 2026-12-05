@@ -177,6 +177,8 @@ this window of its OWN writes too, as VS Code does.
 | M3 / M3b | after Trash and Restore the deferred mark clear runs unless a key is served from the entry by then: with no Add the mark goes and `loadMarked` serves nothing; with Add (served again) the new mark is kept |
 | C10 | a write naming one key's slot looks only at that key's waiting entry; a tree event keeps the broad look |
 | P3, P5-P7 (`secretMapsStore.test.ts`), S1c | an apply over 25 entries reads none of their exact private-key slots, deletes every one and tells every one; each is told after its delete completed (P5), so a read begun before it ends stale (P6), also one of a key another window stored after the apply began (P7); a served key the apply drops is still unloaded |
+| U19 | an event that cannot be decided also ends the keys waiting to be read again: a read already under way serves nothing |
+| E1-E3 (`sshAgentSingleEvent.test.ts`) | with ONE event or none: Remove from SSH Agent during an Add's read, another window storing key B during a load of key A, and a Trash move during a load each leave the key unserved |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
 | `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason AND its number of sites, so a new site in a listed file turns it red (companion test), and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
 
@@ -233,6 +235,8 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
   F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
   `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
+- 2026-12-05: the independent security review: a decision fault ends the waiting keys too (U19); three guards get
+  single-event tests (E1-E3); S6 and the start-up sweep tests assert what can fail (Deviations).
 - 2026-12-05: the sixth code round (coai, four findings: three accepted, one rejected and stated as a known limit): every
   completed private-key slot deletion is told with no read first (P7); the module doc and the help (five languages) say what
   the agent really does; the slot-stamp map's retained names are a known limit.
@@ -323,6 +327,21 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   (or, for an unusable value, while no key is served from it); P1 (an apply of 25 password slots read the keychain 25 times):
   *no read before a write of a kind the agent does not serve*, now zero reads, and only private-key slots are compared (P2).
   `sshAgentManager.ts` stayed at 800 lines by moving the closed-window refusal into `servable`.
+- **The independent security review (Fable, read-only; nothing blocking).** (1) `letAllGo` now unloads the keys WAITING to be read
+  again too (not just forgets them), so a read already under way refuses to serve: U19 was red with *a read begun before the
+  failure does not serve the key after it: actual true, expected false*. (2) **Three guards could be deleted with every test green**,
+  because the rig echoes this window's own keychain writes: every write is heard twice and a held read is already stale before
+  the action under test. `sshAgentSingleEvent.test.ts` proves each with ONE event or none (the other window's write is a single
+  keychain word; a Trash move or *Remove from SSH Agent* sends none). Guard removed, test red: `SlotStamps.removed` in `unload`:
+  E1, *Expected values to be strictly equal* (the Add's read was served; M2 and C2 stayed green); `foreignSlot`, and separately
+  the always-`noteChange` moved behind the filter: E2, *what was read is out of date: actual true, expected false*; the vault
+  re-check in `unservable`: E3, *Expected values to be strictly equal: actual true, expected false* (U14 stayed green through the
+  delete's echo). All restored; the working tree matched the commit afterwards. (3) S6's `windowOpen` assertion was false by
+  construction once the key is unloaded: it now serves the key again after Restore and asserts that the next signature ASKS
+  (the dead answer's window does not carry). U3's "start-up sweep skips the Trash" is now `startUpSweep(r)`, which also
+  records the slots it read: with the filter in `markedButUnloaded` removed it was red with *the start-up sweep skips the Trash:
+  it does not even read the key: actual { served: 0, slotReads: [ 'a1_k:sshPrivateKey' ] }* (F2 and M3b clear the mark first,
+  so they cannot exercise the filter; they use the same helper and assert no reads).
 - **Sixth round (security): the interest check is gone.** Round 5 still skipped the tell for a slot found empty by the read
   before its delete: another window could store a key after that read, a load could read it, and the apply's delete landed with
   no event. P7 was red with *the drop moved the stamp whatever the apply found there: '0.0.0.0' both*. A read whose result may

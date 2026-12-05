@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stored } from '../storedSecret';
 import { assertNoKeyMaterialLogged, realPrivateKey } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
+import { ACCOUNT, marked, rig, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
 
 /**
  * #257: a key whose entry is deleted, trashed or given another key leaves the SSH agent, and a replacement is read again
@@ -56,7 +56,7 @@ test('U3 moving to the Trash unloads and clears the mark; Restore re-serves noth
   await r.storage.moveToTrash(ACCOUNT, 'k');
   await r.settled();
   await r.storage.updateDetailsFields(ACCOUNT, 'k', { sshAgent: true }); // another machine trashed it with the mark on, and it synced here
-  assert.equal(await r.agent.loadMarked(), 0, 'the start-up sweep skips the Trash');
+  assert.deepEqual(await startUpSweep(r), { served: 0, slotReads: [] }, 'the start-up sweep skips the Trash: it does not even read the key');
   assert.equal(r.agent.isLoaded('k'), false);
 });
 
@@ -406,7 +406,7 @@ test('F2 a Trash move in ANOTHER window is a known gap with no channel of its ow
   r.storage.changeToken(ACCOUNT); // the next sync poll
   await r.settled();
   assert.equal(r.agent.isLoaded('k'), false, 'the poll found the foreign write and the key went');
-  assert.equal(await r.agent.loadMarked(), 0, 'and a start-up sweep never serves it');
+  assert.deepEqual(await startUpSweep(r), { served: 0, slotReads: [] }, 'and a start-up sweep never serves it');
 });
 
 test('F3b a reconciliation task that rejects is logged and the next one still runs', async () => {

@@ -1,8 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ALLOW_WINDOW } from '../agentConsent';
+import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { realPrivateKey, unanswered } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
+import { ACCOUNT, marked, rig, signs, slotOf } from './unloadRig';
 
 /**
  * #257, security review S3: the agent must hear of a change when it HAPPENS, not only when the write that made it ends —
@@ -78,7 +78,16 @@ test('S6 a Trash move another window makes while the prompt is open: the answer 
   assert.equal(await asking, false, 'the key was in the Trash when the answer came');
   assert.equal(r.agent.isLoaded('k'), false);
   assert.equal(signs(old), false);
-  assert.equal(windowOpen(r, 'k'), false);
+
+  // What can fail here: the window the dead answer asked for must not reach the key when it is served again.
+  await r.storage.restoreFromTrash(ACCOUNT, 'k');
+  const details = r.storage.getNode(ACCOUNT, 'k')?.details;
+  assert.ok(details);
+  assert.equal((await r.agent.load(ACCOUNT, details)).ok, true);
+  const asked = r.w.dialogs.length;
+  r.w.answers.push(ALLOW_ONCE);
+  assert.equal(await r.gate().confirm({ entityId: 'k', name: 'k', fingerprint: 'x' }, { kind: 'auth' }), true);
+  assert.equal(r.w.dialogs.length, asked + 1, 'the new generation asks: no window covers it');
 });
 
 test('N1 removing an account says so ONCE for all its keys, and never "its key changed" for each', async () => {

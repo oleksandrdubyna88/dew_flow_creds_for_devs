@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { stored } from '../storedSecret';
 import { realPrivateKey, unanswered } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
+import { ACCOUNT, marked, rig, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
 
 /**
  * #257, the gap between a key being retired and its replacement being read — what a person or a lock can do in it.
@@ -125,7 +125,7 @@ test('M3b a Trash move followed by Restore, with no Add: the deferred clear stil
 
   assert.equal(r.agent.isLoaded('k'), false);
   assert.equal(marked(r, 'k'), undefined, 'the mark goes, as for a Trash move with no restore');
-  assert.equal(await r.agent.loadMarked(), 0, 'and nothing is served at the next start');
+  assert.deepEqual(await startUpSweep(r), { served: 0, slotReads: [] }, 'and nothing is served at the next start');
 });
 
 test('S5 a signature held at its prompt while the key is replaced is refused when answered, and opens no window on the new key', async () => {
