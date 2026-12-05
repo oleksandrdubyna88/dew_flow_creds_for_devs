@@ -421,12 +421,26 @@
     {
       "name": "creds_open_terminal",
       "title": "Open a terminal for the person",
-      "description": "Open an interactive terminal on an SSH host, in the person's editor, connected with\nthe stored credential. Give the entry's `id` from creds_list.\n\nThis is for THEM, not for you: you get back only whether it opened. You cannot read\nwhat happens in it or type into it. Use it when the next step needs a human at a\nprompt — and the person approves the opening whenever this entry’s consent setting\nasks for one.",
+      "description": "Open an interactive terminal on an SSH host, in the person's editor, connected with\nthe stored credential. Give the entry's `id` from creds_list.\n\nThis is for THEM, not for you: you cannot read what happens in it or type into it. Use it\nwhen the next step needs a human at a prompt — and the person approves the opening whenever\nthis entry's consent setting asks for one.\n\n`session` (optional) names a tmux session on the host: 1 to 64 letters, digits, \"_\" or \"-\".\nThe terminal then runs `tmux new-session -A -s <session>`: it attaches the session, and\ncreates it when it is not there. With `sessionMode: \"attach-only\"` it only attaches, and the\nterminal ends at once when the host has no such session. With `session`, ssh is the\nterminal's own process: the tab closes when ssh ends, and a call after that opens a new one.\nWhile a tab for the same entry and session is open, a call shows that tab and opens nothing.\n\nThe answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the\ntab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window\nis one where CredsForDevs runs and holds the entry. It can be another window than yours, and\nit is never a window in Restricted Mode. Tell the person which window it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "entry": {
             "type": "string"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "sessionMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [

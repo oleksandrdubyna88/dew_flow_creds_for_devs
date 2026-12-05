@@ -672,6 +672,10 @@ internal static class Program
             // second destination. That is the permission, not a default.
             // The generation options ride along, named one by one. A model cannot add a field to
             // a body it does not compose, which is the same rule the window keeps on its side.
+            // `terminal` takes the entry and, optionally, the name of a tmux session and how to attach it. Defaults, not just
+            // nullable types: a parameter with no default is REQUIRED in the schema, and a plain call would fail to bind.
+            "terminal" => async (string entry, string? session = null, string? sessionMode = null, CancellationToken cancellationToken = default) =>
+                Answer.From(await UseTools.TerminalAsync(contract, tool, caller.Current, entry, session, sessionMode, cancellationToken)),
             "rotate" => async (
                     string entry,
                     string statement,
