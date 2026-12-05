@@ -61,6 +61,7 @@ test('L3 the list offers 1, 4, 8 and 12 hours, shortest first, each with its end
   const c = clocks();
   const { w, ask } = await loaded({ answers: [LONGER], picks: [undefined], clock: c.clock, monotonic: c.monotonic });
 
+  w.windowName = 'billing-api';
   await ask({ name: 'pro\nd' });
 
   assert.equal(w.picks.length, 1, 'Allow longer… opened one list');
@@ -75,7 +76,11 @@ test('L3 the list offers 1, 4, 8 and 12 hours, shortest first, each with its end
         `from your pick, about ${clockUntil(W + hours * H, W, offset)}, or until the vault locks in this VS Code window (idle auto-lock: 60 min)`,
     ),
   );
-  assert.equal(options.title, 'How long may "pro?d" log in without asking?', 'a line break in the name shows as ?');
+  assert.equal(
+    options.title,
+    'How long may "pro?d" log in without asking? (VS Code window: billing-api)',
+    'a line break in the name shows as ?; the window is named (#284)',
+  );
   assert.equal(options.ignoreFocusOut, true, 'a click elsewhere must not dismiss the list');
   assert.equal(
     options.placeHolder,
@@ -467,12 +472,13 @@ test('the modal text, whole: with the longer window offered, and without it', as
   // A snapshot of the entire prompt, not a few phrases: a sentence dropped or reordered must show.
   const c = clocks();
   const { w, ask } = await loaded({ answers: [ALLOW_ONCE, ALLOW_ONCE], clock: c.clock, monotonic: c.monotonic });
+  w.windowName = 'billing-api';
   await ask();
   await ask({ purpose: GIT });
 
   const what = (purpose: unknown): string => describePurpose(purpose as never);
   const head = (purpose: unknown): string =>
-    `Use the SSH key "prod" to sign ${what(purpose)}?\n${localRequestTimeLine(new Date(W))}\n\nSHA256:abc\n\n`;
+    `Use the SSH key "prod" to sign ${what(purpose)}?\n${localRequestTimeLine(new Date(W))}\nVS Code window: billing-api\n\nSHA256:abc\n\n`;
   const risk =
     'While a window is open, any process running as you that reaches this agent — an AI agent in a terminal, a script, WSL, ' +
     'a host you forwarded the agent to — uses this key without asking. Locking the vault in this VS Code window ends every ' +

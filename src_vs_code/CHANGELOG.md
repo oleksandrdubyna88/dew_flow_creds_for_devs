@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The SSH signing prompt now names its VS Code window (#284).** Every VS Code window runs its own SSH agent and shows its own
+  signing prompts, and a process outside VS Code (WSL, a script, an AI agent) can reach any window's agent, so a prompt could open in
+  a window you were not looking at, with a vault and allow-windows that were not the ones in front of you. The prompt now has a line
+  *VS Code window: <name>* (the folder or workspace name; *(no folder open)* for a window with none), and the list that
+  **Allow longer…** opens carries it in its title. The name is made safe first: control characters and line breaks become `?`, and
+  it is cut at 64 characters, so a crafted folder name cannot add lines to the prompt.
+
 ## [1.25.0] — 2026-12-03 — Changed — the idle auto-lock is 12 hours; a green account icon while unlocked; Decline All; a new Remote Bridge flow, built and kept off
 
 ### Not on in this release — a new Remote Bridge flow, built and kept off by a switch
