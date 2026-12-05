@@ -40,6 +40,9 @@ export interface Terminal {
   env?: Record<string, string>;
   /** The `color` the terminal was created with; the property is absent when the options carried none. */
   color?: { id: string };
+  /** A session terminal's own process (S3): present only when the terminal was created with a `shellPath`. */
+  shellPath?: string;
+  shellArgs?: readonly string[];
   disposed: boolean;
   exitStatus?: unknown;
 }
@@ -276,9 +279,10 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
   return {
     window: {
       terminals: w.existing,
-      createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string } }): Terminal => {
+      createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string }; shellPath?: string; shellArgs?: readonly string[] }): Terminal => {
         throwsAt(parts, 'createTerminal');
         const t: Terminal = { name: o.name, env: o.env, sent: [], disposed: false, ...('color' in o ? { color: o.color } : {}) };
+        Object.assign(t, ownProcess(parts, o));
         Object.assign(t, {
           show: (): void => undefined,
           sendText: (line: string): void => {
@@ -323,6 +327,11 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
       },
     },
   };
+}
+
+/** A session terminal's own process (`shellPath` and `shellArgs`), recorded only under `realTerminal` and only when the options carry an argv. */
+function ownProcess(parts: Parts, o: { shellPath?: string; shellArgs?: readonly string[] }): Partial<Terminal> {
+  return parts.realTerminal === true && o.shellArgs !== undefined ? { shellPath: o.shellPath, shellArgs: o.shellArgs } : {};
 }
 
 /** Throws the world's `terminalFault` when it names `at` — and only under `realTerminal`, which no older test sets with a fault. */

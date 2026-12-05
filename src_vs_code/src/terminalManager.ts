@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
-import { SshCommandOptions, buildSshCommand, describeSshTarget, noHostSentence } from './sshCommand';
+import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, noHostSentence } from './sshCommand';
+import { SessionRequest, sessionRemoteCommand } from './sshSessionCommand';
 import { composedShellPath } from './pinnedTerminal';
 import { claimSshTerminal, isSshTerminalOf } from './sshTerminalOwners';
 import { entryTerminalKey, sshTerminalTitle } from './terminalTitles';
@@ -66,3 +67,52 @@ export function openSshTerminal(
   return terminal;
 }
 
+
+/** What a session terminal is made of, beyond the entry and the place: the checked request, the shell's platform, the argv options and the environment. */
+export interface SshSessionParts {
+  readonly request: SessionRequest;
+  /** The platform of the terminal's side: it decides the program word and nothing is quoted for it (no shell parses the argv). */
+  readonly platform: NodeJS.Platform;
+  /** The jump, the pin, the program word of the Windows client, and `acceptNew` for a password entry without a pin. */
+  readonly options: SshArgvOptions;
+  /** The environment of the terminal's own process: the askpass variables of a password, or `SSH_AUTH_SOCK` of the WSL relay. */
+  readonly env?: Record<string, string>;
+}
+
+/** The terminal a session call got, and whether it was already open (then nothing new was made). */
+export interface SshSessionTerminal {
+  readonly terminal: vscode.Terminal;
+  readonly reused: boolean;
+}
+
+/**
+ * Open (or show) the terminal of a session call (PLAN_open_terminal_attaches_a_session.md §6.2, D1, D4).
+ *
+ * <p>ssh is the terminal's OWN process: `createTerminal({ shellPath, shellArgs })` and nothing typed. So the tab closes when ssh
+ * ends and its exit status is ssh's, which is why "no exit status" now means "ssh is alive". The words are `buildSshArgv`'s: the
+ * same as the typed line, with no quote added. A live terminal is reused only for the SAME account, entry and session; a
+ * terminal with an exit status never is. A refusal of the argv (no host, no absolute program on Windows) opens nothing and says why.</p>
+ */
+export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSessionParts, place: SshTerminalPlace): SshSessionTerminal | undefined {
+  const argv = buildSshArgv(entity, parts.platform, { ...parts.options, remote: { command: sessionRemoteCommand(parts.request), tty: true } });
+  if (!argv.ok) {
+    void vscode.window.showWarningMessage(argv.reason);
+    return undefined;
+  }
+  const { session } = parts.request;
+  const existing = vscode.window.terminals.find((t) => t.exitStatus === undefined && isSshTerminalOf(t, place.accountId, entity.id, session));
+  if (existing) {
+    existing.show();
+    return { terminal: existing, reused: true };
+  }
+  const terminal = vscode.window.createTerminal({
+    name: place.title,
+    shellPath: argv.program,
+    shellArgs: [...argv.args],
+    ...(parts.env === undefined ? {} : { env: parts.env }),
+    ...folderColorOption(place.color),
+  });
+  claimSshTerminal(terminal, place.accountId, entity.id, session);
+  terminal.show();
+  return { terminal, reused: false };
+}

@@ -78,3 +78,8 @@ export function parseSessionRequest(session: unknown, sessionMode: unknown): Ses
 export function sessionRemoteCommand(request: SessionRequest): string {
   return request.mode === 'attach-only' ? `tmux attach-session -t =${request.session}` : `tmux new-session -A -s ${request.session}`;
 }
+
+/** The one notice of a session terminal whose ssh ended with a code that is not 0 (PLAN_open_terminal_attaches_a_session.md §6.2). */
+export function sessionEndedSentence(entryName: string, session: string, code: number): string {
+  return `The SSH terminal for "${entryName}" [${session}] ended with exit code ${code}.`;
+}
