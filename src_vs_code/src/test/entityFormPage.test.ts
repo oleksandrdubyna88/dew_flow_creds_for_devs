@@ -14,6 +14,8 @@ import {
 import { ENTITY_KINDS, EntityMetadata } from '../types';
 import { MCP_ASK_CHOICES, MCP_SWITCHES } from '../mcpSwitches';
 import type { EntityFormOptions } from '../entityFormPanel';
+import { MAX_WINDOW_MS } from '../allowWindows';
+import { ALLOW_WINDOW_MS } from '../agentConsent';
 
 /**
  * The entity form's markup (audit A3, covering what A1's split produced).
@@ -725,4 +727,26 @@ test('the_form_hints_at_the_token_and_calls_the_wiring', () => {
   const script = formPageScript('test-nonce-value', undefined);
   assert.ok(script.includes('wirePreviewName();'), 'the name field is listened to');
   assert.equal(script.split('function updatePreview').length - 1, 1, 'one preview function, not a copy beside the moved one');
+});
+
+/** The hint paragraph under the forward-agent checkbox of an SSH entry's form, tags stripped. */
+function forwardAgentHint(): string {
+  const html = renderHtml(options({ lockedKind: 'ssh' } as Partial<EntityFormOptions>));
+  const after = html.slice(html.indexOf('for="agentForward"'));
+  const hint = /<p class="hint">([\s\S]*?)<\/p>/.exec(after);
+  assert.ok(hint, 'a hint paragraph follows the forward-agent checkbox');
+  return hint[1].replace(/<[^>]+>/g, '');
+}
+
+test('the_forward_agent_hint_says_the_remote_host_can_sign_without_asking_inside_an_allow_window', () => {
+  // #259: the hint used to say every request "still asks you", which is false inside an allow window.
+  // The lengths are read from the constants the agent enforces, never retyped.
+  const hint = forwardAgentHint();
+  const minutes = ALLOW_WINDOW_MS / 60_000;
+  const hours = MAX_WINDOW_MS.login / 3_600_000;
+  assert.match(hint, /can ask your agent to sign/, 'names what the remote host can do');
+  assert.match(hint, /allow window/i, 'names the window as the exception');
+  assert.match(hint, /without asking/, 'says the window signs without a prompt');
+  assert.ok(hint.includes(`${minutes} minutes for any signature`), `the ${minutes}-minute window covers any signature`);
+  assert.ok(hint.includes(`${hours} hours for SSH logins`), `the ${hours}-hour window covers SSH logins`);
 });
