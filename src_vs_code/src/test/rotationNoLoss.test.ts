@@ -312,9 +312,10 @@ test('protected while the far side changed — the new value is held beside the 
   const modal = heldOpen();
   const w = await world([], [modal.answer]);
 
-  // 15 s, not 5: the answer arrives in ~2 s alone, but under the parallel suite's load (scrypt in every
-  // neighbour) 5 s tripped twice at 5030–5048 ms with nothing wrong; a modal left open would still wait for ever.
-  const result = await within(w.rotate(), 15_000, 'the agent\'s answer waited for the person to answer the modal');
+  // The bound only has to tell "the answer came" from "it waits for the modal for ever" (the modal is never
+  // answered until the end), so it is far past any load: the answer arrives in ~2 s alone, but under the parallel
+  // suite (scrypt in every neighbour) 5 s tripped twice at 5030–5048 ms and 15 s once more (#266), with nothing wrong.
+  const result = await within(w.rotate(), 120_000, 'the agent\'s answer waited for the person to answer the modal');
 
   assert.ok(await holdsTheNewValue(w), `the far side's new password is held nowhere — the agent got ${JSON.stringify(result.body)}`);
   assert.equal(carried(await w.storage.getDbConnection(ACCOUNT, ENTRY)), w.sealedBefore, 'the slot is not the sealed value the other window wrote, byte for byte');

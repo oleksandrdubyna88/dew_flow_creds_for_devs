@@ -1968,11 +1968,24 @@ the namespace test saw `a signature in the "x"⏎This login is for the server wh
 `key.name` raw turns the three name tests red; the namespace raw turns the namespace test red; the old log words turn the
 three log tests red.
 
-**Open, not fixed (2026-10-21):** during E1 two unrelated tests each failed ONCE in a full local run and never again —
+**Fixed (#266, 2026-12-05):** during E1 two unrelated tests each failed ONCE in a full local run and never again —
 `sshExecRunner.test` (`false !== true`; the line is unknown, the output was not kept) and `wslProcess.test` *an answer comes
 back as the text the child printed* (actual `''`, expected the path; 6.5 s). Both spawn real child processes under 8 parallel
-workers at lowered priority. Not reproduced in 3 later full runs (5704 pass, 0 fail each) and 5 single-file runs; there is
-no CI record of either.
+workers at lowered priority. Six more of the same shape followed in E2 and E3 (issue #266). Every one was a wall-clock bound
+asserted under load, so the TESTS now assert the guarantee and not the speed of the machine; no product code changed. Each fix
+was watched red by breaking the code line the test is about.
+
+| test | what was fragile | now |
+|---|---|---|
+| `sshExecRunner.test.ts` | a 10 s backstop timeout on children that must finish (killed half-way under load: `stdoutTruncated` false), and `durationMs < 5_000` | the backstop is 120 s (it only tells a hang apart); the "killed, not waited on" bound is half the child's own 60 s life, and the abort test also asserts `timedOut === false`. Red: the timeout and the abort listener removed |
+| `wslProcess.test.ts` | a 1 s deadline on a fake child that answers on the next turn (an event loop stalled for 6 s lost to it), and `Date.now() - started < 5_000` for a hung child | answering children get 60 s; the HUNG child runs on a mock `setTimeout` clock: nothing is killed at 59 ms, killed and `''` at 60 ms, and a deadline that never fires says *the bound did not hold* at once instead of hanging. Red: the deadline multiplied by 1000 |
+| `breakGlass.test.ts` | `Date.now() - started < 5_000` over 62 key openings | counts the work: `combineShares` calls ≤ C(usable points, 2) over a flood of 200 repeats and 3 indexes outside the field. Red: no one-per-index filter, 34 980 subsets against 1 891 |
+| `agentCreatePin.test.ts` | `deadline - before` against 5 min + 1 s of slack, lost by 24 ms | the moment the door took the deadline lies between a reading before and after the call, and the deadline is exactly five minutes after it. Red: the PIN given its own 60 s |
+| `rotationNoLoss.test.ts` | the 15 s hang detector of *the new value is held beside the entry* | 120 s: it only tells "the answer came" from "waits for the modal for ever". Red: the hold never finishes, the message is kept |
+| `agentCli.test.ts` | the CLI's own 2 s health deadline, counted after a loaded process start (*the exec route was called* false after 4.6 s) | each CLI child is started with `AbortSignal.timeout` stretched ×30 by a preload, so the shipped CLI is untouched; shown on a broker that answers health after 3 s: exit 90 plain, exit 0 stretched |
+| `acmeRunLeftovers.test.ts` | `seconds < 20` around a stalled probe | the elapsed assertion is gone: *the probe timed out after 2 s* against a 30 s stall is the proof. Red: the timeout made 200× longer |
+| `harnessScope.test.ts` *a SIGTERM during a section stops the section's process BEFORE its folder is removed* (seen in CI on PR #424) | the child wrote its `alive` file BEFORE installing its SIGTERM handler, so a signal in that gap, or one sent when a loaded machine had not started the child within the 5 s wait, killed it by default: *the process was never told to stop* | the handler is installed first and `alive` is the signal that it is; the wait is 60 s; the premise `CHILD-READY=true` is asserted. The ordering itself (process stopped before the folder goes) is unchanged. Red: the section's end of its process removed |
+| `bridgeWallWorld.ts` `answeredAtOnce` (used by `consentFollowUps` and 5 more files) | 400 ms to be answered "at once" | 15 s on the real timer, cleared when the reply wins; it only tells an answer from a call queued behind a standing dialog. Red: the busy refusal removed |
 
 ## A removed or replaced key never signs (2026-10-20, #197 E1.2)
 
