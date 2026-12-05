@@ -201,8 +201,8 @@ public class WslInteropTests
         var previous = Environment.GetEnvironmentVariable(WslInterop.BinaryOverrideVariable);
         try
         {
-            Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, "/mnt/c/Users/someone-7f3a/creds.exe");
-            WslInterop.CredsCouldNotStart("boom").Should().NotContain("someone-7f3a");
+            Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, "/opt/override-7f3a/creds.exe");
+            WslInterop.CredsCouldNotStart("boom").Should().NotContain("override-7f3a");
         }
         finally
         {
