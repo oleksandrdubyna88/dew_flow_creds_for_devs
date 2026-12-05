@@ -1,8 +1,9 @@
 # PLAN — the SSH agent pauses a key's prompts after six in ten minutes, so prompt after prompt cannot wear a person down
 
-> Status: **plan only, nothing implemented yet, 2026-12-05.** Scope: `src_vs_code` — one new pure module
-> (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
-> `sshAgentTexts.ts`, the five `help*.ts`, their tests, `src_vs_code/README.md`, `CHANGELOG.md`, `research/module_extension.md`.
+> Status: **approved 2026-12-05 by the coai plan round (three findings accepted and folded in: D5, D7, §7 S6); being built
+> on `feat/ssh-prompt-budget`.** Scope: `src_vs_code` — one new pure module (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
+> `sshAgentTexts.ts`, the five `help*.ts`, their tests, `scripts/ssh-agent-itest.cjs` (+ one helper), `src_vs_code/README.md`, `CHANGELOG.md`,
+> `research/module_extension.md`, `research/module_tests.md`.
 
 Issue: [#260](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/260), found while planning #197
 ([PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §3 and §13, where it was deferred).
@@ -131,7 +132,11 @@ keeps the key paused until the person presses Resume Prompts — is stated in th
 > burst of your own, answer Allow for 10 minutes.
 
 (The numbers come from the constants; the key name goes through `displayText`, like every name the agent shows.)
-**Resume Prompts** ends the pause and empties the count, counts as presence (`onUserPresent`, which the wiring makes
+**Each pause has an episode id** (a counter of the budget, never reused), and the notice's button carries the id of the
+pause it was raised for: **Resume Prompts resumes only that pause, and only while it is still active.** A notice left
+over from a pause that has since ended — by 10 quiet minutes (even before the next request has noticed), by an earlier
+Resume, by Remove — does nothing to a later pause of the same key, and nothing to a key that was removed and added again
+(coai plan round, finding 0). **Resume Prompts** on the active pause ends it and empties the count, counts as presence (`onUserPresent`, which the wiring makes
 `vaultKeys.noteUserActivity()`, `sshAgentWiring.ts:111`) and writes a log line. A click after the key was removed, or
 after the window closed, does nothing and says nothing. VS Code keeps the notice in the notification centre until it is
 cleared, so the button stays reachable for the length of the pause; after that, Remove + Add is the documented road.
@@ -153,14 +158,18 @@ does today; that line is not this plan's to change.
 
 ### D7 · With the waiting cap, the turn and the closable list
 
-- **One check site**, the manager's `before` hook (`beforePrompt`), after the generation check and the covered check —
-  so a waiter that the previous prompt's *Allow for 10 minutes* covers is signed, not refused — and before the time floor
-  (`consentTurns.ts:470-476` asks `before` first). Not also at arrival: a request that arrives while the sixth modal is
-  on screen must wait to learn whether that answer covers it, and one road in is the rule (`common.one-road-in`).
-- **The stamp** in `turnStarted`, immediately before `askSigning` — the moment a modal is really shown; one turn per key
-  runs at a time, so nothing comes between the check and the stamp for the same key.
-- **`consentTurns.ts` does not change.** A refusal by the budget is `before` answering `false`; the slot frees at once
-  (no modal), so the queue drains as fast as requests come; the waiting cap and `MAX_RETAINED` still bound it.
+- **One check site: the start of the turn's work, `turnStarted`**, the last gate before the modal. By then
+  `ConsentTurns` has asked `before` (`beforePrompt`: the same generation? a window covers it now?) and applied the time
+  floor (`consentTurns.ts:470-476`), in that order — so a waiter that the previous prompt's *Allow for 10 minutes*
+  covers is signed, not refused, and **a request that waited past the floor is refused `too-late` before the budget sees
+  it: it never starts a pause, never raises a notice and never moves the quiet clock** (coai plan round, finding 1).
+  Not also at arrival: a request that arrives while the sixth modal is on screen must wait to learn whether that answer
+  covers it, and one road in is the rule (`common.one-road-in`).
+- **The stamp** right after the check in `turnStarted`, immediately before `askSigning` — the moment a modal is really
+  shown; one turn per key runs at a time, so nothing comes between the check and the stamp for the same key.
+- **`consentTurns.ts` does not change.** A refusal by the budget is the work answering `false` at once, before any
+  modal; the slot frees as soon as it settles, so the queue drains as fast as requests come; the waiting cap and
+  `MAX_RETAINED` still bound it.
 - **The orphaned modal and the closable list** are unchanged: an orphan's refusals happen at arrival and never reach the
   budget; the list is inside the counted turn.
 
@@ -191,12 +200,12 @@ export const SSH_PROMPT_BUDGET = 6;
 export const SSH_BUDGET_WINDOW_MS = ALLOW_WINDOW_MS;            // D2: the same length as the relief
 export type BudgetVerdict =
   | { readonly kind: 'ask'; readonly resumed: boolean }          // resumed: a pause ended by quiet just now (log D6)
-  | { readonly kind: 'paused'; readonly first: boolean };        // first: the pause started now (line + notice)
+  | { readonly kind: 'paused'; readonly first: boolean; readonly episode: number }; // first: the pause started now
 export class PromptBudget {
   constructor(now: () => number);                                // monotonic
   check(entityId: string): BudgetVerdict;                        // never stamps
   shown(entityId: string): void;                                 // a modal is on screen: stamp
-  resume(entityId: string): boolean;                             // the button: true when a pause or a count was held
+  resume(entityId: string, episode: number): boolean;            // the button: only that pause, only while still active
   forget(entityId: string): void;                                // unload
   clear(): void;                                                 // dispose
 }
@@ -209,12 +218,12 @@ refused request). An entry with no stamp in the window and no pause is deleted a
 ### 5.2 `sshAgentManager.ts`
 
 - a `PromptBudget` field built in the constructor from `this.monotonic`;
-- `beforePrompt`: after the covered check, `return this.withinBudget(arrival)` — `false` (paused: the D6 line and the D5
-  notice when `first`), `undefined` (go on; the resumed line when `resumed`). Complexity stays ≤ 4 by the extra method;
-- `turnStarted`: `this.budget.shown(key.entityId)` immediately before `askSigning`;
+- `turnStarted`, first: `if (!this.withinBudget(arrival)) return false;` — `false` when paused (the D6 line and the D5
+  notice when `first`), `true` otherwise (the resumed line when `resumed`), then `this.budget.shown(entityId)`
+  immediately before `askSigning`. Complexity stays ≤ 4 by the extra method;
 - `unload`: `this.budget.forget(entityId)`; `dispose`: `this.budget.clear()`;
-- `resumePrompts(entityId)` — the button's handler: no-op after `dispose` or once the key is not loaded; otherwise
-  `resume`, `onUserPresent()`, the D6 line.
+- the button's handler, bound to the key AND the pause's episode: no-op after `dispose`, once the key is not loaded, or
+  when `resume(entityId, episode)` answers `false`; otherwise `onUserPresent()` and the D6 line.
 
 ### 5.3 Paying for the lines — `sshAgentVoice.ts` (new, `vscode`)
 
@@ -243,6 +252,7 @@ log's own `withoutControlChars` (lines).
 | S3 | the texts (§5.4) with T1–T3 | red, then green |
 | S4 | the manager wiring (§5.2) and the rig's buttons (§7) with B1–B12 | red, then green; manager ≤ 790 lines |
 | S5 | help ×5, `src_vs_code/README.md`, `CHANGELOG.md`, `module_extension.md` with H1 | H1 red, then green; the Mermaid diagram renders |
+| S6 | **the real flow, before any release** (coai plan round, finding 2): a new section of `scripts/ssh-agent-itest.cjs` — the REAL manager, a real `ssh-keygen -Y sign` per request, as section 6 does — sends 7 requests answered *Allow once*: six dialogs and six signatures, the seventh refused (non-zero exit) with no dialog, one notice with **Resume Prompts**; the notice's button is pressed (the stub answers it); the next request raises a dialog and, answered once, signs. Documented in `research/module_tests.md` | `npm run itest:ssh-agent` passes; the section is watched failing first (before S4, the seventh request raises a dialog) |
 
 ## 7. Tests — the red-first list
 
@@ -260,6 +270,7 @@ log's own `withoutControlChars` (lines).
 | P8 | `forget` and `clear` drop everything; a forgotten key starts fresh |
 | P9 | keys are independent: key A paused, key B asks |
 | P10 | growth: one key holds at most `SSH_PROMPT_BUDGET` stamps whatever the request rate; an idle entry is deleted; `SSH_BUDGET_WINDOW_MS === ALLOW_WINDOW_MS` |
+| P11 | episodes: each pause has its own id; `resume` with the id of a pause that ended (quiet — also before any `check` saw it end —, an earlier resume, `forget`) answers `false` and changes nothing: the later pause stays, its count stays |
 
 **`test/sshAgentManagerBudget.test.ts`** (new; through the real manager and the stub server, as
 `sshAgentManagerTurns.test.ts`; the rig's `showInformationMessage` stub learns to record buttons and answer from a
@@ -279,6 +290,9 @@ queue, `w.infoButtons` / `w.infoAnswers`):
 | B10 | counted once: a sixth prompt answered through *Allow longer…* + a length; an unanswered sixth modal that timed out (orphaned) |
 | B11 | not counted: requests refused `full`, `orphaned`, `gone`, `too-late`, and requests covered at arrival — the budget is untouched after any number of them |
 | B12 | quiet resume: paused, 10 minutes with no request on the injected monotonic clock → the next request shows a modal and the resumed line is written |
+| B13 | a stale notice: pause 1's Resume Prompts pressed after pause 1 ended by 10 quiet minutes and pause 2 began → pause 2 holds (no modal), no resumed line, no presence |
+| B14 | a stale notice across Remove + Add: pause 1's Resume Prompts pressed after Remove, Add and a new pause → the new pause holds |
+| B15 | the floor before the budget: a waiter that waited past the floor, at the budget's limit (sixth modal on screen, then answered *Allow once*) → refused `too-late`, no pause, no notice, no budget line; during a pause → `too-late`, and the quiet clock is not moved (prompts come back 10 minutes after the last BUDGET refusal) |
 
 **`test/sshAgentTexts.test.ts`** (extended): T1 the notice and the line carry the constants' numbers and
 `RESUME_PROMPTS`; T2 a key name with a line break or control characters cannot start a second line in the notice or the
@@ -299,17 +313,16 @@ language, PROJECT rule 7) and both numbers, in all five languages, read from the
 - **`research/module_extension.md`** — §*The SSH agent*: a decision row *A prompt budget per key (#260)* (D1–D8 in
   short), the `before(waited)` step of the turn's sequence diagram gains *within the budget?*, and the module list names
   `sshPromptBudget.ts` and `sshAgentVoice.ts`.
+- **`research/module_tests.md`** — the `ssh-agent-itest.cjs` row: the new section (S6), what it proves and what it does not.
 - Root `README.md`: no change (it says only that the agent asks before it signs, still true).
 
-## 9. Open questions — for the question consultants first, then the owner
+## 9. The questions — decided by the question consultants (2026-12-05); the owner may still change them
 
-Each has a default this plan is built under; none blocks the build.
-
-| # | Question | Default, and why |
+| # | Question | Decided |
 |---|---|---|
-| Q1 | Is **6 per 10 minutes** the number, or should it leave more room (8)? | 6 — D2's table: the person who declines every window needs at most that many |
-| Q2 | Should a pause hold while requests keep coming (an honest autofetch then needs **Resume Prompts**), or end 10 minutes after it began whatever happens (a flooding process then gets six modals every ten minutes)? | hold — the issue's "never another modal"; the notice says how to resume |
-| Q3 | A ceiling across all keys of one window (against a process rotating over keys)? | none — one key's noise must not silence another key's prompt; keys loaded at once are few |
+| Q1 | Is **6 per 10 minutes** the number, or should it leave more room (8)? | **6 per 10 minutes** — the consultants agreed with D2's table: the person who declines every window needs at most that many |
+| Q2 | Should a pause hold while requests keep coming (an honest autofetch then needs **Resume Prompts**), or end 10 minutes after it began whatever happens (a flooding process then gets six modals every ten minutes)? | **hold** — every refused request restarts the 10 quiet minutes; the issue's "never another modal"; the notice says how to resume |
+| Q3 | A ceiling across all keys of one window (against a process rotating over keys)? | **none** — one key's noise must not silence another key's prompt; keys loaded at once are few |
 
 ## 10. Growth budget
 
@@ -351,6 +364,7 @@ notice appears once, *Resume Prompts* brings the prompt back.
 - [ ] `npm run typecheck`, `npm run lint` and `npm test` green in `src_vs_code`, at lowered priority.
 - [ ] `sshAgentManager.ts` ≤ 790 lines and no lint exception added.
 - [ ] Help in five languages, `src_vs_code/README.md`, `CHANGELOG.md`, `module_extension.md` updated; the diagram renders.
+- [ ] `npm run itest:ssh-agent` passes with S6's section, watched failing first; `research/module_tests.md` names it.
 - [ ] The coai plan round reached a verdict that advances before S1; the code round ran on the committed branch;
       verdicts and reviewer counts reported.
 - [ ] The plan promoted to `research/` with its deviations when it ships (`plan-lifecycle.mjs` green).
