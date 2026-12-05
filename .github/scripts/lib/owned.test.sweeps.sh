@@ -105,7 +105,10 @@ windows_listing() { # <label> <root> <entries to remain...>
   if [ -O "$root/$first" ]; then
     # F34: a runner where this printed nothing left no cause behind, so a failure names the exit code, stderr (where the
     # janitor writes its `skipped:` reasons and notices) and the claim's first line, not only the empty stdout.
-    grep -q "would run: rm -f" "$CTL/janitor.out" && ok "$label the janitor names the removal it would do" || bad "$label would run" "exit $J_RC; stdout [$(tr '\n' '|' < "$CTL/janitor.out")]; stderr [$(head -n 12 "$CTL/janitor.err" | tr '\n' '|')]; claim [$(head -n 1 "$root/$first" 2>/dev/null)]"
+    # T15 passes the folder first and its claim second: the claim is the folder's `.owner` file then.
+    local claim_file="$root/$first"
+    if [ -d "$claim_file" ]; then claim_file="$claim_file.owner"; fi
+    grep -q "would run: rm -f" "$CTL/janitor.out" && ok "$label the janitor names the removal it would do" || bad "$label would run" "exit $J_RC; stdout [$(tr '\n' '|' < "$CTL/janitor.out")]; stderr [$(head -n 12 "$CTL/janitor.err" | tr '\n' '|')]; claim [$(head -n 1 "$claim_file" 2>/dev/null)]"
   else
     echo "$label F31: the claim belongs to another owner on this runner"
   fi
