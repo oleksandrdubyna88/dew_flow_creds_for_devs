@@ -80,7 +80,9 @@ The texts are in §6.1.
 
 **D4. A terminal's identity is (account, entry, session).** A plain Connect never finds a session terminal, and the
 password road never closes one. A session call reuses only a terminal of the same three values with no exit status.
-Because ssh is the process, "no exit status" now means "ssh is alive".
+Because ssh is the process, "no exit status" now means "ssh is alive". The lookup and the creation are one step per
+identity: a second call for the same three values waits for the first one and then finds its terminal, so two
+overlapping calls never make two terminals (plan round 1).
 
 **D5. An old window is detected by a missing echo.** A window older than this change ignores `session` and opens a plain
 shell (F3). F15 gives no version to probe. So the new window echoes `session` in its answer, and `creds-mcp` turns a 200
@@ -95,14 +97,15 @@ answers name no folder that the agent may not view. So the answer holds only the
 
 | Option | Verdict |
 |---|---|
-| A. The extension puts `CREDS_WINDOW=<its pid>` into its window's terminals, through the collection it already holds (`extension.ts:128`, `envCollectionRef.ts:18-21`). The pid is the number in the announcement's file name, and that file is not secret (`cliEndpoint.ts:5-11`). `creds-mcp` moves that endpoint to the front of the walk of F11. In WSL the Linux half forwards it as `--window <pid>` beside `--caller` (F13) | **chosen**, story S6 |
+| A. The extension puts `CREDS_WINDOW=<its pid>` into its window's terminals, through the collection it already holds (`extension.ts:128`, `envCollectionRef.ts:18-21`). The pid is the number in the announcement's file name, and that file is not secret (`cliEndpoint.ts:5-11`). `creds-mcp` moves that endpoint to the front of the walk of F11 for a call with `session` only; every other call keeps today's order (plan round 1). In WSL the Linux half forwards it as `--window <pid>` beside `--caller` (F13) | **chosen**, story S6 |
 | B. `VSCODE_IPC_HOOK_CLI`, `VSCODE_GIT_IPC_HANDLE`, `VSCODE_PID` | no: the extension's host is on Windows (F12) and cannot learn a WSL terminal's value; `VSCODE_PID` is shared by all windows. From memory, not measured |
 | C. The process ancestry of `creds-mcp` | no: works only for an agent that an extension starts in a local window |
 | D. The caller's folder | no: a basename, and a label by rule (F14) |
 
 **Limits of A, said plainly.** It works when the agent runs inside an integrated terminal of that window, and the
 terminal was opened after the extension update. An agent started from an extension's panel or from a desktop app has no
-variable and gets today's order. A wrong, dead or missing value changes nothing: the rest of the walk is the fallback.
+variable and gets today's order. A wrong, dead or missing value changes nothing: the rest of the walk is the fallback. A call without `session`, and
+every other tool, keeps today's order, so the promise of §1 holds.
 The choice of window is not a permission: the entry's switches and the consent dialog decide as before, in the window
 that answers.
 
@@ -142,11 +145,13 @@ says that it can be another window and is never a window in Restricted Mode.
 
 ```json
 { "opened": true, "session": "work", "sessionMode": "create-or-attach", "reused": false,
-  "terminal": "vm-1 [work]", "window": { "workspace": "my-project", "remote": "wsl" } }
+  "terminal": "vm-1 [work]", "window": { "pid": 12345, "remote": "wsl" } }
 ```
 
-`terminal` is the last part of the title: `<entry> [<session>]`. `window.workspace` is the workspace's name, never a
-path; `window.remote` is the window's remote name, or empty. No field holds a path, a key file name, a host key or a
+`terminal` is the last part of the title: `<entry> [<session>]`. `window.pid` is the number of the window's announcement
+(F10; not secret), the same number as `CREDS_WINDOW` of S6, so the agent can tell its own window from another;
+`window.remote` is the window's remote name, or empty. No workspace name and no folder name: in a single-folder
+workspace the workspace name is a folder name (plan round 1). No field holds a path, a key file name, a host key or a
 secret. A call without `session` answers exactly `{ "opened": true }`, as today.
 
 ### 6.4 The consent dialog
@@ -175,7 +180,7 @@ terminal's own process: the tab closes when ssh ends, and a call after that open
 While a tab for the same entry and session is open, a call shows that tab and opens nothing.
 
 The answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the
-tab's title) and `window` (the workspace of the VS Code window that opened it). That window
+tab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window
 is one where CredsForDevs runs and holds the entry. It can be another window than yours, and
 it is never a window in Restricted Mode. Tell the person which window it is.
 ```
@@ -295,10 +300,12 @@ Each answer is a **draft answer, owner to confirm**.
 - [ ] A call with `session` opens a terminal whose process is ssh; a call without it gives today's terminal and today's
       answer, byte for byte (tests).
 - [ ] A bad `session` or `sessionMode` is refused with the sentences of §6.1, before any dialog and before any key file.
-- [ ] A terminal with an exit status is never reused; a plain Connect and a session call never find each other's terminal.
+- [ ] A terminal with an exit status is never reused; a plain Connect and a session call never find each other's terminal;
+      two overlapping calls for the same (account, entry, session) make one terminal (test).
 - [ ] The key file is gone after the close event, after a throw, and at once on reuse.
 - [ ] The consent dialog shows the session name in both modes; no gate changed.
-- [ ] The answer has the shape of §6.3 and names no folder, no path and no secret; a bridged call is refused as before.
+- [ ] The answer has the shape of §6.3 and names no folder, no workspace, no path and no secret (a single-folder workspace
+      test); a bridged call is refused as before.
 - [ ] `creds-mcp` answers the old-window sentence for a 200 with no echo; `contract/mcp-tools-v1.json` is regenerated.
 - [ ] S6 is built with its tests, or cut with the reason written here.
 - [ ] `dotnet build` has 0 warnings; the test executables and `npm test` are green; the new itest rows pass.
@@ -354,7 +361,7 @@ Cornerstones: 2 of 10 — S2, S3
 - **S6 · The window that asked** (last; can be cut). The extension sets `CREDS_WINDOW`; `Endpoints.cs` gets a pure
   `Preferred(endpoints, pid)`; `Windows.cs:142-165` uses it for a post; new `src_mcp/src/WindowForwarding.cs` after
   `CallerForwarding.cs`; `Program.cs:210-224` and the help text; `EndpointsTests`, `WindowsTests`, a twin of
-  `CallerForwardingTests`, `creds-mcp-wsl-itest.cjs`. *Done when:* a live announced pid is asked first; an unknown, dead
+  `CallerForwardingTests`, `creds-mcp-wsl-itest.cjs`. *Done when:* for a session call a live announced pid is asked first, and a call without `session` keeps today's order; an unknown, dead
   or malformed value gives today's order; an old `creds-mcp.exe` is started without the flag; `creds_list` still merges
   every window.
 - **S7 · The documents.** The help article in `helpEn.ts` and the same article in `helpDe.ts`, `helpEs.ts`, `helpRu.ts`,
