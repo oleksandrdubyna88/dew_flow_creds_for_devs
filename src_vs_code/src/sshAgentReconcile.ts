@@ -101,7 +101,7 @@ function unservable(storage: Pick<StorageSide, 'getNode' | 'getAccount'>, accoun
   return written ? { ok: false, reason: `"${details.name}" was written while its key was being read, so the key read may be out of date. Try again.`, changed: true } : undefined;
 }
 
-/** What `load` may serve: the parsed key — unless the entry went, or its slot was written, while it was read. */
+/** What `load` may answer: the parsed key, or the reason it is not one — unless the entry went, or its slot was written, while it was read: then neither is final. */
 export function servable<K>(
   storage: Pick<StorageSide, 'getNode' | 'getAccount'>,
   accountId: string,
@@ -109,7 +109,7 @@ export function servable<K>(
   parsed: { ok: true; key: K } | { ok: false; reason: string },
   written: boolean,
 ): { ok: true; key: K } | Refusal {
-  return parsed.ok ? (unservable(storage, accountId, details, written) ?? parsed) : parsed;
+  return unservable(storage, accountId, details, written) ?? parsed; // a refusal of an UNUSABLE value is as stale as a key: the slot may hold a valid one now
 }
 
 /** A key entity that asks to be served. */

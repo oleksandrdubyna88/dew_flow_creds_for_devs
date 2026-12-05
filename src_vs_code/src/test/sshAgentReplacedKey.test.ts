@@ -74,6 +74,23 @@ test('S2b a write of the SAME slot while it is read still makes the read stale',
   assert.equal(r.agent.isLoaded('k'), false);
 });
 
+test('S2c a read of an UNUSABLE value whose slot was replaced by a valid key meanwhile is stale too: read again, never refused as final', async () => {
+  const r = await rig();
+  const details = await r.add('k');
+  r.keychain.set(slotOf('k'), 'this is not a key'); // what the slot holds when the read starts
+  const held = r.keychain.hold(slotOf('k'));
+
+  const loading = r.agent.load(ACCOUNT, details);
+  await held.reached;
+  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey())); // the person pastes a real key meanwhile
+  held.release();
+
+  const result = await loading;
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false && result.changed, true, 'the refusal says the read is out of date, so the reconciliation reads again');
+  assert.equal((await r.agent.load(ACCOUNT, details)).ok, true, 'and the key that is there now is served');
+});
+
 test('S5 a signature held at its prompt while the key is replaced is refused when answered, and opens no window on the new key', async () => {
   const r = await rig();
   await r.serve('k');
