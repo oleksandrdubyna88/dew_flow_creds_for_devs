@@ -61,6 +61,8 @@ export interface World {
    * `undefined` (closed without a click); a pending promise is a notice the test "clicks" later (`unanswered()`).
    */
   infoAnswers: (string | undefined | Promise<string>)[];
+  /** The commands registered through the stub (`wireSshAgent` registers *Resume SSH Agent Prompts*, #260), by id. */
+  commands: Map<string, (...args: unknown[]) => unknown>;
   /** The buttons each dialog offered, in order — what the prompt really lets a person answer. */
   buttons: string[][];
   env: Record<string, string>;
@@ -230,6 +232,7 @@ export function world(options: {
     infos: [],
     infoButtons: [],
     infoAnswers: [],
+    commands: new Map(),
     buttons: [],
     env: {},
     envDescription: '',
@@ -298,6 +301,12 @@ export function world(options: {
           super();
           w.sources.push(this);
         }
+      },
+      commands: {
+        registerCommand: (id: string, handler: (...args: unknown[]) => unknown): { dispose(): void } => {
+          w.commands.set(id, handler);
+          return { dispose: () => void w.commands.delete(id) };
+        },
       },
       window: {
         showQuickPick: (items: PickItem[], options: World['picks'][number]['options'], token: StubCancellationToken): Promise<PickItem | undefined> => {

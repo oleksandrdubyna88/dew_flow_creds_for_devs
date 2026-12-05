@@ -310,3 +310,48 @@ test('B15b during a pause an expired waiter is refused by the floor, never by th
   assert.equal(await sign(r), true, 'ten quiet minutes after the last budget refusal, prompts are back');
   assert.equal(r.w.dialogs.length, SSH_PROMPT_BUDGET + 1);
 });
+
+// ---- a way back that outlives the notice (coai code round, finding 1) -----------------------------------------------
+
+test('B16 the notice closed: the paused key is listed and marked, and resumePrompts ends its pause — presence, a log line, a repaint', async () => {
+  const { r } = await pausedRig([ALLOW_ONCE]); // the notice is answered undefined: closed without a click
+  let repaints = 0;
+  r.instance.onWindowsChanged = () => void (repaints += 1);
+  assert.deepEqual(r.instance.pausedKeys(), [{ entityId: KEY_ID, name: 'prod' }]);
+  assert.equal(r.instance.promptsPaused('a1', KEY_ID), true);
+  assert.equal(r.instance.promptsPaused('other-account', KEY_ID), false, 'the account rule of windowsFor');
+  const presence = r.w.presence;
+  assert.equal(r.instance.resumePrompts(KEY_ID), true);
+  assert.equal(r.w.presence, presence + 1, 'the command is the person, present');
+  assert.equal(repaints, 1, 'the row stops saying paused');
+  assert.equal(resumedLines(r, /Resume SSH Agent Prompts was used/).length, 1, r.w.logs.join('\n'));
+  assert.deepEqual(r.instance.pausedKeys(), []);
+  assert.equal(await sign(r), true, 'the next request asks, and is answered once');
+  assert.equal(r.w.dialogs.length, SSH_PROMPT_BUDGET + 1);
+});
+
+test('B17 the start of a pause repaints the row; with no pause, resumePrompts does nothing; a pause ended by quiet is not listed', async () => {
+  const c = clocks();
+  const r = await loaded({ answers: Array<string>(SSH_PROMPT_BUDGET).fill(ALLOW_ONCE), clock: c.clock, monotonic: c.monotonic });
+  let repaints = 0;
+  r.instance.onWindowsChanged = () => void (repaints += 1);
+  assert.equal(r.instance.resumePrompts(KEY_ID), false, 'nothing paused');
+  assert.equal(r.instance.resumePrompts('not-loaded'), false);
+  await signEach(r, SSH_PROMPT_BUDGET);
+  assert.equal(await sign(r), false);
+  assert.equal(repaints, 1, 'the pause began: the row says so');
+  c.at(SSH_BUDGET_WINDOW_MS);
+  assert.deepEqual(r.instance.pausedKeys(), [], 'ten quiet minutes ended it, before any request noticed');
+  assert.equal(r.instance.promptsPaused('a1', KEY_ID), false);
+  assert.equal(r.instance.resumePrompts(KEY_ID), false);
+  assert.equal(resumedLines(r, /was used/).length, 0);
+});
+
+test('B18 resumePrompts ends the CURRENT pause: after one ended by quiet and another began, it is the new one that ends', async () => {
+  const { r, at } = await pausedRig(Array<string>(SSH_PROMPT_BUDGET + 1).fill(ALLOW_ONCE));
+  at(SSH_BUDGET_WINDOW_MS);
+  await signEach(r, SSH_PROMPT_BUDGET);
+  assert.equal(await sign(r), false, 'pause 2');
+  assert.equal(r.instance.resumePrompts(KEY_ID), true);
+  assert.equal(await sign(r), true, 'pause 2 ended');
+});

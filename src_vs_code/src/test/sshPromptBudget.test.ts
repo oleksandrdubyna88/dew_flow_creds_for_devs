@@ -5,7 +5,9 @@ import { BudgetVerdict, PromptBudget, SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } 
 
 /**
  * The SSH agent's prompt budget (#260), pure: how many signing modals one key may show before its prompts PAUSE, what
- * ends a pause, and which notice may end which pause. The clock is the manager's monotonic one, injected here.
+ * ends a pause, and which notice may end which pause. The budget is an immutable value (coai code round, finding 0):
+ * `Held` below keeps the latest value and replaces it after every operation, as the manager's holder does, so the
+ * tests read like calls on one budget; P12 proves no operation changes the value it was called on.
  */
 
 const MIN = 60_000;
@@ -13,13 +15,44 @@ const MIN = 60_000;
 const START = 1_000_000;
 const KEY = 'key-1';
 
-function budget(): { b: PromptBudget; at: (ms: number) => void } {
+/** The latest budget and the test's clock: every call reads the clock and replaces the value with the one returned. */
+class Held {
+  value: PromptBudget = PromptBudget.EMPTY;
+  constructor(private readonly now: () => number) {}
+  check(entityId: string): BudgetVerdict {
+    const { budget, verdict } = this.value.check(entityId, this.now());
+    this.value = budget;
+    return verdict;
+  }
+  shown(entityId: string): void {
+    this.value = this.value.shown(entityId, this.now());
+  }
+  resume(entityId: string, episode: number): boolean {
+    const next = this.value.resume(entityId, episode, this.now());
+    this.value = next ?? this.value;
+    return next !== undefined;
+  }
+  forget(entityId: string): void {
+    this.value = this.value.forget(entityId);
+  }
+  clear(): void {
+    this.value = PromptBudget.EMPTY;
+  }
+  stored(entityId: string): number {
+    return this.value.stored(entityId);
+  }
+  size(): number {
+    return this.value.size();
+  }
+}
+
+function budget(): { b: Held; at: (ms: number) => void } {
   let now = START;
-  return { b: new PromptBudget(() => now), at: (ms) => void (now = START + ms) };
+  return { b: new Held(() => now), at: (ms) => void (now = START + ms) };
 }
 
 /** Show `count` modals for the key, one a second from `fromMs`. */
-function showMany(b: PromptBudget, at: (ms: number) => void, count: number, fromMs = 0): void {
+function showMany(b: Held, at: (ms: number) => void, count: number, fromMs = 0): void {
   for (let i = 0; i < count; i += 1) {
     at(fromMs + i * 1000);
     assert.equal(b.check(KEY).kind, 'ask', `prompt ${i + 1} of ${count} was not allowed`);
@@ -95,7 +128,7 @@ test('P7 Resume Prompts on the pause ends it and empties the count: six more pro
   assert.equal(b.resume(KEY, episode), true);
   showMany(b, at, SSH_PROMPT_BUDGET, 7000);
   assert.equal(paused(b.check(KEY)).first, true);
-  assert.equal(new PromptBudget(() => START).resume(KEY, episode), false, 'a key with nothing held has nothing to resume');
+  assert.equal(PromptBudget.EMPTY.resume(KEY, episode, START), undefined, 'a key with nothing held has nothing to resume');
 });
 
 test('P8 forget and clear drop everything: the key starts fresh', () => {
@@ -151,4 +184,34 @@ test('P11 a notice resumes only its own pause, and only while it is still active
   showMany(b, at, SSH_PROMPT_BUDGET, 40_000 + SSH_BUDGET_WINDOW_MS);
   paused(b.check(KEY));
   assert.equal(b.resume(KEY, two.episode), false, 'a notice from before the key was removed does nothing to the key added again');
+});
+
+test('P12 the budget is an immutable value: no operation changes the budget it was called on', () => {
+  const { b, at } = budget();
+  showMany(b, at, SSH_PROMPT_BUDGET);
+  const before = b.value;
+  const snapshot = JSON.stringify([before.stored(KEY), before.size(), before.check(KEY, START + MIN).verdict]);
+  const paused = before.check(KEY, START + MIN);
+  assert.notEqual(paused.budget, before, 'a pause is a new value');
+  const episode = (paused.verdict as { episode: number }).episode;
+  before.shown(KEY, START + MIN);
+  before.shown('key-2', START + MIN);
+  before.forget(KEY);
+  paused.budget.resume(KEY, episode, START + MIN);
+  paused.budget.check(KEY, START + 2 * MIN);
+  assert.equal(JSON.stringify([before.stored(KEY), before.size(), before.check(KEY, START + MIN).verdict]), snapshot, 'the original reads as before');
+  assert.equal(before.activePause(KEY, START + MIN), undefined, 'the original has no pause: the pause lives in the value check returned');
+  assert.equal(paused.budget.activePause(KEY, START + MIN), episode);
+  assert.equal(PromptBudget.EMPTY.size(), 0, 'EMPTY stays empty');
+});
+
+test('P13 the active pause and the paused keys: an ended pause is not listed, even before a request noticed', () => {
+  const { b, at } = budget();
+  showMany(b, at, SSH_PROMPT_BUDGET);
+  at(10_000);
+  const { episode } = paused(b.check(KEY));
+  assert.deepEqual(b.value.pausedKeys(START + 20_000), [KEY]);
+  assert.equal(b.value.activePause(KEY, START + 20_000), episode);
+  assert.deepEqual(b.value.pausedKeys(START + 10_000 + SSH_BUDGET_WINDOW_MS), [], 'ten quiet minutes ended it');
+  assert.equal(b.value.activePause(KEY, START + 10_000 + SSH_BUDGET_WINDOW_MS), undefined);
 });

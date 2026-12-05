@@ -194,6 +194,8 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   // The prompt budget's notice (#260): raised by a signing request refused for want of budget — the same roads as the signing modal.
   'sshAgentVoice.ts#SshAgentVoice.offer#showInformationMessage#1': { class: 'detached', actions: ['exec', 'terminal', 'rotate', 'run'], reason: 'the pause notice with Resume Prompts, through the agent socket (no static path): not awaited, a non-modal notice, and no flag can cover it' },
   'sshConnect.ts#askAndPick#showWarningMessage#1': { class: 'after-allow', actions: ['terminal'], reason: 'terminal, the remote-window refusal with a fix' },
+  // Resume SSH Agent Prompts' pick among several paused keys (#260): the person's own command or row menu, never a broker road.
+  'sshPromptsCommand.ts#pickPaused#showQuickPick#1': PERSON,
   'sshSignPrompt.ts#askSigning#showWarningMessage#1': { class: 'after-allow', actions: ['exec', 'terminal', 'rotate', 'run'], reason: 'the signing modal, through the agent socket (no static path): exec or rotate-by-exec on an entry with agentForward, socket up, key loaded; terminal on the same entry; run of a Terminal entry linked to such an entry' },
   'sshSignPrompt.ts#pickLength#showQuickPick#1': { class: 'after-allow', actions: ['exec', 'terminal', 'rotate', 'run'], reason: 'the signing quick pick, through the agent socket (no static path)' },
   'syncManager.ts#SyncManager.setPin#showInputBox#1': PERSON,

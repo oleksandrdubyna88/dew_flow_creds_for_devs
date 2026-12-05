@@ -3,9 +3,9 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { SignPurpose, keyTypeOf } from './sshAgentProtocol';
 import { Closing, ConsentTurns, RefusalKind, TurnOutcome } from './consentTurns';
-import { CROSSING_NOTICE, RESUME_PROMPTS, budgetPausedLine, budgetPausedNotice, crossedLine, durationText, keptLaterLine, keptLaterNotice, longerItems, loginWindowsEndedNotice, noListLine, orphanNotice, pickRefusedLine, pickRefusedNotice, promptsResumedLine, queuedLine, refusalLine, staleNotice } from './sshAgentTexts';
+import { CROSSING_NOTICE, crossedLine, durationText, keptLaterLine, keptLaterNotice, longerItems, loginWindowsEndedNotice, noListLine, orphanNotice, pickRefusedLine, pickRefusedNotice, queuedLine, refusalLine, staleNotice } from './sshAgentTexts';
 import { SshAgentVoice } from './sshAgentVoice';
-import { PromptBudget } from './sshPromptBudget';
+import { PausedKey, PromptPauses } from './sshPromptPauses';
 import { AgentKey, SshAgentServer, agentSocketPath } from './sshAgentServer';
 import { ParsedSshKey } from './sshKeyParse';
 import { SecretOpener } from './secretOpener';
@@ -102,8 +102,8 @@ export class SshAgentManager implements vscode.Disposable {
   private readonly monotonic: () => number;
   /** One prompt per key at a time: the queue, the cap, the floor, the orphaned-modal slot (`consentTurns.ts`). */
   private readonly turns: ConsentTurns;
-  /** How many modals a key may show before its prompts pause (#260, `sshPromptBudget.ts`); on the monotonic clock. */
-  private readonly budget: PromptBudget;
+  /** How many modals a key may show before its prompts pause (#260): the holder of the immutable budget (`sshPromptPauses.ts`). */
+  private readonly pauses: PromptPauses;
   /** The agent's log and its messages to the person (`sshAgentVoice.ts`); closed by `dispose()`. */
   private readonly voice = new SshAgentVoice();
   /** Set by `dispose()` for good. */
@@ -152,7 +152,7 @@ export class SshAgentManager implements vscode.Disposable {
   ) {
     this.monotonic = monotonicSource(monotonic);
     this.turns = new ConsentTurns(this.consentTimeoutMs, this.monotonic);
-    this.budget = new PromptBudget(this.monotonic);
+    this.pauses = new PromptPauses(this.monotonic, this.voice, this.onUserPresent, () => this.windowsChanged());
     this.windows = new SigningWindows(this.clock, this.monotonic, () => this.windowsChanged());
     this.reconciler = new KeyReconciler(this, this.storage, (line) => this.voice.log(line), (text) => this.voice.tell(text));
   }
@@ -270,7 +270,7 @@ export class SshAgentManager implements vscode.Disposable {
   unload(entityId: string): boolean {
     this.stamps.removed(entityId);
     this.reconciler.forget(entityId);
-    this.budget.forget(entityId); // the key left the agent: Remove + Add starts its prompt budget afresh (#260)
+    this.pauses.forget(entityId); // the key left the agent: Remove + Add starts its prompt budget afresh (#260)
     const retired = this.retire(entityId);
     this.stopWhenEmpty();
     return retired !== undefined;
@@ -371,6 +371,21 @@ export class SshAgentManager implements vscode.Disposable {
   private liveWindows(entityId: string, at: Moment): ScopeWindows {
     const generation = this.generationOf(entityId);
     return generation === undefined ? {} : this.windows.live({ entityId, generation }, this.scopes(this.loginLive()), at);
+  }
+
+  /** The loaded keys whose prompts are paused now (#260) — what *Resume SSH Agent Prompts* offers. */
+  pausedKeys(): PausedKey[] {
+    return this.pauses.pausedIds().filter((id) => this.keys.has(id)).map((entityId) => ({ entityId, name: this.nameOf(entityId) }));
+  }
+
+  /** Whether this key's prompts are paused now — the row's *prompts paused*; the account rule of `windowsFor`. */
+  promptsPaused(accountId: string, entityId: string): boolean {
+    return this.keys.get(entityId)?.accountId === accountId && this.pauses.isPaused(entityId);
+  }
+
+  /** *Resume SSH Agent Prompts*: ends the key's CURRENT pause (presence, a log line, the row repaints); `false`: none. */
+  resumePrompts(entityId: string): boolean {
+    return this.keys.has(entityId) && this.pauses.resumeCurrent({ entityId, name: this.nameOf(entityId) });
   }
 
   private nameOf(entityId: string): string {
@@ -515,10 +530,10 @@ export class SshAgentManager implements vscode.Disposable {
    * step (`longer`): the list, the bound and the slot are the modal's, so this rule holds after the list too.</p>
    */
   private async turnStarted(arrival: Arrival, turn: AbortSignal, leftMs: number, closing: Closing): Promise<boolean> {
-    if (!this.withinBudget(arrival.key)) {
+    if (!this.pauses.admit(arrival.key)) {
       return false;
     }
-    this.budget.shown(arrival.key.entityId); // a modal is shown now: it counts, whatever its answer (#260)
+    this.pauses.shown(arrival.key.entityId); // a modal is shown now: it counts, whatever its answer (#260)
     const ticket = askTicket(this.windows.current, arrival.arrived);
     const deadline = this.monotonic() + leftMs;
     const { key, purpose, asked } = arrival;
@@ -636,34 +651,6 @@ export class SshAgentManager implements vscode.Disposable {
   }
 
   /**
-   * The prompt budget (#260), asked at the turn's start — after `beforePrompt` and the time floor, so a request a window
-   * covers or one that waited too long never reaches it. A pause's first refusal writes its one line and offers its one
-   * notice; later ones say nothing. A pause that ended by quiet is logged when the request that found it asks.
-   */
-  private withinBudget(key: AgentKey): boolean {
-    const verdict = this.budget.check(key.entityId);
-    if (verdict.kind === 'ask') {
-      if (verdict.resumed) {
-        this.voice.log(promptsResumedLine(key.name, 'quiet'));
-      }
-      return true;
-    }
-    if (verdict.first) {
-      this.voice.log(budgetPausedLine(key.name));
-      this.voice.offer(budgetPausedNotice(key.name), RESUME_PROMPTS, () => this.resumePrompts(key, verdict.episode));
-    }
-    return false;
-  }
-
-  /** The notice's button: ends THAT pause if it still holds — a click on an older notice, or after Remove, does nothing. */
-  private resumePrompts(key: AgentKey, episode: number): void {
-    if (this.budget.resume(key.entityId, episode)) {
-      this.onUserPresent(); // a click on our own notice is the person, here
-      this.voice.log(promptsResumedLine(key.name, 'pressed'));
-    }
-  }
-
-  /**
    * An answer came back after the turn ended: nothing is signed, no presence is counted, no window opens — and a click
    * (`clicked`: a label from the modal, an item from the list) is told, because VS Code cannot close a modal. Escape,
    * a closed window or a failed list is not a click and says nothing.
@@ -765,7 +752,7 @@ export class SshAgentManager implements vscode.Disposable {
     this.voice.close(); // nothing is written or said from here on: a prompt that outlives the window reaches no channel
     this.reconciler.stop(); // a read still under way decides nothing about a key now (#257)
     this.turns.clear();
-    this.budget.clear();
+    this.pauses.clear();
     this.keys.forEach((key) => key.revoke()); // every served key object stops signing — before the map forgets them
     this.keys.clear();
     this.windows.set(NO_WINDOWS);

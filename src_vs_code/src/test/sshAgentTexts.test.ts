@@ -4,6 +4,9 @@ import { ALLOW_WINDOW } from '../agentConsent';
 import { localWallTime } from '../requestTime';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import {
+  NO_PAUSED_PROMPTS,
+  PROMPTS_PAUSED_ROW,
+  RESUME_COMMAND,
   RESUME_PROMPTS,
   budgetPausedLine,
   budgetPausedNotice,
@@ -17,6 +20,7 @@ import {
   pickRefusedLine,
   pickRefusedNotice,
   promptsResumedLine,
+  promptsResumedNotice,
   timeLeftText,
 } from '../sshAgentTexts';
 
@@ -200,4 +204,14 @@ test('T3 the notice says how prompts come back without the button', () => {
     budgetPausedNotice('prod').includes(`prompts also come back by themselves once nothing has asked for ${durationText(SSH_BUDGET_WINDOW_MS)}`),
     budgetPausedNotice('prod'),
   );
+});
+
+test('T4 the notice names the command that resumes later, and the command has its own words (coai code round, finding 1)', () => {
+  assert.ok(budgetPausedNotice('prod').includes(`run ${RESUME_COMMAND}`), budgetPausedNotice('prod'));
+  assert.equal(RESUME_COMMAND, 'Resume SSH Agent Prompts');
+  assert.equal(promptsResumedLine('prod', 'command'), `"prod": prompts resume — ${RESUME_COMMAND} was used`);
+  assert.equal(promptsResumedNotice('prod'), '"prod" asks again: its next signature request shows a prompt.');
+  assert.equal(promptsResumedNotice('prod\nx'), '"prod?x" asks again: its next signature request shows a prompt.');
+  assert.equal(NO_PAUSED_PROMPTS, 'No key in the SSH agent has its prompts paused.');
+  assert.equal(PROMPTS_PAUSED_ROW, 'prompts paused');
 });

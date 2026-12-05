@@ -366,7 +366,8 @@ const BUDGET_SPENT = `${SSH_PROMPT_BUDGET} signing prompts in ${durationText(SSH
 export function budgetPausedNotice(name: string): string {
   return (
     `"${displayText(name, MAX_DISPLAY)}" showed ${BUDGET_SPENT}, so further requests for this key are refused without asking. ` +
-    `Press ${RESUME_PROMPTS} to be asked again — prompts also come back by themselves once nothing has asked for ` +
+    `Press ${RESUME_PROMPTS} to be asked again (after closing this, run ${RESUME_COMMAND} from the key's menu or the Command Palette) — ` +
+    `prompts also come back by themselves once nothing has asked for ` +
     `${durationText(SSH_BUDGET_WINDOW_MS)}. For a burst of your own, answer ${ALLOW_WINDOW}.`
   );
 }
@@ -379,12 +380,30 @@ export function budgetPausedLine(name: string): string {
   );
 }
 
-const RESUMED_BECAUSE: ReadonlyMap<'pressed' | 'quiet', string> = new Map([
+const RESUMED_BECAUSE: ReadonlyMap<'pressed' | 'quiet' | 'command', string> = new Map([
   ['pressed', `${RESUME_PROMPTS} was pressed`],
   ['quiet', `nothing asked for ${durationText(SSH_BUDGET_WINDOW_MS)}`],
+  ['command', 'Resume SSH Agent Prompts was used'],
 ]);
 
 /** The agent log's line when a pause ends and prompts come back — the button, or the quiet minutes. */
-export function promptsResumedLine(name: string, why: 'pressed' | 'quiet'): string {
+export function promptsResumedLine(name: string, why: 'pressed' | 'quiet' | 'command'): string {
   return `"${name}": prompts resume — ${RESUMED_BECAUSE.get(why) ?? why}`;
+}
+
+/**
+ * The way back that outlives the notice (coai code round, finding 1): a closed notice must not leave a pause that only
+ * quiet can end while something keeps asking. The command is in the Command Palette and on a paused key's row.
+ */
+export const RESUME_COMMAND = 'Resume SSH Agent Prompts';
+
+/** What the command says when no key is paused. */
+export const NO_PAUSED_PROMPTS = 'No key in the SSH agent has its prompts paused.';
+
+/** What a paused key's row says, in its grey description. */
+export const PROMPTS_PAUSED_ROW = 'prompts paused';
+
+/** What the command says once a key's pause ended. */
+export function promptsResumedNotice(name: string): string {
+  return `"${displayText(name, MAX_DISPLAY)}" asks again: its next signature request shows a prompt.`;
 }

@@ -7,6 +7,7 @@ import type { VaultKeys } from './vaultKeys';
 import { autoLockMinutesSetting } from './autoLockSetting';
 import { autoLockIsOn } from './agentConsent';
 import { KEYS_SERVED_NOTICE } from './sshAgentTexts';
+import { resumeAgentPrompts } from './sshPromptsCommand';
 
 /**
  * The SSH agent's wiring, out of `extension.ts` (#197, E2.1): the manager, the notice about the keys it
@@ -26,7 +27,7 @@ export interface SshAgentWiringDeps {
   readonly envCollection: Pick<vscode.GlobalEnvironmentVariableCollection, 'replace' | 'delete' | 'description'>;
   readonly vaultKeys: Pick<VaultKeys, 'noteUserActivity' | 'onDidLock' | 'isLocked' | 'dueForAutoLock'>;
   /** The tree: told to repaint when a window opens or ends, and given the text a key's row shows (E2.2). */
-  readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel'>;
+  readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'>;
   /**
    * Called on both edges of the agent's life with its address, or `undefined` once it stops.
    *
@@ -69,16 +70,17 @@ export function connectAgentToStorage(
 /**
  * The key's row and the agent's windows (#197, E2.2): the row shows an open window as `signs without asking until
  * 12:10`, and is told to repaint whenever the book of windows changes — a grant, an expiry, a lock, *Ask for Every
- * Use Again*, an unload. Two assignments, both under test through `wireSshAgent`: a deleted one is a tree that
+ * Use Again*, an unload, a key's prompts pausing or resuming (#260). Three assignments, under test through `wireSshAgent` and W1: a deleted one is a tree that
  * keeps claiming a window after it ended, or never claims one at all.
  */
 export function connectAgentToTree(
-  provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel'>,
-  sshAgent: Pick<SshAgentManager, 'windowsFor' | 'onWindowsChanged'>,
+  provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'>,
+  sshAgent: Pick<SshAgentManager, 'windowsFor' | 'onWindowsChanged' | 'promptsPaused'>,
 ): void {
   sshAgent.onWindowsChanged = () => provider.refresh();
   provider.signWindowLabel = (accountId, nodeId) =>
     signWindowLabel(sshAgent.windowsFor(accountId, nodeId), Date.now(), -new Date().getTimezoneOffset());
+  provider.promptsPaused = (accountId, nodeId) => sshAgent.promptsPaused(accountId, nodeId); // #260: `:promptspaused`, *prompts paused*
 }
 
 /**
@@ -109,7 +111,9 @@ export function connectAgentToSettings(
 export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   const { context, storage, storageDir, envCollection, vaultKeys, provider, onAddress } = deps;
   const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
-  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent), connectAgentToStorage(storage, sshAgent));
+  // The storage link stays LAST and the lock link second: tests dispose them by position.
+  const resume = vscode.commands.registerCommand('credSshManager.resumeAgentPrompts', (target: unknown) => resumeAgentPrompts(sshAgent, target)); // #260
+  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent), resume, connectAgentToStorage(storage, sshAgent));
   connectAgentToTree(provider, sshAgent);
   void sshAgent.loadMarked().then(tellKeysServed);
   return sshAgent;

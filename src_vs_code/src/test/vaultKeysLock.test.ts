@@ -51,7 +51,7 @@ async function rig(
   context: { subscriptions: { dispose(): unknown }[] };
   gate: FakeServer;
   /** The tree, as `wireSshAgent` is handed it: counts the repaints and holds the row-text hook the wiring assigns. */
-  provider: { refreshes: number; refresh(): void; signWindowLabel(accountId: string, nodeId: string): string };
+  provider: { refreshes: number; refresh(): void; signWindowLabel(accountId: string, nodeId: string): string; promptsPaused(accountId: string, nodeId: string): boolean };
 }> {
   const w = world({ ...options, also: ['../vaultKeys', '../sshAgentWiring'] });
   const [keysModule, wiring] = w.modules as [VaultKeysModule, Wiring];
@@ -64,6 +64,7 @@ async function rig(
       provider.refreshes += 1;
     },
     signWindowLabel: (_accountId: string, _nodeId: string): string => '',
+    promptsPaused: (_accountId: string, _nodeId: string): boolean => false,
   };
   // The real `VaultKeys`, with its presence signal counted on the world: `wireSshAgent` hands the manager
   // `vaultKeys.noteUserActivity` as the moment a human answered. The lock state and the auto-lock rule are the real
@@ -257,7 +258,7 @@ test('a silent signature is not presence', async () => {
 
 test('wireSshAgent puts the manager and the lock subscription into context.subscriptions', async () => {
   const { w, vaultKeys, agent, context, gate } = await rig({ answers: [ALLOW_WINDOW, ALLOW_WINDOW] });
-  assert.equal(context.subscriptions.length, 4, 'the manager, the lock link, the settings link (E3.3) and the storage link (#257)');
+  assert.equal(context.subscriptions.length, 5, 'the manager, the lock link, the settings link (E3.3), Resume SSH Agent Prompts (#260) and the storage link (#257)');
   assert.equal(context.subscriptions[0], agent, 'the manager is disposed with the extension');
   await gate.confirm(key, login);
 
@@ -429,4 +430,23 @@ test('W4 a lock through the real seam ends a login window too — it does not co
 test('nothing this suite logged carries key material', () => {
   // The last test of the file: every captured log, against every key the file loaded (C12).
   assert.deepEqual(keyMaterialLogged(), [], 'a log line carries key material');
+});
+
+// ---- the prompt budget's way back, as the extension wires it (#260, coai code round finding 1) -------------------------
+
+test('W5 wireSshAgent registers Resume SSH Agent Prompts, and the tree hears the pause: the row is marked, the command ends it', async () => {
+  const { w, gate, provider } = await rig({ answers: ['Allow once', 'Allow once', 'Allow once', 'Allow once', 'Allow once', 'Allow once'] });
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(await gate.confirm(key, gitSignature, undefined), true);
+  }
+  const before = provider.refreshes;
+  assert.equal(await gate.confirm(key, gitSignature, undefined), false, 'the seventh is refused: a pause');
+  assert.equal(provider.refreshes, before + 1, 'the row repaints when the pause starts');
+  assert.equal(provider.promptsPaused('a1', KEY_ID), true, 'and is marked paused');
+  const command = w.commands.get('credSshManager.resumeAgentPrompts');
+  assert.notEqual(command, undefined, 'the command is registered');
+  assert.equal(await command?.(), true, 'from the palette: the one paused key is resumed');
+  assert.equal(provider.promptsPaused('a1', KEY_ID), false);
+  assert.equal(provider.refreshes, before + 2, 'and repaints again');
+  assert.ok(w.infos.includes('"prod" asks again: its next signature request shows a prompt.'), w.infos.join(' | '));
 });
