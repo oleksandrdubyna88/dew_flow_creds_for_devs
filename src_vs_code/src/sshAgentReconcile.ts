@@ -300,7 +300,7 @@ export class KeyReconciler {
     this.log(`"${name}" is ${GONE_TEXT[why]}: not served`);
     this.went.push({ name, why });
     if (why === 'trashed') {
-      this.enqueue(id, () => this.clearMark(accountId, id, 'trashed'));
+      this.enqueue(id, () => this.clearMark(accountId, id));
     }
   }
 
@@ -318,13 +318,12 @@ export class KeyReconciler {
   }
 
   /**
-   * Clear the "serve this key" mark — but only while the removal that asked for it still owns the entry's state. The write
-   * waits in the key's chain, maybe behind a read; by then the person may have restored the entry and added the key again,
-   * and that new mark is not this removal's to clear: the key is served now, or the entry is out of the Trash.
+   * Clear the "serve this key" mark — unless a key is served from the entry by the time this runs. The write waits in the
+   * key's chain, maybe behind a read; the person may have restored the entry meanwhile (the mark must still go: nobody chose
+   * Add, and the key would be served again at the next start) or added the key again (it is served: its mark is the new one).
    */
-  private async clearMark(accountId: string, id: string, why: 'trashed' | 'unservable'): Promise<void> {
-    const owned = why === 'trashed' ? whyGone(this.storage, accountId, id) === 'trashed' : true;
-    if (owned && !this.isServed(id)) {
+  private async clearMark(accountId: string, id: string): Promise<void> {
+    if (!this.isServed(id)) {
       await this.storage.updateDetailsFields(accountId, id, { sshAgent: undefined });
     }
   }
@@ -425,7 +424,7 @@ export class KeyReconciler {
     this.agent.stopWhenEmpty();
     this.log(`"${entry.name}" is no longer served: ${reason}`);
     this.tell(unservedNotice(entry.name, cause));
-    this.enqueue(id, () => this.clearMark(entry.accountId, id, 'unservable'));
+    this.enqueue(id, () => this.clearMark(entry.accountId, id));
   }
 
   /** The decision itself failed: nothing is known, so nothing stays served for the accounts it concerns. */

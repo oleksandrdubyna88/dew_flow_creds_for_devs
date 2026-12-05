@@ -100,11 +100,32 @@ test('M3 the mark cleared for a Trash move waits behind the key\'s read, and nev
 
   await r.storage.moveToTrash(ACCOUNT, 'k'); // its mark-clearing write now waits behind that read
   await r.storage.restoreFromTrash(ACCOUNT, 'k');
-  await r.storage.updateDetailsFields(ACCOUNT, 'k', { sshAgent: true }); // the person adds it to the agent again
+  const details = r.storage.getNode(ACCOUNT, 'k')?.details;
+  assert.ok(details);
+  assert.equal((await r.agent.load(ACCOUNT, details)).ok, true); // the person chooses Add to SSH Agent: the key is served again ...
+  await r.storage.updateDetailsFields(ACCOUNT, 'k', { sshAgent: true }); // ... and marked
   held.release();
   await r.settled();
 
-  assert.equal(marked(r, 'k'), true, 'the old removal does not clear the new mark');
+  assert.equal(marked(r, 'k'), true, 'the old removal does not clear the new mark of a key that is served again');
+  assert.equal(r.agent.isLoaded('k'), true);
+});
+
+test('M3b a Trash move followed by Restore, with no Add: the deferred clear still runs, so the key is not served again after a restart', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const held = r.keychain.hold(slotOf('k'));
+  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey()));
+  await held.reached;
+
+  await r.storage.moveToTrash(ACCOUNT, 'k');
+  await r.storage.restoreFromTrash(ACCOUNT, 'k'); // restored before the queued clear ran; nobody chose Add
+  held.release();
+  await r.settled();
+
+  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(marked(r, 'k'), undefined, 'the mark goes, as for a Trash move with no restore');
+  assert.equal(await r.agent.loadMarked(), 0, 'and nothing is served at the next start');
 });
 
 test('S5 a signature held at its prompt while the key is replaced is refused when answered, and opens no window on the new key', async () => {
