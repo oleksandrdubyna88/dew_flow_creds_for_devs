@@ -7,7 +7,7 @@
 >
 > Issue: [#279](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/279). Extracted from the open tail of
 > [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197, implemented 2026-10-22).
-> A first draft: no gate has read it yet.
+> The coai plan gate passed on 2026-12-05 with two findings, both accepted and folded into §6 and §8.
 
 ## 1. The symptom
 
@@ -133,6 +133,11 @@ from it. Whichever branch merges second rebases those files.
   `unknown`; a certificate of another key type (an ECDSA certificate asked of an Ed25519 key) is `unknown`;
   `has_signature = FALSE` with a certificate is `unknown`; the certificate BODY test (`:394-402`) stays green
   unchanged.
+- RSA, one positive unit case per certificate algorithm the design accepts over an `ssh-rsa-cert-v01` blob: the
+  `-cert-v01` forms of `rsa-sha2-256`, `rsa-sha2-512` and `ssh-rsa` (the last is a login to the classifier; the flags
+  make it `sha1-login`). Each uses the request shape measured in §5 step 1. Negatives: algorithms that do not fit
+  the key are `unknown` — the plain `rsa-sha2-256` / `rsa-sha2-512` / `ssh-rsa` names over a certificate blob, the
+  certificate name of another key type, a `rsa-sha2-384` certificate name, and a wrong-case name.
 - Manager, through the real server (§5 step 4): covered by a login window; the RSA SHA-1 leg is not covered.
 - Live: one certificate login with *Allow longer…* → 1 hour, then a second login with no dialog.
 
@@ -149,4 +154,6 @@ runs, which end with their test.
 - [ ] The live certificate leg RUNS in CI (not skipped).
 - [ ] Fable's security judgement on the classifier change; coai `review_plan` → `proceed` before code, `review_code`
       after; every finding resolved.
-- [ ] Docs per §5 step 6; `plan-lifecycle.mjs` clean; on release, this plan is promoted with its deviations.
+- [ ] Docs per §5 step 6; `plan-lifecycle.mjs` clean.
+- [ ] When the implementation is finished (not at release), this plan is promoted to `research/` with status
+      IMPLEMENTED and a Deviations section, in the same branch.
