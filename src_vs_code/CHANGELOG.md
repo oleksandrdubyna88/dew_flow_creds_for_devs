@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
+
 ### Added
 
 - **Copy Login in the entry's right-click menu** (#242). When an entry has a login, its row offers *Copy Login*, next to
