@@ -2,7 +2,8 @@
 
 > Status: **IMPLEMENTED 2026-12-05 on `feat/ssh-prompt-budget`, not released** (approved the same day by the coai plan
 > round, three findings accepted and folded in: D5, D7, §7 S6). Deviations: `## Changes` (S0 not re-measured; B15b checks
-> the gate, not the time). Owed: the owner's hand check after the release (§13). Scope: `src_vs_code` — one new pure module (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
+> the gate, not the time; the coai code round's two findings, Changes 7 and 8: an immutable budget, and *Resume SSH Agent
+> Prompts* in the Command Palette and on a paused key's row). Owed: the owner's hand check after the release (§13). Scope: `src_vs_code` — one new pure module (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
 > `sshAgentTexts.ts`, the five `help*.ts`, their tests, `scripts/ssh-agent-itest.cjs` (+ one helper), `src_vs_code/README.md`, `CHANGELOG.md`,
 > `research/module_extension.md`, `research/module_tests.md`.
 
@@ -344,7 +345,7 @@ nothing here depends on it. The implemented #197, #257 and #280 records are not 
 | Not doing | Why |
 |---|---|
 | A "last prompt before the pause" line in the modal | the modal is already long (the window-risk paragraph); the notice says what to do; revisit after the hand check |
-| A row token or a palette command to resume | `agentCommands.ts` is at 798 lines; the notice's button and Remove + Add suffice (D5) |
+| A row token or a palette command to resume — **reversed by Changes 8** (coai code round): both were built, outside `agentCommands.ts` | `agentCommands.ts` is at 798 lines; the notice's button and Remove + Add suffice (D5) |
 | Changing the server's per-request REFUSED line | predates #197; one line per request already holds for `full` |
 | Copying the broker's 5-per-minute rule | different route, different relief (D2) |
 
@@ -377,6 +378,24 @@ notice appears once, *Resume Prompts* brings the prompt back.
 6. **The notice is a prompt site (not in §8).** A message with a button is a site in the prompt-site ledger
    (`test/promptSiteLedger.ts`), so `SshAgentVoice.offer` is classed `detached` there, on the signing modal's roads (exec,
    terminal, rotate, run). It is not awaited and no follow-up flag can cover it. `promptSites.test.ts` counts 179 sites.
+7. **The budget is an immutable value (coai code round, finding 0, accepted).** `PromptBudget` was a class over a mutable
+   `SlidingWindow` and `Map`. It is now a value: every operation takes the monotonic time and returns a new budget, and
+   `PromptBudget.EMPTY` is the start. A holder, `sshPromptPauses.ts` (`PromptPauses`), keeps the latest value and replaces it.
+   It also took over `withinBudget` and `resumePrompts` from the manager (now 764 lines). Behaviour is unchanged and P1–P11 are
+   unchanged through a test-side holder. P12 is new: no operation changes the value it was called on. Its teeth were shown
+   by making the compiled `forget` delete in place, which failed it.
+8. **A way back that outlives the notice (coai code round, finding 1, accepted).** This reverses §12's "no palette command".
+   *Resume SSH Agent Prompts* (`sshPromptsCommand.ts`, registered in `wireSshAgent`, because `agentCommands.ts` is at 798 lines)
+   is in the Command Palette: it resumes the one paused key, offers a pick among several, and says so when none is paused.
+   It is also on a paused key's row (`:promptspaused`), and it ends the key's CURRENT pause. The row says *prompts paused*,
+   and the pause notice names the command. The holder tells the row when a pause starts or ends, and one timer repaints the
+   row when a pause ends by quiet. `treeDataProvider.ts` is exactly at 800 lines, after a two-line comment became one, and
+   `entityContextValue` folds its PIN token into the line before it to stay at 50 lines.
+   Red runs:
+   - T4, H2 (all five languages), R1–R6, W1, the token, description and menu tests, and the coverage tests (no handler, no
+     help, no README) failed first.
+   - B16–B18 and W5 passed on their first run, because the manager methods were written before them.
+   - The prompt-site ledger gained the command's pick (`person-only`); it counts 180 sites.
 
 ## Definition of Done
 

@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SIGNING_BUTTONS } from '../agentConsent';
-import { RESUME_PROMPTS } from '../sshAgentTexts';
+import { RESUME_COMMAND, RESUME_PROMPTS } from '../sshAgentTexts';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import { HELP_ARTICLES, HELP_LANGUAGES, HelpBody, HelpLanguage, bodyFor } from '../helpContent';
 import { REPO, assertRepoRoot, read } from './repoFiles';
@@ -279,5 +279,11 @@ test('H1 the help names the prompt budget — Resume Prompts and the number of p
       }
     }
   }
+  assert.deepEqual(missing, []);
+});
+
+/** H2 (#260, coai code round finding 1): the way back after the notice is closed is named in every language. */
+test('H2 the help names Resume SSH Agent Prompts, the way back once the notice is closed, in every language', () => {
+  const missing = HELP_LANGUAGES.filter((language) => !articleText(SSH_AGENT, language).includes(RESUME_COMMAND));
   assert.deepEqual(missing, []);
 });
