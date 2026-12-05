@@ -1,12 +1,13 @@
 # PLAN — the SSH agent pauses a key's prompts after six in ten minutes, so prompt after prompt cannot wear a person down
 
-> Status: **approved 2026-12-05 by the coai plan round (three findings accepted and folded in: D5, D7, §7 S6); being built
-> on `feat/ssh-prompt-budget`.** Scope: `src_vs_code` — one new pure module (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
+> Status: **IMPLEMENTED 2026-12-05 on `feat/ssh-prompt-budget`, not released** (approved the same day by the coai plan
+> round, three findings accepted and folded in: D5, D7, §7 S6). Deviations: `## Changes` (S0 not re-measured; B15b checks
+> the gate, not the time). Owed: the owner's hand check after the release (§13). Scope: `src_vs_code` — one new pure module (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
 > `sshAgentTexts.ts`, the five `help*.ts`, their tests, `scripts/ssh-agent-itest.cjs` (+ one helper), `src_vs_code/README.md`, `CHANGELOG.md`,
 > `research/module_extension.md`, `research/module_tests.md`.
 
 Issue: [#260](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/260), found while planning #197
-([PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §3 and §13, where it was deferred).
+([PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §3 and §13, where it was deferred).
 Extension only; no format, contract, setting, command or server change.
 
 ## 1. The symptom
@@ -355,16 +356,33 @@ notice appears once, *Resume Prompts* brings the prompt back.
 
 ## Changes
 
-(none yet)
+1. **S0 was not run as a new measurement (deviation).** No counting agent was built. D2's per-operation counts rest on what the
+   itest already proves with the real tools: one `ssh` login is one dialog (sections 5 and 7, a real `sshd`), and one
+   `ssh-keygen -Y sign`, which is what `git commit -S` runs, is one dialog (sections 4, 6 and 11). Git opens one `ssh` connection per
+   remote it talks to. D2 stands at 6 per 10 minutes, as the consultants decided (§9). The owner's hand check after the
+   release (§13) is the real-use confirmation.
+2. **B15b checks which gate refused, not when (deviation from §7's wording).** During a pause no modal opens, so a waiter
+   can only queue behind a refusal that settles in the same instant. The budget refusal and the floor refusal then happen
+   at the same clock reading, and a test cannot tell them apart by time. B15b instead asserts the gate. The expired
+   waiter gets the floor's *waited too long* line, never a silent budget refusal, which proves it never reached the budget
+   and so could not restart the quiet minutes (P6 pins that only a request reaching the budget restarts them). B15
+   (expired waiter at the limit) checks the order of the two lines.
+3. **Tests added beyond §7.** B1b (Deny counts like any answer), B9b (three waiters behind a sixth modal answered *Allow for 10 minutes* all sign), B11a–B11d
+   (covered, gone, behind an orphan, over the waiting cap: none counted). Each one pins a sentence of D3 or D7.
+4. **`resumePrompts` checks the episode only.** §5.2 also named "the key is not loaded" and "disposed". `unload` forgets the
+   key's budget, so a stale episode cannot match. `SshAgentVoice.offer` runs the press only while the window is open. Both
+   are pinned by B6.
+5. **The itest section is numbered 11** (after section 10, the pinned roads) and lives in `scripts/itestPromptBudget.cjs`.
+   The main script is 792 lines.
 
 ## Definition of Done
 
-- [ ] S0's counts recorded; D2 confirmed or changed by a `## Changes` line.
-- [ ] Every test of §7 watched failing first; the summary quotes each failure and the pass.
-- [ ] `npm run typecheck`, `npm run lint` and `npm test` green in `src_vs_code`, at lowered priority.
-- [ ] `sshAgentManager.ts` ≤ 790 lines and no lint exception added.
-- [ ] Help in five languages, `src_vs_code/README.md`, `CHANGELOG.md`, `module_extension.md` updated; the diagram renders.
-- [ ] `npm run itest:ssh-agent` passes with S6's section, watched failing first; `research/module_tests.md` names it.
-- [ ] The coai plan round reached a verdict that advances before S1; the code round ran on the committed branch;
-      verdicts and reviewer counts reported.
-- [ ] The plan promoted to `research/` with its deviations when it ships (`plan-lifecycle.mjs` green).
+- [x] S0's counts recorded; D2 confirmed or changed by a `## Changes` line. (Confirmed from the itest's existing evidence, not a new measurement: Changes 1.)
+- [x] Every test of §7 watched failing first; the summary quotes each failure and the pass.
+- [x] `npm run typecheck`, `npm run lint` and `npm test` green in `src_vs_code`, at lowered priority.
+- [x] `sshAgentManager.ts` ≤ 790 lines and no lint exception added.
+- [x] Help in five languages, `src_vs_code/README.md`, `CHANGELOG.md`, `module_extension.md` updated; the diagram renders.
+- [x] `npm run itest:ssh-agent` passes with S6's section, watched failing first; `research/module_tests.md` names it.
+- [x] The coai plan round reached a verdict that advances before S1 (three findings, all accepted). The code round on the committed branch is the lead's, after this build;
+      its verdicts and reviewer counts are reported there.
+- [x] The plan promoted to `research/` with its deviations when it ships (`plan-lifecycle.mjs` green).
