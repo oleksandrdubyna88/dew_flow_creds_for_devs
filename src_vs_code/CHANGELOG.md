@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A deleted, trashed or replaced SSH key no longer stays in the SSH agent.** The agent kept serving the old key from memory,
   with its allow window, until *Remove from SSH Agent* or a window reload, even after its entry was deleted or given another key.
   Now deleting a key entry, moving it to the Trash, removing its account, or a sync or restore that removes it unloads it at
-  once; saving a key into the entry serves it afresh with none of the old key's allow window, the same key again included, so
-  the next signature asks; a new key that cannot be served without asking (cleared, not a key, protected by the entry's PIN) is
+  once; saving a key into an entry the agent already serves serves it afresh with none of the old key's allow window, the same
+  key again included, so the next signature asks (any other entry still needs *Add to SSH Agent*); a new key that cannot be served without asking (cleared, not a key, protected by the entry's PIN) is
   removed from the agent and you are told. A sync that did not change a key leaves it served, a PIN-protected key included.
   A trashed key also loses its *Add to SSH Agent* mark, and a key that was trashed on another machine is no longer served at
   the next start. A trash move made in another VS Code window is noticed at the next sync poll, and at the latest when a

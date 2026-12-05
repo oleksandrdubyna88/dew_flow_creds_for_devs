@@ -176,7 +176,7 @@ this window of its OWN writes too, as VS Code does.
 | P1 / P2 (`secretMapsStore.test.ts`) | an apply of N password slots reads nothing from the keychain and stores every one; a private-key slot is still compared (unchanged: not written, not told; changed or new: both) |
 | M3 / M3b | after Trash and Restore the deferred mark clear runs unless a key is served from the entry by then: with no Add the mark goes and `loadMarked` serves nothing; with Add (served again) the new mark is kept |
 | C10 | a write naming one key's slot looks only at that key's waiting entry; a tree event keeps the broad look |
-| P3-P6 (`secretMapsStore.test.ts`), S1c, `profileChanges.test.ts` | an apply over 25 entries reads none of their exact private-key slots and deletes every one; every deletion is told after it completed (P5), so a read begun before it ends stale (P6); a slot someone holds is read and told only when it held a key; a served key the apply drops is still unloaded; `anyoneHolds` reads the subscribers' stated interest |
+| P3, P5-P7 (`secretMapsStore.test.ts`), S1c | an apply over 25 entries reads none of their exact private-key slots, deletes every one and tells every one; each is told after its delete completed (P5), so a read begun before it ends stale (P6), also one of a key another window stored after the apply began (P7); a served key the apply drops is still unloaded |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
 | `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason AND its number of sites, so a new site in a listed file turns it red (companion test), and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
 
@@ -209,6 +209,8 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - Calling `loadMarked` after a sync (a key marked on another machine is served at the next start); the doc comment that
   says otherwise is corrected here, the behaviour is not changed.
 - Zeroing the old key in the heap (a `KeyObject` cannot be zeroed; stated in `signing`).
+- **Known limit:** the slot-stamp map keeps one short name and a counter per distinct entry touched in the window's lifetime;
+  releasing them needs reference counting inside stale-read detection, judged riskier than the memory (coai round 6, rejected).
 - **Known limit:** the per-event walk is over the keys loaded in the agent (a handful in practice), not over the vault's
   entries; a second index for it was judged more risk than gain on a fail-closed path (coai round 5, rejected).
 
@@ -228,6 +230,9 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
   F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
   `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
+- 2026-12-05: the sixth code round (coai, four findings: three accepted, one rejected and stated as a known limit): every
+  completed private-key slot deletion is told with no read first (P7); the module doc and the help (five languages) say what
+  the agent really does; the slot-stamp map's retained names are a known limit.
 - 2026-12-05: the fifth code round (coai, three findings: two accepted, one rejected and stated as a known limit): every
   private-key slot deletion is told after it completes (P5, P6); P3 asserts on exact slot names.
 - 2026-12-05: the fourth code round (coai, `proceed`, four findings, all accepted): the module doc says what an apply
@@ -315,6 +320,14 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   (or, for an unusable value, while no key is served from it); P1 (an apply of 25 password slots read the keychain 25 times):
   *no read before a write of a kind the agent does not serve*, now zero reads, and only private-key slots are compared (P2).
   `sshAgentManager.ts` stayed at 800 lines by moving the closed-window refusal into `servable`.
+- **Sixth round (security): the interest check is gone.** Round 5 still skipped the tell for a slot found empty by the read
+  before its delete: another window could store a key after that read, a load could read it, and the apply's delete landed with
+  no event. P7 was red with *the drop moved the stamp whatever the apply found there: '0.0.0.0' both*. A read whose result may
+  not be used is no read, so the read and the whole interest machinery of round 4 were removed (`ProfileChanges.on`'s third
+  parameter and `anyoneHolds`, `reconciler.holdsSlot` public, `SlotStamps.begin`/`end`): `dropOne` deletes and tells, always.
+  P3 and P5-P7 assert it; P4 and the `anyoneHolds` test went with the code. The coordinator's wording ("the interest check only
+  decides whether the old value is read first") described a read that no longer exists. The help sentence now says saving a key
+  reloads it only when the entry is already served; any other entry still needs Add to SSH Agent (five languages, changelog).
 - **Fifth round (security).** The fourth round's interest check opened a race: the check said nobody holds the slot, the delete
   was awaited, an Add to SSH Agent began and read the old value, and the drop was never told, so a keychain that does not
   deliver this window's own event let the load serve the deleted key. Now EVERY private-key slot deletion is told after it has
