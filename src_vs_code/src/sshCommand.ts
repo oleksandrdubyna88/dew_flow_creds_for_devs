@@ -29,11 +29,12 @@
  * destination, so ssh reads nothing after it as an option.</p>
  */
 
+import * as fs from 'fs';
 import { EntityMetadata } from './types';
 import { canConnectSsh } from './entityKind';
 import { quoteFor } from './hostShell';
 import { sshOptionArgv } from './sshOptions';
-import { PathProbe, openSshProgram } from './sshProgram';
+import { NO_SSH_TO_SPAWN, PathProbe, openSshProgram, spawnableSshProgram } from './sshProgram';
 
 export const DEFAULT_SSH_PORT = 22;
 
@@ -182,7 +183,12 @@ export function sshDestination(entity: EntityMetadata): string {
  * line word. A POSIX word stays bare: `typeGuards.ts` refuses a non-number port on every sync, import and sealed read.
  */
 export function portArgv(port: number | undefined, platform: NodeJS.Platform): string[] {
-  return port !== undefined && port !== DEFAULT_SSH_PORT ? ['-p', lineWord(String(port), platform)] : [];
+  return portWords(port).map((word) => lineWord(word, platform));
+}
+
+/** The words of `portArgv` before any shell spelling: the one decision (empty and default are left out), shared by the line and the argv. */
+function portWords(port: number | undefined): string[] {
+  return port !== undefined && port !== DEFAULT_SSH_PORT ? ['-p', String(port)] : [];
 }
 
 /** The sentence for an entry whose host is missing or refused: no road starts ssh for it. */
@@ -327,6 +333,106 @@ function hostKeyArgv(knownHostsFile: string | undefined, platform: NodeJS.Platfo
     return [];
   }
   return ['-o', 'StrictHostKeyChecking=yes', '-o', knownHostsOption(knownHostsFile, platform)];
+}
+
+/** What `buildSshArgv` takes beyond the typed line's options: the same `-o StrictHostKeyChecking=accept-new` as `withAcceptNew`, and the two seams of the program lookup. */
+export interface SshArgvOptions extends SshCommandOptions {
+  /** `-o StrictHostKeyChecking=accept-new` after the program, as `withAcceptNew(line, true)` writes it into a line. */
+  readonly acceptNew?: boolean;
+  /** The `PATH` value that a bare `ssh` is looked up in on win32. Default: this process's. Injected by tests only. */
+  readonly pathValue?: string;
+  /** Whether a file exists, for that lookup. Default: the file system. Injected by tests only. */
+  readonly exists?: (candidate: string) => boolean;
+}
+
+/** The program and the arguments of an `ssh` that a terminal starts as its own process, or the sentence why none starts. */
+export type SshArgv =
+  | { readonly ok: true; readonly program: string; readonly args: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
+
+function refusedArgv(reason: string): SshArgv {
+  return { ok: false, reason };
+}
+
+/** Why an entry's target is not one ssh may be given: no host at all, or a host or login that `isSafeSshTarget` refuses. */
+function badTargetSentence(entity: EntityMetadata): string {
+  return entity.host ? `"${entity.name}" has a host or login that ssh must not be given — cannot start SSH.` : noHostSentence(entity.name);
+}
+
+/** The sentence for a program that `spawnableSshProgram` did not make absolute: a relative path (`.\\ssh.exe`, `tools/ssh`, `C:ssh.exe`) or no client at all. */
+function noProgramSentence(named: string): string {
+  return /[\\/:]/.test(named) ? `The ssh program "${named}" is not a full path, so it is not started from this computer.` : NO_SSH_TO_SPAWN;
+}
+
+/** The word the line would name for the program: the caller's, or the built-in client when forwarding needs it (`openSshProgram`). */
+function namedProgram(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): string {
+  return options.program ?? openSshProgram('ssh', entity.agentForward === true, platform, options.builtInExists, options.pathProbe);
+}
+
+/**
+ * The program an argv names: the caller's, or the one the line would name; on win32 made absolute by `spawnableSshProgram`
+ * (never the current folder, CWE-426). A refusal sentence when it cannot be: no client found, or a relative path.
+ */
+function argvProgram(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): { program: string } | { reason: string } {
+  const named = namedProgram(entity, platform, options);
+  const program = spawnableSshProgram(named, platform, options.pathValue ?? process.env.PATH, options.exists ?? fs.existsSync);
+  return program === undefined ? { reason: noProgramSentence(named) } : { program };
+}
+
+const EMPTY_REMOTE_SENTENCE = 'The remote command is empty, so ssh would open a login shell and not the command that was meant.';
+
+/** Why no argv: the target is not one ssh may be given, or a remote command was passed and is empty (a login shell is not what the caller meant). */
+function argvRefusal(entity: EntityMetadata, options: SshArgvOptions): string | undefined {
+  if (!isSafeSshTarget(entity)) {
+    return badTargetSentence(entity);
+  }
+  return options.remote?.command === '' ? EMPTY_REMOTE_SENTENCE : undefined;
+}
+
+/** The words after the program, in the order of the line: accept-new, `-t`, `-i`, `-p`, the connection options, the pin, then `--`, the destination and the command. */
+function argvWords(entity: EntityMetadata, options: SshArgvOptions): string[] {
+  return [
+    ...leadWords(options),
+    ...(entity.sshKeyPath ? ['-i', entity.sshKeyPath] : []),
+    ...portWords(entity.port),
+    ...sshOptionArgv(entity, options.jump),
+    ...pinWords(options.knownHostsFile),
+    ...destinationWords(sshDestination(entity), options.remote),
+  ];
+}
+
+/** The words right after the program: `-o StrictHostKeyChecking=accept-new` when asked (as `withAcceptNew` puts it into a line), then `-t` when the remote command wants a terminal. */
+function leadWords(options: SshArgvOptions): string[] {
+  const acceptNew = options.acceptNew === true ? ['-o', 'StrictHostKeyChecking=accept-new'] : [];
+  return options.remote?.tty === true ? [...acceptNew, '-t'] : acceptNew;
+}
+
+/** The pin's words, raw: `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<file>`, or none without a pin (`hostKeyArgv` writes the same words for the line). */
+function pinWords(knownHostsFile: string | undefined): string[] {
+  return knownHostsFile === undefined ? [] : ['-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${knownHostsFile}`];
+}
+
+/** The tail: the destination alone, or `--`, the destination and the remote command as ONE word. */
+function destinationWords(destination: string, remote: SshCommandOptions['remote']): string[] {
+  return remote === undefined ? [destination] : ['--', destination, remote.command];
+}
+
+/**
+ * The argv form of `buildSshCommand`: the SAME words, for a terminal whose own process is ssh (`createTerminal({ shellPath, shellArgs })`),
+ * so no shell parses them and **no quote is added** — every word is the value itself. A test reads the typed line back, quotes off, and
+ * holds the two equal for a table of entries (`sshArgv.test.ts`); the line and the argv cannot reach a host by different routes.
+ *
+ * <p>The program is the one place the argv may differ from the line, and only where it must: on win32 a bare `ssh` becomes an absolute path
+ * (a terminal's `shellPath` is resolved like `CreateProcess` resolves a name, the current folder first), and when no absolute client exists
+ * the answer is a refusal, never a bare name.</p>
+ */
+export function buildSshArgv(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): SshArgv {
+  const refusal = argvRefusal(entity, options);
+  if (refusal !== undefined) {
+    return refusedArgv(refusal);
+  }
+  const chosen = argvProgram(entity, platform, options);
+  return 'reason' in chosen ? refusedArgv(chosen.reason) : { ok: true, program: chosen.program, args: argvWords(entity, options) };
 }
 
 /**
