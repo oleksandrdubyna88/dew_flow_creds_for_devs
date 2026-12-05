@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stored } from '../storedSecret';
 import { assertNoKeyMaterialLogged, realPrivateKey } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
+import { ACCOUNT, fingerprintOf, marked, rig, servedFingerprint, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
 
 /**
  * #257: a key whose entry is deleted, trashed or given another key leaves the SSH agent, and a replacement is read again
@@ -134,6 +134,7 @@ test('U7 text that is not a key unloads the key, and no key text is logged', asy
 
   assert.equal(r.agent.isLoaded('k'), false);
   assert.match(r.w.logs.join('\n'), /cannot be served/);
+  assert.equal(r.w.logs.some((line) => line.includes('this is not a key')), false, 'the stored value itself never reaches the log, key or not');
   assertNoKeyMaterialLogged();
 });
 
@@ -189,9 +190,11 @@ test('U10 a sync that deletes the entry unloads it; one that swaps the key repla
   assert.equal(windowOpen(r, 'k'), true, 'and its window');
 
   const swapped = await r.storage.exportBundle(ACCOUNT);
-  await r.storage.importBundle(ACCOUNT, { ...swapped, privateKeys: { ...swapped.privateKeys, k: realPrivateKey() } });
+  const pulled = realPrivateKey();
+  await r.storage.importBundle(ACCOUNT, { ...swapped, privateKeys: { ...swapped.privateKeys, k: pulled } });
   await r.settled();
-  assert.notEqual(r.served('k')?.fingerprint, fingerprint, 'the pulled key is the one served');
+  assert.equal(servedFingerprint(r, 'k'), fingerprintOf(pulled), 'the pulled key is the one served');
+  assert.notEqual(fingerprintOf(pulled), fingerprint);
   assert.equal(windowOpen(r, 'k'), false);
 
   const without = await r.storage.exportBundle(ACCOUNT);
@@ -427,10 +430,22 @@ test('F3b a reconciliation task that rejects is logged and the next one still ru
   assert.equal(r.agent.isLoaded('trashed'), false, 'the key went before the task that failed');
   storage.updateDetailsFields = real as never;
 
-  const before = r.served('good')?.fingerprint;
-  await r.storage.setPrivateKey(ACCOUNT, 'good', stored(realPrivateKey()));
+  const before = servedFingerprint(r, 'good');
+  const goodNext = realPrivateKey();
+  await r.storage.setPrivateKey(ACCOUNT, 'good', stored(goodNext));
   await r.settled();
-  assert.notEqual(r.served('good')?.fingerprint, before, 'the chain was not broken by the rejection');
+  assert.equal(servedFingerprint(r, 'good'), fingerprintOf(goodNext), 'an independent chain ran');
+  assert.notEqual(fingerprintOf(goodNext), before);
+
+  // The chain that REJECTED is the one that must still run: the same entry, restored, served again and given a new key.
+  await r.storage.restoreFromTrash(ACCOUNT, 'trashed');
+  const details = r.storage.getNode(ACCOUNT, 'trashed')?.details;
+  assert.ok(details);
+  assert.equal((await r.agent.load(ACCOUNT, details)).ok, true);
+  const trashedNext = realPrivateKey();
+  await r.storage.setPrivateKey(ACCOUNT, 'trashed', stored(trashedNext));
+  await r.settled();
+  assert.equal(servedFingerprint(r, 'trashed'), fingerprintOf(trashedNext), 'its chain was not broken by the rejection: the new key is read again and served');
 });
 
 test('the keys the suite logged never contained key text', () => {

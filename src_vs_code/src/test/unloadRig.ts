@@ -37,6 +37,13 @@ export async function startUpSweep(r: Rig): Promise<{ served: number; slotReads:
 }
 
 /** The fingerprint a key text is served with — read from the parser the agent uses, never guessed. */
+/** The fingerprint of the key served for `id` — failing when none is: an absent key must not pass a comparison of fingerprints. */
+export function servedFingerprint(r: Rig, id: string): string {
+  const key = r.served(id);
+  assert.ok(key !== undefined, `"${id}" is served`);
+  return key.fingerprint;
+}
+
 export function fingerprintOf(pem: string): string {
   const parsed = parseSshPrivateKey(pem);
   assert.ok(parsed.ok, 'the fixture is a key the parser accepts');
