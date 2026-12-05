@@ -45,6 +45,23 @@ internal static class Program
         return contract.Exit("brokerUnreachable");
     }
 
+    /// <summary>
+    /// The general WSL relay: the whole call goes to the Windows binary. One that cannot be started is a missing tool, and
+    /// the note says where the extension keeps creds.exe (#196) — the same sentence as <c>creds config</c>'s.
+    /// </summary>
+    internal static int RelayToWindows(Func<IReadOnlyList<string>, int> relay, string[] args, BrokerContract contract, Action<string> note)
+    {
+        try
+        {
+            return relay(args);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            note(WslInterop.CredsCouldNotStart(e.Message));
+            return contract.Exit("toolMissing");
+        }
+    }
+
     private static async Task<int> Main(string[] args)
     {
         var contract = BrokerContract.Current;
@@ -65,15 +82,7 @@ internal static class Program
 
         if (!staysHere && WslInterop.ShouldRelayHere())
         {
-            try
-            {
-                return WslInterop.Creds.Relay(args);
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-            {
-                Note(WslInterop.CredsCouldNotStart(e.Message));
-                return contract.Exit("toolMissing");
-            }
+            return RelayToWindows(WslInterop.Creds.Relay, args, contract, Note);
         }
 
         // Who is asking, for the window's consent modal and audit line: this binary's own label,
