@@ -34,13 +34,24 @@ export const WHOLE_PROFILE: ProfileScope = Object.freeze({ whole: true });
 
 export class ProfileChanges {
   private readonly listeners = new Map<ProfileListener, FaultReporter>();
+  /** What each listener says it holds a copy of — a listener that said nothing is taken to hold every slot. */
+  private readonly interests = new Map<ProfileListener, (secretKey: string) => boolean>();
 
-  /** Subscribe, saying where this listener's failures are reported; the answer unsubscribes. */
-  on(listener: ProfileListener, onFault: FaultReporter): () => void {
+  /** Subscribe, saying where this listener's failures are reported and, optionally, which keychain slots it holds a copy of; the answer unsubscribes. */
+  on(listener: ProfileListener, onFault: FaultReporter, holds?: (secretKey: string) => boolean): () => void {
     this.listeners.set(listener, onFault);
+    if (holds !== undefined) {
+      this.interests.set(listener, holds);
+    }
     return () => {
       this.listeners.delete(listener);
+      this.interests.delete(listener);
     };
+  }
+
+  /** Whether any listener holds something derived from this keychain slot: an apply that does not touch it need neither read nor tell it. */
+  anyoneHolds(secretKey: string): boolean {
+    return [...this.listeners.keys()].some((listener) => this.interests.get(listener)?.(secretKey) ?? true);
   }
 
   /**

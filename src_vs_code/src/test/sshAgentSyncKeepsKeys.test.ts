@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { realPrivateKey } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, windowOpen } from './unloadRig';
+import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
 
 /**
  * #257, security review S1: a sync that did not change a key must not touch it. The apply used to rewrite every slot and
@@ -29,6 +29,24 @@ test('S1 a sync that did not change a key leaves it served — a PIN-protected o
   assert.equal(windowOpen(r, 'k'), true, 'and its window');
   assert.equal(marked(r, 'k'), true, 'and its mark');
   assert.deepEqual(named, ['other'], 'the apply named the one slot it wrote, and no other');
+});
+
+test('S1c an apply over password-only entries reads no private-key slot of them, and still unloads a served key it drops', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const ids = Array.from({ length: 20 }, (_, i) => `pw${i}`);
+  for (const id of ids) {
+    await r.storage.addNode(ACCOUNT, { id, name: id, type: 'entity', parentId: null, details: { id, name: id, kind: 'credential', isSshEnabled: false } });
+  }
+  const bundle = await r.storage.exportBundle(ACCOUNT);
+  const { k: _dropped, ...others } = bundle.privateKeys ?? {};
+  r.keychain.reads.length = 0;
+
+  await r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: others });
+  await r.settled();
+
+  assert.deepEqual(r.keychain.reads.filter((key) => ids.some((id) => key === slotOf(id))), [], 'no read of a slot nobody holds');
+  assert.equal(r.agent.isLoaded('k'), false, 'the slot somebody holds was read, and its drop was told');
 });
 
 test('S1 a sync that drops a key from an entry that stays unloads it', async () => {

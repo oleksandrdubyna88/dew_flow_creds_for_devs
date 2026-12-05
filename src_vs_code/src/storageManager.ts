@@ -139,8 +139,8 @@ export class StorageManager implements vscode.Disposable {
   private readonly changes = new ProfileChanges();
 
   /** Told after every local write of a profile, and of a keychain slot another window wrote — `profileChanges.ts`. */
-  onDidChangeProfile(listener: ProfileListener, onFault: FaultReporter): () => void {
-    return this.changes.on(listener, onFault);
+  onDidChangeProfile(listener: ProfileListener, onFault: FaultReporter, holds?: (secretKey: string) => boolean): () => void {
+    return this.changes.on(listener, onFault, holds);
   }
 
   // ---------- metadata sealing (audit 2026-08-25, B8) ----------
@@ -972,7 +972,7 @@ export class StorageManager implements vscode.Disposable {
     const port = this.cleanupPort();
     await port.write(markSecretsPending(clearSecretsPending(port.read(), accountId), accountId, vanishing));
     await this.saveNodes(accountId, bundle.nodes.map((n) => ({ ...n, children: undefined })));
-    await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
+    await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot, (id) => this.changes.anyoneHolds(privateKeySecretKey(accountId, id)));
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it
     await port.write(clearSecretsPending(port.read(), accountId));
 

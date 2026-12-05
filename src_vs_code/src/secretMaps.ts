@@ -156,6 +156,9 @@ async function storeIfChanged(chest: SecretChest, key: string, value: string): P
   return true;
 }
 
+/** Whether anyone holds something derived from this entity's private-key slot, so a change of it must be told. */
+export type KeySlotCared = (entityId: string) => boolean;
+
 /** The kinds the incoming maps do not carry for this entity are gone from the keychain. */
 export async function dropAbsentKinds(
   chest: SecretChest,
@@ -163,15 +166,21 @@ export async function dropAbsentKinds(
   entityId: string,
   maps: SecretMaps,
   onKeySlot: KeySlotWritten,
+  cares: KeySlotCared,
 ): Promise<void> {
   for (const kind of SECRET_KINDS) {
     if (maps[kind.bundleKey][entityId] === undefined) {
-      await dropOne(chest, kind.key(accountId, entityId), entityId, tellFor(kind.bundleKey, onKeySlot));
+      await dropOne(chest, kind.key(accountId, entityId), entityId, tellIfCared(tellFor(kind.bundleKey, onKeySlot), cares, entityId));
     }
   }
 }
 
-/** Delete one slot; `tell` (given only for the private-key kind) hears of it when it held something — a slot never written is no change. */
+/** `tell` only when someone holds a copy derived from the slot: the others are not told, and the slot is not read to find out. */
+function tellIfCared(tell: KeySlotWritten | undefined, cares: KeySlotCared, entityId: string): KeySlotWritten | undefined {
+  return tell !== undefined && cares(entityId) ? tell : undefined;
+}
+
+/** Delete one slot; `tell` (given only for the private-key kind, and only when someone cares) hears of it when it held something — a slot never written is no change. */
 async function dropOne(chest: SecretChest, key: string, entityId: string, tell: KeySlotWritten | undefined): Promise<void> {
   const held = tell !== undefined && (await chest.get(key)) !== undefined;
   await chest.delete(key);
@@ -220,9 +229,10 @@ export async function dropVanishedSecrets(
   entityIds: readonly string[],
   maps: SecretMaps,
   onKeySlot: KeySlotWritten,
+  cares: KeySlotCared,
 ): Promise<void> {
   for (const id of entityIds) {
-    await dropAbsentKinds(chest, accountId, id, maps, onKeySlot);
+    await dropAbsentKinds(chest, accountId, id, maps, onKeySlot, cares);
     // As it has always been: the kept versions go with the attachment map's silence.
     if (maps.attachments[id] === undefined) {
       await chest.delete(historySecretKey(accountId, id));

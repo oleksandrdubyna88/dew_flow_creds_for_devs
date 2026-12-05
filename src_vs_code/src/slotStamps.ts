@@ -37,6 +37,8 @@ export class SlotStamps {
   /** The slots of the keys served now, by entry id and by slot name: a keychain event is placed by name, never by walking the keys. */
   private readonly serving = new Map<string, string>();
   private readonly servingSlots = new Set<string>();
+  /** Reads under way, by slot name: a read that fails keeps its slot counted, which costs a keychain read and nothing else. */
+  private readonly reading = new Map<string, number>();
 
   /** A key is served from this entry's slot. */
   served(accountId: string, entityId: string): void {
@@ -52,9 +54,27 @@ export class SlotStamps {
     this.serving.delete(entityId);
   }
 
-  /** Whether a key is served from this keychain slot. */
+  /** Whether a key is served from this keychain slot, or one is being read from it right now. */
   serves(slot: string): boolean {
-    return this.servingSlots.has(slot);
+    return this.servingSlots.has(slot) || this.reading.has(slot);
+  }
+
+  /** The stamp a read of this key starts from; until {@link end}, the slot counts as one a copy is being made of. */
+  begin(accountId: string, entityId: string): string {
+    bump(this.reading, privateKeySecretKey(accountId, entityId));
+    return this.of(accountId, entityId);
+  }
+
+  /** The stamp as the read ends — compare it with the one {@link begin} gave. */
+  end(accountId: string, entityId: string): string {
+    const slot = privateKeySecretKey(accountId, entityId);
+    const left = (this.reading.get(slot) ?? 1) - 1;
+    if (left > 0) {
+      this.reading.set(slot, left);
+    } else {
+      this.reading.delete(slot);
+    }
+    return this.of(accountId, entityId);
   }
 
   /** The key was unloaded: a read of it that started earlier must not serve it afterwards. */

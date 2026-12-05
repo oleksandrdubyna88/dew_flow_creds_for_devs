@@ -208,11 +208,11 @@ export class KeyReconciler {
    */
   private worthChecking(change: ProfileChange): boolean {
     const { secretKey } = change;
-    return secretKey === undefined || change.entityId !== undefined || change.whole === true || this.isServedSlot(secretKey);
+    return secretKey === undefined || change.entityId !== undefined || change.whole === true || this.holdsSlot(secretKey);
   }
 
   /** By name first (a word that is no key slot is answered with no lookup), then the agent's slot index; the few keys waiting to be read again are checked one by one. */
-  private isServedSlot(secretKey: string): boolean {
+  holdsSlot(secretKey: string): boolean {
     return isPrivateKeySlot(secretKey) && (this.agent.servesSlot(secretKey) || this.isWaitingSlot(secretKey));
   }
 

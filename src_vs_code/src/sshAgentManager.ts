@@ -245,10 +245,10 @@ export class SshAgentManager implements vscode.Disposable {
     details: EntityMetadata,
     open: SecretOpener = automaticOpenerFor(this.storage, accountId),
   ): Promise<{ ok: true; fingerprint: string } | { ok: false; reason: string; changed?: true }> {
-    const stamp = this.stamps.of(accountId, details.id); // before the read: a write of THIS slot, or an unload, while it runs makes what was read stale (#257)
+    const stamp = this.stamps.begin(accountId, details.id); // before the read: a write of THIS slot, or an unload, while it runs makes what was read stale (#257)
     const opened = await open(details, await this.storage.getPrivateKey(accountId, details.id), undefined);
     // No await from here to `serve`: the entry is still there, outside the Trash, its slot was not written or unloaded meanwhile, and the window is open.
-    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp, this.disposed);
+    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.stamps.end(accountId, details.id) !== stamp, this.disposed);
     if (!parsed.ok) {
       return parsed;
     }
