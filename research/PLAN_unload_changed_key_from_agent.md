@@ -181,6 +181,7 @@ this window of its OWN writes too, as VS Code does.
 | E1-E3 (`sshAgentSingleEvent.test.ts`) | with ONE event or none: Remove from SSH Agent during an Add's read, another window storing key B during a load of key A, and a Trash move during a load each leave the key unserved |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
 | `sshAgentSlotRoads` | every non-test source, subdirectories included, read as a syntax tree, that builds a private-key slot's key or calls the storage's slot writers is listed site by site, by identity (function and printed call), with its file's reason, so a new site or a sanctioned call replaced by another turns it red (companion tests), and no listed site is stale; companions for a multi-line call, a subdirectory call, a comment, a string and an `https://` string before a call (amended after the CodeRabbit review; the first version pinned counts) |
+| S1f (coai, after the review) | another window writes a key in the clear and protects its entry: the key served from the slot word is let go at this window's next tree event |
 | E4, S1d, S1e, S3e, D2, C2c, C11 (CodeRabbit review) | a Remove while the socket opens; an apply that writes a plaintext key and sets the PIN; an unchanged key keeps its window; a failed apply still re-reads at its end; the window closing clears no mark; a superseded timeout revokes nothing; a stopped reconciler acts on nothing — see Deviations |
 
 `ssh-agent-itest.cjs` gets one leg only if the build finds a real-socket difference: a real `ssh-keygen -Y sign` after a
@@ -220,6 +221,11 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   next sync poll, this window sees only a tree change: the key was not changed, so it is not read again and stays served
   with its allow window, which can then last until it ends, the vault locks or the agent restarts. "A signature in this
   period is refused" holds only while the entry is in the Trash. A cross-window channel (#270) would close it.
+- **Known limit (coai, after the CodeRabbit round):** the apply's `begins`/`ended` brackets are this window's own. When
+  ANOTHER window's apply writes a key in the clear into a served entry and puts that entry under its PIN, this window hears
+  the slot first and reads it with the tree it still has, so the new key may be served, from plaintext already in the
+  keychain, until this window's tree catches up (its next sync poll or another tree event); that tree event then finds the
+  entry under a PIN the key was not loaded under, and the key is let go for its PIN.
 - **Follow-up (coai round 7, rejected for now):** no status is shown while a served key's replacement is being read. A
   keychain read answers in milliseconds; `READ_TIMEOUT_MS` is only the ceiling for one that hangs, and that case is
   logged and told by the notice. Revisit if a slow keychain is ever reported.
@@ -402,6 +408,13 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
     for a swapped call and an `https://` string before a call; U7 asserts the invalid value never reaches the log; U10 and
     F3b assert the served key exists and is the one written (`servedFingerprint`); F3b restores the entry whose task
     rejected and has its own chain serve a new key.
+  - *Another window's apply protects the entry after this window served its new plaintext key* (coai, Blocking; S1f,
+    two windows, the slot word first and a tree-only poll later): red *K2 does not stay served once the entry asks for its
+    PIN: true !== false*. A served key remembers whether its entry was PIN-protected when it was loaded (`LoadedKey.pinProtected`);
+    a tree event that finds the entry under a PIN it was not loaded under retires the key and reads it again with the current
+    details, which refuses it as `pin`. S1 and U8 had made a served key's entry PIN-protected without loading it under the
+    PIN; they now load it as *Add to SSH Agent* does after the PIN (`serveUnderPin`), and U8 asserts that a tree change of
+    such an entry reads nothing.
   - Lines: `sshAgentManager.ts` stays under 800 (the `loadMarked` loop moved to `loadMarkedKeys` in `sshAgentReconcile.ts`,
     `revokeAll` inlined into `dispose`); the ratchet baseline of `storageManager.ts` fell from 1002 to 1000.
 

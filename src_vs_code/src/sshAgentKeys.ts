@@ -93,6 +93,12 @@ export interface LoadedKey extends AgentKey {
    */
   generation: number;
   /**
+   * Whether the entry was PIN-protected when this key was loaded (#257). A tree event that finds the entry under a PIN it was
+   * not loaded under makes the key read again with the details as they now are — another window's apply can write a key in
+   * the clear and protect its entry, and this window hears the slot before the tree.
+   */
+  pinProtected: boolean;
+  /**
    * End this object's right to sign, for good (#197, I1). Called when the key is unloaded, replaced by a
    * later `load` of the same entity, or the manager is disposed — so a holder that kept the object (a
    * prompt that was open meanwhile) cannot sign with it, whatever it was answered. By object, never by

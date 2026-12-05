@@ -268,6 +268,7 @@ export class SshAgentManager implements vscode.Disposable {
     this.keys.set(details.id, {
       generation: ++this.generations,
       accountId,
+      pinProtected: details.pinProtected === true,
       entityId: details.id,
       name: details.name,
       fingerprint: key.fingerprint,
@@ -320,7 +321,7 @@ export class SshAgentManager implements vscode.Disposable {
 
   /** The keys served for one account (every account when none is named), by entity id — what a reconciliation walks. */
   loadedOf(accountId: string | undefined): ReturnType<AgentSide['loadedOf']> {
-    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner, name, generation }) => ({ entityId, accountId: owner, name, generation }));
+    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner, name, generation, pinProtected }) => ({ entityId, accountId: owner, name, generation, pinProtected }));
   }
 
   /** Whether a key is served from this keychain slot — by name, with no walk of the keys. */

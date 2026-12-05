@@ -58,7 +58,7 @@ function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { up
   const agent: AgentSide = {
     loadedOf: () => {
       record.walks.loadedOf += 1;
-      return [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId, generation: record.generations.get(entityId) ?? 0 }));
+      return [...record.loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId, generation: record.generations.get(entityId) ?? 0, pinProtected: false }));
     },
     servesSlot: (secretKey) => {
       record.walks.servesSlot += 1;

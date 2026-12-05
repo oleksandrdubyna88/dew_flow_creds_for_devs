@@ -22,10 +22,22 @@ import type { EntityMetadata, TreeNode } from './types';
  * verified is not served.</p>
  */
 
+/** A served key, as the reconciler sees it. */
+export interface ServedKey {
+  readonly entityId: string;
+  readonly accountId: string;
+  readonly name: string;
+  readonly generation: number;
+  readonly pinProtected: boolean;
+}
+
 /** The agent, as the reconciler needs it — `SshAgentManager` satisfies it. */
 export interface AgentSide {
-  /** The served keys; `generation` is new on every serve, so a key served again under the same id is told apart. */
-  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string; generation: number }>;
+  /**
+   * The served keys; `generation` is new on every serve, so a key served again under the same id is told apart, and
+   * `pinProtected` is whether the entry was under its own PIN when the key was loaded.
+   */
+  loadedOf(accountId: string | undefined): Array<ServedKey>;
   /** Whether a key is served from this keychain slot — answered from an index, never by walking the keys. */
   servesSlot(secretKey: string): boolean;
   retire(entityId: string): { name: string; fingerprint: string; windowed: boolean } | undefined;
@@ -300,13 +312,27 @@ export class KeyReconciler {
     }
   }
 
-  private checkServed(change: ProfileChange, key: { accountId: string; entityId: string; name: string }): void {
+  private checkServed(change: ProfileChange, key: ServedKey): void {
     const gone = whyGone(this.storage, key.accountId, key.entityId);
     if (gone !== undefined) {
       this.letGo(key.accountId, key.entityId, gone, key.name);
-    } else if (isSlotWrite(change) && touchesSlot(change, key.accountId, key.entityId)) {
+    } else if (this.needsRead(change, key)) {
       this.retire(key.accountId, key.entityId);
     }
+  }
+
+  /** Its slot may have been written, or its entry is now under a PIN it was not loaded under: either way it is read again. */
+  private needsRead(change: ProfileChange, key: ServedKey): boolean {
+    return (isSlotWrite(change) && touchesSlot(change, key.accountId, key.entityId)) || this.pinRaised(key);
+  }
+
+  /**
+   * The entry went under its own PIN after the key was loaded without one. Another window's apply can write a key in the clear
+   * and protect its entry; this window hears the slot first (and reads it with the tree it still has), the PIN only with a
+   * later tree change. Read again with the details as they now are, the key is refused for its PIN (#257).
+   */
+  private pinRaised(key: ServedKey): boolean {
+    return !key.pinProtected && this.storage.getNode(key.accountId, key.entityId)?.details?.pinProtected === true;
   }
 
   /** Step 1 for a key whose slot was written: out of the served list NOW, and written down to be read again. */

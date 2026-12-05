@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stored } from '../storedSecret';
 import { assertNoKeyMaterialLogged, realPrivateKey } from './sshAgentWorld';
-import { ACCOUNT, fingerprintOf, marked, rig, servedFingerprint, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
+import { ACCOUNT, fingerprintOf, marked, rig, serveUnderPin, servedFingerprint, signs, slotOf, startUpSweep, windowOpen } from './unloadRig';
 
 /**
  * #257: a key whose entry is deleted, trashed or given another key leaves the SSH agent, and a replacement is read again
@@ -140,9 +140,9 @@ test('U7 text that is not a key unloads the key, and no key text is logged', asy
 
 test('U8 a key written under an entry PIN is let go without a prompt', async () => {
   const r = await rig();
-  await r.serve('k');
-  await r.storage.updateDetailsFields(ACCOUNT, 'k', { pinProtected: true });
-  assert.equal(r.agent.isLoaded('k'), true, 'marking the entry is not a write of the key');
+  await serveUnderPin(r, 'k'); // its mark is a tree write of an entry the key was loaded under its PIN
+  await r.settled();
+  assert.equal(r.agent.isLoaded('k'), true, 'a tree change of the entry is not a write of the key');
 
   await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey()));
   await r.settled();

@@ -3,6 +3,7 @@ import { ALLOW_WINDOW } from '../agentConsent';
 import { EntityMetadata, TreeNode } from '../types';
 import { StoredSecret, stored } from '../storedSecret';
 import type { ProfileListener } from '../profileChanges';
+import type { OpenedSecret } from '../secretOpener';
 import { privateKeySecretKey } from '../secretKeys';
 import { parseSshPrivateKey } from '../sshKeyParse';
 import type { SshAgentWiringDeps } from '../sshAgentWiring';
@@ -37,6 +38,18 @@ export async function startUpSweep(r: Rig): Promise<{ served: number; slotReads:
 }
 
 /** The fingerprint a key text is served with — read from the parser the agent uses, never guessed. */
+/**
+ * Add an entry under its own PIN and serve its key as *Add to SSH Agent* does after the person gave the PIN: loaded under
+ * the PIN, with the value the PIN opened, and marked. The automatic opener would refuse it, so any re-read lets it go.
+ */
+export async function serveUnderPin(r: Rig, id: string): Promise<void> {
+  const pem = realPrivateKey();
+  const details = await r.add(id, pem, { pinProtected: true });
+  const afterThePin = (): Promise<OpenedSecret> => Promise.resolve({ kind: 'open', value: pem, protectedEntry: true });
+  assert.equal((await r.agent.load(ACCOUNT, details, afterThePin)).ok, true, `"${id}" is served after its PIN`);
+  await r.storage.updateDetailsFields(ACCOUNT, id, { sshAgent: true });
+}
+
 /** The fingerprint of the key served for `id` — failing when none is: an absent key must not pass a comparison of fingerprints. */
 export function servedFingerprint(r: Rig, id: string): string {
   const key = r.served(id);
