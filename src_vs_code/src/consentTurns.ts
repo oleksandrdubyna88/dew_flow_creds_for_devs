@@ -12,7 +12,10 @@ import { KeyedQueue } from './keyedQueue';
  * decided. VS Code cannot close a modal, so a turn that ends first (the bound ran out, the client went away)
  * leaves an ORPHANED modal on screen; the key's slot stays held until that modal settles, every request already
  * waiting for the key is refused `orphaned` at that moment, and every new request for it is refused at once. A
- * second modal beside the orphan would put two prompts for one key in front of a person who can only close one.</p>
+ * second modal beside the orphan would put two prompts for one key in front of a person who can only close one.
+ * A step that CAN be closed (the *Allow longer…* list) is declared by the work (`Closing.whileClosable`): a turn that
+ * ends inside it aborts the step and orphans nothing — the waiters stay queued and the slot frees when the work
+ * settles — unless the step has not closed after `CLOSE_GRACE_MS`, when it is orphaned like a modal (#280).</p>
  *
  * <p><b>The outcome is decided once</b> — by `work`'s value (`answered`) or by the turn ending, whichever comes
  * first. A value after it is dropped and a rejection after it swallowed; a rejection BEFORE it rejects `take`
@@ -40,6 +43,13 @@ export function promptFloor(boundMs: number): number {
  */
 export const MAX_RETAINED = 32;
 
+/**
+ * How long a closable step is given to close after its turn ended — the ceiling on the wait of everything queued behind
+ * it. A step that ignores its abort is orphaned when this runs out, exactly like a modal. VS Code closes a cancelled
+ * QuickPick in a few milliseconds; two seconds is generous without leaving a waiter hanging.
+ */
+export const CLOSE_GRACE_MS = 2_000;
+
 export type RefusalKind = 'timed-out' | 'gone' | 'full' | 'orphaned' | 'too-late';
 
 /**
@@ -53,8 +63,17 @@ export interface Refusal {
 
 export type TurnOutcome<T> = { readonly kind: 'answered'; readonly value: T } | Refusal;
 
-/** The turn's work: given the turn's signal (aborted when the turn ends) and the time left, answer. */
-type Work<T> = (turn: AbortSignal, leftMs: number) => Promise<T>;
+/**
+ * What the work may say about the dialog it has on screen. A step that CAN be closed (a QuickPick cancelled by the
+ * turn's signal) runs inside `whileClosable`; anything else — the modal — is never declared, so a turn that ends
+ * orphans the slot unless the work said otherwise.
+ */
+export interface Closing {
+  whileClosable<R>(step: () => Promise<R>): Promise<R>;
+}
+
+/** The turn's work: given the turn's signal (aborted when the turn ends), the time left and its `closing`, answer. */
+type Work<T> = (turn: AbortSignal, leftMs: number, closing: Closing) => Promise<T>;
 
 /**
  * What a request may be answered WITHOUT a prompt when its turn arrives — before the floor is applied, so a request
@@ -217,12 +236,35 @@ interface Entry<T> {
 }
 
 /** The turn that is on screen: its signal, its bound timer, and the ways it ends. */
-class OpenTurn<T> {
+class OpenTurn<T> implements Closing {
   readonly controller = new AbortController();
 
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly entry: Entry<T>) {}
+  /** The close grace of a closable end; cleared with the bound in `close`. */
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The work's dialog on screen can be closed by the abort — true only inside `whileClosable`, never by default. */
+  private closable = false;
+
+  constructor(
+    private readonly entry: Entry<T>,
+    private readonly graceMs: number,
+  ) {}
+
+  /**
+   * Run a step the abort closes (the list). The flag is set for the step only and cleared in `finally` — also when the
+   * step rejects — so the work that follows it (and the modal before it, where this is never called) is not closable.
+   * A turn that already ended declares nothing.
+   */
+  async whileClosable<R>(step: () => Promise<R>): Promise<R> {
+    this.closable = !this.controller.signal.aborted;
+    try {
+      return await step();
+    } finally {
+      this.closable = false;
+    }
+  }
 
   /**
    * The bound. NOT unref'd: an unref'd timer lets a process with nothing else alive exit before the refusal
@@ -234,6 +276,7 @@ class OpenTurn<T> {
 
   close(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.graceTimer);
   }
 
   answered(value: T): void {
@@ -246,13 +289,31 @@ class OpenTurn<T> {
     slot.finish(waiter, (w) => w.reject(error));
   }
 
-  /** The turn ends while `work` still runs: decide now, orphan the slot, tell the work its turn is over. */
+  /**
+   * The turn ends while `work` still runs: decide now, then either orphan the slot (what is on screen cannot be closed)
+   * or give the closable step its grace, and tell the work its turn is over. The flag is read BEFORE the abort: the
+   * abort cancels the step, whose `finally` clears it.
+   */
   end(kind: 'timed-out' | 'gone'): void {
     const { slot, waiter } = this.entry;
     if (slot.finish(waiter, (w) => w.resolve({ kind, first: true }))) {
       this.close();
-      slot.orphaned();
+      this.retire();
       this.controller.abort();
+    }
+  }
+
+  /**
+   * A closed step frees the slot when `work` settles and waiters keep their place. The grace is the ceiling on that
+   * wait: a step that did not close in time is an orphan after all, and the waiters are told so then. `close` (the
+   * `finally` of `run`) clears it, so a work that settled in time leaves no timer to fire.
+   */
+  private retire(): void {
+    const { slot } = this.entry;
+    if (this.closable) {
+      this.graceTimer = setTimeout(() => slot.orphaned(), this.graceMs);
+    } else {
+      slot.orphaned();
     }
   }
 }
@@ -266,11 +327,13 @@ export class ConsentTurns {
    * @param boundMs how long a request may take from ARRIVAL, waiting included.
    * @param now the manager's MONOTONIC clock — never the wall clock, which a laptop waking can move.
    * @param maxWaiting how many may wait behind the open turn; the next is refused at once.
+   * @param closeGraceMs how long a closable step gets to close once its turn ended, before the slot is orphaned (#280).
    */
   constructor(
     private readonly boundMs: number,
     private readonly now: () => number,
     private readonly maxWaiting = 3,
+    private readonly closeGraceMs = CLOSE_GRACE_MS,
   ) {}
 
   /**
@@ -406,13 +469,13 @@ export class ConsentTurns {
   }
 
   private async run<T>(entry: Entry<T>, leftMs: number): Promise<void> {
-    const open = new OpenTurn(entry);
+    const open = new OpenTurn(entry, this.closeGraceMs);
     entry.open = open;
     entry.slot.working = true;
     entry.slot.open = open;
     open.arm(leftMs);
     try {
-      open.answered(await entry.steps.work(open.controller.signal, leftMs));
+      open.answered(await entry.steps.work(open.controller.signal, leftMs, open));
     } catch (error) {
       open.failed(error);
     } finally {

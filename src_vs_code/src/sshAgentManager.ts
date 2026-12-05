@@ -8,7 +8,7 @@ import {
   keyTypeOf,
   withoutControlChars,
 } from './sshAgentProtocol';
-import { ConsentTurns, RefusalKind, TurnOutcome } from './consentTurns';
+import { Closing, ConsentTurns, RefusalKind, TurnOutcome } from './consentTurns';
 import {
   CROSSING_NOTICE,
   coveredLine,
@@ -509,7 +509,7 @@ export class SshAgentManager implements vscode.Disposable {
     const outcome = await this.turns.take(
       key.entityId,
       signal,
-      (turn, leftMs) => this.turnStarted(arrival, turn, leftMs),
+      (turn, leftMs, closing) => this.turnStarted(arrival, turn, leftMs, closing),
       (waited) => this.beforePrompt(arrival, waited),
       () => this.log(queuedLine(key, durationText(this.consentTimeoutMs))),
     );
@@ -527,14 +527,14 @@ export class SshAgentManager implements vscode.Disposable {
    * No timer or socket `close` can run between the check and the apply. *Allow longer…* is the SAME turn's second
    * step (`longer`): the list, the bound and the slot are the modal's, so this rule holds after the list too.</p>
    */
-  private async turnStarted(arrival: Arrival, turn: AbortSignal, leftMs: number): Promise<boolean> {
+  private async turnStarted(arrival: Arrival, turn: AbortSignal, leftMs: number, closing: Closing): Promise<boolean> {
     const ticket = askTicket(this.windows.current, arrival.arrived);
     const deadline = this.monotonic() + leftMs;
     const { key, purpose, asked } = arrival;
     const choice = await askSigning({ key, purpose, asked, leftMs, offer: this.offerFor(arrival) }, (message) => this.log(message));
     const answer = answerFromModal(choice);
     if (answer === 'pick-longer') {
-      return this.longer(arrival, ticket, turn, deadline);
+      return this.longer(arrival, ticket, turn, deadline, closing);
     }
     return turn.aborted ? this.stale(choice !== undefined) : this.settle(arrival, ticket, answer);
   }
@@ -551,9 +551,11 @@ export class SshAgentManager implements vscode.Disposable {
   /**
    * *Allow longer…* came back. A turn that ended meanwhile opens no list (a late click is told). Otherwise eligibility
    * is asked AGAIN (the button may not have been there, or the vault locked meanwhile): a "no" allows this one
-   * signature, opens no list and says why. Only then the list, whose bound is the turn's own.
+   * signature, opens no list and says why. Only then the list, whose bound is the turn's own — and which, unlike the
+   * modal, the abort CLOSES: it is the one step declared closable, so a bound that runs out while it is up orphans
+   * nothing (`whileClosable`, #280).
    */
-  private async longer(arrival: Arrival, ticket: AskTicket, turn: AbortSignal, deadline: number): Promise<boolean> {
+  private async longer(arrival: Arrival, ticket: AskTicket, turn: AbortSignal, deadline: number, closing: Closing): Promise<boolean> {
     if (turn.aborted) {
       return this.stale(true);
     }
@@ -563,7 +565,8 @@ export class SshAgentManager implements vscode.Disposable {
     }
     const now = this.clock();
     const items = longerItems(now.getTime(), -now.getTimezoneOffset(), this.autoLockMinutes());
-    const pick = await pickLength(arrival.key, items, deadline - this.monotonic(), turn, (message) => this.log(message));
+    const left = deadline - this.monotonic();
+    const pick = await closing.whileClosable(() => pickLength(arrival.key, items, left, turn, (message) => this.log(message)));
     return this.afterPick(arrival, ticket, turn, pick);
   }
 
