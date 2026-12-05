@@ -7800,7 +7800,10 @@ place a login lives (`entryLogin.ts`, pure):
 The click (`copyLogin.copyEntryLogin`) copies `fields.login` for a credential — through the entry's PIN door, so a protected
 entry asks first and a declined PIN copies nothing — and the record's `user` for every other kind, which opens nothing. The text
 goes to the clipboard as it is: no timer, because a login is an identifier the viewer shows in the clear (`entityFields.ts`).
-The menu token is a hint, as `:url` is: an entry that turns out to have no login says so (`"<name>" has no login.`).
+The click reads the STORED node (`storage.getNode`), not the row's element, so a `user` a sync changed since the row was drawn is
+the one copied; the PIN box says `copy its login` (Open Site in Browser passes no purpose, as before). A database has no item: its
+user lives inside the connection string. The menu token is a hint, as `:url` is: an entry that turns out to have no login says so
+(`"<name>" has no login.`).
 
 `cliCommandFor` moved to `cliCommandText.ts` to give `entityViewPage.ts` the line for the row.
 

@@ -196,7 +196,7 @@ export function entityContextValue(
    * Live state like `:bridged`, never the persisted `:agenton`.
    */
   signWindowOpen: boolean = false,
-  hasLogin: boolean = false,
+  /** A credential's stored login, per the flag walk (#242) — `:login`, *Copy Login*; an SSH or VPN `user` needs no flag. */ hasLogin: boolean = false,
 ): string {
   let contextValue = trashed ? 'entity:trashed' : 'entity';
   // One named predicate instead of two spellings of "is this SSH?" — the tree used to ask

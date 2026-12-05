@@ -9,10 +9,17 @@ import type { EntityMetadata } from './types';
  * *Open Site in Browser* and *Copy Login* both read through.
  *
  * <p>A PIN-protected entry asks first; declining or a wrong PIN answers `undefined`, the reason already said (the gate says
- * it). An unprotected one is read as it is. Written out in `openSite.ts` until the second click needed it.</p>
+ * it). An unprotected one is read as it is. Written out in `openSite.ts` until the second click needed it.
+ * `purpose` is what the PIN box says pressing OK will do (`entryPinGate`); left out, the box names nothing, as it never
+ * did for *Open Site in Browser*.</p>
  */
-export async function openedEntryFields(storage: StorageManager, accountId: string, details: EntityMetadata): Promise<EntityFields | undefined> {
-  const gate = await admitEntry(storage, accountId, details.id, details.name);
+export async function openedEntryFields(
+  storage: StorageManager,
+  accountId: string,
+  details: EntityMetadata,
+  purpose?: string,
+): Promise<EntityFields | undefined> {
+  const gate = await admitEntry(storage, accountId, details.id, details.name, purpose);
   if (gate === undefined) {
     return undefined;
   }

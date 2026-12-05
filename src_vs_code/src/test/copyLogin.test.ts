@@ -162,11 +162,13 @@ function load(w: World, admission: unknown = { kind: 'in', released: [], conflic
   });
 }
 
-const keychain = (fields: string | undefined): never => ({ getFieldsRaw: () => Promise.resolve(fields) }) as never;
+/** The storage a click reads: the keychain's fields, and the STORED node (what a sync may have changed since the row was drawn). */
+const keychain = (fields: string | undefined, storedNode?: EntityMetadata): never =>
+  ({ getFieldsRaw: () => Promise.resolve(fields), getNode: () => (storedNode === undefined ? undefined : { details: storedNode }) }) as never;
 
 test('an SSH entry copies its plain login without opening the keychain', async () => {
   const w = world();
-  const never = { getFieldsRaw: () => Promise.reject(new Error('the keychain must not be read for a plain login')) } as never;
+  const never = { getFieldsRaw: () => Promise.reject(new Error('the keychain must not be read for a plain login')), getNode: () => undefined } as never;
   assert.equal(await load(w).copyEntryLogin(never, 'acc', ssh(' deploy ')), true);
   assert.deepEqual(w.clip, ['deploy']);
   assert.deepEqual(w.infos, ['Login of "e1" copied.']);
@@ -203,4 +205,47 @@ test('an entry that turns out to have no login says so instead of copying nothin
   assert.equal(await load(w).copyEntryLogin(keychain(JSON.stringify({ url: 'https://x.example' })), 'acc', credential('site')), false);
   assert.deepEqual(w.clip, []);
   assert.deepEqual(w.warnings, ['"site" has no login.']);
+});
+
+test('a user a sync changed since the row was drawn: the STORED one is copied, not the element\'s', async () => {
+  const w = world();
+  assert.equal(await load(w).copyEntryLogin(keychain(undefined, ssh('after-sync')), 'acc', ssh('before-sync')), true);
+  assert.deepEqual(w.clip, ['after-sync']);
+});
+
+test('a login a sync removed is not copied from the stale element; the entry says it has none', async () => {
+  const w = world();
+  assert.equal(await load(w).copyEntryLogin(keychain(undefined, ssh(undefined)), 'acc', ssh('before-sync')), false);
+  assert.deepEqual(w.clip, []);
+  assert.deepEqual(w.warnings, ['"e1" has no login.']);
+});
+
+// ---------- what the PIN box says ----------
+
+type OpenSite = typeof import('../openSite');
+
+/** The PIN door is the real `entryFieldsDoor`; `admitEntry` is the stand-in that records what it was asked. */
+function pinSpy(): { asked: unknown[][]; mocks: Record<string, unknown> } {
+  const asked: unknown[][] = [];
+  const mocks = {
+    './pinPrompt': { admitEntry: (...args: unknown[]) => { asked.push(args); return Promise.resolve({}); } },
+    './pinAdmission': { openedText: (value: string | undefined) => Promise.resolve(value) },
+  };
+  return { asked, mocks };
+}
+
+test('Copy Login names what OK will do in the PIN box; Open Site in Browser\'s box is left exactly as it was', async () => {
+  const fields = JSON.stringify({ login: 'me', url: 'https://x.example' });
+  const copy = pinSpy();
+  const w = world();
+  await loadWithVscode<CopyLogin>('../copyLogin', w.vscode, copy.mocks).copyEntryLogin(keychain(fields), 'acc', credential('site'));
+  assert.equal(copy.asked.length, 1);
+  assert.deepEqual(copy.asked[0]?.slice(1), ['acc', 'site', 'site', 'copy its login']);
+
+  const site = pinSpy();
+  const opened = { env: { openExternal: () => Promise.resolve(true) }, Uri: { parse: (value: string) => ({ value }) }, window: { showWarningMessage: () => Promise.resolve(undefined) } };
+  await loadWithVscode<OpenSite>('../openSite', opened, site.mocks).openEntrySite(keychain(fields), 'acc', credential('site'));
+  assert.equal(site.asked.length, 1);
+  assert.deepEqual(site.asked[0]?.slice(1, 4), ['acc', 'site', 'site']);
+  assert.equal(site.asked[0]?.[4], undefined, 'no purpose: the prompt is byte-identical');
 });
