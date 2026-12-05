@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { realPrivateKey } from './sshAgentWorld';
-import { ACCOUNT, marked, rig, signs, slotOf } from './unloadRig';
+import { ALLOW_WINDOW } from '../agentConsent';
+import { realPrivateKey, unanswered } from './sshAgentWorld';
+import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
 
 /**
  * #257, security review S3: the agent must hear of a change when it HAPPENS, not only when the write that made it ends —
@@ -58,6 +59,26 @@ test('S3c a removal a killed window left half-done tells the agent when a later 
 
   assert.equal(r.agent.isLoaded('k'), false);
   assert.equal(signs(old), false);
+});
+
+test('S6 a Trash move another window makes while the prompt is open: the answer signs nothing, and opens no window', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const old = r.served('k');
+  const modal = unanswered();
+  r.w.answers.push(modal.answer);
+  const asking = r.gate().confirm({ entityId: 'k', name: 'k', fingerprint: 'x' }, { kind: 'auth' });
+  while (r.w.dialogs.length === 0) {
+    await new Promise((done) => setImmediate(done)); // the prompt is on screen
+  }
+
+  await r.otherWindow().moveToTrash(ACCOUNT, 'k'); // no event reaches this window
+  modal.clickLate(ALLOW_WINDOW);
+
+  assert.equal(await asking, false, 'the key was in the Trash when the answer came');
+  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(signs(old), false);
+  assert.equal(windowOpen(r, 'k'), false);
 });
 
 test('N1 removing an account says so ONCE for all its keys, and never "its key changed" for each', async () => {

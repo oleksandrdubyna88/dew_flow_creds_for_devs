@@ -456,12 +456,13 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.get(entityId)?.generation;
   }
 
-  /** Before a signature is answered, the key's entry must still be in the vault and out of the Trash (#257) — no event tells a Trash move another window made. */
-  private checkAgainstVault(entityId: string): void {
+  /** The key's entry must be in the vault and out of the Trash when a signature is asked AND when it is about to be made (#257) — no event tells a Trash move another window made. Whether the key is still served. */
+  private checkAgainstVault(entityId: string): boolean {
     const loaded = this.keys.get(entityId);
     if (loaded !== undefined) {
       this.reconciler.verify(loaded.accountId, entityId, loaded.name);
     }
+    return this.keys.has(entityId);
   }
 
   /**
@@ -524,7 +525,8 @@ export class SshAgentManager implements vscode.Disposable {
       (waited) => this.beforePrompt(arrival, waited),
       () => this.log(queuedLine(key, durationText(this.consentTimeoutMs))),
     );
-    return this.outcomeOf(key, purpose, outcome);
+    const allowed = this.outcomeOf(key, purpose, outcome);
+    return this.checkAgainstVault(key.entityId) && allowed; // the vault again, now: the prompt and any queue wait took time
   }
 
   /**
