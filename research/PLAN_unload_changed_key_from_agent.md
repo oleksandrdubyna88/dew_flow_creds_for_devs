@@ -1,9 +1,9 @@
 # PLAN — a deleted or replaced key leaves the SSH agent
 
-> Status: **plan only, nothing implemented yet, 2026-12-05.** Scope: the extension's SSH agent manager and wiring
+> Status: **IMPLEMENTED, 2026-12-05** (deviations at the end). Scope: the extension's SSH agent manager and wiring
 > (`sshAgentManager.ts`, `sshAgentWiring.ts`), one event in `storageManager.ts`, their tests, the docs. Issue
 > [#257](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/257), defect D4 of
-> [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §3 (deferred there by the owner, 2026-10-20).
+> [PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §3 (deferred there by the owner, 2026-10-20).
 
 ## Symptom
 
@@ -195,11 +195,28 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 
 ## Definition of Done
 
-- [ ] The tests above written first and watched red (a mutation of the code where the code came first), then green;
-      `npm test`, `npm run typecheck`, lint and the size ratchet clean.
-- [ ] The sweep recorded in the pull request, method named.
-- [ ] Docs in all four places, help in five languages.
-- [ ] coai gate: `review_plan` reached `proceed` before the tests; `review_code` ran; every finding resolved.
-- [ ] Plan promoted with its deviations; `plan-lifecycle` clean; the release cut or "nothing shipped" said.
+- [x] The tests above written and watched red (see Deviations), then green; `npm test`, `npm run typecheck`, lint and the size
+      ratchet clean.
+- [x] The sweep: every module that names `privateKeySecretKey(` is on a pinned list (`sshAgentSlotRoads.test.ts`).
+- [x] Docs in all four places, help in five languages.
+- [ ] coai gate: `review_plan` reached `proceed` before the code (done); `review_code` runs on the finished branch (the lead's).
+- [x] Plan promoted with its deviations; `plan-lifecycle` clean. The release is cut by release-please after the merge.
+
+## Deviations
+
+- **Red first, by mutation.** The reconciler was written before its tests, so the red runs are the code under test mutated back:
+  with the storage link made a no-op, U1-U13 and F0-F3 failed (`true !== false` on `isLoaded`); F0 with `retire` left out failed
+  *the old key signs nothing during the read: true !== false*; F1 with the slot check off failed *Expected values to be strictly
+  equal: true !== false* (A was served); F3 with the per-key catch off failed on the cleared mark and the log.
+- **Tests renamed and merged**: U14 "doors" is covered through the storage they share (U1, U3); U19 "loop" has no test of its
+  own (the Trash letting-go logs once and the chain ends, seen in F3b); U13's "foreign write" is U13; F2 and F3b are new.
+- **The write that changes a slot retires the key on EVERY slot write, also an identical one** (F0), so a save of the same key
+  costs a brief gap with no key served and one read; the window comes back after the fingerprints match.
+- **A `whole` event (sync, restore, import) retires and re-reads every served key**, because it cannot say which slots changed.
+- **Not probed:** whether `SecretStorage.onDidChange` fires in the writing window (needs a real VS Code). The design does not
+  depend on it; a second event after an own write only reads once more.
+- **No `ssh-agent-itest.cjs` leg**: the unit tests hold the very object the socket server serves (`keys()` is the manager's own
+  list), so a real `ssh-keygen -Y sign` would observe nothing more.
+- The help sentence went to `setup`, not `usage`; the size ratchet baseline of `storageManager.ts` fell from 1015 to 1002.
 
 END OF PLAN
