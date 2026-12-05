@@ -153,6 +153,8 @@ export class KeyReconciler {
   /** One chain per key: a key's re-reads and its mark-clearing write run in order, and no key waits for another. */
   private readonly chains = new Map<string, Promise<void>>();
   private readonly waiting = new Map<string, Waiting>();
+  /** Keys whose re-read is queued and has not begun, so a second event does not queue it twice. */
+  private readonly queuedReads = new Set<string>();
   /** The keys one event has let go so far, for the one notice that event gives. */
   private readonly went: Array<{ name: string; why: Gone }> = [];
   /**
@@ -230,7 +232,15 @@ export class KeyReconciler {
     }
     this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key));
     this.dropWaitingThatLeft(change);
-    this.waitingFor(change).forEach(([id]) => this.enqueue(id, () => this.settleOne(id)));
+    this.waitingNamed(change).forEach(([id]) => this.enqueueRead(id));
+  }
+
+  /** A re-read of this key, unless one is already queued and has not begun: it reads whatever is stored when it starts. */
+  private enqueueRead(id: string): void {
+    if (!this.queuedReads.has(id)) {
+      this.queuedReads.add(id);
+      this.enqueue(id, () => (this.queuedReads.delete(id), this.settleOne(id)));
+    }
   }
 
   private checkServed(change: ProfileChange, key: { accountId: string; entityId: string; name: string }): void {
@@ -278,9 +288,14 @@ export class KeyReconciler {
     return [...this.waiting].filter(([, entry]) => concerns(change, entry.accountId));
   }
 
+  /** The waiting keys a change can have touched: a write that names one key's slot touches that key only; a tree or whole-profile change, every key of its account. */
+  private waitingNamed(change: ProfileChange): Array<[string, Waiting]> {
+    return this.waitingFor(change).filter(([id, entry]) => change.whole === true || !isSlotWrite(change) || touchesSlot(change, entry.accountId, id));
+  }
+
   /** A retired key whose entry then went too must not come back. */
   private dropWaitingThatLeft(change: ProfileChange): void {
-    for (const [id, entry] of this.waitingFor(change)) {
+    for (const [id, entry] of this.waitingNamed(change)) {
       const gone = whyGone(this.storage, entry.accountId, id);
       if (gone !== undefined) {
         this.letGo(entry.accountId, id, gone, entry.name);

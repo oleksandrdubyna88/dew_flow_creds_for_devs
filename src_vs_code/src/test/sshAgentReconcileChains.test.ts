@@ -183,6 +183,27 @@ test('C9 a keychain word is placed by its NAME: a word that is no key slot asks 
   assert.equal(asked('a1_k:sshPrivateKey').servesSlot, 1, 'the slot of a served key');
 });
 
+test('C10 a write that names one key\'s slot looks only at that key; a tree event still looks at every key waiting', async () => {
+  const never = deferred<Served>();
+  const s = setup(['a', 'b', 'c'], () => never.promise);
+  const looked: string[] = [];
+  const real = s.nodes.get.bind(s.nodes);
+  s.nodes.get = (id: string) => (looked.push(id), real(id));
+  s.reconciler.onChange(written('a')); // a and b wait to be read again, their reads held
+  s.reconciler.onChange(written('b'));
+  await tick();
+
+  looked.length = 0;
+  s.reconciler.onChange(written('c'));
+  assert.deepEqual([...new Set(looked)], ['c'], 'a and b were not looked at for the slot of c');
+
+  looked.length = 0;
+  s.reconciler.onChange({ accountId: ACCOUNT });
+  assert.deepEqual([...new Set(looked)].sort(), ['a', 'b', 'c'], 'a tree event keeps the broad look');
+  never.resolve(ok());
+  await s.reconciler.settled();
+});
+
 test('C3 a read that keeps going stale is read again, and let go after the bound of reads — no more', async () => {
   const s = setup(['k'], () => Promise.resolve({ ok: false, reason: 'written while it was read', changed: true }));
 
