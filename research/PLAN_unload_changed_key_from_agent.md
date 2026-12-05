@@ -174,6 +174,9 @@ this window of its OWN writes too, as VS Code does.
 | M3 | the mark cleared for a Trash move waits behind the key's read and never clears a mark the person gave again (Restore, then Add to SSH Agent) meanwhile |
 | C9 | a keychain word is placed by its name: a word that is no key slot asks nothing, a key slot asks the index once and walks no key |
 | P1 / P2 (`secretMapsStore.test.ts`) | an apply of N password slots reads nothing from the keychain and stores every one; a private-key slot is still compared (unchanged: not written, not told; changed or new: both) |
+| M3 / M3b | after Trash and Restore the deferred mark clear runs unless a key is served from the entry by then: with no Add the mark goes and `loadMarked` serves nothing; with Add (served again) the new mark is kept |
+| C10 | a write naming one key's slot looks only at that key's waiting entry; a tree event keeps the broad look |
+| P3 / P4 (`secretMapsStore.test.ts`), S1c, `profileChanges.test.ts` | an apply over 25 password-only entries reads no private-key slot and deletes every one; a slot someone holds is read and told when it held a key; a served key the apply drops is still unloaded; `anyoneHolds` reads the subscribers' stated interest |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
 | `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason AND its number of sites, so a new site in a listed file turns it red (companion test), and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
 
@@ -223,6 +226,10 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
   F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
   `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
+- 2026-12-05: the fourth code round (coai, `proceed`, four findings, all accepted): the module doc says what an apply
+  compares; the deferred mark clear no longer needs the entry to be in the Trash (M3b); a slot write re-reads only the key it
+  names and a queued re-read is not queued twice (C10); an apply reads a dropped private-key slot only when a listener holds a
+  copy of it (P3, P4, S1c).
 - 2026-12-05: the third code round (coai, `proceed`, five findings, all accepted): C8 and the slot-count guard watched red
   (Deviations); a stale refusal of an unusable value is read again (S2c); a mark is cleared only while its removal still owns
   the entry (M3); a keychain word is placed by name and the slot index (C9); an apply compares only private-key slots (P1, P2).
@@ -304,6 +311,15 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   (or, for an unusable value, while no key is served from it); P1 (an apply of 25 password slots read the keychain 25 times):
   *no read before a write of a kind the agent does not serve*, now zero reads, and only private-key slots are compared (P2).
   `sshAgentManager.ts` stayed at 800 lines by moving the closed-window refusal into `servable`.
+- **Fourth round.** M3b (Trash, Restore, no Add) was red with *the mark goes, as for a Trash move with no restore: actual true,
+  expected undefined*; the third round's "still in the Trash" condition was dropped, so the clear runs unless a key is served from
+  the entry (M3 now does a real Add). C10 was red with *a and b were not looked at for the slot of c: actual [ 'c', 'a', 'b' ]*.
+  P3 was red with the interest check removed (*nobody holds these slots, so nobody is told*) and S1c with every slot held
+  (*no read of a slot nobody holds*); both were restored. **The interest is stated by the subscriber**
+  (`ProfileChanges.on(…, holds)`; the agent says `reconciler.holdsSlot`: served, waiting, or being read — `SlotStamps.begin`/`end`
+  count the reads under way, and a read that throws leaves its slot counted, which costs one keychain read and nothing else); a
+  listener that says nothing holds every slot. **Queued re-reads are coalesced** (`queuedReads`), which no test can tell apart
+  from two queued: the second task finds the entry already served and does nothing, so only the count of tasks differs.
 - The help sentence went to `setup`, not `usage`; the size ratchet baseline of `storageManager.ts` fell from 1015 to 1002.
 
 END OF PLAN
