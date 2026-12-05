@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { READ_EACH_LINE } from '../dependencyRun';
-import { CLOSE_AND_RUN, FolderFacts, FolderPlan, LineRow, MAX_FOLDER_LINES, MAX_QUESTION_CHARACTERS, RUN, beforeAsking, folderButtons, folderQuestion, lineRows, planFolderRun } from '../folderRun';
+import {
+  CLOSE_AND_RUN,
+  Disclosure,
+  FolderFacts,
+  FolderPlan,
+  LineRow,
+  MAX_FOLDER_LINES,
+  MAX_QUESTION_CHARACTERS,
+  NEW_NOTE,
+  NOT_AWAITED,
+  RUN,
+  beforeAsking,
+  disclosureTexts,
+  disclosures,
+  folderButtons,
+  folderQuestion,
+  lineRows,
+  planFolderRun,
+} from '../folderRun';
 import { FolderPage, NEXT, fitRows, folderPages } from '../folderRunPages';
 import { EntityMetadata, TreeNode } from '../types';
 
@@ -255,4 +273,67 @@ test('a_line_that_fits_no_page_reaching_the_pages_is_a_refusal_not_a_cut', () =>
   const plan = planFolderRun([term('long', 'x'.repeat(5000)), ...many(40)], FACTS);
 
   assert.throws(() => folderPages('F', plan, never), /fitRows/);
+});
+
+test('a_line_that_fits_as_number_one_but_not_as_number_ten_is_not_run_and_packing_never_throws', () => {
+  const two = (first: number): TreeNode[] => [term('a0', 'x'.repeat(first)), term('b0', 'x'.repeat(2000))];
+  const exactAsOne = 4000 - SLACK - (ask(two(2000)).pages[0].text.length - 2000);
+  const nine = (): TreeNode[] => Array.from({ length: 9 }, (_, i) => term(`n${i}`, 'ls'));
+
+  const asTen = ask([...nine(), term('k9', 'x'.repeat(exactAsOne))]);
+  const fitsAsTen = ask([...nine(), term('k9', 'x'.repeat(exactAsOne - 1))]);
+
+  const dropped = asTen.plan.rows[9];
+  assert.equal(dropped.kind, 'notRun', 'one digit more and the row fits no part');
+  assert.match(dropped.kind === 'notRun' ? dropped.reason : '', /^its line is \d+ characters, too long to show in one question/);
+  assertWithinBothCaps(asTen.pages);
+  assert.equal(lineRows(asTen.plan).length, 9);
+  assert.equal(fitsAsTen.plan.rows[9].kind, 'run', 'one character less and it fits as number ten');
+  assertWithinBothCaps(fitsAsTen.pages);
+  assert.equal(occurrences(fitsAsTen.pages.map((page) => page.text), 'x'.repeat(exactAsOne - 1)), 1);
+});
+
+test('a_line_that_fits_as_number_one_but_not_as_number_thirty_three_in_its_section_is_not_run', () => {
+  const two = (first: number): TreeNode[] => [term('a0', 'x'.repeat(first)), term('b0', 'x'.repeat(2000))];
+  const exactAsOne = 4000 - SLACK - (ask(two(2000)).pages[0].text.length - 2000);
+  const facts: FolderFacts = { ...FACTS, isOpen: (name) => name.startsWith('o') };
+  const runs = Array.from({ length: 9 }, (_, i) => term(`n${i}`, 'ls'));
+
+  const asked = ask([...runs, term('o9', 'x'.repeat(exactAsOne))], 'F', facts);
+
+  assert.equal(asked.plan.rows[9].kind, 'open', 'a row of the other section is numbered from 1 there: it fits as number one');
+  assertWithinBothCaps(asked.pages);
+});
+
+test('the_single_question_and_the_last_part_carry_the_same_disclosures', () => {
+  const facts: FolderFacts = { ...FACTS, isOpen: (name) => name.startsWith('o') };
+  const yes = (): boolean => true;
+  const small = ask([term('a', 'ls'), term('o1', 'ls')], 'F', facts, yes);
+  const big = ask([...many(40), ...many(2, 'ls', 'o')], 'F', facts, yes);
+  const listOf = (plan: FolderPlan): readonly Disclosure[] => {
+    const rows = lineRows(plan);
+    return disclosures({ run: rows.filter((r) => r.kind === 'run'), open: rows.filter((r) => r.kind === 'open') }, rows, yes);
+  };
+
+  const single = disclosureTexts(listOf(small.plan), true);
+  const lastPage = big.pages[big.pages.length - 1].text;
+
+  [NOT_AWAITED, READ_EACH_LINE, NEW_NOTE].forEach((text) => assert.ok(single.includes(text), `the list holds: ${text.slice(0, 30)}`));
+  assert.ok(single.some((text) => text.startsWith('Run leaves the open terminals alone.')), 'and the closing paragraph');
+  single.forEach((text) => assert.ok(small.pages[0].text.includes(text), `the single question carries: ${text.slice(0, 40)}`));
+  disclosureTexts(listOf(big.plan), true).forEach((text) => assert.ok(lastPage.includes(text), `the last part carries: ${text.slice(0, 40)}`));
+  assert.deepEqual(disclosureTexts(listOf(small.plan), false), [NEW_NOTE, READ_EACH_LINE], 'an earlier part carries the every-part ones only');
+  big.pages.slice(0, -1).forEach((page) => assert.ok(page.text.includes(READ_EACH_LINE) && !page.text.includes(NOT_AWAITED)));
+});
+
+test('a_large_input_is_packed_in_bounded_work', () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => term(`e${i}`, `x${i}${'y'.repeat(3000)}`));
+  const started = process.hrtime.bigint();
+
+  const { pages } = ask(rows);
+
+  const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(pages.length >= 1000, 'one row on each part, and the tail on the last or on a part of its own');
+  assertWithinBothCaps(pages);
+  assert.ok(milliseconds < 4000, `${Math.round(milliseconds)} ms for 1000 rows of 3000 characters`);
 });

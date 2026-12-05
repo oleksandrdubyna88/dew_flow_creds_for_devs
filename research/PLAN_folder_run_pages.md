@@ -184,10 +184,21 @@ Built as designed (D1-D9). Deviations, all small:
 - **`beforeAsking(folderName, plan)` lost its `isNew` parameter** (it no longer measures anything); the S5 mutations M17-M21 are retired.
 - **An answer that is not a button of the part ends the click** (planned only for `Next`/dismiss): any non-listed answer, on any part,
   types nothing. Test 17 became `a_part_that_is_not_the_last_never_runs_anything_whatever_it_is_answered`.
-- **Test names and counts differ from the list above:** 16 pure and 12 command tests (module_tests.md names them). The old
+- **Test names and counts differ from the list above:** 20 pure and 13 command tests (module_tests.md names them). The old
   refusal tests were rewritten as "not refused" (`folderRun.test.ts`, `folderRunCommand.test.ts`, `folderRunEdges.test.ts`).
-- **Mutations:** two of the six listed were run (the bound `<` for `<=`, and `runChosen` from the first part); both went red. The
-  others are held by the tests that name them but were not each run.
+- **Mutations, all run and all red:** the bound `<` for `<=` (2 tests); the part marker dropped from the title (7); a non-last part's
+  answer accepted as the run (1, `a_part_that_is_not_the_last_never_runs_anything_whatever_it_is_answered`); `runChosen` from the first
+  part (5); the open-terminal snapshot taken after part 1 (2, among them the new
+  `a_terminal_opened_while_the_first_part_sat_is_not_closed_by_the_closing_button_and_its_row_is_left_alone`, written because
+  the first version of the snapshot test opened its terminal during part 2 and so could not tell part 1 from the start); a line
+  cut to 150 characters instead of moved (9). The plan's "`trustAll` before the last part" is the `runChosen`-from-the-first-part
+  mutation: `trustAll` is the first thing `runChosen` does, and nothing else calls it.
+- **Code round 1 (coai), four findings, all accepted:** (2) `fitRows` judged a row alone as number 1, so a line that fits as `1.`
+  but not as `10.` reached `fitted` and threw, stopping the whole run: it now judges each row at its number in its section, and
+  packing cannot throw on a plan that went through it; (1) the single question and the parts each chose their disclosure
+  sentences: they are now ONE list, `disclosures()`, with a placement per item; (3) every probe rendered all the rows left (101 s
+  for 1,000 rows of 3,000 characters, now 0.4 s): a probe is limited to the items that can share a part; (0) the doc said the
+  whole name once: it is cut at 500 characters with an explicit marker. The `Next` stray-answer check is unchanged.
 - **The help tests** gained one own-words regexp per language and `part 1 of 4`, `Next` in the verbatim list.
 
 Open: the owner's hand checks above (not run: nothing here drives a native dialog); the `review_code` round; a release (no version

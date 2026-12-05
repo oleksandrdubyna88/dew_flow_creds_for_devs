@@ -1,15 +1,13 @@
-import { READ_EACH_LINE } from './dependencyRun';
 import {
   FolderPlan,
   FolderRow,
   LineRow,
   MAX_FOLDER_LINES,
   MAX_QUESTION_CHARACTERS,
-  NEW_NOTE,
-  NOT_AWAITED,
   OPEN_TITLE,
   RUN_TITLE,
-  closingParagraph,
+  disclosureTexts,
+  disclosures,
   folderButtons,
   folderQuestion,
   lineRows,
@@ -87,8 +85,23 @@ export function fitRows(folderName: string, plan: FolderPlan, isNew: (row: LineR
     return plan;
   }
   const context = contextOf(folderName, plan, isNew);
-  const rows = plan.rows.map((row) => (row.kind === 'notRun' || fitsAlone(context, row) ? row : tooLong(row)));
+  const seen = { run: 0, open: 0 };
+  const rows = plan.rows.map((row) => fitRow(context, row, seen));
   return rows.some((row, i) => row !== plan.rows[i]) ? { ...plan, rows } : plan;
+}
+
+/**
+ * The row as it stays, or as a not-run row when its line cannot fit a part by itself. It is judged at the number it would have
+ * were every row before it kept (`seen` counts them, dropped or not): a row numbered `10.` is a character longer than one
+ * numbered `1.`, and dropping rows only lowers a number, so a row that passes here fits wherever packing puts it.
+ */
+function fitRow(context: Context, row: FolderRow, seen: { run: number; open: number }): FolderRow {
+  if (row.kind === 'notRun') {
+    return row;
+  }
+  const before = seen[row.kind];
+  seen[row.kind] += 1;
+  return fitsAlone(context, row, before) ? row : tooLong(row);
 }
 
 /** The questions to ask, in order: one when the whole question fits. Needs a plan that went through {@link fitRows}. */
@@ -117,9 +130,10 @@ function tooLong(row: LineRow): FolderRow {
   };
 }
 
-/** Whether the row, alone on a part that is not the last, is within both caps. */
-function fitsAlone(context: Context, row: LineRow): boolean {
-  return withinCaps(render(context, { items: [{ kind: row.kind, row }], offsets: { run: 0, open: 0 } }, WIDEST, false), 1);
+/** Whether the row, alone on a part that is not the last, numbered `before + 1` in its section, is within both caps. */
+function fitsAlone(context: Context, row: LineRow, before: number): boolean {
+  const offsets: Offsets = row.kind === 'run' ? { run: before, open: 0 } : { run: 0, open: before };
+  return withinCaps(render(context, { items: [{ kind: row.kind, row }], offsets }, WIDEST, false), 1);
 }
 
 function contextOf(folderName: string, plan: FolderPlan, isNew: (row: LineRow) => boolean): Context {
@@ -158,9 +172,7 @@ function partsSentence(total: string): string {
   return `This question has ${total} parts. Nothing is typed until every part is accepted, and Cancel on any part types nothing.`;
 }
 
-const OPEN_SHOWN = `The entries with a terminal already open are listed under "${OPEN_TITLE.replace(/:$/u, '')}" in the parts of this question.`;
-
-/** One part, as it is shown. The sentence on what the run does, and the closing paragraph, are on the last part only. */
+/** One part, as it is shown. Its disclosures are the single question's own list (`disclosures`), placed as that list says. */
 function render(context: Context, chunk: { readonly items: readonly Item[]; readonly offsets: Offsets }, mark: Mark, last: boolean): string {
   const { items, offsets } = chunk;
   const run = items.flatMap((item) => (item.kind === 'run' ? [item.row] : []));
@@ -172,18 +184,10 @@ function render(context: Context, chunk: { readonly items: readonly Item[]; read
     lineSection(OPEN_TITLE, open, context.isNew, offsets.open + 1),
     notRunText(items.flatMap((item) => (item.kind === 'notRun' ? [item] : []))),
     subfolderSentence(items.flatMap((item) => (item.kind === 'subfolder' ? [item.name] : []))),
-    ...(last ? tail(context) : []),
-    [...run, ...open].some(context.isNew) ? NEW_NOTE : '',
-    READ_EACH_LINE,
+    ...disclosureTexts(disclosures(context, [...run, ...open], context.isNew, { fullName: context.fullName }), last),
   ]
     .filter((section) => section.length > 0)
     .join('\n\n');
-}
-
-/** What the run does and what the closing button does: written once, on the last part. */
-function tail(context: Context): readonly string[] {
-  const closing = context.open.length > 0 ? `${OPEN_SHOWN} ${closingParagraph(context.run, context.open)}` : '';
-  return [NOT_AWAITED, closing, context.fullName];
 }
 
 /**
@@ -210,8 +214,29 @@ function count(items: readonly Item[], kind: 'run' | 'open'): number {
 
 /** Whether what is left, with the tail, is one part within both caps (nothing left is the tail alone, which always fits). */
 function closes(context: Context, chunk: Chunk): boolean {
-  const lines = lineCount(chunk.items);
-  return chunk.items.length === 0 || (lines <= MAX_FOLDER_LINES && withinCaps(render(context, chunk, WIDEST, true), lines));
+  const { items } = chunk;
+  return items.length === 0 || (probeLimit(items) === items.length && withinCaps(render(context, chunk, WIDEST, true), lineCount(items)));
+}
+
+/**
+ * How many of the first items could possibly share one part, so that no probe renders more than a part can hold (rendering
+ * everything left for every part is quadratic): their bare text is within the character cap and they hold at most the line cap.
+ * One at least, so that an item that fits no part alone still reaches {@link fitted}.
+ */
+function probeLimit(rest: readonly Item[]): number {
+  let characters = 0;
+  let lines = 0;
+  const over = rest.findIndex((item) => {
+    characters += bareLength(item);
+    lines += lineCount([item]);
+    return characters > MAX_QUESTION_CHARACTERS || lines > MAX_FOLDER_LINES;
+  });
+  return over < 0 ? rest.length : Math.max(over, 1);
+}
+
+/** Less than or equal to what the item takes in a part, whatever else is on it: its own words, unescaped. */
+function bareLength(item: Item): number {
+  return 'row' in item ? item.row.name.length + item.row.line.length : item.name.length;
 }
 
 /** The next part that is not the last, and what is left: at least one item goes (one that fits no part alone is cut first). */
@@ -229,7 +254,7 @@ function largestPrefix(context: Context, rest: readonly Item[], offsets: Offsets
     return withinCaps(render(context, { items, offsets }, WIDEST, false), lineCount(items));
   };
   let low = 0;
-  let high = rest.length;
+  let high = probeLimit(rest);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     if (fits(mid)) {

@@ -134,6 +134,21 @@ test('the_closing_button_on_the_last_part_closes_the_terminals_listed_on_every_p
   assert.deepEqual(named(w, 'o35').map((t) => t.disposed), [1, 0], 'listed on part 2: closed and replaced');
 });
 
+test('a_terminal_opened_while_the_first_part_sat_is_not_closed_by_the_closing_button_and_its_row_is_left_alone', async () => {
+  const w = held([...sessions(3), ...sessions(36, 'o')], { preopened: sessions(36, 'o').map((s) => T(s.name)) });
+  const done = w.click();
+  const first = await modalNumber(w, 1);
+
+  w.list(w.open(T('o0'))); // a newcomer of the name, while the FIRST part sat: the snapshot was taken before it was shown
+  first.answer(NEXT);
+  (await modalNumber(w, 2)).answer(CLOSE_AND_RUN);
+  await done;
+
+  assert.ok(named(w, 'o0').every((t) => t.disposed === 0 && t.sent.length === 0), 'neither terminal of o0 was closed or typed into');
+  assert.match(w.infos[0], /Left alone, terminal already open: o0\b/);
+  assert.equal(typedCount(w), 38);
+});
+
 test('a_second_click_while_any_part_is_open_does_nothing', async () => {
   const w = held(sessions(40));
   const done = w.click();

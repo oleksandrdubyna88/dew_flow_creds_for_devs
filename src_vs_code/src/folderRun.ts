@@ -237,18 +237,63 @@ export function folderQuestion(folderName: string, plan: FolderPlan, isNew: (row
     lineSection(OPEN_TITLE, open, isNew),
     notRunSection(plan),
     subfolderSentence(plan.subfolders),
-    NOT_AWAITED,
-    closingParagraph(run, open),
-    rows.some(isNew) ? NEW_NOTE : '',
-    READ_EACH_LINE,
+    ...disclosureTexts(disclosures({ run, open }, rows, isNew), true),
   ]
     .filter((section) => section.length > 0)
     .join('\n\n');
 }
 
+/** Where a disclosure goes when a folder is asked in parts: on every part (it is about the lines of that part), or on the last only. */
+export type Placement = 'everyPage' | 'lastPage';
+
+export interface Disclosure {
+  readonly text: string;
+  readonly placement: Placement;
+}
+
+/** What a part of a longer question adds to the disclosures: the whole folder name, when the title cut it. */
+export interface PagedDisclosures {
+  readonly fullName: string;
+}
+
+const last = (text: string): Disclosure => ({ text, placement: 'lastPage' });
+const every = (text: string): Disclosure => ({ text, placement: 'everyPage' });
+
+const OPEN_SHOWN = `The entries with a terminal already open are listed under "Terminal already open" in the parts of this question.`;
+
+/**
+ * ONE list of what the person is told besides the lines and the rows that do not run, with where each goes. The single question
+ * (`folderQuestion`) and every part of a longer one (`folderRunPages.ts`) are written from it, so a sentence added here reaches
+ * both. `shape` is the whole run's rows, `shownRows` the rows of the question being written, `paged` is set for a part.
+ */
+export function disclosures(
+  shape: { readonly run: readonly LineRow[]; readonly open: readonly LineRow[] },
+  shownRows: readonly LineRow[],
+  isNew: (row: LineRow) => boolean,
+  paged?: PagedDisclosures,
+): readonly Disclosure[] {
+  return [
+    last(NOT_AWAITED),
+    last(openShown(paged, shape.open)),
+    last(closingParagraph(shape.run, shape.open)),
+    last(paged?.fullName ?? ''),
+    every(shownRows.some(isNew) ? NEW_NOTE : ''),
+    every(READ_EACH_LINE),
+  ];
+}
+
+function openShown(paged: PagedDisclosures | undefined, open: readonly LineRow[]): string {
+  return paged !== undefined && open.length > 0 ? OPEN_SHOWN : '';
+}
+
+/** The texts to write, in order: all of them for the last (or only) question, the every-part ones for any other. */
+export function disclosureTexts(list: readonly Disclosure[], lastPart: boolean): readonly string[] {
+  return list.filter((item) => item.text.length > 0 && (lastPart || item.placement === 'everyPage')).map((item) => item.text);
+}
+
 export const RUN_TITLE = 'Typed, each into a new terminal:';
 export const OPEN_TITLE = 'Terminal already open:';
-export const NEW_NOTE ='(new) marks a line that has not been run on this machine.';
+export const NEW_NOTE = '(new) marks a line that has not been run on this machine.';
 
 /** The section's rows, numbered from `from` (a part of a longer question goes on from where the part before it ended). */
 export function lineSection(title: string, rows: readonly LineRow[], isNew: (row: LineRow) => boolean, from = 1): string {
