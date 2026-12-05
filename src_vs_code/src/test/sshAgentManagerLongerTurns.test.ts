@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { ALLOW_ONCE } from '../agentConsent';
 import { KEY_ID, keyMaterialLogged, rejectedPick, unanswered, unansweredPick, world } from './sshAgentWorld';
-import { H, LONGER, loaded, tick } from './sshAgentLongerRig';
+import { H, LONGER, clocks, loaded, tick } from './sshAgentLongerRig';
 
 /**
  * *Allow longer…* inside ONE turn (#197, E3.3): the list is the turn's second dialog, under the SAME slot, bound and
@@ -18,16 +18,14 @@ import { H, LONGER, loaded, tick } from './sshAgentLongerRig';
 const STALE = /That signing request had already been refused/;
 const ORPHAN = /A signing prompt for "prod" is still open from an earlier request/;
 
-/** Real time, for a request that must arrive AFTER the turn started: one that arrives at once has less than the floor left. */
-const later = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 test('L5 the bound covers both steps: a list still open at the bound is closed and refused; the login behind it is asked next, with no orphan notice (#280)', async () => {
   const pick = unansweredPick();
-  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 200 });
+  // The manager's monotonic clock is frozen: the waiter keeps its whole bound (no `promptFloor` race on loop lag), and
+  // only the bound's real timer ends the first turn.
+  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 200, monotonic: clocks().monotonic });
   const first = ask();
   await tick();
   assert.equal(w.picks.length, 1, 'the list is open');
-  await later(60);
   const queued = ask();
 
   assert.equal(await first, false, 'the bound ran out while the list was up: refused');

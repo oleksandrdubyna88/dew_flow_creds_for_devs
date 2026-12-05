@@ -255,7 +255,8 @@ class OpenTurn<T> implements Closing {
   /**
    * Run a step the abort closes (the list). The flag is set for the step only and cleared in `finally` — also when the
    * step rejects — so the work that follows it (and the modal before it, where this is never called) is not closable.
-   * A turn that already ended declares nothing.
+   * A turn that already ended declares nothing — a defensive guard only: `end` runs `retire` once, so a flag set
+   * after it could never arm anything; the guard keeps the flag from reading true on a turn that is over.
    */
   async whileClosable<R>(step: () => Promise<R>): Promise<R> {
     this.closable = !this.controller.signal.aborted;

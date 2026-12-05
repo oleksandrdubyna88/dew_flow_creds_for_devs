@@ -7,14 +7,17 @@
 > recorded. **Deviations:** the new `ConsentTurns` tests are a file of their own, `consentTurnsClosable.test.ts`
 > (`consentTurns.test.ts` is 641 of 800 lines), and C24 became C24 (modal), C24b (list answered), C24c (list failed),
 > C25 gained C25b (closes inside the grace), C26 became C26 (`clear()`), C26c (client gone) and C26b (a step on an ended
-> turn). The owner's hand check on the installed version is still owed (Delivery).
+> turn). After the code gate and the judge's review: the docs say the abort CANCELS the list's token and the slot frees
+> when its promise settles (VS Code's own close is not observed by a test), L5 runs on a frozen monotonic clock, and
+> C25b also asserts a new request is not orphaned. The owner's hand check on the installed version is still owed
+> (Delivery).
 
 ## Symptom
 
 When the bound runs out (or the client goes away) while the *Allow longer…* list is open, a request already waiting for
 that key is refused `orphaned` and the person is told *"A signing prompt for "prod" is still open from an earlier request
-— answer or close it."* Both are false: the list is not an orphan, it closes itself a moment later through its own
-token. Nothing is ever signed (it fails closed); the cost is a refused request that could have been asked, and a notice
+— answer or close it."* Both are false: the list is not an orphan, it is cancelled through its own token (the turn's
+abort cancels it), and VS Code is asked to close it a moment later. Nothing is ever signed (it fails closed); the cost is a refused request that could have been asked, and a notice
 that sends the person looking for a dialog that is not there. L5 pins today's behaviour
 (`sshAgentManagerLongerTurns.test.ts:21`).
 
@@ -44,11 +47,11 @@ that sends the person looking for a dialog that is not there. L5 pins today's be
    (fail-safe default).
 2. `OpenTurn.end()` keeps its order — decide the outcome, `close()` the bound timer, then:
    - flag `false`: `slot.orphaned()` as today (modal, or any step that cannot be closed), then abort;
-   - flag `true`: do NOT orphan; abort (the step closes), and arm a **close grace** timer of `CLOSE_GRACE_MS = 2_000`.
+   - flag `true`: do NOT orphan; abort (which cancels the step's token, asking VS Code to close it), and arm a **close grace** timer of `CLOSE_GRACE_MS = 2_000`.
    The flag is read BEFORE `controller.abort()`: the abort runs the cancel listener synchronously and the step's
    `finally` clears the flag only later.
 3. The slot frees as before, when `work` settles (`run`'s `finally` → `slot.freed()`), so waiters stay queued and the
-   next turn starts after the list is gone; a new request arriving during the closing is queued behind it too (the
+   next turn starts after the list's promise settled; a new request arriving during the closing is queued behind it too (the
    slot is `working`, not `orphan`), not refused.
 4. **The grace is the ceiling** (`reliability.md`: every wait has a ceiling). A list that ignores its token would hold
    every waiter for as long as it stays open, with no timer of its own. If `work` has not settled when the grace ends,
@@ -86,7 +89,7 @@ that sends the person looking for a dialog that is not there. L5 pins today's be
 - **Fail closed.** Nothing signs because of this: `end()` still decides the outcome (`timed-out`/`gone`) FIRST, the
   turn is aborted, and an answer that arrives after it is stale (`turn.aborted`) in `afterPick` — the code that
   guarantees it is not touched.
-- **One prompt per key.** The waiter's turn starts only after `work` settled, i.e. after the list closed; a modal is
+- **One prompt per key.** The waiter's turn starts only after `work` settled, i.e. after the list's promise settled; a modal is
   never shown beside an open list or beside an orphan. A list that does not close is orphaned at the grace.
 - **The orphan notice still appears for a modal**, and for a list that ignores its token after the grace.
 - A waiter keeps its own bound, measured from its arrival (`leftMs`); one that has less than `promptFloor` left when its
@@ -124,9 +127,9 @@ that sends the person looking for a dialog that is not there. L5 pins today's be
 `sshAgentManagerLongerTurns.test.ts` (the rig; real timers, `consentTimeoutMs: 200`):
 
 - **L5 (rewritten) a waiter behind the list at the bound is served next, with no orphan notice:** *Allow longer…*,
-  the list open, a second login queued after about 60 ms (more than `promptFloor` = 10 ms of its own bound; a waiter that
-  arrives at once would be `too-late`, which is a different, correct outcome); the bound ends the first (`false`, *no
-  answer in … — refused*); the list closes through its token (`sources[0].disposed`); the waiter's modal is shown (the
+  the list open, a second login queued at once (as built: the manager's monotonic clock is frozen, so the waiter keeps
+  its whole bound and no real-time wait can make the test flaky); the bound's real timer ends the first (`false`, *no
+  answer in … — refused*); the abort cancels the list's token and the stub list ends (`sources[0].disposed`); the waiter's modal is shown (the
   second dialog), answered *Allow once* → `true`; `infos` holds no orphan text; presence 1 (the waiter's own click), the
   first request counted nobody.
 - **L5b a waiter behind a MODAL at the bound is refused `orphaned` with the notice, once** — the contrast beside L5, in

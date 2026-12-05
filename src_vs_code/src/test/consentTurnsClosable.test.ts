@@ -204,7 +204,7 @@ test('C25 a step that ignores the abort is orphaned at the grace: the waiters ar
 });
 
 test('C25b a step that closes inside the grace leaves no timer to orphan the waiter afterwards', async (t) => {
-  const { advance, first, outcome, second, queued } = await inTheList(t, { obedient: true });
+  const { turns, advance, first, outcome, second, queued } = await inTheList(t, { obedient: true });
   await advance(BOUND - LATE);
   assert.deepEqual(await peek(outcome), refusal('timed-out', true));
 
@@ -214,6 +214,9 @@ test('C25b a step that closes inside the grace leaves no timer to orphan the wai
   await advance(GRACE * 2);
 
   assert.equal(await peek(queued), 'pending', 'the grace timer is gone: nothing orphans the waiter\'s own turn');
+  // A fired grace timer would have orphaned the slot, and a NEW request is refused at arrival by an orphaned slot.
+  const newcomer = turns.take('k', signal().signal, waiter().work);
+  assert.equal(await peek(newcomer), 'pending', 'a new request is queued, not refused orphaned: no timer fired after the settle');
   second.settle();
   assert.deepEqual(await queued, { kind: 'answered', value: 'served' });
 });
