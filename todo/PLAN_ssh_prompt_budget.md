@@ -1,0 +1,356 @@
+# PLAN — the SSH agent pauses a key's prompts after six in ten minutes, so prompt after prompt cannot wear a person down
+
+> Status: **plan only, nothing implemented yet, 2026-12-05.** Scope: `src_vs_code` — one new pure module
+> (`sshPromptBudget.ts`), one new `vscode` module carved out of the manager (`sshAgentVoice.ts`), `sshAgentManager.ts`,
+> `sshAgentTexts.ts`, the five `help*.ts`, their tests, `src_vs_code/README.md`, `CHANGELOG.md`, `research/module_extension.md`.
+
+Issue: [#260](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/260), found while planning #197
+([PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §3 and §13, where it was deferred).
+Extension only; no format, contract, setting, command or server change.
+
+## 1. The symptom
+
+Any process that reaches a window's SSH agent — a terminal, a script, an AI agent, WSL through the relay, a host the
+agent was forwarded to — can send signing request after signing request for a loaded key, and every one that no allow
+window covers opens the consent modal. #197 capped the PILE-UP: one modal per key, at most three requests waiting, the
+rest refused at once (`consentTurns.ts:177-190`, `maxWaiting = 3` at `:347`, `MAX_RETAINED = 32` at `:44`). Nothing caps
+the SEQUENCE: a request, a modal, an answer, the next request, the next modal — for as long as the process likes. The
+twentieth identical dialog is the one somebody answers *Allow for 10 minutes* or *Allow longer… 12 hours* just to make it
+stop, and from then on the process signs silently (the attack the MFA world calls push fatigue).
+
+The broker already has the rule for its own tokenless route: `aliasThrottle.ts:50-60` admits five DIALOGS SHOWN per
+sliding minute (`MAX_PROMPTS`, `WINDOW_MS`), stamped by the gate at the moment it shows one (`:406-421`), with the
+reasoning at `:3-21`. The SSH agent has no such rule.
+
+## 2. What the code does today (read 2026-12-05 on `origin/main` caeaeb44)
+
+- `SshAgentManager.confirm` (`sshAgentManager.ts:504-532`): reads the arrival before any `await`; a request an open
+  window covers signs at once (`:518-522`) and never queues; otherwise `turns.take(entityId, signal, work, before, queued)`.
+- `ConsentTurns.withoutPrompt` (`consentTurns.ts:470-476`): at a turn's start `before(waited)` is asked FIRST — the
+  manager's `beforePrompt` (`sshAgentManager.ts:620-632`: same generation? covered now?) — then the time floor
+  (`too-late`); only then `work`, the manager's `turnStarted` (`:545-555`), which shows the modal (`askSigning`, `:549`).
+- *Allow longer…* is the SAME turn's second step (`longer`, `:573-586`; the list runs in `whileClosable`,
+  `consentTurns.ts:270-277`, #280).
+- A refusal reaches the client as `SSH_AGENT_FAILURE` — the same wire answer as *Deny* — and the server writes its own
+  per-request line `REFUSED a signature with "<name>"` (`sshAgentServer.ts:238`), which predates #197 and already
+  comes once per refused request for `full`.
+- **The manager is at 799 of the 800 lines** `eslint.config.mjs:30` allows (complexity ≤ 4 at `:32`, functions ≤ 50
+  lines at `:31`). Any line added to it must be paid for by a line moved out (§5.3).
+- The test rig's `showInformationMessage` stub records the text and ignores buttons (`test/sshAgentWorld.ts:300-303`).
+
+## 3. Decisions, each with its reason
+
+### D1 · The unit: per KEY (the entity id), not per window and not per requesting process
+
+What the agent can know about a request is the key it names. It cannot know the process: Node exposes neither
+`SO_PEERCRED` on a unix socket nor `GetNamedPipeClientProcessId` on a pipe, and every request from WSL arrives through
+the one relay process; it cannot tell a forwarded request from a local one either (#271, open). A per-window budget
+would let a runaway client of one key (an IDE fetching with the GitHub key) silence an honest prompt of another (a login
+with the prod key) — refusing the person for somebody else's noise. Per key is also what the issue asks and what every
+other SSH-agent rule is keyed by (the turn, the window book). The cost, stated: a process that rotates over N loaded keys
+gets N budgets; each modal names its key, and N is small (§9 Q3).
+
+### D2 · The number and the window: 6 prompts per key in a sliding 10 minutes
+
+What real use asks, one signature per SSH connection (OpenSSH asks the server whether a key would be accepted first and
+asks the agent to sign only for the key it was told it may use; checked in S0):
+
+| Real use | Signature requests |
+|---|---|
+| `git push` / `git fetch` / `git pull` over SSH | 1 login each |
+| `git commit -S` with an SSH signing key | 1 Git signature |
+| commit + push — the "signs and authenticates in one go" *Allow for 10 minutes* was made for | 2 |
+| `git fetch --all` over k remotes; `git submodule update` over k submodules | k (+1) |
+| `git rebase` of k commits with `commit.gpgsign` | k |
+| VS Code's `git.autofetch` (off by default; every 180 s when on) over r repositories | about 3.3·r per 10 minutes |
+
+A busy person who answers *Allow once* every time — two commit-and-push cycles and a pull inside ten minutes — sees
+five or six prompts. Every larger burst (a rebase, submodules, `--all`, an autofetch) is exactly what *Allow for 10
+minutes* and *Allow longer…* exist for, and a request a window covers is never counted (D3). So **6** is the most a
+person needs without opening a window, and the seventh uncovered request for one key inside ten minutes is the signal.
+
+**10 minutes** is `ALLOW_WINDOW_MS` (`agentConsent.ts:64`), used by reference, not as a literal: the budget and the
+answer that relieves it are then the same length, so the notice's advice — *answer Allow for 10 minutes* — covers any
+honest burst that would have spent the budget, one for one. A test pins the equality.
+
+Not the broker's 5 per minute (= 50 per ten minutes): that route has no window answer — every call mints its own grant
+— so its budget must leave room for real work; here the relief already exists in the dialog, and the budget only has to
+fit the person who declines it.
+
+### D3 · What counts: a modal SHOWN, nothing else
+
+Counted: the signing modal, once, when `turnStarted` is about to call `askSigning` — whatever its answer (*Allow once*,
+*Deny*, *Allow for 10 minutes*, *Allow longer…*, Escape, no answer, an orphaned modal). The list *Allow longer…* opens is
+the same prompt's second step and is not counted again.
+
+Not counted: a request an open window covers (at arrival or after waiting — it never reaches a modal); a refusal of any
+kind (`gone`, `full`, `orphaned`, `too-late`, the budget's own); a request `beforePrompt` answered. The broker's
+precedent (`aliasThrottle.ts:39-45`: "the modal window counts DIALOGS RAISED … not calls admitted").
+
+**No answer resets the count.** An answered prompt is the fatigue itself: if *Allow once* or *Deny* refreshed the
+budget, a process whose prompts are answered would never meet it.
+
+**An open window is not made worse.** The budget is asked only for a request no window covers, after the covered check,
+on both roads (arrival `:518`, after waiting `:626`). It never shortens, ends or refuses inside a window, and covered
+signatures stay silent and uncounted exactly as today. While a key's prompts are paused, a login its login window covers
+still signs; a Git signature the window does not cover is refused quietly instead of prompting.
+
+### D4 · Past the budget: refused quietly, one log line and one notice per PAUSE, never a modal
+
+The seventh request that reaches its turn uncovered is refused without a prompt — the client gets the same answer as
+*Deny* — and the key is **paused**. A pause is the episode:
+
+- **Starts** at the first refusal for want of budget (not at the sixth prompt: if the sixth is answered *Allow for 10
+  minutes*, the requests behind it are covered and nothing pauses).
+- **While paused**, every uncovered request for the key is refused at its turn, with no modal, no new log reason line and
+  no new notice.
+- **Ends** at the first of: **Resume Prompts** pressed on the notice; the key **removed from the agent** (`unload`:
+  *Remove from SSH Agent*, its entry deleted or trashed — so Remove then Add starts fresh); **10 minutes in which no
+  request reached the budget check** (measured from the last refused request, so a process that keeps asking keeps the
+  pause, and an honest one that stopped gets its prompts back by itself); a window reload (memory only).
+- **Does NOT end** on an *Allow* answer (none can come while paused but the last admitted modal's, and that one is
+  counted fatigue, D3), on a **lock** (idle auto-lock is not a person, and the per-use prompt works while locked, O3 of
+  #197 — a lock that refreshed the budget would hand a flooding process six new prompts per auto-lock), on unlock, or on
+  a re-serve of the same entity (a replaced key: the person's patience did not change with the bytes, and an agent's
+  rotation must not be a way to refresh the budget).
+
+When the pause ends, the count is empty again (after 10 quiet minutes every stamp has aged out anyway; Resume and
+`unload` clear it).
+
+Why a pause and not a plain sliding window: a sliding window re-admits one modal every time the oldest stamp ages out, so
+a process that keeps asking gets six modals every ten minutes forever — prompt fatigue at a slower pace. The issue's
+*"never another modal"* needs the pause. The price — an honest client that keeps asking (an autofetch every 3 minutes)
+keeps the key paused until the person presses Resume Prompts — is stated in the notice (§9 Q2).
+
+### D5 · What the person sees
+
+**The notice** — once per pause, an information message (non-modal), with ONE button, **Resume Prompts**:
+
+> "prod" showed 6 signing prompts in 10 minutes, so further requests for this key are refused without asking. Press
+> Resume Prompts to be asked again — prompts also come back by themselves once nothing has asked for 10 minutes. For a
+> burst of your own, answer Allow for 10 minutes.
+
+(The numbers come from the constants; the key name goes through `displayText`, like every name the agent shows.)
+**Resume Prompts** ends the pause and empties the count, counts as presence (`onUserPresent`, which the wiring makes
+`vaultKeys.noteUserActivity()`, `sshAgentWiring.ts:111`) and writes a log line. A click after the key was removed, or
+after the window closed, does nothing and says nothing. VS Code keeps the notice in the notification centre until it is
+cleared, so the button stays reachable for the length of the pause; after that, Remove + Add is the documented road.
+
+Not a new row token, row button or palette command: `agentCommands.ts` is at 798 lines, the row's
+*Ask for Every Use Again* appears only while a window is open (`package.json:1611-1618`, `:signwindow`) and means
+something else, and the notice carries the only button the episode needs.
+
+### D6 · The log lines (`CredsForDevs: SSH Agent`)
+
+| When | Line |
+|---|---|
+| the pause starts (once) | `"prod": 6 signing prompts in 10 minutes — further requests are refused without a prompt until Resume Prompts is pressed or nothing asks for 10 minutes (one line for this pause)` |
+| Resume Prompts pressed | `"prod": prompts resume — Resume Prompts was pressed` |
+| a pause found expired at the next request | `"prod": prompts resume — nothing asked for 10 minutes` |
+
+Each refused request still gets the server's own `REFUSED a signature with "prod"` (`sshAgentServer.ts:238`), as `full`
+does today; that line is not this plan's to change.
+
+### D7 · With the waiting cap, the turn and the closable list
+
+- **One check site**, the manager's `before` hook (`beforePrompt`), after the generation check and the covered check —
+  so a waiter that the previous prompt's *Allow for 10 minutes* covers is signed, not refused — and before the time floor
+  (`consentTurns.ts:470-476` asks `before` first). Not also at arrival: a request that arrives while the sixth modal is
+  on screen must wait to learn whether that answer covers it, and one road in is the rule (`common.one-road-in`).
+- **The stamp** in `turnStarted`, immediately before `askSigning` — the moment a modal is really shown; one turn per key
+  runs at a time, so nothing comes between the check and the stamp for the same key.
+- **`consentTurns.ts` does not change.** A refusal by the budget is `before` answering `false`; the slot frees at once
+  (no modal), so the queue drains as fast as requests come; the waiting cap and `MAX_RETAINED` still bound it.
+- **The orphaned modal and the closable list** are unchanged: an orphan's refusals happen at arrival and never reach the
+  budget; the list is inside the counted turn.
+
+### D8 · The clock
+
+The manager's monotonic clock (`this.monotonic`, the one `ConsentTurns` and the window book use), so a wall clock set
+back or forward moves no stamp and no pause. Where the monotonic clock stops during sleep, a pause lasts longer — the
+refusing direction.
+
+## 4. Threat model, in one table
+
+| Who | Before | After |
+|---|---|---|
+| A local process looping requests on one key | a modal per request, sequentially, without end | 6 modals, then refused quietly until Resume, Remove or 10 quiet minutes |
+| The same, rotating over N keys | as above, per key | 6·N modals, then quiet (§9 Q3) |
+| A person doing a big burst with *Allow once* | a modal per signature | 6, then a notice telling them to answer *Allow for 10 minutes* or press Resume Prompts |
+| A person with a window open | silent within the window | unchanged (D3) |
+
+What the budget cannot do: stop a process from signing silently inside a window the person opened, or tell processes
+apart (D1). It removes the cheap way to make the person open one.
+
+## 5. Design
+
+### 5.1 `sshPromptBudget.ts` (new, pure, no `vscode`)
+
+```ts
+export const SSH_PROMPT_BUDGET = 6;
+export const SSH_BUDGET_WINDOW_MS = ALLOW_WINDOW_MS;            // D2: the same length as the relief
+export type BudgetVerdict =
+  | { readonly kind: 'ask'; readonly resumed: boolean }          // resumed: a pause ended by quiet just now (log D6)
+  | { readonly kind: 'paused'; readonly first: boolean };        // first: the pause started now (line + notice)
+export class PromptBudget {
+  constructor(now: () => number);                                // monotonic
+  check(entityId: string): BudgetVerdict;                        // never stamps
+  shown(entityId: string): void;                                 // a modal is on screen: stamp
+  resume(entityId: string): boolean;                             // the button: true when a pause or a count was held
+  forget(entityId: string): void;                                // unload
+  clear(): void;                                                 // dispose
+}
+```
+
+Per key: a `SlidingWindow(SSH_PROMPT_BUDGET, SSH_BUDGET_WINDOW_MS)` — **reused from `aliasThrottle.ts:91-144`**,
+already exported, keeps at most `max` stamps and prunes with both bounds — plus `pausedAt: number | undefined` (the last
+refused request). An entry with no stamp in the window and no pause is deleted at its next `check`.
+
+### 5.2 `sshAgentManager.ts`
+
+- a `PromptBudget` field built in the constructor from `this.monotonic`;
+- `beforePrompt`: after the covered check, `return this.withinBudget(arrival)` — `false` (paused: the D6 line and the D5
+  notice when `first`), `undefined` (go on; the resumed line when `resumed`). Complexity stays ≤ 4 by the extra method;
+- `turnStarted`: `this.budget.shown(key.entityId)` immediately before `askSigning`;
+- `unload`: `this.budget.forget(entityId)`; `dispose`: `this.budget.clear()`;
+- `resumePrompts(entityId)` — the button's handler: no-op after `dispose` or once the key is not loaded; otherwise
+  `resume`, `onUserPresent()`, the D6 line.
+
+### 5.3 Paying for the lines — `sshAgentVoice.ts` (new, `vscode`)
+
+The manager's log and its messages to the person move into one small class, `SshAgentVoice`: the output channel,
+`log(message)` (today `:760-766`, its contract unchanged: one line per call through `withoutControlChars`, nothing and no
+new channel after `close()`), `tell(text)` (`:675-679`), `noteUnknown` (`:451-455`), the covered line (`:682-684`), and
+the new `offer(text, button): Promise<boolean>` the notice needs. The manager keeps one `voice` field and calls it.
+That moves about 30 lines out against about 15 the feature adds: **the manager ends at or below 790 lines** (a check in
+the DoD), leaving room for review fixes. This is step S1, a pure move with the whole suite green before and after and no
+test changed — `sshAgentManagerLog.test.ts` is the proof (the stub loader evicts the whole module graph,
+`test/vscodeStub.ts:55`, so the new module gets the same `vscode` stub).
+
+### 5.4 `sshAgentTexts.ts`
+
+`RESUME_PROMPTS = 'Resume Prompts'`, `budgetPausedNotice(name)`, `budgetPausedLine(name)`, `promptsResumedLine(name,
+why: 'pressed' | 'quiet')` — the D5/D6 texts, numbers from the constants, names through `displayText` (notice) and the
+log's own `withoutControlChars` (lines).
+
+## 6. Build order — every story RED first
+
+| # | Story | Done when |
+|---|---|---|
+| S0 | **Measure** what one `git push`, `git fetch`, `git commit -S` and a fetch over two remotes ask of the agent, with the itest rig's user-mode `sshd` (`scripts/ssh-agent-itest.cjs`) and a counting agent; record the counts in this plan | the D2 table is confirmed, or a `## Changes` line revises the number |
+| S1 | `SshAgentVoice` carved out (§5.3), no behaviour change | whole suite green before and after, no test edited; manager ≤ 775 lines |
+| S2 | `PromptBudget` (§5.1) with P1–P10 | P1–P10 watched failing, then green |
+| S3 | the texts (§5.4) with T1–T3 | red, then green |
+| S4 | the manager wiring (§5.2) and the rig's buttons (§7) with B1–B12 | red, then green; manager ≤ 790 lines |
+| S5 | help ×5, `src_vs_code/README.md`, `CHANGELOG.md`, `module_extension.md` with H1 | H1 red, then green; the Mermaid diagram renders |
+
+## 7. Tests — the red-first list
+
+**`test/sshPromptBudget.test.ts`** (new, pure, injected clock):
+
+| # | Scenario |
+|---|---|
+| P1 | 6 `shown` inside 10 min → the next `check` is `paused`, `first: true` |
+| P2 | further `check`s while paused → `paused`, `first: false` |
+| P3 | 5 shown → `ask` (the sixth prompt is allowed) |
+| P4 | sliding: 6 shown, the oldest 10 min + 1 ms old, no pause yet → `ask` |
+| P5 | paused, then 10 min with no `check` → `ask` with `resumed: true`, count empty; the next pause is `first: true` again |
+| P6 | a refusal moves the quiet clock: paused at t, refused at t+9 min → still paused at t+11 min; `ask` at t+19 min + 1 ms |
+| P7 | `resume` ends the pause and empties the count: six more prompts before the next pause; `resume` on a key with nothing held answers `false` |
+| P8 | `forget` and `clear` drop everything; a forgotten key starts fresh |
+| P9 | keys are independent: key A paused, key B asks |
+| P10 | growth: one key holds at most `SSH_PROMPT_BUDGET` stamps whatever the request rate; an idle entry is deleted; `SSH_BUDGET_WINDOW_MS === ALLOW_WINDOW_MS` |
+
+**`test/sshAgentManagerBudget.test.ts`** (new; through the real manager and the stub server, as
+`sshAgentManagerTurns.test.ts`; the rig's `showInformationMessage` stub learns to record buttons and answer from a
+queue, `w.infoButtons` / `w.infoAnswers`):
+
+| # | Scenario |
+|---|---|
+| B1 | six requests answered *Allow once* (or *Deny*) → six modals; the seventh: no modal, refused, ONE budget line, ONE notice with **Resume Prompts** |
+| B2 | the eighth and ninth: no modal, refused, no second line, no second notice |
+| B3 | the sixth answered *Allow for 10 minutes* → the next twenty requests sign silently; no refusal, no notice, no line (a window is not made worse) |
+| B4 | a login window open and the key paused: a login signs silently, a Git signature is refused without a modal |
+| B5 | Resume Prompts pressed → the next request shows a modal; presence counted once; the resumed line |
+| B6 | Resume Prompts pressed after Remove from SSH Agent, and after `dispose` → nothing happens, nothing is logged, nothing throws |
+| B7 | Remove + Add → six prompts again (unload ends the pause) |
+| B8 | a lock (and an unlock) do not end a pause; a re-serve of the same entity (a replaced key, #257) keeps it |
+| B9 | three requests waiting behind the sixth modal: answered *Allow once* → each refused at its turn without a modal, one line, one notice; answered *Allow for 10 minutes* → each signed |
+| B10 | counted once: a sixth prompt answered through *Allow longer…* + a length; an unanswered sixth modal that timed out (orphaned) |
+| B11 | not counted: requests refused `full`, `orphaned`, `gone`, `too-late`, and requests covered at arrival — the budget is untouched after any number of them |
+| B12 | quiet resume: paused, 10 minutes with no request on the injected monotonic clock → the next request shows a modal and the resumed line is written |
+
+**`test/sshAgentTexts.test.ts`** (extended): T1 the notice and the line carry the constants' numbers and
+`RESUME_PROMPTS`; T2 a key name with a line break or control characters cannot start a second line in the notice or the
+log line; T3 the notice says how prompts come back without the button.
+
+**`test/sshAgentHelp.test.ts`** (extended): H1 the `ssh-agent` article names **Resume Prompts** (English in every
+language, PROJECT rule 7) and both numbers, in all five languages, read from the constants.
+
+## 8. Documents
+
+- **Help, five languages** (`helpEn.ts` is the source; `helpDe/Es/Ru/Uk.ts` follow) — `ssh-agent`.`whatCanGoWrong`
+  (`helpEn.ts:189`), after the sentence on prompts asked one at a time: *after six prompts for one key in ten minutes,
+  further requests for that key are refused without asking and a notice says so; **Resume Prompts** on it brings the
+  prompts back, as do ten minutes in which nothing asks or Remove and Add; a request an open window covers is never
+  counted.*
+- **`src_vs_code/README.md`** — the *A signature asks first* paragraph (`:364-370`): one sentence with the same content.
+- **`CHANGELOG.md`** — `## [Unreleased]`, *Added*: the per-key prompt budget, the numbers, Resume Prompts.
+- **`research/module_extension.md`** — §*The SSH agent*: a decision row *A prompt budget per key (#260)* (D1–D8 in
+  short), the `before(waited)` step of the turn's sequence diagram gains *within the budget?*, and the module list names
+  `sshPromptBudget.ts` and `sshAgentVoice.ts`.
+- Root `README.md`: no change (it says only that the agent asks before it signs, still true).
+
+## 9. Open questions — for the question consultants first, then the owner
+
+Each has a default this plan is built under; none blocks the build.
+
+| # | Question | Default, and why |
+|---|---|---|
+| Q1 | Is **6 per 10 minutes** the number, or should it leave more room (8)? | 6 — D2's table: the person who declines every window needs at most that many |
+| Q2 | Should a pause hold while requests keep coming (an honest autofetch then needs **Resume Prompts**), or end 10 minutes after it began whatever happens (a flooding process then gets six modals every ten minutes)? | hold — the issue's "never another modal"; the notice says how to resume |
+| Q3 | A ceiling across all keys of one window (against a process rotating over keys)? | none — one key's noise must not silence another key's prompt; keys loaded at once are few |
+
+## 10. Growth budget
+
+| Grows | Size at this plan's volumes | Retired by | Interrupted |
+|---|---|---|---|
+| `PromptBudget`'s map | one entry per key that prompted in the last 10 minutes or is paused: ≤ 6 numbers + 1 number each; 10 loaded keys ≈ 70 numbers | deleted when idle at its next check, on `unload`, on `dispose` | memory only; a window reload drops it (a fresh budget — the person's own act) |
+
+No timer, no file, no setting.
+
+## 11. Boundaries
+
+Disjoint from every open plan in `todo/` (checked 2026-12-05: none touches `consentTurns.ts` or the manager's gate;
+`PLAN_ssh_certificate_logins.md` changes only the classifier). #271 (forwarded requests) would refine D1 if it ever lands;
+nothing here depends on it. The implemented #197, #257 and #280 records are not rewritten.
+
+## 12. Not doing, and why
+
+| Not doing | Why |
+|---|---|
+| A "last prompt before the pause" line in the modal | the modal is already long (the window-risk paragraph); the notice says what to do; revisit after the hand check |
+| A row token or a palette command to resume | `agentCommands.ts` is at 798 lines; the notice's button and Remove + Add suffice (D5) |
+| Changing the server's per-request REFUSED line | predates #197; one line per request already holds for `full` |
+| Copying the broker's 5-per-minute rule | different route, different relief (D2) |
+
+## 13. Delivery
+
+An extension feature: a minor version, released by the `extension-v*` tag when the owner says so; nothing ships on merge.
+**Owed by the owner after the release:** a hand check — seven *Allow once* answers to `ssh -T` in a terminal, the
+notice appears once, *Resume Prompts* brings the prompt back.
+
+## Changes
+
+(none yet)
+
+## Definition of Done
+
+- [ ] S0's counts recorded; D2 confirmed or changed by a `## Changes` line.
+- [ ] Every test of §7 watched failing first; the summary quotes each failure and the pass.
+- [ ] `npm run typecheck`, `npm run lint` and `npm test` green in `src_vs_code`, at lowered priority.
+- [ ] `sshAgentManager.ts` ≤ 790 lines and no lint exception added.
+- [ ] Help in five languages, `src_vs_code/README.md`, `CHANGELOG.md`, `module_extension.md` updated; the diagram renders.
+- [ ] The coai plan round reached a verdict that advances before S1; the code round ran on the committed branch;
+      verdicts and reviewer counts reported.
+- [ ] The plan promoted to `research/` with its deviations when it ships (`plan-lifecycle.mjs` green).
