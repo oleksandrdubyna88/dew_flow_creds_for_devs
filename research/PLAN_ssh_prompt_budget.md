@@ -374,6 +374,9 @@ notice appears once, *Resume Prompts* brings the prompt back.
    are pinned by B6.
 5. **The itest section is numbered 11** (after section 10, the pinned roads) and lives in `scripts/itestPromptBudget.cjs`.
    The main script is 792 lines.
+6. **The notice is a prompt site (not in §8).** A message with a button is a site in the prompt-site ledger
+   (`test/promptSiteLedger.ts`), so `SshAgentVoice.offer` is classed `detached` there, on the signing modal's roads (exec,
+   terminal, rotate, run). It is not awaited and no follow-up flag can cover it. `promptSites.test.ts` counts 179 sites.
 
 ## Definition of Done
 
