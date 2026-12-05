@@ -94,14 +94,13 @@ test('the_line_typed_is_the_approved_string_even_if_the_entry_changed_meanwhile'
   assert.deepEqual(named(w, 'a')[0].sent, [L('a')]);
 });
 
-test('thirty_three_lines_refuse_with_no_modal', async () => {
+test('thirty_three_lines_are_asked_in_two_parts_and_all_run', async () => {
   const w = folderWorld(Array.from({ length: 33 }, (_, i) => session(`e${i}`)));
 
   await w.click();
 
-  assert.equal(w.terminals.length, 0);
-  assert.equal(w.warnings.length, 1);
-  assert.match(w.warnings[0], /has 33 entries that could run/);
+  assert.equal(folderModals(w).length, 2);
+  assert.equal(w.terminals.length, 33);
 });
 
 test('thirty_two_lines_all_run', async () => {

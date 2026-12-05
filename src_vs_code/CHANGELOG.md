@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Run on a terminal folder no longer refuses a folder with many or long lines.** It was refused before anything ran when its
+  question went over 4000 characters or 32 lines, so a folder of long `claude …` lines or of a hundred sessions started nothing
+  (#430). Now every line is shown in full, as before, in as many questions as the two limits need — `Run the entries of "wsl"?
+  (part 1 of 4)` — and nothing is typed, trusted or closed until every part is accepted; *Cancel* on any part types nothing. The
+  earlier parts offer *Next*, and *Run* or *Close Open Terminals and Run* is chosen on the last. A folder that fits one question
+  is asked exactly as before. A line too long for any one question is not run (the question and the report name it and say to
+  shorten it) while the other entries run. A run takes at most 99 parts; a folder that needs more is refused before the first
+  question, with its entry count and the advice to move some entries into a subfolder. Approving a big folder now saves its
+  trusted lines in one write, not one rewrite of the whole list per line.
 - **A request waiting behind the *Allow longer…* list is no longer refused when the list times out.** When the five
   minutes ran out while the length list was open, the SSH agent refused every request waiting for that key and said
   "A signing prompt … is still open from an earlier request — answer or close it", although the list is meant to go away
