@@ -71,9 +71,7 @@ internal static class Program
             }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                Note(
-                    $"this looks like WSL, but the Windows binary could not be started ({e.Message}). "
-                        + $"Put creds.exe on the PATH, or set {WslInterop.BinaryOverrideVariable} to its full path.");
+                Note(WslInterop.CredsCouldNotStart(e.Message));
                 return contract.Exit("toolMissing");
             }
         }

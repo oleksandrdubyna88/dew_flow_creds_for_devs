@@ -180,6 +180,37 @@ public class WslInteropTests
     }
 
     [Fact]
+    public void A_creds_exe_that_cannot_start_is_told_where_the_extension_keeps_it()
+    {
+        // Issue #196: "Install `creds` (terminal CLI)…" puts creds.exe in the extension's own storage, not on the
+        // PATH, so "put it on the PATH" sent people the wrong way. The sentence names that place and the variable.
+        var message = WslInterop.CredsCouldNotStart("No such file or directory");
+
+        message.Should().Contain("(No such file or directory)", "the launcher's own reason stays");
+        message.Should().Contain("globalStorage", "the extension keeps creds.exe in its storage");
+        message.Should().Contain("remsoftdev.creds-for-devs", "the folder is named by the extension's id");
+        message.Should().Contain("Install `creds` (terminal CLI)…", "the button is named as the menu shows it");
+        message.Should().Contain(WslInterop.BinaryOverrideVariable, "the cure is named by the constant");
+        message.Should().Contain("wslpath", "the path is translated for WSL, never typed as /mnt/c");
+    }
+
+    [Fact]
+    public void The_could_not_start_sentence_never_prints_the_override_value()
+    {
+        // The override's value is a person's path; an environment value is never logged (see WindowsBridge).
+        var previous = Environment.GetEnvironmentVariable(WslInterop.BinaryOverrideVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, "/mnt/c/Users/someone-7f3a/creds.exe");
+            WslInterop.CredsCouldNotStart("boom").Should().NotContain("someone-7f3a");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, previous);
+        }
+    }
+
+    [Fact]
     public void The_two_override_variables_are_not_the_same_name()
     {
         WslInterop.McpBinaryOverrideVariable.Should().NotBe(WslInterop.BinaryOverrideVariable);
