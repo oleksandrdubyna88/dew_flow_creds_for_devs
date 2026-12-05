@@ -91,12 +91,11 @@ interface Arrival {
  * The editor's half of the SSH agent: which keys are loaded, the modal in front of every
  * signature no open window covers, and the `SSH_AUTH_SOCK` that makes `ssh` and `git` find it.
  *
- * <p>Key material lives in this object's memory for as long as a key is loaded, and NOWHERE
- * else — the point of the feature is that no file with mode 0600 exists to be read, copied or
- * left behind by a crash. `dispose()` drops it with the window, as it does for the agent
- * broker's grants. Revocation is also `revoke()` on the key object, called by `unload()`, by a
- * later `load` of the same entity and by `dispose()`, so a holder that kept the object cannot
- * sign with it (#197).</p>
+ * <p>Key material lives in this object's memory for as long as a key is loaded, and NOWHERE else — the point of the
+ * feature is that no file with mode 0600 exists to be read, copied or left behind by a crash. `dispose()` drops it
+ * with the window, as it does for the agent broker's grants. Revocation is also `revoke()` on the key object, called
+ * by `unload()`, by a later `load` of the same entity and by `dispose()`, so a holder that kept the object cannot sign
+ * with it (#197).</p>
  *
  * <p><b>The confirmation is per use, unless the person opens a window — and a window cannot be opened by
  * accident.</b> "Allow for 10 minutes" exists because `git push` signs and authenticates in one breath and two
@@ -230,15 +229,13 @@ export class SshAgentManager implements vscode.Disposable {
   }
 
   /**
-   * Read a key out of the vault and serve it. Returns what to tell the user — the fingerprint
-   * on success, the reason on failure, because "could not load the key" is not actionable and
-   * every reason `parseSshPrivateKey` gives is.
+   * Read a key out of the vault and serve it. Returns what to tell the user — the fingerprint on success, the reason
+   * on failure, because "could not load the key" is not actionable and every reason `parseSshPrivateKey` gives is.
    *
-   * <p>`open` is how the stored key is opened (entry-PIN plan, D6/D7): the startup sweep takes the
-   * default, `automaticOpenerFor`, which refuses a protected key with the PIN sentence and never
-   * prompts; the *Add Key to Agent* click passes a click opener, which asks that entry's PIN. A
-   * click's stop comes back with `reason: ''` — it has been said already, or the person declined.
-   * Until 1.12 both parsed the envelope and said the key "could not be read".</p>
+   * <p>`open` is how the stored key is opened (entry-PIN plan, D6/D7): the startup sweep takes the default,
+   * `automaticOpenerFor`, which refuses a protected key with the PIN sentence and never prompts; the *Add Key to Agent*
+   * click passes a click opener, which asks that entry's PIN. A click's stop comes back with `reason: ''` — it has been
+   * said already, or the person declined. Until 1.12 both parsed the envelope and said the key "could not be read".</p>
    */
   async load(
     accountId: string,

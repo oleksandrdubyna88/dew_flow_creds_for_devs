@@ -209,7 +209,7 @@ test('U11 restoring a backup that lacks the entry unloads it', async () => {
 test('U12 removing an account unloads its keys and leaves another account\'s key served', async () => {
   const r = await rig();
   await r.serve('k1');
-  await r.storage.upsertAccount({ accountId: 'a2', email: 'two@corp.com', provider: 'google' });
+  await r.storage.upsertAccount({ accountId: 'a2', email: 'two@example.com', provider: 'google' });
   await r.storage.addNode('a2', { id: 'k2', name: 'k2', type: 'entity', parentId: null, details: { id: 'k2', name: 'k2', kind: 'sshkey', isSshEnabled: false } as never });
   await r.storage.setPrivateKey('a2', 'k2', stored(realPrivateKey()));
   const second = r.storage.getNode('a2', 'k2')?.details;
