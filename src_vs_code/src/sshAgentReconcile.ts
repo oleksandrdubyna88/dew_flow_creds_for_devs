@@ -212,7 +212,7 @@ export class KeyReconciler {
   }
 
   /** By name first (a word that is no key slot is answered with no lookup), then the agent's slot index; the few keys waiting to be read again are checked one by one. */
-  holdsSlot(secretKey: string): boolean {
+  private holdsSlot(secretKey: string): boolean {
     return isPrivateKeySlot(secretKey) && (this.agent.servesSlot(secretKey) || this.isWaitingSlot(secretKey));
   }
 

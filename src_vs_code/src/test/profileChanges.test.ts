@@ -49,21 +49,6 @@ test('a reporter that fails is surfaced to the host and fails nothing: the write
   }
 });
 
-test('anyoneHolds: no listener holds nothing; a listener that named no interest holds every slot; one that did holds what it says', () => {
-  const changes = new ProfileChanges();
-  assert.equal(changes.anyoneHolds('a1_k:sshPrivateKey'), false, 'no listener');
-
-  const stopNarrow = changes.on(() => undefined, () => assert.fail('nothing to report'), (slot) => slot === 'a1_k:sshPrivateKey');
-  assert.equal(changes.anyoneHolds('a1_k:sshPrivateKey'), true);
-  assert.equal(changes.anyoneHolds('a1_other:sshPrivateKey'), false, 'the listener said which slots it holds');
-
-  const stopAll = changes.on(() => undefined, () => assert.fail('nothing to report'));
-  assert.equal(changes.anyoneHolds('a1_other:sshPrivateKey'), true, 'a listener that said nothing is taken to hold them all');
-  stopAll();
-  stopNarrow();
-  assert.equal(changes.anyoneHolds('a1_k:sshPrivateKey'), false, 'and an ended subscription holds nothing');
-});
-
 test('a subscription ends when its answer is called', () => {
   const changes = new ProfileChanges();
   const heard: ProfileChange[] = [];

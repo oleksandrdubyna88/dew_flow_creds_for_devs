@@ -31,7 +31,7 @@ test('S1 a sync that did not change a key leaves it served — a PIN-protected o
   assert.deepEqual(named, ['other'], 'the apply named the one slot it wrote, and no other');
 });
 
-test('S1c an apply over password-only entries reads no private-key slot of them, and still unloads a served key it drops', async () => {
+test('S1c an apply over 20 other entries reads no private-key slot of them, and still unloads a served key it drops', async () => {
   const r = await rig();
   await r.serve('k');
   const ids = Array.from({ length: 20 }, (_, i) => `pw${i}`);

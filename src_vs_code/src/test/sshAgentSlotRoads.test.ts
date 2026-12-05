@@ -34,10 +34,10 @@ const ROADS = /\b(?:privateKeySecretKey|entitySecretKeys)\s*\(|\bSECRET_KINDS\b|
  */
 const KNOWN: Readonly<Record<string, { sites: number; why: string }>> = {
   'secretKeys.ts': { sites: 3, why: 'defines the builders' },
-  'storageManager.ts': { sites: 5, why: 'getPrivateKey reads; setPrivateKey and deletePrivateKey write through putSecret and dropSecret, which touch with the entity id; the apply tells each slot it wrote, and asks whether anyone holds a slot before reading it (a query, no write)' },
+  'storageManager.ts': { sites: 4, why: 'getPrivateKey reads; setPrivateKey and deletePrivateKey write through putSecret and dropSecret, which touch with the entity id; the apply tells each slot it wrote or deleted' },
   'secretMaps.ts': { sites: 7, why: 'the apply stores and drops through `storeSecretMaps` and `dropAbsentKinds`, whose callback `applyChecked` points at touch with the entity id' },
   'sshAgentReconcile.ts': { sites: 2, why: 'compares a foreign keychain event with the slot of a served key; writes nothing' },
-  'slotStamps.ts': { sites: 5, why: 'names a slot to count a change against it, to index the slot a served key is read from, and to mark a read under way; writes nothing' },
+  'slotStamps.ts': { sites: 3, why: 'names a slot to count a change against it, and to index the slot a served key was read from; writes nothing' },
   'orphanSweep.ts': { sites: 1, why: 'deletes the secrets of entities already gone from the tree, a change the agent heard when the tree was written' },
   'secretKinds.ts': { sites: 5, why: 'lists what the extension can generate; writes nothing' },
   'entitySlots.ts': { sites: 3, why: 'the slot table: its writers call the storage writers, which touch' },

@@ -63,7 +63,7 @@ export function connectAgentToStorage(
 ): vscode.Disposable {
   const { reconciler } = sshAgent;
   // A failure the reconciler did not catch itself is a decision nobody made: no key stays served on its account.
-  return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error), (slot) => reconciler.holdsSlot(slot)) };
+  return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error)) };
 }
 
 /**
