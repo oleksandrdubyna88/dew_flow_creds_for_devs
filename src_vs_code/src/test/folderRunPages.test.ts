@@ -321,6 +321,20 @@ test('a_run_that_needs_more_than_the_most_parts_is_refused_before_any_question_w
   assert.throws(() => folderPages('F', plan, never), /more parts than/, 'the pages are not made past the limit');
 });
 
+test('the_refusal_counts_what_the_questions_show_not_only_the_lines_and_advises_on_names_too', () => {
+  const names = Array.from({ length: 3000 }, (_, i) => subfolder(`s${i}${'n'.repeat(130)}`));
+  const plan = fitRows('F', planFolderRun([...many(40), ...names], FACTS), never);
+
+  const refusal = partsRefusal('F', plan, never);
+
+  assert.ok(refusal, 'subfolder names alone fill more than the most parts');
+  assert.ok(refusal.text.includes('40 entries with a line'), refusal.text);
+  assert.ok(refusal.text.includes('3000 subfolders'), refusal.text);
+  assert.match(refusal.text, /everything the questions show/);
+  assert.match(refusal.text, /fewer and shorter subfolder names/);
+  assert.match(refusal.text, /move some into a subfolder/);
+});
+
 test('a_run_of_a_hundred_entries_is_far_from_the_limit_and_is_not_refused', () => {
   const plan = fitRows('F', planFolderRun(many(100), FACTS), never);
 

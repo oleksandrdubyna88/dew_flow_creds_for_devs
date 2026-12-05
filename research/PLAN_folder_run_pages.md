@@ -206,11 +206,16 @@ Built as designed (D1-D9). Deviations, all small:
   bounded (the 1,000-row timing test now times the refusal, and a new one times a run of about 90 parts); the five help articles,
   README and CHANGELOG say it (one own-words regexp per language); (3) packing kept slicing the whole rest per part: it keeps one
   list and a start index and slices only the bounded window; (4) approving rewrote the trust list once per line: `trustCommands`
-  (`commandTrustBatch.ts`, a new file because `commandTrust.ts` holds a NUL byte that the edit tools refuse) reads once, adds all, and
-  writes once, and `trustAll` uses it (red first: 100 writes against 1); its key is the same literal as `commandTrust.ts`, and the
-  test reads the result through `isCommandTrusted`, so a drift of either would fail; (0) `fitRow` no longer mutates its counters, it
+  reads once, adds all, and writes once, and `trustAll` uses it (red first: 100 writes against 1; first written in a separate file,
+  moved into `commandTrust.ts` in round 3); (0) `fitRow` no longer mutates its counters, it
   returns the next ones; (1) the cancellation test was named for part 2 but cancelled part 3: renamed
   `cancel_on_the_last_part_after_two_nexts_types_nothing_and_trusts_nothing`, and a real middle-part cancel test added.
+- **Code round 3 (coai), five findings, all accepted:** the batch trust moved INTO `commandTrust.ts` (`commandTrustBatch.ts` and its
+  test file deleted; the coordinator had made the file editable by writing its NUL as `'\0'`, same fingerprints): `trustCommand` is a
+  batch of one over the same key constant, so the key exists once, and the batch tests sit in `commandTrust.test.ts` with a store
+  that answers nothing for another key and records every key written; membership against the stored list is a `Set`; the plan text
+  and `module_extension.md` no longer say "one at a time"; the refusal for too many parts now says the limit is on everything the
+  questions show (lines, not-run rows, subfolder names) and advises fewer entries, fewer or shorter names, or a subfolder.
 - **The help tests** gained one own-words regexp per language and `part 1 of 4`, `Next` in the verbatim list.
 
 Open: the owner's hand checks above (not run: nothing here drives a native dialog); the `review_code` round; a release (no version

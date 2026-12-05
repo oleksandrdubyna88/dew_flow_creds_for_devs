@@ -2252,9 +2252,10 @@ an explicit `… (N more characters)`. When that tail does not fit with the item
 `fitRows` judges a row at the number it would have in its section (`10.` is a character longer than `1.`), so a row that passes it fits
 wherever packing puts it and packing never throws; each probe renders only as many items as can share a part (`probeLimit`), over one
 list and a start index (no copy of what is left per part), so the work is linear in the number of parts rather than quadratic in the
-rows left. Approving writes the trust list once: `trustAll` hands every line to `trustCommands` (`commandTrustBatch.ts`), which reads
-the list once, adds the fingerprints not already on it and writes once (nothing new, no write), where a write per line would rewrite
-the whole list a hundred times for a hundred sessions.
+rows left. Approving writes the trust list once: `trustAll` hands every line to `trustCommands` (`commandTrust.ts`, next to `trustCommand`, which is a batch of one over the same
+key), which reads the list once, adds the fingerprints not already in a set of the stored ones and writes once (nothing new, no
+write), where a write per line would rewrite the whole list a hundred times for a hundred sessions. The refusal for too many parts
+counts everything the questions show (lines, rows not run, subfolder names) and advises accordingly.
 The earlier parts offer `Next`, the last the single question's buttons: the run is chosen once, on the last part. `fitRows` runs before
 the question: a row whose line alone on a part still exceeds 4,000 characters becomes a not-run row (`its line is N characters, too long
 to show in one question`), never cut, never typed; if every line row goes, `beforeAsking` reports the names and reasons with no modal
@@ -2265,8 +2266,8 @@ the click on a dismissal or an answer that is not a button of the part, and reac
 chain, re-check and send are unchanged. Rows with no line do not count, and a folder with nothing to type says so
 with no modal. **The modal is always shown** (decision C), however trusted every line is: it lists each line whole, `(new)`
 before the name for a line not approved before on this machine (not one never run: trust is saved at approval, before the chain, so a line whose chain is then declined loses it), the rows that will not run and why, the subfolders, and what each
-button does. Approving trusts each typed line, one at a time (`trustCommand` reads and rewrites the whole list, so a
-`Promise.all` loses all but one), BEFORE the chain; `confirmTrusted` is not called, which would be a second modal. What is
+button does. Approving trusts every typed line in one batch (`trustCommands`, one read and one write of the list: a write per line
+would rewrite the whole list per line, and parallel single writes would lose all but one), BEFORE the chain; `confirmTrusted` is not called, which would be a second modal. What is
 typed is the string that was approved (`row.line`, resolved once at the plan), so an entry edited while the modal sits changes
 nothing. Every name, line, reason and folder name that is SHOWN, in the modal and in the report, goes through
 `escapeControl` (`transitSecretReport.ts`: a vault that sync and Accept Share fill can hold a newline in a name,

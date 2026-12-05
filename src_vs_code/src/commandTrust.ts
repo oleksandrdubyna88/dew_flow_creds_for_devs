@@ -44,13 +44,27 @@ export function isCommandTrusted(store: TrustStore, entityId: string, line: stri
   return trusted.includes(commandFingerprint(entityId, line));
 }
 
+/** One line to vouch for: the entry and the exact line that was shown. */
+export interface TrustedLine {
+  readonly id: string;
+  readonly line: string;
+}
+
 /** Record that a person looked at this exact line and chose to run it. */
 export function trustCommand(store: TrustStore, entityId: string, line: string): Thenable<void> {
+  return trustCommands(store, [{ id: entityId, line }]);
+}
+
+/**
+ * Vouch for every line at once, the one road `trustCommand` takes too: the list is read once, the lines not already on it are
+ * added, and it is written once, and not at all when nothing is new. Approving a folder of a hundred sessions is one write, not
+ * a hundred rewrites of the whole list.
+ */
+export function trustCommands(store: TrustStore, lines: readonly TrustedLine[]): Thenable<void> {
   const trusted = store.get(KEY) ?? [];
-  const print = commandFingerprint(entityId, line);
-  return trusted.includes(print)
-    ? Promise.resolve()
-    : store.update(KEY, [...trusted, print]);
+  const known = new Set(trusted);
+  const added = [...new Set(lines.map((entry) => commandFingerprint(entry.id, entry.line)))].filter((print) => !known.has(print));
+  return added.length === 0 ? Promise.resolve() : store.update(KEY, [...trusted, ...added]);
 }
 
 /**

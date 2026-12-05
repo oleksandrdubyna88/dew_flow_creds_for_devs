@@ -144,14 +144,18 @@ export function partsRefusal(folderName: string, plan: FolderPlan, isNew: (row: 
     return undefined;
   }
   const context = contextOf(folderName, plan, isNew);
-  return packed(context, plan).length > MAX_PARTS ? { text: tooManyParts(context, lineRows(plan).length), warning: true } : undefined;
+  return packed(context, plan).length > MAX_PARTS ? { text: tooManyParts(context, plan), warning: true } : undefined;
 }
 
-function tooManyParts(context: Context, entries: number): string {
+/** The limit is on everything the questions show: the lines, the rows that will not run, and the subfolder names. */
+function tooManyParts(context: Context, plan: FolderPlan): string {
+  const notRun = plan.rows.length - lineRows(plan).length;
   return (
-    `"${context.titleName}" has ${entries} entries with a line, which would take more than ${MAX_PARTS} questions, the most one run asks ` +
+    `"${context.titleName}" has ${lineRows(plan).length} entries with a line, ${notRun} that will not run and ${plan.subfolders.length} subfolders, ` +
+    `and everything the questions show would take more than ${MAX_PARTS} questions, the most one run asks ` +
     `(a question holds at most ${MAX_FOLDER_LINES} lines and ${MAX_QUESTION_CHARACTERS} characters, all of them shown). Nothing ran. ` +
-    'To run them, move some into a subfolder and run each folder.'
+    'To run them, move some into a subfolder and run each folder; fewer entries, or fewer and shorter subfolder names and ' +
+    'names of entries that will not run, also bring it under the limit.'
   );
 }
 

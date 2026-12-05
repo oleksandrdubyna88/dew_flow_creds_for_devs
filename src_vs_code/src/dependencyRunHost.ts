@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
-import { TrustStore, isCommandTrusted } from './commandTrust';
-import { trustCommands } from './commandTrustBatch';
+import { TrustStore, isCommandTrusted, trustCommands } from './commandTrust';
 import { RunPlan, RunStep, StepVerdict, changedStepRefusal, describeRunPlan, passwordStepRefusal, planDependencyRun, stepVerdict } from './dependencyRun';
 import { ShellContext, entryShell } from './hostShell';
 import { composedShellPath, pinnedShell, pinnedTerminal, shellContext } from './pinnedTerminal';
