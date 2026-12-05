@@ -50,6 +50,33 @@ public static class WslInterop
     /// </remarks>
     public const string McpBinaryOverrideVariable = "CREDS_MCP_WINDOWS_BINARY";
 
+    /// <summary>
+    /// The sentence for a Windows <c>creds.exe</c> that could not be started: the launcher's reason, then where the
+    /// extension keeps the file and what to do — the ONE copy, shared by the general relay and <c>config</c>.
+    /// </summary>
+    /// <remarks>
+    /// The reason is the launcher's own (a path and an OS error), never an environment value: the override
+    /// variable's VALUE is not named here, only its name. Message only — it does not look for the file itself;
+    /// a path guessed from Linux (<c>/mnt/c/…</c>) is deliberately not tried, and the real fix is the pointer file
+    /// of todo/PLAN_creds_cli_reachable_from_every_caller.md §5.5.
+    /// </remarks>
+    public static string CredsCouldNotStart(string reason) =>
+        $"this looks like WSL, but the Windows binary could not be started ({reason}). "
+            + $"The extension's \"{ExtensionInstallLabel}\" puts creds.exe in its own storage, not on the PATH: "
+            + $"set {BinaryOverrideVariable} to that file as WSL sees it (`wslpath -u` converts the Windows path), "
+            + "or put creds.exe on the Windows PATH. The file is "
+            + $"{ExtensionStorageRelativePath} under %APPDATA%\\Code\\User "
+            + "(Code - Insiders and VSCodium use their own folder in place of Code).";
+
+    /// <summary>The extension's menu item that installs <c>creds.exe</c> (<c>package.json</c>, the install command's title).</summary>
+    private const string ExtensionInstallLabel = "Install `creds` (terminal CLI)…";
+
+    /// <summary>
+    /// Where the install puts <c>creds.exe</c> below the editor's per-user folder: <c>globalStorage</c>, the
+    /// extension's id (publisher and name, lower case) and <c>bin</c> — <c>binaryInstaller.ts</c>.
+    /// </summary>
+    private const string ExtensionStorageRelativePath = @"globalStorage\remsoftdev.creds-for-devs\bin\creds.exe";
+
     /// <summary>The CLI's side of the bridge — the original, and still the only caller here.</summary>
     public static WindowsBridge Creds { get; } = new("creds.exe", BinaryOverrideVariable);
 
