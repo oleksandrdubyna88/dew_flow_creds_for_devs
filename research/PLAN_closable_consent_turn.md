@@ -1,9 +1,13 @@
 # PLAN — a consent turn can be closable while its second step (the *Allow longer…* list) is up
 
-> Status: **plan only, nothing implemented yet, 2026-12-05.** Scope: `src_vs_code` — `consentTurns.ts`,
-> `sshAgentManager.ts` (three lines), their tests, `research/module_extension.md`, `CHANGELOG.md`. Issue #280, the
-> follow-up that L5 of [PLAN_ssh_allow_longer_windows_E3.md](../research/PLAN_ssh_allow_longer_windows_E3.md) (§2 "The
-> list, the bound and the slot", §9) recorded.
+> Status: **IMPLEMENTED, 2026-12-05** (branch `fix/closable-consent-turn`, #280; not yet released — see Delivery). Scope:
+> `src_vs_code` — `consentTurns.ts`, `sshAgentManager.ts` (+3 lines, 789 of 800), their tests,
+> `research/module_extension.md`, `CHANGELOG.md`. Issue #280, the follow-up that L5 of
+> [PLAN_ssh_allow_longer_windows_E3.md](PLAN_ssh_allow_longer_windows_E3.md) (§2 "The list, the bound and the slot", §9)
+> recorded. **Deviations:** the new `ConsentTurns` tests are a file of their own, `consentTurnsClosable.test.ts`
+> (`consentTurns.test.ts` is 641 of 800 lines), and C24 became C24 (modal), C24b (list answered), C24c (list failed),
+> C25 gained C25b (closes inside the grace), C26 became C26 (`clear()`), C26c (client gone) and C26b (a step on an ended
+> turn). The owner's hand check on the installed version is still owed (Delivery).
 
 ## Symptom
 
@@ -146,7 +150,7 @@ that sends the person looking for a dialog that is not there. L5 pins today's be
 After the merge, the fix ships in the next extension release, cut by release-please on `main` (`extension-v*`), with
 the other fixes of the same night (owner's word, 2026-12-05: merge and release when everything is green). The release
 is checked as the task-lifecycle rule says: a NEW `release.yml` run, event `push`, for `refs/tags/extension-v<x>`,
-whose head is the tag's commit, then the Marketplace version. The plan moves to `research/` with that release.
+whose head is the tag's commit, then the Marketplace version. The plan was promoted to `research/` with the code, at the coordinator's word.
 
 A hand check on the installed version is recorded for the owner: open a login prompt, choose *Allow longer…*, let the
 bound run out with the list open while a second request waits — the list closes, the second request is asked next,
@@ -161,10 +165,10 @@ and no "still open" notice appears. node:test has no VS Code, so the real QuickP
 
 ## Definition of Done
 
-- [ ] C23-C26, L5, L5b, L5c written first; C23 and L5 watched RED with the real symptom, then green; whole `npm test`,
+- [x] C23-C26, L5, L5b, L5c written first; C23 and L5 watched RED with the real symptom, then green; whole `npm test`,
       typecheck, lint, `npm run ratchet` green; the manager stays under 800 lines.
-- [ ] Nothing signs on the new path (L20 family unchanged and green); a modal still orphans (T11, C7, L5b).
-- [ ] `research/module_extension.md` and `CHANGELOG.md` updated; this plan promoted (`IMPLEMENTED`, deviations,
+- [x] Nothing signs on the new path (L20 family unchanged and green); a modal still orphans (T11, C7, L5b).
+- [x] `research/module_extension.md` and `CHANGELOG.md` updated; this plan promoted (`IMPLEMENTED`, deviations,
       `todo/README.md`, `research/README.md`) and `node .agents/conventions/tools/plan-lifecycle.mjs` clean.
 - [ ] The coai plan gate and code gate ran; every finding resolved; the summary says how many reviewers answered.
 
