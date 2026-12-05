@@ -445,7 +445,7 @@ export class KeyReconciler {
   /** The decision itself failed: nothing is known, so nothing stays served for the accounts it concerns. */
   private letAllGo(change: ProfileChange, error: unknown): void {
     this.agent.loadedOf(change.accountId).forEach((key) => this.agent.unload(key.entityId));
-    this.waitingFor(change).forEach(([id]) => this.waiting.delete(id));
+    this.waitingFor(change).forEach(([id]) => this.agent.unload(id)); // unloading is what makes a read already under way refuse to serve, and drops the waiting entry
     this.went.length = 0; // whatever was about to be said is moot: nothing is known
     this.agent.stopWhenEmpty();
     this.log(`could not check the agent's keys against the vault, so none stays served: ${String(error)}`);

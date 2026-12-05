@@ -371,6 +371,26 @@ test('U18 an event that cannot be decided lets the account\'s keys go', async ()
   assert.match(r.w.logs.join('\n'), /none stays served/);
 });
 
+test('U19 an event that cannot be decided also ends the keys waiting to be read again: a read already under way serves nothing', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const held = r.keychain.hold(slotOf('k'));
+  await r.otherWindow().setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey())); // ONE event reaches this window: the keychain's word
+  await held.reached; // the new value is being read: 'k' waits to be served again
+  const storageBroken = r.storage as unknown as { getNode: unknown };
+  const working = storageBroken.getNode;
+  storageBroken.getNode = () => {
+    throw new Error('the tree could not be read');
+  };
+
+  r.agent.reconciler.onChange({ accountId: ACCOUNT });
+  storageBroken.getNode = working; // the tree reads again: only the guard against the late read is left
+  held.release();
+  await r.settled();
+
+  assert.equal(r.agent.isLoaded('k'), false, 'a read begun before the failure does not serve the key after it');
+});
+
 test('F2 a Trash move in ANOTHER window is a known gap with no channel of its own: it is heard at the next sync poll, and never re-served at the next start', async () => {
   // There is no cross-window refresh of the tree today (the memento has no change event; #270 is the recorded channel for
   // the locks). What exists is `changeToken`, which the sync cycle polls and which notices a foreign write of the tree.
