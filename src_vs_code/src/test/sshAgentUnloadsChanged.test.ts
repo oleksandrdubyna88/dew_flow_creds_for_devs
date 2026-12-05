@@ -305,17 +305,27 @@ test('F3 a read that fails lets that key go, and the next event still runs', asy
   assert.ok(r.served('good') !== undefined && r.served('good')?.fingerprint !== before, 'the chain was not broken: the later event replaced the key');
 });
 
-test('U15 a listener that throws fails neither the write nor the unload', async () => {
-  const r = await rig();
-  await r.serve('k');
-  r.storage.onDidChangeProfile(() => {
-    throw new Error('a subscriber\'s fault');
+test('U15 a listener that throws, and comes BEFORE the agent\'s, fails neither the write nor the unload — and its fault is reported', async () => {
+  const faults: unknown[] = [];
+  const r = await rig({
+    beforeWiring: (storage) =>
+      void storage.onDidChangeProfile(
+        () => {
+          throw new Error('a subscriber\'s fault');
+        },
+        (error) => faults.push(error),
+      ),
   });
+  await r.serve('k');
+  faults.length = 0;
 
   await assert.doesNotReject(() => r.storage.deleteNodeRecursive(ACCOUNT, 'k'));
 
-  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(r.agent.isLoaded('k'), false, 'the subscriber after the thrower still heard of the delete');
+  assert.ok(faults.length > 0, 'the failure was reported, not swallowed');
+  assert.match(String(faults[0]), /a subscriber's fault/);
 });
+
 
 test('U16 the agent hears the storage through the wiring: disposing that link leaves the key served', async () => {
   const r = await rig();
@@ -327,11 +337,11 @@ test('U16 the agent hears the storage through the wiring: disposing that link le
   assert.equal(r.agent.isLoaded('k'), true, 'the guard that the link is what unloads — without it the old bug is back');
 });
 
-test('U17 the storage names what a write touched: the key slot of one entry, a whole profile, or only the tree', async () => {
+test('U17 the storage names what a write touched: the key slot of one entry (an apply names each one it wrote), the keychain\'s own word, or only the tree', async () => {
   const r = await rig();
   await r.add('k');
   const seen: string[] = [];
-  r.storage.onDidChangeProfile((c) => seen.push(`${c.entityId ?? ''}|${c.whole === true ? 'whole' : ''}|${c.secretKey ?? ''}`));
+  r.watch((c) => seen.push(`${c.entityId ?? ''}|${c.whole === true ? 'whole' : ''}|${c.secretKey ?? ''}`));
 
   await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey()));
   await r.storage.updateNodeFields(ACCOUNT, 'k', { name: 'n' });

@@ -158,6 +158,24 @@ export function replacedNotice(name: string, windowEnded: boolean): string {
   return `"${displayText(name, MAX_DISPLAY)}" was replaced in the SSH agent by its new key.${ended}`;
 }
 
+/** How many names a notice lists before it says "and N more". */
+const NAMES_SHOWN = 5;
+
+function namesOf(names: readonly string[]): string {
+  const shown = names.slice(0, NAMES_SHOWN).map((name) => `"${displayText(name, MAX_DISPLAY)}"`);
+  return names.length > NAMES_SHOWN ? `${shown.join(', ')} and ${names.length - NAMES_SHOWN} more` : shown.join(', ');
+}
+
+/** One event took several keys out of the vault or into the Trash (a folder deleted, say): said once, not once per key (#257). */
+export function goneNotice(names: readonly string[]): string {
+  return `${names.length} keys are no longer served by the SSH agent: their entries were deleted or moved to the Trash (${namesOf(names)}).`;
+}
+
+/** An account was removed: its keys went with it, said once (#257). */
+export function accountGoneNotice(names: readonly string[]): string {
+  return `${names.length === 1 ? '1 key is' : `${names.length} keys are`} no longer served by the SSH agent: the account ${names.length === 1 ? 'it belongs' : 'they belong'} to was removed (${namesOf(names)}).`;
+}
+
 /** A stored key changed (or vanished) and cannot be served without asking, so the agent let it go (#257); the reason is in the agent's log. */
 export function unservedNotice(name: string): string {
   return `"${displayText(name, MAX_DISPLAY)}" is no longer served by the SSH agent: its key changed and cannot be served without asking. The reason is in "CredsForDevs: SSH Agent". Use Add to SSH Agent to serve it again.`;

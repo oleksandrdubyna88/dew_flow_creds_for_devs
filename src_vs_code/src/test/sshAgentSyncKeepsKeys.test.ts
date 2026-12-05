@@ -18,7 +18,7 @@ test('S1 a sync that did not change a key leaves it served — a PIN-protected o
   await r.openWindow('k');
   const old = r.served('k');
   const named: string[] = [];
-  r.storage.onDidChangeProfile((change) => change.entityId !== undefined && named.push(change.entityId));
+  r.watch((change) => change.entityId !== undefined && named.push(change.entityId));
 
   const bundle = await r.storage.exportBundle(ACCOUNT);
   await r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: { ...bundle.privateKeys, other: realPrivateKey() } });

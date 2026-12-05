@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
-import { ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
 import { EscrowShareWrap } from './orgEscrowShareWrap';
@@ -139,8 +139,8 @@ export class StorageManager implements vscode.Disposable {
   private readonly changes = new ProfileChanges();
 
   /** Told after every local write of a profile, and of a keychain slot another window wrote — `profileChanges.ts`. */
-  onDidChangeProfile(listener: ProfileListener): () => void {
-    return this.changes.on(listener);
+  onDidChangeProfile(listener: ProfileListener, onFault: FaultReporter): () => void {
+    return this.changes.on(listener, onFault);
   }
 
   // ---------- metadata sealing (audit 2026-08-25, B8) ----------

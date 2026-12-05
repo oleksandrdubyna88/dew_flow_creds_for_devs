@@ -16,7 +16,7 @@ test('S3a an apply tells the agent of a key slot the moment it is written — be
   const r = await rig();
   await r.serve('k');
   const named: Array<{ entityId?: string; nameThen?: string }> = [];
-  r.storage.onDidChangeProfile((change) => named.push({ entityId: change.entityId, nameThen: r.storage.getNode(ACCOUNT, 'k')?.name }));
+  r.watch((change) => named.push({ entityId: change.entityId, nameThen: r.storage.getNode(ACCOUNT, 'k')?.name }));
   const bundle = await r.storage.exportBundle(ACCOUNT);
 
   await r.storage.importBundle(ACCOUNT, {
@@ -36,7 +36,7 @@ test('S3b an apply that fails still ends with a tree event', async () => {
   const r = await rig();
   await r.serve('k');
   const events: string[] = [];
-  r.storage.onDidChangeProfile((change) => events.push(change.entityId ?? 'tree'));
+  r.watch((change) => events.push(change.entityId ?? 'tree'));
   const bundle = await r.storage.exportBundle(ACCOUNT);
   r.keychain.failNext(slotOf('k')); // the read that compares the stored value with the incoming one fails
 
@@ -58,6 +58,40 @@ test('S3c a removal a killed window left half-done tells the agent when a later 
 
   assert.equal(r.agent.isLoaded('k'), false);
   assert.equal(signs(old), false);
+});
+
+test('N1 removing an account says so ONCE for all its keys, and never "its key changed" for each', async () => {
+  const r = await rig();
+  await r.serve('one');
+  await r.serve('two');
+  r.w.infos.length = 0;
+
+  await r.storage.removeAccount(ACCOUNT);
+  await r.settled();
+
+  assert.equal(r.agent.isLoaded('one') || r.agent.isLoaded('two'), false);
+  assert.equal(r.w.infos.length, 1, `one notice for the event: ${r.w.infos.join(' | ')}`);
+  assert.match(r.w.infos[0], /2 keys are no longer served by the SSH agent: the account they belong to was removed/);
+  assert.doesNotMatch(r.w.infos.join('\n'), /its key changed/);
+});
+
+test('N2 a folder deleted with several keys says so once; a single key deleted says nothing', async () => {
+  const r = await rig();
+  await r.storage.addNode(ACCOUNT, { id: 'f', name: 'f', type: 'folder', parentId: null });
+  await r.serve('a');
+  await r.serve('b');
+  await r.serve('solo');
+  await r.storage.updateNodeFields(ACCOUNT, 'a', { parentId: 'f' });
+  await r.storage.updateNodeFields(ACCOUNT, 'b', { parentId: 'f' });
+  r.w.infos.length = 0;
+
+  await r.storage.deleteNodeRecursive(ACCOUNT, 'solo');
+  assert.deepEqual(r.w.infos, [], 'one entry deleted is the person\'s own act: no notice');
+  await r.storage.deleteNodeRecursive(ACCOUNT, 'f');
+  await r.settled();
+
+  assert.equal(r.w.infos.length, 1);
+  assert.match(r.w.infos[0], /2 keys are no longer served by the SSH agent: their entries were deleted or moved to the Trash/);
 });
 
 test('S3d a signature after ANOTHER window moved the key to the Trash is refused without a prompt, and the key goes', async () => {

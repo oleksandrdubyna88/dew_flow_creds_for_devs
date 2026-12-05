@@ -41,7 +41,7 @@ function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { up
   const loaded = new Set(ids);
   const s = { loads: [], served: [], unloaded: [], marksCleared: [], logs: [], told: [] } as unknown as Setup;
   const agent: AgentSide = {
-    loadedOf: () => [...loaded].map((entityId) => ({ entityId, accountId: ACCOUNT })),
+    loadedOf: () => [...loaded].map((entityId) => ({ entityId, accountId: ACCOUNT, name: entityId })),
     retire: (id) => (loaded.delete(id) ? { name: id, fingerprint: 'f1', windowed: false } : undefined),
     unload: (id) => {
       s.unloaded.push(id);
@@ -60,6 +60,7 @@ function setup(ids: string[], load: (id: string) => Promise<Served>, extra: { up
     },
   };
   const storage: StorageSide = {
+    getAccount: () => ({ accountId: ACCOUNT }),
     getNode: (_account, id) => nodes.get(id),
     updateDetailsFields: extra.updateDetailsFields ?? ((_a, id) => (s.marksCleared.push(id), Promise.resolve())),
   };

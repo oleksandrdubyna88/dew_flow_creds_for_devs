@@ -247,8 +247,8 @@ export class SshAgentManager implements vscode.Disposable {
   ): Promise<{ ok: true; fingerprint: string } | { ok: false; reason: string; changed?: true }> {
     const stamp = this.stamps.of(accountId, details.id); // before the read: a write of THIS slot, or an unload, while it runs makes what was read stale (#257)
     const opened = await open(details, await this.storage.getPrivateKey(accountId, details.id), undefined);
-    // No await from here to `serve`: the entry is still there, outside the Trash, and its slot was not written or unloaded meanwhile.
-    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp);
+    // No await from here to `serve`: the entry is still there, outside the Trash, its slot was not written or unloaded meanwhile, and the window is open.
+    const parsed = this.readyToServe(accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp);
     if (!parsed.ok) {
       return parsed;
     }
@@ -256,6 +256,12 @@ export class SshAgentManager implements vscode.Disposable {
     await this.ensureStarted();
     this.log(`loaded "${details.name}" (${parsed.key.fingerprint})`);
     return { ok: true, fingerprint: parsed.key.fingerprint };
+  }
+
+  /** What was read, unless it must not be served: stale, gone from the vault, or read by a manager whose window has closed. */
+  private readyToServe(accountId: string, details: EntityMetadata, parsed: ReturnType<typeof keyFromOpened>, written: boolean): ReturnType<typeof servable<ParsedSshKey>> {
+    const checked = servable(this.storage, accountId, details, parsed, written);
+    return checked.ok && this.disposed ? { ok: false, reason: `"${details.name}" was not served: the SSH agent was closed with its window.` } : checked;
   }
 
   private serve(accountId: string, details: EntityMetadata, key: ParsedSshKey): void {
@@ -315,8 +321,8 @@ export class SshAgentManager implements vscode.Disposable {
   }
 
   /** The keys served for one account (every account when none is named), by entity id — what a reconciliation walks. */
-  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string }> {
-    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner }) => ({ entityId, accountId: owner }));
+  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string }> {
+    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner, name }) => ({ entityId, accountId: owner, name }));
   }
 
   /** The storage's word that something changed: a `load` that read the slot meanwhile compares what it counts (#257). */
@@ -454,7 +460,7 @@ export class SshAgentManager implements vscode.Disposable {
   private checkAgainstVault(entityId: string): void {
     const loaded = this.keys.get(entityId);
     if (loaded !== undefined) {
-      this.reconciler.verify(loaded.accountId, entityId);
+      this.reconciler.verify(loaded.accountId, entityId, loaded.name);
     }
   }
 

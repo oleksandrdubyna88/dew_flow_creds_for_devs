@@ -23,7 +23,7 @@ export interface SshAgentWiringDeps {
   readonly context: Pick<vscode.ExtensionContext, 'subscriptions'>;
   readonly storage: StorageManager;
   readonly storageDir: string;
-  readonly envCollection: vscode.GlobalEnvironmentVariableCollection;
+  readonly envCollection: Pick<vscode.GlobalEnvironmentVariableCollection, 'replace' | 'delete' | 'description'>;
   readonly vaultKeys: Pick<VaultKeys, 'noteUserActivity' | 'onDidLock' | 'isLocked' | 'dueForAutoLock'>;
   /** The tree: told to repaint when a window opens or ends, and given the text a key's row shows (E2.2). */
   readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel'>;
@@ -61,7 +61,9 @@ export function connectAgentToStorage(
   storage: Pick<StorageManager, 'onDidChangeProfile'>,
   sshAgent: Pick<SshAgentManager, 'reconciler'>,
 ): vscode.Disposable {
-  return { dispose: storage.onDidChangeProfile((change) => sshAgent.reconciler.onChange(change)) };
+  const { reconciler } = sshAgent;
+  // A failure the reconciler did not catch itself is a decision nobody made: no key stays served on its account.
+  return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error)) };
 }
 
 /**

@@ -1,7 +1,10 @@
 import { ALLOW_WINDOW } from '../agentConsent';
 import { EntityMetadata, TreeNode } from '../types';
 import { StoredSecret, stored } from '../storedSecret';
+import type { ProfileListener } from '../profileChanges';
 import { privateKeySecretKey } from '../secretKeys';
+import type { SshAgentWiringDeps } from '../sshAgentWiring';
+import type { StorageManager } from '../storageManager';
 import { FakeServer, SIGNED_BYTES, World, agentEnv, realPrivateKey, storageDir, watchSecret, world } from './sshAgentWorld';
 import { sharedMemento, storageManagerOver } from './twoWindowsWorld';
 
@@ -43,7 +46,7 @@ export interface RigStorage {
   getSnapshot(accountId: string): Promise<{ nodes: TreeNode[] }>;
   exportBundle(accountId: string): Promise<{ nodes: TreeNode[]; privateKeys?: Record<string, string> }>;
   changeToken(accountId: string): string;
-  onDidChangeProfile(listener: (change: { accountId?: string; entityId?: string; whole?: true; secretKey?: string }) => void): () => void;
+  onDidChangeProfile(listener: ProfileListener, onFault: (error: unknown) => void): () => void;
 }
 
 /** A keychain a test can hold a read of, make fail, and tell a foreign write of. */
@@ -126,6 +129,8 @@ export interface Rig {
   storage: RigStorage;
   /** A second storage over the same memento and keychain: another VS Code window of the profile. */
   otherWindow(): RigStorage;
+  /** Listen to the storage's word of every change, as a subscriber whose own failure fails the test. */
+  watch(listener: ProfileListener): () => void;
   /** The memento both windows share — for a state a killed window left behind. */
   memento: ReturnType<typeof sharedMemento>['api'];
   keychain: Keychain;
@@ -146,31 +151,48 @@ export interface Rig {
 
 type Wiring = typeof import('../sshAgentWiring');
 
-export async function rig(): Promise<Rig> {
+/** What the wiring is given besides the storage — typed from the wiring's own dependency type, so a stub that drifts fails to compile. */
+const NO_LOCK: SshAgentWiringDeps['vaultKeys'] = {
+  onDidLock: () => ({ dispose: (): void => undefined }),
+  isLocked: () => false,
+  dueForAutoLock: () => false,
+  noteUserActivity: (): void => undefined,
+};
+const NO_TREE: SshAgentWiringDeps['provider'] = { refresh: (): void => undefined, signWindowLabel: (): string => '' };
+
+/** A test's own subscriber: its faults fail the test rather than vanish. */
+const failTest = (error: unknown): never => {
+  throw error;
+};
+
+export async function rig(options: { beforeWiring?: (storage: RigStorage) => void } = {}): Promise<Rig> {
   const w = world({ also: ['../sshAgentWiring'] });
   const [wiring] = w.modules as [Wiring];
   const chest = keychain();
   const memento = sharedMemento();
-  const storage = storageManagerOver<RigStorage>(memento.api, chest.api);
+  const real = storageManagerOver<StorageManager>(memento.api, chest.api);
+  const storage: RigStorage = real;
   await storage.upsertAccount({ accountId: ACCOUNT, email: 'me@corp.com', provider: 'google' });
+  options.beforeWiring?.(storage); // a subscriber that comes BEFORE the agent's
   const context = { subscriptions: [] as { dispose(): unknown }[] };
   const agent = wiring.wireSshAgent({
     context,
-    storage: storage as never,
+    storage: real,
     storageDir: storageDir(),
-    envCollection: agentEnv(w) as never,
-    vaultKeys: { onDidLock: () => ({ dispose: (): void => undefined }), isLocked: () => false, dueForAutoLock: () => false, noteUserActivity: (): void => undefined } as never,
-    provider: { refresh: (): void => undefined, signWindowLabel: (): string => '' },
+    envCollection: agentEnv(w),
+    vaultKeys: NO_LOCK,
+    provider: NO_TREE,
     onAddress: () => undefined,
   });
   const detailsOf = (id: string): EntityMetadata => storage.getNode(ACCOUNT, id)?.details as EntityMetadata;
   const r: Rig = {
     w,
     storage,
-    otherWindow: () => storageManagerOver<RigStorage>(memento.api, chest.api),
+    otherWindow: () => storageManagerOver<StorageManager>(memento.api, chest.api),
     memento: memento.api,
     keychain: chest,
-    agent: agent as never,
+    agent,
+    watch: (listener) => storage.onDidChangeProfile(listener, failTest),
     context,
     gate: () => w.server() as FakeServer,
     add: async (id, pem = realPrivateKey(), over = {}) => {

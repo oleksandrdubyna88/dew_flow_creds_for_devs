@@ -371,10 +371,23 @@ function hooked(
   }
 }
 
+/** A plain entry of the vault. */
+const entityFor = (id: string): TreeNode => ({ id, name: id, type: 'entity', parentId: null });
+
+/** The entry a test gave the vault under this id: the nodes it listed — or, when it listed none, a plain entity for each key it gave. NOTHING for any other id. */
+function listed(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }, id: string): TreeNode | undefined {
+  return options.nodes === undefined ? forGivenKey(options.keys, id) : options.nodes.find((one) => one.id === id);
+}
+
+function forGivenKey(keys: Record<string, string | undefined> | undefined, id: string): TreeNode | undefined {
+  return Object.hasOwn(keys ?? {}, id) ? entityFor(id) : undefined;
+}
+
 /** The vault side of the agent: the keys it may open, the one account, and the nodes that ask to be served. */
 export function agentStorage(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }): {
   getPrivateKey(accountId: string, id: string): Promise<string | undefined>;
   getAccounts(): unknown[];
+  getAccount(accountId: string): unknown;
   getNodes(): TreeNode[];
   getNode(accountId: string, id: string): TreeNode | undefined;
   onDidChangeProfile(listener: (change: object) => void): () => void;
@@ -384,10 +397,11 @@ export function agentStorage(options: { keys?: Record<string, string | undefined
     getPrivateKey: (_a: string, id: string): Promise<string | undefined> =>
       Promise.resolve(options.keys?.[id]),
     getAccounts: (): unknown[] => [{ accountId: 'a1', email: 'me@corp.com', provider: 'google' }],
+    getAccount: (accountId: string): unknown => (accountId === 'a1' ? { accountId, email: 'me@corp.com', provider: 'google' } : undefined),
     getNodes: (): TreeNode[] => options.nodes ?? [],
-    // An entry the test never listed is a plain entry in the vault: `load` serves only what is still there (#257).
-    getNode: (_a: string, id: string): TreeNode | undefined =>
-      options.nodes?.find((node) => node.id === id) ?? ({ id, name: id, type: 'entity', parentId: null } as TreeNode),
+    // `load` serves only what is still in the vault (#257), so an entry the test never listed is NOT there: each test gives
+    // its entries — `nodes`, or a plain entity for every id of `keys` (`entityFor`).
+    getNode: (_a: string, id: string): TreeNode | undefined => listed(options, id),
     onDidChangeProfile: (): (() => void) => () => undefined,
   };
 }

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ProfileChange } from './profileChanges';
 import { isPrivateKeySlot, privateKeySecretKey } from './secretKeys';
-import { replacedNotice, unservedNotice } from './sshAgentTexts';
+import { accountGoneNotice, goneNotice, replacedNotice, unservedNotice } from './sshAgentTexts';
 import { isInTrash } from './trash';
 import type { EntityMetadata, TreeNode } from './types';
 
@@ -24,7 +24,7 @@ import type { EntityMetadata, TreeNode } from './types';
 
 /** The agent, as the reconciler needs it — `SshAgentManager` satisfies it. */
 export interface AgentSide {
-  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string }>;
+  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string; name: string }>;
   retire(entityId: string): { name: string; fingerprint: string; windowed: boolean } | undefined;
   unload(entityId: string): boolean;
   stopWhenEmpty(): void;
@@ -34,6 +34,8 @@ export interface AgentSide {
 
 /** The part of the storage the reconciler reads and writes. */
 export interface StorageSide {
+  /** The account's listing: absent once its removal began. */
+  getAccount(accountId: string): unknown;
   getNode(accountId: string, id: string): TreeNode | undefined;
   updateDetailsFields(accountId: string, id: string, fields: Partial<EntityMetadata>): Promise<void>;
 }
@@ -71,8 +73,16 @@ function concerns(change: ProfileChange, accountId: string): boolean {
   return change.accountId === undefined || change.accountId === accountId;
 }
 
-/** Why an entry may not be served now: gone from the vault, or in the Trash. */
-export function whyGone(storage: Pick<StorageSide, 'getNode'>, accountId: string, entityId: string): 'deleted' | 'trashed' | undefined {
+/** Why an entry may not be served now: its account was removed, it is gone from the vault, or it is in the Trash. */
+export type Gone = 'account' | 'deleted' | 'trashed';
+
+/** What the log says of each. */
+const GONE_TEXT: Readonly<Record<Gone, string>> = { account: 'of an account that was removed', deleted: 'no longer in the vault', trashed: 'in the Trash' };
+
+export function whyGone(storage: Pick<StorageSide, 'getNode' | 'getAccount'>, accountId: string, entityId: string): Gone | undefined {
+  if (storage.getAccount(accountId) === undefined) {
+    return 'account';
+  }
   const node = storage.getNode(accountId, entityId);
   if (node === undefined) {
     return 'deleted';
@@ -84,7 +94,7 @@ export function whyGone(storage: Pick<StorageSide, 'getNode'>, accountId: string
  * The refusal `load` gives when what it read must not be served: the entry went (or went to the Trash) while the read ran,
  * or a key slot was written meanwhile and the read may be of the older value (`changed`: read again).
  */
-function unservable(storage: Pick<StorageSide, 'getNode'>, accountId: string, details: EntityMetadata, written: boolean): Refusal | undefined {
+function unservable(storage: Pick<StorageSide, 'getNode' | 'getAccount'>, accountId: string, details: EntityMetadata, written: boolean): Refusal | undefined {
   if (whyGone(storage, accountId, details.id) !== undefined) {
     return { ok: false, reason: `"${details.name}" is no longer in the vault (or is in the Trash), so its key is not served.` };
   }
@@ -93,7 +103,7 @@ function unservable(storage: Pick<StorageSide, 'getNode'>, accountId: string, de
 
 /** What `load` may serve: the parsed key — unless the entry went, or its slot was written, while it was read. */
 export function servable<K>(
-  storage: Pick<StorageSide, 'getNode'>,
+  storage: Pick<StorageSide, 'getNode' | 'getAccount'>,
   accountId: string,
   details: EntityMetadata,
   parsed: { ok: true; key: K } | { ok: false; reason: string },
@@ -112,7 +122,7 @@ function asksToBeServed(node: TreeNode): boolean {
  * may have trashed it with the mark on, and a trashed entry must not be served again at the next start (#257).
  */
 export function markedButUnloaded(
-  storage: Pick<StorageSide, 'getNode'> & { getAccounts(): readonly { accountId: string }[]; getNodes(accountId: string): readonly TreeNode[] },
+  storage: Pick<StorageSide, 'getNode' | 'getAccount'> & { getAccounts(): readonly { accountId: string }[]; getNodes(accountId: string): readonly TreeNode[] },
   isLoaded: (entityId: string) => boolean,
 ): Array<{ accountId: string; details: EntityMetadata }> {
   return storage.getAccounts().flatMap(({ accountId }) =>
@@ -136,6 +146,8 @@ export class KeyReconciler {
   /** One chain per key: a key's re-reads and its mark-clearing write run in order, and no key waits for another. */
   private readonly chains = new Map<string, Promise<void>>();
   private readonly waiting = new Map<string, Waiting>();
+  /** The keys one event has let go so far, for the one notice that event gives. */
+  private readonly went: Array<{ name: string; why: Gone }> = [];
   /**
    * The async context this object was made in — outside every writer's lease. A task started from an event would inherit
    * the context of the write that emitted it, and a mark-clearing write made there would nest in that writer's lease
@@ -171,22 +183,29 @@ export class KeyReconciler {
       this.decide(change);
     } catch (error) {
       this.letAllGo(change, error);
+    } finally {
+      this.flushGone();
     }
+  }
+
+  /** A failure that got out of {@link onChange} (the catch there failed too): nothing is known, so no key stays served. */
+  onFault(error: unknown): void {
+    this.letAllGo({}, error);
   }
 
   private decide(change: ProfileChange): void {
     this.agent.noteChange(change);
-    this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key.accountId, key.entityId));
+    this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key));
     this.dropWaitingThatLeft(change);
     this.waitingFor(change).forEach(([id]) => this.enqueue(id, () => this.settleOne(id)));
   }
 
-  private checkServed(change: ProfileChange, accountId: string, id: string): void {
-    const gone = whyGone(this.storage, accountId, id);
+  private checkServed(change: ProfileChange, key: { accountId: string; entityId: string; name: string }): void {
+    const gone = whyGone(this.storage, key.accountId, key.entityId);
     if (gone !== undefined) {
-      this.letGo(accountId, id, gone);
-    } else if (isSlotWrite(change) && touchesSlot(change, accountId, id)) {
-      this.retire(accountId, id);
+      this.letGo(key.accountId, key.entityId, gone, key.name);
+    } else if (isSlotWrite(change) && touchesSlot(change, key.accountId, key.entityId)) {
+      this.retire(key.accountId, key.entityId);
     }
   }
 
@@ -203,15 +222,17 @@ export class KeyReconciler {
    * by ANOTHER window sends this one no event (the memento has none), and a signature must not rest on one that never came.
    * Never throws: what cannot be checked is not served.
    */
-  verify(accountId: string, id: string): void {
+  verify(accountId: string, id: string, name: string): void {
     try {
       const gone = whyGone(this.storage, accountId, id);
       if (gone !== undefined) {
-        this.letGo(accountId, id, gone);
+        this.letGo(accountId, id, gone, name);
       }
     } catch (error) {
       this.agent.unload(id);
-      this.log(`could not check "${id}" against the vault, so it is not served: ${String(error)}`);
+      this.log(`could not check "${name}" against the vault, so it is not served: ${String(error)}`);
+    } finally {
+      this.flushGone();
     }
   }
 
@@ -229,19 +250,37 @@ export class KeyReconciler {
     for (const [id, entry] of this.waitingFor(change)) {
       const gone = whyGone(this.storage, entry.accountId, id);
       if (gone !== undefined) {
-        this.letGo(entry.accountId, id, gone);
+        this.letGo(entry.accountId, id, gone, entry.name);
       }
     }
   }
 
-  /** The entry is gone or trashed: the key goes, and a trashed entry's mark goes with it (the same as *Remove from SSH Agent*). */
-  private letGo(accountId: string, id: string, why: 'deleted' | 'trashed'): void {
+  /**
+   * The entry is gone, trashed or its account removed: the key goes, and a trashed entry's mark goes with it (the same as
+   * *Remove from SSH Agent*). What was said of it waits in `went` until the event that caused it is done, so one event
+   * says it once ({@link flushGone}).
+   */
+  private letGo(accountId: string, id: string, why: Gone, name: string): void {
     this.waiting.delete(id);
     this.agent.unload(id);
     this.agent.stopWhenEmpty();
-    this.log(`"${id}" is ${why === 'deleted' ? 'no longer in the vault' : 'in the Trash'}: not served`);
+    this.log(`"${name}" is ${GONE_TEXT[why]}: not served`);
+    this.went.push({ name, why });
     if (why === 'trashed') {
       this.enqueue(id, () => this.clearMark(accountId, id));
+    }
+  }
+
+  /** One notice per event: the keys an account's removal took, and several entries that went together — one entry goes without a word. */
+  private flushGone(): void {
+    const gone = this.went.splice(0);
+    const ofAccount = gone.filter((one) => one.why === 'account').map((one) => one.name);
+    const ofEntries = gone.filter((one) => one.why !== 'account').map((one) => one.name);
+    if (ofAccount.length > 0) {
+      this.tell(accountGoneNotice(ofAccount));
+    }
+    if (ofEntries.length > 1) {
+      this.tell(goneNotice(ofEntries));
     }
   }
 
@@ -296,7 +335,8 @@ export class KeyReconciler {
 
   /** The entry went while its key waited to be read: that is a deletion, not "its key changed". */
   private entryWent(id: string, entry: Waiting): 'done' {
-    this.letGo(entry.accountId, id, whyGone(this.storage, entry.accountId, id) ?? 'deleted');
+    this.letGo(entry.accountId, id, whyGone(this.storage, entry.accountId, id) ?? 'deleted', entry.name);
+    this.flushGone();
     return 'done';
   }
 
@@ -327,6 +367,12 @@ export class KeyReconciler {
     if (this.waiting.get(id) !== entry) {
       return;
     }
+    const gone = whyGone(this.storage, entry.accountId, id);
+    if (gone !== undefined) {
+      this.letGo(entry.accountId, id, gone, entry.name); // it went while its key was read: say that, not "its key changed"
+      this.flushGone();
+      return;
+    }
     this.waiting.delete(id);
     this.agent.stopWhenEmpty();
     this.log(`"${entry.name}" is no longer served: ${reason}`);
@@ -338,6 +384,7 @@ export class KeyReconciler {
   private letAllGo(change: ProfileChange, error: unknown): void {
     this.agent.loadedOf(change.accountId).forEach((key) => this.agent.unload(key.entityId));
     this.waitingFor(change).forEach(([id]) => this.waiting.delete(id));
+    this.went.length = 0; // whatever was about to be said is moot: nothing is known
     this.agent.stopWhenEmpty();
     this.log(`could not check the agent's keys against the vault, so none stays served: ${String(error)}`);
   }
