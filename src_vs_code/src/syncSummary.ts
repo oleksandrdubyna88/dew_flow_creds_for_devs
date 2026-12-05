@@ -1,3 +1,4 @@
+import { describeError } from './describeError';
 import { wallTime } from './requestTime';
 
 /**
@@ -32,7 +33,8 @@ export interface CycleResult {
 
 /** Where the extension keeps the records; the sync cycle only writes and reads one account at a time. */
 export interface PushLog {
-  record(accountId: string, push: PushRecord): void;
+  /** Resolves when the record is stored; rejects when the store refused it. */
+  record(accountId: string, push: PushRecord): Promise<void>;
   last(accountId: string): PushRecord | undefined;
 }
 
@@ -54,7 +56,8 @@ export interface SummaryInput {
   /** The most recent recorded push among them, with whose vault it was. */
   readonly latest?: Pushed;
   readonly now: number;
-  readonly offsetMinutes: number;
+  /** Minutes east of UTC at an INSTANT — a push before a clock change is told in the offset it happened in, not today's. */
+  readonly offsetAt: (epochMs: number) => number;
 }
 
 /** The sentence for the end of a manual cycle, or `undefined` when the failure messages already said everything. */
@@ -89,7 +92,7 @@ function alreadyInSync(input: SummaryInput): string {
 function lastPushed(input: SummaryInput, { push, email }: Pushed): string {
   const whose = input.checked > 1 ? `The vault of ${email}` : 'This vault';
   const ago = input.now - push.at;
-  const when = `${wallTime(push.at, input.offsetMinutes)}, ${ago < 0 ? 'just now' : `${ageOf(ago)} ago`}`;
+  const when = `${wallTime(push.at, input.offsetAt(push.at))}, ${ago < 0 ? 'just now' : `${ageOf(ago)} ago`}`;
   return `${whose} was last pushed ${when}, ${byWhat(push.trigger)}.`;
 }
 
@@ -133,10 +136,39 @@ function isTrigger(trigger: unknown): trigger is PushTrigger {
   return trigger === 'manual' || trigger === 'background' || (isObject(trigger) && typeof trigger.while === 'string');
 }
 
-/** What a cycle records when it wrote a vault: the time and what started it. Nothing when it wrote nothing. */
-export function notePush(log: PushLog | undefined, accountId: string, pushed: boolean, trigger: PushTrigger): void {
-  if (pushed) {
-    log?.record(accountId, { at: Date.now(), trigger });
+/** The two readings of time a cycle needs, injected so a test pins both: the instant, and the zone's offset at an instant. */
+export interface SyncClock {
+  now(): number;
+  offsetMinutesAt(epochMs: number): number;
+}
+
+/** This machine's clock and zone; `getTimezoneOffset` counts minutes BEHIND UTC, hence the sign. */
+export const systemClock: SyncClock = {
+  now: () => Date.now(),
+  offsetMinutesAt: (epochMs) => -new Date(epochMs).getTimezoneOffset(),
+};
+
+/**
+ * What a cycle records when it wrote a vault: the time and what started it. Nothing when it wrote nothing.
+ *
+ * <p>The record is a convenience for a sentence, never a condition of the sync: a store that refuses the write
+ * is reported to `report` (a message with no secret in it) and the push still counts.</p>
+ */
+export async function notePush(
+  log: PushLog | undefined,
+  accountId: string,
+  pushed: boolean,
+  trigger: PushTrigger,
+  clock: SyncClock,
+  report: (message: string) => void,
+): Promise<void> {
+  if (!pushed) {
+    return;
+  }
+  try {
+    await log?.record(accountId, { at: clock.now(), trigger });
+  } catch (error) {
+    report(`Could not remember when the vault of account ${accountId} was last pushed: ${describeError(error)}`);
   }
 }
 
@@ -147,9 +179,9 @@ export function cycleSummary(cycle: {
   readonly failed: number;
   readonly accounts: readonly { readonly accountId: string; readonly email: string }[];
   readonly pushLog: PushLog | undefined;
-  readonly now: number;
+  readonly clock: SyncClock;
 }): string | undefined {
   const latest = latestPush(cycle.accounts.map((a) => ({ push: cycle.pushLog?.last(a.accountId), email: a.email })));
-  const { applied, pushed, failed, now } = cycle;
-  return syncSummary({ applied, pushed, failed, checked: cycle.accounts.length, latest, now, offsetMinutes: -new Date(now).getTimezoneOffset() });
+  const { applied, pushed, failed, clock } = cycle;
+  return syncSummary({ applied, pushed, failed, checked: cycle.accounts.length, latest, now: clock.now(), offsetAt: (at) => clock.offsetMinutesAt(at) });
 }

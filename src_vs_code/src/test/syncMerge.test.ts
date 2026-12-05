@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { emptySnapshot, mergeProfiles, ProfileSnapshot } from '../syncMerge';
 import { Tombstone } from '../versionVector';
 import { lockSecret } from '../secretEnvelope';
-import { TreeNode } from '../types';
+import { EntityMetadata, TreeNode } from '../types';
 
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -42,7 +42,7 @@ test('a TOTP seed follows the winning node, and a changed seed counts as a chang
 test('an entry whose only change is its agent access is a change the vault must receive (#160)', () => {
   // Unticking the agent-access switch rewrites details.mcp and nothing else. The ladder is vault data, so the
   // merged node carries the new one and the remote is rewritten — nothing is special-cased as machine-local.
-  const details = (mcp: object): Partial<TreeNode> => ({ details: { id: 'x', name: 'node-x', kind: 'credential', isSshEnabled: false, mcp } as never });
+  const details = (mcp: EntityMetadata['mcp']): Partial<TreeNode> => ({ details: { id: 'x', name: 'node-x', kind: 'credential', isSshEnabled: false, mcp } });
   const local = snap({ nodes: [node('x', 200, { A: 2 }, details({}))] });
   const remote = snap({ nodes: [node('x', 100, { A: 1 }, details({ view: true, use: true }))] });
   const { merged, remoteChanged } = mergeProfiles(local, remote, NOW);

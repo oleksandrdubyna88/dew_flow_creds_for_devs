@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pushLogOver } from '../syncReminder';
-import { PushRecord, SummaryInput, ageOf, cycleSummary, isPushRecord, latestPush, syncSummary } from '../syncSummary';
+import { PushLog, PushRecord, SummaryInput, SyncClock, ageOf, cycleSummary, isPushRecord, latestPush, notePush, syncSummary } from '../syncSummary';
 
 /**
  * The end-of-cycle sentence of a manual Sync Now (issue #160), row by row. The offset is a number, so no
@@ -12,7 +12,7 @@ const PUSHED_AT = Date.UTC(2026, 8, 26, 14, 15, 2);
 const MINUTE = 60_000;
 
 function input(overrides: Partial<SummaryInput> = {}): SummaryInput {
-  return { applied: 0, pushed: 0, failed: 0, checked: 1, now: PUSHED_AT + 40_000, offsetMinutes: 180, ...overrides };
+  return { applied: 0, pushed: 0, failed: 0, checked: 1, now: PUSHED_AT + 40_000, offsetAt: () => 180, ...overrides };
 }
 
 const push = (trigger: PushRecord['trigger']): { push: PushRecord; email: string } => ({
@@ -108,11 +108,49 @@ test('the log over a memento keeps one record per account and ignores a damaged 
 });
 
 test('cycleSummary reads the log of every account it covered', () => {
-  const log = { record: (): void => undefined, last: (id: string): PushRecord | undefined => (id === 'a2' ? { at: PUSHED_AT, trigger: 'background' } : undefined) };
+  const log: PushLog = { record: () => Promise.resolve(), last: (id) => (id === 'a2' ? { at: PUSHED_AT, trigger: 'background' } : undefined) };
   const text = cycleSummary({
-    applied: 0, pushed: 0, failed: 0, pushLog: log, now: PUSHED_AT + 5_000,
+    applied: 0, pushed: 0, failed: 0, pushLog: log, clock: clockAt(PUSHED_AT + 5_000),
     accounts: [{ accountId: 'a1', email: 'one@example.com' }, { accountId: 'a2', email: 'two@example.com' }],
   });
   assert.match(text ?? '', /^Already in sync — 2 profile\(s\) checked/);
   assert.match(text ?? '', /The vault of two@example.com was last pushed .*, 5 s ago, by background sync\.$/);
+});
+
+function clockAt(now: number, offsetMinutesAt: (epochMs: number) => number = () => 180): SyncClock {
+  return { now: () => now, offsetMinutesAt };
+}
+
+test('the push time is told in the offset AT the push, across a clock change', () => {
+  // Pushed on 2026-03-28 at 22:00:00 UTC+01:00 (21:00 UTC); the clocks went forward that night, so on the 29th, at the
+  // click, the zone is UTC+02:00. Read with the click's offset the sentence would say 23:00:00 — an hour that did not exist then.
+  const pushedAt = Date.UTC(2026, 2, 28, 21, 0, 0);
+  const now = Date.UTC(2026, 2, 29, 12, 0, 0);
+  const offsetAt = (epochMs: number): number => (epochMs < Date.UTC(2026, 2, 29, 1, 0, 0) ? 60 : 120);
+  const text = syncSummary(input({ now, offsetAt, latest: { push: { at: pushedAt, trigger: 'background' }, email: 'ada@example.com' } }));
+  assert.match(text ?? '', /last pushed 2026-03-28 22:00:00 \(UTC\+01:00\), 15 h ago/, text);
+});
+
+test('the record carries the injected clock\'s instant, and nothing is recorded when nothing was pushed', async () => {
+  const seen: [string, PushRecord][] = [];
+  const log: PushLog = { record: (id, push) => { seen.push([id, push]); return Promise.resolve(); }, last: () => undefined };
+  await notePush(log, 'a1', false, 'manual', clockAt(111), () => undefined);
+  await notePush(log, 'a1', true, 'manual', clockAt(222), () => undefined);
+  assert.deepEqual(seen, [['a1', { at: 222, trigger: 'manual' }]]);
+});
+
+test('a store that refuses the record is reported without a secret, and the push still counts', async () => {
+  const messages: string[] = [];
+  const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: () => undefined };
+  await notePush(refusing, 'a1', true, 'background', clockAt(1), (m) => messages.push(m));
+  assert.equal(messages.length, 1);
+  assert.match(messages[0] ?? '', /Could not remember when the vault of account a1 was last pushed: .*quota exceeded/);
+});
+
+test('the log over a memento that rejects the write rejects the record, which the caller then reports', async () => {
+  const log = pushLogOver({ get: () => undefined, update: () => Promise.reject(new Error('disk full')) });
+  await assert.rejects(() => log.record('a1', { at: 1, trigger: 'manual' }), /disk full/);
+  const messages: string[] = [];
+  await notePush(log, 'a1', true, 'manual', clockAt(1), (m) => messages.push(m));
+  assert.match(messages.join(' '), /disk full/);
 });

@@ -61,7 +61,9 @@ interface PushMemento {
  */
 export function pushLogOver(memento: PushMemento): PushLog {
   return {
-    record: (accountId, push) => void memento.update(lastPushKey(accountId), push),
+    record: async (accountId, push) => {
+      await memento.update(lastPushKey(accountId), push);
+    },
     last: (accountId) => {
       const stored = memento.get<unknown>(lastPushKey(accountId));
       return isPushRecord(stored) ? stored : undefined;

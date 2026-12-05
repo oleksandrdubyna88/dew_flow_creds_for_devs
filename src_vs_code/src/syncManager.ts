@@ -8,7 +8,7 @@ import { sharesFromEnvelope } from './shareFormat';
 import { emptySnapshot, mergeProfiles, ProfileSnapshot } from './syncMerge';
 import { keepProtectionLosers, tellProtectionLosers } from './syncProtectionNotice';
 import { ConvergedMark, isIdleCycle, markAfterCycle } from './syncIdle';
-import { CycleResult, PushLog, PushTrigger, cycleSummary, notePush } from './syncSummary';
+import { CycleResult, PushLog, PushTrigger, SyncClock, cycleSummary, notePush, systemClock } from './syncSummary';
 import {
   encryptJsonWrapped,
   macStatusBlocksSync,
@@ -134,6 +134,8 @@ export class SyncManager implements vscode.Disposable {
    * it did before the corporate control plane existed.</p>
    */
   resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined;
+  /** The clock the last-push record and its sentence read; a test sets one. */
+  clock: SyncClock = systemClock;
   private readonly configListener: vscode.Disposable;
 
   constructor(
@@ -202,7 +204,7 @@ export class SyncManager implements vscode.Disposable {
       throw new Error(`No sync location is configured for ${account.email}.`);
     }
     const result = await this.syncProfile(account, transport, false);
-    notePush(this.pushLog, account.accountId, result.pushed, { while: 'removing a project folder' });
+    await this.note(account.accountId, result.pushed, { while: 'removing a project folder' });
   }
 
   /**
@@ -322,7 +324,7 @@ export class SyncManager implements vscode.Disposable {
       content = (await wrapPinVaultAsync(payload, account.accountId, newPin, Date.now(), account, shares)).content;
     }
     await transport.writeVault(account, content, []);
-    notePush(this.pushLog, account.accountId, true, { while: 'changing the Sync PIN' });
+    await this.note(account.accountId, true, { while: 'changing the Sync PIN' });
     this.keys.clearCache(account.accountId);
     return 'rekeyed';
   }
@@ -344,6 +346,10 @@ export class SyncManager implements vscode.Disposable {
     );
     this.interval = setInterval(() => void this.syncAll(BACKGROUND), minutes * 60_000);
     void this.syncAll(BACKGROUND); // initial pull on startup / enable
+  }
+
+  private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
+    return notePush(this.pushLog, accountId, pushed, trigger, this.clock, (m) => this.log?.error('sync', m));
   }
 
   private stopTimers(): void {
@@ -406,7 +412,7 @@ export class SyncManager implements vscode.Disposable {
         tally.applied += result.applied ? 1 : 0;
         tally.pushed += result.pushed ? 1 : 0;
         tally.failed += result.stopped === true ? 1 : 0;
-        notePush(this.pushLog, account.accountId, result.pushed, trigger);
+        await this.note(account.accountId, result.pushed, trigger);
         this.warnedAccounts.delete(account.accountId);
         this.onAccountSynced?.(account.accountId);
       } catch (error) {
@@ -426,7 +432,7 @@ export class SyncManager implements vscode.Disposable {
       this.onApplied();
     }
     this.onCycleEnd?.();
-    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, now: Date.now() }) : undefined;
+    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, clock: this.clock }) : undefined;
     if (text !== undefined) {
       void vscode.window.showInformationMessage(text);
     }

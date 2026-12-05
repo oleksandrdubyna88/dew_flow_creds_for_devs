@@ -4822,9 +4822,11 @@ finds both sides equal and printed two zeros.
 - **The record** is one small object per account, `syncReminder.lastPush.<accountId>` in `globalState`,
   beside `syncReminder.lastOk.*` and shared by every window of the profile. `pushLogOver` (in
   `syncReminder.ts`) validates what it reads; the manager takes it as its eighth constructor argument and
-  writes it after every write of a vault (`notePush`: the cycle, `pushAccount`, the PIN re-key). The
-  trigger is passed explicitly at each entry point and never inferred from `verbose`.
-- **Not done yet — the rest of `todo/PLAN_sync_says_what_already_happened.md`:** the one-gate queue so a
+  writes it after every write of a vault (`notePush`: the cycle, `pushAccount`, the PIN re-key), awaiting the
+  store: a refused write is logged and the push still counts. The trigger is passed explicitly at each entry
+  point and never inferred from `verbose`. The clock is a settable field (`SyncManager.clock`, a `SyncClock`),
+  so a test pins the instant, and the push time is told in the zone's offset at the push, not at the click.
+- **Not done yet — [PLAN_sync_one_gate_queue.md](../todo/PLAN_sync_one_gate_queue.md):** the one-gate queue so a
   click during a running cycle is not lost and `pushAccount` cannot overlap another cycle (§3.1, 3.2, 3.4),
   the quiet status-bar line (O3), the removal of the other `syncReminder.*` keys with their account (§7; the
   last-push key is removed through `stateKeys.lastPushKey`, in the list `wipeAccountData` already walks), the

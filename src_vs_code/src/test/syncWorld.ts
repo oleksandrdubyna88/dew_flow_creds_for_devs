@@ -1,6 +1,7 @@
 import { configStub, loadWithVscode } from './vscodeStub';
 import { resignEnvelopeWraps } from '../cryptoUtils';
 import { emptySnapshot } from '../syncMerge';
+import { PushLog } from '../syncSummary';
 import { StoredAccount, TreeNode } from '../types';
 
 /**
@@ -117,7 +118,9 @@ export interface Parts {
   /** The keychain REFUSES to answer — a third state, and not the same as "no PIN stored". */
   storedPinThrows?: boolean;
   /** Where the cycle remembers its last push — the memento-backed log in the extension, a plain map here. */
-  pushLog?: unknown;
+  pushLog?: PushLog;
+  /** The sync location refuses every read: the cycle fails and says so. */
+  readFails?: boolean;
 }
 
 export function world(): World {
@@ -210,7 +213,8 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
     location: '/mnt/nas',
     kind: 'folder' as const,
     embedsShares: parts.embedsShares ?? false,
-    readVault: (): Promise<string | undefined> => Promise.resolve(parts.raw),
+    readVault: (): Promise<string | undefined> =>
+      parts.readFails === true ? Promise.reject(new Error('share unreachable')) : Promise.resolve(parts.raw),
     writeVault: (_a: unknown, content: string): Promise<void> => {
       w.writes.push(content);
       return Promise.resolve();
@@ -237,7 +241,7 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
         w.logs.push(m);
       },
     },
-    parts.pushLog as never,
+    parts.pushLog,
   );
 }
 

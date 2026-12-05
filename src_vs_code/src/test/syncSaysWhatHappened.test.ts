@@ -2,7 +2,8 @@ import * as assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TreeNode } from '../types';
+import { PushLog, PushRecord } from '../syncSummary';
+import { EntityMetadata, TreeNode } from '../types';
 import { KEY, Parts, World, envelope, manager, world } from './syncWorld';
 
 /**
@@ -19,11 +20,21 @@ const OPEN = { view: true, use: true };
 
 /** The entry as it is on this machine after the edit, and as the vault still has it. Only `details.mcp` differs. */
 function twoSidesOfOneEdit(): { local: TreeNode; remote: TreeNode } {
-  const details = { id: 'e1', name: 'prod db', kind: 'credential', isSshEnabled: false };
-  const entry = { id: 'e1', name: 'prod db', type: 'entity', parentId: null } as const;
   return {
-    remote: { ...entry, updatedAt: 100, v: { M1: 1 }, details: { ...details, mcp: OPEN } } as unknown as TreeNode,
-    local: { ...entry, updatedAt: 200, v: { M1: 2 }, details: { ...details, mcp: {} } } as unknown as TreeNode,
+    remote: entry({ updatedAt: 100, v: { M1: 1 } }, { mcp: OPEN }),
+    local: entry({ updatedAt: 200, v: { M1: 2 } }, { mcp: {} }),
+  };
+}
+
+/** A typed entry: no cast, so a field a later version makes required is a compile error here, not a silent gap. */
+function entry(overrides: Partial<TreeNode> = {}, details: Partial<EntityMetadata> = {}): TreeNode {
+  return {
+    id: 'e1',
+    name: 'prod db',
+    type: 'entity',
+    parentId: null,
+    details: { id: 'e1', name: 'prod db', kind: 'credential', isSshEnabled: false, ...details },
+    ...overrides,
   };
 }
 
@@ -47,9 +58,15 @@ function pushed(parts: Parts, local: TreeNode): void {
 }
 
 /** What the extension wires over `globalState`, in memory. */
-function memoryLog(): { record(id: string, push: unknown): void; last(id: string): unknown } {
-  const map = new Map<string, unknown>();
-  return { record: (id, push) => void map.set(id, push), last: (id) => map.get(id) };
+function memoryLog(): PushLog {
+  const map = new Map<string, PushRecord>();
+  return {
+    record: (id, push) => {
+      map.set(id, push);
+      return Promise.resolve();
+    },
+    last: (id) => map.get(id),
+  };
 }
 
 function lastToast(w: World): string {
@@ -123,11 +140,8 @@ test('a manual Sync Now that pushes is itself recorded, so the next one can name
 
 test('a cycle that failed is never reported as "Already in sync"', async () => {
   const w = world();
-  const sync = manager(w, stale().parts);
-  // A transport that throws: the cycle fails, the failure toast speaks, and no "finished" line follows.
-  (sync as unknown as { transports: { forAccount: () => unknown } }).transports = {
-    forAccount: () => ({ readVault: () => Promise.reject(new Error('share unreachable')) }),
-  };
+  // The location refuses the read: the cycle fails, the failure toast speaks, and no "finished" line follows.
+  const sync = manager(w, { ...stale().parts, readFails: true });
 
   try {
     await sync.syncNow();
@@ -142,4 +156,35 @@ test('a cycle that failed is never reported as "Already in sync"', async () => {
 test('the extension hands the sync manager its push log, or the sentence above never has a record to name', () => {
   const source = readFileSync(join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
   assert.ok(source.includes('pushLogOver(context.globalState)'), 'extension.ts must pass pushLogOver(context.globalState) to the SyncManager');
+});
+
+test('the cycle records the push at the manager\'s clock, not the machine\'s', async () => {
+  const log = memoryLog();
+  const w = world();
+  const sync = manager(w, { ...stale().parts, pushLog: log });
+  sync.clock = { now: () => 1_700_000_000_000, offsetMinutesAt: () => 0 };
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.deepEqual(log.last('a1'), { at: 1_700_000_000_000, trigger: 'manual' });
+});
+
+test('a record the store refuses is logged, and the cycle still pushed and said so', async () => {
+  const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: () => undefined };
+  const w = world();
+  const sync = manager(w, { ...stale().parts, pushLog: refusing });
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(w.writes.length, 1, 'the vault was written');
+  assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
+  assert.ok(w.logs.some((m) => /quota exceeded/.test(m)), w.logs.join(' | '));
 });
