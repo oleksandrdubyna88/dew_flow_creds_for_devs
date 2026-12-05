@@ -4826,8 +4826,9 @@ finds both sides equal and printed two zeros.
   trigger is passed explicitly at each entry point and never inferred from `verbose`.
 - **Not done yet — the rest of `todo/PLAN_sync_says_what_already_happened.md`:** the one-gate queue so a
   click during a running cycle is not lost and `pushAccount` cannot overlap another cycle (§3.1, 3.2, 3.4),
-  the quiet status-bar line (O3), the per-account key cleanup on account removal (§7), the measurements
-  M1-M3. Until the queue lands, a click while a cycle runs still returns without an answer.
+  the quiet status-bar line (O3), the removal of the other `syncReminder.*` keys with their account (§7; the
+  last-push key is removed through `stateKeys.lastPushKey`, in the list `wipeAccountData` already walks), the
+  measurements M1-M3. Until the queue lands, a click while a cycle runs still returns without an answer.
 
 ## Transports
 

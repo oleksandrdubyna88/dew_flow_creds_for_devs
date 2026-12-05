@@ -35,7 +35,7 @@ import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys
 import { BackupBundle, EntityMetadata, StoredAccount, TreeNode, isStoredAccount, isTreeNode, withOwnId } from './types';
 import { EntityFields, serializeFields } from './entityFields';
 import { SecondValues, serializeSecondValues } from './secondValues';
-import { horizonKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
+import { horizonKey, lastPushKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
 
 const ACCOUNTS_KEY = 'credSshManager.accounts';
 /** Account ids that already received their one-time default folder set. */
@@ -353,7 +353,7 @@ export class StorageManager implements vscode.Disposable {
     for (const node of this.getNodes(accountId).filter((n) => n.type === 'entity')) {
       await this.forgetEntitySecrets(accountId, node.id);
     }
-    for (const key of [nodesKey, tombstonesKey, horizonKey]) {
+    for (const key of [nodesKey, tombstonesKey, horizonKey, lastPushKey]) {
       await this.globalState.update(key(accountId), undefined);
     }
     this.touch(accountId, WHOLE_PROFILE); // a removal a killed window left half-done ends here too, and the agent hears it (#257)

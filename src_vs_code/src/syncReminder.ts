@@ -7,6 +7,7 @@
  * that unmounted, a server that stopped answering).</p>
  */
 
+import { lastPushKey } from './stateKeys';
 import { PushLog, isPushRecord } from './syncSummary';
 
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -59,11 +60,10 @@ interface PushMemento {
  * record per account, overwritten in place. What comes back from storage is validated, never trusted.
  */
 export function pushLogOver(memento: PushMemento): PushLog {
-  const keyOf = (accountId: string): string => `syncReminder.lastPush.${accountId}`;
   return {
-    record: (accountId, push) => void memento.update(keyOf(accountId), push),
+    record: (accountId, push) => void memento.update(lastPushKey(accountId), push),
     last: (accountId) => {
-      const stored = memento.get<unknown>(keyOf(accountId));
+      const stored = memento.get<unknown>(lastPushKey(accountId));
       return isPushRecord(stored) ? stored : undefined;
     },
   };

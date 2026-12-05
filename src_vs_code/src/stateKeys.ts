@@ -29,6 +29,11 @@ export function horizonKey(accountId: string): string {
   return `credSshManager.horizon.${accountId}`;
 }
 
+/** One account's last push of its vault (#160) — beside `syncReminder.lastOk.*`; removed with the account like the three above. */
+export function lastPushKey(accountId: string): string {
+  return `syncReminder.lastPush.${accountId}`;
+}
+
 /** Folders first (manual order, then name), entities alphabetical. */
 // eslint-disable-next-line complexity
 export function siblingOrder(a: TreeNode, b: TreeNode): number {
