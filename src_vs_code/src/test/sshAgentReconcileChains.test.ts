@@ -121,6 +121,27 @@ test('C2b an OLD read that times out leaves alone a key the person removed and a
   assert.deepEqual(s.told, [], 'and nobody is told about a read that no longer matters');
 });
 
+test('C7 a keychain change that is no served key\'s slot walks nothing; a served key\'s slot, and every tree or whole-profile change, are still checked', async () => {
+  let looks = 0;
+  const s = setup(['k'], () => Promise.resolve(ok()));
+  const real = s.nodes.get.bind(s.nodes);
+  s.nodes.get = (id: string) => (looks++, real(id)); // every look at the vault is counted
+  const walked = (change: Parameters<KeyReconciler['onChange']>[0]): number => {
+    looks = 0;
+    s.reconciler.onChange(change);
+    return looks;
+  };
+
+  assert.equal(walked({ secretKey: 'a1_k' }), 0, 'a password slot');
+  assert.equal(walked({ secretKey: 'a1_k:notes' }), 0, 'another kind of slot of the same entry');
+  assert.equal(walked({ secretKey: 'a1_other:sshPrivateKey' }), 0, 'the key slot of an entry that is not served');
+  assert.ok(walked({ accountId: ACCOUNT }) > 0, 'a tree change is checked');
+  assert.ok(walked({ accountId: ACCOUNT, whole: true }) > 0, 'a whole-profile change is checked');
+  await s.reconciler.settled();
+  s.loaded.add('k');
+  assert.ok(walked({ secretKey: 'a1_k:sshPrivateKey' }) > 0, 'the slot of a served key is checked');
+});
+
 test('C3 a read that keeps going stale is read again, and let go after the bound of reads — no more', async () => {
   const s = setup(['k'], () => Promise.resolve({ ok: false, reason: 'written while it was read', changed: true }));
 

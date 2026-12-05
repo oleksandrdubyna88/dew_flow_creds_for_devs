@@ -193,8 +193,26 @@ export class KeyReconciler {
     this.letAllGo({}, error);
   }
 
+  /**
+   * A keychain word alone (no tree or slot scope from this window) matters only when it is the private-key slot of a key that
+   * is served or waiting to be read again — every other secret of the vault changes often and says nothing about a key.
+   */
+  private worthChecking(change: ProfileChange): boolean {
+    const { secretKey } = change;
+    return secretKey === undefined || change.entityId !== undefined || change.whole === true || this.isServedSlot(secretKey);
+  }
+
+  private isServedSlot(secretKey: string): boolean {
+    const served = this.agent.loadedOf(undefined).map((key): [string, string] => [key.accountId, key.entityId]);
+    const waiting = [...this.waiting].map(([id, entry]): [string, string] => [entry.accountId, id]);
+    return [...served, ...waiting].some(([accountId, id]) => privateKeySecretKey(accountId, id) === secretKey);
+  }
+
   private decide(change: ProfileChange): void {
-    this.agent.noteChange(change);
+    this.agent.noteChange(change); // always: a read of a key not served yet must still see its slot written
+    if (!this.worthChecking(change)) {
+      return;
+    }
     this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key));
     this.dropWaitingThatLeft(change);
     this.waitingFor(change).forEach(([id]) => this.enqueue(id, () => this.settleOne(id)));
