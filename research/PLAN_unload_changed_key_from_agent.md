@@ -180,7 +180,8 @@ this window of its OWN writes too, as VS Code does.
 | U19 | an event that cannot be decided also ends the keys waiting to be read again: a read already under way serves nothing |
 | E1-E3 (`sshAgentSingleEvent.test.ts`) | with ONE event or none: Remove from SSH Agent during an Add's read, another window storing key B during a load of key A, and a Trash move during a load each leave the key unserved |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
-| `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason AND its number of sites, so a new site in a listed file turns it red (companion test), and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
+| `sshAgentSlotRoads` | every non-test source, subdirectories included, read as a syntax tree, that builds a private-key slot's key or calls the storage's slot writers is listed site by site, by identity (function and printed call), with its file's reason, so a new site or a sanctioned call replaced by another turns it red (companion tests), and no listed site is stale; companions for a multi-line call, a subdirectory call, a comment, a string and an `https://` string before a call (amended after the CodeRabbit review; the first version pinned counts) |
+| E4, S1d, S1e, S3e, D2, C2c, C11 (CodeRabbit review) | a Remove while the socket opens; an apply that writes a plaintext key and sets the PIN; an unchanged key keeps its window; a failed apply still re-reads at its end; the window closing clears no mark; a superseded timeout revokes nothing; a stopped reconciler acts on nothing — see Deviations |
 
 `ssh-agent-itest.cjs` gets one leg only if the build finds a real-socket difference: a real `ssh-keygen -Y sign` after a
 delete must be refused. The unit tests pin the object that would sign; the leg observes the socket (a delegated
@@ -215,6 +216,10 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   releasing them needs reference counting inside stale-read detection, judged riskier than the memory (coai round 6, rejected).
 - **Known limit:** the per-event walk is over the keys loaded in the agent (a handful in practice), not over the vault's
   entries; a second index for it was judged more risk than gain on a fail-closed path (coai round 5, rejected).
+- **Known limit (CodeRabbit review):** if another VS Code window trashes the entry and restores it before this window's
+  next sync poll, this window sees only a tree change: the key was not changed, so it is not read again and stays served
+  with its allow window, which can then last until it ends, the vault locks or the agent restarts. "A signature in this
+  period is refused" holds only while the entry is in the Trash. A cross-window channel (#270) would close it.
 - **Follow-up (coai round 7, rejected for now):** no status is shown while a served key's replacement is being read. A
   keychain read answers in milliseconds; `READ_TIMEOUT_MS` is only the ceiling for one that hangs, and that case is
   logged and told by the notice. Revisit if a slow keychain is ever reported.
@@ -368,5 +373,36 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   listener that says nothing holds every slot. **Queued re-reads are coalesced** (`queuedReads`), which no test can tell apart
   from two queued: the second task finds the entry already served and does nothing, so only the count of tasks differs.
 - The help sentence went to `setup`, not `usage`; the size ratchet baseline of `storageManager.ts` fell from 1015 to 1002.
+- **CodeRabbit review of the pull request (2026-12-05).** Each finding was checked against the code first; all held. Each
+  behaviour fix was red first, on the unchanged code:
+  - *A Remove while the socket opens* (E4, a held `listen`): red *the load does not say it served a key that is gone: true !==
+    false*. `load` now compares the generation it served after `ensureStarted` and refuses; a socket that opened with no key is
+    closed unpublished (`publish`).
+  - *A window opened before the vault check* (S6, the row's observer registered before the late answer): red *the observer never
+    saw a window open: [ true ]*. `settle` checks the entry before `openWindow`; the check before signing stays.
+  - *A superseded timeout* (C2c): red *[ 'k' ]* unloaded. Ownership is per attempt: the attempt notes the served generation
+    before it reads, and its timeout revokes nothing when a load served the key since. Left as is: the hung read's late
+    answer can still serve the CURRENT value again as a new generation (a serve does not move the slot stamp); that value is
+    the one now in the slot, so nothing stale is served, and a window opened on the added key meanwhile ends (the next
+    signature asks): it fails closed.
+  - *The window closing during a re-read* (D2): red *its mark is not cleared: undefined !== true*. `KeyReconciler.stop()`,
+    called first by `SshAgentManager.dispose()`, drops the waiting reads; C11 pins it over fakes.
+  - *An apply that writes a plaintext key AND sets the entry's PIN* (S1d, an `importBundle`): red *K2 is not served: true !==
+    false*. The apply is bracketed by `apply: 'begins'` / `'ended'` (`profileChanges.ts`); a key it retires is revoked at once
+    and read only after the end (also of a failed apply, S3e), with the details as left. S1d and S3e are also red with the
+    end-of-apply read removed. S1e (unchanged key keeps its window, one read) was green from the start, a guard. S3a and S3b
+    now record the apply edges.
+  - *A PIN refusal told as "Fix the key"* (U8): red on the notice. `keyFromOpened` marks the refusal `pin` with
+    `pinFieldRefusal`, the automatic opener's own test; the notice cause `'pin'` says the key needs its PIN and names
+    *Add to SSH Agent* (C8 over fakes).
+  - Docs and help: the Known limit below (trash and restore before the poll); help, in five languages, names the PIN
+    exception and that another window's delete or Trash move is seen at this window's next sync poll or signature request.
+  - Tests: S5 and S6 wait for the dialog with `promptShown` (a dialog that never shows fails at once instead of hanging);
+    `sshAgentSlotRoads` reads the syntax tree and lists each site by identity (function and printed call), with companions
+    for a swapped call and an `https://` string before a call; U7 asserts the invalid value never reaches the log; U10 and
+    F3b assert the served key exists and is the one written (`servedFingerprint`); F3b restores the entry whose task
+    rejected and has its own chain serve a new key.
+  - Lines: `sshAgentManager.ts` stays under 800 (the `loadMarked` loop moved to `loadMarkedKeys` in `sshAgentReconcile.ts`,
+    `revokeAll` inlined into `dispose`); the ratchet baseline of `storageManager.ts` fell from 1002 to 1000.
 
 END OF PLAN
