@@ -21,6 +21,8 @@ export type PushTrigger = 'manual' | 'background' | { readonly while: string };
 export interface PushRecord {
   readonly at: number;
   readonly trigger: PushTrigger;
+  /** Minutes east of UTC at the push — the zone it was told in then. A record from before this field falls back to `offsetAt`. */
+  readonly offsetMinutes?: number;
 }
 
 /** What one account's cycle did. */
@@ -92,7 +94,7 @@ function alreadyInSync(input: SummaryInput): string {
 function lastPushed(input: SummaryInput, { push, email }: Pushed): string {
   const whose = input.checked > 1 ? `The vault of ${email}` : 'This vault';
   const ago = input.now - push.at;
-  const when = `${wallTime(push.at, input.offsetAt(push.at))}, ${ago < 0 ? 'just now' : `${ageOf(ago)} ago`}`;
+  const when = `${wallTime(push.at, push.offsetMinutes ?? input.offsetAt(push.at))}, ${ago < 0 ? 'just now' : `${ageOf(ago)} ago`}`;
   return `${whose} was last pushed ${when}, ${byWhat(push.trigger)}.`;
 }
 
@@ -125,7 +127,19 @@ export function latestPush(pushes: readonly { readonly push: PushRecord | undefi
 
 /** A value read back from storage is data, not a `PushRecord`, until it says it is. */
 export function isPushRecord(value: unknown): value is PushRecord {
-  return isObject(value) && typeof value.at === 'number' && Number.isFinite(value.at) && isTrigger(value.trigger);
+  return isObject(value) && isInstant(value.at) && isTrigger(value.trigger) && isOffset(value.offsetMinutes);
+}
+
+/** The latest instant `wallTime` can print (a four-digit year), less a day for the zone offset; a value outside it is not a record. */
+const LAST_INSTANT = Date.UTC(9999, 11, 30);
+const MAX_OFFSET_MINUTES = 24 * 60;
+
+function isInstant(value: unknown): boolean {
+  return typeof value === 'number' && value >= 0 && value <= LAST_INSTANT;
+}
+
+function isOffset(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= MAX_OFFSET_MINUTES);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -166,7 +180,8 @@ export async function notePush(
     return;
   }
   try {
-    await log?.record(accountId, { at: clock.now(), trigger });
+    const at = clock.now();
+    await log?.record(accountId, { at, trigger, offsetMinutes: clock.offsetMinutesAt(at) });
   } catch (error) {
     report(`Could not remember when the vault of account ${accountId} was last pushed: ${describeError(error)}`);
   }

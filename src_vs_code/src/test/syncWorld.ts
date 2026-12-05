@@ -121,6 +121,10 @@ export interface Parts {
   pushLog?: PushLog;
   /** The sync location refuses every read: the cycle fails and says so. */
   readFails?: boolean;
+  /** The account was removed while the cycle was in flight: it is no longer listed when the cycle ends. */
+  accountRemoved?: boolean;
+  /** Set to `true` for as long as the storage's write queue is running something — what a test reads to know it was inside. */
+  inWrites?: { value: boolean };
 }
 
 export function world(): World {
@@ -170,6 +174,21 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
   };
   const storage = {
     getAccounts: (): StoredAccount[] => [A],
+    getAccount: (id: string): StoredAccount | undefined => (parts.accountRemoved === true || id !== A.accountId ? undefined : A),
+    writes: {
+      run: async <T>(work: () => Promise<T>): Promise<T> => {
+        if (parts.inWrites !== undefined) {
+          parts.inWrites.value = true;
+        }
+        try {
+          return await work();
+        } finally {
+          if (parts.inWrites !== undefined) {
+            parts.inWrites.value = false;
+          }
+        }
+      },
+    },
     changeToken: (): string => parts.changeToken ?? 'token-1',
     getSnapshot: (): Promise<unknown> => Promise.resolve(localSnapshot),
     applySnapshot: (_id: string, snapshot: unknown): Promise<void> => {

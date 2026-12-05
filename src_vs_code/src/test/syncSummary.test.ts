@@ -89,7 +89,10 @@ test('the most recent push among accounts wins, and none is none', () => {
 test('a stored value is a push record only when it says so', () => {
   assert.equal(isPushRecord({ at: 1, trigger: 'manual' }), true);
   assert.equal(isPushRecord({ at: 1, trigger: { while: 'x' } }), true);
-  for (const bad of [undefined, null, 'x', {}, { at: 'now', trigger: 'manual' }, { at: 1, trigger: 'other' }, { at: Number.NaN, trigger: 'manual' }]) {
+  assert.equal(isPushRecord({ at: 1, trigger: 'manual', offsetMinutes: -330 }), true);
+  // An instant `wallTime` cannot print would throw a RangeError in the sentence; it reads as no record at all.
+  const bad2 = [{ at: 1e20, trigger: 'manual' }, { at: -1, trigger: 'manual' }, { at: Infinity, trigger: 'manual' }, { at: 1, trigger: 'manual', offsetMinutes: 'UTC' }, { at: 1, trigger: 'manual', offsetMinutes: 99_999 }, { at: 1, trigger: 'manual', offsetMinutes: 1.5 }];
+  for (const bad of [...bad2, undefined, null, 'x', {}, { at: 'now', trigger: 'manual' }, { at: 1, trigger: 'other' }, { at: Number.NaN, trigger: 'manual' }]) {
     assert.equal(isPushRecord(bad), false, JSON.stringify(bad));
   }
 });
@@ -136,7 +139,7 @@ test('the record carries the injected clock\'s instant, and nothing is recorded 
   const log: PushLog = { record: (id, push) => { seen.push([id, push]); return Promise.resolve(); }, last: () => undefined };
   await notePush(log, 'a1', false, 'manual', clockAt(111), () => undefined);
   await notePush(log, 'a1', true, 'manual', clockAt(222), () => undefined);
-  assert.deepEqual(seen, [['a1', { at: 222, trigger: 'manual' }]]);
+  assert.deepEqual(seen, [['a1', { at: 222, trigger: 'manual', offsetMinutes: 180 }]]);
 });
 
 test('a store that refuses the record is reported without a secret, and the push still counts', async () => {
@@ -153,4 +156,15 @@ test('the log over a memento that rejects the write rejects the record, which th
   const messages: string[] = [];
   await notePush(log, 'a1', true, 'manual', clockAt(1), (m) => messages.push(m));
   assert.match(messages.join(' '), /disk full/);
+});
+
+test('the push time is told in the zone it was pushed in, even when the zone changed after', () => {
+  // Pushed at 17:15:02 in UTC+03:00 and then the machine moved to UTC-05:00: the record's own offset wins, the click's does not.
+  const text = syncSummary(input({ offsetAt: () => -300, latest: { push: { at: PUSHED_AT, trigger: 'manual', offsetMinutes: 180 }, email: 'ada@example.com' } }));
+  assert.match(text ?? '', /last pushed 2026-09-26 17:15:02 \(UTC\+03:00\)/, text);
+});
+
+test('a record from before the offset was kept falls back to the zone at that instant', () => {
+  const text = syncSummary(input({ offsetAt: () => 120, latest: { push: { at: PUSHED_AT, trigger: 'manual' }, email: 'ada@example.com' } }));
+  assert.match(text ?? '', /last pushed 2026-09-26 16:15:02 \(UTC\+02:00\)/, text);
 });

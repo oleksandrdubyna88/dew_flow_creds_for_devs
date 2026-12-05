@@ -170,7 +170,7 @@ test('the cycle records the push at the manager\'s clock, not the machine\'s', a
     sync.dispose();
   }
 
-  assert.deepEqual(log.last('a1'), { at: 1_700_000_000_000, trigger: 'manual' });
+  assert.deepEqual(log.last('a1'), { at: 1_700_000_000_000, trigger: 'manual', offsetMinutes: 0 });
 });
 
 test('a record the store refuses is logged, and the cycle still pushed and said so', async () => {
@@ -187,4 +187,59 @@ test('a record the store refuses is logged, and the cycle still pushed and said 
   assert.equal(w.writes.length, 1, 'the vault was written');
   assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
   assert.ok(w.logs.some((m) => /quota exceeded/.test(m)), w.logs.join(' | '));
+});
+
+test('a push that finishes after its account was removed leaves no record behind', async () => {
+  // "Keep remote" removes the account while a cycle is still pushing; the record written after the wipe would be a key nobody removes.
+  const log = memoryLog();
+  const w = world();
+  const sync = manager(w, { ...stale().parts, pushLog: log, accountRemoved: true });
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(w.writes.length, 1, 'the vault was pushed');
+  assert.equal(log.last('a1'), undefined, 'and no record of it was made for an account that is gone');
+});
+
+test('the record is written inside the storage\'s write queue, the road the account\'s removal runs in', async () => {
+  const inWrites = { value: false };
+  let insideAtRecord: boolean | undefined;
+  const log: PushLog = {
+    record: () => {
+      insideAtRecord = inWrites.value;
+      return Promise.resolve();
+    },
+    last: () => undefined,
+  };
+  const w = world();
+  const sync = manager(w, { ...stale().parts, pushLog: log, inWrites });
+
+  try {
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(insideAtRecord, true, 'a record written outside the queue can land after the removal has wiped the account');
+});
+
+test('a manual Sync Now shows the failure even when background sync already warned about it', async () => {
+  const w = world();
+  const sync = manager(w, { ...stale().parts, readFails: true });
+  const unreachable = (): number => w.warnings.filter((m) => /share unreachable/.test(m)).length;
+
+  try {
+    await sync.pullAccount('a1'); // background: warns once, then the dedupe keeps it quiet
+    assert.equal(unreachable(), 1);
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(unreachable(), 2, 'the person asked, so the answer is shown again');
+  assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
 });

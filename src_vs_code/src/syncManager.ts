@@ -349,7 +349,9 @@ export class SyncManager implements vscode.Disposable {
   }
 
   private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
-    return notePush(this.pushLog, accountId, pushed, trigger, this.clock, (m) => this.log?.error('sync', m));
+    const record = (): Promise<void> => notePush(this.pushLog, accountId, pushed, trigger, this.clock, (m) => this.log?.error('sync', m));
+    // In the write queue the account's removal runs in, and only while it is still listed: a record made after the wipe is a key nobody removes.
+    return pushed ? this.storage.writes.run(() => (this.storage.getAccount(accountId) === undefined ? Promise.resolve() : record())) : Promise.resolve();
   }
 
   private stopTimers(): void {
@@ -423,7 +425,7 @@ export class SyncManager implements vscode.Disposable {
         if (error instanceof BackupError && error.kind === 'tampered') {
           this.warnTampered(account);
         } else {
-          this.warnOnce(account, error);
+          this.warnOnce(account, error, verbose);
         }
       }
     }
@@ -781,13 +783,14 @@ export class SyncManager implements vscode.Disposable {
     };
   }
 
-  private warnOnce(account: StoredAccount, error: unknown): void {
+  /** `always`: a manual Sync Now shows the failure even when background sync already did — the person asked. */
+  private warnOnce(account: StoredAccount, error: unknown, always: boolean): void {
     const message = syncFailureText(account, error);
     // Logged on EVERY failure, deduped only for the toast. The dedupe exists so a five-minute
     // timer does not nag; a log that skipped the recurrences would hide the one fact a reader
     // wants — whether this failed once or has been failing all afternoon.
     this.log?.error('sync', message);
-    if (this.warnedAccounts.has(account.accountId)) {
+    if (!always && this.warnedAccounts.has(account.accountId)) {
       return;
     }
     this.warnedAccounts.add(account.accountId);
