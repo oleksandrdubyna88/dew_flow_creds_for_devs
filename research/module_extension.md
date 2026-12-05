@@ -6383,8 +6383,8 @@ sequenceDiagram
             alt refused or covered
                 M-->>T: false / true (answered with no prompt, before the floor)
             else waited and under the floor
-                T-->>M: too-late (no prompt; the budget never sees it)
-            else the key's prompts are paused (#260: 6 modals shown in 10 minutes)
+                T-->>M: too-late (no prompt, and the budget never sees it)
+            else the key's prompts are paused (issue 260, 6 modals shown in 10 minutes)
                 T->>U: work(turn, leftMs)
                 U->>U: budget.check at the START of the work: paused
                 U-->>T: false, no modal (a pause's FIRST refusal: one log line + one notice with Resume Prompts)
