@@ -1,6 +1,6 @@
 # PLAN — `creds_open_terminal` attaches a named tmux session, and ssh is that terminal's own process
 
-> Status: **plan only, nothing implemented yet, 2026-12-05.** Scope: the extension's SSH terminal for an agent's call
+> Status: **in progress, 2026-12-05: S0 measured (§3), S1 and S2 implemented on this branch; S3 next.** Scope: the extension's SSH terminal for an agent's call
 > (`src_vs_code/src`: `terminalManager.ts`, `sshConnect.ts`, `sshCommand.ts`, `sshTerminalOwners.ts`, `terminalTitles.ts`,
 > `sshUseActions.ts`, `brokerProtocol.ts`), `creds-mcp` (`src_mcp/src`: `UseTools.cs`, `Program.cs`, `Windows.cs`),
 > `src_broker_client/src/Endpoints.cs`, the generated `contract/mcp-tools-v1.json`, the help in five languages and the
@@ -57,12 +57,12 @@ window has no CredsForDevs host, so it has no announcement and can never be chos
 | # | What | Result | By, when |
 |---|---|---|---|
 | M1 | Symptoms 1 to 4 of §1 | as written there | the coai spike, Windows, 2026-12-05 (reported by the lead) |
-| M2 | A terminal whose process is ssh: does the tab close at exit, is `exitStatus.code` the ssh code, what does the person see for 255 | to measure (S0) | |
-| M3 | `shellArgs` as an array on Windows: a key path with a space; the remote command as one argument | to measure (S0) | |
-| M4 | A WSL window: `shellPath: 'ssh'` resolves in the distribution; `/mnt/c/Windows/System32/OpenSSH/ssh.exe` works as `shellPath` | to measure (S0) | |
-| M5 | A variable of the extension's environment collection reaches a WSL terminal and the `creds-mcp` child of an agent there; what marker a restored terminal shows | to measure (S0) | |
+| M2 | A terminal whose process is ssh: does the tab close at exit, is `exitStatus.code` the ssh code, what does the person see for 255 | **Passed.** Local Windows window, `shellPath` the absolute `C:\Windows\System32\OpenSSH\ssh.exe`: the tab closed by itself with `exitStatus.code` = the ssh code and reason `Process` — 255 for an unresolvable host (646 ms), 0 and 1 for a remote `exit 0` / `exit 1` on `ai1-dev2` with `-t` (about 2.6 s). For 255 the person saw VS Code's own notice "The terminal process ... failed to launch (exit code: 255)" and the tab closed; nothing else came. | the S0 tool (d2e24e7c), owner runs on Windows, VS Code 1.149.0, 2026-12-05 |
+| M3 | `shellArgs` as an array on Windows: a key path with a space; the remote command as one argument | **Passed.** `shellArgs` as an array on Windows: eleven awkward words reached a node script in a folder with a space unchanged; `ssh -F <config in a folder with a space>` read the whole path (`ssh -G` exit 0). | the S0 tool (d2e24e7c), owner runs on Windows, VS Code 1.149.0, 2026-12-05 |
+| M4 | A WSL window: `shellPath: 'ssh'` resolves in the distribution; `/mnt/c/Windows/System32/OpenSSH/ssh.exe` works as `shellPath` | **Passed for the mechanism; the target rows did not run.** Remote-WSL window (`remoteName` wsl; the extension host is `win32`, kind 1, as F12 says): bare `ssh` and `/mnt/c/Windows/System32/OpenSSH/ssh.exe` both work as `shellPath` — `-V` gives 0 and an unresolvable host gives 255, the tab closes by itself. The two target rows (`exit 0`, `exit 1` on `ai1-dev2`) gave 255 in about 0.5 s: they used the bare WSL `ssh`, and the WSL `~/.ssh/config` has no `ai1-dev2` alias. Not a product fact: the product passes host, user and key itself (§4), never an alias. The key file is on the Windows side, so in a WSL window the product uses the Windows `ssh.exe` route (S6). | the S0 tool (d2e24e7c), owner runs on Windows, VS Code 1.149.0, 2026-12-05 |
+| M5 | A variable of the extension's environment collection reaches a WSL terminal and the `creds-mcp` child of an agent there; what marker a restored terminal shows | **Passed, one half not measured.** In both windows a new terminal sees `CREDS_WINDOW` equal to the window number (read through shell integration), and a terminal opened before the variable shows VS Code's "environment changed" mark. Not measured: whether the `creds-mcp` child of an agent in such a terminal sees it (needs the product and an agent; a process started from the terminal is the same kind of child) — S6 tests it. | the S0 tool (d2e24e7c), owner runs on Windows, VS Code 1.149.0, 2026-12-05 |
 
-A row of M2 to M5 that fails changes §4 or §5 before the plan round.
+A row of M2 to M5 that fails changes §4 or §5 before the plan round. No row failed for the product: §4 and §5 stand as written. The drafts are `results-windows.md` and `results-wsl-ui.md` of the runs `2026-12-05T18-46-08-637Z` and `2026-12-05T18-54-55-109Z`.
 
 ## 4. Decisions
 
