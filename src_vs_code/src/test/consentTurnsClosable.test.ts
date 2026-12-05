@@ -145,6 +145,22 @@ test('C23 a waiter behind a closable step at the bound is not refused: the step 
   assert.deepEqual(await queued, { kind: 'answered', value: 'served' });
 });
 
+test('C23b the list still closing holds its seat: the waiting cap stays 3 while the grace runs', async (t) => {
+  // CodeRabbit on #426: the ended request leaves `live`, so without a held seat a FOURTH request was let in behind a
+  // list that had not closed yet — one more than the cap ever allows behind an open turn.
+  const { turns, advance, queued } = await inTheList(t, { obedient: false });
+  const more = [turns.take('k', signal().signal, waiter().work), turns.take('k', signal().signal, waiter().work)];
+
+  await advance(BOUND - LATE);
+
+  assert.equal(await peek(queued), 'pending', 'the three waiters keep their places while the list closes');
+  for (const one of more) {
+    assert.equal(await peek(one), 'pending');
+  }
+  const fourth = turns.take('k', signal().signal, waiter().work);
+  assert.deepEqual(await peek(fourth), refusal('full', true), 'a fourth is refused full, as behind an open turn');
+});
+
 test('C24 the modal before the step is never closable: the bound orphans the slot, as C7', async (t) => {
   const { turns, advance } = setup(t);
   const first = phased({ obedient: true });

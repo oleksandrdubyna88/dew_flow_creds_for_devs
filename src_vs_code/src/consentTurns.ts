@@ -156,6 +156,12 @@ class KeySlot {
   /** The turn that ended while its modal is still on screen. */
   orphan = false;
 
+  /**
+   * A turn that ended while its closable step was up, and whose work has not settled: its request has left `live`, but
+   * its list may still be on screen, so it keeps its seat in the waiting cap until `close` (CodeRabbit on #426).
+   */
+  closing = false;
+
   open: Endable | undefined;
 
   readonly said = new Set<RefusalKind>();
@@ -175,9 +181,12 @@ class KeySlot {
     return this.full(maxWaiting) ? this.refusal('full') : undefined;
   }
 
-  /** The waiting cap (live waiters only — a gone one freed its place) or the retention cap (ghosts count too). */
+  /**
+   * The waiting cap (live waiters only — a gone one freed its place; a list still closing keeps its seat) or the
+   * retention cap (ghosts count too).
+   */
   private full(maxWaiting: number): boolean {
-    return this.live > maxWaiting || this.retained >= MAX_RETAINED;
+    return this.live + (this.closing ? 1 : 0) > maxWaiting || this.retained >= MAX_RETAINED;
   }
 
   refusal(kind: RefusalKind): Refusal {
@@ -278,6 +287,7 @@ class OpenTurn<T> implements Closing {
   close(): void {
     clearTimeout(this.timer);
     clearTimeout(this.graceTimer);
+    this.entry.slot.closing = false;
   }
 
   answered(value: T): void {
@@ -312,6 +322,7 @@ class OpenTurn<T> implements Closing {
   private retire(): void {
     const { slot } = this.entry;
     if (this.closable) {
+      slot.closing = true;
       this.graceTimer = setTimeout(() => slot.orphaned(), this.graceMs);
     } else {
       slot.orphaned();
