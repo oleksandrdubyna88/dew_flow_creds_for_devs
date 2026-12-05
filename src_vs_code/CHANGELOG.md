@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Copy Login in the entry's right-click menu** (#242). When an entry has a login, its row offers *Copy Login*, next to
+  *Copy Password*. It covers a credential (its stored login), an SSH entry (its user) and a VPN entry (its login). It puts the login
+  on the clipboard as plain text and does not clear it later: a login is not a secret. A PIN-protected credential asks for its
+  PIN first, as *Open Site in Browser* does. The command is not in the Command Palette, because it acts on the row you
+  right-clicked.
+
 ### Fixed
 
 - **A request waiting behind the *Allow longer…* list is no longer refused when the list times out.** When the five

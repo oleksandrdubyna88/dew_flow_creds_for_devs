@@ -30,6 +30,7 @@ function walk(entries: Record<string, Entry>): Walk {
     historyById: new Map(),
     passwordIds: new Set(),
     urlIds: new Set(),
+    loginIds: new Set(),
     invalidConfigIds: new Set(),
     waitingIds: new Set<string>(),
     refresh: () => undefined,

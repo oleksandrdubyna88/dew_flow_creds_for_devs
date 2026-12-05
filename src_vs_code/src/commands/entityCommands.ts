@@ -26,6 +26,7 @@ import { withoutPassword } from '../dbConnString';
 import { openInDbExtension } from '../dbLauncher';
 import { TrustStore } from '../commandTrust';
 import { openEntrySite } from '../openSite';
+import { copyEntryLogin } from '../copyLogin';
 import { EntityMetadata } from '../types';
 import { SlotRead, clickedSecret, outsidePinNote } from '../pinClick';
 import type { OpenedSecret } from '../secretOpener';
@@ -301,6 +302,15 @@ function registerCommandLines(host: EntityCommandsHost): void {
     // The viewer, not the old QuickPick: that one knew only the SSH fields, so a VPN, database,
     // script or command entity opened as "Host —, Password not set" and read as broken.
     await openEntityViewer(element.accountId, element.node, storage, doorsAt(element.accountId, element.node));
+  });
+
+  // Issue #242: the entry's login as plain text — a credential's read through the PIN gate, an SSH or VPN entry's off the record.
+  register('credSshManager.copyLogin', async (target) => {
+    vaultKeys.noteUserActivity(); // the user is here: postpone auto-lock
+    const element = asElement(target);
+    if (element?.kind === 'node' && element.node.details !== undefined) {
+      await copyEntryLogin(storage, element.accountId, element.node.details);
+    }
   });
 
   // Issue #104: the entry's stored URL in the default browser — http/https only (`siteUrl.ts`),
