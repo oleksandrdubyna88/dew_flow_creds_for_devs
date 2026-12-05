@@ -265,21 +265,21 @@ did not exist.
 
 ## 12. Questions for the owner
 
-Each answer is a **draft answer, owner to confirm**.
+The owner confirmed every answer on 2026-12-05 ("Approve all drafts").
 
 | # | Question | Answer |
 |---|---|---|
-| Q1 | ssh as the process for every SSH terminal? | No, only with `session` (D1). *Draft answer, owner to confirm.* |
-| Q2 | The name's alphabet? | `^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$`, and `=` on attach (§6.1). *Draft answer, owner to confirm.* |
-| Q3 | The default mode? | `create-or-attach`; `sessionMode: "attach-only"` for the other. *Draft answer, owner to confirm.* |
-| Q4 | Run tmux through the login shell (`loginShellCommand`, `remoteLaunch.ts:236-238`)? | Not now; look again when the two login-shell plans ship. *Draft answer, owner to confirm.* |
-| Q5 | Return the terminal's name? | The last part of the title only, with `reused` and `window` (§6.3, D6). *Draft answer, owner to confirm.* |
-| Q6 | The window that asked, in this change? | Yes, as the last story (S6). Cut it to its own plan if M5 fails. *Draft answer, owner to confirm.* |
-| Q7 | A live session terminal exists in another window? | A second one opens; tmux accepts two clients, and a window cannot see another window's terminals. *Draft answer, owner to confirm.* |
-| Q8 | Fix the dead tab of a person's Connect here? | No; the stub [PLAN_connect_reopens_a_dead_ssh_tab.md](PLAN_connect_reopens_a_dead_ssh_tab.md). *Draft answer, owner to confirm.* |
-| Q9 | The road for large bytes to a host? | Later, in [PLAN_agent_sends_a_file_to_a_host.md](PLAN_agent_sends_a_file_to_a_host.md). The small story O1 can go now. *Draft answer, owner to confirm.* |
-| Q10 | `creds terminal --session` in the CLI (`agentCliArgs.ts:17`)? | Later; the window checks the body on every door, so nothing blocks it. *Draft answer, owner to confirm.* |
-| Q11 | A session call on a password entry? | Allowed; the same askpass environment as today, and it ends with ssh. *Draft answer, owner to confirm.* |
+| Q1 | ssh as the process for every SSH terminal? | No, only with `session` (D1). *Owner confirmed 2026-12-05.* |
+| Q2 | The name's alphabet? | `^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$`, and `=` on attach (§6.1). *Owner confirmed 2026-12-05.* |
+| Q3 | The default mode? | `create-or-attach`; `sessionMode: "attach-only"` for the other. *Owner confirmed 2026-12-05.* |
+| Q4 | Run tmux through the login shell (`loginShellCommand`, `remoteLaunch.ts:236-238`)? | Not now; look again when the two login-shell plans ship. *Owner confirmed 2026-12-05.* |
+| Q5 | Return the terminal's name? | The last part of the title only, with `reused` and `window` (§6.3, D6). *Owner confirmed 2026-12-05.* |
+| Q6 | The window that asked, in this change? | Yes, as the last story (S6). Cut it to its own plan if M5 fails. *Owner confirmed 2026-12-05.* |
+| Q7 | A live session terminal exists in another window? | A second one opens; tmux accepts two clients, and a window cannot see another window's terminals. *Owner confirmed 2026-12-05.* |
+| Q8 | Fix the dead tab of a person's Connect here? | No; the stub [PLAN_connect_reopens_a_dead_ssh_tab.md](PLAN_connect_reopens_a_dead_ssh_tab.md). *Owner confirmed 2026-12-05.* |
+| Q9 | The road for large bytes to a host? | Later, in [PLAN_agent_sends_a_file_to_a_host.md](PLAN_agent_sends_a_file_to_a_host.md). The small story O1 can go now. *Owner confirmed 2026-12-05.* |
+| Q10 | `creds terminal --session` in the CLI (`agentCliArgs.ts:17`)? | Later; the window checks the body on every door, so nothing blocks it. *Owner confirmed 2026-12-05.* |
+| Q11 | A session call on a password entry? | Allowed; the same askpass environment as today, and it ends with ssh. *Owner confirmed 2026-12-05.* |
 
 ## 13. Release
 
