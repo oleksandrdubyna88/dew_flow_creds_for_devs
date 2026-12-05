@@ -106,7 +106,7 @@ test('lockNow — what the idle timer and Lock Vaults both call — ends the SSH
   // Through the same function the extension builds (`makeLockNow`), over the real VaultKeys: a lockNow that stopped
   // calling `vaultKeys.lock()` would leave a notice and an open window.
   const { w, vaultKeys, gate } = await rig({ answers: [ALLOW_WINDOW, ALLOW_ONCE] });
-  const lockNow = makeLockNow({ vaultKeys, closeForms: () => 0, say: () => undefined });
+  const lockNow = makeLockNow({ vaultKeys, openForms: () => 0, say: () => undefined });
   await gate.confirm(key, login);
 
   lockNow('Vaults locked.');
