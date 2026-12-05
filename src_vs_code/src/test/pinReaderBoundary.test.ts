@@ -72,7 +72,7 @@ const READERS: Readonly<Record<string, ReaderKind | readonly ReaderKind[]>> = {
   'maskEntries.ts': 'automatic', // output masking skips sealed values
   'mcpAccountVault.ts': 'carrier', // a bridge's one-account view of the vault: hands the getters on to the reader, reads nothing itself
   'mcpEntries.ts': 'automatic', // agents: a protected entry is hidden by its mark
-  'openSite.ts': 'door', // Open Site in Browser
+  'entryFieldsDoor.ts': 'door', // a credential's login and URL for a click: Open Site in Browser, Copy Login
   'pinAdmission.ts': 'door', // the door itself
   'pinCommands.ts': 'carrier', // counts sealed kept values to offer Remove PIN
   'restoreVersion.ts': 'carrier', // Restore's writes: sealed in memory before the first write

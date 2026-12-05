@@ -16,7 +16,7 @@ import { BRIDGED_DB_PROFILES, type DbProfileRow } from '../bridgedDbProfile';
 import { visibleMcpEntries } from '../mcpEntries';
 import * as assert from 'node:assert/strict';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
-import { keyed, pause, raw, Reply } from './bridgeDoorHarness';
+import { keyed, raw, Reply } from './bridgeDoorHarness';
 import { loadBridgeModules, put } from './bridgeModules';
 import { World, world } from './brokerWorld';
 import { loadWithVscode } from './vscodeStub';
@@ -574,6 +574,7 @@ export function normalised(reply: Reply): { status: number; body: string } {
 
 /** The real timer, taken at load: a test that mocks `setTimeout` or `Date` must not stop `until` from timing out. */
 const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
 
 /**
  * Poll until `done` is true, or fail with `what`; the broker answers on its own schedule and a fixed sleep guesses it.
@@ -606,9 +607,20 @@ export const settleAll = (ww: WallWorld): void => {
   }
 };
 
+/**
+ * How long a call that must be answered "at once" is given to prove it was not queued. A call let in behind a standing dialog
+ * waits on a click nobody makes, so for ever: the bound only tells those two apart and has to be far past what a loaded
+ * machine does to a loopback round trip. 400 ms lost to a full parallel run twice (#266, `consentFollowUps`).
+ */
+const AT_ONCE_MS = 15_000;
+
 /** The reply, or the sentence that says the call did not answer in time (a dialog raised behind another, or a place held). */
 export async function answeredAtOnce(reply: Promise<Reply>, what: string): Promise<Reply> {
-  const raced = await Promise.race([reply, pause(400).then(() => what)]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((resolve) => {
+    timer = realSetTimeout(() => resolve(what), AT_ONCE_MS);
+  });
+  const raced = await Promise.race([reply, late]).finally(() => realClearTimeout(timer));
   assert.notEqual(typeof raced, 'string', typeof raced === 'string' ? raced : '');
   return raced as Reply;
 }

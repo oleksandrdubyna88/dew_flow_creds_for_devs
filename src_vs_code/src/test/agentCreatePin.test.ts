@@ -348,14 +348,18 @@ test('a folder PIN not given after Allow answers the agent with the window’s s
     const before = Date.now();
 
     const answer = await call(port, '/v1/mcp/create', { body: { name: 'app-03', kind: 'ssh', secret: 'k' } });
+    const after = Date.now();
 
     assert.equal(code(answer), 'denied');
     assert.equal(message(answer), sentence);
     assert.deepEqual(w.created, [], 'nothing was made');
     assert.equal(w.dialogs.length, 1, 'the person was asked first');
     assert.equal(w.settleDeadlines.length, 1);
-    const bound = w.settleDeadlines[0] - before;
-    assert.ok(bound > 4 * 60_000 && bound <= 5 * 60_000 + 1_000, `the PIN is bounded by the consent step's five minutes, not its own: ${bound} ms`);
+    // The deadline is the clock at the moment the door took it, plus the consent step's five minutes. That moment
+    // lies between the two readings above whatever the load — the old check measured `deadline - before` against
+    // a one-second slack, and the slack was lost by 24 ms under a full run (#266).
+    const takenAt = w.settleDeadlines[0] - 5 * 60_000;
+    assert.ok(takenAt >= before && takenAt <= after, `the PIN is bounded by the consent step's five minutes, not its own: taken at ${takenAt}, the call ran from ${before} to ${after}`);
   } finally {
     w.server.dispose();
   }

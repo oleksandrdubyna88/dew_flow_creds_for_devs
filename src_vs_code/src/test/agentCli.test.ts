@@ -86,9 +86,22 @@ function healthy(answer: (received: Received) => Answer): (received: Received) =
       : answer(received);
 }
 
+/**
+ * The CLI gives its pre-flight health check 2 s (`HEALTH_TIMEOUT_MS`), counted from the moment its `fetch` begins —
+ * after the process has started and loaded. Under a full parallel run at lowered priority that was lost, twice
+ * (#266: 'the exec route was called' false after 4.6 s, and 'each verb goes to its OWN route'): the CLI said "broker
+ * unreachable" about a broker that was answering. No test here is about that deadline, and a child process has no
+ * clock to freeze, so each child runs with its `AbortSignal.timeout` stretched by this factor (a preload, so the
+ * shipped CLI is untouched). A broker that never answers still ends in the CLI's own refusal, only later.
+ */
+const DEADLINE_FACTOR = 30;
+const STRETCH_DEADLINES = `data:text/javascript,${encodeURIComponent(
+  `const timeout = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = (ms) => timeout(ms * ${DEADLINE_FACTOR});`,
+)}`;
+
 function run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], { windowsHide: true });
+    const child = spawn(process.execPath, ['--import', STRETCH_DEADLINES, CLI, ...args], { windowsHide: true });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')));

@@ -1,8 +1,8 @@
-import { ALLOW_LONGER, LONGER_WINDOWS_MS } from './agentConsent';
+import { ALLOW_LONGER, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
 import { GrantOutcome, OpenWindow, WindowScope } from './allowWindows';
 import { RefusalKind } from './consentTurns';
-import { clockUntil, localWallTime } from './requestTime';
-import { MAX_DISPLAY, SignPurpose, describePurposeForLog, displayText } from './sshAgentProtocol';
+import { clockUntil, localRequestTimeLine, localWallTime } from './requestTime';
+import { MAX_DISPLAY, SignPurpose, describePurpose, describePurposeForLog, describeServerLine, displayText } from './sshAgentProtocol';
 import { AgentKey } from './sshAgentServer';
 
 /**
@@ -115,9 +115,35 @@ export function longerItems(now: number, offsetMinutes: number, autoLockMinutes:
   }));
 }
 
-/** The list's title: the key's name is somebody else's text, so it goes through `displayText` like every name in a prompt. */
-export function listTitle(name: string): string {
-  return `How long may "${displayText(name, MAX_DISPLAY)}" log in without asking?`;
+/**
+ * What the window line says for a window that has no workspace name: VS Code gives `undefined` when no folder or
+ * workspace is open. The brackets keep it from reading as a folder called "no folder open".
+ */
+export const NO_FOLDER_WINDOW = '(no folder open)';
+
+/**
+ * The VS Code window a prompt belongs to, as the prompt names it (#284): every window runs its own agent and shows its
+ * own prompts, and a process outside VS Code can reach any window's agent — so the person must be able to tell WHICH
+ * window's vault and allow-windows a prompt is about. `name` is `vscode.workspace.name` (a folder name, or the
+ * `.code-workspace` name, for a multi-root window) — somebody else's text, an outside value like any other: it goes
+ * through `displayText`, so a newline or control character cannot start a line of its own and a long one is cut at
+ * `MAX_DISPLAY`. A missing or blank name is the no-folder text. The caller passes the vscode value; this stays pure.
+ */
+export function windowLabel(name: string | undefined): string {
+  return name === undefined || name.trim() === '' ? NO_FOLDER_WINDOW : displayText(name, MAX_DISPLAY);
+}
+
+/** The line that names the window — one place, so the modal and the list say it in the same words. */
+export function windowLine(label: string): string {
+  return `VS Code window: ${label}`;
+}
+
+/**
+ * The list's title: the key's name is somebody else's text, so it goes through `displayText` like every name in a
+ * prompt; the window is named in it as in the modal (#284), because the list is the second step of the same prompt.
+ */
+export function listTitle(name: string, window: string): string {
+  return `How long may "${displayText(name, MAX_DISPLAY)}" log in without asking? (${windowLine(window)})`;
 }
 
 /** The list's placeholder: what it covers, what Escape does, and the time this request really has left. */
@@ -126,6 +152,56 @@ export function listPlaceholder(leftMs: number): string {
     'SSH logins only, git push and fetch included. Escape refuses this signature. ' +
     `Unanswered, it is refused after ${timeLeftText(leftMs)}.`
   );
+}
+
+/** What the signing modal needs: the request, the time it has left and whether the longer window may be offered. */
+export interface SigningPrompt {
+  readonly key: AgentKey;
+  readonly purpose: SignPurpose;
+  readonly asked: Date;
+  readonly leftMs: number;
+  readonly offer: LongerOffer;
+}
+
+/**
+ * What the modal says: the key, the request, who asked and when, WHICH VS Code window this is (#284), what each answer
+ * does, and the time left. `window` is a `windowLabel` — already safe to show. Moved here from `sshSignPrompt.ts` so
+ * the whole text is pure and a test reads strings, not a stubbed `vscode`.
+ */
+export function signingText({ key, purpose, asked, leftMs, offer }: SigningPrompt, window: string): string {
+  return (
+    `Use the SSH key "${displayText(key.name, MAX_DISPLAY)}" to sign ${describePurpose(purpose)}?\n${localRequestTimeLine(asked)}\n` +
+    `${windowLine(window)}\n\n` +
+    `${key.fingerprint}\n\n` +
+    serverParagraph(purpose) +
+    `The key itself never leaves this window. ${offerSentence(offer)}\n\n` +
+    `${WINDOW_RISK}\n\nUnanswered, it is refused after ${timeLeftText(leftMs)}.`
+  );
+}
+
+/**
+ * Who a window lets through, and what ends every one — said in the prompt that opens it. Any process of the person's
+ * that reaches the agent signs without asking while a window is open; the lock ends windows of THIS VS Code window
+ * only (the owner's decision, #197 Q-B).
+ */
+const WINDOW_RISK =
+  'While a window is open, any process running as you that reaches this agent — an AI agent in a terminal, a script, ' +
+  'WSL, a host you forwarded the agent to — uses this key without asking. Locking the vault in this VS Code window ' +
+  'ends every window, and so does "Ask for Every Use Again" on the key\'s row.';
+
+const TEN_MINUTES = 'allow every use of this key for 10 minutes — long enough for a push that signs and authenticates in one go';
+
+/** The answers on offer; when the longer window may not be offered, the reason takes its place (no trailing period in `why`). */
+function offerSentence(offer: LongerOffer): string {
+  return offer.offer
+    ? `Allow once; ${TEN_MINUTES}; or allow SSH logins with this key for longer, up to 12 hours — logins include git push and fetch over SSH.`
+    : `Allow once, or ${TEN_MINUTES}. ${offer.why}.`;
+}
+
+/** The server line of a login prompt as a paragraph of its own — nothing for a request that names no server. */
+function serverParagraph(purpose: SignPurpose): string {
+  const line = describeServerLine(purpose);
+  return line === '' ? '' : `${line}\n\n`;
 }
 
 /** What each window is called in the agent log (I10) — a closed Map, never a computed name. */

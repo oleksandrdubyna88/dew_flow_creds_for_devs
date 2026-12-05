@@ -16,6 +16,7 @@ import {
   openWithPrivateKey,
   sealToPublicKey,
 } from '../orgEscrowCrypto';
+import * as shamir from '../shamir';
 import { mintShareSet } from '../shamir';
 
 /**
@@ -210,25 +211,41 @@ test('an out-of-range index is dropped rather than thrown', async () => {
   }
 });
 
-test('a flood of contributions cannot make the search unbounded', async () => {
+test('a flood of contributions cannot make the search unbounded', async (t) => {
   // `combinations` builds every C(n, t) subset eagerly, and the server chooses n. At n=26, t=8
   // that is 1.5M subsets built before the first is tried — on the extension-host thread.
+  //
+  // The bound is the WORK, counted — how many subsets were rebuilt — not the seconds it took: a wall-clock
+  // limit failed once under a loaded full run (#266, 6.4 s for 62 key openings) and would pass a search that
+  // is unbounded on a fast machine. The server may post as many contributions as it likes, but the field has
+  // only so many points: one per share index, each index inside 1..255 (`usableContributions`).
   const session = newSessionKeys();
   const real = [
     realContribution('cto@x.dev', 0, session.publicKey),
     realContribution('lead@x.dev', 1, session.publicKey),
   ];
-  const flood = Array.from({ length: 60 }, (_, i) => ({
+  const DISTINCT_FILLERS = 60;
+  const filler = (i: number, shareIndex: number): Contribution => ({
     ...real[0],
     officerEmail: `filler${i}@x.dev`,
-    shareIndex: (i % 250) + 3,
-  }));
+    shareIndex,
+  });
+  const distinct = Array.from({ length: DISTINCT_FILLERS }, (_, i) => filler(i, i + 3));
+  // The same points posted again and again, and points outside the field: each would multiply the subsets if it counted.
+  const repeats = Array.from({ length: 200 }, (_, i) => filler(1_000 + i, (i % DISTINCT_FILLERS) + 3));
+  const outside = [0, 256, 1_000].map((shareIndex, i) => filler(2_000 + i, shareIndex));
+  const usable = DISTINCT_FILLERS + real.length;
+  const mostSubsets = (usable * (usable - 1)) / 2; // C(usable, 2)
+  const rebuilt = t.mock.method(shamir, 'combineShares');
 
-  const started = Date.now();
-  const outcome = recoverOrgKey([...flood, ...real], session.privateKey, 2, 3, SET.integrityTag);
+  const outcome = recoverOrgKey([...distinct, ...repeats, ...outside, ...real], session.privateKey, 2, 3, SET.integrityTag);
 
-  assert.ok(Date.now() - started < 5_000, 'the search must be bounded regardless of n');
-  assert.ok(outcome.kind === 'recovered' || outcome.kind === 'noValidQuorum');
+  assert.ok(
+    rebuilt.mock.callCount() <= mostSubsets,
+    `the search rebuilt ${rebuilt.mock.callCount()} subsets; ${usable} usable points allow ${mostSubsets} at most, however many were posted`,
+  );
+  assert.ok(rebuilt.mock.callCount() > 0, 'precondition: the search ran, so the count means something');
+  assert.equal(outcome.kind, 'recovered', 'the two genuine contributions still rebuild the key among the flood');
 });
 
 // ---------------------------------------------------------------- key material lifetime

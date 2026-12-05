@@ -40,6 +40,7 @@ function fake(tree: Record<string, string[]>): Fake {
     historyById: new Map<string, RevisionHead[]>(),
     passwordIds: new Set<string>(),
     urlIds: new Set<string>(),
+    loginIds: new Set<string>(),
     invalidConfigIds: new Set<string>(),
     waitingIds: new Set<string>(),
     refreshes: 0,
