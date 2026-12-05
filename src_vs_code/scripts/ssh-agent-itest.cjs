@@ -362,11 +362,25 @@ async function withVscodeStub(dir, body) {
   }
 }
 
+/**
+ * The storage side the real manager reads (#257): the key, and the vault facts it checks before it serves or answers —
+ * the account is listed, the entry is in the tree and not in the Trash. One account, every entry at the root.
+ */
+function itestStorage(pem) {
+  return {
+    getPrivateKey: () => Promise.resolve(pem),
+    getAccount: (accountId) => ({ accountId }),
+    getAccounts: () => [],
+    getNode: (_accountId, id) => ({ id, name: id, type: 'entity', parentId: null, details: { id, name: id } }),
+    updateDetailsFields: () => Promise.resolve(),
+  };
+}
+
 async function driveUnansweredPrompt(pem, publicPath, dir) {
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
-    { getPrivateKey: () => Promise.resolve(pem) },
+    itestStorage(pem),
     path.join(dir, 'm'),
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => undefined,
@@ -421,7 +435,7 @@ async function lockEndsTheWindow(pem, publicPath, dir) {
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
-    { getPrivateKey: () => Promise.resolve(pem) },
+    itestStorage(pem),
     path.join(dir, 'w'),
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => undefined,
@@ -537,7 +551,7 @@ async function liveHostBoundLogin(pem, publicPath, dir) {
     const published = {};
     const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
     manager = new SshAgentManager(
-      { getPrivateKey: () => Promise.resolve(pem) },
+      itestStorage(pem),
       path.join(dir, 'l'),
       { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
       () => undefined,
@@ -690,7 +704,7 @@ function legWorld(rig) {
   const published = {};
   const vaultKeys = new VaultKeys(mapSecretStorage());
   const manager = new SshAgentManager(
-    { getPrivateKey: () => Promise.resolve(rig.pem) },
+    itestStorage(rig.pem),
     path.join(rig.dir, rig.folder),
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => vaultKeys.noteUserActivity(),
