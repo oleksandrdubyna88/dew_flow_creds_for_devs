@@ -365,12 +365,12 @@ test('only the marker `cert:yes` means found and only `cert:no` means not yet: e
 
 test('a stalled probe is bounded: it counts as a docker failure "timed out after N s", well before the full wait, and leaves nothing (timeout, and the portable watchdog)', () => {
   for (const env of [{}, { ACME_PROBE_WATCHDOG: '1' }] as Array<Record<string, string>>) {
-    const began = Date.now();
+    // The outcome is the proof that the probe was cut short, not the seconds it took: the stub stalls for 30 s, so a
+    // probe that nothing bounded ends on its own with a different word (it printed nothing), never "timed out after 2 s".
+    // A `seconds < 20` here lost to a loaded full run once (#266) and told nothing the words do not.
     const run = runAcme(REAL_RUN, { ACME_PROBE_TIMEOUT: '2', STUB_PROBE_SLEEP: '30', ...env });
-    const seconds = (Date.now() - began) / 1000;
     assert.equal(run.status, 1, run.output);
     assert.match(run.output, /the certificate check failed in docker, not for want of a file \(the probe timed out after 2 s/, run.output);
-    assert.ok(seconds < 20, `${JSON.stringify(env)}: the stalled probe held the run for ${seconds} s`);
     assert.equal(probeTries(run), 1);
     assert.deepEqual(run.left, []);
     assert.ok(run.probePid !== undefined && !alive(run.probePid), `${JSON.stringify(env)}: the stalled probe (pid ${run.probePid}) is still running`);

@@ -17,13 +17,27 @@ import { MAX_STREAM_BYTES } from '../brokerProtocol';
 
 const node = process.execPath;
 
+/**
+ * The runner's own timeout for a child that is MEANT to finish by itself. It is only a backstop against a hang, so it
+ * is far past anything a loaded machine does to a `node -e` start-up (#266: 10 s was lost under a full parallel run,
+ * the child was killed half-way, and the outcome was `timedOut` instead of what the test was about). A test of the
+ * timeout itself passes its own short value.
+ */
+const BACKSTOP_MS = 120_000;
+
+/** The child's own lifetime in the tests that kill it: a runner that waited for it would take this long. */
+const HUNG_CHILD_MS = 60_000;
+
+/** "Killed, not waited on" bound: half the child's lifetime, so it holds on a loaded machine and fails for a runner that waited. */
+const KILLED_BY_MS = HUNG_CHILD_MS / 2;
+
 function run(script: string, timeoutMs: number, signal?: AbortSignal) {
   return runBounded(node, ['-e', script], false, { env: process.env, timeoutMs, signal });
 }
 
 test('output past the byte cap is truncated and the child is stopped', async () => {
   // Print well past the cap; the runner must keep at most the cap and flag truncation.
-  const outcome = await run(`process.stdout.write('x'.repeat(${MAX_STREAM_BYTES * 2}))`, 10_000);
+  const outcome = await run(`process.stdout.write('x'.repeat(${MAX_STREAM_BYTES * 2}))`, BACKSTOP_MS);
 
   assert.equal(outcome.stdoutTruncated, true);
   assert.ok(
@@ -33,21 +47,23 @@ test('output past the byte cap is truncated and the child is stopped', async () 
 });
 
 test('a hung child is killed at the timeout, not waited on', async () => {
-  const outcome = await run('setTimeout(() => {}, 60000)', 500);
+  const outcome = await run(`setTimeout(() => {}, ${HUNG_CHILD_MS})`, 500);
 
   assert.equal(outcome.timedOut, true);
   assert.equal(outcome.exitCode, null, 'killed, so no clean exit code');
-  assert.ok(outcome.durationMs < 5_000, `took ${outcome.durationMs}ms, timeout was 500ms`);
+  // Proves "not waited on" (the child lives HUNG_CHILD_MS), not "fast": a 5 s bound failed once under a loaded run (#266).
+  assert.ok(outcome.durationMs < KILLED_BY_MS, `took ${outcome.durationMs}ms, timeout was 500ms`);
 });
 
 test('aborting the signal kills the child before it finishes', async () => {
   const controller = new AbortController();
-  const p = run('setTimeout(() => {}, 60000)', 60_000, controller.signal);
+  const p = run(`setTimeout(() => {}, ${HUNG_CHILD_MS})`, BACKSTOP_MS, controller.signal);
   setTimeout(() => controller.abort(), 200);
 
   const outcome = await p;
 
-  assert.ok(outcome.durationMs < 5_000, `took ${outcome.durationMs}ms — abort did not stop it`);
+  assert.ok(outcome.durationMs < KILLED_BY_MS, `took ${outcome.durationMs}ms — abort did not stop it`);
+  assert.equal(outcome.timedOut, false, 'it was the abort that ended it, not the timeout');
 });
 
 test('a binary that is not on PATH rejects, rather than resolving with a fake exit code', async () => {
@@ -60,7 +76,7 @@ test('a binary that is not on PATH rejects, rather than resolving with a fake ex
 });
 
 test('a normal child returns its real exit code and output, untruncated', async () => {
-  const outcome = await run("process.stdout.write('hello'); process.exit(3)", 10_000);
+  const outcome = await run("process.stdout.write('hello'); process.exit(3)", BACKSTOP_MS);
 
   assert.equal(outcome.exitCode, 3);
   assert.equal(outcome.stdout, 'hello');
@@ -119,7 +135,7 @@ test('a start gate that fires AFTER the launch does not kill the child — that 
   const gate = new AbortController();
   const p = runBounded(node, ['-e', `setTimeout(() => { ${WRITES}; process.exit(0) }, 400)`, file], false, {
     env: process.env,
-    timeoutMs: 10_000,
+    timeoutMs: BACKSTOP_MS,
     startGate: gate.signal,
   });
   setTimeout(() => gate.abort(), 100);

@@ -19,6 +19,14 @@ import {
 // error anywhere. These tests drive the bounded variant through a fake `wsl.exe`, because CI is
 // Linux and a test that only runs on a Windows machine with WSL installed is a test that never runs.
 
+/**
+ * The deadline given to a run whose child ANSWERS (on the next turn of the loop). It is never meant to fire: a test
+ * whose child answers is about what came back, and a short deadline made it about the speed of the machine — under a
+ * full parallel run the event loop stood still for 6 s once, the deadline won, and the answer was '' (#266). The tests
+ * of the deadline itself use a child that never answers, and a short, FAKE clock (below).
+ */
+const ANSWERS_IN_MS = 60_000;
+
 /** A fake child that answers exactly as a real one does, and remembers being killed. */
 class FakeChild extends EventEmitter {
   readonly stdout = new EventEmitter() as EventEmitter & { setEncoding(enc: string): void };
@@ -59,7 +67,7 @@ test('an answer comes back as the text the child printed', async () => {
   const { spawn } = spawning(child);
   says(child, '/mnt/c/Users/me/key\n');
 
-  assert.equal(await runWslBounded(['-e', 'wslpath'], 1_000, spawn), '/mnt/c/Users/me/key\n');
+  assert.equal(await runWslBounded(['-e', 'wslpath'], ANSWERS_IN_MS, spawn), '/mnt/c/Users/me/key\n');
 });
 
 test('a NON-ZERO exit answers empty, because its complaint went to stderr', async () => {
@@ -68,7 +76,7 @@ test('a NON-ZERO exit answers empty, because its complaint went to stderr', asyn
   const { spawn } = spawning(child);
   says(child, '', 1);
 
-  assert.equal(await runWslBounded(['-e', 'wslpath'], 1_000, spawn), '');
+  assert.equal(await runWslBounded(['-e', 'wslpath'], ANSWERS_IN_MS, spawn), '');
 });
 
 test('a child that never starts answers empty rather than rejecting', async () => {
@@ -76,20 +84,38 @@ test('a child that never starts answers empty rather than rejecting', async () =
   const { spawn } = spawning(child);
   setImmediate(() => child.emit('error', new Error('wsl.exe is not on this machine')));
 
-  assert.equal(await runWslBounded(['-l'], 1_000, spawn), '');
+  assert.equal(await runWslBounded(['-l'], ANSWERS_IN_MS, spawn), '');
 });
 
-test('a HUNG child is bounded, and the child is actually killed', async () => {
+/**
+ * What `work` answered once the event loop has drained, or a failure. Used under a FAKE clock, where nothing but the
+ * deadline under test can end a wait: a deadline that did not hold leaves `work` pending for ever, and this says so
+ * at once instead of hanging the file (and instead of asserting how many real milliseconds went by).
+ */
+async function answeredByNow<T>(work: Promise<T>, what: string): Promise<T> {
+  const pending = Symbol('still pending');
+  const raced = await Promise.race([work, new Promise<symbol>((resolve) => setImmediate(() => resolve(pending)))]);
+  assert.notEqual(raced, pending, what);
+  return raced as T;
+}
+
+test('a HUNG child is bounded, and the child is actually killed', async (t) => {
   // The point of the whole story: a stopped distribution must not leave a click waiting for ever,
   // and a deadline that abandons the child rather than ending it is half a fix.
+  // The clock is the test's: "bounded" is that the answer comes at the deadline GIVEN, not within some seconds of a
+  // machine's real time, which a loaded run lost once (#266).
   const child = new FakeChild();
   const { spawn } = spawning(child); // says nothing, ever
+  t.mock.timers.enable({ apis: ['setTimeout'] });
 
-  const started = Date.now();
-  const answer = await runWslBounded(['-e', 'wslpath'], 60, spawn);
+  const pending = runWslBounded(['-e', 'wslpath'], 60, spawn);
+  t.mock.timers.tick(59);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(child.killed, [], 'the child was killed before the deadline it was given');
+  t.mock.timers.tick(1);
+  const answer = await answeredByNow(pending, 'the bound did not hold');
 
   assert.equal(answer, '');
-  assert.ok(Date.now() - started < 5_000, 'the bound did not hold');
   assert.ok(child.killed.length > 0, 'the deadline passed but the child was left running');
 });
 
@@ -100,7 +126,7 @@ test('the translation names the distribution and asks wslpath, never composing /
   const { spawn, seen } = spawning(child);
   says(child, '/mnt/c/Users/me/known_hosts\n');
 
-  const answer = await translateWindowsPath('Ubuntu', 'C:\\Users\\me\\known_hosts', 1_000, spawn);
+  const answer = await translateWindowsPath('Ubuntu', 'C:\\Users\\me\\known_hosts', ANSWERS_IN_MS, spawn);
 
   assert.equal(answer, '/mnt/c/Users/me/known_hosts');
   assert.deepEqual(seen, [['-d', 'Ubuntu', '-e', 'wslpath', '-a', 'C:\\Users\\me\\known_hosts']]);
@@ -111,7 +137,7 @@ test('the default distribution is asked without a -d, as WSL expects', async () 
   const { spawn, seen } = spawning(child);
   says(child, '/mnt/c/x\n');
 
-  await translateWindowsPath('', 'C:\\x', 1_000, spawn);
+  await translateWindowsPath('', 'C:\\x', ANSWERS_IN_MS, spawn);
 
   assert.deepEqual(seen, [['-e', 'wslpath', '-a', 'C:\\x']]);
 });
@@ -124,7 +150,7 @@ test('anything that is not ONE absolute path answers empty', async () => {
     says(child, output);
 
     assert.equal(
-      await translateWindowsPath('Ubuntu', 'C:\\x', 1_000, spawn),
+      await translateWindowsPath('Ubuntu', 'C:\\x', ANSWERS_IN_MS, spawn),
       '',
       `"${output.replace(/\n/g, '\\n')}" was accepted as a path`,
     );
@@ -136,7 +162,7 @@ test('surrounding whitespace is trimmed, because wslpath ends its line', async (
   const { spawn } = spawning(child);
   says(child, '  /mnt/c/Users/me/key  \r\n');
 
-  assert.equal(await translateWindowsPath('Ubuntu', 'C:\\k', 1_000, spawn), '/mnt/c/Users/me/key');
+  assert.equal(await translateWindowsPath('Ubuntu', 'C:\\k', ANSWERS_IN_MS, spawn), '/mnt/c/Users/me/key');
 });
 
 test('a hung translation is refused within the bound, not waited on', async () => {
@@ -192,7 +218,7 @@ test('an exit is reported with its code and what it printed, even a non-zero one
   const { spawn } = spawning(child);
   says(child, 'unknown argument\n', 2);
 
-  assert.deepEqual(await runWslOutcome(['-e', '/x', '--version'], 1_000, spawn), {
+  assert.deepEqual(await runWslOutcome(['-e', '/x', '--version'], ANSWERS_IN_MS, spawn), {
     kind: 'exited',
     code: 2,
     stdout: 'unknown argument\n',
@@ -212,7 +238,7 @@ test('a child that never starts is an exit with no code, not a timeout', async (
   const { spawn } = spawning(child);
   setImmediate(() => child.emit('error', new Error('no wsl.exe')));
 
-  assert.deepEqual(await runWslOutcome(['-l'], 1_000, spawn), { kind: 'exited', code: null, stdout: '' });
+  assert.deepEqual(await runWslOutcome(['-l'], ANSWERS_IN_MS, spawn), { kind: 'exited', code: null, stdout: '' });
 });
 
 test('output that arrives as BYTES is decoded too — the core no longer relies on setEncoding', async () => {
@@ -223,7 +249,7 @@ test('output that arrives as BYTES is decoded too — the core no longer relies 
     child.emit('close', 0);
   });
 
-  assert.deepEqual(await runWslOutcome(['-e', '/x'], 1_000, spawn), { kind: 'exited', code: 0, stdout: 'creds-mcp 0.12.0\n' });
+  assert.deepEqual(await runWslOutcome(['-e', '/x'], ANSWERS_IN_MS, spawn), { kind: 'exited', code: 0, stdout: 'creds-mcp 0.12.0\n' });
 });
 
 test('the running distributions are read from UTF-16, the way wsl -l answers', async () => {
@@ -234,7 +260,7 @@ test('the running distributions are read from UTF-16, the way wsl -l answers', a
     child.emit('close', 0);
   });
 
-  assert.deepEqual(await runningDistros(1_000, spawn), ['Ubuntu']);
+  assert.deepEqual(await runningDistros(ANSWERS_IN_MS, spawn), ['Ubuntu']);
   assert.deepEqual(seen, [['-l', '--running', '-q']], 'asked for the RUNNING ones — listing all would not say which are up');
 });
 
@@ -245,7 +271,7 @@ test('a listing that hangs or fails answers "none running", so nothing is then a
 
   const failed = new FakeChild();
   says(failed, '', 1);
-  assert.deepEqual(await runningDistros(1_000, spawning(failed).spawn), []);
+  assert.deepEqual(await runningDistros(ANSWERS_IN_MS, spawning(failed).spawn), []);
 });
 
 test('a child that prints without end is held to a bounded buffer, not the extension host\'s memory', async () => {
@@ -261,7 +287,7 @@ test('a child that prints without end is held to a bounded buffer, not the exten
     child.emit('close', 0);
   });
 
-  const outcome = await runWslOutcome(['-e', '/x', '--version'], 1_000, spawn);
+  const outcome = await runWslOutcome(['-e', '/x', '--version'], ANSWERS_IN_MS, spawn);
 
   assert.equal(outcome.kind, 'exited');
   const stdout = outcome.kind === 'exited' ? outcome.stdout : '';
@@ -277,5 +303,5 @@ test('a listing that FAILED is told apart from an empty one — "none running" i
 
   const empty = new FakeChild();
   says(empty, '', 0);
-  assert.deepEqual(await listRunning(1_000, spawning(empty).spawn), { kind: 'listed', distros: [] });
+  assert.deepEqual(await listRunning(ANSWERS_IN_MS, spawning(empty).spawn), { kind: 'listed', distros: [] });
 });
