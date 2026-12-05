@@ -170,23 +170,31 @@ export async function dropAbsentKinds(
 ): Promise<void> {
   for (const kind of SECRET_KINDS) {
     if (maps[kind.bundleKey][entityId] === undefined) {
-      await dropOne(chest, kind.key(accountId, entityId), entityId, tellIfCared(tellFor(kind.bundleKey, onKeySlot), cares, entityId));
+      await dropOne(chest, kind.key(accountId, entityId), entityId, tellFor(kind.bundleKey, onKeySlot), cares);
     }
   }
 }
 
-/** `tell` only when someone holds a copy derived from the slot: the others are not told, and the slot is not read to find out. */
-function tellIfCared(tell: KeySlotWritten | undefined, cares: KeySlotCared, entityId: string): KeySlotWritten | undefined {
-  return tell !== undefined && cares(entityId) ? tell : undefined;
+/**
+ * Delete one slot. For the private-key kind (`tell` given) the deletion is ALWAYS told, after it has completed: a read of
+ * the old value that began before it landed must end stale, whether or not anyone held the slot when the apply looked. Only
+ * when someone holds a copy is the slot read first, so a slot that held nothing is not told as a change.
+ */
+async function dropOne(chest: SecretChest, key: string, entityId: string, tell: KeySlotWritten | undefined, cares: KeySlotCared): Promise<void> {
+  if (tell === undefined) {
+    await chest.delete(key);
+    return;
+  }
+  const held = await heldBefore(chest, key, cares(entityId));
+  await chest.delete(key);
+  if (held !== false) {
+    tell(entityId);
+  }
 }
 
-/** Delete one slot; `tell` (given only for the private-key kind, and only when someone cares) hears of it when it held something — a slot never written is no change. */
-async function dropOne(chest: SecretChest, key: string, entityId: string, tell: KeySlotWritten | undefined): Promise<void> {
-  const held = tell !== undefined && (await chest.get(key)) !== undefined;
-  await chest.delete(key);
-  if (held) {
-    tell?.(entityId);
-  }
+/** Whether the slot held a value — `undefined` when it was not read to find out. */
+async function heldBefore(chest: SecretChest, key: string, read: boolean): Promise<boolean | undefined> {
+  return read ? (await chest.get(key)) !== undefined : undefined;
 }
 
 /**
