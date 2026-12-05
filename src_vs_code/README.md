@@ -1284,6 +1284,7 @@ also on the right-click menu where it applies.
   Type… · Move Up · Move Down · View Details · Restore This Version… · Refresh
 - **SSH** — Connect SSH · Toggle SSH (on/off) · Copy Password · Install SSH Key to System
   (~/.ssh) · Add to SSH Agent · Remove from SSH Agent · Ask for Every Use Again · Copy Git Signing Config
+- **Logins** — Copy Login (in the menu of any entry that has a login, as plain text; not cleared later)
 - **One-time codes** — Copy One-Time Code
 - **Websites** — Open Site in Browser (an entry's URL, http and https only; also a button beside the
   URL in *View Details*)
