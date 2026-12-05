@@ -50,13 +50,13 @@ const VERBATIM: readonly string[] = [
   'Next',
 ];
 
-/** Subfolders · a control character · the lines do not wait · our own line seen to finish · without integration every time · a dependency never exits · tmux only detaches · a big folder is asked in parts. (The by-hand `ssh -t <host> …` paragraph and its "local window on Windows" pins left with E2.S1, which replaced that advice with the *Runs over SSH* field.) */
+/** Subfolders · a control character · the lines do not wait · our own line seen to finish · without integration every time · a dependency never exits · tmux only detaches · a big folder is asked in parts · a run takes at most 99 parts. (The by-hand `ssh -t <host> …` paragraph and its "local window on Windows" pins left with E2.S1, which replaced that advice with the *Runs over SSH* field.) */
 const OWN_WORDS: Readonly<Record<HelpLanguage, readonly RegExp[]>> = {
-  en: [/Subfolders are not run/, /control character/, /do not wait for each other/, /typed a line there and saw that command finish/, /without shell integration it asks every time/, /never exits/, /only detaches/, /is asked in parts/],
-  de: [/Unterordner laufen nicht mit/, /Steuerzeichen/, /warten nicht aufeinander/, /Zeile getippt und diesen Befehl hat enden sehen/, /ohne Shell-Integration jedes Mal/, /nie endet/, /trennt sich nur/, /in Teilen gefragt/],
-  es: [/subcarpetas no se ejecutan/, /carácter de control/, /no se esperan entre sí/, /escribió allí una línea y vio terminar ese comando/, /sin integración de shell, cada vez/, /nunca termina/, /solo se desconecta/, /se pregunta en partes/],
-  ru: [/Подпапки не запускаются/, /управляющим символом/, /не ждут друг друга/, /ввело там строку и увидело завершение этой команды/, /без интеграции с оболочкой — каждый раз/, /никогда не завершается/, /только отсоединяется/, /задаётся по частям/],
-  uk: [/Підпапки не запускаються/, /керувальним символом/, /не чекають один на одного/, /ввело там рядок і побачило завершення цієї команди/, /без інтеграції з оболонкою — щоразу/, /ніколи не завершується/, /лише від'єднується/, /ставиться частинами/],
+  en: [/Subfolders are not run/, /control character/, /do not wait for each other/, /typed a line there and saw that command finish/, /without shell integration it asks every time/, /never exits/, /only detaches/, /is asked in parts/, /at most 99 parts/],
+  de: [/Unterordner laufen nicht mit/, /Steuerzeichen/, /warten nicht aufeinander/, /Zeile getippt und diesen Befehl hat enden sehen/, /ohne Shell-Integration jedes Mal/, /nie endet/, /trennt sich nur/, /in Teilen gefragt/, /höchstens 99 Teile/],
+  es: [/subcarpetas no se ejecutan/, /carácter de control/, /no se esperan entre sí/, /escribió allí una línea y vio terminar ese comando/, /sin integración de shell, cada vez/, /nunca termina/, /solo se desconecta/, /se pregunta en partes/, /como máximo 99 partes/],
+  ru: [/Подпапки не запускаются/, /управляющим символом/, /не ждут друг друга/, /ввело там строку и увидело завершение этой команды/, /без интеграции с оболочкой — каждый раз/, /никогда не завершается/, /только отсоединяется/, /задаётся по частям/, /не больше 99 частей/],
+  uk: [/Підпапки не запускаються/, /керувальним символом/, /не чекають один на одного/, /ввело там рядок і побачило завершення цієї команди/, /без інтеграції з оболонкою — щоразу/, /ніколи не завершується/, /лише від'єднується/, /ставиться частинами/, /не більше 99 частин/],
 };
 
 test('every_language_holds_the_labels_and_the_commands_byte_for_byte', () => {

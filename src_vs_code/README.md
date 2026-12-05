@@ -289,7 +289,9 @@ client only detaches, and its session goes on. The lines do not wait for each ot
 has to finish first goes outside the folder, under *Depends on*, and a dependency that never exits
 holds the whole run. One question shows at most 32 lines and 4000 characters, because it has to show
 every line in full, so a bigger folder is asked in parts (`part 1 of 4`): nothing is typed until every
-part is accepted, the run is chosen on the last part, and *Cancel* on any part types nothing. A line too
+part is accepted, the run is chosen on the last part, and *Cancel* on any part types nothing. A run takes
+at most 99 parts: a folder that needs more is refused before the first question, so move some entries into a
+subfolder. A line too
 long for any one question is not run, and the question names it. An entry whose name holds a control
 character is not run. A line set to run over SSH is shown as the
 `ssh … -- user@host '<line>'` it runs. After the question and the dependencies, each such entry connects in

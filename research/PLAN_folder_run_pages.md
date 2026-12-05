@@ -178,9 +178,9 @@ pages). Run `node .agents/conventions/tools/plan-lifecycle.mjs` and the help tes
 
 Built as designed (D1-D9). Deviations, all small:
 
-- **The measure is wider than the plan said.** A part is measured with `(part 9999 of 9999)` AND `This question has 9999 parts`, so a
-  part of a run of two stays 9 characters under the cap (6 from the marker, 3 from the count), not 6. Tests use that slack
-  (`SLACK`) to hit the bound exactly.
+- **The measure is wider than the plan said.** A part is measured with `(part 99 of 99)` AND `This question has 99 parts` (four digits
+  until code round 2, see below), so a part of a run of two stays 3 characters under the cap (2 from the marker, 1 from the count),
+  not 2. Tests use that slack (`SLACK`) to hit the bound exactly.
 - **`beforeAsking(folderName, plan)` lost its `isNew` parameter** (it no longer measures anything); the S5 mutations M17-M21 are retired.
 - **An answer that is not a button of the part ends the click** (planned only for `Next`/dismiss): any non-listed answer, on any part,
   types nothing. Test 17 became `a_part_that_is_not_the_last_never_runs_anything_whatever_it_is_answered`.
@@ -199,6 +199,18 @@ Built as designed (D1-D9). Deviations, all small:
   sentences: they are now ONE list, `disclosures()`, with a placement per item; (3) every probe rendered all the rows left (101 s
   for 1,000 rows of 3,000 characters, now 0.4 s): a probe is limited to the items that can share a part; (0) the doc said the
   whole name once: it is cut at 500 characters with an explicit marker. The `Next` stray-answer check is unchanged.
+- **Code round 2 (coai), five findings, all accepted:** (2) parts were unbounded while packing measured four digits: a run now takes
+  at most `MAX_PARTS` = 99 parts (99 x 32 = 3,168 lines, far past a folder a person keeps in one place), every part is measured with
+  that width, and a run needing more is refused before any question by `partsRefusal` (entry count, the most a run takes, "move some
+  into a subfolder"); `folderPages` throws on such a plan, and packing stops one part past the bound so judging a huge folder stays
+  bounded (the 1,000-row timing test now times the refusal, and a new one times a run of about 90 parts); the five help articles,
+  README and CHANGELOG say it (one own-words regexp per language); (3) packing kept slicing the whole rest per part: it keeps one
+  list and a start index and slices only the bounded window; (4) approving rewrote the trust list once per line: `trustCommands`
+  (`commandTrustBatch.ts`, a new file because `commandTrust.ts` holds a NUL byte that the edit tools refuse) reads once, adds all, and
+  writes once, and `trustAll` uses it (red first: 100 writes against 1); its key is the same literal as `commandTrust.ts`, and the
+  test reads the result through `isCommandTrusted`, so a drift of either would fail; (0) `fitRow` no longer mutates its counters, it
+  returns the next ones; (1) the cancellation test was named for part 2 but cancelled part 3: renamed
+  `cancel_on_the_last_part_after_two_nexts_types_nothing_and_trusts_nothing`, and a real middle-part cancel test added.
 - **The help tests** gained one own-words regexp per language and `part 1 of 4`, `Next` in the verbatim list.
 
 Open: the owner's hand checks above (not run: nothing here drives a native dialog); the `review_code` round; a release (no version
@@ -207,3 +219,4 @@ bump here). Nothing grows.
 ## Changes
 
 - 2026-12-05, plan gate `proceed`, three findings accepted before any code: D7 gained the bounded folder name in the title (a); D6 names every skipped entry in the "nothing to type" notice; D4 has one placement rule for subfolder names (packed across pages). A fourth finding (make the real-window check a release gate) was rejected: the per-page caps are today's shipped caps, and the hand check stays the owner's, not gating.
+- 2026-12-05, code round 2: a bound on the parts (99) with a refusal before any question, one write of the trust list (`commandTrustBatch.ts`), packing over one list and an index, immutable counters in `fitRows`: see Delivery and deviations. The design decisions D1-D9 did not change.

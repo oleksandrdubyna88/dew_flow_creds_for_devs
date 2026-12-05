@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isCommandTrusted } from '../commandTrust';
-import { CHANGED_ROW, CLOSE_AND_RUN, RUN } from '../folderRun';
-import { NEXT } from '../folderRunPages';
+import { CHANGED_ROW, CLOSE_AND_RUN, MAX_FOLDER_LINES, RUN } from '../folderRun';
+import { MAX_PARTS, NEXT } from '../folderRunPages';
 import type { EntityMetadata, TreeNode } from '../types';
 import { FOLDER, FolderWorld, L, T, everyText, folderModals, folderWorld, held, modalNumber, named, session } from './folderWorld';
 import { fakeRoad, sshNode } from './sshRoadWorld';
@@ -60,7 +60,7 @@ test('a_hundred_entries_all_start_when_every_part_is_accepted', async () => {
   assert.equal(typedCount(w), 100);
 });
 
-test('cancel_on_the_second_part_types_nothing_trusts_nothing_and_asks_no_third', async () => {
+test('cancel_on_the_last_part_after_two_nexts_types_nothing_and_trusts_nothing', async () => {
   const w = held(sessions(70));
   const done = w.click();
   (await modalNumber(w, 1)).answer(NEXT);
@@ -75,6 +75,50 @@ test('cancel_on_the_second_part_types_nothing_trusts_nothing_and_asks_no_third',
   assert.equal(isCommandTrusted(w.trust, 'e0', L('e0')), false, 'no line was trusted');
   assert.deepEqual(w.infos, []);
   assert.equal(folderModals(w).length, 3);
+});
+
+test('cancel_on_a_middle_part_types_nothing_trusts_nothing_and_asks_no_next_part', async () => {
+  const w = held(sessions(70));
+  const done = w.click();
+  (await modalNumber(w, 1)).answer(NEXT);
+  const second = await modalNumber(w, 2);
+  assert.ok(second.text.includes('(part 2 of 3)'));
+
+  second.answer(undefined);
+  await done;
+
+  assert.equal(w.terminals.length, 0);
+  assert.equal(isCommandTrusted(w.trust, 'e0', L('e0')), false, 'no line was trusted');
+  assert.deepEqual(w.infos, []);
+  assert.equal(folderModals(w).length, 2, 'the third part is never asked');
+});
+
+test('a_folder_that_needs_more_than_the_most_parts_is_refused_with_no_question_and_nothing_typed', async () => {
+  const count = MAX_PARTS * MAX_FOLDER_LINES + 200;
+  const w = folderWorld(sessions(count));
+
+  await w.click();
+
+  assert.equal(folderModals(w).length, 0, 'no question is asked');
+  assert.equal(w.terminals.length, 0);
+  assert.equal(w.warnings.length, 1);
+  assert.match(w.warnings[0], new RegExp(`${count} entries.*${MAX_PARTS} questions.*move some into a subfolder`, 's'));
+  assert.equal(isCommandTrusted(w.trust, 'e0', L('e0')), false);
+});
+
+test('a_hundred_approved_lines_are_one_write_of_the_trust_list', async () => {
+  const w = folderWorld(sessions(100));
+  const update = w.trust.update;
+  let writes = 0;
+  w.trust.update = (key, value) => {
+    writes += 1;
+    return update(key, value);
+  };
+
+  await w.click();
+
+  assert.equal(typedCount(w), 100);
+  assert.equal(writes, 1);
 });
 
 test('cancel_on_the_first_part_asks_no_second', async () => {

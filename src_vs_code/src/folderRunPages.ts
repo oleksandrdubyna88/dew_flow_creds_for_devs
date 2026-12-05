@@ -1,4 +1,5 @@
 import {
+  FolderNotice,
   FolderPlan,
   FolderRow,
   LineRow,
@@ -24,7 +25,8 @@ import { escapeControl } from './transitSecretReport';
  * every part is accepted; the run is chosen on the LAST part, whose buttons are the single question's own.
  *
  * <p>A question that fits is ONE part and is `folderQuestion`, byte for byte. A part is measured as if its marker were
- * `(part 9999 of 9999)`, so whether a row fits a part does not depend on how many parts there are.</p>
+ * `(part 99 of 99)` (the most parts a run takes, {@link MAX_PARTS}), so whether a row fits a part does not depend on how many parts
+ * there are.</p>
  */
 
 /** The one button of a part that is not the last (the run is chosen on the last part). */
@@ -42,8 +44,16 @@ const shown = escapeControl;
 const TITLE_NAME_MAX = 60;
 const FULL_NAME_MAX = 500;
 
-/** What measures a part: the marker has its widest form, so a part is never longer than its measure. */
-const WIDEST = { part: '9999', total: '9999' } as const;
+/**
+ * The most parts one run is asked in. A person answers every part before anything runs, so the count is bounded: 99 parts hold
+ * three thousand lines, far past any folder a person keeps in one place, and a run that needs more is refused before the first
+ * question ({@link partsRefusal}) with the way out (move some entries into a subfolder). The bound is also what lets every part be
+ * measured with a marker of two digits.
+ */
+export const MAX_PARTS = 99;
+
+/** What measures a part: the marker has the width of the most parts, so a part is never longer than its measure. */
+const WIDEST = { part: String(MAX_PARTS), total: String(MAX_PARTS) } as const;
 
 interface Mark {
   readonly part: string;
@@ -84,33 +94,82 @@ export function fitRows(folderName: string, plan: FolderPlan, isNew: (row: LineR
   if (fitsWhole(folderName, plan, isNew)) {
     return plan;
   }
-  const context = contextOf(folderName, plan, isNew);
-  const seen = { run: 0, open: 0 };
-  const rows = plan.rows.map((row) => fitRow(context, row, seen));
+  const rows = fitAll(contextOf(folderName, plan, isNew), plan.rows);
   return rows.some((row, i) => row !== plan.rows[i]) ? { ...plan, rows } : plan;
 }
 
-/**
- * The row as it stays, or as a not-run row when its line cannot fit a part by itself. It is judged at the number it would have
- * were every row before it kept (`seen` counts them, dropped or not): a row numbered `10.` is a character longer than one
- * numbered `1.`, and dropping rows only lowers a number, so a row that passes here fits wherever packing puts it.
- */
-function fitRow(context: Context, row: FolderRow, seen: { run: number; open: number }): FolderRow {
-  if (row.kind === 'notRun') {
-    return row;
-  }
-  const before = seen[row.kind];
-  seen[row.kind] += 1;
-  return fitsAlone(context, row, before) ? row : tooLong(row);
+/** How many line rows of each section come before a row (counted whether kept or dropped). */
+interface Seen {
+  readonly run: number;
+  readonly open: number;
 }
 
-/** The questions to ask, in order: one when the whole question fits. Needs a plan that went through {@link fitRows}. */
+/** A row as it stays, and the counts for the row after it. */
+interface Fitted {
+  readonly row: FolderRow;
+  readonly seen: Seen;
+}
+
+function fitAll(context: Context, rows: readonly FolderRow[]): readonly FolderRow[] {
+  const fitted: FolderRow[] = [];
+  let seen: Seen = { run: 0, open: 0 };
+  for (const row of rows) {
+    const next = fitRow(context, row, seen);
+    fitted.push(next.row);
+    seen = next.seen;
+  }
+  return fitted;
+}
+
+/**
+ * The row as it stays, or as a not-run row when its line cannot fit a part by itself, with the counts for the next row. It is
+ * judged at the number it would have were every row before it kept (`seen` counts them, dropped or not): a row numbered `10.` is a
+ * character longer than one numbered `1.`, and dropping rows only lowers a number, so a row that passes here fits wherever packing
+ * puts it.
+ */
+function fitRow(context: Context, row: FolderRow, seen: Seen): Fitted {
+  if (row.kind === 'notRun') {
+    return { row, seen };
+  }
+  return { row: fitsAlone(context, row, seen[row.kind]) ? row : tooLong(row), seen: { ...seen, [row.kind]: seen[row.kind] + 1 } };
+}
+
+/**
+ * What stops a run that would need more than {@link MAX_PARTS} parts, said before any question: how many entries it has, the most
+ * a run takes, and the way out. `undefined` when the run fits (one question, or at most {@link MAX_PARTS} parts). Needs a plan that
+ * went through {@link fitRows}.
+ */
+export function partsRefusal(folderName: string, plan: FolderPlan, isNew: (row: LineRow) => boolean): FolderNotice | undefined {
+  if (fitsWhole(folderName, plan, isNew)) {
+    return undefined;
+  }
+  const context = contextOf(folderName, plan, isNew);
+  return packed(context, plan).length > MAX_PARTS ? { text: tooManyParts(context, lineRows(plan).length), warning: true } : undefined;
+}
+
+function tooManyParts(context: Context, entries: number): string {
+  return (
+    `"${context.titleName}" has ${entries} entries with a line, which would take more than ${MAX_PARTS} questions, the most one run asks ` +
+    `(a question holds at most ${MAX_FOLDER_LINES} lines and ${MAX_QUESTION_CHARACTERS} characters, all of them shown). Nothing ran. ` +
+    'To run them, move some into a subfolder and run each folder.'
+  );
+}
+
+/** The parts, stopping at one more than {@link MAX_PARTS}: that is already too many, and the work stays bounded. */
+function packed(context: Context, plan: FolderPlan): readonly Chunk[] {
+  return pack(context, itemsOf(plan), MAX_PARTS + 1);
+}
+
+/** The questions to ask, in order: one when the whole question fits. Needs a plan that went through {@link fitRows} and {@link partsRefusal}. */
 export function folderPages(folderName: string, plan: FolderPlan, isNew: (row: LineRow) => boolean): readonly FolderPage[] {
   if (fitsWhole(folderName, plan, isNew)) {
     return [{ text: folderQuestion(folderName, plan, isNew), buttons: folderButtons(plan) }];
   }
   const context = contextOf(folderName, plan, isNew);
-  const chunks = pack(context, itemsOf(plan));
+  const chunks = packed(context, plan);
+  if (chunks.length > MAX_PARTS) {
+    throw new Error(`a run that needs more parts than the most one asks (${MAX_PARTS}) reached the pages: partsRefusal must run first`);
+  }
   return chunks.map((chunk, i) => {
     const last = i === chunks.length - 1;
     return { text: render(context, chunk, { part: String(i + 1), total: String(chunks.length) }, last), buttons: last ? folderButtons(plan) : [NEXT] };
@@ -194,44 +253,51 @@ function render(context: Context, chunk: { readonly items: readonly Item[]; read
  * Consecutive parts, as many items on each as both caps allow. The last part carries the tail (what the run does and what the
  * closing button does); when the tail does not fit with the items left, it is a part of its own with no line on it.
  */
-function pack(context: Context, items: readonly Item[]): readonly Chunk[] {
+function pack(context: Context, items: readonly Item[], limit: number): readonly Chunk[] {
   const chunks: Chunk[] = [];
-  let rest = items;
+  let from = 0;
   let offsets: Offsets = { run: 0, open: 0 };
-  while (!closes(context, { items: rest, offsets })) {
-    const next = nextChunk(context, rest, offsets);
+  while (chunks.length < limit && !closes(context, items, from, offsets)) {
+    const next = nextChunk(context, items, from, offsets);
     chunks.push(next.chunk);
-    offsets = { run: offsets.run + count(next.chunk.items, 'run'), open: offsets.open + count(next.chunk.items, 'open') };
-    rest = next.rest;
+    offsets = advance(offsets, next.chunk.items);
+    from += next.size;
   }
-  chunks.push({ items: rest, offsets });
-  return chunks;
+  return chunks.length < limit ? [...chunks, { items: items.slice(from), offsets }] : chunks;
 }
 
-function count(items: readonly Item[], kind: 'run' | 'open'): number {
-  return items.filter((item) => item.kind === kind).length;
+/** The numbers the next part of each section continues from, once `taken` is on a part. */
+function advance(offsets: Offsets, taken: readonly Item[]): Offsets {
+  const count = (kind: 'run' | 'open'): number => taken.filter((item) => item.kind === kind).length;
+  return { run: offsets.run + count('run'), open: offsets.open + count('open') };
 }
 
-/** Whether what is left, with the tail, is one part within both caps (nothing left is the tail alone, which always fits). */
-function closes(context: Context, chunk: Chunk): boolean {
-  const { items } = chunk;
-  return items.length === 0 || (probeLimit(items) === items.length && withinCaps(render(context, chunk, WIDEST, true), lineCount(items)));
+/** Whether what is left from `from`, with the tail, is one part within both caps (nothing left is the tail alone, which always fits). */
+function closes(context: Context, items: readonly Item[], from: number, offsets: Offsets): boolean {
+  const left = items.length - from;
+  if (left === 0) {
+    return true;
+  }
+  const rest = items.slice(from, from + probeLimit(items, from));
+  return rest.length === left && withinCaps(render(context, { items: rest, offsets }, WIDEST, true), lineCount(rest));
 }
 
 /**
- * How many of the first items could possibly share one part, so that no probe renders more than a part can hold (rendering
+ * How many of the items from `from` on could possibly share one part, so that no probe renders more than a part can hold (rendering
  * everything left for every part is quadratic): their bare text is within the character cap and they hold at most the line cap.
- * One at least, so that an item that fits no part alone still reaches {@link fitted}.
+ * One at least, so that an item that fits no part alone still reaches {@link fitted}. The scan stops at the first item over a cap.
  */
-function probeLimit(rest: readonly Item[]): number {
+function probeLimit(items: readonly Item[], from: number): number {
   let characters = 0;
   let lines = 0;
-  const over = rest.findIndex((item) => {
-    characters += bareLength(item);
-    lines += lineCount([item]);
-    return characters > MAX_QUESTION_CHARACTERS || lines > MAX_FOLDER_LINES;
-  });
-  return over < 0 ? rest.length : Math.max(over, 1);
+  for (let i = from; i < items.length; i += 1) {
+    characters += bareLength(items[i]);
+    lines += lineCount([items[i]]);
+    if (characters > MAX_QUESTION_CHARACTERS || lines > MAX_FOLDER_LINES) {
+      return Math.max(i - from, 1);
+    }
+  }
+  return items.length - from;
 }
 
 /** Less than or equal to what the item takes in a part, whatever else is on it: its own words, unescaped. */
@@ -239,22 +305,24 @@ function bareLength(item: Item): number {
   return 'row' in item ? item.row.name.length + item.row.line.length : item.name.length;
 }
 
-/** The next part that is not the last, and what is left: at least one item goes (one that fits no part alone is cut first). */
-function nextChunk(context: Context, rest: readonly Item[], offsets: Offsets): { readonly chunk: Chunk; readonly rest: readonly Item[] } {
-  const taken = largestPrefix(context, rest, offsets);
-  const items = taken === 0 ? [fitted(context, rest[0], offsets), ...rest.slice(1)] : rest;
-  const size = Math.max(taken, 1);
-  return { chunk: { items: items.slice(0, size), offsets }, rest: items.slice(size) };
+/** The next part that is not the last, and how many items it takes from `from`: at least one (one that fits no part alone is cut first). */
+function nextChunk(context: Context, items: readonly Item[], from: number, offsets: Offsets): { readonly chunk: Chunk; readonly size: number } {
+  const taken = largestPrefix(context, items, from, offsets);
+  const onPart = taken === 0 ? [fitted(context, items[from], offsets)] : items.slice(from, from + taken);
+  return { chunk: { items: onPart, offsets }, size: onPart.length };
 }
 
-/** How many of the first items one part (not the last) can hold: adding an item never shortens a part, so this is a bisection. */
-function largestPrefix(context: Context, rest: readonly Item[], offsets: Offsets): number {
+/**
+ * How many of the items from `from` on one part (not the last) can hold: adding an item never shortens a part, so this is a
+ * bisection, and no probe holds more than the bounded window of {@link probeLimit}.
+ */
+function largestPrefix(context: Context, items: readonly Item[], from: number, offsets: Offsets): number {
   const fits = (count: number): boolean => {
-    const items = rest.slice(0, count);
-    return withinCaps(render(context, { items, offsets }, WIDEST, false), lineCount(items));
+    const onPart = items.slice(from, from + count);
+    return withinCaps(render(context, { items: onPart, offsets }, WIDEST, false), lineCount(onPart));
   };
   let low = 0;
-  let high = probeLimit(rest);
+  let high = probeLimit(items, from);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     if (fits(mid)) {

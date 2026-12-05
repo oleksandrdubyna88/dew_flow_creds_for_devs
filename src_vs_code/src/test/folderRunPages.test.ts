@@ -20,14 +20,15 @@ import {
   lineRows,
   planFolderRun,
 } from '../folderRun';
-import { FolderPage, NEXT, fitRows, folderPages } from '../folderRunPages';
+import { FolderPage, MAX_PARTS, NEXT, fitRows, folderPages, partsRefusal } from '../folderRunPages';
 import { EntityMetadata, TreeNode } from '../types';
 
 /**
  * The pages of a folder run that is too big for one question (#430): the pure half, importing no `vscode`.
  *
- * <p>A page is measured as if its marker had four digits on each side (`(part 9999 of 9999)`), so a page of a run of at most nine
- * parts stays {@link SLACK} characters under the cap: that makes a row's fit independent of how many parts there are.</p>
+ * <p>A page is measured as if its marker had the digits of the most parts a run takes ({@link MAX_PARTS}: `(part 99 of 99)`), so a
+ * page of a run of at most nine parts stays {@link SLACK} characters under the cap: that makes a row's fit independent of how many
+ * parts there are.</p>
  */
 
 const FACTS: FolderFacts = { shellRefusal: () => undefined, isOpen: () => false, lookup: () => undefined };
@@ -35,10 +36,10 @@ const FACTS: FolderFacts = { shellRefusal: () => undefined, isOpen: () => false,
 const never = (): boolean => false;
 
 /**
- * What a part of two leaves unused against the four-digit measure: the marker `(part 1 of 2)` against `(part 9999 of 9999)`, and the
- * count in `This question has 2 parts.` against `9999`.
+ * What a part of two leaves unused against the measure of the most parts: the marker `(part 1 of 2)` against `(part 99 of 99)`, and
+ * the count in `This question has 2 parts.` against `99`.
  */
-const SLACK = '(part 9999 of 9999)'.length - '(part 1 of 2)'.length + ('9999'.length - '2'.length);
+const SLACK = '(part 99 of 99)'.length - '(part 1 of 2)'.length + ('99'.length - '2'.length);
 
 function term(name: string, command: string, extra: Partial<EntityMetadata> = {}): TreeNode {
   const details: EntityMetadata = { id: name, name, isSshEnabled: false, isTerminal: true, command, commandArgs: [], ...extra };
@@ -305,6 +306,44 @@ test('a_line_that_fits_as_number_one_but_not_as_number_thirty_three_in_its_secti
   assertWithinBothCaps(asked.pages);
 });
 
+test('a_run_that_needs_more_than_the_most_parts_is_refused_before_any_question_with_the_numbers_and_the_way_out', () => {
+  const children = many(MAX_PARTS * MAX_FOLDER_LINES + 200);
+  const plan = fitRows('F', planFolderRun(children, FACTS), never);
+
+  const refusal = partsRefusal('F', plan, never);
+
+  assert.ok(refusal, 'a refusal is given');
+  assert.equal(refusal.warning, true);
+  assert.ok(refusal.text.includes(`${children.length} entries`), refusal.text);
+  assert.ok(refusal.text.includes(`${MAX_PARTS} questions`), refusal.text);
+  assert.match(refusal.text, /Nothing ran/);
+  assert.match(refusal.text, /move some into a subfolder/);
+  assert.throws(() => folderPages('F', plan, never), /more parts than/, 'the pages are not made past the limit');
+});
+
+test('a_run_of_a_hundred_entries_is_far_from_the_limit_and_is_not_refused', () => {
+  const plan = fitRows('F', planFolderRun(many(100), FACTS), never);
+
+  assert.equal(partsRefusal('F', plan, never), undefined);
+  assert.equal(folderPages('F', plan, never).length, 4);
+});
+
+test('a_question_that_fits_is_never_refused_for_parts', () => {
+  const plan = fitRows('F', planFolderRun(many(3), FACTS), never);
+
+  assert.equal(partsRefusal('F', plan, never), undefined);
+});
+
+test('a_run_at_the_most_parts_is_asked_and_every_page_is_measured_with_the_marker_of_the_most_parts', () => {
+  const plan = fitRows('F', planFolderRun(many(MAX_PARTS * MAX_FOLDER_LINES - MAX_FOLDER_LINES), FACTS), never);
+
+  assert.equal(partsRefusal('F', plan, never), undefined);
+  const pages = folderPages('F', plan, never);
+  assert.ok(pages.length <= MAX_PARTS, `${pages.length} parts`);
+  assert.ok(pages[pages.length - 1].text.startsWith(`Run the entries of "F"? (part ${pages.length} of ${pages.length})`));
+  assertWithinBothCaps(pages);
+});
+
 test('the_single_question_and_the_last_part_carry_the_same_disclosures', () => {
   const facts: FolderFacts = { ...FACTS, isOpen: (name) => name.startsWith('o') };
   const yes = (): boolean => true;
@@ -326,14 +365,26 @@ test('the_single_question_and_the_last_part_carry_the_same_disclosures', () => {
   big.pages.slice(0, -1).forEach((page) => assert.ok(page.text.includes(READ_EACH_LINE) && !page.text.includes(NOT_AWAITED)));
 });
 
-test('a_large_input_is_packed_in_bounded_work', () => {
+test('a_large_input_that_is_refused_for_its_parts_is_judged_in_bounded_work', () => {
   const rows = Array.from({ length: 1000 }, (_, i) => term(`e${i}`, `x${i}${'y'.repeat(3000)}`));
   const started = process.hrtime.bigint();
 
-  const { pages } = ask(rows);
+  const plan = fitRows('F', planFolderRun(rows, FACTS), never);
+  const refusal = partsRefusal('F', plan, never);
 
   const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(pages.length >= 1000, 'one row on each part, and the tail on the last or on a part of its own');
-  assertWithinBothCaps(pages);
+  assert.ok(refusal, 'one row on each part is a thousand parts: refused');
   assert.ok(milliseconds < 4000, `${Math.round(milliseconds)} ms for 1000 rows of 3000 characters`);
+});
+
+test('a_large_input_within_the_most_parts_is_packed_in_bounded_work', () => {
+  const rows = Array.from({ length: 40 }, (_, i) => term(`e${i}`, `x${i}${'y'.repeat(3000)}`));
+  const started = process.hrtime.bigint();
+
+  const { pages } = ask([...rows, ...many(1500, 'ls', 'm')]);
+
+  const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(pages.length > 80 && pages.length <= MAX_PARTS, `${pages.length} parts`);
+  assertWithinBothCaps(pages);
+  assert.ok(milliseconds < 4000, `${Math.round(milliseconds)} ms for ${pages.length} parts`);
 });

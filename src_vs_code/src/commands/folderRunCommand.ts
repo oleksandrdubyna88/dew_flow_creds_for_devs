@@ -26,7 +26,7 @@ import {
   settleRow,
   sshStopped,
 } from '../folderRun';
-import { FolderPage, fitRows, folderPages } from '../folderRunPages';
+import { FolderPage, fitRows, folderPages, partsRefusal } from '../folderRunPages';
 import { entryOpenRefusal, liveTerminalsOfEntry } from '../pinnedTerminal';
 import type { RemotePlan } from '../remoteLaunch';
 import { OwnedSessions, linkedNow, ownedSessions, recheckedLine } from '../sshRoad';
@@ -149,7 +149,7 @@ async function oneAtATime(folder: Folder, run: () => Promise<void>): Promise<voi
 async function planAndAsk(host: RunCommandsHost, folder: Folder): Promise<void> {
   const isNew = (row: LineRow): boolean => !isCommandTrusted(host.context.globalState, row.id, row.line);
   const plan = fitRows(folder.name, planFolderRun(host.storage.getChildren(folder.accountId, folder.id), factsOf(host, folder)), isNew);
-  const stop = beforeAsking(folder.name, plan);
+  const stop = beforeAsking(folder.name, plan) ?? partsRefusal(folder.name, plan, isNew);
   if (stop === undefined) {
     await ask(host, folder, plan, isNew);
   } else {

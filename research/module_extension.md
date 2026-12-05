@@ -2239,8 +2239,10 @@ included); both numbers are chosen, not measured: from memory a native dialog do
 A folder over either is NOT refused (#430, `PLAN_folder_run_pages.md`): `folderRunPages.ts` (pure) asks it in parts. `folderPages`
 tries the whole question (`folderQuestion`) first; when it fits it is the one question, byte for byte. Otherwise the items (the `run`
 rows, the `open` rows, the not-run rows, the subfolder names, in that order) are packed greedily and consecutively, each part within
-both caps as rendered, measured with a four-digit marker (`(part 9999 of 9999)`) so that whether a row fits does not depend on the
-number of parts. A part is titled `Run the entries of "F"? (part 2 of 4)` and says that nothing is typed until every part is accepted;
+both caps as rendered, measured with the marker of the most parts a run takes (`MAX_PARTS` = 99, `(part 99 of 99)`) so that whether a row
+fits does not depend on the number of parts. A run that would need more than `MAX_PARTS` is refused before the first question by
+`partsRefusal` (the entries it has, the most a run takes, "move some into a subfolder"), and `folderPages` throws on such a plan; the
+packing stops at one part past the bound, so judging a huge folder stays bounded. A part is titled `Run the entries of "F"? (part 2 of 4)` and says that nothing is typed until every part is accepted;
 each carries `READ_EACH_LINE` and the `(new)` note for its own lines; a section's numbering continues across parts (33 starts the second
 part of a run of 40). What a question says besides its lines is ONE list, `disclosures()` in `folderRun.ts`, each item with its placement
 (`everyPage` or `lastPage`); the single question and every part are written from it, so a sentence added there reaches both. The last part
@@ -2248,8 +2250,11 @@ alone carries `NOT_AWAITED`, the closing paragraph and, for a part, the sentence
 when the folder's name was cut in the title at 60 characters, the last part also gives the name once, itself cut at 500 characters with
 an explicit `… (N more characters)`. When that tail does not fit with the items left, it is a part of its own with no line on it.
 `fitRows` judges a row at the number it would have in its section (`10.` is a character longer than `1.`), so a row that passes it fits
-wherever packing puts it and packing never throws; each probe renders only as many items as can share a part (`probeLimit`), so the work
-is linear in the number of parts rather than quadratic in the rows left.
+wherever packing puts it and packing never throws; each probe renders only as many items as can share a part (`probeLimit`), over one
+list and a start index (no copy of what is left per part), so the work is linear in the number of parts rather than quadratic in the
+rows left. Approving writes the trust list once: `trustAll` hands every line to `trustCommands` (`commandTrustBatch.ts`), which reads
+the list once, adds the fingerprints not already on it and writes once (nothing new, no write), where a write per line would rewrite
+the whole list a hundred times for a hundred sessions.
 The earlier parts offer `Next`, the last the single question's buttons: the run is chosen once, on the last part. `fitRows` runs before
 the question: a row whose line alone on a part still exceeds 4,000 characters becomes a not-run row (`its line is N characters, too long
 to show in one question`), never cut, never typed; if every line row goes, `beforeAsking` reports the names and reasons with no modal
