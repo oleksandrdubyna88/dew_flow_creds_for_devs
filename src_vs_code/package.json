@@ -823,6 +823,11 @@
         "icon": "$(circle-slash)"
       },
       {
+        "command": "credSshManager.resumeAgentPrompts",
+        "title": "Resume SSH Agent Prompts",
+        "category": "CredsForDevs"
+      },
+      {
         "command": "credSshManager.copyGitSigningConfig",
         "title": "Copy Git Signing Config",
         "category": "CredsForDevs"
@@ -1615,6 +1620,11 @@
         {
           "command": "credSshManager.askEveryUseAgain",
           "when": "view == credSshManagerView && viewItem =~ /:signwindow/",
+          "group": "2_actions@13"
+        },
+        {
+          "command": "credSshManager.resumeAgentPrompts",
+          "when": "view == credSshManagerView && viewItem =~ /:promptspaused/",
           "group": "2_actions@13"
         },
         {
