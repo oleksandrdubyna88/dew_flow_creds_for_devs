@@ -1,10 +1,9 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NO_WINDOWS, carryWindows } from '../allowWindows';
-import { privateKeySecretKey } from '../secretKeys';
 import { stored } from '../storedSecret';
-import { assertNoKeyMaterialLogged, realPrivateKey, SIGNED_BYTES } from './sshAgentWorld';
-import { ACCOUNT, Rig, rig } from './unloadRig';
+import { assertNoKeyMaterialLogged, realPrivateKey } from './sshAgentWorld';
+import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
 
 /**
  * #257: a key whose entry is deleted, trashed or given another key leaves the SSH agent, and a replacement is read again
@@ -14,11 +13,6 @@ import { ACCOUNT, Rig, rig } from './unloadRig';
  * <p>"Signs nothing" always means the key OBJECT the server held before the write: a holder that kept the object (a
  * prompt open meanwhile) must not be able to sign with it, whatever happens to the entry.</p>
  */
-
-const signs = (key: { sign(data: Buffer, flags: number): Buffer | undefined } | undefined): boolean => key?.sign(SIGNED_BYTES, 0) !== undefined;
-const slotOf = (id: string): string => privateKeySecretKey(ACCOUNT, id);
-const marked = (r: Rig, id: string): boolean | undefined => r.storage.getNode(ACCOUNT, id)?.details?.sshAgent;
-const windowOpen = (r: Rig, id: string): boolean => Object.keys(r.agent.windowsFor(ACCOUNT, id)).length > 0;
 
 test('U1 deleting a served key entry unloads it: its object signs nothing, and the agent stops with the last key', async () => {
   const r = await rig();
@@ -329,12 +323,13 @@ test('U17 the storage names what a write touched: the key slot of one entry, a w
 
   await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey()));
   await r.storage.updateNodeFields(ACCOUNT, 'k', { name: 'n' });
-  await r.storage.importBundle(ACCOUNT, await r.storage.exportBundle(ACCOUNT));
+  const bundle = await r.storage.exportBundle(ACCOUNT);
+  await r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: { ...bundle.privateKeys, k: realPrivateKey() } });
   r.keychain.foreignWrite('x:sshPrivateKey');
 
-  assert.ok(seen.includes('k||'), `the slot write names the entry: ${seen.join(' ; ')}`);
+  assert.equal(seen.filter((line) => line === 'k||').length, 2, `the slot write and the apply that changed it name the entry: ${seen.join(' ; ')}`);
   assert.ok(seen.includes('||'), 'a tree write names nothing');
-  assert.ok(seen.includes('|whole|'), 'an apply says whole');
+  assert.ok(!seen.includes('|whole|'), 'an apply names the slots it wrote, never the whole profile');
   assert.ok(seen.includes('||x:sshPrivateKey'), 'a foreign keychain write names its key');
 });
 

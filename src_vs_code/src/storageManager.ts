@@ -356,6 +356,7 @@ export class StorageManager implements vscode.Disposable {
     for (const key of [nodesKey, tombstonesKey, horizonKey]) {
       await this.globalState.update(key(accountId), undefined);
     }
+    this.touch(accountId, WHOLE_PROFILE); // a removal a killed window left half-done ends here too, and the agent hears it (#257)
   }
 
   /** Delete one key and mark the profile changed — the three lines every `deleteX` was. */
@@ -942,6 +943,14 @@ export class StorageManager implements vscode.Disposable {
   }
 
   private async applyBundle(accountId: string, incoming: BackupBundle): Promise<void> {
+    try {
+      await this.applyChecked(accountId, incoming);
+    } finally {
+      this.touch(accountId); // however it ended: whoever serves a key checks the tree as it now is (#257)
+    }
+  }
+
+  private async applyChecked(accountId: string, incoming: BackupBundle): Promise<void> {
     // The trust boundary. Every id in this bundle came from OUTSIDE — a restored backup file,
     // or whatever can write the sync location — and an id is concatenated into a SecretStorage
     // key and into a file name. One that could break either is renamed before it enters the
@@ -952,7 +961,8 @@ export class StorageManager implements vscode.Disposable {
     // Rule A applied to a restore (`orphanSweep.ts`); this path had it backwards in BOTH halves.
     // Vanished ids come from the OLD tree, which after `saveNodes` is no longer there to iterate.
     const before = this.getNodes(accountId).filter((n) => n.type === 'entity').map((n) => n.id);
-    await storeSecretMaps(this.secrets, accountId, maps);
+    const keySlot = (entityId: string): void => this.touch(accountId, { entityId }); // each private-key slot, the moment it is written (#257)
+    await storeSecretMaps(this.secrets, accountId, maps, keySlot);
     // Rule B, with a LOCAL record rather than a tombstone — `pendingCleanup.ts` says why both shapes of tombstone were wrong here.
     // Ids this bundle drops are recorded; ids it CARRIES stop waiting to be swept — one write, and it
     // lands HERE rather than before the secrets because no sweep can run beside this apply any more,
@@ -961,26 +971,16 @@ export class StorageManager implements vscode.Disposable {
     const vanishing = before.filter((id) => !kept.has(id));
     const port = this.cleanupPort();
     await port.write(markSecretsPending(clearSecretsPending(port.read(), accountId), accountId, vanishing));
-    await this.saveNodes(
-      accountId,
-      bundle.nodes.map((n) => ({ ...n, children: undefined })),
-    );
-    await dropVanishedSecrets(this.secrets, accountId, before, maps);
+    await this.saveNodes(accountId, bundle.nodes.map((n) => ({ ...n, children: undefined })));
+    await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it
     await port.write(clearSecretsPending(port.read(), accountId));
 
     // Stored notes are authoritative; drop any legacy plaintext copy.
-    await this.saveNodes(
-      accountId,
-      this.getNodes(accountId).map((n) =>
-        n.details?.notes !== undefined
-          ? { ...n, details: { ...n.details, notes: undefined } }
-          : n,
-      ),
-    );
+    const unnoted = this.getNodes(accountId).map((n) => (n.details?.notes !== undefined ? { ...n, details: { ...n.details, notes: undefined } } : n));
+    await this.saveNodes(accountId, unnoted);
     await this.setTombstones(accountId, bundle.tombstones ?? {});
     await this.setHorizon(accountId, bundle.horizon ?? {});
-    this.touch(accountId, WHOLE_PROFILE); // secrets and tree are final now: whoever serves a key from them may check it
   }
 
   // ---------- helpers ----------

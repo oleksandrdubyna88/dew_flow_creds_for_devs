@@ -1,7 +1,8 @@
 import { ALLOW_WINDOW } from '../agentConsent';
 import { EntityMetadata, TreeNode } from '../types';
 import { StoredSecret, stored } from '../storedSecret';
-import { FakeServer, World, agentEnv, realPrivateKey, storageDir, watchSecret, world } from './sshAgentWorld';
+import { privateKeySecretKey } from '../secretKeys';
+import { FakeServer, SIGNED_BYTES, World, agentEnv, realPrivateKey, storageDir, watchSecret, world } from './sshAgentWorld';
 import { sharedMemento, storageManagerOver } from './twoWindowsWorld';
 
 /**
@@ -13,6 +14,15 @@ import { sharedMemento, storageManagerOver } from './twoWindowsWorld';
  */
 
 export const ACCOUNT = 'a1';
+
+/** Whether this key object can still sign — the one thing "unloaded" must mean. */
+export const signs = (key: { sign(data: Buffer, flags: number): Buffer | undefined } | undefined): boolean => key?.sign(SIGNED_BYTES, 0) !== undefined;
+/** The keychain slot of an entry's private key. */
+export const slotOf = (id: string): string => privateKeySecretKey(ACCOUNT, id);
+/** The persisted "serve at start" mark of an entry. */
+export const marked = (r: Rig, id: string): boolean | undefined => r.storage.getNode(ACCOUNT, id)?.details?.sshAgent;
+/** Whether any allow window of the entry's key is open. */
+export const windowOpen = (r: Rig, id: string): boolean => Object.keys(r.agent.windowsFor(ACCOUNT, id)).length > 0;
 
 /** What the suites ask of the storage. */
 export interface RigStorage {
