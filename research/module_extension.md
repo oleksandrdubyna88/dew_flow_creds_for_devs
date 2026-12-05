@@ -6186,8 +6186,9 @@ any other build for a before/after.
   share, and now also on a pulled sync. Both caches are swapped at the end of the walk, not
   cleared at the start, so a repaint mid-walk never shows a tree with every flag off.
   `getTreeItem` is synchronous now. Since issue #104 the same walk fills `urlIds` (`:url`, *Open Site
-  in Browser*) — one more keychain read per CREDENTIAL, the only kind whose save writes a URL; the
-  three sets are swapped in together (`FLAG_SETS`).
+  in Browser*) — one more keychain read per CREDENTIAL, the only kind whose save writes a URL; since
+  issue #242 the same read also fills `loginIds` (`:login`, *Copy Login*); the sets are swapped in
+  together (`FLAG_SETS`).
 - **C2 — debounce + `FilterMemo`.** `setSearchQuery` applies the term synchronously (so
   Escape-restore cannot be overtaken by a late keystroke) and coalesces the repaint by 50 ms.
   Within a render, `FilterMemo` (in `treeSearch.ts`, pure) remembers per-term subtree verdicts
@@ -7792,6 +7793,28 @@ rules:
   which reads the fields of credentials only and offers a PIN-protected credential unread. The command
   re-reads the CURRENT url through the same PIN gate the viewer uses (`openEntrySite`), so a URL a sync
   changed since the walk is judged as it is now, and an entry that turns out to have none says so.
+- **One PIN door, in a file of its own.** The gate-then-read of the fields record is `entryFieldsDoor.openedEntryFields`;
+  *Open Site in Browser* and *Copy Login* (issue #242) both read through it, and the reader-boundary test lists it as the one
+  `door`.
+
+### Copy Login (issue #242)
+
+The row's menu offers *Copy Login* (`credSshManager.copyLogin`, group `2_actions@3` beside *Copy Password*, hidden from the
+palette) on a row wearing `:login`. The token is emitted by `entityContextValue` after `:pwd`/`:url`, from two sources, one per
+place a login lives (`entryLogin.ts`, pure):
+
+| Kind | Where the login is | Where the row learns it |
+|---|---|---|
+| ssh, vpn (and any record with a non-blank `user`) | the plain `user` of the record | `plainLogin(details)` — no keychain read |
+| credential | the keychain's login-and-URL record (`fields.login`) | the flag walk's `loginIds`, from the SAME one read per credential that fills `urlIds`; a PIN-protected credential is offered unread, as `:url` is |
+
+The click (`copyLogin.copyEntryLogin`) copies `fields.login` for a credential — through the entry's PIN door, so a protected
+entry asks first and a declined PIN copies nothing — and the record's `user` for every other kind, which opens nothing. The text
+goes to the clipboard as it is: no timer, because a login is an identifier the viewer shows in the clear (`entityFields.ts`).
+The click reads the STORED node (`storage.getNode`), not the row's element, so a `user` a sync changed since the row was drawn is
+the one copied; the PIN box says `copy its login` (Open Site in Browser passes no purpose, as before). A database has no item: its
+user lives inside the connection string. The menu token is a hint, as `:url` is: an entry that turns out to have no login says so
+(`"<name>" has no login.`).
 
 `cliCommandFor` moved to `cliCommandText.ts` to give `entityViewPage.ts` the line for the row.
 

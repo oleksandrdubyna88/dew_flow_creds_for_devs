@@ -35,6 +35,7 @@ function fake(nodes: readonly { id: string; details?: EntityMetadata }[], bodies
     historyById: new Map<string, RevisionHead[]>(),
     passwordIds: new Set<string>(),
     urlIds: new Set<string>(),
+    loginIds: new Set<string>(),
     invalidConfigIds: new Set<string>(),
     waitingIds: new Set<string>(),
     refresh: () => undefined,

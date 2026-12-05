@@ -5,6 +5,7 @@ import type { ScopeWindows, WindowScope } from './allowWindows';
 import { normalizeTags } from './sshOptions';
 import { EntityMetadata, FolderType, TreeNode } from './types';
 import { canConnectSsh } from './entityKind';
+import { plainLogin } from './entryLogin';
 import { hostIsAField } from './agentKindFields';
 import { canStartVpn } from './vpnLauncher';
 
@@ -159,12 +160,13 @@ function noExportToken(details: EntityMetadata | undefined): string {
 }
 
 /**
- * The two tokens that come from the KEYCHAIN rather than the record — both through the flag walk's
+ * The tokens that come from the KEYCHAIN rather than the record — both through the flag walk's
  * caches, since a row cannot read a secret while it is drawn: `:pwd` (*Copy Password*) and, since
- * issue #104, `:url` (*Open Site in Browser*).
+ * issue #104, `:url` (*Open Site in Browser*) — plus, since issue #242, `:login` (*Copy Login*), which a
+ * credential's stored login earns through the walk and an SSH or VPN entry's `user` earns off the record.
  */
-function secretTokens(hasPassword: boolean, hasUrl: boolean): string {
-  return (hasPassword ? ':pwd' : '') + (hasUrl ? ':url' : '');
+function secretTokens(hasPassword: boolean, hasUrl: boolean, hasLogin: boolean): string {
+  return (hasPassword ? ':pwd' : '') + (hasUrl ? ':url' : '') + (hasLogin ? ':login' : '');
 }
 
 /**
@@ -194,6 +196,7 @@ export function entityContextValue(
    * Live state like `:bridged`, never the persisted `:agenton`.
    */
   signWindowOpen: boolean = false,
+  /** A credential's stored login, per the flag walk (#242) — `:login`, *Copy Login*; an SSH or VPN `user` needs no flag. */ hasLogin: boolean = false,
 ): string {
   let contextValue = trashed ? 'entity:trashed' : 'entity';
   // One named predicate instead of two spellings of "is this SSH?" — the tree used to ask
@@ -238,14 +241,13 @@ export function entityContextValue(
   if (details?.isPayment) {
     contextValue += ':payment';
   }
-  contextValue += secretTokens(hasPassword, hasUrl);
+  contextValue += secretTokens(hasPassword, hasUrl, hasLogin || plainLogin(details) !== undefined);
   // From the plaintext flag, never from SecretStorage: the seed's presence is metadata,
   // the seed is not.
   if (details?.hasTotp === true) {
     contextValue += ':totp';
   }
-  contextValue += mixedToken(details);
-  contextValue += noExportToken(details);
+  contextValue += mixedToken(details) + noExportToken(details);
   // Two tokens, the shape the agent/VPN/bridge pairs use: the menu offers *Protect with a PIN…* or
   // *Remove PIN Protection…*, never both. Read from the METADATA mirror, never from the keychain —
   // a tree row is drawn hundreds of times and a secret read per row per draw is not a tree.

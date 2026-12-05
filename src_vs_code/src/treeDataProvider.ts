@@ -162,6 +162,9 @@ export class CredTreeDataProvider
   /** Entries offered *Open Site in Browser* (#104) — filled by the same walk; a hint, re-judged on use. */
   readonly urlIds = new Set<string>();
 
+  /** Credentials offered *Copy Login* (#242) — the same walk and the same read as `urlIds`; a hint, re-read on use. */
+  readonly loginIds = new Set<string>();
+
   /** Configs whose stored body does not parse. Why it marks the LABEL: `markInvalid` says. */
   readonly invalidConfigIds = new Set<string>();
 
@@ -639,6 +642,7 @@ export class CredTreeDataProvider
       isInTrash(node, (id) => this.storage.getNode(accountId, id)),
       this.urlIds.has(entityKey(accountId, node.id)),
       signWindow !== '',
+      this.loginIds.has(entityKey(accountId, node.id)),
     );
     // Both the kind glyph and — where an agent may reach this entry — the access ladder, because
     // a row has exactly one icon slot. See `entityIcon` for what that costs and why.
