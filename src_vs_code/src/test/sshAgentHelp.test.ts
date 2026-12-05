@@ -2,6 +2,8 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SIGNING_BUTTONS } from '../agentConsent';
+import { RESUME_PROMPTS } from '../sshAgentTexts';
+import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import { HELP_ARTICLES, HELP_LANGUAGES, HelpBody, HelpLanguage, bodyFor } from '../helpContent';
 import { REPO, assertRepoRoot, read } from './repoFiles';
 
@@ -255,4 +257,27 @@ test('no command title, README or help language puts "asks before signing" after
   const commands = (JSON.parse(read(manifest)) as { contributes: { commands: Array<{ title: string }> } }).contributes
     .commands;
   assert.ok(commands.some((command) => command.title === 'Add to SSH Agent'), 'the command is not in the manifest');
+});
+
+/**
+ * H1 (#260): the prompt budget is a behaviour a person meets — a key that stops asking — so every language of the
+ * article names its button and its number, read from the code, and says a window is not affected by it.
+ */
+test('H1 the help names the prompt budget — Resume Prompts and the number of prompts — in every language', () => {
+  const budget = new RegExp(String.raw`(?<!\d)${SSH_PROMPT_BUDGET}(?!\d)`);
+  const minutes = new RegExp(String.raw`(?<!\d)${SSH_BUDGET_WINDOW_MS / 60_000}(?!\d)`);
+  const missing: string[] = [];
+  for (const language of HELP_LANGUAGES) {
+    const text = articleText(SSH_AGENT, language);
+    for (const [what, found] of [
+      [RESUME_PROMPTS, text.includes(RESUME_PROMPTS)],
+      [`the number ${SSH_PROMPT_BUDGET}`, budget.test(text)],
+      [`the number ${SSH_BUDGET_WINDOW_MS / 60_000}`, minutes.test(text)],
+    ] as const) {
+      if (!found) {
+        missing.push(`${SSH_AGENT} (${language}) does not name ${what}`);
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
 });
