@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed from the agent and you are told. A sync that did not change a key leaves it served, a PIN-protected key included.
   A trashed key also loses its *Add to SSH Agent* mark, and a key that was trashed on another machine is no longer served at
   the next start. A trash move made in another VS Code window is noticed at the next sync poll, and at the latest when a
-  signature is asked of the key (#257).
+  signature is asked of the key, and again right before it is made, so a key trashed while its prompt is open signs nothing.
+  The notice for a key let go now says what to do: fix the key, or try *Add to SSH Agent* again (#257).
 - **Every vault lock closes the open entry forms.** When a corporate server deactivated the account, the vaults were locked
   but any open entry form stayed on screen with its text, secret included. Now every lock closes the open forms: the idle
   timer, *Lock Vaults*, a deactivation and any other. The *Lock Vaults* message still says how many forms it closed (#258).
