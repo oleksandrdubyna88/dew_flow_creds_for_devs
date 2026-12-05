@@ -1,8 +1,11 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
+import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
+
+const scope = cleanupScope();
+after(() => scope.close());
 
 /**
  * #257, the sweep behind the fix, left as a test (one-road-in): the SSH agent hears about a private key's slot because every
@@ -78,16 +81,12 @@ test('the scan finds the roads it knows, and the list holds no module the scan d
 
 /** A scratch tree with one file, to prove the scan on a call the first version missed. */
 function scanned(files: Record<string, string>): string[] {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slot-roads-'));
-  try {
-    for (const [name, text] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-      fs.writeFileSync(path.join(dir, name), text);
-    }
-    return slotRoads(dir);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+  const dir = ownedDir(scope, 'slot-roads'); // removed with the file's tests, a failing assertion included
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
   }
+  return slotRoads(dir);
 }
 
 test('the scan sees a call broken over several lines', () => {

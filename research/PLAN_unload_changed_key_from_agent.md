@@ -46,9 +46,11 @@ A rename, a note, a move to another folder and the flag itself change the node b
 (`storageManager.ts:239`): `saveNodes` `:1005` (delete, trash, restore, edit of the node), `putSecret` `:363` and
 `dropSecret` `:354` (the private-key slot), `removeAccount` `:315`. Not patching nine commands: `touch` gets a listener
 set and emits `{ accountId, entityId?, whole? }`. `setPrivateKey` and `deletePrivateKey` pass their `entityId`;
-`applyBundle` emits once more at its end with `whole: true` (secrets and tree both final); the `SecretStorage`
-listener emits the same for a foreign write of a private-key slot. The set is plain TypeScript, no `vscode` (rule 3 of
-`PROJECT.md`); a throwing listener is caught and cannot fail the write.
+`applyBundle` stores only the values that differ and emits `{ entityId }` for each private-key slot it wrote or dropped, right
+after doing so, and ends with a tree event in a `finally` (review S1/S3); `wipeAccountData` emits `whole`; the `SecretStorage`
+listener emits the same for every keychain write (this window's own included). The set is plain TypeScript, no `vscode` (rule 3
+of `PROJECT.md`); a throwing listener is caught and cannot fail the write, stops no other listener, and its failure goes to the
+reporter it subscribed with.
 
 **The agent subscribes once**, in `sshAgentWiring.ts` (`connectAgentToStorage`, next to `connectAgentToLock`; a deleted
 subscription must be a red test, as that file's header says). `SshAgentManager.reconcile(accountId, scope)` runs
@@ -59,22 +61,29 @@ for each loaded key of that account (the account id guards two accounts with one
    Because `touch` runs right after the tree write and before `forgetEntitySecrets`, a delete unloads the key before
    its secret is removed.
 2. **Only when the key slot may have changed** (the event names this entity, `whole`, or a foreign secret event for its
-   slot) — **the key is first RETIRED, synchronously** (F0): revoked, out of the served list, the agent left running, its
-   windows set aside. A request that arrives while the stored key is read is answered by no key. Then one read through the
-   SAME `automaticOpenerFor` that `load` uses (never a prompt), by `load` itself:
-   - same fingerprint → the new object gets the set-aside windows back (`carryWindows`, only after the comparison);
-   - a different, parsable key → a **new generation, which inherits no window**; log + one notice;
-   - absent, unparsable, sealed by an entry PIN, or the read throws (F3: a value that cannot be verified is not served) →
-     the key stays out, the flag is cleared, the reason is logged, one notice.
+   slot) — **the key is first RETIRED, synchronously** (F0): revoked, out of the served list, the agent left running. A
+   request that arrives while the stored key is read is answered by no key. Then one read through the SAME
+   `automaticOpenerFor` that `load` uses (never a prompt), by `load` itself:
+   - a parsable key, **whatever its fingerprint** → a **new generation, which inherits no window** (the plan first carried the
+     windows back for an identical fingerprint; the reviews showed a lock or *Ask for Every Use Again* in the gap could be
+     undone by it, so nothing is carried — see Decisions); one notice when the key differs or a window ended;
+   - absent, unparsable, sealed by an entry PIN, or the read throws or does not answer within `READ_TIMEOUT_MS` (F3: a value
+     that cannot be verified is not served) → the key stays out (and is unloaded, so a late answer is refused), the flag is
+     cleared, the reason is logged, one notice.
 
-   Several events run one after the other (a promise chain); a task that rejects is logged and the chain goes on (F3). A
-   newer event while a key waits is not lost: it bumps the agent's slot counter and the read is taken again (up to 3 times).
+   Each key has its own chain, so a slow key holds no other; a task that rejects is logged and the chain goes on (F3). The
+   chain runs in the async context the reconciler was made in, outside every writer's lease. A newer event while a key waits
+   is not lost: it moves that slot's stamp and the read is taken again (up to 3 times). *Remove from SSH Agent* in the gap
+   drops the waiting re-read and moves the stamp, so the removal is not undone.
 3. **`load` re-checks before `serve`**, in the same turn (no `await` between): the entry is present and outside the Trash,
-   and the slot counter is what it was before the read began (F1: a key read before an edit is never served). `wants`
-   skips the Trash.
+   and the key's stamp (`slotStamps.ts`: writes of THIS slot, whole-profile changes, unloads) is what it was before the read
+   began (F1: a key read before an edit is never served; writes to other keys do not count), and the manager is not disposed.
+   A **signature** asks the same of the entry before it is answered (S3: a Trash move another window made, with no event).
+   `loadMarked` skips the Trash.
 4. **Another window's tree write (F2).** The memento has no change event, so a Trash move made in another VS Code window
    reaches no agent. Checked: the only cross-window tree detection is `changeToken` (`storageManager.ts:227`), which the sync
-   poll calls and which `touch`es on a foreign write — so the event, and this plan, hear it at the next poll. No new channel
+   poll calls and which `touch`es on a foreign write — so the event, and this plan, hear it at the next poll, or at the latest when
+   a signature is asked of the key (S3). No new channel
    is built here; it is the same one #270 asks for. At the next start `wants` skips the Trash.
 
 **Edit: reload, not unload.** Reasons. Security: the reload is a new generation, so no window of the old key carries over,
@@ -92,34 +101,38 @@ person clicks *Add to SSH Agent* again); the alternative is the first open quest
 - **Fail closed:** a deleted, trashed or replaced key cannot sign after the write that removed it. The unload (step 1) and
   the retirement (step 2) are synchronous with the write, so no request in the read's gap is signed by the old key. A key
   read in flight is dropped if the entry vanished or its slot was written meanwhile (step 3).
-- **No window crosses to a DIFFERENT key.** Only a re-read that finds the identical fingerprint gets the windows back.
-- **No secret read added by an unrelated edit.** The event carries ids only. The only secret reads are `refresh`'s, by the
-  same opener as `load`, for a loaded key whose own slot (or a whole-profile apply) changed.
-- **A sync that changes only other entries keeps every key and its window** (U10): it retires and re-reads each served key
-  (a `whole` event cannot say which slots changed), which costs one read per key and a brief gap with no key served.
+- **No window crosses to a new generation, whatever its fingerprint.** A window was a person's answer about the key that
+  was there; a lock or *Ask for Every Use Again* during the read cannot be undone by it.
+- **No secret read added by an unrelated edit.** The event carries ids only. The only secret reads are the re-read's, by the
+  same opener as `load`, for a loaded key whose own slot changed. (The apply compares a value with the keychain's before it
+  stores it; that read is the vault's own, and it runs only in the apply.)
+- **A sync that changes only other entries keeps every key and its window** (U10, S1): the apply stores only values that
+  differ, so an unchanged key — a PIN-protected one included — is never retired.
 - **No flag write from a foreign window's event on a deleted node**; no loop: the flag write emits a tree event, and
   that finds the key already unloaded.
-- Nothing grows: one listener set, one promise chain, no stored state. No new persisted field.
+- Nothing grows without a key to hold it: one listener set, one chain per key at work (dropped when it ends), counters per slot,
+  no stored state. No new persisted field.
 
 ## Build order
 
 1. Red tests (below), each watched failing for the stated reason (a mutation of the code under test where the code is written
    before its test, named in the pull request).
 2. `profileChanges.ts` (new, `vscode`-free) and `storageManager.ts`: the listener set, `onDidChangeProfile`,
-   `touch(accountId, scope?)`, `setPrivateKey`/`deletePrivateKey` name their entry, the end of `applyBundle` says `whole`,
-   the `SecretStorage` listener forwards a foreign key. The file is held by the size ratchet at 1015 lines: `quarantine`
-   moves to `idQuarantine.ts` to pay for the new lines.
-3. `sshAgentReconcile.ts` (new, `vscode`-free): `KeyReconciler`, `servable`, `markedButUnloaded`; `sshAgentManager.ts`
-   (783 of 800 lines allowed): `retire`, `stopWhenEmpty`, `carryWindowsTo`, `loadedOf`, `slotChanged`, the check in `load`;
-   `signingFor` moves to `sshAgentKeys.ts`, `carryWindows` to `allowWindows.ts`, the two notices to `sshAgentTexts.ts`.
+   `touch(accountId, scope?)`, `setPrivateKey`/`deletePrivateKey` name their entry, `applyBundle` names each slot it wrote
+   (`storeSecretMaps`, `dropAbsentKinds`) and ends with a tree event, the `SecretStorage` listener forwards a keychain key.
+   The file is held by the size ratchet at 1002 lines: `quarantine` moved to `idQuarantine.ts` to pay for the new lines.
+3. `sshAgentReconcile.ts` (new, `vscode`-free): `KeyReconciler`, `servable`, `markedButUnloaded`; `slotStamps.ts` (new):
+   `SlotStamps`; `sshAgentManager.ts` (under its 800-line limit): `retire`, `stopWhenEmpty`, `loadedOf`, `noteChange`, the
+   check in `load` and in `confirm`; `signingFor` moves to `sshAgentKeys.ts`, the notices to `sshAgentTexts.ts`.
 4. `sshAgentWiring.ts`: `connectAgentToStorage`, pushed to `context.subscriptions`.
 5. Docs, then the sweep: every module that builds a private-key slot's keychain key is on a pinned list (a test).
 
 ## Tests
 
-New `src/test/sshAgentUnloadsChanged.test.ts`, a real `StorageManager` over the fakes of `twoWindowsWorld.ts` and the real
-manager (`sshAgentManager.test.ts` helpers), through `wireSshAgent`. "Signs nothing" = the key object captured
-before the event returns `undefined` from `sign`.
+`src/test/sshAgentUnloadsChanged.test.ts` (and its siblings below), a real `StorageManager` over the fakes of
+`twoWindowsWorld.ts` and the real manager, through `wireSshAgent` (`unloadRig.ts`, typed from the wiring's own dependency
+type). "Signs nothing" = the key object captured before the event returns `undefined` from `sign`. The rig's keychain tells
+this window of its OWN writes too, as VS Code does.
 
 | Test | Asserts |
 |---|---|
@@ -127,12 +140,13 @@ before the event returns `undefined` from `sign`.
 | U2 folder with children, bulk | only the loaded keys under the folder go; a loaded sibling stays |
 | U3 trash | `moveToTrash` unloads and clears the flag; `restoreFromTrash` re-serves nothing; `loadMarked` skips a trashed marked entry |
 | U4 edit, other key | a new fingerprint is served as a new object; a window opened on the old key is gone (`windowsFor` empty); the old object signs nothing; one notice |
-| U5 edit, same key | the old object is revoked, the new one signs, the window is kept, no notice |
+| U5 edit, same key | the old object is revoked, the new one signs with NO window, and the person is told the window ended; U5b: with no window open, nothing is said |
 | U6 clear the key | unloaded, flag cleared, one notice |
 | U7 unparsable replacement | unloaded, flag cleared, the log names the reason and holds no key text |
 | U8 PIN-sealed replacement | unloaded with the PIN sentence, no dialog |
 | U9 unrelated edits | rename, a field, a move to a folder, the mark: the very same object, window kept, the keychain read count unchanged |
 | U10 sync pull | an apply that changes only another entry keeps the key and its window; one that swaps the key replaces it with no window; one that drops the entry unloads |
+| S1 sync keeps keys | an apply that did not change a key — a PIN-protected one — leaves the very object served, with its window and mark, and names only the slot it wrote; one that drops a key from an entry that stays unloads it |
 | U11 restore | `importBundle` of a bundle without the entry unloads |
 | U12 account removal | keys of that account go; another account's key stays |
 | U13 other window | the keychain event for the slot after a delete: unloaded; for another entry's slot: nothing |
@@ -142,12 +156,18 @@ before the event returns `undefined` from `sign`.
 | F2 other window | a Trash move in another window is not heard at once (the known gap, pinned), is heard at the next `changeToken` poll, and `loadMarked` never serves it |
 | F3 a read that throws | that key goes, the mark is cleared, the log says it could not be verified, and a later event still replaces another key |
 | F3b a task that rejects | the rejection is logged, the key had already gone, the next task runs |
-| U15 listener fault | a throwing listener fails neither the write nor the unload |
+| U15 listener fault | a throwing listener registered BEFORE the agent's fails neither the write nor the unload, and its fault is reported; `profileChanges.test.ts`: a reporter that fails is handed to the host and fails nothing |
 | U16 wiring | disposing the link from `wireSshAgent` leaves the key served (the guard that the link is what unloads) |
-| U17 scopes | the slot write names its entry, a tree write names nothing, an apply says `whole`, a foreign keychain write names its key |
+| U17 scopes | the slot write names its entry, an apply names each slot it wrote and never `whole`, a tree write names nothing, a foreign keychain write names its key |
 | U18 undecidable | when the decision throws, the account's keys go |
-| `sshAgentSlotRoads` | every module that builds a private-key slot's keychain key is on a pinned list; the companion proves the scan sees three known ones |
-| carryWindows | windows carried to a new generation keep their deadline; nothing to carry is no new book |
+| M1 / M1b lock in the gap | a lock during the re-read leaves no window; a window opened on the old key never reaches the new one, the same fingerprint or not; the next signature asks |
+| M2 Remove in the gap | *Remove from SSH Agent* while the new value is read stands: not served afterwards, nothing said |
+| S2 / S2b per-slot stamp | three writes to OTHER keys during a slow read do not drop the key; a write of the SAME slot still does |
+| C1-C5 (`sshAgentReconcileChains`, over fakes) | a slow key does not hold another; a read that never answers ends at the bound (log, one notice, mark cleared, key unloaded); a read stale again and again is read exactly `READS` times; stale once then fresh is served; the mark-clearing write runs outside the writer's async context |
+| S3a-d | an apply announces a slot while the tree is still old and ends with a tree event; one that fails still ends; a resumed removal unloads with no keychain event; a signature after another window's Trash move is refused with no prompt |
+| N1 / N2 notices | an account's removal and a folder deleted with several keys say it once; one entry deleted says nothing |
+| D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
+| `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason, and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
 
 `ssh-agent-itest.cjs` gets one leg only if the build finds a real-socket difference: a real `ssh-keygen -Y sign` after a
 delete must be refused. The unit tests pin the object that would sign; the leg observes the socket (a delegated
@@ -161,7 +181,7 @@ control is a request until observed — `one-road-in`).
 - `src_vs_code/CHANGELOG.md` `[Unreleased]` → *Fixed*: one entry (#257).
 - Help: the `ssh-agent` article names no removal today, but a person now sees keys disappear. One sentence is added to
   its `setup` in `helpEn/De/Es/Ru/Uk.ts` (English first, button names stay English, `PROJECT.md` rule 7):
-  deleting or trashing a key entry removes it from the agent; pasting another key serves the new one with no old window.
+  deleting or trashing a key entry removes it from the agent; saving a key into it serves it afresh with no old window.
 - `research/README.md`: the mention when the plan is promoted.
 
 ## Delivery
@@ -182,7 +202,10 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 ## Decisions (the open questions, settled at the plan gate)
 
 1. **Trash** unloads and clears the mark (the same as *Remove*); *Restore* re-serves nothing.
-2. **Same fingerprint** keeps the window, only after the re-read confirms it.
+2. ~~Same fingerprint keeps the window~~ **Reversed on the lead's decision after the code gate and the security review
+   (2026-12-05): a replaced key ALWAYS starts as a new generation with no window, the same fingerprint included.** Carrying a
+   window back could undo a lock or *Ask for Every Use Again* made during the re-read, and let one person's answer about the
+   old bytes cover bytes they never saw.
 3. **Notices:** the log always; a message only on replace and on "could not serve"; none for a delete or a Trash move the
    person made. Whether `SecretStorage.onDidChange` fires in the writing window is probed in the build: the design needs it
    only for a keychain write another window made.
@@ -192,6 +215,12 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
   F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
   `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
+- 2026-12-05: the code gate (coai, `proceed`, nine findings, all accepted) and the security review (two MUST) changed the
+  build: no window carry-over (M1, coai 4-5); *Remove* in the gap is not undone (M2, coai 6); a stamp per slot instead of a
+  global counter (S2, coai 8); one chain per key with a read bound (coai 7); the apply stores only changed values and names each
+  slot (S1); emits right after the slot write and in a `finally`, a resumed removal and a signature check the vault (S3); the
+  chain runs outside the writer's lease (S4); listener failures are reported (coai 1); the slot scan and fixtures see every road
+  (coai 0, 2, 3).
 
 ## Definition of Done
 
@@ -211,10 +240,26 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - **Tests renamed and merged**: U14 "doors" is covered through the storage they share (U1, U3); U19 "loop" has no test of its
   own (the Trash letting-go logs once and the chain ends, seen in F3b); U13's "foreign write" is U13; F2 and F3b are new.
 - **The write that changes a slot retires the key on EVERY slot write, also an identical one** (F0), so a save of the same key
-  costs a brief gap with no key served and one read; the window comes back after the fingerprints match.
-- **A `whole` event (sync, restore, import) retires and re-reads every served key**, because it cannot say which slots changed.
+  costs a brief gap with no key served, one read, and the loss of its allow window (the next signature asks).
+- **A sync, restore or import no longer retires every served key** (this was the first build's deviation, and it evicted
+  PIN-protected keys on every sync): the apply names only the slots it really wrote. `whole` remains for a removal finished
+  by a later sweep.
+- **Red first was by mutation for most of the first build, and one of those reds was weak**: F3's mutation (per-key catch off)
+  also failed on the chain's own catch, so it did not isolate the per-key catch. In the review round each behaviour fix has a
+  test that failed before it or under its named mutation: U5/M1/M1b/M2 failed on the carry-over; S2 under the old global
+  counter (*written while its key was being read*); C1, C2, C5 and S3d failed before the code; S3a-c under the three emits
+  removed; U15 and `profileChanges.test.ts` with the report removed; N1/N2 with the notice removed; D1 before the disposed
+  guard; C3 with `READS + 1`. **S5's held-prompt test and C4 passed on first run**: they guard existing #197 behaviour and the
+  new loop, and were not red-first.
+- **Notices are said once per event, by one rule of the plan's own:** an account's removal, and several entries going in one
+  event; one entry deleted or trashed by the person stays silent (the open-question decision stands).
+- **The agent fixture** (`agentStorage`) returns an entry only for the nodes a test lists, or, when it lists none, for each key
+  it gives; an id it never mentioned is not in the vault.
+- **`wireSshAgent`'s `envCollection`** is typed as the three members the agent uses, so the rig passes no cast.
 - **Not probed:** whether `SecretStorage.onDidChange` fires in the writing window (needs a real VS Code). The design does not
-  depend on it; a second event after an own write only reads once more.
+  depend on it: the rig now fires it for own writes and the slot stamps count both words of one write as the same slot.
+- **Bounded concurrency:** one chain per key at work, so the number of simultaneous re-reads is the number of keys being
+  replaced at once; no pool was added.
 - **No `ssh-agent-itest.cjs` leg**: the unit tests hold the very object the socket server serves (`keys()` is the manager's own
   list), so a real `ssh-keygen -Y sign` would observe nothing more.
 - The help sentence went to `setup`, not `usage`; the size ratchet baseline of `storageManager.ts` fell from 1015 to 1002.
