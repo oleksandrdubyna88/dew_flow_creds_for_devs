@@ -213,6 +213,9 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   releasing them needs reference counting inside stale-read detection, judged riskier than the memory (coai round 6, rejected).
 - **Known limit:** the per-event walk is over the keys loaded in the agent (a handful in practice), not over the vault's
   entries; a second index for it was judged more risk than gain on a fail-closed path (coai round 5, rejected).
+- **Follow-up (coai round 7, rejected for now):** no status is shown while a served key's replacement is being read. A
+  keychain read answers in milliseconds; `READ_TIMEOUT_MS` is only the ceiling for one that hangs, and that case is
+  logged and told by the notice. Revisit if a slow keychain is ever reported.
 
 ## Decisions (the open questions, settled at the plan gate)
 
