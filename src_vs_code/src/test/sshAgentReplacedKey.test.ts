@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { stored } from '../storedSecret';
 import { realPrivateKey, unanswered } from './sshAgentWorld';
-import { ACCOUNT, rig, signs, slotOf, windowOpen } from './unloadRig';
+import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
 
 /**
  * #257, the gap between a key being retired and its replacement being read — what a person or a lock can do in it.
@@ -89,6 +89,22 @@ test('S2c a read of an UNUSABLE value whose slot was replaced by a valid key mea
   assert.equal(result.ok, false);
   assert.equal(result.ok === false && result.changed, true, 'the refusal says the read is out of date, so the reconciliation reads again');
   assert.equal((await r.agent.load(ACCOUNT, details)).ok, true, 'and the key that is there now is served');
+});
+
+test('M3 the mark cleared for a Trash move waits behind the key\'s read, and never clears a mark the person gave again meanwhile', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const held = r.keychain.hold(slotOf('k'));
+  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey())); // the key is read again; the chain of 'k' is busy
+  await held.reached;
+
+  await r.storage.moveToTrash(ACCOUNT, 'k'); // its mark-clearing write now waits behind that read
+  await r.storage.restoreFromTrash(ACCOUNT, 'k');
+  await r.storage.updateDetailsFields(ACCOUNT, 'k', { sshAgent: true }); // the person adds it to the agent again
+  held.release();
+  await r.settled();
+
+  assert.equal(marked(r, 'k'), true, 'the old removal does not clear the new mark');
 });
 
 test('S5 a signature held at its prompt while the key is replaced is refused when answered, and opens no window on the new key', async () => {

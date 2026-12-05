@@ -285,7 +285,7 @@ export class KeyReconciler {
     this.log(`"${name}" is ${GONE_TEXT[why]}: not served`);
     this.went.push({ name, why });
     if (why === 'trashed') {
-      this.enqueue(id, () => this.clearMark(accountId, id));
+      this.enqueue(id, () => this.clearMark(accountId, id, 'trashed'));
     }
   }
 
@@ -302,8 +302,20 @@ export class KeyReconciler {
     }
   }
 
-  private clearMark(accountId: string, id: string): Promise<void> {
-    return this.storage.updateDetailsFields(accountId, id, { sshAgent: undefined });
+  /**
+   * Clear the "serve this key" mark — but only while the removal that asked for it still owns the entry's state. The write
+   * waits in the key's chain, maybe behind a read; by then the person may have restored the entry and added the key again,
+   * and that new mark is not this removal's to clear: the key is served now, or the entry is out of the Trash.
+   */
+  private async clearMark(accountId: string, id: string, why: 'trashed' | 'unservable'): Promise<void> {
+    const owned = why === 'trashed' ? whyGone(this.storage, accountId, id) === 'trashed' : true;
+    if (owned && !this.isServed(id)) {
+      await this.storage.updateDetailsFields(accountId, id, { sshAgent: undefined });
+    }
+  }
+
+  private isServed(id: string): boolean {
+    return this.agent.loadedOf(undefined).some((key) => key.entityId === id);
   }
 
   /**
@@ -398,7 +410,7 @@ export class KeyReconciler {
     this.agent.stopWhenEmpty();
     this.log(`"${entry.name}" is no longer served: ${reason}`);
     this.tell(unservedNotice(entry.name, cause));
-    this.enqueue(id, () => this.clearMark(entry.accountId, id));
+    this.enqueue(id, () => this.clearMark(entry.accountId, id, 'unservable'));
   }
 
   /** The decision itself failed: nothing is known, so nothing stays served for the accounts it concerns. */
