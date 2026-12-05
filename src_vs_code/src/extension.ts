@@ -52,7 +52,7 @@ import { AgentDoors, DoorSources, doorsOf } from './agentDoors';
 import { DepDecorationProvider } from './depDecorations';
 import { ExpansionMemory, expansionKey } from './treeExpansion';
 import { formPanels } from './formPanels';
-import { makeLockNow } from './lockNow';
+import { closeFormsOnLock, makeLockNow } from './lockNow';
 import { ConfigRouteSources } from './brokerConfigRoute';
 import { EntityFlagsRefresher, entityFlagSource, entityKey } from './entityFlags';
 import { createDiagnosticLog } from './diagnosticLog';
@@ -268,10 +268,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerFileDecorationProvider(depDecorations),
   );
 
-  // Unlock coordinator (PIN / security keys / cached master keys).
+  // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms, whichever road reached it (#258).
   const vaultKeys = new VaultKeys(context.secrets);
   context.subscriptions.push(vaultKeys); // disposes the lock event with the extension
-  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()));
+  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels));
 
   // Transport per account (NAS folder or vault server) + sharing on top.
   const transports = new TransportFactory(storage, googleAuth);
@@ -368,7 +368,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Lock the vaults and everything that must follow (`lockNow.ts`): the idle timer and Lock Vaults go through it.
   const lockNow = makeLockNow({
     vaultKeys,
-    closeForms: () => formPanels.closeAll(),
+    openForms: () => formPanels.count(),
     say: (message) => void vscode.window.showInformationMessage(message),
   });
 
