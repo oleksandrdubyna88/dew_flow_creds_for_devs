@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ProfileChange } from './profileChanges';
 import { isPrivateKeySlot, privateKeySecretKey } from './secretKeys';
-import { accountGoneNotice, goneNotice, replacedNotice, unservedNotice } from './sshAgentTexts';
+import { accountGoneNotice, goneNotice, replacedNotice, UnservedCause, unservedNotice } from './sshAgentTexts';
 import { isInTrash } from './trash';
 import type { EntityMetadata, TreeNode } from './types';
 
@@ -332,7 +332,7 @@ export class KeyReconciler {
     if (this.waiting.get(id) !== entry) {
       return; // the key was removed (and maybe added again) or a newer reconciliation owns it: drop this old read, touch nothing
     }
-    this.cannotServe(id, entry, `its stored key could not be verified (${String(error)})`);
+    this.cannotServe(id, entry, `its stored key could not be verified (${String(error)})`, 'unchecked');
     this.agent.unload(id); // the read may still answer after this: unloading is what makes `load` refuse it
   }
 
@@ -343,7 +343,7 @@ export class KeyReconciler {
         return;
       }
     }
-    this.cannotServe(id, entry, 'its stored key kept changing while it was read');
+    this.cannotServe(id, entry, 'its stored key kept changing while it was read', 'unchecked');
   }
 
   private async readOnce(id: string, entry: Waiting): Promise<'again' | 'done'> {
@@ -367,7 +367,7 @@ export class KeyReconciler {
     } else if (result.changed === true) {
       return 'again';
     } else {
-      this.cannotServe(id, entry, result.reason);
+      this.cannotServe(id, entry, result.reason, 'unusable');
     }
     return 'done';
   }
@@ -384,7 +384,7 @@ export class KeyReconciler {
   }
 
   /** The new value cannot be served without asking (or at all): the key goes, its mark goes, the person is told. */
-  private cannotServe(id: string, entry: Waiting, reason: string): void {
+  private cannotServe(id: string, entry: Waiting, reason: string, cause: UnservedCause): void {
     if (this.waiting.get(id) !== entry) {
       return;
     }
@@ -397,7 +397,7 @@ export class KeyReconciler {
     this.waiting.delete(id);
     this.agent.stopWhenEmpty();
     this.log(`"${entry.name}" is no longer served: ${reason}`);
-    this.tell(unservedNotice(entry.name));
+    this.tell(unservedNotice(entry.name, cause));
     this.enqueue(id, () => this.clearMark(entry.accountId, id));
   }
 

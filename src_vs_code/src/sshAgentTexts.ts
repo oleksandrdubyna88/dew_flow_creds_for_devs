@@ -176,9 +176,17 @@ export function accountGoneNotice(names: readonly string[]): string {
   return `${names.length === 1 ? '1 key is' : `${names.length} keys are`} no longer served by the SSH agent: the account ${names.length === 1 ? 'it belongs' : 'they belong'} to was removed (${namesOf(names)}).`;
 }
 
-/** A stored key changed (or vanished) and cannot be served without asking, so the agent let it go (#257); the reason is in the agent's log. */
-export function unservedNotice(name: string): string {
-  return `"${displayText(name, MAX_DISPLAY)}" is no longer served by the SSH agent: its key changed and cannot be served without asking. The reason is in "CredsForDevs: SSH Agent". Use Add to SSH Agent to serve it again.`;
+/** Why a changed key was let go: its new value `unusable` (not a key, cleared, PIN-sealed), or the read could not be `unchecked` (timed out, kept changing, failed). */
+export type UnservedCause = 'unusable' | 'unchecked';
+
+const UNSERVED_TAIL: ReadonlyMap<UnservedCause, string> = new Map<UnservedCause, string>([
+  ['unusable', 'its key changed and the new value cannot be used without asking. The reason is in "CredsForDevs: SSH Agent". Fix the key, then use Add to SSH Agent.'],
+  ['unchecked', 'its key changed and the new value could not be checked. The reason is in "CredsForDevs: SSH Agent". Try Add to SSH Agent again.'],
+]);
+
+/** A stored key changed (or vanished) and cannot be served, so the agent let it go (#257); the next step fits the cause, the reason is in the agent's log. */
+export function unservedNotice(name: string, cause: UnservedCause): string {
+  return `"${displayText(name, MAX_DISPLAY)}" is no longer served by the SSH agent: ${UNSERVED_TAIL.get(cause) ?? ''}`;
 }
 
 export type RefusalLine =(key: AgentKey, purpose: SignPurpose, bound: string) => string;

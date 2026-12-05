@@ -106,6 +106,22 @@ test('C2 a re-read that never answers ends at the bound: the key is let go, logg
   assert.deepEqual(s.unloaded, ['k'], 'unloaded, which is what refuses the read that answers after the bound');
 });
 
+test('C8 the notice names the next step that fits the failure: fix a key that is not usable, try again when the read could not be checked', async () => {
+  const bad = setup(['k'], () => Promise.resolve({ ok: false, reason: 'the stored value is not a private key' }));
+  bad.reconciler.onChange(written('k'));
+  await bad.reconciler.settled();
+  assert.match(bad.told[0], /cannot be used/);
+  assert.match(bad.told[0], /Fix the key/);
+  assert.doesNotMatch(bad.told[0], /Add to SSH Agent again/);
+
+  const never = setup(['k'], () => deferred<Served>().promise);
+  never.reconciler.onChange(written('k'));
+  await never.reconciler.settled();
+  assert.match(never.told[0], /could not be checked/);
+  assert.match(never.told[0], /Try Add to SSH Agent again/);
+  assert.doesNotMatch(never.told[0], /Fix the key/);
+});
+
 test('C2b an OLD read that times out leaves alone a key the person removed and added again meanwhile', { timeout: 3000 }, async () => {
   const never = deferred<Served>();
   const s = setup(['k'], () => never.promise);
