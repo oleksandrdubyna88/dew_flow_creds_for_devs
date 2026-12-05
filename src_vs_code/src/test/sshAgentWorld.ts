@@ -376,6 +376,8 @@ export function agentStorage(options: { keys?: Record<string, string | undefined
   getPrivateKey(accountId: string, id: string): Promise<string | undefined>;
   getAccounts(): unknown[];
   getNodes(): TreeNode[];
+  getNode(accountId: string, id: string): TreeNode | undefined;
+  onDidChangeProfile(listener: (change: object) => void): () => void;
 } {
   Object.values(options.keys ?? {}).forEach((pem) => pem !== undefined && watchSecret(pem));
   return {
@@ -383,6 +385,10 @@ export function agentStorage(options: { keys?: Record<string, string | undefined
       Promise.resolve(options.keys?.[id]),
     getAccounts: (): unknown[] => [{ accountId: 'a1', email: 'me@corp.com', provider: 'google' }],
     getNodes: (): TreeNode[] => options.nodes ?? [],
+    // An entry the test never listed is a plain entry in the vault: `load` serves only what is still there (#257).
+    getNode: (_a: string, id: string): TreeNode | undefined =>
+      options.nodes?.find((node) => node.id === id) ?? ({ id, name: id, type: 'entity', parentId: null } as TreeNode),
+    onDidChangeProfile: (): (() => void) => () => undefined,
   };
 }
 

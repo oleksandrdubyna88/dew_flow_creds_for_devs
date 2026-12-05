@@ -52,6 +52,19 @@ export function connectAgentToLock(
 }
 
 /**
+ * Every local write of a profile, and a keychain write by another window, reaches the agent (#257): a key whose entry
+ * was deleted, trashed or given another key stops signing at once, and its replacement is read again as a new
+ * generation (`sshAgentReconcile.ts`). Hooked to the storage's one event, not to a command, so a road nobody listed
+ * is still covered; a deleted subscription is a key that outlives its entry, which `wireSshAgent`'s test shows.
+ */
+export function connectAgentToStorage(
+  storage: Pick<StorageManager, 'onDidChangeProfile'>,
+  sshAgent: Pick<SshAgentManager, 'reconciler'>,
+): vscode.Disposable {
+  return { dispose: storage.onDidChangeProfile((change) => sshAgent.reconciler.onChange(change)) };
+}
+
+/**
  * The key's row and the agent's windows (#197, E2.2): the row shows an open window as `signs without asking until
  * 12:10`, and is told to repaint whenever the book of windows changes — a grant, an expiry, a lock, *Ask for Every
  * Use Again*, an unload. Two assignments, both under test through `wireSshAgent`: a deleted one is a tree that
@@ -94,7 +107,7 @@ export function connectAgentToSettings(
 export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   const { context, storage, storageDir, envCollection, vaultKeys, provider, onAddress } = deps;
   const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
-  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent));
+  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent), connectAgentToStorage(storage, sshAgent));
   connectAgentToTree(provider, sshAgent);
   void sshAgent.loadMarked().then(tellKeysServed);
   return sshAgent;

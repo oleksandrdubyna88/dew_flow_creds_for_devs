@@ -152,7 +152,17 @@ export function orphanNotice(name: string): string {
   return `A signing prompt for "${displayText(name, MAX_DISPLAY)}" is still open from an earlier request — answer or close it.`;
 }
 
-export type RefusalLine = (key: AgentKey, purpose: SignPurpose, bound: string) => string;
+/** A stored key was written again and the agent now serves the NEW one (#257): said once, because its allow window ended with the old key. */
+export function replacedNotice(name: string): string {
+  return `"${displayText(name, MAX_DISPLAY)}" was replaced in the SSH agent by its new key. The allow window of the old key ended.`;
+}
+
+/** A stored key changed (or vanished) and cannot be served without asking, so the agent let it go (#257); the reason is in the agent's log. */
+export function unservedNotice(name: string): string {
+  return `"${displayText(name, MAX_DISPLAY)}" is no longer served by the SSH agent: its key changed and cannot be served without asking. The reason is in "CredsForDevs: SSH Agent". Use Add to SSH Agent to serve it again.`;
+}
+
+export type RefusalLine =(key: AgentKey, purpose: SignPurpose, bound: string) => string;
 
 /** The log line of each way a request is refused without being answered. A Map, never a computed lookup (C8). */
 export const REFUSAL: ReadonlyMap<RefusalKind, RefusalLine> = new Map<RefusalKind, RefusalLine>([

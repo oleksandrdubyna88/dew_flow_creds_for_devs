@@ -2,6 +2,8 @@ import * as fs from 'node:fs';
 import { AgentKey } from './sshAgentServer';
 import { ParsedSshKey, parseSshPrivateKey } from './sshKeyParse';
 import { materializedKeyPath } from './materializedKeys';
+import type { OpenedSecret } from './secretOpener';
+import { signForAgent } from './sshAgentSign';
 
 /**
  * What the SSH agent's manager keeps about the keys it serves and the files around them (#197, E3.3: moved out of
@@ -35,6 +37,39 @@ export function parsedKey(content: string | undefined, name: string): { ok: true
   }
   const parsed = parseSshPrivateKey(content, name);
   return parsed.ok ? { ok: true, key: parsed.key } : { ok: false, reason: `"${name}" cannot be served: ${parsed.reason}` };
+}
+
+/** The opened stored key, parsed — a stop (a refusal, a declined PIN) comes back as its own reason. */
+export function keyFromOpened(opened: OpenedSecret, name: string): { ok: true; key: ParsedSshKey } | { ok: false; reason: string } {
+  return opened.kind === 'stopped' ? { ok: false, reason: opened.reason } : parsedKey(opened.value, name);
+}
+
+/**
+ * The signing half of one served key: `sign` until `revoke`, and a logged refusal after it. The revoked
+ * handle lets go of the parsed key too, so an object kept past its life holds no material to misuse.
+ * The server's own "could not sign (unsupported request)" cannot say this — `signForAgent` also returns
+ * `undefined` for a key or a flag it cannot sign.
+ *
+ * <p><b>What this does NOT do — a memory limit, stated.</b> After unload, replace or dispose the key
+ * object cannot sign and drops its reference to the parsed key. But the parsed key (a Node `KeyObject`)
+ * and the PEM text read from SecretStorage stay in the heap until the garbage collector runs: a
+ * `KeyObject` cannot be zeroed and a JS string cannot be overwritten. That is weaker than
+ * `vaultKeys.lock()`, which wipes a Buffer the extension owns, and it is so by construction.</p>
+ */
+export function signingFor(key: ParsedSshKey, name: string, log: (line: string) => void): Pick<LoadedKey, 'sign' | 'revoke'> {
+  let material: ParsedSshKey | undefined = key;
+  return {
+    sign: (data, flags) => {
+      if (material === undefined) {
+        log(`refused to sign with "${name}": the key was removed or replaced`);
+        return undefined;
+      }
+      return signForAgent(material, data, flags);
+    },
+    revoke: () => {
+      material = undefined;
+    },
+  };
 }
 
 export interface LoadedKey extends AgentKey {

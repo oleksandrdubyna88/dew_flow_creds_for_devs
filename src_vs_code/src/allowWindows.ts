@@ -225,6 +225,17 @@ function fenced(book: AllowWindows, entityId: string): AllowWindows {
   };
 }
 
+/**
+ * The windows one key held before a re-read, handed to the SAME key's next generation (#257): the stored key was
+ * written again and the re-read found the identical fingerprint, so nothing about WHO may sign has changed. Only ever
+ * called after that comparison; a different key never gets it. The windows keep their own deadlines, and the book is the
+ * SAME object when there is nothing to carry.
+ */
+export function carryWindows(book: AllowWindows, entityId: string, windows: ScopeWindows | undefined, generation: number): AllowWindows {
+  const carried = Object.entries(windows ?? {}).map(([scope, window]): [string, OpenWindow] => [scope, { ...(window as OpenWindow), generation }]);
+  return carried.length === 0 ? book : { ...book, open: new Map(book.open).set(entityId, Object.fromEntries(carried) as ScopeWindows) };
+}
+
 /** The row button: this key's windows end, and an answer being given right now opens none. */
 export function endWindows(book: AllowWindows, entityId: string): AllowWindows {
   return fenced(book, entityId);

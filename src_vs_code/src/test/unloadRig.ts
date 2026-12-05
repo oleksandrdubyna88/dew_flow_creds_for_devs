@@ -1,0 +1,174 @@
+import { ALLOW_WINDOW } from '../agentConsent';
+import { EntityMetadata, TreeNode } from '../types';
+import { StoredSecret, stored } from '../storedSecret';
+import { FakeServer, World, agentEnv, realPrivateKey, storageDir, watchSecret, world } from './sshAgentWorld';
+import { sharedMemento, storageManagerOver } from './twoWindowsWorld';
+
+/**
+ * The world of the #257 suites: the REAL `StorageManager` (over an in-memory memento and a keychain whose reads and
+ * change events a test controls) and the REAL manager, joined by `wireSshAgent` exactly as the extension joins them —
+ * so a deleted subscription, a missing `touch` or a road nobody listed is a red test, not a comment.
+ *
+ * <p>Not named `*.test.ts`, so the runner never treats it as a suite.</p>
+ */
+
+export const ACCOUNT = 'a1';
+
+/** What the suites ask of the storage. */
+export interface RigStorage {
+  upsertAccount(account: { accountId: string; email: string; provider: string }): Promise<void>;
+  addNode(accountId: string, node: TreeNode): Promise<void>;
+  getNode(accountId: string, id: string): TreeNode | undefined;
+  updateDetailsFields(accountId: string, id: string, fields: Partial<EntityMetadata>): Promise<void>;
+  updateNodeFields(accountId: string, id: string, patch: Partial<TreeNode>): Promise<void>;
+  setPrivateKey(accountId: string, id: string, value: StoredSecret): Promise<void>;
+  deletePrivateKey(accountId: string, id: string): Promise<void>;
+  deleteNodeRecursive(accountId: string, id: string): Promise<string[]>;
+  moveToTrash(accountId: string, id: string): Promise<TreeNode>;
+  restoreFromTrash(accountId: string, id: string): Promise<TreeNode | null | undefined>;
+  removeAccount(accountId: string): Promise<void>;
+  importBundle(accountId: string, bundle: unknown): Promise<void>;
+  applySnapshot(accountId: string, snapshot: unknown): Promise<void>;
+  getSnapshot(accountId: string): Promise<{ nodes: TreeNode[] }>;
+  exportBundle(accountId: string): Promise<{ nodes: TreeNode[]; privateKeys?: Record<string, string> }>;
+  changeToken(accountId: string): string;
+  onDidChangeProfile(listener: (change: { accountId?: string; entityId?: string; whole?: true; secretKey?: string }) => void): () => void;
+}
+
+/** A keychain a test can hold a read of, make fail, and tell a foreign write of. */
+export interface Keychain {
+  api: object;
+  /** The read of this key started from now on is held after it read, until `release()` — it answers with the value it read. */
+  hold(key: string): { reached: Promise<void>; release: () => void };
+  /** The next read of this key rejects. */
+  failNext(key: string): void;
+  /** Another window wrote this key: tell this window's listeners, as VS Code does. */
+  foreignWrite(key: string): void;
+  reads: string[];
+  set(key: string, value: string | undefined): void;
+}
+
+export function keychain(): Keychain {
+  const map = new Map<string, string>();
+  const listeners = new Set<(event: { key: string }) => void>();
+  const holds = new Map<string, { open: Promise<void>; arrive: () => void }>();
+  const failing = new Set<string>();
+  const k: Keychain = {
+    reads: [],
+    hold: (key) => {
+      let release = (): void => undefined;
+      let arrive = (): void => undefined;
+      const open = new Promise<void>((resolve) => (release = resolve));
+      const reached = new Promise<void>((resolve) => (arrive = resolve));
+      holds.set(key, { open, arrive });
+      return { reached, release };
+    },
+    failNext: (key) => void failing.add(key),
+    foreignWrite: (key) => listeners.forEach((listener) => listener({ key })),
+    set: (key, value) => (value === undefined ? map.delete(key) : map.set(key, value)),
+    api: {
+      get: async (key: string): Promise<string | undefined> => {
+        k.reads.push(key);
+        if (failing.delete(key)) {
+          throw new Error('the keychain could not be read');
+        }
+        const value = map.get(key);
+        const held = holds.get(key);
+        if (held !== undefined) {
+          holds.delete(key);
+          held.arrive();
+          await held.open;
+        }
+        return value;
+      },
+      store: (key: string, value: string): Promise<void> => {
+        map.set(key, value);
+        return Promise.resolve();
+      },
+      delete: (key: string): Promise<void> => {
+        map.delete(key);
+        return Promise.resolve();
+      },
+      onDidChange: (listener: (event: { key: string }) => void) => {
+        listeners.add(listener);
+        return { dispose: (): void => void listeners.delete(listener) };
+      },
+    },
+  };
+  return k;
+}
+
+export interface Rig {
+  w: World;
+  storage: RigStorage;
+  /** A second storage over the same memento and keychain: another VS Code window of the profile. */
+  otherWindow(): RigStorage;
+  keychain: Keychain;
+  agent: ReturnType<Wiring['wireSshAgent']>;
+  context: { subscriptions: { dispose(): unknown }[] };
+  gate: () => FakeServer;
+  /** Entries added so far: id → the key text stored. */
+  add(id: string, pem?: string, over?: Partial<EntityMetadata>): Promise<EntityMetadata>;
+  /** Add an entry, store its key, serve it and mark it. */
+  serve(id: string, pem?: string): Promise<EntityMetadata>;
+  /** Open the 10-minute window of a served key by answering its prompt with *Allow for 10 minutes*. */
+  openWindow(id: string): Promise<void>;
+  /** The key object the server would sign with now, if any. */
+  served(id: string): { sign(data: Buffer, flags: number): Buffer | undefined; fingerprint: string } | undefined;
+  /** Wait for every reconciliation queued so far. */
+  settled(): Promise<void>;
+}
+
+type Wiring = typeof import('../sshAgentWiring');
+
+export async function rig(): Promise<Rig> {
+  const w = world({ also: ['../sshAgentWiring'] });
+  const [wiring] = w.modules as [Wiring];
+  const chest = keychain();
+  const memento = sharedMemento();
+  const storage = storageManagerOver<RigStorage>(memento.api, chest.api);
+  await storage.upsertAccount({ accountId: ACCOUNT, email: 'me@corp.com', provider: 'google' });
+  const context = { subscriptions: [] as { dispose(): unknown }[] };
+  const agent = wiring.wireSshAgent({
+    context,
+    storage: storage as never,
+    storageDir: storageDir(),
+    envCollection: agentEnv(w) as never,
+    vaultKeys: { onDidLock: () => ({ dispose: (): void => undefined }), isLocked: () => false, dueForAutoLock: () => false, noteUserActivity: (): void => undefined } as never,
+    provider: { refresh: (): void => undefined, signWindowLabel: (): string => '' },
+    onAddress: () => undefined,
+  });
+  const detailsOf = (id: string): EntityMetadata => storage.getNode(ACCOUNT, id)?.details as EntityMetadata;
+  const r: Rig = {
+    w,
+    storage,
+    otherWindow: () => storageManagerOver<RigStorage>(memento.api, chest.api),
+    keychain: chest,
+    agent: agent as never,
+    context,
+    gate: () => w.server() as FakeServer,
+    add: async (id, pem = realPrivateKey(), over = {}) => {
+      watchSecret(pem); // the suite's guard: nothing logged may contain it
+      const details = { id, name: id, kind: 'sshkey', isSshEnabled: false, ...over } as EntityMetadata;
+      await storage.addNode(ACCOUNT, { id, name: id, type: 'entity', parentId: null, details });
+      await storage.setPrivateKey(ACCOUNT, id, stored(pem));
+      return detailsOf(id);
+    },
+    serve: async (id, pem) => {
+      const details = await r.add(id, pem);
+      const result = await agent.load(ACCOUNT, details);
+      if (!result.ok) {
+        throw new Error(`the rig could not serve "${id}": ${result.reason}`);
+      }
+      await storage.updateDetailsFields(ACCOUNT, id, { sshAgent: true });
+      return detailsOf(id);
+    },
+    openWindow: async (id) => {
+      w.answers.push(ALLOW_WINDOW);
+      await r.gate().confirm({ entityId: id, name: id, fingerprint: 'x' }, { kind: 'auth' });
+    },
+    served: (id) => r.gate().keys().find((key) => (key as { entityId: string }).entityId === id) as ReturnType<Rig['served']>,
+    settled: () => agent.reconciler.settled(),
+  };
+  return r;
+}

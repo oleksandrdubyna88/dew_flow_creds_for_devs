@@ -55,6 +55,7 @@ import {
   WindowScope,
   askTicket,
   KeyRef,
+  carryWindows,
   coveringWindow,
   endAllWindows,
   endLoginWindows,
@@ -66,8 +67,9 @@ import {
 } from './allowWindows';
 import { Moment, SigningWindows, monotonicSource } from './sshAgentWindows';
 import { askSigning, pickLength } from './sshSignPrompt';
-import { signForAgent, signsWithSha1 } from './sshAgentSign';
-import { LoadedKey, parsedKey, removeSocketFile } from './sshAgentKeys';
+import { signsWithSha1 } from './sshAgentSign';
+import { LoadedKey, keyFromOpened, removeSocketFile, signingFor } from './sshAgentKeys';
+import { KeyReconciler, markedButUnloaded, servable } from './sshAgentReconcile';
 import { StorageManager } from './storageManager';
 import { EntityMetadata, TreeNode } from './types';
 
@@ -112,6 +114,10 @@ export class SshAgentManager implements vscode.Disposable {
   private readonly windows: SigningWindows;
   /** The last generation `serve` handed out. */
   private generations = 0;
+  /** How many writes of a key slot the agent was told of (`slotChanged`). */
+  private slotWrites = 0;
+  /** What keeps the served keys true to the vault after they are served (#257); the wiring feeds it the storage's events. */
+  readonly reconciler: KeyReconciler;
   /** Monotonic time for the window book's second clock (see `monotonicSource`). */
   private readonly monotonic: () => number;
   /** One prompt per key at a time: the queue, the cap, the floor, the orphaned-modal slot (`consentTurns.ts`). */
@@ -164,6 +170,7 @@ export class SshAgentManager implements vscode.Disposable {
     this.monotonic = monotonicSource(monotonic);
     this.turns = new ConsentTurns(this.consentTimeoutMs, this.monotonic);
     this.windows = new SigningWindows(this.clock, this.monotonic, () => this.windowsChanged());
+    this.reconciler = new KeyReconciler(this, this.storage, (line) => this.log(line), (text) => this.tell(text));
   }
 
   /** The book changed: the row repaints — unless the manager is gone (`onWindowsChanged` is the wiring's field). */
@@ -236,12 +243,11 @@ export class SshAgentManager implements vscode.Disposable {
     accountId: string,
     details: EntityMetadata,
     open: SecretOpener = automaticOpenerFor(this.storage, accountId),
-  ): Promise<{ ok: true; fingerprint: string } | { ok: false; reason: string }> {
+  ): Promise<{ ok: true; fingerprint: string } | { ok: false; reason: string; changed?: true }> {
+    const stamp = this.slotWrites; // before the read: a write of a key slot while it runs makes what was read stale (#257, F1)
     const opened = await open(details, await this.storage.getPrivateKey(accountId, details.id), undefined);
-    if (opened.kind === 'stopped') {
-      return { ok: false, reason: opened.reason };
-    }
-    const parsed = parsedKey(opened.value, details.name);
+    // No await from here to `serve`: the entry is still there, outside the Trash, and no key slot was written meanwhile.
+    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.slotWrites !== stamp);
     if (!parsed.ok) {
       return parsed;
     }
@@ -264,52 +270,60 @@ export class SshAgentManager implements vscode.Disposable {
       fingerprint: key.fingerprint,
       publicLine: key.publicLine,
       identity: { publicBlob: key.publicBlob, comment: details.name },
-      ...this.signing(key, details.name),
+      ...signingFor(key, details.name, (line) => this.log(line)),
     });
-  }
-
-  /**
-   * The signing half of one served key: `sign` until `revoke`, and a logged refusal after it. The revoked
-   * handle lets go of the parsed key too, so an object kept past its life holds no material to misuse.
-   * The server's own "could not sign (unsupported request)" cannot say this — `signForAgent` also returns
-   * `undefined` for a key or a flag it cannot sign.
-   *
-   * <p><b>What this does NOT do — a memory limit, stated.</b> After unload, replace or dispose the key
-   * object cannot sign and drops its reference to the parsed key. But the parsed key (a Node `KeyObject`)
-   * and the PEM text read from SecretStorage stay in the heap until the garbage collector runs: a
-   * `KeyObject` cannot be zeroed and a JS string cannot be overwritten. That is weaker than
-   * `vaultKeys.lock()`, which wipes a Buffer the extension owns, and it is so by construction.</p>
-   */
-  private signing(key: ParsedSshKey, name: string): Pick<LoadedKey, 'sign' | 'revoke'> {
-    let material: ParsedSshKey | undefined = key;
-    return {
-      sign: (data, flags) => {
-        if (material === undefined) {
-          this.log(`refused to sign with "${name}": the key was removed or replaced`);
-          return undefined;
-        }
-        return signForAgent(material, data, flags);
-      },
-      revoke: () => {
-        material = undefined;
-      },
-    };
   }
 
   /** Stop serving one key. Its material goes with it. */
   unload(entityId: string): boolean {
+    const retired = this.retire(entityId);
+    this.stopWhenEmpty();
+    return retired !== undefined;
+  }
+
+  /**
+   * End one key's right to sign NOW and say what it held — the first step of every unload, and of a re-read
+   * (#257): the key object is revoked and gone from the served list before anything is awaited, so a request
+   * that arrives while the stored key is being read again is answered by no key at all. The agent keeps
+   * running (`stopWhenEmpty` is the caller's, once it knows the key is not coming back), and the windows the key
+   * held are returned for the one case that may carry them on (`carryWindows`).
+   */
+  retire(entityId: string): { name: string; fingerprint: string; windows: ScopeWindows | undefined } | undefined {
     const key = this.keys.get(entityId);
     if (key === undefined) {
-      return false;
+      return undefined;
     }
+    const windows = this.windows.current.open.get(entityId);
     key.revoke();
     this.keys.delete(entityId);
     this.windows.set(forgetKey(this.windows.current, entityId));
     this.log(`unloaded "${key.name}"`);
-    if (this.keys.size === 0) {
+    return { name: key.name, fingerprint: key.fingerprint, windows };
+  }
+
+  /** Stop the agent when no key is left to serve — `SSH_AUTH_SOCK` must not point at a dead socket. */
+  stopWhenEmpty(): void {
+    if (this.keys.size === 0 && this.server !== undefined) {
       this.stop();
     }
-    return true;
+  }
+
+  /** Give the key just re-served the windows its identical predecessor held (#257: only after the fingerprints matched). */
+  carryWindowsTo(entityId: string, windows: ScopeWindows | undefined): void {
+    const generation = this.generationOf(entityId);
+    if (generation !== undefined) {
+      this.windows.set(carryWindows(this.windows.current, entityId, windows, generation));
+    }
+  }
+
+  /** The keys served for one account (every account when none is named), by entity id — what a reconciliation walks. */
+  loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string }> {
+    return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner }) => ({ entityId, accountId: owner }));
+  }
+
+  /** The agent's own change counter: a slot write bumps it, and a `load` compares it across its read (#257, F1). */
+  slotChanged(): void {
+    this.slotWrites += 1;
   }
 
   /**
@@ -370,26 +384,10 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.get(entityId)?.name ?? entityId;
   }
 
-  /** Whether this node is a key entity that asks to be served and is not loaded yet. */
-  private wants(node: TreeNode): boolean {
-    const details = node.details;
-    return node.type === 'entity' && details?.sshAgent === true && !this.keys.has(details.id);
-  }
-
-  /** Every entity across all accounts that asks to be served but is not yet loaded. */
-  private markedButUnloaded(): Array<{ accountId: string; details: EntityMetadata }> {
-    return this.storage.getAccounts().flatMap((account) =>
-      this.storage
-        .getNodes(account.accountId)
-        .filter((node) => this.wants(node))
-        .map((node) => ({ accountId: account.accountId, details: node.details as EntityMetadata })),
-    );
-  }
-
-  /** Re-load every key an account marks `sshAgent`, at startup and after a sync. */
+  /** Re-load every key an account marks `sshAgent` — at startup (no call follows a sync). */
   async loadMarked(): Promise<number> {
     let loaded = 0;
-    for (const { accountId, details } of this.markedButUnloaded()) {
+    for (const { accountId, details } of markedButUnloaded(this.storage, (id) => this.keys.has(id))) {
       const result = await this.load(accountId, details);
       if (result.ok) {
         loaded += 1;

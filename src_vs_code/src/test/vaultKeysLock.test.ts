@@ -257,7 +257,7 @@ test('a silent signature is not presence', async () => {
 
 test('wireSshAgent puts the manager and the lock subscription into context.subscriptions', async () => {
   const { w, vaultKeys, agent, context, gate } = await rig({ answers: [ALLOW_WINDOW, ALLOW_WINDOW] });
-  assert.equal(context.subscriptions.length, 3, 'the manager, the lock link and the settings link (E3.3)');
+  assert.equal(context.subscriptions.length, 4, 'the manager, the lock link, the settings link (E3.3) and the storage link (#257)');
   assert.equal(context.subscriptions[0], agent, 'the manager is disposed with the extension');
   await gate.confirm(key, login);
 
