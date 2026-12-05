@@ -1987,6 +1987,23 @@ was watched red by breaking the code line the test is about.
 | `harnessScope.test.ts` *a SIGTERM during a section stops the section's process BEFORE its folder is removed* (seen in CI on PR #424) | the child wrote its `alive` file BEFORE installing its SIGTERM handler, so a signal in that gap, or one sent when a loaded machine had not started the child within the 5 s wait, killed it by default: *the process was never told to stop* | the handler is installed first and `alive` is the signal that it is; the wait is 60 s; the premise `CHILD-READY=true` is asserted. The ordering itself (process stopped before the folder goes) is unchanged. Red: the section's end of its process removed |
 | `bridgeWallWorld.ts` `answeredAtOnce` (used by `consentFollowUps` and 5 more files) | 400 ms to be answered "at once" | 15 s on the real timer, cleared when the reply wins; it only tells an answer from a call queued behind a standing dialog. Red: the busy refusal removed |
 
+**Fixed (2026-12-05, CI run 47531709350 on PR #428, which changed only C#): a flake from DATA, not from time.**
+`bridgeLinks.test.ts` *L3: a jump host out of scope works through the bridge and its name is not told* failed once on ubuntu
+(`and no id or name of the entries`) and was green on the re-run and on main. The line searched the whole generated ssh_config for the
+ids `j1` and `hk1`. That text holds the paths of the world's two owned folders, `testsToDelete-<owner>-creds-links-<id>` and
+`...-creds-home-<id>`, and `<id>` is six characters drawn at random from `[A-Za-z0-9]` (`scripts/lib/leftovers.cjs` →
+`ownedDir` → the shared helper's `randomId`). A draw that holds `j1` (5 places in 62², about 0.13 % per folder, 0.26 % per world) is
+read as the id of the jump host; `hk1` and the call's `call-<uuid>.key` (hex, no `j`) cannot collide in practice. **Proved, not
+assumed:** a preload that makes the draw read `j1xyzA` turns the unchanged test red with the CI's own message, and a draw that
+reads `k2xyzA` leaves it green; the printed config showed the match only in the four path lines. **Now:** the search runs past the
+random names of the two folders (`withoutOwnedNames`, `entryNamesIn` in `bridgeLinksRun.ts`), and a test forces the draw
+(`forceFolderIds`) to prove both halves: the naive search of the whole text finds `j1` (the premise), the search past the folder
+names finds nothing, and an id written as a host, as a key file's name, as the key entry's id or as its name is still found.
+No product code changed. The other negative searches of short strings in the tests were read one by one (`credsAgentServer`, `agentSshGate`,
+`hygiene`, `bridgedSshCall`, `bridgeRunSites`, `dbCliLauncher`, `paymentSaveGate`, `listFieldsHidden`): none searches a text that holds a
+random path, so none had the defect. The rule for a new one: a search for a short id in text that holds an owned path strips the
+owned names first.
+
 ## A removed or replaced key never signs (2026-10-20, #197 E1.2)
 
 The agent's prompt can stay open for minutes, and the person can remove or re-load the key meanwhile; an *Allow* given

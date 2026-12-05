@@ -16,7 +16,7 @@ import type { sshDepsFor as SshDepsFor } from '../sshUseActions';
 import { WslRelayManager } from '../wslRelayManager';
 import { BUSY_PLACE } from '../aliasThrottle';
 import { recordingLog } from './liveColourStorage';
-import { allowListedNames, body, both, notified } from './bridgeLinksRun';
+import { allowListedNames, body, both, entryNamesIn, forceFolderIds, notified, withoutOwnedNames } from './bridgeLinksRun';
 
 /**
  * What a Remote Bridge may be told about the entries an in-scope entry LINKS to (E1.3 epoch 3, L1-L5, A.3.6).
@@ -125,7 +125,31 @@ test('L3: a jump host out of scope works through the bridge and its name is not 
     const block = /^Host jump\.example\.com\n  IdentityFile "([^"]+)"\n  StrictHostKeyChecking accept-new\n  UserKnownHostsFile "[^"]+" "[^"]+"\n/m.exec(conf);
     assert.ok(block !== null, `the hop block has its three keywords: ${conf}`);
     assert.match(path.basename(block[1]), /^call-[0-9a-f-]{36}\.key$/, 'with a key file of a random name');
-    assert.ok(!conf.includes('hk1') && !conf.includes(HOP_KEY_NAME) && !conf.includes('j1'), 'and no id or name of the entries');
+    // Not `conf.includes('j1')`: the paths in the text hold the random names of two owned folders, which read `j1` about once in four hundred worlds.
+    assert.deepEqual(entryNamesIn(conf, lw, ['hk1', HOP_KEY_NAME, 'j1']), [], 'and no id or name of the entries');
+  });
+});
+
+test('L3: the random name of an owned folder that reads like an entry id is no leak in the config — and an id written into it still is one', async (t) => {
+  forceFolderIds(t, 'j1xyzA');
+  await both({ jump: 'valid' }, {}, async ({ lw, ww }) => {
+    assert.equal((await body(viaBridge(ww.bridge), ww)).status, 200);
+    const conf = lw.runs[0].conf ?? '';
+    assert.ok(path.basename(lw.storageDir).endsWith('j1xyzA') && path.basename(lw.home).endsWith('j1xyzA'), `precondition: the draw reached the folders: ${lw.storageDir} ${lw.home}`);
+    assert.ok(conf.includes('j1'), 'precondition: the naive search of the whole text reads the folder name as the id of the jump host');
+    const ids = ['hk1', HOP_KEY_NAME, 'j1'];
+    assert.deepEqual(entryNamesIn(conf, lw, ids), [], 'and no id or name of the entries, past the random names of the folders');
+    assert.ok(withoutOwnedNames(conf, lw).includes('Host jump.example.com'), 'and what it searches is the config, not an empty text');
+    // The positive: the same search finds the id when the code writes it as a value, in the hop's block, in a key file's name or as a host.
+    for (const [what, leaked] of [
+      ['a host', conf.replace('Host jump.example.com', 'Host j1')],
+      ['a key file name', conf.replace(/call-[0-9a-f-]{36}\.key/, 'j1.key')],
+      ['the key entry', conf.replace('StrictHostKeyChecking accept-new', 'StrictHostKeyChecking accept-new\n  # hk1')],
+      ['the key entry\'s name', `${conf}# ${HOP_KEY_NAME}\n`],
+    ] as const) {
+      assert.notEqual(leaked, conf, `${what}: the leak was written`);
+      assert.notDeepEqual(entryNamesIn(leaked, lw, ids), [], `${what}: the search finds it`);
+    }
   });
 });
 
