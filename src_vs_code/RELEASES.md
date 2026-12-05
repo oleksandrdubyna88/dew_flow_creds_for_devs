@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.26.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.25.0...extension-v1.26.0) (2026-12-05)
+
+
+### Features
+
+* **extension:** Copy Login in the entry's context menu when it has a login ([#242](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/242)) ([#425](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/425)) ([58c21e5](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/58c21e57d379b3f1202e7d3445c9ce485ed60445))
+
+
+### Bug Fixes
+
+* **extension:** a consent turn whose list can close does not orphan the waiters ([#280](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/280)) ([#426](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/426)) ([3f4a8e0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/3f4a8e025436e58340a6568674876bc02c7a3bb4))
+* **extension:** a deleted, trashed or replaced key leaves the SSH agent; a replacement is a new generation with no allow window ([#257](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/257)) ([#431](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/431)) ([caeaeb4](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/caeaeb44f7677327e49f21cd537602f26cd715b7))
+* **extension:** every vault lock closes the open entry forms ([#258](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/258)) ([#423](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/423)) ([b75dc61](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/b75dc6114eb4c0b36f492e56e4cf05cd09c9cd2c))
+* **extension:** Run on a terminal folder asks in parts instead of refusing a long or large folder ([#430](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/430)) ([#433](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/433)) ([7021f39](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/7021f39d2926ff26cb3d9c10aadc921dd2f985c6))
+* **extension:** the forward-agent checkbox warns what the remote host can sign ([#259](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/259)) ([#422](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/422)) ([eebc5a4](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/eebc5a4814b38dcbcba2c8bee76b188f36c2a128))
+* **extension:** the SSH signing prompt names its VS Code window ([#284](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/284)) ([#424](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/424)) ([bc676f8](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/bc676f8580d3f3fee720d38cc3b849720b539e07))
+
 ## [1.25.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.24.2...extension-v1.25.0) (2026-12-03)
 
 
