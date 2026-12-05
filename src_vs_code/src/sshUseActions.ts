@@ -29,7 +29,7 @@ import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
 import { SessionRequest, parseSessionRequest } from './sshSessionCommand';
-import { remedyRunner, remoteWindowDeps } from './remoteConnectHost';
+import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
 import { WslRelayManager } from './wslRelayManager';
 import { EntityMetadata } from './types';
 import { AGENT_FORWARD_REFUSED, BRIDGE_USE_REFUSED } from './bridgeScope';
@@ -572,11 +572,6 @@ function sessionAnswer(deps: SshUseDeps, request: SessionRequest, landed: Sessio
 /** When the deps name no window: this process and no remote. Production names the real remote kind (`windowInfoOf`). */
 function defaultWindowInfo(): TerminalWindow {
   return { pid: process.pid, remote: '' };
-}
-
-/** This window, as its announcement names it (`credsAgentServer.announce` writes `process.pid`) and `vscode.env.remoteName`, empty in a local window. */
-function windowInfoOf(): TerminalWindow {
-  return { pid: process.pid, remote: vscode.env.remoteName ?? '' };
 }
 
 /**

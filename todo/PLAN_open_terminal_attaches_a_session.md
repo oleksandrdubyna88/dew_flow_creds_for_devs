@@ -1,6 +1,6 @@
 # PLAN — `creds_open_terminal` attaches a named tmux session, and ssh is that terminal's own process
 
-> Status: **in progress, 2026-12-05: S0 measured (§3), S1 and S2 implemented on this branch; S3 next.** Scope: the extension's SSH terminal for an agent's call
+> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S5 implemented on this branch (extension window, broker action, creds-mcp); S6, S7, S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
 > (`src_vs_code/src`: `terminalManager.ts`, `sshConnect.ts`, `sshCommand.ts`, `sshTerminalOwners.ts`, `terminalTitles.ts`,
 > `sshUseActions.ts`, `brokerProtocol.ts`), `creds-mcp` (`src_mcp/src`: `UseTools.cs`, `Program.cs`, `Windows.cs`),
 > `src_broker_client/src/Endpoints.cs`, the generated `contract/mcp-tools-v1.json`, the help in five languages and the
@@ -296,17 +296,17 @@ The owner confirmed every answer on 2026-12-05 ("Approve all drafts").
 
 ## 14. Definition of Done
 
-- [ ] §3 has a result for M2 to M5, with the OS, the VS Code version and the date.
-- [ ] A call with `session` opens a terminal whose process is ssh; a call without it gives today's terminal and today's
+- [x] §3 has a result for M2 to M5, with the OS, the VS Code version and the date.
+- [x] A call with `session` opens a terminal whose process is ssh; a call without it gives today's terminal and today's
       answer, byte for byte (tests).
-- [ ] A bad `session` or `sessionMode` is refused with the sentences of §6.1, before any dialog and before any key file.
-- [ ] A terminal with an exit status is never reused; a plain Connect and a session call never find each other's terminal;
+- [x] A bad `session` or `sessionMode` is refused with the sentences of §6.1, before any dialog and before any key file.
+- [x] A terminal with an exit status is never reused; a plain Connect and a session call never find each other's terminal;
       two overlapping calls for the same (account, entry, session) make one terminal (test).
-- [ ] The key file is gone after the close event, after a throw, and at once on reuse.
-- [ ] The consent dialog shows the session name in both modes; no gate changed.
-- [ ] The answer has the shape of §6.3 and names no folder, no workspace, no path and no secret (a single-folder workspace
+- [x] The key file is gone after the close event, after a throw, and at once on reuse.
+- [x] The consent dialog shows the session name in both modes; no gate changed.
+- [x] The answer has the shape of §6.3 and names no folder, no workspace, no path and no secret (a single-folder workspace
       test); a bridged call is refused as before.
-- [ ] `creds-mcp` answers the old-window sentence for a 200 with no echo; `contract/mcp-tools-v1.json` is regenerated.
+- [x] `creds-mcp` answers the old-window sentence for a 200 with no echo; `contract/mcp-tools-v1.json` is regenerated.
 - [ ] S6 is built with its tests, or cut with the reason written here.
 - [ ] `dotnet build` has 0 warnings; the test executables and `npm test` are green; the new itest rows pass.
 - [ ] The help in five languages, `research/module_extension.md`, `module_mcp.md`, `module_tests.md` and the changelog
