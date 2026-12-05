@@ -170,6 +170,10 @@ this window of its OWN writes too, as VS Code does.
 | C2b | an OLD read that times out leaves alone a key removed and added again meanwhile: nothing unloaded, nothing said |
 | C7 | a keychain change that is not a served key's private-key slot (a password, another kind, an unserved entry) walks no key (counted by the lookups), while a served key's slot, a tree change and a whole-profile change still do |
 | C8 | the notice for a key let go names the next step that fits: *Fix the key* for a value that cannot be used, *Try Add to SSH Agent again* for a read that could not be checked |
+| S2c | a read of an UNUSABLE value whose slot was replaced by a valid key meanwhile is stale too: its refusal says `changed`, and the key now there is served |
+| M3 | the mark cleared for a Trash move waits behind the key's read and never clears a mark the person gave again (Restore, then Add to SSH Agent) meanwhile |
+| C9 | a keychain word is placed by its name: a word that is no key slot asks nothing, a key slot asks the index once and walks no key |
+| P1 / P2 (`secretMapsStore.test.ts`) | an apply of N password slots reads nothing from the keychain and stores every one; a private-key slot is still compared (unchanged: not written, not told; changed or new: both) |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
 | `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason AND its number of sites, so a new site in a listed file turns it red (companion test), and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
 
@@ -219,6 +223,9 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
   F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
   `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
+- 2026-12-05: the third code round (coai, `proceed`, five findings, all accepted): C8 and the slot-count guard watched red
+  (Deviations); a stale refusal of an unusable value is read again (S2c); a mark is cleared only while its removal still owns
+  the entry (M3); a keychain word is placed by name and the slot index (C9); an apply compares only private-key slots (P1, P2).
 - 2026-12-05: the second code round (coai, `proceed`, seven findings, all accepted): the vault is checked again right before a
   signature is produced (S6); a timed-out old read unloads only a key it still owns (C2b); a keychain change that is no served
   key's slot walks no key (C7); the removal notice names the next step that fits the failure (C8); the slot-roads list pins the
@@ -273,14 +280,30 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - **Second code round, red first.** S6 failed on the unchanged code (*the key was in the Trash when the answer came: true !==
   false*) before the second check was added; C2b failed with *the old read does not unload what it does not own: [ 'k' ]*
   before the ownership check; C7 failed with *a password slot: 1 !== 0* before the filter. C8 and the pinned slot counts were
-  written with their code in one step: C8's regexes cannot match the old text (*cannot be served without asking*), and the
-  companion for the pinned counts asserts on a made-up extra site against the real list, so it fails under the old
-  name-only list by construction. They were not run red.
+  written with their code in one step, then watched red in the third round by reverting what each depends on, in the working
+  tree and restored afterwards. C8, with the unusable-value path told as "unchecked": *The input did not match the regular
+  expression /cannot be used/. Input: "k" is no longer served by the SSH agent: its key changed and the new value could not be
+  checked … Try Add to SSH Agent again.*; with the timeout path told as "unusable": *The input did not match the regular
+  expression /could not be checked/. Input: … cannot be used without asking … Fix the key, then use Add to SSH Agent.* The
+  pinned counts, with a second `.setPrivateKey(` added to `shareImport.ts` (a file already on the list): *a module reaches a
+  private-key slot by a site nobody sanctioned … shareImport.ts (found 2, listed 1)*, and the companion failed with it. All
+  three were green again after the restore.
 - **The second signature check is one more `checkAgainstVault` after the outcome is known**, not inside the turn queue: it
   covers the prompt and any queue wait. The check unloads the key, which drops its windows, and S6 asserts that no window is
   open afterwards. `sshAgentManager.ts` is 799 lines.
 - **The keychain filter lives in the reconciler**, not in `storageManager.ts` (which is frozen at its ratchet baseline and does
   not know what is loaded): `noteChange` still runs for every event, so a read of a key not served yet sees its slot written.
+  In the third round the filter became a name check first (`isPrivateKeySlot`), then the agent's slot index
+  (`SlotStamps.served`/`retired`/`serves`, fed by `serve` and `retire`), so no event builds an array of the served keys; the
+  few keys waiting to be read again are checked one by one. C9 counts the walks: red before the change with *a password slot:
+  not even the index: actual { loadedOf: 1, servesSlot: 0 }, expected { loadedOf: 0, servesSlot: 0 }*.
+- **Third round, each watched red first:** S2c (a stale refusal of an UNUSABLE value must be read again — the old `servable`
+  checked the slot stamp only when parsing succeeded): *the refusal says the read is out of date: actual undefined, expected
+  true*; M3 (the mark-clearing write queued behind a read cleared a mark given again after Restore): *the old removal does
+  not clear the new mark: actual undefined, expected true* — the write now runs only while the entry is still in the Trash
+  (or, for an unusable value, while no key is served from it); P1 (an apply of 25 password slots read the keychain 25 times):
+  *no read before a write of a kind the agent does not serve*, now zero reads, and only private-key slots are compared (P2).
+  `sshAgentManager.ts` stayed at 800 lines by moving the closed-window refusal into `servable`.
 - The help sentence went to `setup`, not `usage`; the size ratchet baseline of `storageManager.ts` fell from 1015 to 1002.
 
 END OF PLAN
