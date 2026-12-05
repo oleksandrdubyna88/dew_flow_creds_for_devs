@@ -1,6 +1,5 @@
-import type { ScopeWindows } from './allowWindows';
 import type { ProfileChange } from './profileChanges';
-import { privateKeySecretKey } from './secretKeys';
+import { isPrivateKeySlot, privateKeySecretKey } from './secretKeys';
 import { replacedNotice, unservedNotice } from './sshAgentTexts';
 import { isInTrash } from './trash';
 import type { EntityMetadata, TreeNode } from './types';
@@ -15,20 +14,20 @@ import type { EntityMetadata, TreeNode } from './types';
  *
  * <p><b>Fail closed, in this order.</b> (1) Synchronously, before any `await`: an entry that is gone or in the Trash is
  * unloaded; a served key whose own slot was written is RETIRED — revoked and out of the served list — so a request that
- * arrives while the new value is read is answered by no key. (2) Then, one reconciliation at a time, the slot is read again
- * through the same automatic opener `load` uses (never a prompt): the identical fingerprint gets its windows back, a
- * different key is served as a new generation with none, and anything that cannot be served without asking is let go.
- * (3) A read that fails for any reason lets the key go too: a key whose current value cannot be verified is not served.</p>
+ * arrives while the new value is read is answered by no key. (2) Then the slot is read again through the same automatic
+ * opener `load` uses (never a prompt): the key found there is served as a NEW generation with NO allow window — whatever
+ * its fingerprint, because a window was a person's answer about the key that was there — and anything that cannot be served
+ * without asking is let go. (3) A read that fails for any reason lets the key go too: a key whose current value cannot be
+ * verified is not served.</p>
  */
 
 /** The agent, as the reconciler needs it — `SshAgentManager` satisfies it. */
 export interface AgentSide {
   loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string }>;
-  retire(entityId: string): { name: string; fingerprint: string; windows: ScopeWindows | undefined } | undefined;
+  retire(entityId: string): { name: string; fingerprint: string; windowed: boolean } | undefined;
   unload(entityId: string): boolean;
   stopWhenEmpty(): void;
-  carryWindowsTo(entityId: string, windows: ScopeWindows | undefined): void;
-  slotChanged(): void;
+  noteChange(change: ProfileChange): void;
   load(accountId: string, details: EntityMetadata): Promise<Served>;
 }
 
@@ -46,7 +45,8 @@ interface Waiting {
   readonly accountId: string;
   readonly name: string;
   readonly fingerprint: string;
-  readonly windows: ScopeWindows | undefined;
+  /** Whether the old key had an allow window open when it was retired — the person is told it ended. */
+  readonly windowed: boolean;
 }
 
 /** How often a read that a newer write made stale is read again before the key is let go. */
@@ -54,7 +54,7 @@ const READS = 3;
 
 /** Whether this change may have written some key slot: this entry's, a whole profile's, or one another window wrote. */
 function isSlotWrite(change: ProfileChange): boolean {
-  return change.entityId !== undefined || change.whole === true || change.secretKey?.endsWith(':sshPrivateKey') === true;
+  return change.entityId !== undefined || change.whole === true || (change.secretKey !== undefined && isPrivateKeySlot(change.secretKey));
 }
 
 /** Whether a change may have written the slot of this entry's key. */
@@ -149,9 +149,7 @@ export class KeyReconciler {
   }
 
   private decide(change: ProfileChange): void {
-    if (isSlotWrite(change)) {
-      this.agent.slotChanged();
-    }
+    this.agent.noteChange(change);
     this.agent.loadedOf(change.accountId).forEach((key) => this.checkServed(change, key.accountId, key.entityId));
     this.dropWaitingThatLeft(change);
     if (this.waitingFor(change).length > 0) {
@@ -168,12 +166,17 @@ export class KeyReconciler {
     }
   }
 
-  /** Step 1 for a key whose slot was written: out of the served list NOW, windows set aside for the one case that keeps them. */
+  /** Step 1 for a key whose slot was written: out of the served list NOW, and written down to be read again. */
   private retire(accountId: string, id: string): void {
     const held = this.agent.retire(id);
     if (held !== undefined) {
       this.waiting.set(id, { accountId, ...held });
     }
+  }
+
+  /** The key was unloaded by someone else (*Remove from SSH Agent*): it is not coming back, so its re-read stops waiting. */
+  forget(id: string): void {
+    this.waiting.delete(id);
   }
 
   private waitingFor(change: ProfileChange): Array<[string, Waiting]> {
@@ -246,16 +249,14 @@ export class KeyReconciler {
     return 'done';
   }
 
-  /** The replacement is served: the same fingerprint takes its windows back, a different key says it replaced the old one. */
+  /** The replacement is served, with no window: a different key says it replaced the old one, and so does an open window that ended. */
   private served(id: string, entry: Waiting, fingerprint: string): void {
     if (this.waiting.get(id) !== entry) {
       return; // a newer reconciliation owns this key now, or it was let go meanwhile
     }
     this.waiting.delete(id);
-    if (fingerprint === entry.fingerprint) {
-      this.agent.carryWindowsTo(id, entry.windows);
-    } else {
-      this.tell(replacedNotice(entry.name));
+    if (entry.windowed || fingerprint !== entry.fingerprint) {
+      this.tell(replacedNotice(entry.name, entry.windowed));
     }
   }
 

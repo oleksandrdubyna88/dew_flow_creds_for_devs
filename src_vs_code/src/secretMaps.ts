@@ -122,19 +122,24 @@ export type KeySlotWritten = (entityId: string) => void;
  * left the SSH agent no way to tell a key that was replaced from one that was not. `onKeySlot` hears each private-key slot
  * the moment it is written.</p>
  */
-export async function storeSecretMaps(
-  chest: SecretChest,
-  accountId: string,
-  maps: SecretMaps,
-  onKeySlot: KeySlotWritten = () => undefined,
-): Promise<void> {
+export async function storeSecretMaps(chest: SecretChest, accountId: string, maps: SecretMaps, onKeySlot: KeySlotWritten): Promise<void> {
   for (const kind of SECRET_KINDS) {
-    for (const [entityId, value] of Object.entries(maps[kind.bundleKey])) {
-      if (await storeIfChanged(chest, kind.key(accountId, entityId), value) && kind.bundleKey === 'privateKeys') {
-        onKeySlot(entityId);
-      }
+    await storeKind(chest, (entityId) => kind.key(accountId, entityId), maps[kind.bundleKey], tellFor(kind.bundleKey, onKeySlot));
+  }
+}
+
+/** One kind's values into the keychain, each only when it differs; `tell` hears each one written. */
+async function storeKind(chest: SecretChest, keyOf: (entityId: string) => string, values: Record<string, string>, tell: KeySlotWritten | undefined): Promise<void> {
+  for (const [entityId, value] of Object.entries(values)) {
+    if (await storeIfChanged(chest, keyOf(entityId), value)) {
+      tell?.(entityId);
     }
   }
+}
+
+/** Only the private-key kind is told to the agent. */
+function tellFor(bundleKey: SecretMapKey, onKeySlot: KeySlotWritten): KeySlotWritten | undefined {
+  return bundleKey === 'privateKeys' ? onKeySlot : undefined;
 }
 
 /** Store the value unless the keychain holds exactly it; whether it was written. */
@@ -152,21 +157,21 @@ export async function dropAbsentKinds(
   accountId: string,
   entityId: string,
   maps: SecretMaps,
-  onKeySlot: KeySlotWritten = () => undefined,
+  onKeySlot: KeySlotWritten,
 ): Promise<void> {
   for (const kind of SECRET_KINDS) {
     if (maps[kind.bundleKey][entityId] === undefined) {
-      await dropOne(chest, kind.key(accountId, entityId), kind.bundleKey === 'privateKeys' ? () => onKeySlot(entityId) : undefined);
+      await dropOne(chest, kind.key(accountId, entityId), entityId, tellFor(kind.bundleKey, onKeySlot));
     }
   }
 }
 
-/** Delete one slot; `afterHeld` runs when it held something (a private-key slot that was never written is no change). */
-async function dropOne(chest: SecretChest, key: string, afterHeld: (() => void) | undefined): Promise<void> {
-  const held = afterHeld === undefined ? false : (await chest.get(key)) !== undefined;
+/** Delete one slot; `tell` (given only for the private-key kind) hears of it when it held something — a slot never written is no change. */
+async function dropOne(chest: SecretChest, key: string, entityId: string, tell: KeySlotWritten | undefined): Promise<void> {
+  const held = tell !== undefined && (await chest.get(key)) !== undefined;
   await chest.delete(key);
   if (held) {
-    afterHeld?.();
+    tell?.(entityId);
   }
 }
 
@@ -209,7 +214,7 @@ export async function dropVanishedSecrets(
   accountId: string,
   entityIds: readonly string[],
   maps: SecretMaps,
-  onKeySlot: KeySlotWritten = () => undefined,
+  onKeySlot: KeySlotWritten,
 ): Promise<void> {
   for (const id of entityIds) {
     await dropAbsentKinds(chest, accountId, id, maps, onKeySlot);

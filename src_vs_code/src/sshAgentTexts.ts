@@ -152,9 +152,10 @@ export function orphanNotice(name: string): string {
   return `A signing prompt for "${displayText(name, MAX_DISPLAY)}" is still open from an earlier request — answer or close it.`;
 }
 
-/** A stored key was written again and the agent now serves the NEW one (#257): said once, because its allow window ended with the old key. */
-export function replacedNotice(name: string): string {
-  return `"${displayText(name, MAX_DISPLAY)}" was replaced in the SSH agent by its new key. The allow window of the old key ended.`;
+/** A stored key was written again and the agent now serves the NEW one (#257); an open allow window ended with the old key, and the next signature asks. */
+export function replacedNotice(name: string, windowEnded: boolean): string {
+  const ended = windowEnded ? ' Its allow window ended: the next signature asks.' : '';
+  return `"${displayText(name, MAX_DISPLAY)}" was replaced in the SSH agent by its new key.${ended}`;
 }
 
 /** A stored key changed (or vanished) and cannot be served without asking, so the agent let it go (#257); the reason is in the agent's log. */

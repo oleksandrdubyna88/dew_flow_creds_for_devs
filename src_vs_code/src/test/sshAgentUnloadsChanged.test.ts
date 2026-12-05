@@ -1,6 +1,5 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NO_WINDOWS, carryWindows } from '../allowWindows';
 import { stored } from '../storedSecret';
 import { assertNoKeyMaterialLogged, realPrivateKey } from './sshAgentWorld';
 import { ACCOUNT, marked, rig, signs, slotOf, windowOpen } from './unloadRig';
@@ -80,7 +79,7 @@ test('U4 pasting another key serves the NEW key as a new generation with no wind
   assert.match(r.w.infos.join('\n'), /was replaced in the SSH agent/);
 });
 
-test('U5 saving the same key again keeps the window — the same key, a new object — and says nothing', async () => {
+test('U5 saving the same key again serves a new object with NO window, even for the same fingerprint, and says the window ended', async () => {
   const r = await rig();
   const pem = realPrivateKey();
   await r.serve('k', pem);
@@ -94,8 +93,21 @@ test('U5 saving the same key again keeps the window — the same key, a new obje
   assert.ok(now !== undefined && now !== old);
   assert.equal(now.fingerprint, old?.fingerprint);
   assert.equal(signs(old), false, 'the old object is revoked even for identical bytes');
-  assert.equal(windowOpen(r, 'k'), true, 'the identical key keeps the window it was given');
-  assert.deepEqual(r.w.infos, []);
+  assert.equal(signs(now), true);
+  assert.equal(windowOpen(r, 'k'), false, 'a replaced key is a new generation: it inherits no window, however alike the bytes');
+  assert.match(r.w.infos.join('\n'), /allow window ended/);
+});
+
+test('U5b saving the same key again when no window was open says nothing', async () => {
+  const r = await rig();
+  const pem = realPrivateKey();
+  await r.serve('k', pem);
+
+  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(pem));
+  await r.settled();
+
+  assert.equal(signs(r.served('k')), true);
+  assert.deepEqual(r.w.infos, [], 'the same key with nothing to end is not news');
 });
 
 test('U6 clearing the key unloads it, clears the mark and says why', async () => {
@@ -385,15 +397,6 @@ test('F3b a reconciliation task that rejects is logged and the next one still ru
   await r.storage.setPrivateKey(ACCOUNT, 'good', stored(realPrivateKey()));
   await r.settled();
   assert.notEqual(r.served('good')?.fingerprint, before, 'the chain was not broken by the rejection');
-});
-
-test('a key a re-read confirms is the same gets its windows back with a new generation, and a different one gets none (carryWindows)', () => {
-  const window = { generation: 1, grantedAt: 1, grantedAtMono: 1, until: 9 };
-
-  const carried = carryWindows(NO_WINDOWS, 'k', { all: window }, 7);
-
-  assert.deepEqual(carried.open.get('k'), { all: { ...window, generation: 7 } }, 'the window is the new generation\'s, with the deadline it was given');
-  assert.equal(carryWindows(NO_WINDOWS, 'k', undefined, 7), NO_WINDOWS, 'nothing to carry is no new book');
 });
 
 test('the keys the suite logged never contained key text', () => {

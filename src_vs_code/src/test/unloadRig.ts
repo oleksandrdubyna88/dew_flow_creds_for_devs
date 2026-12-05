@@ -52,7 +52,7 @@ export interface Keychain {
   hold(key: string): { reached: Promise<void>; release: () => void };
   /** The next read of this key rejects. */
   failNext(key: string): void;
-  /** Another window wrote this key: tell this window's listeners, as VS Code does. */
+  /** A write of this key was made — by another window, or by this one (the rig tells both the same way): tell the listeners, as VS Code does. */
   foreignWrite(key: string): void;
   reads: string[];
   set(key: string, value: string | undefined): void;
@@ -91,12 +91,15 @@ export function keychain(): Keychain {
         }
         return value;
       },
+      // VS Code tells a window of its OWN keychain writes too, so the rig does: the storage then hears every slot twice.
       store: (key: string, value: string): Promise<void> => {
         map.set(key, value);
+        k.foreignWrite(key);
         return Promise.resolve();
       },
       delete: (key: string): Promise<void> => {
         map.delete(key);
+        k.foreignWrite(key);
         return Promise.resolve();
       },
       onDidChange: (listener: (event: { key: string }) => void) => {

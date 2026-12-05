@@ -50,6 +50,11 @@ export function privateKeySecretKey(accountId: string, entityId: string): string
   return suffixed(accountId, entityId, 'sshPrivateKey');
 }
 
+/** Whether a keychain key is the SSH private-key slot of some entity — the suffix taken from the builder above, so it is spelled once. */
+export function isPrivateKeySlot(key: string): boolean {
+  return key.endsWith(privateKeySecretKey('', '').slice(secretKey('', '').length));
+}
+
 /**
  * The account's own Ed25519 signing identity for shares on the folder transport.
  * Keyed by account, not by entity — it identifies the signer, not a credential.

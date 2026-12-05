@@ -55,7 +55,6 @@ import {
   WindowScope,
   askTicket,
   KeyRef,
-  carryWindows,
   coveringWindow,
   endAllWindows,
   endLoginWindows,
@@ -69,6 +68,8 @@ import { Moment, SigningWindows, monotonicSource } from './sshAgentWindows';
 import { askSigning, pickLength } from './sshSignPrompt';
 import { signsWithSha1 } from './sshAgentSign';
 import { LoadedKey, keyFromOpened, removeSocketFile, signingFor } from './sshAgentKeys';
+import type { ProfileChange } from './profileChanges';
+import { SlotStamps } from './slotStamps';
 import { KeyReconciler, markedButUnloaded, servable } from './sshAgentReconcile';
 import { StorageManager } from './storageManager';
 import { EntityMetadata, TreeNode } from './types';
@@ -114,8 +115,8 @@ export class SshAgentManager implements vscode.Disposable {
   private readonly windows: SigningWindows;
   /** The last generation `serve` handed out. */
   private generations = 0;
-  /** How many writes of a key slot the agent was told of (`slotChanged`). */
-  private slotWrites = 0;
+  /** What a `load` of one key must see unchanged across its read — writes of THAT slot, whole-profile changes, an unload (#257). */
+  private readonly stamps = new SlotStamps();
   /** What keeps the served keys true to the vault after they are served (#257); the wiring feeds it the storage's events. */
   readonly reconciler: KeyReconciler;
   /** Monotonic time for the window book's second clock (see `monotonicSource`). */
@@ -244,10 +245,10 @@ export class SshAgentManager implements vscode.Disposable {
     details: EntityMetadata,
     open: SecretOpener = automaticOpenerFor(this.storage, accountId),
   ): Promise<{ ok: true; fingerprint: string } | { ok: false; reason: string; changed?: true }> {
-    const stamp = this.slotWrites; // before the read: a write of a key slot while it runs makes what was read stale (#257, F1)
+    const stamp = this.stamps.of(accountId, details.id); // before the read: a write of THIS slot, or an unload, while it runs makes what was read stale (#257)
     const opened = await open(details, await this.storage.getPrivateKey(accountId, details.id), undefined);
-    // No await from here to `serve`: the entry is still there, outside the Trash, and no key slot was written meanwhile.
-    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.slotWrites !== stamp);
+    // No await from here to `serve`: the entry is still there, outside the Trash, and its slot was not written or unloaded meanwhile.
+    const parsed = servable(this.storage, accountId, details, keyFromOpened(opened, details.name), this.stamps.of(accountId, details.id) !== stamp);
     if (!parsed.ok) {
       return parsed;
     }
@@ -274,31 +275,36 @@ export class SshAgentManager implements vscode.Disposable {
     });
   }
 
-  /** Stop serving one key. Its material goes with it. */
+  /**
+   * Stop serving one key. Its material goes with it — and so does any read of it that is under way: the re-read of a
+   * replaced key, or a `load` still waiting for the keychain, must not serve it after this (#257).
+   */
   unload(entityId: string): boolean {
+    this.stamps.removed(entityId);
+    this.reconciler.forget(entityId);
     const retired = this.retire(entityId);
     this.stopWhenEmpty();
     return retired !== undefined;
   }
 
   /**
-   * End one key's right to sign NOW and say what it held — the first step of every unload, and of a re-read
-   * (#257): the key object is revoked and gone from the served list before anything is awaited, so a request
-   * that arrives while the stored key is being read again is answered by no key at all. The agent keeps
-   * running (`stopWhenEmpty` is the caller's, once it knows the key is not coming back), and the windows the key
-   * held are returned for the one case that may carry them on (`carryWindows`).
+   * End one key's right to sign NOW and say what it was — the first step of every unload, and of a re-read (#257):
+   * the key object is revoked and gone from the served list before anything is awaited, so a request that arrives
+   * while the stored key is being read again is answered by no key at all. The agent keeps running (`stopWhenEmpty`
+   * is the caller's, once it knows the key is not coming back). Whether a window was open is returned so the person
+   * can be told it ended; no window is ever handed on to the key that replaces this one.
    */
-  retire(entityId: string): { name: string; fingerprint: string; windows: ScopeWindows | undefined } | undefined {
+  retire(entityId: string): { name: string; fingerprint: string; windowed: boolean } | undefined {
     const key = this.keys.get(entityId);
     if (key === undefined) {
       return undefined;
     }
-    const windows = this.windows.current.open.get(entityId);
+    const windowed = Object.keys(this.windowsFor(key.accountId, entityId)).length > 0;
     key.revoke();
     this.keys.delete(entityId);
     this.windows.set(forgetKey(this.windows.current, entityId));
     this.log(`unloaded "${key.name}"`);
-    return { name: key.name, fingerprint: key.fingerprint, windows };
+    return { name: key.name, fingerprint: key.fingerprint, windowed };
   }
 
   /** Stop the agent when no key is left to serve — `SSH_AUTH_SOCK` must not point at a dead socket. */
@@ -308,22 +314,14 @@ export class SshAgentManager implements vscode.Disposable {
     }
   }
 
-  /** Give the key just re-served the windows its identical predecessor held (#257: only after the fingerprints matched). */
-  carryWindowsTo(entityId: string, windows: ScopeWindows | undefined): void {
-    const generation = this.generationOf(entityId);
-    if (generation !== undefined) {
-      this.windows.set(carryWindows(this.windows.current, entityId, windows, generation));
-    }
-  }
-
   /** The keys served for one account (every account when none is named), by entity id — what a reconciliation walks. */
   loadedOf(accountId: string | undefined): Array<{ entityId: string; accountId: string }> {
     return [...this.keys.values()].filter((key) => accountId === undefined || key.accountId === accountId).map(({ entityId, accountId: owner }) => ({ entityId, accountId: owner }));
   }
 
-  /** The agent's own change counter: a slot write bumps it, and a `load` compares it across its read (#257, F1). */
-  slotChanged(): void {
-    this.slotWrites += 1;
+  /** The storage's word that something changed: a `load` that read the slot meanwhile compares what it counts (#257). */
+  noteChange(change: ProfileChange): void {
+    this.stamps.note(change);
   }
 
   /**
