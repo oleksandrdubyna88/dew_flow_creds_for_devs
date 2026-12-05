@@ -198,6 +198,23 @@ export class KeyReconciler {
     }
   }
 
+  /**
+   * A signature was asked of this key: if its entry is gone or in the Trash the key goes NOW. A Trash move or a delete made
+   * by ANOTHER window sends this one no event (the memento has none), and a signature must not rest on one that never came.
+   * Never throws: what cannot be checked is not served.
+   */
+  verify(accountId: string, id: string): void {
+    try {
+      const gone = whyGone(this.storage, accountId, id);
+      if (gone !== undefined) {
+        this.letGo(accountId, id, gone);
+      }
+    } catch (error) {
+      this.agent.unload(id);
+      this.log(`could not check "${id}" against the vault, so it is not served: ${String(error)}`);
+    }
+  }
+
   /** The key was unloaded by someone else (*Remove from SSH Agent*): it is not coming back, so its re-read stops waiting. */
   forget(id: string): void {
     this.waiting.delete(id);

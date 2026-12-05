@@ -1,0 +1,78 @@
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { realPrivateKey } from './sshAgentWorld';
+import { ACCOUNT, marked, rig, signs, slotOf } from './unloadRig';
+
+/**
+ * #257, security review S3: the agent must hear of a change when it HAPPENS, not only when the write that made it ends —
+ * a slot written in the middle of a long apply, an apply that fails, a removal a killed window left half-done — and a
+ * signature must not rest on an event that never came (a Trash move another window made).
+ */
+
+const PENDING_KEY = 'credSshManager.pendingCleanup';
+const ACCOUNTS_KEY = 'credSshManager.accounts';
+
+test('S3a an apply tells the agent of a key slot the moment it is written — before the tree is saved — and ends with a tree event', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const named: Array<{ entityId?: string; nameThen?: string }> = [];
+  r.storage.onDidChangeProfile((change) => named.push({ entityId: change.entityId, nameThen: r.storage.getNode(ACCOUNT, 'k')?.name }));
+  const bundle = await r.storage.exportBundle(ACCOUNT);
+
+  await r.storage.importBundle(ACCOUNT, {
+    ...bundle,
+    nodes: bundle.nodes.map((n) => (n.id === 'k' ? { ...n, name: 'renamed' } : n)),
+    privateKeys: { ...bundle.privateKeys, k: realPrivateKey() },
+  });
+
+  const first = named.find((event) => event.entityId === 'k');
+  assert.equal(first?.nameThen, 'k', 'the slot was announced while the tree still held the old entry');
+  const last = named[named.length - 1];
+  assert.equal(last.entityId, undefined, 'the apply ends with a tree event');
+  assert.equal(last.nameThen, 'renamed', 'seen after the tree was saved');
+});
+
+test('S3b an apply that fails still ends with a tree event', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const events: string[] = [];
+  r.storage.onDidChangeProfile((change) => events.push(change.entityId ?? 'tree'));
+  const bundle = await r.storage.exportBundle(ACCOUNT);
+  r.keychain.failNext(slotOf('k')); // the read that compares the stored value with the incoming one fails
+
+  await assert.rejects(() => r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: { ...bundle.privateKeys, k: realPrivateKey() } }));
+
+  assert.deepEqual(events, ['tree'], 'the apply told the agent it had ended, however it ended');
+});
+
+test('S3c a removal a killed window left half-done tells the agent when a later sweep finishes it — with no keychain event to say so', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const old = r.served('k');
+  r.keychain.mute(); // nothing but the storage's own word may unload the key
+  await r.memento.update(PENDING_KEY, { accounts: [ACCOUNT], secrets: {} });
+  await r.memento.update(ACCOUNTS_KEY, []);
+
+  await r.storage.resumeAccountRemovals();
+  await r.settled();
+
+  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(signs(old), false);
+});
+
+test('S3d a signature after ANOTHER window moved the key to the Trash is refused without a prompt, and the key goes', async () => {
+  const r = await rig();
+  await r.serve('k');
+  const old = r.served('k');
+  await r.otherWindow().moveToTrash(ACCOUNT, 'k'); // no event reaches this window (F2)
+  assert.equal(r.agent.isLoaded('k'), true, 'the guard that nothing told this window yet');
+
+  const answered = await r.gate().confirm({ entityId: 'k', name: 'k', fingerprint: 'x' }, { kind: 'auth' });
+  await r.settled();
+
+  assert.equal(answered, false);
+  assert.deepEqual(r.w.dialogs, [], 'nobody is asked to sign with a key that is in the Trash');
+  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(signs(old), false);
+  assert.equal(marked(r, 'k'), undefined, 'and its mark goes, as for a Trash move made here');
+});

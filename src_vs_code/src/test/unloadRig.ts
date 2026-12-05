@@ -37,6 +37,7 @@ export interface RigStorage {
   moveToTrash(accountId: string, id: string): Promise<TreeNode>;
   restoreFromTrash(accountId: string, id: string): Promise<TreeNode | null | undefined>;
   removeAccount(accountId: string): Promise<void>;
+  resumeAccountRemovals(): Promise<readonly string[]>;
   importBundle(accountId: string, bundle: unknown): Promise<void>;
   applySnapshot(accountId: string, snapshot: unknown): Promise<void>;
   getSnapshot(accountId: string): Promise<{ nodes: TreeNode[] }>;
@@ -54,6 +55,8 @@ export interface Keychain {
   failNext(key: string): void;
   /** A write of this key was made — by another window, or by this one (the rig tells both the same way): tell the listeners, as VS Code does. */
   foreignWrite(key: string): void;
+  /** From now on this window's own writes are not told: what the storage itself says is then the only word the agent gets. */
+  mute(): void;
   reads: string[];
   set(key: string, value: string | undefined): void;
 }
@@ -63,8 +66,15 @@ export function keychain(): Keychain {
   const listeners = new Set<(event: { key: string }) => void>();
   const holds = new Map<string, { open: Promise<void>; arrive: () => void }>();
   const failing = new Set<string>();
+  let quiet = false;
+  const tellOwn = (key: string): void => {
+    if (!quiet) {
+      k.foreignWrite(key);
+    }
+  };
   const k: Keychain = {
     reads: [],
+    mute: () => void (quiet = true),
     hold: (key) => {
       let release = (): void => undefined;
       let arrive = (): void => undefined;
@@ -94,12 +104,12 @@ export function keychain(): Keychain {
       // VS Code tells a window of its OWN keychain writes too, so the rig does: the storage then hears every slot twice.
       store: (key: string, value: string): Promise<void> => {
         map.set(key, value);
-        k.foreignWrite(key);
+        tellOwn(key);
         return Promise.resolve();
       },
       delete: (key: string): Promise<void> => {
         map.delete(key);
-        k.foreignWrite(key);
+        tellOwn(key);
         return Promise.resolve();
       },
       onDidChange: (listener: (event: { key: string }) => void) => {
@@ -116,6 +126,8 @@ export interface Rig {
   storage: RigStorage;
   /** A second storage over the same memento and keychain: another VS Code window of the profile. */
   otherWindow(): RigStorage;
+  /** The memento both windows share — for a state a killed window left behind. */
+  memento: ReturnType<typeof sharedMemento>['api'];
   keychain: Keychain;
   agent: ReturnType<Wiring['wireSshAgent']>;
   context: { subscriptions: { dispose(): unknown }[] };
@@ -156,6 +168,7 @@ export async function rig(): Promise<Rig> {
     w,
     storage,
     otherWindow: () => storageManagerOver<RigStorage>(memento.api, chest.api),
+    memento: memento.api,
     keychain: chest,
     agent: agent as never,
     context,

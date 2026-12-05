@@ -450,6 +450,14 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.get(entityId)?.generation;
   }
 
+  /** Before a signature is answered, the key's entry must still be in the vault and out of the Trash (#257) — no event tells a Trash move another window made. */
+  private checkAgainstVault(entityId: string): void {
+    const loaded = this.keys.get(entityId);
+    if (loaded !== undefined) {
+      this.reconciler.verify(loaded.accountId, entityId);
+    }
+  }
+
   /**
    * The request as it arrived — `undefined` when the key is not loaded. The generation AND the key type come from the
    * manager's own map (the `AgentKey` argument is whatever the caller built; the manager tests pass plain objects),
@@ -488,6 +496,7 @@ export class SshAgentManager implements vscode.Disposable {
     // When the signature was asked for, taken as it enters — the time on the prompt is what says how
     // old the request is (#131), and the prompt refuses after CONSENT_TIMEOUT_MS unanswered.
     const asked = this.clock();
+    this.checkAgainstVault(key.entityId);
     const arrival = this.arrivalOf(key, purpose, asked, flags);
     const nowMono = this.monotonic();
     // The grant's ten minutes still start at the CLICK (`settle`), as agentConsent.ts documents — the
