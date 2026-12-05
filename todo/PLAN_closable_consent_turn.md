@@ -139,7 +139,18 @@ that sends the person looking for a dialog that is not there. L5 pins today's be
 - `CHANGELOG.md` `[Unreleased]` → *Fixed*: **A request waiting behind the *Allow longer…* list is no longer refused when
   the list times out.** … no orphan notice; a prompt still open (modal) behaves as before (#280).
 - `research/PLAN_ssh_allow_longer_windows_E3.md` is history and stays; its §9 follow-up line is answered by this plan's
-  promotion. No version bump, no release in this task (a separate decision).
+  promotion.
+
+## Delivery
+
+After the merge, the fix ships in the next extension release, cut by release-please on `main` (`extension-v*`), with
+the other fixes of the same night (owner's word, 2026-12-05: merge and release when everything is green). The release
+is checked as the task-lifecycle rule says: a NEW `release.yml` run, event `push`, for `refs/tags/extension-v<x>`,
+whose head is the tag's commit, then the Marketplace version. The plan moves to `research/` with that release.
+
+A hand check on the installed version is recorded for the owner: open a login prompt, choose *Allow longer…*, let the
+bound run out with the list open while a second request waits — the list closes, the second request is asked next,
+and no "still open" notice appears. node:test has no VS Code, so the real QuickPick's close is not proven by a test.
 
 ## Out of scope
 
