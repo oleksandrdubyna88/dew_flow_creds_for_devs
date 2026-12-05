@@ -353,3 +353,15 @@ private next: CycleRequest | undefined;      // everything that arrived while it
 - **High:** `pushAccount` bypasses the one-cycle guard → §3.4 and §5.3.
 - **Medium:** M1 is already a shipped assumption → cited in §5.1.
 - **Low:** `setPin`'s follow-up `syncAll` would have been labelled background → it is `command` in §5.1.
+
+**Plan gate, 2026-12-05** — session `15dc183d`, branch `fix/sync-after-settings-change`, one round, verdict `proceed`; codex
+answered, antigravity was rate limited. The round read the whole plan while only O1 and §3.3 ship on this branch, so four
+findings are requirements on the §5.3 queue, which is **not built yet**. They bind its follow-up:
+
+| # | Finding | Decision |
+|---|---|---|
+| 0 | *Set Sync PIN*'s re-key write is outside the one-cycle gate; a background cycle that read the vault before the re-key can overwrite it | accepted — the follow-up runs the whole re-key and its follow-up sync through the gate; test: a PIN change overlapping a blocked background cycle |
+| 1 | a cycle that throws exits the driver loop and strands the queued cycle and its waiters | accepted — the follow-up catches a cycle's failure inside the loop, settles it with a failure outcome and hands off; test: a throwing cycle with a queued manual request |
+| 2 | folding a scoped *Sync Now* for one account into an all-accounts background request widens its report and mislabels pushes as manual | accepted — the follow-up keeps each request's scope and trigger through running and reporting, or queues incompatible requests apart; test: a scoped manual request folded with a background one |
+| 3 | a transport that never completes blocks the gate for good; the 120 s ceiling frees only the first waiter | accepted — the follow-up defines the stalled-transport recovery (no overlapping write, dependent work settled or failed, waiters bounded); test: a transport that never completes |
+| 4 | §5.1's fallback wording names no window identity | rejected — the shipped sentence (`syncSummary.ts`) names no window: *This vault was last pushed …, by background sync*; the "in this window" fallback is not built |
