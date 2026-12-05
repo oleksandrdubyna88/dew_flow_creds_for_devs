@@ -166,8 +166,12 @@ this window of its OWN writes too, as VS Code does.
 | C1-C5 (`sshAgentReconcileChains`, over fakes) | a slow key does not hold another; a read that never answers ends at the bound (log, one notice, mark cleared, key unloaded); a read stale again and again is read exactly `READS` times; stale once then fresh is served; the mark-clearing write runs outside the writer's async context |
 | S3a-d | an apply announces a slot while the tree is still old and ends with a tree event; one that fails still ends; a resumed removal unloads with no keychain event; a signature after another window's Trash move is refused with no prompt |
 | N1 / N2 notices | an account's removal and a folder deleted with several keys say it once; one entry deleted says nothing |
+| S6 | a Trash move another window makes while the prompt is OPEN: the answer given after it signs nothing and opens no window (the vault is checked again right before the signature) |
+| C2b | an OLD read that times out leaves alone a key removed and added again meanwhile: nothing unloaded, nothing said |
+| C7 | a keychain change that is not a served key's private-key slot (a password, another kind, an unserved entry) walks no key (counted by the lookups), while a served key's slot, a tree change and a whole-profile change still do |
+| C8 | the notice for a key let go names the next step that fits: *Fix the key* for a value that cannot be used, *Try Add to SSH Agent again* for a read that could not be checked |
 | D1 / S5 | a read that answers after dispose serves nothing; a signature held at its prompt while the key is replaced is refused when answered and opens no window on the new key |
-| `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason, and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
+| `sshAgentSlotRoads` | every non-test source, subdirectories included, across line breaks, that builds a private-key slot's key or calls the storage's slot writers is on a listed set with its reason AND its number of sites, so a new site in a listed file turns it red (companion test), and no row is stale; companions for a multi-line call, a subdirectory call and a comment |
 
 `ssh-agent-itest.cjs` gets one leg only if the build finds a real-socket difference: a real `ssh-keygen -Y sign` after a
 delete must be refused. The unit tests pin the object that would sign; the leg observes the socket (a delegated
@@ -215,6 +219,10 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
 - 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
   F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
   `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
+- 2026-12-05: the second code round (coai, `proceed`, seven findings, all accepted): the vault is checked again right before a
+  signature is produced (S6); a timed-out old read unloads only a key it still owns (C2b); a keychain change that is no served
+  key's slot walks no key (C7); the removal notice names the next step that fits the failure (C8); the slot-roads list pins the
+  number of sites per file; the reconciler fixtures carry no casts; `module_tests.md` names each flow.
 - 2026-12-05: the code gate (coai, `proceed`, nine findings, all accepted) and the security review (two MUST) changed the
   build: no window carry-over (M1, coai 4-5); *Remove* in the gap is not undone (M2, coai 6); a stamp per slot instead of a
   global counter (S2, coai 8); one chain per key with a read bound (coai 7); the apply stores only changed values and names each
@@ -262,6 +270,17 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   replaced at once; no pool was added.
 - **No `ssh-agent-itest.cjs` leg**: the unit tests hold the very object the socket server serves (`keys()` is the manager's own
   list), so a real `ssh-keygen -Y sign` would observe nothing more.
+- **Second code round, red first.** S6 failed on the unchanged code (*the key was in the Trash when the answer came: true !==
+  false*) before the second check was added; C2b failed with *the old read does not unload what it does not own: [ 'k' ]*
+  before the ownership check; C7 failed with *a password slot: 1 !== 0* before the filter. C8 and the pinned slot counts were
+  written with their code in one step: C8's regexes cannot match the old text (*cannot be served without asking*), and the
+  companion for the pinned counts asserts on a made-up extra site against the real list, so it fails under the old
+  name-only list by construction. They were not run red.
+- **The second signature check is one more `checkAgainstVault` after the outcome is known**, not inside the turn queue: it
+  covers the prompt and any queue wait. The check unloads the key, which drops its windows, and S6 asserts that no window is
+  open afterwards. `sshAgentManager.ts` is 799 lines.
+- **The keychain filter lives in the reconciler**, not in `storageManager.ts` (which is frozen at its ratchet baseline and does
+  not know what is loaded): `noteChange` still runs for every event, so a read of a key not served yet sees its slot written.
 - The help sentence went to `setup`, not `usage`; the size ratchet baseline of `storageManager.ts` fell from 1015 to 1002.
 
 END OF PLAN
