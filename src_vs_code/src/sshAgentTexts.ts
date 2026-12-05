@@ -1,9 +1,10 @@
-import { ALLOW_LONGER, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
+import { ALLOW_LONGER, ALLOW_WINDOW, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
 import { GrantOutcome, OpenWindow, WindowScope } from './allowWindows';
 import { RefusalKind } from './consentTurns';
 import { clockUntil, localRequestTimeLine, localWallTime } from './requestTime';
 import { MAX_DISPLAY, SignPurpose, describePurpose, describePurposeForLog, describeServerLine, displayText } from './sshAgentProtocol';
 import { AgentKey } from './sshAgentServer';
+import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from './sshPromptBudget';
 
 /**
  * The words the SSH agent's gate says about a request that was not simply answered (#197, E2.3): the log line of every
@@ -349,3 +350,41 @@ export function KEYS_SERVED_NOTICE(count: number): string {
 
 /** What *Add to SSH Agent* tells the person once the key is served. */
 export const AGENT_SERVED_NOTE = 'New terminals get SSH_AUTH_SOCK automatically; a signature asks first — once, for 10 minutes, or logins for up to 12 hours.';
+
+/**
+ * The prompt budget's words (#260, `sshPromptBudget.ts`): the notice a person gets once per pause, its one button, the
+ * log line of the pause and the line when prompts come back. The numbers are read from the budget's constants.
+ */
+
+/** The one button of the pause notice: it ends THAT pause. */
+export const RESUME_PROMPTS = 'Resume Prompts';
+
+/** "6 signing prompts in 10 minutes" — the budget as a person reads it. */
+const BUDGET_SPENT = `${SSH_PROMPT_BUDGET} signing prompts in ${durationText(SSH_BUDGET_WINDOW_MS)}`;
+
+/** What the person is told, once per pause: why nothing asks any more, how to be asked again, and the answer for a burst. */
+export function budgetPausedNotice(name: string): string {
+  return (
+    `"${displayText(name, MAX_DISPLAY)}" showed ${BUDGET_SPENT}, so further requests for this key are refused without asking. ` +
+    `Press ${RESUME_PROMPTS} to be asked again — prompts also come back by themselves once nothing has asked for ` +
+    `${durationText(SSH_BUDGET_WINDOW_MS)}. For a burst of your own, answer ${ALLOW_WINDOW}.`
+  );
+}
+
+/** The agent log's one line for a pause, at its start. */
+export function budgetPausedLine(name: string): string {
+  return (
+    `"${name}": ${BUDGET_SPENT} — further requests are refused without a prompt until ${RESUME_PROMPTS} is pressed ` +
+    `or nothing asks for ${durationText(SSH_BUDGET_WINDOW_MS)} (one line for this pause)`
+  );
+}
+
+const RESUMED_BECAUSE: ReadonlyMap<'pressed' | 'quiet', string> = new Map([
+  ['pressed', `${RESUME_PROMPTS} was pressed`],
+  ['quiet', `nothing asked for ${durationText(SSH_BUDGET_WINDOW_MS)}`],
+]);
+
+/** The agent log's line when a pause ends and prompts come back — the button, or the quiet minutes. */
+export function promptsResumedLine(name: string, why: 'pressed' | 'quiet'): string {
+  return `"${name}": prompts resume — ${RESUMED_BECAUSE.get(why) ?? why}`;
+}
