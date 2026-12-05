@@ -1,8 +1,9 @@
 # PLAN — an SSH login with an OpenSSH certificate is named as a login, and a login window can cover it
 
-> Status: **plan only, nothing implemented yet, 2026-10-23.** Scope: `src_vs_code/src/sshAgentProtocol.ts` (the
-> userauth classifier), its tests, one live leg of the SSH agent itest, `research/module_extension.md` and
-> `research/module_tests.md`. Extension only; no format, contract or server change.
+> Status: **plan only, nothing implemented yet, 2026-10-23; re-read against `origin/main` 45a9f882 on 2026-12-05.**
+> Scope: `src_vs_code/src/sshAgentProtocol.ts` (the userauth classifier), its tests, one live leg of the SSH agent
+> itest, `research/module_extension.md` and `research/module_tests.md`. Extension only; no format, contract or server
+> change.
 >
 > Issue: [#279](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/279). Extracted from the open tail of
 > [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197, implemented 2026-10-22).
@@ -23,7 +24,11 @@ sign. The classifier compares that blob byte for byte with the signing key, find
 This is the safe direction, chosen on purpose in #197 E1.1 and pinned by a test. It is still a defect for every person
 whose servers use certificates: they get the vague prompt that #197's own screenshot complained about.
 
-## 2. What the code does today (verified 2026-10-23 on `origin/main` 957e4d44)
+## 2. What the code does today (verified 2026-12-05 on `origin/main` 45a9f882)
+
+First written against 957e4d44 (2026-10-23). `git diff 957e4d44 45a9f882` is empty for `sshAgentProtocol.ts`,
+`agentConsent.ts`, `sshAgentSign.ts`, `sshAgentServer.ts`, `test/sshAgentProtocol.test.ts` and `test/sshUserauth.ts`, so
+their references below are unchanged; the itest references moved and are updated.
 
 | Fact | Where |
 |---|---|
@@ -34,17 +39,38 @@ whose servers use certificates: they get the vague prompt that #197's own screen
 | Why a certificate BODY handed over as data is never read as a login: a 32-byte cert type reads as a session id, and the next byte is the top byte of the nonce's length, bounded by `MAX_FRAME_BYTES` | `:390-395`; `MAX_FRAME_BYTES` `:43` |
 | `unknown` becomes `not-login` — no long window, no *Allow longer…* | `src_vs_code/src/agentConsent.ts:198-203` (`longWindowClaim`) |
 | The server classifies against the request's own key blob | `src_vs_code/src/sshAgentServer.ts:236` |
+| The server finds the key by **exact** blob equality; no match is `FAILURE` with no prompt. So a `SIGN_REQUEST` that names a certificate blob is refused before the classifier runs | `keyFor` `sshAgentServer.ts:254-256`, used at `:228-231` |
+| The SHA-1 rule reads the type of the LOADED key (the manager's own map), not the request's blob or algorithm | `arrivalOf` `src_vs_code/src/sshAgentManager.ts:476-483`; `signsWithSha1` `sshAgentSign.ts:57-60` |
+| The key types the agent can hold: Ed25519, RSA, ECDSA P-256/384/521 (no DSA, no `sk-` keys) | `SshKeyAlgorithm` `src_vs_code/src/sshKeyParse.ts:37` |
+| The manager's stubbed-server rig hands the gate a ready-made purpose, so it never runs the classifier; only the real-server rig does (an RSA key, flags 0-6, built with `userauth` and sent on the socket) | `ask` `src_vs_code/src/test/sshAgentLongerRig.ts:96-99`; L10 in `src_vs_code/src/test/sshAgentManagerFlags.test.ts:29` (`world({ realServer: true })`) |
 | **The test that pins "certificates are unknown"**: *a userauth that names an OpenSSH certificate is unrecognised when the agent signs with the plain key* (with a positive control for the plain key) | `src_vs_code/src/test/sshAgentProtocol.test.ts:382-392` |
 | The certificate-BODY test, which must stay as it is | `src_vs_code/src/test/sshAgentProtocol.test.ts:394-402` |
 | The shared userauth builder the fixtures use | `src_vs_code/src/test/sshUserauth.ts:64` (`userauth`) |
-| The live sshd helpers (an `extraConfig` argument exists); the itest is 760 lines of the 800 limit | `src_vs_code/scripts/itestSshd.cjs:68` (`startSshd`); `scripts/ssh-agent-itest.cjs` `liveLoginWindow` `:591` |
+| The live sshd helpers: `startSshd` takes `extraConfig` (more `sshd_config` lines, e.g. `TrustedUserCAKeys`); `login` takes `options` (more `ssh` arguments, e.g. `-o CertificateFile=…`). The sshd is the run's (`CREDS_ITEST_SSHD`, G1 E3.S2), the system's by default | `src_vs_code/scripts/itestSshd.cjs:102` (`startSshd`), `:177` (`login`); `scripts/lib/sshdRun.cjs:86` (`oneConnectionConfig`) |
+| Section 7, the live login window: each leg writes the PLAIN key into its own `authorized_keys`. The itest is **787** lines of the 800 limit (792 on the open #260 branch) | `scripts/ssh-agent-itest.cjs` `liveLoginWindow` `:629`; `windowLeg` `:676`, its `authorized_keys` `:685-687` |
+| The docs that say a certificate login is unrecognised | `research/module_extension.md:6342` (the classifier row); `research/module_tests.md:1969` (the `sshAgentProtocol.test.ts` row) |
+
+**What changed on `main` since 2026-10-23, and what it means here.** #257 (caeaeb44: a deleted, trashed or replaced
+key leaves the agent; key generations), #280 (3f4a8e02: a closable consent turn) and #284 (bc676f85: the prompt names
+its VS Code window) changed `sshAgentManager.ts`, `sshAgentTexts.ts`, `consentTurns.ts` and the reconciler. None of them
+touched the classifier, the claim or the SHA-1 rule, and none changes a decision of this plan. The login sentence the
+prompt shows still comes from `describePurpose`. **#260 is not on `main`:** its PR #438 (`feat/ssh-prompt-budget`) is
+open. It changes `ssh-agent-itest.cjs`, `sshAgentManager.ts`, `sshAgentTexts.ts`, `research/module_extension.md`,
+`research/module_tests.md` and `CHANGELOG.md`, but not the classifier. Boundary: the prompt budget counts the prompts
+that are shown. A certificate login that a window covers shows no prompt, so it is not counted, just like a covered
+plain login. Both branches touch the two module docs and `CHANGELOG.md`, and the itest too if the new leg is called
+from it. Whichever branch merges second rebases those files.
 
 ## 3. Not verified yet — measure before any code
 
 - **What OpenSSH really sends** when the certificate is a file (`CertificateFile`) and the key is in this agent: the
   `SIGN_REQUEST`'s key blob (plain key or certificate?), the userauth's blob and its algorithm name. The existing
   fixture assumes *plain key in the request, certificate in the userauth, algorithm = the cert type*
-  (`sshAgentProtocol.test.ts:383-387`). That fixture is hand-built, not measured.
+  (`sshAgentProtocol.test.ts:383-387`). That fixture is hand-built, not measured. Reading OpenSSH's client source
+  (`sshconnect2.c`, `sign_and_send_pubkey`: a certificate identity signs through the identity whose plain public key
+  equals the certificate's) predicts the same shape, but a reading is not a measurement. **If the request names the
+  certificate**, `keyFor` refuses it before the classifier runs (§2), the parser change alone does nothing, and this
+  plan stops for a re-plan.
 - **The RSA algorithm names** a client sends with an RSA certificate (OpenSSH `PROTOCOL.certkeys`: the
   `-cert-v01` names, with the `openssh.com` domain suffix, of `rsa-sha2-256`, `rsa-sha2-512` and `ssh-rsa`) — confirm
   them in the live login, not from the document alone. (The full names are not written here: the public-hygiene
@@ -59,10 +85,18 @@ whose servers use certificates: they get the vague prompt that #197's own screen
   its exact end (nothing after the last field). Only the key fields are compared. The agent does not check the CA's
   signature, the principals or the validity dates — the server does — and nothing else in the certificate may make a
   request a login.
+- The closed set is the certificate types of the five key types the agent can hold (`sshKeyParse.ts:37`): the
+  `-cert-v01` forms of `ssh-ed25519`, `ssh-rsa` and the three `ecdsa-sha2-nistp*`. DSA and `sk-` certificates are not
+  in it, because the agent cannot hold those keys. Each certificate type names exactly one plain key type, and that
+  type must be the signing key's.
+- "Equal" means byte-equal. Per OpenSSH `PROTOCOL.certkeys`, the key fields sit between the nonce and the serial, in
+  the same order as in the plain blob (Ed25519 `pk`; RSA `e`, `n`; ECDSA curve, point). So `string(plain type) ||
+  those bytes` is rebuilt and compared with the signing key's blob by `Buffer.equals`. The comparison is not
+  semantic: no mpint normalisation and no key object.
 - The algorithm must fit: the certificate algorithm of the signing key's type, from a closed set compared with
   `Set.has` (CodeQL: no lookup keyed by the requester's text).
-- `signsWithSha1` does not change: it reads the signing key's type and the request's flags, so an RSA certificate login
-  that would be signed with SHA-1 stays `sha1-login` — never a long window.
+- `signsWithSha1` does not change: it reads the signing key's type (`sshAgentManager.ts:481`) and the request's
+  flags, so an RSA certificate login that would be signed with SHA-1 stays `sha1-login` — never a long window.
 - What the prompt shows stays the login text it shows for a plain key. Whether it also names the certificate (key id,
   principals — the requester's text) is a question for the plan gate, not assumed.
 - The certificate-body rule (`:390-395`) and its test stay unchanged.
@@ -71,24 +105,35 @@ whose servers use certificates: they get the vague prompt that #197's own screen
 ## 5. Build order
 
 1. **Measure** (§3) with a live `sshd` that trusts a throwaway CA (`TrustedUserCAKeys`) and a user certificate signed
-   by it, for an Ed25519 and an RSA key. Record the bytes' shape in this plan. The itest is at 760 lines: the
-   certificate leg goes into its own script or section file, not into the itest body.
+   by it, for an Ed25519 and an RSA key. Its principal is the login user. Record the bytes' shape, `ssh -V` and the
+   sshd version in this plan. The leg's `authorized_keys` holds **no** plain-key line, unlike section 7's: otherwise
+   a refused certificate falls back to the plain key and the leg is green for the wrong reason. The leg also
+   reads sshd's `-d` output for an accepted *certificate*. The itest is at 787 lines (792 with #438): the certificate
+   leg goes into its own script or section file, reusing `itestSshd.cjs`'s `startSshd` (`extraConfig`) and `login`
+   (`options`), not into the itest body.
 2. **RED.** Rewrite the guarantee at `sshAgentProtocol.test.ts:382-392` — a certificate login for THIS key is a login —
    and watch it fail on `main`.
-3. **Parser** in `sshAgentProtocol.ts` (complexity ≤ 4 per function; closed sets).
-4. **Manager test:** a login window covers a certificate login of the same key; an RSA certificate login with flags 0
-   is not covered.
+3. **Parser** in `sshAgentProtocol.ts` (complexity ≤ 4 per function; closed sets). That file is 523 lines; if the
+   parser takes it past 800, it goes into its own pure module that `namesThisKey` calls. One certificate builder
+   for the tests, beside `test/sshUserauth.ts`, built from the real plain blob.
+4. **Manager test, through the REAL server** (`world({ realServer: true })`, the socket, `userauth` with the
+   certificate blob — the shape of L10 in `sshAgentManagerFlags.test.ts`). A stubbed-server test hands the gate a
+   ready-made purpose (§2) and would pass without the classifier. Cases: a login window covers a certificate login of
+   the same key; an RSA certificate login with flags 0 is not covered.
 5. **Live leg** in CI (POSIX), a missing `sshd` fails under `CI=true` as the other live sections do.
-6. **Docs:** `research/module_extension.md` (the classifier row, which says a certificate login is unrecognised),
-   `research/module_tests.md`, `CHANGELOG.md`.
+6. **Docs:** `research/module_extension.md:6342` (the classifier row, which says a certificate login is
+   unrecognised), `research/module_tests.md:1969` and the new leg's row, the contract on `describeSignRequest`
+   (`sshAgentProtocol.ts:372-375`), `CHANGELOG.md`.
 
 ## 6. Test plan
 
 - Unit, each with a break-it: a certificate for this key is a login (Ed25519, ECDSA, RSA with SHA-2); a certificate
   for ANOTHER key is `unknown`; a certificate with bytes after its last field is `unknown`; a truncated certificate is
   `unknown`; a certificate type that does not match the algorithm is `unknown`; an unknown certificate type is
-  `unknown`; the certificate BODY test (`:394-402`) stays green unchanged.
-- Manager: covered by a login window; the RSA SHA-1 leg is not covered.
+  `unknown`; a certificate of another key type (an ECDSA certificate asked of an Ed25519 key) is `unknown`;
+  `has_signature = FALSE` with a certificate is `unknown`; the certificate BODY test (`:394-402`) stays green
+  unchanged.
+- Manager, through the real server (§5 step 4): covered by a login window; the RSA SHA-1 leg is not covered.
 - Live: one certificate login with *Allow longer…* → 1 hour, then a second login with no dialog.
 
 ## 7. Growth budget
