@@ -59,16 +59,23 @@ for each loaded key of that account (the account id guards two accounts with one
    Because `touch` runs right after the tree write and before `forgetEntitySecrets`, a delete unloads the key before
    its secret is removed.
 2. **Only when the key slot may have changed** (the event names this entity, `whole`, or a foreign secret event for its
-   slot): `refresh` — one read through the SAME `automaticOpenerFor` that `load` uses (never a prompt):
-   - same fingerprint → nothing (generation and window kept: it is the same key);
-   - a different, parsable key → `serve` again: a **new generation, which inherits no window** (`serve` `:254` already
-     forgets the key's windows), the old object revoked; log + one notice: *"{name}" was replaced; its allow window ended*;
-   - absent, unparsable, or sealed by an entry PIN (the automatic opener refuses it) → `unload`, clear the flag, log the
-     reason, notice: *"{name}" was removed from the SSH agent because its key changed and cannot be served; add it again*.
+   slot) — **the key is first RETIRED, synchronously** (F0): revoked, out of the served list, the agent left running, its
+   windows set aside. A request that arrives while the stored key is read is answered by no key. Then one read through the
+   SAME `automaticOpenerFor` that `load` uses (never a prompt), by `load` itself:
+   - same fingerprint → the new object gets the set-aside windows back (`carryWindows`, only after the comparison);
+   - a different, parsable key → a **new generation, which inherits no window**; log + one notice;
+   - absent, unparsable, sealed by an entry PIN, or the read throws (F3: a value that cannot be verified is not served) →
+     the key stays out, the flag is cleared, the reason is logged, one notice.
 
-   Several events for one account run one after the other (a promise chain), and the key text is never logged.
-3. **`load` re-checks before `serve`**: node present and not in the Trash, in the same turn as `serve` (no `await`
-   between). `wants` skips the Trash.
+   Several events run one after the other (a promise chain); a task that rejects is logged and the chain goes on (F3). A
+   newer event while a key waits is not lost: it bumps the agent's slot counter and the read is taken again (up to 3 times).
+3. **`load` re-checks before `serve`**, in the same turn (no `await` between): the entry is present and outside the Trash,
+   and the slot counter is what it was before the read began (F1: a key read before an edit is never served). `wants`
+   skips the Trash.
+4. **Another window's tree write (F2).** The memento has no change event, so a Trash move made in another VS Code window
+   reaches no agent. Checked: the only cross-window tree detection is `changeToken` (`storageManager.ts:227`), which the sync
+   poll calls and which `touch`es on a foreign write — so the event, and this plan, hear it at the next poll. No new channel
+   is built here; it is the same one #270 asks for. At the next start `wants` skips the Trash.
 
 **Edit: reload, not unload.** Reasons. Security: the reload is a new generation, so no window of the old key carries over,
 and the old object is revoked first, so the old bytes sign nothing after the write lands — the same outcome as an unload.
@@ -82,29 +89,31 @@ person clicks *Add to SSH Agent* again); the alternative is the first open quest
 
 ## What must stay true
 
-- **Fail closed:** a deleted, trashed or replaced key cannot sign after the write that removed it. The unload is
-  synchronous with the tree write (step 1); the replacement is revoked before the new key is served. A key read in
-  flight is dropped if the entry vanished meanwhile (step 3).
-- **No window crosses a generation.** The new key gets `serve`'s fresh generation; `endWindows` is not needed.
+- **Fail closed:** a deleted, trashed or replaced key cannot sign after the write that removed it. The unload (step 1) and
+  the retirement (step 2) are synchronous with the write, so no request in the read's gap is signed by the old key. A key
+  read in flight is dropped if the entry vanished or its slot was written meanwhile (step 3).
+- **No window crosses to a DIFFERENT key.** Only a re-read that finds the identical fingerprint gets the windows back.
 - **No secret read added by an unrelated edit.** The event carries ids only. The only secret reads are `refresh`'s, by the
   same opener as `load`, for a loaded key whose own slot (or a whole-profile apply) changed.
-- **A sync that changes only other entries keeps every key, generation and window** (U11).
+- **A sync that changes only other entries keeps every key and its window** (U10): it retires and re-reads each served key
+  (a `whole` event cannot say which slots changed), which costs one read per key and a brief gap with no key served.
 - **No flag write from a foreign window's event on a deleted node**; no loop: the flag write emits a tree event, and
   that finds the key already unloaded.
 - Nothing grows: one listener set, one promise chain, no stored state. No new persisted field.
 
 ## Build order
 
-1. Red tests U1-U19 (below), each watched failing for the stated reason.
-2. `storageManager.ts`: the listener set, `onDidChangeProfile`, `touch(accountId, entityId?)`, the end-of-`applyBundle`
-   emit, the `SecretStorage` forward. No `vscode` type added.
-3. `sshAgentManager.ts`: `reconcile`, `refresh`, the re-check in `load`, `wants` skips the Trash. The file is near its
-   complexity limits (see the constructor's comment): the new logic goes in a new `vscode`-free module
-   `sshAgentReconcile.ts` (pure decision: `{ keep | unload | replace | refresh }` from node, trash, event, fingerprints) that the
-   manager applies.
+1. Red tests (below), each watched failing for the stated reason (a mutation of the code under test where the code is written
+   before its test, named in the pull request).
+2. `profileChanges.ts` (new, `vscode`-free) and `storageManager.ts`: the listener set, `onDidChangeProfile`,
+   `touch(accountId, scope?)`, `setPrivateKey`/`deletePrivateKey` name their entry, the end of `applyBundle` says `whole`,
+   the `SecretStorage` listener forwards a foreign key. The file is held by the size ratchet at 1015 lines: `quarantine`
+   moves to `idQuarantine.ts` to pay for the new lines.
+3. `sshAgentReconcile.ts` (new, `vscode`-free): `KeyReconciler`, `servable`, `markedButUnloaded`; `sshAgentManager.ts`
+   (783 of 800 lines allowed): `retire`, `stopWhenEmpty`, `carryWindowsTo`, `loadedOf`, `slotChanged`, the check in `load`;
+   `signingFor` moves to `sshAgentKeys.ts`, `carryWindows` to `allowWindows.ts`, the two notices to `sshAgentTexts.ts`.
 4. `sshAgentWiring.ts`: `connectAgentToStorage`, pushed to `context.subscriptions`.
-5. Docs, then the sweep: grep `touch(` and every `secrets.store|delete` / `globalState.update(nodesKey` in `src/` and list
-   which emit, in the PR.
+5. Docs, then the sweep: every module that builds a private-key slot's keychain key is on a pinned list (a test).
 
 ## Tests
 
@@ -117,22 +126,28 @@ before the event returns `undefined` from `sign`.
 | U1 delete | `deleteNodeRecursive` of a loaded key: `isLoaded` false, the captured object signs nothing, the agent stops when it was the last |
 | U2 folder with children, bulk | only the loaded keys under the folder go; a loaded sibling stays |
 | U3 trash | `moveToTrash` unloads and clears the flag; `restoreFromTrash` re-serves nothing; `loadMarked` skips a trashed marked entry |
-| U4 edit, other key | a new fingerprint is served; the generation rose; a window opened on the old key is gone (`windowsFor` empty); the old object signs nothing; one notice |
-| U5 edit, same key | same generation, window kept, no notice |
+| U4 edit, other key | a new fingerprint is served as a new object; a window opened on the old key is gone (`windowsFor` empty); the old object signs nothing; one notice |
+| U5 edit, same key | the old object is revoked, the new one signs, the window is kept, no notice |
 | U6 clear the key | unloaded, flag cleared, one notice |
 | U7 unparsable replacement | unloaded, flag cleared, the log names the reason and holds no key text |
 | U8 PIN-sealed replacement | unloaded with the PIN sentence, no dialog |
-| U9 unrelated edits | rename, notes, move to a folder, flag edit: loaded, generation kept, `getPrivateKey` count unchanged |
-| U10 sync pull | `applySnapshot` that tombstones the entry unloads; one that swaps the key replaces; one that changes only another entry keeps all three of key, generation and window |
+| U9 unrelated edits | rename, a field, a move to a folder, the mark: the very same object, window kept, the keychain read count unchanged |
+| U10 sync pull | an apply that changes only another entry keeps the key and its window; one that swaps the key replaces it with no window; one that drops the entry unloads |
 | U11 restore | `importBundle` of a bundle without the entry unloads |
-| U12 account removal | keys of that account go; another account's key, even with the same entity id, stays |
-| U13 other window | the fake `SecretStorage` fires a change for the slot after a delete: unloaded; for another key: nothing |
-| U14 doors | the agent's delete (`mcpHooks` trash path) and burn-after-use unload (through the storage the doors share) |
-| U15 load racing delete | the entry is deleted while `load` awaits the read: nothing is served |
-| U16 wiring | `wireSshAgent` subscribes; its disposal on `context.subscriptions` stops the handler |
-| U17 listener fault | a throwing listener does not fail `deleteNodeRecursive`, and the key is already unloaded |
-| U18 scan | every file naming `privateKeySecretKey(` is in a pinned list (`storageManager`, `secretMaps`, `secretKeys`, …); a new one fails naming file:line; the companion proves it finds `secretMaps.ts` |
-| U19 loop | the flag write after an unload emits once more and ends (no second unload, no write) |
+| U12 account removal | keys of that account go; another account's key stays |
+| U13 other window | the keychain event for the slot after a delete: unloaded; for another entry's slot: nothing |
+| U14 load racing delete | the entry is deleted while `load` awaits the read: nothing is served |
+| F0 the gap | while the stored key is read (held), the old object signs nothing, the agent offers no key, a request is refused with no prompt; the replacement is served after |
+| F1 load racing edit | `load` read A, the slot became B: A is not served, the refusal says `changed` |
+| F2 other window | a Trash move in another window is not heard at once (the known gap, pinned), is heard at the next `changeToken` poll, and `loadMarked` never serves it |
+| F3 a read that throws | that key goes, the mark is cleared, the log says it could not be verified, and a later event still replaces another key |
+| F3b a task that rejects | the rejection is logged, the key had already gone, the next task runs |
+| U15 listener fault | a throwing listener fails neither the write nor the unload |
+| U16 wiring | disposing the link from `wireSshAgent` leaves the key served (the guard that the link is what unloads) |
+| U17 scopes | the slot write names its entry, a tree write names nothing, an apply says `whole`, a foreign keychain write names its key |
+| U18 undecidable | when the decision throws, the account's keys go |
+| `sshAgentSlotRoads` | every module that builds a private-key slot's keychain key is on a pinned list; the companion proves the scan sees three known ones |
+| carryWindows | windows carried to a new generation keep their deadline; nothing to carry is no new book |
 
 `ssh-agent-itest.cjs` gets one leg only if the build finds a real-socket difference: a real `ssh-keygen -Y sign` after a
 delete must be refused. The unit tests pin the object that would sign; the leg observes the socket (a delegated
@@ -143,10 +158,10 @@ control is a request until observed — `one-road-in`).
 - `research/module_extension.md`, the SSH agent table (§ *The SSH agent*, ~line 6297): a row *A deleted or replaced key leaves the agent*,
   with the road list, the edit rule (reload, new generation, no window) and the limit that the heap keeps the old key until
   GC (the manager's own memory-limit comment).
-- `CHANGELOG.md` `[Unreleased]` → *Fixed*: one entry (#257).
+- `src_vs_code/CHANGELOG.md` `[Unreleased]` → *Fixed*: one entry (#257).
 - Help: the `ssh-agent` article names no removal today, but a person now sees keys disappear. One sentence is added to
-  its `usage` in `helpEn/De/Es/Ru/Uk.ts` (English first, button names stay English, `PROJECT.md` rule 7):
-  deleting or trashing a key entry removes it from the agent; pasting another key replaces it and ends its allow window.
+  its `setup` in `helpEn/De/Es/Ru/Uk.ts` (English first, button names stay English, `PROJECT.md` rule 7):
+  deleting or trashing a key entry removes it from the agent; pasting another key serves the new one with no old window.
 - `research/README.md`: the mention when the plan is promoted.
 
 ## Delivery
@@ -164,21 +179,25 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   says otherwise is corrected here, the behaviour is not changed.
 - Zeroing the old key in the heap (a `KeyObject` cannot be zeroed; stated in `signing`).
 
-## Open questions
+## Decisions (the open questions, settled at the plan gate)
 
-1. **Trash:** unload and clear the flag (chosen: same as *Remove*, nothing re-serves by surprise), or keep the flag and
-   re-serve on restore? The second needs a restore hook and silently serves a key.
-2. **Same fingerprint:** keep the window (chosen: it is the same key) or always start a new generation on any write of
-   the slot? The second also ends a window at a PIN protect or a no-change sync apply.
-3. Does `SecretStorage.onDidChange` fire in the writing window too, and does it carry the key? The design does not need it
-   for local writes (they emit from `touch`), only for the foreign-window road; probe it in the build before U13 is written.
-4. A notice for every replacement or only the surprising ones? Chosen: log always; notice for replace and for
-   "could not serve"; none for delete and trash, which the person did.
+1. **Trash** unloads and clears the mark (the same as *Remove*); *Restore* re-serves nothing.
+2. **Same fingerprint** keeps the window, only after the re-read confirms it.
+3. **Notices:** the log always; a message only on replace and on "could not serve"; none for a delete or a Trash move the
+   person made. Whether `SecretStorage.onDidChange` fires in the writing window is probed in the build: the design needs it
+   only for a keychain write another window made.
+
+## Changes
+
+- 2026-12-05: the plan gate (coai, `proceed`, four findings, all accepted) added F0 (retire synchronously before the re-read),
+  F1 (a slot counter checked in `load` before `serve`), F2 (another window's Trash move: no new channel, heard at the next
+  `changeToken` poll, never served at start) and F3 (catch per key and per task) to the design and the tests.
 
 ## Definition of Done
 
-- [ ] U1-U19 written first and watched red, then green; `npm test`, `npm run typecheck` and lint clean.
-- [ ] The sweep of §Build order step 5 recorded in the pull request, method named.
+- [ ] The tests above written first and watched red (a mutation of the code where the code came first), then green;
+      `npm test`, `npm run typecheck`, lint and the size ratchet clean.
+- [ ] The sweep recorded in the pull request, method named.
 - [ ] Docs in all four places, help in five languages.
 - [ ] coai gate: `review_plan` reached `proceed` before the tests; `review_code` ran; every finding resolved.
 - [ ] Plan promoted with its deviations; `plan-lifecycle` clean; the release cut or "nothing shipped" said.
