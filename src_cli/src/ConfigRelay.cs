@@ -138,10 +138,9 @@ internal static class ConfigRelay
     }
 
     /// <summary>
-    /// The sentence the general relay has always used for a Windows binary it could not start. The reason
-    /// is the launcher's own (a path and an OS error), never anything this process read from stdin.
+    /// The sentence the general relay uses for a Windows binary it could not start (one copy, in
+    /// <see cref="WslInterop.CredsCouldNotStart"/>). The reason is the launcher's own (a path and an OS error),
+    /// never anything this process read from stdin.
     /// </summary>
-    private static string CannotStart(string reason) =>
-        $"this looks like WSL, but the Windows binary could not be started ({reason}). "
-            + $"Put creds.exe on the PATH, or set {WslInterop.BinaryOverrideVariable} to its full path.";
+    private static string CannotStart(string reason) => WslInterop.CredsCouldNotStart(reason);
 }

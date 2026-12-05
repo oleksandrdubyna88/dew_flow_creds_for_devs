@@ -241,10 +241,13 @@ test('[S2.2] closeOnce: two calls at once close the scope once, and both wait fo
 });
 
 // A section's process writes into the section folder and records, OUTSIDE it, whether the folder was still there when it was told to stop.
+// `alive` is written only AFTER the handler is installed (#266): it is the signal that the test may now send SIGTERM, and a SIGTERM that
+// arrived between the file and the handler killed the process by default, leaving "the process was never told to stop" on a loaded machine.
 const SECTION_CHILD =
-  "const fs = require('node:fs'); fs.writeFileSync(process.env.CHILD_FOLDER + '/alive', '1');" +
+  "const fs = require('node:fs');" +
   " process.on('SIGTERM', () => { let seen = 'ok'; try { fs.writeFileSync(process.env.CHILD_FOLDER + '/stopped', '1'); } catch { seen = 'folder-gone'; }" +
-  " fs.writeFileSync(process.env.CHILD_OUT, seen); process.exit(0); }); setInterval(() => {}, 1000);";
+  " fs.writeFileSync(process.env.CHILD_OUT, seen); process.exit(0); });" +
+  " fs.writeFileSync(process.env.CHILD_FOLDER + '/alive', '1'); setInterval(() => {}, 1000);";
 
 const readOr = (file: string, fallback: string): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : fallback);
 const pidIn = (out: string): number => Number(/CHILDPID=(\d+)/.exec(out)?.[1] ?? 0);
@@ -268,7 +271,9 @@ test('[S2.2] a SIGTERM during a section stops the section\'s process BEFORE its 
     "const inner = ownedDir(section, 'sec', { parent: process.env.FIXTURE_ROOT });",
     "const started = sshd.launch(section, process.execPath, ['-e', process.env.FIXTURE_CHILD_CODE], { env: { ...process.env, CHILD_FOLDER: inner, CHILD_OUT: path.join(process.env.FIXTURE_ROOT, 'child-out.txt') } });",
     "console.log('SECTION=' + inner + ' CHILDPID=' + started.child.pid);",
-    "for (let waited = 0; waited < 250 && !fs.existsSync(inner + '/alive'); waited += 1) await new Promise((r) => setTimeout(r, 20));",
+    // A backstop against a hang only: a `node -e` start-up under a loaded full run took longer than the 5 s this once allowed (#266).
+    "for (let waited = 0; waited < 3000 && !fs.existsSync(inner + '/alive'); waited += 1) await new Promise((r) => setTimeout(r, 20));",
+    "console.log('CHILD-READY=' + fs.existsSync(inner + '/alive'));",
     "console.log('READY'); await new Promise(() => setInterval(() => {}, 1000));",
   ].join('\n');
 
@@ -277,6 +282,7 @@ test('[S2.2] a SIGTERM during a section stops the section\'s process BEFORE its 
   const pid = pidIn(done.out);
   try {
     assert.ok(pid > 0, 'premise: the section started its process');
+    assert.match(done.out, /CHILD-READY=true/, 'premise: the process had installed its handler before it was told to stop');
     assert.equal(done.code, 143);
     assert.equal(readOr(out, 'the process was never told to stop'), 'ok', 'it was told to stop while the folder was still there');
     assert.equal(isAlive(pid), false, 'the process is dead');

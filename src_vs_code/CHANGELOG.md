@@ -6,8 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Copy Login in the entry's right-click menu** (#242). When an entry has a login, its row offers *Copy Login*, next to
+  *Copy Password*. It covers a credential (its stored login), an SSH entry (its user) and a VPN entry (its login). It puts the login
+  on the clipboard as plain text and does not clear it later: a login is not a secret. A PIN-protected credential asks for its
+  PIN first, as *Open Site in Browser* does. The command is not in the Command Palette, because it acts on the row you
+  right-clicked.
+
 ### Fixed
 
+- **A request waiting behind the *Allow longer…* list is no longer refused when the list times out.** When the five
+  minutes ran out while the length list was open, the SSH agent refused every request waiting for that key and said
+  "A signing prompt … is still open from an earlier request — answer or close it", although the list is meant to go away
+  by itself. Now the timeout asks VS Code to close the list, the next request is asked once the list has ended, and no
+  notice appears; if the list is still there after two seconds, the old refusal and notice apply. A prompt that cannot be
+  closed (the first dialog) behaves as before, and nothing is ever signed by the request that timed out (#280).
 - **A deleted, trashed or replaced SSH key no longer stays in the SSH agent.** The agent kept serving the old key from memory,
   with its allow window, until *Remove from SSH Agent* or a window reload, even after its entry was deleted or given another key.
   Now deleting a key entry, moving it to the Trash, removing its account, or a sync or restore that removes it unloads it at
@@ -25,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asking, so the hint now says that the remote host can ask your agent to sign while you are connected, and that inside an allow
   window it does so without asking: for 10 minutes for any signature, up to 12 hours for SSH logins (#259). The agent cannot yet
   tell a forwarded request from a local one (#271), so a forwarded request rides the same windows.
+- **The SSH signing prompt now names its VS Code window (#284).** Every VS Code window runs its own SSH agent and shows its own
+  signing prompts, and a process outside VS Code (WSL, a script, an AI agent) can reach any window's agent, so a prompt could open in
+  a window you were not looking at, with a vault and allow-windows that were not the ones in front of you. The prompt now has a line
+  *VS Code window: <name>* (the folder or workspace name; *(no folder open)* for a window with none), and the list that
+  **Allow longer…** opens carries it in its title. The name is made safe first: control characters and line breaks become `?`, and
+  it is cut at 64 characters, so a crafted folder name cannot add lines to the prompt.
 
 ## [1.25.0] — 2026-12-03 — Changed — the idle auto-lock is 12 hours; a green account icon while unlocked; Decline All; a new Remote Bridge flow, built and kept off
 

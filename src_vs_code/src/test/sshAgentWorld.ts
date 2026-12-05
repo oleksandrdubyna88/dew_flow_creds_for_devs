@@ -73,6 +73,8 @@ export interface World {
   pickAnswers: PickAnswer[];
   /** Every `CancellationTokenSource` the manager made, so a test can see that it was disposed. */
   sources: StubCancellationTokenSource[];
+  /** What `vscode.workspace.name` reads — `undefined`, like a window with no folder open, until a test names it. */
+  windowName: string | undefined;
   /** The settings a `workspace.getConfiguration().get` reads, by bare key; unset reads the caller's fallback. */
   settings: Record<string, unknown>;
   /** Change a setting and tell every `onDidChangeConfiguration` listener, as VS Code does. */
@@ -157,8 +159,11 @@ type ConfigListener = (event: { affectsConfiguration(section: string): boolean }
  * The `workspace` a real `VaultKeys` and the auto-lock reader see: `settings` is what `get` reads (unset: the caller's
  * fallback) and `onDidChangeConfiguration` registers a listener (the world's `changeSetting` is VS Code telling them).
  */
-function workspaceStub(w: { settings: Record<string, unknown> }, listeners: Set<ConfigListener>): Record<string, unknown> {
+function workspaceStub(w: { settings: Record<string, unknown>; windowName: string | undefined }, listeners: Set<ConfigListener>): Record<string, unknown> {
   return {
+    get name(): string | undefined {
+      return w.windowName;
+    },
     getConfiguration: () => ({ get: <T>(key: string, fallback: T): T => (key in w.settings ? (w.settings[key] as T) : fallback) }),
     onDidChangeConfiguration: (listener: ConfigListener) => {
       listeners.add(listener);
@@ -224,6 +229,7 @@ export function world(options: {
     picks: [],
     pickAnswers: [],
     sources: [],
+    windowName: undefined,
     settings: {},
     changeSetting: (key, value) => {
       w.settings[key] = value;
