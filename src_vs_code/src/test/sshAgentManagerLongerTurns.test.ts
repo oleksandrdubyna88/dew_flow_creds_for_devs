@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { ALLOW_ONCE } from '../agentConsent';
 import { KEY_ID, keyMaterialLogged, rejectedPick, unanswered, unansweredPick, world } from './sshAgentWorld';
-import { H, LONGER, loaded, tick } from './sshAgentLongerRig';
+import { H, LONGER, clocks, loaded, tick } from './sshAgentLongerRig';
 
 /**
  * *Allow longer…* inside ONE turn (#197, E3.3): the list is the turn's second dialog, under the SAME slot, bound and
@@ -18,24 +18,57 @@ import { H, LONGER, loaded, tick } from './sshAgentLongerRig';
 const STALE = /That signing request had already been refused/;
 const ORPHAN = /A signing prompt for "prod" is still open from an earlier request/;
 
-test('L5 the bound covers both steps: a list still open at the bound is closed and refused, the queued login is orphaned, then the key prompts again', async () => {
+test('L5 the bound covers both steps: a list still open at the bound is closed and refused; the login behind it is asked next, with no orphan notice (#280)', async () => {
   const pick = unansweredPick();
-  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 200 });
+  // The manager's monotonic clock is frozen: the waiter keeps its whole bound (no `promptFloor` race on loop lag), and
+  // only the bound's real timer ends the first turn.
+  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 200, monotonic: clocks().monotonic });
   const first = ask();
   await tick();
   assert.equal(w.picks.length, 1, 'the list is open');
   const queued = ask();
 
   assert.equal(await first, false, 'the bound ran out while the list was up: refused');
-  assert.equal(await queued, false, 'the login queued behind the list is refused orphaned at that moment');
+  assert.equal(await queued, true, 'the login queued behind the list is NOT refused: the list closes, the key is asked next');
 
   assert.ok(w.logs.some((line) => /no answer in .* — refused/.test(line)), `the refusal line:\n${w.logs.join('\n')}`);
-  assert.equal(w.infos.filter((text) => ORPHAN.test(text)).length, 1, 'the orphan notice, once');
-  assert.equal(w.presence, 0, 'nothing was answered');
-  await tick();
+  assert.equal(w.infos.filter((text) => ORPHAN.test(text)).length, 0, 'no orphan notice: nothing is left open');
   assert.equal(w.sources[0].disposed, true, 'the list closed itself through the token and cleaned up');
-  assert.equal(await ask(), true, 'once the list has settled the key prompts again');
-  assert.equal(w.dialogs.length, 2);
+  assert.equal(w.dialogs.length, 2, 'one modal for each request, the second only after the list was gone');
+  assert.equal(w.presence, 1, 'only the waiter\'s own click counts; the first request counted nobody');
+});
+
+test('L5b a login behind a MODAL at the bound is still refused orphaned, with the notice once — the contrast beside L5', async () => {
+  const modal = unanswered();
+  const { w, ask } = await loaded({ answers: [modal.answer, ALLOW_ONCE], consentTimeoutMs: 200 });
+  const first = ask();
+  await tick();
+  const queued = ask();
+
+  assert.equal(await first, false, 'the bound ran out while the modal was up');
+  assert.equal(await queued, false, 'the modal cannot be closed: the waiter is refused orphaned at that moment');
+  assert.equal(w.infos.filter((text) => ORPHAN.test(text)).length, 1, 'the orphan notice, once');
+  assert.equal(w.dialogs.length, 1, 'no second modal beside the orphan');
+  modal.clickLate('Deny');
+  await tick();
+});
+
+test('L5c a client that goes away while the list is up: the login behind it is asked next, with no orphan notice', async () => {
+  const pick = unansweredPick();
+  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 5_000 });
+  const client = new AbortController();
+  const first = ask({ signal: client.signal });
+  await tick();
+  assert.equal(w.picks.length, 1, 'the list is open');
+  const queued = ask();
+  await tick();
+
+  client.abort();
+
+  assert.equal(await first, false, 'the program went away: refused');
+  assert.equal(await queued, true, 'the waiter is asked once the list has closed');
+  assert.equal(w.infos.filter((text) => ORPHAN.test(text)).length, 0, 'no orphan notice');
+  assert.equal(w.sources[0].disposed, true);
 });
 
 test('L6 a late Allow longer… opens no list and says the request had already been refused', async () => {
