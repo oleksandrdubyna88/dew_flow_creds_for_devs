@@ -192,3 +192,16 @@ test('E1.4: the record names the server from the grant\'s context alone, and off
   const local = consentRecordOf(base, answer, undefined, noted);
   assert.equal('serverEntityId' in local, false, 'a local answer writes the key it always did');
 });
+
+// PLAN_open_terminal_attaches_a_session.md S4 (risk 11): what keys a remembered consent. It is the grant's account, entry and the
+// resolved ladder, and the record has no field for a request body. So the answer to "once every 12 hours" is per entry, and a
+// `session` name of a later call neither asks again nor is asked about.
+test('a remembered consent is keyed by the account, the entry and the ladder — the record has no field a session name could ride in', () => {
+  const grant = { accountId: 'a1', entityId: 'e1', entityName: 'prod', secret: 's' } as unknown as Grant;
+  const noted = (): void => undefined;
+
+  const record = consentRecordOf(grant, { via: 'mcp', asked: true, rungs: RUNGS }, undefined, noted);
+
+  assert.deepEqual(Object.keys(record).sort(), ['accountId', 'asked', 'entityId', 'entityName', 'note', 'remember', 'rungs', 'via']);
+  assert.deepEqual(consentRecordOf(grant, { via: 'mcp', asked: true, rungs: RUNGS }, undefined, noted), record, 'two calls for one entry record the same key, whatever session each named');
+});
