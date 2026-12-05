@@ -48,13 +48,18 @@ can say "line 37", and a restart at 1 on every part reads as the same lines agai
 | the `(new) marks …` note, only when a row on the page is new | yes | |
 | `READ_EACH_LINE` (each page vouches for its own lines) | yes | |
 | the not-run rows on the page (grouped by reason) | yes, where they fall | |
-| subfolder sentence, `NOT_AWAITED`, the closing paragraph | | yes |
+| the subfolder names on the page, as the sentence `N subfolders are not run: a, b.` with that page's N | yes, where they fall | |
+| `NOT_AWAITED`, the closing paragraph (and, when the folder's name was cut in the title, the full name once) | | yes |
+
+**One placement rule for subfolders: packed across pages.** Subfolder names are items like not-run rows (they come last in item
+order), each page writes its sentence from the names that fall on it, and the count in it is that page's count. No list can make a
+question too long, and no name is lost. Test 8 holds a subfolder list that spans more than one page.
 
 The last page is the one where the run is chosen, so what the choice means is on it: `NOT_AWAITED`, and the closing paragraph,
-which also says how many entries have a terminal open and that their lines were shown above. If that tail does not fit with the
-remaining items, the tail gets a page of its own (a page with no lines is allowed as the last one). Not-run rows and subfolder
-names are not consent (nothing in them is typed), but they are packed as items with the same caps, so no list can make a question
-too long; the subfolder sentence is written per page from the names that fall on it.
+which also says that the entries with a terminal open were shown under *Terminal already open* in the parts of this question. If
+that tail does not fit with the remaining items, the tail gets a page of its own (a page with no lines is allowed as the last one).
+The tail is bounded (fixed sentences and a bounded folder name), so it always fits a page alone. Not-run rows and subfolder names
+are not consent (nothing in them is typed), but they are packed as items with the same caps.
 
 **D5. Buttons: the choice is per run, made on the LAST page.** Earlier pages offer one button, `Next` (and the automatic Cancel).
 The last page offers `folderButtons(plan)` exactly as today (`Run`, `Close Open Terminals and Run`, or only the second when every
@@ -67,12 +72,17 @@ line, alone on a page with the longest header (`(part 999 of 999)`), still rende
 with a reason (`its line is N characters, too long to show in one question (at most M): shorten it to run it here`), before the
 pages are built. It is never truncated and never typed, it is named in the not-run section and in the report, and the other
 entries run. The test is applied only when the whole question does not fit; a single-page question is unchanged. If every line row
-is dropped, the click reports as "nothing to type" with no modal (`nothingToType`). Reason: refusing the whole folder for one
-entry contradicts #430 ("they must all start"), and a row that cannot be shown in full cannot be vouched for.
+is dropped, the click reports as "nothing to type" with no modal (`nothingToType`), and that notice **names every skipped entry
+with its reason** (`Typed 0 of N in "F". Not run: a, b — its line is … characters, too long …`), as a warning; a command-level test
+holds it. Reason: refusing the whole folder for one entry contradicts #430 ("they must all start"), and a row that cannot be shown
+in full cannot be vouched for.
 
-**D7. Not-run rows and subfolder names that cannot fit alone.** A single name over the page budget (sync can store an unbounded
-name) is shown cut at the budget with an explicit `… (N more characters)`. Only informational items can be cut this way; it is
-never done to a line. A cut name is not typed anyway (it is not a line row).
+**D7. Names that cannot fit.** (a) The folder's name in the title, which every page repeats, is bounded: over 60 characters
+(as shown) it is the first 60, then `…`; when it was cut, the LAST page carries the full name once, cut at 500 characters with an
+explicit `… (N more characters)`. The report after the run (`folderReport`) always carries the whole name as today. With a bounded
+title the page overhead is bounded, so every page can take at least one item and packing always ends. (b) A single not-run name,
+reason or subfolder name over the page budget (sync can store an unbounded name) is shown cut with the same explicit
+`… (N more characters)`, so it fits a page alone. Only these informational strings can be cut; a line never is. Nothing cut is typed.
 
 **D8. The guards across pages.** The snapshot of open terminals is taken before page 1 (`openTerminals`, `folderRunCommand.ts:175`)
 and is the only authority to close, so a terminal opened while any page sat is not in it: the re-check after the last await
@@ -111,11 +121,12 @@ Pure, new `src/test/folderRunPages.test.ts` (imports `folderRunPages` with no `v
 5. `numbering_continues_within_a_section_across_pages` — page 2's run section starts at 33; the open section is numbered from 1 on its own.
 6. `an_escape_counts_as_what_it_shows_in_a_page` — a newline in a line counts six.
 7. `earlier_pages_offer_only_next_and_the_last_page_offers_todays_buttons`.
-8. `the_tail_is_on_the_last_page_and_read_each_line_on_every_page` — subfolders, `NOT_AWAITED`, closing paragraph only last.
+8. `the_tail_is_on_the_last_page_and_read_each_line_on_every_page` — `NOT_AWAITED` and the closing paragraph only last; and `a_subfolder_list_spanning_pages_names_every_subfolder_once`.
 9. `a_tail_that_does_not_fit_gets_a_page_of_its_own`.
 10. `a_line_too_long_for_any_page_is_not_run_with_a_reason_and_the_rest_are_paged` — `fitRows` boundary exact; and the same line in a question that fits is NOT dropped (D6 applies only when paging).
-11. `every_line_too_long_reports_with_no_modal` — `beforeAsking` after `fitRows`.
+11. `every_line_too_long_reports_with_no_modal` — `beforeAsking` after `fitRows`; and at command level (`folderRunPagesCommand.test.ts`) the warning names each skipped entry and its reason, no modal, nothing typed.
 12. `not_run_rows_and_subfolders_never_make_a_page_too_long` — 200 not-run rows; a 5000-character name is cut with the explicit count.
+12b. `an_oversized_folder_name_is_bounded_in_the_title_and_packing_ends` — a 10,000-character folder name: every rendered page is within both caps, every item still appears once, the title is bounded and the last page carries the cut name once.
 
 World, new `src/test/folderRunPagesCommand.test.ts` (the `folderWorld`/`held` stub world, the S3 pattern):
 
@@ -164,4 +175,4 @@ pages). Run `node .agents/conventions/tools/plan-lifecycle.mjs` and the help tes
 
 ## Changes
 
-- none after approval yet
+- 2026-12-05, plan gate `proceed`, three findings accepted before any code: D7 gained the bounded folder name in the title (a); D6 names every skipped entry in the "nothing to type" notice; D4 has one placement rule for subfolder names (packed across pages). A fourth finding (make the real-window check a release gate) was rejected: the per-page caps are today's shipped caps, and the hand check stays the owner's, not gating.
