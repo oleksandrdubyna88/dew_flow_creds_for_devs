@@ -204,7 +204,7 @@ test('R9 a key under a passphrase is refused with steps on a copy, and those ste
   const result = parseSshPrivateKey(made.text, 'entry name');
   const reason = result.ok ? '' : result.reason;
   assert.match(reason, /protected by its own passphrase/);
-  assert.match(reason, /ssh-keygen -p -N "" -f <the copy>/);
+  assert.match(reason, /ssh-keygen -p -N "" -f "id_ed25519-copy"/);
   assert.doesNotMatch(reason, /PKCS8/);
   const copy = path.join(dir, 'copy');
   fs.copyFileSync(made.file, copy);

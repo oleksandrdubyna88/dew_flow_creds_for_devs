@@ -311,6 +311,29 @@ test('H3 the Russian and the Ukrainian paragraph on key formats call the vault Â
   }
 });
 
+/** The command as every text shows it: whole, with a quoted example path. `-f <the copy>` pasted into a shell is a redirection. */
+const PASSPHRASE_COMMAND = 'ssh-keygen -p -N "" -f "id_ed25519-copy"';
+const ANGLE_PLACEHOLDER = /ssh-keygen -p -N "" -f\s+</;
+
+test('H3 the passphrase step can be pasted: a quoted example path in the help of every language and in the README, never a <placeholder>', () => {
+  const readme = path.join(REPO, 'src_vs_code', 'README.md');
+  assertRepoRoot([readme]);
+  const texts = [
+    ...HELP_LANGUAGES.map((language) => ({ where: `help article ${SSH_AGENT} (${language})`, text: articleText(SSH_AGENT, language) })),
+    { where: 'src_vs_code/README.md', text: read(readme) },
+  ];
+  assert.match('run `ssh-keygen -p -N "" -f <the copy>`', ANGLE_PLACEHOLDER, 'the scan matches the form it bans');
+  const wrong = texts.flatMap(({ where, text }) => {
+    const rows: Array<[boolean, string]> = [
+      [text.includes(PASSPHRASE_COMMAND), `${where} does not show ${PASSPHRASE_COMMAND}`],
+      [!ANGLE_PLACEHOLDER.test(text), `${where} shows the command with a <placeholder>`],
+      [/`id_ed25519-copy`/.test(text), `${where} does not say what the example path stands for`],
+    ];
+    return rows.filter(([holds]) => !holds).map(([, said]) => said);
+  });
+  assert.deepEqual(wrong, []);
+});
+
 /**
  * The advice the agent gave until #440, and the sentence around it. `ssh-keygen -p -m PKCS8` leaves an Ed25519 key in
  * the OpenSSH format (measured 2026-12-06: OpenSSH 10.2p1, and OpenSSH for Windows 9.5p2), so no text may send a

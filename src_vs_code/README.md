@@ -382,8 +382,9 @@ Honest boundaries:
   PEM key, for Ed25519, RSA and ECDSA keys. The key's own comment is not used: `ssh-add -l` shows
   the entry's name.
 - **A key protected by its own passphrase is refused**, with the steps that fix it: copy the key
-  file, run `ssh-keygen -p -N "" -f <the copy>`, paste the copy's text into the entry, delete the
-  copy. `ssh-keygen -p` rewrites the file it is given, so run it on the copy. The agent never asks
+  file, run `ssh-keygen -p -N "" -f "id_ed25519-copy"` with the path of your copy in place of
+  `id_ed25519-copy`, inside the quotes, paste the copy's text into the entry, delete the copy.
+  `ssh-keygen -p` rewrites the file it is given, so run it on the copy. The agent never asks
   for a passphrase; the vault encrypts the key at rest, and *Protect with a PIN…* adds a PIN to the entry.
 - **On Windows use the built-in OpenSSH** (`C:\Windows\System32\OpenSSH`). The `ssh` that ships
   with Git for Windows is an MSYS build that cannot connect to a named pipe — the signing config

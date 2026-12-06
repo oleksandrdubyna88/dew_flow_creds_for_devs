@@ -10,7 +10,6 @@
 // Every key is generated here, in the section's owned folder. No key material is committed.
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('node:child_process');
 
 const KEYS = [
   { name: 'ed25519', args: ['-t', 'ed25519'] },
@@ -50,13 +49,9 @@ function managerOver(rig, storage, folder) {
 
 const entry = (id) => ({ id, name: ENTRY_NAME, isSshEnabled: false, isSshKey: true });
 
-/** `ssh-keygen -Y verify` reads the signed bytes from stdin. */
+/** `ssh-keygen -Y verify` reads the signed bytes from stdin: the main script's `run` writes them there, with its timeout and its temp environment. */
 function verify(rig, signersPath, signaturePath, messagePath) {
-  return new Promise((resolve) => {
-    const child = execFile(rig.sshKeygen, ['-Y', 'verify', '-f', signersPath, '-I', SIGNER, '-n', 'git', '-s', signaturePath],
-      { timeout: 15_000 }, (error, _stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stderr: String(stderr) }));
-    child.stdin.end(fs.readFileSync(messagePath));
-  });
+  return rig.run(rig.sshKeygen, ['-Y', 'verify', '-f', signersPath, '-I', SIGNER, '-n', 'git', '-s', signaturePath], { input: fs.readFileSync(messagePath) });
 }
 
 async function signsAndVerifies(rig, key, name, socket) {
@@ -115,7 +110,7 @@ async function passphraseRefused(rig) {
     rig.check('a key under its own passphrase is not loaded', served.ok === true && refused.ok === false, `${served.ok} / ${refused.ok}`);
     const reason = refused.ok === false ? refused.reason : '';
     rig.check('the reason is the passphrase sentence, with the steps on a copy and no conversion',
-      /protected by its own passphrase/.test(reason) && reason.includes('ssh-keygen -p -N "" -f <the copy>') && !/PKCS8/.test(reason), reason);
+      /protected by its own passphrase/.test(reason) && reason.includes('ssh-keygen -p -N "" -f "id_ed25519-copy"') && !/PKCS8/.test(reason), reason);
     const listed = await rig.run(rig.sshAdd, ['-l'], { env: { ...process.env, SSH_AUTH_SOCK: published.SSH_AUTH_SOCK } });
     rig.check('ssh-add -l lists the served key and not the one under a passphrase',
       listed.stdout.includes(open.fingerprint) && !listed.stdout.includes(sealed.fingerprint), `exit ${listed.code}: ${listed.stdout.trim() || listed.stderr.trim()}`);

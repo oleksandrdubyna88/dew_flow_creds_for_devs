@@ -60,8 +60,9 @@ const ARMOUR_REASON =
 const TOO_LARGE_REASON =
   'the text is larger than any SSH key (more than 64 KiB). Copy the key file again, from the BEGIN line to the END line';
 const PASSPHRASE_REASON =
-  'the key is protected by its own passphrase, and this agent never asks for one. Copy the key file, remove the passphrase ' +
-  'from the copy — `ssh-keygen -p -N "" -f <the copy>` — paste the copy\'s text into this entry with Edit, then delete the copy. ' +
+  'the key is protected by its own passphrase, and this agent never asks for one. Copy the key file, then remove the ' +
+  'passphrase from the copy: `ssh-keygen -p -N "" -f "id_ed25519-copy"`, with the path of your copy in place of ' +
+  '`id_ed25519-copy`, inside the quotes. Paste the copy\'s text into this entry with Edit, then delete the copy. ' +
   'The vault encrypts the key; Protect with a PIN… adds a PIN to the entry';
 const keyCountReason = (count: number): string =>
   `the file holds ${count} keys, and this agent serves a file that holds exactly one. Export the one key to a file of its own`;

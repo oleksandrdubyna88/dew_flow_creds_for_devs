@@ -89,11 +89,13 @@ function check(name, ok, detail) {
 /** The owned folder every child gets as its `TMPDIR`, `TEMP` and `TMP`; set in `main`. */
 let childTemp;
 
-function run(exe, args, options = {}) {
+function run(exe, args, { input, ...options } = {}) {
   return new Promise((resolve) => {
-    execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
+    const child = execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
       resolve({ code: error ? (error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
     });
+    // `input`, when given, is written to the child's stdin, which is then closed. A child that ended before reading says so with its exit code.
+    if (input !== undefined) { child.stdin.on('error', () => undefined).end(input); }
   });
 }
 
