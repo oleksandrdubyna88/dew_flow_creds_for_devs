@@ -122,6 +122,14 @@ export class SshAgentManager implements vscode.Disposable {
   lockedNow: () => boolean = () => true;
   autoLockOverdue: () => boolean = () => true;
   autoLockMinutes: () => number = () => 0;
+  /**
+   * Look for what other windows wrote to the trees (#439): `connectAgentToStorage` sets it to the storage's catch-up, whose
+   * event lets go of a key another window deleted or trashed. Asked before every key listing and every vault check of a
+   * signature — synchronous, a few memento reads when nothing moved. Unwired, nothing is looked for: the vault check still refuses.
+   */
+  lookElsewhere: () => void = () => undefined;
+  /** Set while a look runs: what its event causes never starts a second one. */
+  private looking = false;
 
   constructor(
     private readonly storage: StorageManager,
@@ -410,7 +418,7 @@ export class SshAgentManager implements vscode.Disposable {
     }
     const server = new SshAgentServer({
       socketPath,
-      keys: () => [...this.keys.values()],
+      keys: () => this.servedNow(),
       // The flags travel with the request: they decide which digest an RSA key signs with (`signsWithSha1`).
       confirm: (key, purpose, data, signal, flags) => this.confirm(key, purpose, data, signal, flags),
       log: (message) => this.voice.log(message),
@@ -445,8 +453,30 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.get(entityId)?.generation;
   }
 
-  /** The key's entry must be in the vault and out of the Trash when a signature is asked AND when it is about to be made (#257) — no event tells a Trash move another window made. Whether the key is still served. */
+  /** The keys a listing (`REQUEST_IDENTITIES`) or a sign request's lookup sees: after a look at other windows' writes, so a key another window trashed is not shown (#439). */
+  private servedNow(): AgentKey[] {
+    this.lookOnce();
+    return [...this.keys.values()];
+  }
+
+  /** One look at a time (`looking`); a look that throws is logged, and the vault check that follows still decides. */
+  private lookOnce(): void {
+    if (this.looking) {
+      return;
+    }
+    this.looking = true;
+    try {
+      this.lookElsewhere();
+    } catch (error) {
+      this.voice.log(`could not look for other windows' writes: ${String(error)}`);
+    } finally {
+      this.looking = false;
+    }
+  }
+
+  /** The key's entry must be in the vault and out of the Trash when a signature is asked AND when it is about to be made (#257) — no event tells a Trash move another window made, so it first looks (#439). Whether the key is still served. */
   private checkAgainstVault(entityId: string): boolean {
+    this.lookOnce();
     const loaded = this.keys.get(entityId);
     if (loaded !== undefined) {
       this.reconciler.verify(loaded.accountId, entityId, loaded.name);
