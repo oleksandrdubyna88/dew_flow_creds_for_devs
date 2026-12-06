@@ -345,3 +345,25 @@ for (const road of TAMPER_ROADS) {
     assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
   });
 }
+
+test('a manual Sync Now offers the unlock again for a locked vault that background sync already reported', async () => {
+  const w = world();
+  const sync = manager(w, { raw: envelope(), key: undefined });
+  const offers = (): number => w.prompts.filter((p) => p.buttons.includes('Unlock…')).length;
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+  try {
+    await sync.pullAccount('a1');
+    await settle();
+    assert.equal(offers(), 1);
+    await sync.pullAccount('a1');
+    await settle();
+    assert.equal(offers(), 1, 'a background run stays quiet');
+    await sync.syncNow();
+    await settle();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(offers(), 2, 'the person asked, so the locked vault is reported again');
+});

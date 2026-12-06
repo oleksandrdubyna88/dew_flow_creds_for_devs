@@ -387,6 +387,7 @@ export class SyncManager implements vscode.Disposable {
   // eslint-disable-next-line complexity
   private async syncAllOnce(trigger: PushTrigger, onlyAccountId?: string): Promise<void> {
     const verbose = trigger === 'manual';
+    this.storage.catchUpWithOtherWindows(); // first, before a locked vault ends a cycle: other windows' tree writes reach the subscribers (#439)
     const accounts = this.storage.getAccounts().filter((a) => onlyAccountId === undefined || a.accountId === onlyAccountId);
     if (accounts.length === 0) {
       if (verbose) {
@@ -466,7 +467,7 @@ export class SyncManager implements vscode.Disposable {
     // PIN, cached master key, or a security-key touch — VaultKeys decides.
     const key = await this.keys.unlock(account, raw, { interactive });
     if (key === undefined) {
-      this.noteLocked(account);
+      this.noteLocked(account, interactive);
       return { applied: false, pushed: false, stopped: true };
     }
     // Detect tampering of the envelope's signed fields (account / unlock wraps / the
@@ -734,12 +735,6 @@ export class SyncManager implements vscode.Disposable {
   }
 
   /**
-   * Note that this vault is locked. Says nothing yet — the cycle reports once, at the end.
-   *
-   * <p>Per-account popups were the original behaviour and three of them stacked in the
-   * corner, each covering the previous one's buttons.</p>
-   */
-  /**
    * Say, once, that sync is paused because the local vault cache cannot be read.
    *
    * <p>Once per account per session: this repeats every cycle by nature, and a modal every five
@@ -757,8 +752,9 @@ export class SyncManager implements vscode.Disposable {
     );
   }
 
-  private noteLocked(account: StoredAccount): void {
-    if (this.warnedAccounts.has(`locked:${account.accountId}`)) {
+  /** Note that this vault is locked; the cycle reports all of them in ONE message at its end (three popups stacked and hid each other's buttons). `always`: a manual run reports it again. */
+  private noteLocked(account: StoredAccount, always: boolean): void {
+    if (!always && this.warnedAccounts.has(`locked:${account.accountId}`)) {
       return;
     }
     this.warnedAccounts.add(`locked:${account.accountId}`);

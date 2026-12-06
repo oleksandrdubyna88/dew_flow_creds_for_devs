@@ -26,8 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says *Already in sync — nothing to pull or push.* and, when a push was recorded, names the last recorded one (the record is shared by every window of the profile) — when it was, how long ago
   and what made it (Sync Now, background sync, or a command such as adding an account). A cycle that could not look at a vault (locked,
   tampered, unreadable, no sync location) is no longer reported as in sync, and when every vault failed it prints no *finished* line
-  after the failure messages, and a manual Sync Now shows a failure, a paused-sync notice and a failed-integrity-check warning even when background sync already showed them (#160). The rest of the plan for this issue — a click during a running cycle is queued rather than lost,
+  after the failure messages, and a manual Sync Now shows a failure, a paused-sync notice, a failed-integrity-check warning, the locked-vault offer and an administrator's refusal (a deactivated account, an offline period that ran out) even when background sync already showed them (#160). The rest of the plan for this issue — a click during a running cycle is queued rather than lost,
   and a quiet status-bar line after a background push — is not in this change.
+- **A key moved to the Trash or deleted in another VS Code window leaves this window's SSH agent when this window looks
+  again.** *Refresh* showed the entry in the Trash, but the agent kept listing the key (`ssh-add -l`). Only a signature
+  request let the key go, and it did so without a word. Now this window looks for what other windows wrote at the next
+  key listing (`ssh-add -l`) or signature request, on *Refresh*, and at the start of every sync cycle (also one that stops
+  at a locked vault). The key goes at whichever comes first, with a notice, and is never listed or used after that. This
+  needs no *Refresh* and no auto-sync. An account removed in another window takes its keys with it the same way, with
+  the account-removal notice. An unrelated change made in another window unloads nothing (#439).
 
 ## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
 

@@ -66,7 +66,7 @@ Today a transport can hang (an unreachable NAS share has no timeout; `ServerTran
 
 A second question depends on the same hang: **what does `await syncNow()` mean when the transport hangs?** §5.1 says both that it waits for `settled` and that it returns `stillRunning` at `QUEUED_WAIT_MS`. Two contracts; not picked:
 
-- **I. It returns at the ceiling.** `await syncNow()` resolves after at most `QUEUED_WAIT_MS` with a `stillRunning` outcome and the toast *Sync is still running*; a caller that needs the finished state (`refreshReadiness()` after a security-key change, `reportTeamRefusals()`) awaits `settled` itself. No caller hangs on a stalled share, but every caller must know the difference.
+- **I. It returns at the ceiling (recommended).** `await syncNow()` resolves at most `QUEUED_WAIT_MS` **after its request was queued** with a `stillRunning` outcome and the toast *Sync is still running*; a caller that needs the finished state (`refreshReadiness()` after a security-key change, `reportTeamRefusals()`) awaits `settled` itself. No caller waits on a stalled share beyond the ceilings stated in §5.1 (*What the ceiling covers*), but every caller must know the difference. Recommended because it is today's behaviour (a caller that used to return does not hang), the dependent callers are few and named, and II would make a stalled share freeze the commands that call `syncNow`.
 - **II. It returns only when the cycle has settled.** `await syncNow()` never returns a partial state, so the dependent callers stay simple; the person's *still running* toast is shown at the ceiling on its own, and a stalled share leaves those callers waiting for as long as it stalls.
 
 Until the owner answers, the build of §5.1 can proceed with B's behaviour, which is today's behaviour plus the bounded wait; A is an addition on top.
@@ -144,8 +144,13 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
   - `syncNow` returns according to the contract chosen in §4.1 (second question): at the ceiling, or only on `settled`. The text below that says both is to be read as the pair of options, not as one rule (fixes 2.2).
   - `pushAccount` awaits it and **throws** when its account's entry is an `Error`. This keeps its contract,
     *"reported rather than warned"* (`syncManager.ts:186-192`); the epic-3 ack must not follow a failed push.
+- **What the ceiling covers.** `QUEUED_WAIT_MS` counts from the moment a request is **queued**. It does **not** cover the preparation of credentials (the bullet above), which runs before: the preparation's `readVault` and the interactive PIN prompt. Stated so:
+  - **The preparation read has its own bound**, `PREPARE_READ_MS = QUEUED_WAIT_MS` (the same M3 placeholder, set by the same measurement). When it passes, the preparation ends with *the sync location did not answer*, **the request is never queued** (the gate is untouched), the person's click gets that message, and the abandoned read is left to finish or fail on its own — a read changes nothing, and *a wait only stops waiting* here too.
+  - **The PIN prompt is not bounded.** It is a person's own time, not a hang; it holds nothing (the gate is not held across it, §5.1), and it ends when they answer or dismiss it.
+  - So under option I a manual `await syncNow()` returns after at most `PREPARE_READ_MS` + the prompt + `QUEUED_WAIT_MS`, and the sentence "no caller hangs" below means *no caller waits on a transport beyond those two ceilings*; the prompt is the person.
+  - Test: `readVault` hangs in preparation (fake clock to `PREPARE_READ_MS`): the click ends with the message, no request was queued, a background cycle still runs through the gate meanwhile, and the abandoned read finishing later changes nothing.
 - **A bounded wait, not a bounded cycle**. A transport can hang today (an unreachable NAS share),
-  and a caller that used to return at once must not now hang with it.
+  and a caller that used to return at once must not now wait on it beyond the two ceilings above.
   - A waiter stops waiting after `QUEUED_WAIT_MS = 120_000` and receives `{ ran: false, stillRunning: true }`.
   - The cycle itself is **not** cancelled: *a wait only stops waiting*, and a cancelled write is worse than a slow one.
   - `pushAccount` treats `stillRunning` as a failure and throws (no ack).
@@ -218,6 +223,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 | A click during a cycle runs its own verbose cycle, keeps its account and shows its toast | `syncManager.test.ts` (step 1, both options) |
 | What `await syncNow()` does while the transport is blocked: **option I** — resolves with `stillRunning` at `QUEUED_WAIT_MS`, `settled` resolves at the end; **option II** — stays pending until the cycle has settled. One test for the option the owner picks in §4.1, none for the other | `syncManager.test.ts` (step 1) |
 | Credentials are prepared outside the gate: a PIN dialog left open does not hold it, and a vault that changed meanwhile fails the cycle closed without a write (§5.1) | `syncManager.test.ts` |
+| `readVault` hangs in preparation: at `PREPARE_READ_MS` the click ends with *the sync location did not answer*, nothing is queued, the gate is free, a late read changes nothing (§5.1, *What the ceiling covers*) | `syncManager.test.ts` |
 | A re-key whose PIN save failed: the account's cycles stop with the explaining message, the save is retried, and the first retry that succeeds lets them run (§5.1) | `syncManager.test.ts` |
 | `pushAccount` never overlaps another cycle for its account; it still throws when its push failed or is still running | `syncManager.test.ts` (step 2) |
 | A request arriving during cycle 2 runs in cycle 3, and every waiter resolves exactly once; five debounce ticks cause ONE rerun | `syncManager.test.ts` + `syncIdle.test.ts` (`foldRequest`) |
@@ -232,7 +238,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 
 - **No toast after a background push.** The owner chose the quiet status-bar line (O3); a toast every five seconds of editing would be noise.
 - **No change to the debounce interval.** Five seconds is not the defect; being invisible is.
-- **No cycle timeout, until the owner answers §4.1.** What bounding the WAIT (§5.1) gives depends on the owner's choice of `syncNow`'s return there: under option I the caller's `await` ends at `QUEUED_WAIT_MS` and so cannot hang; under option II only the notice is bounded, and the caller's `await` can last as long as a hung transport does. Cancelling a transport is option A of the open question, with its own failure modes.
+- **No cycle timeout, until the owner answers §4.1.** What bounding the WAIT (§5.1) gives depends on the owner's choice of `syncNow`'s return there: under option I (recommended) the caller's `await` ends `QUEUED_WAIT_MS` after its request is queued, and the preparation before it has its own read bound (`PREPARE_READ_MS`), so a stalled share cannot hold a caller past those two; under option II only the notice is bounded, and the caller's `await` can last as long as a hung transport does. Cancelling a transport is option A of the open question, with its own failure modes.
 
 ## 11. Definition of Done
 
