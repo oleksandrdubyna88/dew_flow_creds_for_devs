@@ -1,11 +1,16 @@
 # PLAN — a long SSH login window never covers a request that came through a forwarded agent
 
-> Status: **plan only, nothing implemented yet, 2026-12-06.** Scope: the extension's SSH agent (`src_vs_code/src/sshAgentProtocol.ts`,
+> Status: **IMPLEMENTED, 2026-12-06** (commit e54a7585; not released, not pushed; deviations and what is still open at
+> the end, *As built, and deviations*). Scope: the extension's SSH agent (`src_vs_code/src/sshAgentProtocol.ts`,
 > `sshAgentServer.ts`, `agentConsent.ts`, `sshAgentManager.ts`, the prompt and hint texts), their tests, one live section of the SSH agent itest, the help in five languages, the README, the CHANGELOG and `research/`. Extension only; no server, format or contract change.
 >
 > Issue: [#271](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/271). The open tail of
-> [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197), next to #259. The coai plan
+> [PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §18 (#197), next to #259. The coai plan
 > round passed on f34a4f1f (one reviewer, codex); its two findings are accepted and written into §6 and §7.
+>
+> Sections 1 to 12 below are the plan as it was approved: "today" in them is the code before e54a7585. What the code
+> does now is in `research/module_extension.md` (the SSH agent's table, row *A long login window never covers a request
+> marked as forwarded*) and `research/module_tests.md` (the section of the same name).
 
 ## 1. What the issue asks, and what was decided before
 
@@ -265,7 +270,7 @@ and from WSL through the relay, then a login from that host: the prompt appears 
 
 ## 10. Boundaries
 
-| Item | This plan | [PLAN_ssh_certificate_logins.md](PLAN_ssh_certificate_logins.md) (#279) |
+| Item | This plan | [PLAN_ssh_certificate_logins.md](../todo/PLAN_ssh_certificate_logins.md) (#279) |
 |---|---|---|
 | Which requests ARE logins (`describeSignRequest`) | untouched | changes it |
 | Which logins a long window may cover (`longWindowClaim`'s inputs) | adds the origin | untouched |
@@ -275,7 +280,7 @@ and from WSL through the relay, then a login from that host: the prompt appears 
 Either may go first; the second rebases. With both built, a certificate login through a forwarded agent is
 `forwarded-login`.
 
-[PLAN_ssh_exec_own_agent_forwarding.md](PLAN_ssh_exec_own_agent_forwarding.md) decides WHICH agent `ssh:exec` forwards
+[PLAN_ssh_exec_own_agent_forwarding.md](../todo/PLAN_ssh_exec_own_agent_forwarding.md) decides WHICH agent `ssh:exec` forwards
 (argv and environment). It touches no file of this plan; disjoint.
 
 ## 11. Growth budget
@@ -286,14 +291,14 @@ section's scope and removed by it. Nothing is stored.
 
 ## 12. Definition of Done
 
-- [ ] Step 0 measured and recorded here, before any parser code; each assumption of §3 is then verified or stated as open.
-- [ ] Every RED of §8 observed on unfixed code and quoted beside its GREEN in the pull request.
-- [ ] `npm run typecheck`, `npm test`, `npm run lint` and `npm run ratchet` green in `src_vs_code`; no file over 800 lines.
-- [ ] Section 12 RUNS in CI (not skipped), and `research/module_tests.md` names its flows.
-- [ ] Help changed in all five languages; README, CHANGELOG and `research/module_extension.md` say what the code does, the 8.9 limit included.
-- [ ] Fable's security judgement on the mark and the claim; coai `review_plan` → `proceed` before code and `review_code` after; every finding resolved.
-- [ ] The owner's hand checks of §8 on Windows and through the WSL relay.
-- [ ] `public-hygiene.mjs` and `plan-lifecycle.mjs` clean; on release, this plan is promoted with its deviations, and the row of the parent plan's open tail says so.
+- [x] Step 0 measured and recorded here, before any parser code; each assumption of §3 is then verified or stated as open. *(Linux only — see As built.)*
+- [x] Every RED of §8 observed on unfixed code and quoted beside its GREEN. *(In the commit message of e54a7585 and in `research/module_tests.md`; there is no pull request yet.)*
+- [x] `npm run typecheck`, `npm test`, `npm run lint` and `npm run ratchet` green in `src_vs_code`; no file over 800 lines.
+- [ ] Section 12 RUNS in CI (not skipped). *(Open: nothing is pushed. It ran locally, and `research/module_tests.md` names its flows.)*
+- [x] Help changed in all five languages; README, CHANGELOG and `research/module_extension.md` say what the code does, the 8.9 limit included.
+- [ ] Fable's security judgement on the mark and the claim; coai `review_plan` → `proceed` before code and `review_code` after; every finding resolved. *(The plan round passed, one reviewer. Open: an independent security judgement and the coai code round.)*
+- [ ] The owner's hand checks of §8 on Windows and through the WSL relay. *(Open.)*
+- [x] `public-hygiene.mjs` and `plan-lifecycle.mjs` clean; this plan is promoted with its deviations, and the row of the parent plan's open tail says so. *(Promoted when built, before a release, at the coordinator's instruction.)*
 
 ## Epics
 
@@ -306,3 +311,80 @@ section's scope and removed by it. Nothing is stored.
 - **Cornerstones:** the fail-closed read of the mark and its per-connection life (`sshAgentProtocol.ts`,
   `sshAgentServer.ts`), and the claim (`agentConsent.ts`). Both are authorisation inputs.
 - **Done when:** §12 holds.
+
+## As built, and deviations (2026-12-06, commit e54a7585)
+
+**Step 0, measured before any parser code** (OpenSSH 10.2p1 in WSL; a logging proxy on the compiled `FrameReader`, in
+front of a real `ssh-agent`; `ssh -A` to a user-mode `sshd -d` whose remote command used the forwarded agent):
+
+| Connection | Frames, in order |
+|---|---|
+| 1, the client's own login | the bind with the flag 0, identities, sign |
+| 3, opened for the forwarded channel | **the bind with the flag 1, first**; then the REMOTE `ssh`'s own bind with the flag 0, identities, sign |
+
+That bind (208 bytes) is the fixture `CAPTURED_FORWARDING_BIND` of `src/test/sshSessionBind.ts`. This verifies §3's
+reading of `client_request_agent` on Linux. **Not measured, still assumed:** the Windows `ssh.exe` over the named pipe,
+and `ssh` in WSL through the relay (the relay's code was read: it copies bytes, one connection each). Until the
+owner's hand check, the exclusion on Windows is unproven; where no bind arrives the request is `unmarked` and a long
+window covers it, exactly as before this change.
+
+**The open questions stand at their defaults**, each in one named place, so a later answer is one edit:
+
+| # | Default built | The one place |
+|---|---|---|
+| Q1 | an unmarked request is still covered | `ORIGINS_A_LONG_WINDOW_COVERS` in `agentConsent.ts` (a closed set of what IS covered) |
+| Q2 | the 10-minute window covers a forwarded request | no code: the `all` scope reads no claim (`coveringAt`); pinned by F4 and F6b |
+| Q3 | the bind is answered FAILURE | the comment in `SshAgentServer.handle` |
+| Q4 | no window pinned to one destination host | the claim `forwarded-login` (doc comment of `LONG_WINDOW_CLAIMS`) |
+| Q5 | the prompt names no host | `FORWARDED_REQUEST_LINE` in `sshAgentTexts.ts` |
+| Q6 | no notice for an unmarked login | no code; the help, the hint, the README and the CHANGELOG state the limit |
+
+**Deviations from §5 to §8.**
+
+1. **Three origins, not two.** §5.4 named `forwarded` and `unmarked`. Built: `forwarded`, `bound`, `unmarked`
+   (`SIGN_ORIGINS`). `bound` is a connection whose only mark is a bind with the flag 0. It is NOT proof of a local
+   program (§4: anyone who reaches an unmarked connection can send one) and is treated like `unmarked`. It is kept
+   apart so that Q1 is a one-word change of one set, and so that a test can show the remote `ssh`'s flag-0 bind does not
+   unmark a forwarded connection. The covered origins are a closed list: an origin nobody foresaw is refused.
+2. **A bind that cannot be read has its own log line** (*a connection sent a bind that could not be read — its
+   requests are treated as forwarded*), so the log does not claim the client marked it.
+3. **The log names a forwarded request at arrival**, one line for every such request (`SshAgentVoice.noteArrival`),
+   instead of changing the *covered* and *asked* lines as §6 said: one line answers "what did the remote host use this
+   key for" whether a 10-minute window covered the request or a prompt asked.
+4. **Where the tests live.** The parser's tests are `sshSessionBind.test.ts`, not `sshAgentProtocol.test.ts`; the
+   server's are `sshAgentServerOrigin.test.ts`, with the socket harness moved from `sshAgentServer.test.ts` to
+   `test/sshAgentServerRig.ts`. Both existing files were near their size limit.
+5. **§8's server test "a request whose prompt is open keeps its origin when a bind comes later"** is built as a
+   request, a bind and a second request in one chunk (`['unmarked', 'forwarded']`). The origin is captured
+   synchronously at dispatch, so an open prompt adds no second path; the manager's side of a waiting request is F6.
+6. **Two tests were not seen red:** F6b (a waiting forwarded login is covered by a 10-minute window) and the oversize
+   bind. Both hold behaviour that must NOT change and passed when written. The controls of the seam run did too.
+7. **The integration test's shared login helpers** went to a new `scripts/itestLoginWorld.cjs`, not `itestSshd.cjs`:
+   they need the stubbed `vscode` world and the manager, which `itestSshd.cjs` (process starters only) does not hold.
+8. **Leg 5, `ssh -J`, was not run.** With a jump the second login is the local client's own, the path the control's
+   login 2 already walks; a leg needs a jump-capable pair of `sshd` the rig does not start. That a jump sends no
+   forwarding bind stays as §3 has it: known behaviour, not read in the source and not measured.
+9. **The hint's words** are `FORWARD_WINDOWS_HINT_HTML` in `sshAgentTexts.ts`, not in `entityFormPage.ts`, which they
+   pushed to 803 lines. The OpenSSH version in every text comes from one constant, `SESSION_BIND_SINCE`.
+10. **README:** a new paragraph, *A forwarded agent and the windows*, after *A longer window, for SSH logins only*; the
+    two existing paragraphs were left as they were.
+11. **No stories document** (`PLAN_ssh_forwarded_agent_window_E1.md`): the one epic was built in one task, straight
+    from §7 and §8.
+12. **`sshAgentManager.ts` is at 796 of 800 lines**, as §5 planned: one field and edited lines, no new method.
+
+**Observed.** Seam RED: the touched suites, 198 tests, 159 pass, 39 fail, each on its behaviour. GREEN: 212 of 212.
+`npm test` once, under a 4 GB memory cap: 9287 tests, 9242 pass, 0 fail, 45 skipped. Typecheck, lint, ratchet,
+public-hygiene and plan-lifecycle clean. Section 12: 19 checks pass; reverted (`'forwarded'` added to the covered set),
+six fail — *the login to B raised exactly ONE dialog* `0 dialogs`, and the log shows the login window covering the
+forwarded login. The words of each RED are in `research/module_tests.md`.
+
+**One check outside this change failed once, cause not established.** In the reverted integration run, M7
+`m7-a-m2-mismatch` (M2.5) found a name `creds-<user>-<id>.sock` in the machine's `/tmp` that the leg did not make; the
+run before, on the same code but for one line of `agentConsent.ts`, passed it. This change touches no bridge code.
+Other worktrees on the machine run the same harness, whose bridges make such sockets in the shared `/tmp`; that is a
+guess, not a finding.
+
+**Still open.** The owner's hand checks on Windows (`ssh.exe` over the named pipe; WSL through the relay); section 12's
+first run in CI; an independent security judgement and the coai code round (neither was run by the implementing
+session); the answers to Q1 and Q4, which the coordinator takes to the owner; the Mermaid diagram of §5 was not
+rendered, and shows two of the three origins.

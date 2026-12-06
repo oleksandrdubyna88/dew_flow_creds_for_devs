@@ -2918,7 +2918,7 @@ as "another window". Which tests were proved red, and how, is in the plan's Devi
 | **Listener and wiring** | `profileChanges.test.ts` a listener that throws is reported to its own reporter, a failing reporter is surfaced and fails nothing, a subscription ends · **U15–U18** the agent hears the storage through the wiring, the storage names what a write touched, an event that cannot be decided lets the account's keys go |
 | **No other road** | `sshAgentSlotRoads.test.ts` reads every non-test source as a TypeScript syntax tree: every site that builds a private-key slot's key or calls the slot writers is listed by its identity (the function it sits in and the call as printed, no line number) with its file's reason; a new site, a sanctioned call replaced by another in the same file (on a fixture and against the real list), a call moved to another function, a new file, a stale site, a call broken over lines, one in a subdirectory and one after an `https://` string on the same line are all caught, and a comment or a string is never a site |
 
-## A long login window never covers a forwarded request (2026-12-06, #271, [PLAN_ssh_forwarded_agent_window.md](../todo/PLAN_ssh_forwarded_agent_window.md))
+## A long login window never covers a forwarded request (2026-12-06, #271, [PLAN_ssh_forwarded_agent_window.md](PLAN_ssh_forwarded_agent_window.md))
 
 An SSH login whose connection the `ssh` on this computer marked as forwarded (OpenSSH's `session-bind` extension with
 `is_forwarding`) is asked for, whatever login window is open; the 10-minute window still covers it. The origin is one
