@@ -187,10 +187,38 @@ export const FORWARD_WINDOWS_HINT_HTML =
   'What sends no mark is not told apart from your own logins, and a longer window still covers it: an older <code>ssh</code> or another client, ' +
   'and an agent socket passed on by other means (<code>ssh -R</code> of the socket, a container mount, <code>socat</code>)';
 
+/**
+ * The line of a request whose connection sent a bind that could not be read (#271, the security review's Low 1). It
+ * is refused a long window like a forwarded request, and says only what is known: NOT that `ssh` marked it — a cut,
+ * crafted or newer-format bind says nothing about who sent it.
+ */
+export const UNREADABLE_MARK_LINE = 'Unreadable session mark: this connection sent a session mark that could not be read, so it is asked like a forwarded request.';
+
 /** The agent log's line for a request marked as forwarded, written when it arrives — covered by a window or asked. */
 export function forwardedArrivalLine(name: string, purposeText: string): string {
   return `"${name}": a request marked as forwarded (agent forwarding) — ${purposeText}`;
 }
+
+/** The same for a request whose connection's mark could not be read. */
+export function unreadableArrivalLine(name: string, purposeText: string): string {
+  return `"${name}": a request on a connection whose session mark could not be read — ${purposeText}`;
+}
+
+const ARRIVAL_LINES: ReadonlyMap<SignOrigin, (name: string, purposeText: string) => string> = new Map([
+  ['forwarded', forwardedArrivalLine],
+  ['unreadable', unreadableArrivalLine],
+]);
+
+/** The log's line for a request at arrival, by its origin — `undefined` for an origin the log says nothing about. */
+export function arrivalLine(origin: SignOrigin, name: string, purposeText: string): string | undefined {
+  return ARRIVAL_LINES.get(origin)?.(name, purposeText);
+}
+
+/** The prompt's line for a request, by its origin: one for each mark, none for a request with no mark or a bound one. */
+const ORIGIN_LINES: ReadonlyMap<SignOrigin, string> = new Map<SignOrigin, string>([
+  ['forwarded', FORWARDED_REQUEST_LINE],
+  ['unreadable', UNREADABLE_MARK_LINE],
+]);
 
 /**
  * What the modal says: the key, the request, who asked and when, WHICH VS Code window this is (#284), what each answer
@@ -202,7 +230,7 @@ export function signingText({ key, purpose, asked, leftMs, offer, origin }: Sign
     `Use the SSH key "${displayText(key.name, MAX_DISPLAY)}" to sign ${describePurpose(purpose)}?\n${localRequestTimeLine(asked)}\n` +
     `${windowLine(window)}\n\n` +
     `${key.fingerprint}\n\n` +
-    forwardedParagraph(origin) +
+    originParagraph(origin) +
     serverParagraph(purpose) +
     `The key itself never leaves this window. ${offerSentence(offer)}\n\n` +
     `${WINDOW_RISK}\n\nUnanswered, it is refused after ${timeLeftText(leftMs)}.`
@@ -228,9 +256,10 @@ function offerSentence(offer: LongerOffer): string {
     : `Allow once, or ${TEN_MINUTES}. ${offer.why}.`;
 }
 
-/** The forwarded line as a paragraph of its own — nothing unless the request's connection was marked as forwarded. */
-function forwardedParagraph(origin: SignOrigin): string {
-  return origin === 'forwarded' ? `${FORWARDED_REQUEST_LINE}\n\n` : '';
+/** The origin's line as a paragraph of its own — nothing unless the request's connection carried a mark that has one. */
+function originParagraph(origin: SignOrigin): string {
+  const line = ORIGIN_LINES.get(origin);
+  return line === undefined ? '' : `${line}\n\n`;
 }
 
 /** The server line of a login prompt as a paragraph of its own — nothing for a request that names no server. */

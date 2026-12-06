@@ -425,16 +425,19 @@ export function describeSignRequest(data: Buffer, signingKeyBlob: Buffer): SignP
 
 /**
  * Where a connection's requests come from, as far as the MARKS its client sent say (#271). `forwarded`: the client
- * marked the connection as one it passes on from a remote host (agent forwarding, `ssh -A`). `bound`: the only mark is
- * one for a login of the client's own. `unmarked`: no mark at all — an `ssh` older than OpenSSH 8.9, another client, a
- * signer such as `ssh-keygen -Y sign`, or a socket passed on by other means.
+ * marked the connection as one it passes on from a remote host (agent forwarding, `ssh -A`). `unreadable`: the
+ * connection sent a bind that could not be read to its exact end — cut short, crafted, or of a format this build does
+ * not know; WHO sent it and what it meant is not known, so it is refused a long window like a forwarded one (fail
+ * closed) and never CALLED forwarded. `bound`: the only mark is one for a login of the client's own. `unmarked`: no
+ * mark at all — an `ssh` older than OpenSSH 8.9, another client, a signer such as `ssh-keygen -Y sign`, or a socket
+ * passed on by other means.
  *
  * <p>Only `forwarded` is evidence, and only because of who writes it: on a forwarded connection the person's own `ssh`
  * sends its mark before it relays one byte from the remote host. `bound` and `unmarked` are NOT proof of a local
  * program: nothing in a bind says who made the key exchange it names, so a process that reaches an unmarked connection
  * can send a valid one.</p>
  */
-export const SIGN_ORIGINS = ['forwarded', 'bound', 'unmarked'] as const;
+export const SIGN_ORIGINS = ['forwarded', 'unreadable', 'bound', 'unmarked'] as const;
 export type SignOrigin = (typeof SIGN_ORIGINS)[number];
 
 /**
@@ -469,8 +472,8 @@ function bindBody(reader: ByteReader): SessionBind {
  * `byte 27 || string name || string hostkey || string session identifier || string signature || bool is_forwarding`.
  *
  * <p><b>Strict, and failing closed.</b> A frame that says it is this extension and cannot be read to its exact end is
- * `malformed`, which the caller treats as forwarding: a reader that shrugged at a bind it could not parse would turn a
- * crafted or future-format mark into "no mark". An extension frame whose NAME cannot be read is malformed too, since
+ * `malformed`, which makes its connection `unreadable` — refused a long window exactly like a forwarded one: a reader
+ * that shrugged at a bind it could not parse would turn a crafted or future-format mark into "no mark". An extension frame whose NAME cannot be read is malformed too, since
  * it could have been the bind. The name is compared exactly — case, length, no tail.</p>
  *
  * <p><b>Nothing is verified, on purpose.</b> The signature is the server's, over the session identifier; checking it
@@ -489,21 +492,33 @@ export function readSessionBind(frame: Buffer): SessionBind {
   return name.toString('latin1') === SESSION_BIND ? bindBody(reader) : 'not-a-bind';
 }
 
+/** What each reading of a bind says about its connection. A frame that is not a bind says nothing. */
+const ORIGIN_A_BIND_SAYS: ReadonlyMap<SessionBind, SignOrigin> = new Map<SessionBind, SignOrigin>([
+  ['forwarding', 'forwarded'],
+  ['malformed', 'unreadable'],
+  ['authentication', 'bound'],
+]);
+
+/** The origins from the one that says least to the one that says most: a connection only ever moves UP this list. */
+const ORIGIN_RANK: readonly SignOrigin[] = ['unmarked', 'bound', 'unreadable', 'forwarded'];
+
 /**
- * A connection's origin after one more frame of its client. A forwarding bind, or one that cannot be read, makes it
- * `forwarded`, and that never comes off: what a real forwarded connection carries next is the REMOTE `ssh`'s own bind
- * with the flag 0 (measured, OpenSSH 10.2), and whatever else the remote host chooses to send. A bind for a login of
- * the client's own makes it `bound`; every other frame leaves it as it was.
+ * A connection's origin after one more frame of its client. A forwarding bind makes it `forwarded`, and that never
+ * comes off: what a real forwarded connection carries next is the REMOTE `ssh`'s own bind with the flag 0 (measured,
+ * OpenSSH 10.2), and whatever else the remote host chooses to send. A bind that cannot be read makes it `unreadable`
+ * — refused a long window like a forwarded one, but not CALLED forwarded, since who sent the frame is not known — and
+ * a later readable bind for a login of the client's own does not undo that. A bind for a login of the client's own
+ * makes an unmarked connection `bound`; every other frame leaves an origin as it was.
  */
 export function originAfter(origin: SignOrigin, frame: Buffer): SignOrigin {
   if (origin === 'forwarded') {
     return origin;
   }
-  const bind = readSessionBind(frame);
-  if (bind === 'not-a-bind') {
+  const said = ORIGIN_A_BIND_SAYS.get(readSessionBind(frame));
+  if (said === undefined) {
     return origin;
   }
-  return bind === 'authentication' ? 'bound' : 'forwarded';
+  return ORIGIN_RANK.indexOf(said) > ORIGIN_RANK.indexOf(origin) ? said : origin;
 }
 
 /**

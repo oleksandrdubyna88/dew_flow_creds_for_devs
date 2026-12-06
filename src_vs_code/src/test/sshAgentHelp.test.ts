@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { SIGNING_BUTTONS } from '../agentConsent';
 import { SESSION_BIND_SINCE } from '../sshAgentProtocol';
-import { FORWARDED_REQUEST_LINE, RESUME_COMMAND, RESUME_PROMPTS } from '../sshAgentTexts';
+import { FORWARDED_REQUEST_LINE, RESUME_COMMAND, RESUME_PROMPTS, UNREADABLE_MARK_LINE } from '../sshAgentTexts';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import { HELP_ARTICLES, HELP_LANGUAGES, HelpBody, HelpLanguage, bodyFor } from '../helpContent';
 import { REPO, assertRepoRoot, read } from './repoFiles';
@@ -329,6 +329,16 @@ test('H4 every language names the line a forwarded request\'s prompt carries, in
   const missing = HELP_LANGUAGES.filter((language) => !fieldText(SSH_AGENT, 'usage', language).includes('*Forwarded request*'));
   assert.deepEqual(missing, []);
   assert.ok(FORWARDED_REQUEST_LINE.startsWith('Forwarded request:'), 'the words the help quotes are the words the prompt begins with');
+});
+
+test('H4b every language names the line of a connection whose mark could not be read, and English says it is asked the same way', () => {
+  const missing = HELP_LANGUAGES.filter((language) => !fieldText(SSH_AGENT, 'usage', language).includes('*Unreadable session mark*'));
+  assert.deepEqual(missing, []);
+  assert.ok(UNREADABLE_MARK_LINE.startsWith('Unreadable session mark:'), 'the words the help quotes are the words the prompt begins with');
+  assert.ok(
+    fieldText(SSH_AGENT, 'usage', 'en').includes('A connection that sends a mark the agent cannot read is asked the same way: its prompt says *Unreadable session mark*.'),
+    fieldText(SSH_AGENT, 'usage', 'en'),
+  );
 });
 
 test('H5 the English help says the exclusion, its limit and its exceptions in so many words', () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { SIGN_ORIGINS, SignPurpose, describePurposeForLog } from '../sshAgentProtocol';
-import { FORWARDED_REQUEST_LINE, forwardedArrivalLine } from '../sshAgentTexts';
+import { FORWARDED_REQUEST_LINE, UNREADABLE_MARK_LINE, forwardedArrivalLine } from '../sshAgentTexts';
 import { KEY_ID, keyMaterialLogged, unanswered } from './sshAgentWorld';
 import { FOUR_BUTTONS, GIT, H, LONGER, MIN, THREE_BUTTONS, clocks, loaded, tick } from './sshAgentLongerRig';
 
@@ -18,6 +18,7 @@ import { FOUR_BUTTONS, GIT, H, LONGER, MIN, THREE_BUTTONS, clocks, loaded, tick 
 
 /** The reason the prompt and the notices give, written out: a rewording in agentConsent.ts must turn this red. */
 const FORWARDED = 'Longer windows never cover a request that ssh marked as forwarded';
+const UNREADABLE = 'Longer windows never cover a request whose connection sent a session mark that could not be read';
 const LOGIN_PURPOSE: SignPurpose = { kind: 'ssh-login', user: 'git', service: 'ssh-connection' };
 const ARRIVAL = forwardedArrivalLine('prod', describePurposeForLog(LOGIN_PURPOSE));
 
@@ -63,11 +64,43 @@ test('F3 a forwarded login is not offered a longer window with no window open ei
     await ask({ origin });
   }
 
-  // Q1 of the plan at its default: only the mark takes the offer away.
+  // Q1 of the plan at its default: only a mark — read as forwarding, or not readable — takes the offer away.
   assert.deepEqual(
     SIGN_ORIGINS.map((origin, at) => [origin, w.buttons[at].includes(LONGER)]),
-    SIGN_ORIGINS.map((origin) => [origin, origin !== 'forwarded']),
+    [
+      ['forwarded', false],
+      ['unreadable', false],
+      ['bound', true],
+      ['unmarked', true],
+    ],
   );
+});
+
+test('U1 a live login window does not cover a login whose connection sent an unreadable mark, and its prompt says only what is known', async () => {
+  const { w, ask } = await withLoginWindow([ALLOW_ONCE]);
+
+  assert.equal(await ask({ origin: 'unreadable' }), true, 'Allow once signs it');
+
+  assert.equal(w.dialogs.length, 2, 'the login raised a prompt of its own');
+  assert.deepEqual(w.buttons[1], THREE_BUTTONS);
+  assert.ok(w.dialogs[1].includes(`${UNREADABLE}.`), `the prompt says why:\n${w.dialogs[1]}`);
+  assert.ok(w.dialogs[1].split('\n').includes(UNREADABLE_MARK_LINE), `a line of its own:\n${w.dialogs[1]}`);
+  assert.equal(w.dialogs[1].includes(FORWARDED_REQUEST_LINE), false, 'it does not say the ssh on this computer marked it');
+  assert.equal(w.dialogs[1].includes(FORWARDED), false, 'nor that ssh marked it as forwarded');
+  assert.equal(await ask(), true);
+  assert.equal(w.dialogs.length, 2, 'and the window is still there for the next login with no mark');
+});
+
+test('U2 the 10-minute window covers a login with an unreadable mark, and the log names each one when it arrives', async () => {
+  const { w, ask } = await loaded({ answers: [ALLOW_WINDOW] });
+  const line = '"prod": a request on a connection whose session mark could not be read — an SSH login as "git" (ssh-connection)';
+
+  assert.equal(await ask({ origin: 'unreadable' }), true);
+  assert.equal(await ask({ origin: 'unreadable' }), true);
+
+  assert.equal(w.dialogs.length, 1, 'the person\'s own short answer covers the second');
+  assert.equal(w.logs.filter((one) => one.endsWith(line)).length, 2, w.logs.join('\n'));
+  assert.equal(w.logs.filter((one) => one.endsWith(ARRIVAL)).length, 0, 'neither is written down as forwarded');
 });
 
 test('F4 the 10-minute window covers a forwarded login and a forwarded Git signature, and its answer opens no login window', async () => {

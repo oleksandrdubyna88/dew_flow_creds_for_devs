@@ -112,13 +112,26 @@ test('a forwarded connection stays forwarded when the remote ssh adds its own bi
   }
 });
 
-test('a bind that cannot be read marks the connection as forwarded, and the log says it could not be read', async () => {
+test('a bind that cannot be read makes the connection unreadable — not "forwarded" — and the log says it could not be read', async () => {
   const r = await rig();
   try {
-    await r.replyTypes([sessionBind().subarray(0, 40), r.login]);
+    await r.replyTypes([sessionBind().subarray(0, 40), r.login, authenticationBind(), r.login]);
 
-    assert.deepEqual(r.origins, ['forwarded']);
+    assert.deepEqual(r.origins, ['unreadable', 'unreadable'], 'and a readable bind for a login of its own does not make it readable again');
     assert.equal(r.h.logs.filter((line) => UNREADABLE.test(line)).length, 1, r.h.logs.join('\n'));
+    assert.equal(r.h.logs.filter((line) => MARKED.test(line)).length, 0, 'the log does not say the client marked it as forwarded');
+  } finally {
+    r.h.dispose();
+  }
+});
+
+test('an unreadable connection that then sends a forwarding bind is forwarded, and the log says both, once each', async () => {
+  const r = await rig();
+  try {
+    await r.replyTypes([sessionBind().subarray(0, 40), r.login, sessionBind(), r.login, sessionBind().subarray(0, 40), r.login]);
+
+    assert.deepEqual(r.origins, ['unreadable', 'forwarded', 'forwarded']);
+    assert.deepEqual([r.h.logs.filter((line) => UNREADABLE.test(line)).length, r.h.logs.filter((line) => MARKED.test(line)).length], [1, 1], r.h.logs.join('\n'));
   } finally {
     r.h.dispose();
   }

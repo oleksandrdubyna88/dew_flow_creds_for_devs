@@ -296,7 +296,7 @@ section's scope and removed by it. Nothing is stored.
 - [x] `npm run typecheck`, `npm test`, `npm run lint` and `npm run ratchet` green in `src_vs_code`; no file over 800 lines.
 - [ ] Section 12 RUNS in CI (not skipped). *(Open: nothing is pushed. It ran locally, and `research/module_tests.md` names its flows.)*
 - [x] Help changed in all five languages; README, CHANGELOG and `research/module_extension.md` say what the code does, the 8.9 limit included.
-- [ ] Fable's security judgement on the mark and the claim; coai `review_plan` → `proceed` before code and `review_code` after; every finding resolved. *(The plan round passed, one reviewer. Open: an independent security judgement and the coai code round.)*
+- [x] Fable's security judgement on the mark and the claim; coai `review_plan` → `proceed` before code and `review_code` after; every finding resolved. *(The plan round passed, one reviewer; the code round passed on 483ff1d0, two findings, both fixed; the security review found two Low items, both fixed — As built, The gates.)*
 - [ ] The owner's hand checks of §8 on Windows and through the WSL relay. *(Open.)*
 - [x] `public-hygiene.mjs` and `plan-lifecycle.mjs` clean; this plan is promoted with its deviations, and the row of the parent plan's open tail says so. *(Promoted when built, before a release, at the coordinator's instruction.)*
 
@@ -346,8 +346,9 @@ window covers it, exactly as before this change.
    program (§4: anyone who reaches an unmarked connection can send one) and is treated like `unmarked`. It is kept
    apart so that Q1 is a one-word change of one set, and so that a test can show the remote `ssh`'s flag-0 bind does not
    unmark a forwarded connection. The covered origins are a closed list: an origin nobody foresaw is refused.
-2. **A bind that cannot be read has its own log line** (*a connection sent a bind that could not be read — its
-   requests are treated as forwarded*), so the log does not claim the client marked it.
+2. **A bind that cannot be read has its own log line** (*a connection sent a bind that could not be read — no long
+   window covers its requests*), so the log does not claim the client marked it. Deviation 13 does the same for the
+   prompt.
 3. **The log names a forwarded request at arrival**, one line for every such request (`SshAgentVoice.noteArrival`),
    instead of changing the *covered* and *asked* lines as §6 said: one line answers "what did the remote host use this
    key for" whether a 10-minute window covered the request or a prompt asked.
@@ -371,6 +372,23 @@ window covers it, exactly as before this change.
 11. **No stories document** (`PLAN_ssh_forwarded_agent_window_E1.md`): the one epic was built in one task, straight
     from §7 and §8.
 12. **`sshAgentManager.ts` is at 796 of 800 lines**, as §5 planned: one field and edited lines, no new method.
+
+13. **A fourth origin, `unreadable`, and a fifth claim, `unreadable-login`** (after the security review, its Low 1;
+    with deviation 1 this makes four origins). §5.2 said a malformed bind turns the forwarded flag on. As first built, it
+    did, and the prompt of such a request then said *the ssh on this computer marked it* — which is not known of a cut,
+    crafted or newer-format frame. Now a bind that cannot be read makes the connection `unreadable`: not in
+    `ORIGINS_A_LONG_WINDOW_COVERS`, so refused a long window exactly as before, with a prompt line
+    (`UNREADABLE_MARK_LINE`), a refusal reason and a log line that say only that a session mark could not be read. An
+    origin nobody foresaw gets the same claim. A connection only moves up `unmarked` → `bound` → `unreadable` →
+    `forwarded`. The help says it in five languages.
+14. **One more suite, `sshAgentManagerForwardedWire.test.ts`** (the security review's Low 2): the captured frame through
+    the real server into the real manager, on every OS of the unit suite; §8 had the two halves and the POSIX-only
+    live section.
+
+**The gates.** The coai code round on 483ff1d0 passed; its two findings are in 655e910b (the offer's contract in
+`research/module_extension.md` lists `forwarded-login`; `itestLoginWorld.cjs` hands the scenario a new rig value and
+writes nothing onto the caller's). The security review found no High or Medium defect — a forwarded request reaches
+a long window by no path it traced — and two Low items, deviations 13 and 14.
 
 **Observed.** Seam RED: the touched suites, 198 tests, 159 pass, 39 fail, each on its behaviour. GREEN: 212 of 212.
 `npm test` once, under a 4 GB memory cap: 9287 tests, 9242 pass, 0 fail, 45 skipped. Typecheck, lint, ratchet,
@@ -403,6 +421,6 @@ wanted, belongs to the harness (one run at a time under a lock, or a guard that 
 only); it is not in this plan.
 
 **Still open.** The owner's hand checks on Windows (`ssh.exe` over the named pipe; WSL through the relay); section 12's
-first run in CI; an independent security judgement and the coai code round (neither was run by the implementing
-session); the answers to Q1 and Q4, which the coordinator takes to the owner; the Mermaid diagram of §5 was not
-rendered, and shows two of the three origins.
+first run in CI; the answers to Q1 and Q4, which the coordinator takes to the owner; the Mermaid diagram of §5 was not
+rendered, and shows two of the four origins. (The coai code round and the security review were run by the
+coordinator after e54a7585: *The gates* above.)

@@ -159,15 +159,27 @@ test('Q1 at its default: a login with no forwarded mark — unmarked or bound �
   }
   assert.deepEqual(
     SIGN_ORIGINS.filter((origin) => longWindowClaim(LOGIN, false, origin) !== 'login'),
-    ['forwarded'],
-    'of every origin there is, only the mark takes the claim away',
+    ['forwarded', 'unreadable'],
+    'of every origin there is, only a mark — read as forwarding, or not readable — takes the claim away',
   );
 });
 
-test('an origin nobody foresaw is refused a long window, not given one', () => {
+test('a login on a connection whose mark could not be read is refused like a forwarded one, under a claim of its own', () => {
+  assert.equal(longWindowClaim(LOGIN, false, 'unreadable'), 'unreadable-login');
+  assert.equal(longWindowClaim(LOGIN, true, 'unreadable'), 'unreadable-login', 'whatever its digest');
+  assert.equal(longWindowClaim(GIT_SIGNATURE, false, 'unreadable'), 'not-login');
+});
+
+test('an origin nobody foresaw is refused a long window, and is not called forwarded: nothing is known about it', () => {
   for (const origin of ['', 'FORWARDED', 'local', undefined] as unknown as SignOrigin[]) {
-    assert.equal(longWindowClaim(LOGIN, false, origin), 'forwarded-login', `origin ${JSON.stringify(origin)}`);
+    assert.equal(longWindowClaim(LOGIN, false, origin), 'unreadable-login', `origin ${JSON.stringify(origin)}`);
   }
+});
+
+test('an unreadable login is not offered the longer answer, and its reason does not say ssh marked it', () => {
+  const UNREADABLE = 'Longer windows never cover a request whose connection sent a session mark that could not be read';
+  assert.deepEqual(longerOffer('unreadable-login', false, 60, false), { offer: false, why: UNREADABLE });
+  assert.equal((longerOffer('unreadable-login', true, 0, true) as { why: string }).why, UNREADABLE, 'locked, auto-lock off and overdue do not hide it');
 });
 
 test('a forwarded login is not offered the longer answer, and its reason comes before every other', () => {

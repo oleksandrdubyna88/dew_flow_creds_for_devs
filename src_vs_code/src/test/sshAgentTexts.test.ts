@@ -11,6 +11,8 @@ import {
   RESUME_COMMAND,
   RESUME_PROMPTS,
   SigningPrompt,
+  UNREADABLE_MARK_LINE,
+  arrivalLine,
   budgetPausedLine,
   budgetPausedNotice,
   crossedLine,
@@ -259,4 +261,39 @@ test('F3 no name a remote host chooses can write the forwarded line: a user or k
 
 test('F4 the log line of a forwarded request names the key and what was asked', () => {
   assert.equal(forwardedArrivalLine('prod', 'an SSH login as "git"'), '"prod": a request marked as forwarded (agent forwarding) — an SSH login as "git"');
+});
+
+test('F5 a request whose connection sent an unreadable mark says THAT in its own paragraph, and never that ssh marked it as forwarded', () => {
+  const text = signingText(prompt({ origin: 'unreadable' }), 'billing-api');
+  const paragraphs = text.split('\n\n');
+
+  assert.equal(UNREADABLE_MARK_LINE, 'Unreadable session mark: this connection sent a session mark that could not be read, so it is asked like a forwarded request.');
+  assert.equal(paragraphs.indexOf(UNREADABLE_MARK_LINE), paragraphs.indexOf('SHA256:abc') + 1, paragraphs.join('\n--\n'));
+  assert.equal(text.includes(FORWARDED_REQUEST_LINE), false, 'what is not known is not said');
+  assert.equal(/the ssh on this computer marked/.test(text), false, text);
+});
+
+test('F6 each origin has at most one line, and only the two marks have one', () => {
+  const lineOf = (origin: SignOrigin): string[] => [FORWARDED_REQUEST_LINE, UNREADABLE_MARK_LINE].filter((line) => signingText(prompt({ origin }), 'w').split('\n').includes(line));
+
+  assert.deepEqual(
+    SIGN_ORIGINS.map((origin) => [origin, lineOf(origin)]),
+    [
+      ['forwarded', [FORWARDED_REQUEST_LINE]],
+      ['unreadable', [UNREADABLE_MARK_LINE]],
+      ['bound', []],
+      ['unmarked', []],
+    ],
+  );
+});
+
+test('F7 the log line at arrival is the origin\'s own: forwarded, unreadable, and none for the rest', () => {
+  const lines = SIGN_ORIGINS.map((origin) => [origin, arrivalLine(origin, 'prod', 'an SSH login as "git"')]);
+
+  assert.deepEqual(lines, [
+    ['forwarded', '"prod": a request marked as forwarded (agent forwarding) — an SSH login as "git"'],
+    ['unreadable', '"prod": a request on a connection whose session mark could not be read — an SSH login as "git"'],
+    ['bound', undefined],
+    ['unmarked', undefined],
+  ]);
 });

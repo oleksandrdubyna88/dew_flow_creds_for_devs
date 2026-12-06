@@ -5,7 +5,6 @@ import {
   FrameReader,
   SSH_AGENTC_REQUEST_IDENTITIES,
   SSH_AGENTC_SIGN_REQUEST,
-  SessionBind,
   SignOrigin,
   SignPurpose,
   SignRequest,
@@ -16,7 +15,6 @@ import {
   encodeIdentitiesAnswer,
   encodeSignResponse,
   originAfter,
-  readSessionBind,
 } from './sshAgentProtocol';
 import { describeError } from './describeError';
 
@@ -104,16 +102,17 @@ interface Arrival {
   /** Aborts when the connection closes. */
   readonly signal: AbortSignal;
   readonly origin: SignOrigin;
-  /** Set on the ONE frame that turned its connection into a forwarded one: the line the log gets for it. */
+  /** Set on a frame that turned its connection into a forwarded or an unreadable one: the line the log gets for it. */
   readonly marked: string | undefined;
 }
 
-const UNREADABLE_BIND_LINE = 'a connection sent a bind that could not be read — its requests are treated as forwarded';
-
-/** Said once per connection, when it becomes a forwarded one. A long window never covers what such a connection asks. */
-const MARK_LINES: ReadonlyMap<SessionBind, string> = new Map<SessionBind, string>([
-  ['forwarding', 'a connection was marked as forwarded by its ssh client (agent forwarding)'],
-  ['malformed', UNREADABLE_BIND_LINE],
+/**
+ * Said once per connection for each mark it comes to carry: a long window never covers what such a connection asks.
+ * A connection that only became `bound` (a bind for a login of the client's own) is not worth a line.
+ */
+const MARK_LINES: ReadonlyMap<SignOrigin, string> = new Map<SignOrigin, string>([
+  ['forwarded', 'a connection was marked as forwarded by its ssh client (agent forwarding)'],
+  ['unreadable', 'a connection sent a bind that could not be read — no long window covers its requests'],
 ]);
 
 /**
@@ -140,14 +139,13 @@ class Connection {
 
   /**
    * Take note of one frame, synchronously and BEFORE it is dispatched, so the frame behind a bind in the same chunk
-   * already has the bind's origin. Returns the log's line for the ONE frame that turned this connection into a
-   * forwarded one, and `undefined` for every other frame.
+   * already has the bind's origin. Returns the log's line for a frame that CHANGED this connection's origin to one the
+   * log names (forwarded, or unreadable), and `undefined` for every other frame.
    */
   note(frame: Buffer): string | undefined {
     const before = this.marks;
     this.marks = originAfter(before, frame);
-    const turned = this.marks === 'forwarded' && before !== 'forwarded';
-    return turned ? (MARK_LINES.get(readSessionBind(frame)) ?? UNREADABLE_BIND_LINE) : undefined;
+    return this.marks === before ? undefined : MARK_LINES.get(this.marks);
   }
 
   /** Too many replies are held behind one that is not ready: the connection is flooding, not asking. */

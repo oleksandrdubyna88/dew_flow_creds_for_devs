@@ -197,13 +197,16 @@ export function decideSigning(answer: SigningAnswer, now: number): SigningDecisi
  * `forwarded-login` (#271): an SSH login whose connection the client marked as forwarded. No long window ever covers
  * it and none is offered for it — for ANY host: there is no window "for this one destination" (question Q4 of the
  * plan, default no; this claim is the place such a window would start from). A 10-minute window still covers it.
+ *
+ * <p>`unreadable-login`: an SSH login whose connection sent a bind that could not be read. Refused exactly like a
+ * forwarded one, under a reason of its own — that `ssh` marked it as forwarded is not known, so it is not said.</p>
  */
-export const LONG_WINDOW_CLAIMS = ['login', 'sha1-login', 'forwarded-login', 'not-login'] as const;
+export const LONG_WINDOW_CLAIMS = ['login', 'sha1-login', 'forwarded-login', 'unreadable-login', 'not-login'] as const;
 export type LongWindowClaim = (typeof LONG_WINDOW_CLAIMS)[number];
 
 /**
  * The origins whose logins a long window may cover — question Q1 of the plan, and the ONE place its default lives.
- * The default: every origin except the forwarded mark. `unmarked` is what an `ssh` older than OpenSSH 8.9, another
+ * The default: every origin except a mark — one read as forwarding, or one that could not be read. `unmarked` is what an `ssh` older than OpenSSH 8.9, another
  * client, and an agent socket passed on by other means (`ssh -R` of the socket, a container mount, `socat`) all look
  * like, and it is also what the person's own tools look like; `bound` proves nothing more (see `SignOrigin`). So the
  * exclusion is exactly as strong as the mark, and every text that states it says so.
@@ -215,8 +218,17 @@ export type LongWindowClaim = (typeof LONG_WINDOW_CLAIMS)[number];
 const ORIGINS_A_LONG_WINDOW_COVERS: ReadonlySet<SignOrigin> = new Set<SignOrigin>(['unmarked', 'bound']);
 
 /**
+ * The claim of a login whose origin no long window covers. Only an origin that IS the client's forwarding mark is
+ * called forwarded; an unreadable mark, and an origin nobody foresaw, are `unreadable-login` — refused the same, and
+ * told apart so that no prompt says "`ssh` marked it as forwarded" of a request nobody knows that about.
+ */
+function refusedClaim(origin: SignOrigin): LongWindowClaim {
+  return origin === 'forwarded' ? 'forwarded-login' : 'unreadable-login';
+}
+
+/**
  * The one place the claim is made; the gate and the offer both read it. `sha1` is `signsWithSha1`'s answer, `origin`
- * what the request's connection said when it arrived. Forwarded is asked before SHA-1: it is the reason that stays
+ * what the request's connection said when it arrived. The origin is asked before SHA-1: it is the reason that stays
  * true whatever key and algorithm the next request uses.
  */
 export function longWindowClaim(purpose: SignPurpose, sha1: boolean, origin: SignOrigin): LongWindowClaim {
@@ -224,7 +236,7 @@ export function longWindowClaim(purpose: SignPurpose, sha1: boolean, origin: Sig
     return 'not-login';
   }
   if (!ORIGINS_A_LONG_WINDOW_COVERS.has(origin)) {
-    return 'forwarded-login';
+    return refusedClaim(origin);
   }
   return sha1 ? 'sha1-login' : 'login';
 }
@@ -244,7 +256,7 @@ interface OfferFacts {
  * comparing against `'not-login'`, so a claim nobody foresaw (a widened union, a cast) is refused, not offered
  * (E3.2 review M2). `longWindowClaim` is the same shape: only an `ssh-login` purpose ever leaves `'not-login'`.
  */
-const LOGIN_CLAIMS: ReadonlySet<LongWindowClaim> = new Set<LongWindowClaim>(['login', 'sha1-login', 'forwarded-login']);
+const LOGIN_CLAIMS: ReadonlySet<LongWindowClaim> = new Set<LongWindowClaim>(['login', 'sha1-login', 'forwarded-login', 'unreadable-login']);
 
 /**
  * Idle auto-lock is on only for a positive finite NUMBER: `0`, a negative one, `NaN`, `Infinity` and anything that is
@@ -267,6 +279,11 @@ const NO_OFFER: readonly { why: string; applies: (facts: OfferFacts) => boolean 
     // Before SHA-1, locked and auto-lock: those can change by the next request, this cannot (#271).
     why: 'Longer windows never cover a request that ssh marked as forwarded',
     applies: (facts) => facts.claim === 'forwarded-login',
+  },
+  {
+    // The same refusal for a mark that could not be read, in words that claim no more than that (#271, security Low 1).
+    why: 'Longer windows never cover a request whose connection sent a session mark that could not be read',
+    applies: (facts) => facts.claim === 'unreadable-login',
   },
   {
     why: 'Longer windows need a SHA-2 signature: this RSA login asked for SHA-1',

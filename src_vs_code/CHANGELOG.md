@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (1 to 12 hours) and the agent forwarded to a remote host (`ssh -A`), anyone with root on that host could log in with the key,
   wherever it is accepted, without a prompt for the whole window. The agent now reads the mark that `ssh` sends when it
   passes on a request from a remote host: such a login asks again, its prompt says *Forwarded request* and offers no longer
-  window, and the log names it. Answer it once, or with **Allow for 10 minutes**, which still covers forwarded requests
+  window, and the log names it. A connection that sends such a mark in a form the agent cannot read is asked the same
+  way, and its prompt says *Unreadable session mark* instead. Answer it once, or with **Allow for 10 minutes**, which still covers forwarded requests
   as before. **What this does not cover:** the mark is written by OpenSSH 8.9 or newer on this computer, and only for its own
   agent forwarding. An older `ssh`, another client, and an agent socket passed on by other means (`ssh -R` of the socket,
   a container mount, `socat`) send no mark, so a long window still covers a login that arrives that way. The hint under

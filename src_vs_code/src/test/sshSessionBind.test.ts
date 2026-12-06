@@ -5,6 +5,7 @@ import {
   SSH_AGENTC_EXTENSION,
   SSH_AGENTC_REQUEST_IDENTITIES,
   SSH_AGENTC_SIGN_REQUEST,
+  SIGN_ORIGINS,
   SessionBind,
   SignOrigin,
   encodeString,
@@ -98,18 +99,35 @@ test('a frame that is not an extension is not a bind', () => {
   assert.equal(readSessionBind(Buffer.alloc(0)), 'not-a-bind');
 });
 
-test('a forwarding bind, and a malformed one, mark a connection as forwarded', () => {
-  for (const origin of ['unmarked', 'bound', 'forwarded'] as SignOrigin[]) {
+/** A bind cut short inside its host key: it says it is the bind and cannot be read to its end. */
+const UNREADABLE = sessionBind().subarray(0, 40);
+
+test('a forwarding bind marks a connection as forwarded, whatever it was before', () => {
+  for (const origin of SIGN_ORIGINS) {
     assert.equal(originAfter(origin, sessionBind()), 'forwarded', `${origin} + a forwarding bind`);
-    assert.equal(originAfter(origin, sessionBind().subarray(0, 40)), 'forwarded', `${origin} + a malformed bind`);
+  }
+});
+
+test('a bind that cannot be read makes a connection unreadable, never "forwarded": who sent it is not known', () => {
+  assert.equal(readSessionBind(UNREADABLE), 'malformed', 'the control: this frame is the bind, and cannot be read');
+  for (const origin of ['unmarked', 'bound', 'unreadable'] as SignOrigin[]) {
+    assert.equal(originAfter(origin, UNREADABLE), 'unreadable', `${origin} + an unreadable bind`);
   }
 });
 
 test('a forwarded connection stays forwarded whatever comes after: the mark never comes off', () => {
-  const later = [authenticationBind(), sessionBind({ name: 'query' }), Buffer.from([SSH_AGENTC_REQUEST_IDENTITIES]), Buffer.alloc(0)];
+  const later = [authenticationBind(), UNREADABLE, sessionBind({ name: 'query' }), Buffer.from([SSH_AGENTC_REQUEST_IDENTITIES]), Buffer.alloc(0)];
   for (const frame of later) {
     assert.equal(originAfter('forwarded', frame), 'forwarded');
   }
+});
+
+test('an unreadable connection is not made readable again: only a forwarding bind changes it, to forwarded', () => {
+  const later = [authenticationBind(), sessionBind({ name: 'query' }), Buffer.from([SSH_AGENTC_REQUEST_IDENTITIES]), Buffer.alloc(0)];
+  for (const frame of later) {
+    assert.equal(originAfter('unreadable', frame), 'unreadable');
+  }
+  assert.equal(originAfter('unreadable', sessionBind()), 'forwarded');
 });
 
 test('a bind for a login of the client\'s own makes an unmarked connection bound, and no other frame changes an origin', () => {
