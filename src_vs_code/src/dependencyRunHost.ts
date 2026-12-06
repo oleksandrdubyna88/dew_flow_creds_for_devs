@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { TrustStore, isCommandTrusted, trustCommands } from './commandTrust';
+import { TrustStore, isCommandTrusted, trustCommands, trustTextOf, trustedLineOf } from './commandTrust';
 import { RunPlan, RunStep, StepVerdict, changedStepRefusal, describeRunPlan, passwordStepRefusal, planDependencyRun, stepVerdict } from './dependencyRun';
 import { ShellContext, entryShell } from './hostShell';
 import { composedShellPath, pinnedShell, pinnedTerminal, shellContext } from './pinnedTerminal';
@@ -288,7 +288,7 @@ function chainIsPinned(ctx: ShellContext, steps: readonly RunStep[]): boolean {
  * Nothing to run means nothing to ask — a missing dependency matters only to a chain that runs.
  */
 async function approve(request: DependencyRunRequest, steps: readonly RunStep[], missing: readonly string[], pinned: boolean): Promise<boolean> {
-  const untrusted = steps.filter((step) => !isCommandTrusted(request.trust, step.id, step.line));
+  const untrusted = steps.filter((step) => !isCommandTrusted(request.trust, step.id, trustTextOf(step)));
   if (!needsApproval(steps, untrusted, missing)) {
     return true;
   }
@@ -298,7 +298,7 @@ async function approve(request: DependencyRunRequest, steps: readonly RunStep[],
     { modal: true },
     button,
   );
-  return choice === button && trustAll(request.trust, untrusted);
+  return choice === button && trustAll(request.trust, untrusted.map(trustedLineOf));
 }
 
 function needsApproval(steps: readonly RunStep[], untrusted: readonly RunStep[], missing: readonly string[]): boolean {

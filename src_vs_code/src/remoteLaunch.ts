@@ -3,7 +3,8 @@ import { EntityMetadata, TreeNode } from './types';
 import { commandRefusal, resolveCommand } from './commandLine';
 import { resolveKind } from './entityKind';
 import { CheckedPin, checkExistingPin } from './hostKeyPin';
-import { HostShell, asOsName, isLegacyPowerShell, isWindowsPowerShell51, quoteFor } from './hostShell';
+import { commandTrustText } from './commandTrust';
+import { HostShell, asOsName, hasOs, isWindowsPowerShell51, nativeArgumentMode, quoteFor, unknownPowerShellSentence } from './hostShell';
 import type { PinClient } from './pinClient';
 import { buildSshExecArgv } from './sshExecCommand';
 import { RefPlan, rewriteRefs } from './runPlan';
@@ -167,6 +168,8 @@ export type LaunchPlan =
       readonly sshName: string;
       /** The Terminal entry's name, for a sentence that must name it (`typedLine` row T1). */
       readonly entryName: string;
+      /** The system the entry records (`Runs on`), when it records one: it is part of the trust line (`trustLineFor`). */
+      readonly terminalOs?: string;
       /** The person's line, `{name}` filled — what the trust line quotes. */
       readonly line: string;
       /** The ONE remote argument: the bare line or the stay-open wrapper, run by the server's login shell (`loginShellCommand`). */
@@ -195,7 +198,7 @@ function planRemote(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' 
   if (reason !== undefined) {
     return { kind: 'refused', reason };
   }
-  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, line, remoteCommand: loginShellCommand(options.stayOpen ? stayOpenWrapper(line) : line) };
+  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, ...(hasOs(entry.terminalOs) ? { terminalOs: entry.terminalOs } : {}), line, remoteCommand: loginShellCommand(options.stayOpen ? stayOpenWrapper(line) : line) };
 }
 
 function planReady(entry: LaunchEntry, link: SshLink, line: string, options: PlanOptions): LaunchPlan {
@@ -259,8 +262,10 @@ export function stayOpenWrapper(line: string): string {
  * prefix are NOT in it: it is the approval key (`commandFingerprint(terminalEntry.id, trustLine)`), and what the person
  * approves is where the command runs and what it is. `jump` is the resolved `-J` value, or undefined.
  */
-export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line: string): string {
-  return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
+export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line: string, terminalOs?: string): string {
+  const base = ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
+  // The system the entry records is part of what is approved, as on the local roads: a synced change of it asks again.
+  return commandTrustText(base, terminalOs);
 }
 
 // ---- the typed line -------------------------------------------------------------------------------------------------
@@ -294,8 +299,12 @@ export type RemotePlan = Extract<LaunchPlan, { kind: 'remote' }>;
  * ends with `'` (`loginShellCommand`), so a line that ends in `\` is safe to type, and a check for it could never fire.
  */
 function powerShell51Refusal(plan: RemotePlan, localShell: HostShell): string | undefined {
-  if (!plan.remoteCommand.includes('"') || !isLegacyPowerShell(localShell)) {
+  const mode = plan.remoteCommand.includes('"') ? nativeArgumentMode(localShell) : 'current';
+  if (mode === 'current') {
     return undefined;
+  }
+  if (mode === 'unknown') {
+    return unknownPowerShellSentence(localShell.shellPath);
   }
   return isWindowsPowerShell51(localShell.shellPath)
     ? `This terminal is Windows PowerShell 5.1, which cannot pass a double quote to ssh correctly. Install PowerShell 7 (pwsh) and run "${plan.entryName}" again.`
@@ -414,7 +423,7 @@ export function secretsStdin(env: Readonly<Record<string, string>>, line: string
  */
 export function shownTrustLine(plan: RemotePlan, lookup: NodeLookup): { kind: 'shown'; line: string } | { kind: 'refused'; reason: string } {
   const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
-  return chain.ok ? { kind: 'shown', line: trustLineFor(plan.ssh, chain.value, plan.line) } : { kind: 'refused', reason: chain.reason };
+  return chain.ok ? { kind: 'shown', line: trustLineFor(plan.ssh, chain.value, plan.line, plan.terminalOs) } : { kind: 'refused', reason: chain.reason };
 }
 
 /** What every copy of a linked line says beside it (parent §4.4 "Copy Command / viewer"). */

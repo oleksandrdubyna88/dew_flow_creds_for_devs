@@ -45,6 +45,20 @@ export function commandTrustText(line: string, terminalOs: string | undefined): 
   return hasOs(terminalOs) ? `${line}\n\n--- creds: runs on: ${osLabel(terminalOs)}` : line;
 }
 
+/**
+ * What an approval is keyed on for a step or a row that is SHOWN by `line`: a row that runs over SSH carries its trust line (the SSH
+ * entry, the jump chain, the line and the recorded system: `remoteLaunch.trustLineFor`); a local one is `commandTrustText`. One
+ * function for the chain, the folder run and the launcher, so the arrow and the folder run key the same line the same way.
+ */
+export function trustTextOf(item: { readonly line: string; readonly terminalOs?: string; readonly remote?: unknown }): string {
+  return item.remote === undefined ? commandTrustText(item.line, item.terminalOs) : item.line;
+}
+
+/** `trustTextOf` as the record `trustCommands` takes. */
+export function trustedLineOf(item: { readonly id: string; readonly line: string; readonly terminalOs?: string; readonly remote?: unknown }): TrustedLine {
+  return { id: item.id, line: trustTextOf(item) };
+}
+
 /** Identifies one exact command line on one entity — not the entity alone. */
 export function commandFingerprint(entityId: string, line: string): string {
   return crypto.createHash('sha256').update(entityId).update('\0').update(line).digest('base64');

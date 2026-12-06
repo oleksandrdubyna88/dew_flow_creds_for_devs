@@ -12,6 +12,7 @@ import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
 import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
+import { pwshVersionOfShell } from '../pwshVersion';
 import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, legacyNativeValueRefusal, planRefs, refField, rewriteScriptRefs } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
@@ -392,10 +393,11 @@ function commandJob(entry: Entry): SecretsJob | undefined {
   return cmd === undefined ? { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell } : void warn(cmd);
 }
 
-/** The shell of a job as `isLegacyPowerShell` reads it: its path, and the `pwsh` version when it is the pinned shell (the one whose version is known). */
+/** The shell of a job as `nativeArgumentMode` reads it: its path and, for a `pwsh`, its version (the pinned one's, else asked of the program once). */
 function readerOf(job: SecretsJob): { shellPath: string | undefined; pwshVersion?: string } {
   const pinned = pinnedShell();
-  return job.shell === pinned.shellPath && pinned.pwshVersion !== undefined ? { shellPath: job.shell, pwshVersion: pinned.pwshVersion } : { shellPath: job.shell };
+  const version = job.shell === pinned.shellPath && pinned.pwshVersion !== undefined ? pinned.pwshVersion : pwshVersionOfShell(job.shell);
+  return version === undefined ? { shellPath: job.shell } : { shellPath: job.shell, pwshVersion: version };
 }
 
 interface ResolvedRefs {
@@ -598,7 +600,7 @@ async function launchesOf(run: SecretsOverSsh): Promise<SshLaunches | undefined>
 
 /** The trust modal on the prepared snapshot's trust line (it names the host the values will reach), then the dependencies. */
 function trustedOnItsLine(run: SecretsOverSsh): Promise<boolean> {
-  return passGates(run.host, run.job.entry, trustLineFor(run.ready.entity, run.ready.jump, run.plan.line), undefined);
+  return passGates(run.host, run.job.entry, trustLineFor(run.ready.entity, run.ready.jump, run.plan.line, run.plan.terminalOs), undefined);
 }
 
 /**

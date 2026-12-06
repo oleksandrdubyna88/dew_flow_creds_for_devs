@@ -293,7 +293,7 @@ function trustLineOf(deps: AgentUseDeps, accountId: string, entity: EntityMetada
     return undefined;
   }
   const chain = resolveJumpChain(plan.ssh, (id) => deps.storage.getNode(accountId, id)?.details);
-  return chain.ok ? trustLineFor(plan.ssh, chain.value, plan.line) : undefined;
+  return chain.ok ? trustLineFor(plan.ssh, chain.value, plan.line, plan.terminalOs) : undefined;
 }
 
 /**
@@ -453,7 +453,7 @@ function remoteRefusal(deps: AgentUseDeps, ctx: UseActionContext, plan: Extract<
   if (!chain.ok) {
     return chainRefusal(deps, ctx, chain);
   }
-  return isCommandTrusted(deps.trustStore, ctx.entityId, trustLineFor(plan.ssh, chain.value, plan.line)) ? undefined : untrusted(ctx.entityName, 'the line');
+  return isCommandTrusted(deps.trustStore, ctx.entityId, trustLineFor(plan.ssh, chain.value, plan.line, plan.terminalOs)) ? undefined : untrusted(ctx.entityName, 'the line');
 }
 
 async function overSshWithSlot(deps: AgentUseDeps & { overSsh: OverSsh }, ctx: UseActionContext, plan: Extract<LaunchPlan, { kind: 'remote' }>, chain: JumpChain): Promise<UseActionResult> {

@@ -173,6 +173,19 @@ test('S4-1: a trusted line with no reference runs on the server: the bridge\'s o
   assert.ok(outOf(result).stdout.includes(placeholderFor('PASSWORD')), outOf(result).stdout);
 });
 
+test('T9 server: the line approved with no recorded system is not the approval of the same line under one; the same system holds', async () => {
+  const withOs: EntityMetadata = { ...VPN_UP, id: 'vpn-os', terminalOs: 'linux' };
+  const asked = async (approvedUnder: string | undefined): Promise<string> => {
+    const w = world([withOs]);
+    w.trust(withOs.id, commandTrustText(lineOf(withOs), approvedUnder));
+    const result = await w.terminal.run(ctxOf(w.terminal, withOs), {});
+    return String(result.status) + (w.ssh.length === 0 ? ' nothing sent' : ' sent');
+  };
+  assert.equal(await asked('linux'), '200 sent', 'approved under the system it records: runs');
+  assert.match(await asked(undefined), /^409 nothing sent$/, 'the bare line: not approved');
+  assert.match(await asked('macos'), /^409 nothing sent$/, 'another system: not approved');
+});
+
 const PY_SCRIPT: EntityMetadata = { id: 'py', name: 'report', isScript: true, isSshEnabled: false, scriptLanguage: 'python', script: 'import sys\nprint("ok", sys.stdin.read() == "")' };
 
 test('S4-2: a script runs on the server with its body on standard input, the interpreter of Ubuntu (python3), and no word of the body on the command line', async () => {

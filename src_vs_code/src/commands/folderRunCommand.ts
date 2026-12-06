@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { asElement } from '../commandTargets';
-import { isCommandTrusted } from '../commandTrust';
+import { isCommandTrusted, trustTextOf, trustedLineOf } from '../commandTrust';
 import { dependencyRequest, liveDetails, runDependenciesFirst, trustAll, withSshSteps } from '../dependencyRunHost';
 import { describeError } from '../describeError';
 import { ensureFolderColor, noteColourFailure } from '../folderColors';
@@ -147,7 +147,7 @@ async function oneAtATime(folder: Folder, run: () => Promise<void>): Promise<voi
 }
 
 async function planAndAsk(host: RunCommandsHost, folder: Folder): Promise<void> {
-  const isNew = (row: LineRow): boolean => !isCommandTrusted(host.context.globalState, row.id, row.line);
+  const isNew = (row: LineRow): boolean => !isCommandTrusted(host.context.globalState, row.id, trustTextOf({ line: row.line, terminalOs: row.details.terminalOs, remote: row.remote }));
   const plan = fitRows(folder.name, planFolderRun(host.storage.getChildren(folder.accountId, folder.id), factsOf(host, folder)), isNew);
   const stop = beforeAsking(folder.name, plan) ?? partsRefusal(folder.name, plan, isNew);
   if (stop === undefined) {
@@ -200,7 +200,7 @@ async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan
   const trust = host.context.globalState;
   const { closing } = chosen;
   const lines = linesToType(plan, closing);
-  await trustAll(trust, lines);
+  await trustAll(trust, lines.map((row) => trustedLineOf({ id: row.id, line: row.line, terminalOs: row.details.terminalOs, remote: row.remote })));
   const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, trust, plan.directIds), host.sshRoad, folder.accountId, host.storage);
   const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true });
   if (chain.ready) {

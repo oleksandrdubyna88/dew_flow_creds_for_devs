@@ -151,7 +151,7 @@ function serverCommandJob(deps: BridgedRunDeps, ctx: UseActionContext, entity: E
   if (resolved.kind !== 'ready') {
     return notReady(entity, ctx.entityName, resolved);
   }
-  return isCommandTrusted(deps.trustStore, ctx.entityId, resolved.line) ? remoteJob(ctx.entityName, loginShellCommand(resolved.line)) : untrusted(ctx.entityName, 'the line');
+  return isCommandTrusted(deps.trustStore, ctx.entityId, commandTrustText(resolved.line, entity.terminalOs)) ? remoteJob(ctx.entityName, loginShellCommand(resolved.line)) : untrusted(ctx.entityName, 'the line');
 }
 
 /**

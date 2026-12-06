@@ -3,12 +3,12 @@ import * as fs from 'node:fs';
 import { after, test } from 'node:test';
 import { resolveCommand, shownCommandLine } from '../commandLine';
 import { NAME_REFUSAL, nameRefusal } from '../commandName';
-import { isCommandTrusted } from '../commandTrust';
+import { commandTrustText, isCommandTrusted } from '../commandTrust';
 import { shellRead } from '../runPlan';
 import { chainTerminalTitle, maskedRunTitle } from '../terminalTitles';
 import { CommandArg, EntityMetadata } from '../types';
 import { arrowWorld, vaultOf } from './arrowWorld';
-import { memoryTrust, ownerChain, rootTitle, startVpn, terminalNamed, world } from './vpnWorld';
+import { hostOs, memoryTrust, ownerChain, rootTitle, startVpn, terminalNamed, world } from './vpnWorld';
 import { cleanupScope } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
@@ -182,7 +182,7 @@ test('a_chain_step_runs_its_resolved_line', async () => {
   try {
     assert.ok(w.warnings.some((t) => t.includes('install-openvpn: installer install-openvpn')), w.warnings.join('\n'));
     assert.deepEqual(terminalNamed(w, chainTerminalTitle('ops relay stage')).executed, ['installer install-openvpn']);
-    assert.equal(isCommandTrusted(trust, 'install', 'installer install-openvpn'), true);
+    assert.equal(isCommandTrusted(trust, 'install', commandTrustText('installer install-openvpn', hostOs)), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -204,7 +204,7 @@ test('the_launcher_fingerprint_keeps_config_and_fills_name', async () => {
   try {
     const line = 'openvpn --config {config} --remote start-openvpn';
     assert.ok(modals(w).some((t) => t.includes(`\n\n${line}\n\n`)), w.warnings.join('\n'));
-    assert.equal(isCommandTrusted(trust, 'start', line), true);
+    assert.equal(isCommandTrusted(trust, 'start', commandTrustText(line, hostOs)), true);
     assert.match(terminalNamed(w, rootTitle('start-openvpn')).sent[0], /^openvpn --config '.*' --remote start-openvpn$/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

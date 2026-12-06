@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { isCommandTrusted } from '../commandTrust';
+import { commandTrustText, isCommandTrusted } from '../commandTrust';
 import { chainTerminalTitle } from '../terminalTitles';
 import { CLOSE_AND_RUN, NO_FOLDER_TARGET, RUN } from '../folderRun';
 import type { TreeNode } from '../types';
@@ -225,7 +225,7 @@ test('close_closes_every_live_terminal_of_the_name_in_any_shell_and_types_into_a
   await w.click();
 
   assert.deepEqual(named(w, 'o').map((t) => [t.disposed, t.sent]), [[1, []], [1, []], [0, [L('o')]]]);
-  assert.equal(isCommandTrusted(w.trust, 'o', L('o')), true);
+  assert.equal(isCommandTrusted(w.trust, 'o', commandTrustText(L('o'), hostOs)), true);
   assert.deepEqual(w.infos, [`Typed 2 of 2 in "${FOLDER}". Typed: a, o.`]);
 });
 
