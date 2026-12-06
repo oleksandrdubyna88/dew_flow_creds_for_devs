@@ -6,6 +6,7 @@ import { entryTerminalKeyOf, sshTerminalTitle } from './terminalTitles';
 import { requestGone } from './requestLife';
 import { withAcceptNew } from './sshCommand';
 import { composedShellPath } from './pinnedTerminal';
+import { watchComposedStart } from './composedStartWatch';
 import { DiagnosticWriter } from './diagnosticWriter';
 import { ensureFolderColor, noteColourFailure } from './folderColors';
 import { folderColorOption } from './terminalColor';
@@ -183,6 +184,7 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     ...folderColorOption(place.color),
   });
   claimSshTerminal(passTerminal, place.accountId, ready.entity.id);
+  watchComposedStart(passTerminal, () => void openPasswordTerminal(ready, place));
   passTerminal.show();
   passTerminal.sendText(withAcceptNew(command, ready.acceptNew), true);
   return true;

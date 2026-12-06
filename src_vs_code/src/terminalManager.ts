@@ -4,6 +4,7 @@ import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
 import { SshCommandOptions, buildSshCommand, describeSshTarget, noHostSentence } from './sshCommand';
 import { composedShellPath } from './pinnedTerminal';
+import { watchComposedStart } from './composedStartWatch';
 import { claimSshTerminal, isSshTerminalOf } from './sshTerminalOwners';
 import { entryTerminalKey, sshTerminalTitle } from './terminalTitles';
 
@@ -61,6 +62,7 @@ export function openSshTerminal(
   // pinned — a Windows ssh line typed into a WSL-bash default profile is issue #103 again.
   const terminal = vscode.window.createTerminal({ name: place.title, shellPath: composedShellPath(), ...folderColorOption(place.color) });
   claimSshTerminal(terminal, place.accountId, entity.id);
+  watchComposedStart(terminal);
   terminal.show();
   terminal.sendText(`${prefix}${command}`, true);
   return terminal;

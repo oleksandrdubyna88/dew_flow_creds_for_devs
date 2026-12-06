@@ -193,6 +193,8 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   'shareTotpQuestion.ts#askIncludeTotp#showQuickPick#1': PERSON,
   // The prompt budget's notice (#260): raised by a signing request refused for want of budget — the same roads as the signing modal.
   'sshAgentVoice.ts#SshAgentVoice.offer#showInformationMessage#1': { class: 'detached', actions: ['exec', 'terminal', 'rotate', 'run'], reason: 'the pause notice with Resume Prompts, through the agent socket (no static path): not awaited, a non-modal notice, and no flag can cover it' },
+  // The pinned shell of a WSL window did not start (2026-12-06): an error notice after the terminal closed, not awaited, from the person's own Connect or an agent's terminal open.
+  'composedStartWatch.ts#watchComposedStart#showErrorMessage#1': { class: 'detached', actions: ['terminal'], reason: 'void showErrorMessage: not awaited, raised after the terminal ends, and no flag can cover it' },
   'sshConnect.ts#askAndPick#showWarningMessage#1': { class: 'after-allow', actions: ['terminal'], reason: 'terminal, the remote-window refusal with a fix' },
   // Resume SSH Agent Prompts' pick among several paused keys (#260): the person's own command or row menu, never a broker road.
   'sshPromptsCommand.ts#pickPaused#showQuickPick#1': PERSON,

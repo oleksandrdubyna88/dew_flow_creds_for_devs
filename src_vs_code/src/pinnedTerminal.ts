@@ -14,6 +14,7 @@ import {
   windowKind,
 } from './hostShell';
 import { onPath } from './installFlow';
+import { watchComposedStart } from './composedStartWatch';
 import { probePwshVersion } from './pwshVersion';
 import { EntryTerminalKey, entryTerminalTitle } from './terminalTitles';
 import { DepColorKey } from './depColors';
@@ -193,6 +194,7 @@ export function findSshTerminal(key: EntryTerminalKey): vscode.Terminal | undefi
  */
 export function openSshEntryTerminal(key: EntryTerminalKey, env: Record<string, string> | undefined): vscode.Terminal {
   const terminal = vscode.window.createTerminal({ name: entryTerminalTitle(key), shellPath: composedShellPath(), env, ...folderColorOption(key.folderColor) });
+  watchComposedStart(terminal);
   terminal.show();
   return terminal;
 }
