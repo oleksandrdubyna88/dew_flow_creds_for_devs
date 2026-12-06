@@ -3,7 +3,23 @@ import * as crypto from 'node:crypto';
 import { test } from 'node:test';
 import { encodeString } from '../sshAgentProtocol';
 import { signForAgent } from '../sshAgentSign';
-import { ARMOUR, COUNT, DAMAGED, LARGE, LEAK_RUNS, MISMATCH, NUMBER_TOO_LONG, PASSPHRASE, UNSUPPORTED, accepted, leaks, parsed, refused } from './openSshKeyAsserts';
+import {
+  ARMOUR,
+  COUNT,
+  DAMAGED,
+  LARGE,
+  LEAK_RUNS,
+  MISMATCH,
+  NUMBER_TOO_LONG,
+  PASSPHRASE,
+  RSA_NUMBERS,
+  RSA_PRIMES,
+  UNSUPPORTED,
+  accepted,
+  leaks,
+  parsed,
+  refused,
+} from './openSshKeyAsserts';
 import {
   BEGIN,
   CURVE_ORDERS,
@@ -165,7 +181,7 @@ test('M6 a public half inside the private section that is another key is refused
   const bothHalves = { public: encodeString(otherPublic), private: encodeString(Buffer.concat([bytes(ED.jwk.d), otherPublic])) };
   refused(rigFile(ED, { fields: bothHalves, publicBlobs: [other.publicBlob] }), DAMAGED, 'another public half in all three places, over this seed');
   refused(rigFile(P256, { fields: { point: encodeString(ecPoint(rigKey('p256').jwk)) } }), DAMAGED, 'another ECDSA point');
-  refused(rigFile(RSA, { fields: { n: mpint(bytes(rigKey('rsa').jwk.n)) } }), DAMAGED, 'another RSA modulus');
+  refused(rigFile(RSA, { fields: { n: mpint(bytes(rigKey('rsa').jwk.n)) } }), RSA_NUMBERS, 'another RSA modulus: the shared RSA sentence (#443)');
 });
 
 test('M7 a key type the agent does not serve is named from a closed list, and no other name from the file is repeated', () => {
@@ -303,17 +319,17 @@ test('M11 the range of an ECDSA private number is the curve\'s own: order minus 
   }
 });
 
-test('M11 RSA numbers that do not belong together are refused', () => {
+test('M11 RSA numbers that do not belong together are refused, with the sentence every format shares (#443)', () => {
   const flipped = (value: string | undefined): Buffer => {
     const out = Buffer.from(bytes(value));
     out[out.length - 1] ^= 1;
     return mpint(out);
   };
-  refused(rigFile(RSA, { fields: { iqmp: flipped(RSA.jwk.qi) } }), DAMAGED, 'a changed CRT coefficient');
-  refused(rigFile(RSA, { fields: { d: flipped(RSA.jwk.d) } }), DAMAGED, 'a changed private exponent');
-  refused(rigFile(RSA, { fields: { p: flipped(RSA.jwk.p) } }), DAMAGED, 'a changed prime');
-  refused(rigFile(RSA, { fields: { p: mpint(Buffer.from([1])), q: mpint(bytes(RSA.jwk.n)) } }), DAMAGED, 'p = 1 and q = n: nothing divides by zero');
-  refused(rigFile(RSA, { fields: { p: mpint(Buffer.alloc(0)) } }), DAMAGED, 'p = 0');
+  refused(rigFile(RSA, { fields: { iqmp: flipped(RSA.jwk.qi) } }), RSA_NUMBERS, 'a changed CRT coefficient');
+  refused(rigFile(RSA, { fields: { d: flipped(RSA.jwk.d) } }), RSA_NUMBERS, 'a changed private exponent');
+  refused(rigFile(RSA, { fields: { p: flipped(RSA.jwk.p) } }), RSA_NUMBERS, 'a changed prime');
+  refused(rigFile(RSA, { fields: { p: mpint(Buffer.from([1])), q: mpint(bytes(RSA.jwk.n)) } }), RSA_NUMBERS, 'p = 1 and q = n: iqmp is not below p, and nothing divides by zero');
+  refused(rigFile(RSA, { fields: { p: mpint(Buffer.alloc(0)) } }), DAMAGED, 'p = 0: no number of the format, so damage');
 });
 
 test('M11 a number that is not in the form the format requires is refused', () => {
@@ -327,7 +343,7 @@ test('M11 a number that is not in the form the format requires is refused', () =
 test('M11 a number may be 2049 bytes long and no longer: the length rule answers with its own sentence', () => {
   // A canonical number of exactly `length` bytes: a zero, a byte with its high bit set, zeros. 2049 bytes are 16384 bits.
   const long = (length: number): Buffer => encodeString(Buffer.concat([Buffer.from([0, 0x80]), Buffer.alloc(length - 2)]));
-  refused(rigFile(RSA, { fields: { n: long(2049) } }), DAMAGED, 'the longest number: it is read as a number, and refused because the numbers do not belong together');
+  refused(rigFile(RSA, { fields: { n: long(2049) } }), RSA_PRIMES, 'the longest number: it is read as a number, and refused because the primes are far shorter than half of it');
   refused(rigFile(RSA, { fields: { n: long(2050) } }), NUMBER_TOO_LONG, 'one byte more, in the modulus');
   refused(rigFile(RSA, { fields: { q: long(2050) } }), NUMBER_TOO_LONG, 'one byte more, in the last number');
   refused(rigFile(P256, { fields: { d: long(2050) } }), NUMBER_TOO_LONG, 'one byte more, in an ECDSA private number');
