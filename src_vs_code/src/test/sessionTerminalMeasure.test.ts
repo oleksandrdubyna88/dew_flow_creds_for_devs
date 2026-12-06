@@ -126,7 +126,7 @@ test('the editor is an executable with an argument list, never cmd.exe, and a mi
 test('the editor arguments name the extension folder, and a WSL run adds --remote wsl+NAME and a WSL folder', () => {
   assert.deepEqual(editorArgs({}, 'C:\\run\\ext', 'C:\\run\\workspace'), ['--new-window', '--disable-workspace-trust', '--extensionDevelopmentPath=C:\\run\\ext', 'C:\\run\\workspace']);
   assert.deepEqual(editorArgs({ remoteWsl: 'Ubuntu' }, 'C:\\run\\ext', 'C:\\run\\workspace'), ['--new-window', '--disable-workspace-trust', '--extensionDevelopmentPath=C:\\run\\ext', '--remote', 'wsl+Ubuntu', '/tmp']);
-  assert.equal(editorArgs({ remoteWsl: 'Ubuntu', wslFolder: '/home/x' }, 'e', 'w').at(-1), '/home/x');
+  assert.equal(editorArgs({ remoteWsl: 'Ubuntu', wslFolder: '/home/<you>' }, 'e', 'w').at(-1), '/home/<you>');
 });
 
 test('the manifest asks for the UI side only for the WSL route, and declares untrusted workspaces supported', () => {
@@ -138,8 +138,8 @@ test('the manifest asks for the UI side only for the WSL route, and declares unt
 // ---- redaction and the draft ---------------------------------------------------------------------------------------------
 
 test('redact writes ~ for the home folder in both slash styles and takes out the user name and the host name', () => {
-  const who = { home: 'C:\\Users\\strug', user: 'strug', hostname: 'DESKTOP-ABC' };
-  const text = 'C:\\Users\\strug\\x C:/Users/strug/y c:\\users\\strug\\z user strug on DESKTOP-ABC and desktop-abc';
+  const who = { home: 'C:\\Users\\<you>', user: '<you>', hostname: 'DESKTOP-ABC' };
+  const text = 'C:\\Users\\<you>\\x C:/Users/<you>/y c:\\users\\<you>\\z user <you> on DESKTOP-ABC and desktop-abc';
 
   assert.equal(redact(text, who), '~\\x ~/y ~\\z user <user> on <host> and <host>');
   assert.equal(redact(undefined, who), '');
@@ -148,13 +148,13 @@ test('redact writes ~ for the home folder in both slash styles and takes out the
 
 test('the draft names no user and no host, escapes its table cells, and says "needs a host" for the rows that need one', () => {
   const results = newResults('windows', '2026-12-05T10:00:00.000Z');
-  results.host['ssh program for the rows that name one'] = 'C:\\Users\\strug\\tools\\ssh.exe';
+  results.host['ssh program for the rows that name one'] = 'C:\\Users\\<you>\\tools\\ssh.exe';
   results.cases.push(...buildCases(windowsContext()).map((one) => ({ ...one })));
   Object.assign(results.cases[0], { closed: true, code: 255, reason: 'Process', ms: 812, seen: 'a | b <x>' });
   results.m5['the terminal opened BEFORE the variable shows a mark that its environment changed'] = 'Yes';
-  const text = render(results, { home: 'C:\\Users\\strug', user: 'strug', hostname: 'DESKTOP-ABC' });
+  const text = render(results, { home: 'C:\\Users\\<you>', user: '<you>', hostname: 'DESKTOP-ABC' });
 
-  assert.ok(!text.includes('strug') && !text.includes('DESKTOP-ABC'));
+  assert.ok(!text.includes('<you>') && !text.includes('DESKTOP-ABC'));
   assert.match(text, /\| ~\\\\tools\\\\ssh\.exe \|/, 'the home folder is ~ (and the backslash of a path is escaped in a table cell)');
   assert.match(text, /needs a host: run again with --target NAME/);
   assert.match(text, /the tab closed after 812 ms, exitStatus\.code 255, reason Process/);

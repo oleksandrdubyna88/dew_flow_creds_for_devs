@@ -36,8 +36,8 @@ No file here is part of the CredsForDevs extension. The extension package does n
 1. VS Code must be installed on Windows.
 2. Node.js must be at this path:
    `$env:APPDATA\fnm\node-versions\v26.14.0\installation\node.exe`
-3. The folder must be at `C:\Users\strug\creds-session-measure`.
-   In WSL the same folder is `/mnt/c/Users/strug/creds-session-measure`.
+3. The folder must be at `C:\Users\<you>\creds-session-measure`.
+   In WSL the same folder is `/mnt/c/Users/<you>/creds-session-measure`.
 4. Optional: pick one ssh target of your own. Use a target that needs no password and no key from the vault.
    Your own ssh-agent or your own key in `~/.ssh` is fine.
    The target adds the rows "exit 0" and "exit 1". Without a target, those rows say "needs a host".
@@ -53,7 +53,7 @@ No file here is part of the CredsForDevs extension. The extension package does n
 2. Set the node path and go to the folder:
    ```powershell
    $node = "$env:APPDATA\fnm\node-versions\v26.14.0\installation\node.exe"
-   cd C:\Users\strug\creds-session-measure
+   cd C:\Users\<you>\creds-session-measure
    ```
 3. Start the tool. Add `--target` only if you have a good target:
    ```powershell
@@ -103,7 +103,7 @@ This run starts from Windows, in PowerShell. The tool then runs on the Windows s
 Use this route from a WSL shell. The tool then runs inside WSL (the other side). The draft says so.
 
 ```bash
-cd /mnt/c/Users/strug/creds-session-measure
+cd /mnt/c/Users/<you>/creds-session-measure
 node start.cjs
 ```
 
@@ -136,7 +136,7 @@ They hold no secret and no text that a terminal showed. Read each file once befo
 
 | What you see | What to do |
 |---|---|
-| `No Code.exe found` | Add `--code "C:\Users\strug\AppData\Local\Programs\Microsoft VS Code\Code.exe"`. |
+| `No Code.exe found` | Add `--code "C:\Users\<you>\AppData\Local\Programs\Microsoft VS Code\Code.exe"`. |
 | `Unknown or incomplete argument` | Check the spelling of the option. Run `& $node start.cjs --help`. |
 | `no ssh program` in the draft | Add `--ssh "C:\Windows\System32\OpenSSH\ssh.exe"`. |
 | The window opens and nothing happens | Press `F1`. Run `creds session measure: run the measures`. |

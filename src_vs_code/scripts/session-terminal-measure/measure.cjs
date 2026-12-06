@@ -36,7 +36,7 @@ const ARG_SAMPLES = Object.freeze([
   ['space', 'a b'],
   ['remote tmux command', 'tmux new-session -A -s work'],
   ['plain', 'plain'],
-  ['path with space', 'C:\\Users\\x y\\k z'],
+  ['path with space', 'C:\\Program Files\\k z'],
   ['double quote', 'say "hi"'],
   ['apostrophe', "it's"],
   ['dollar', 'dollar $HOME'],
