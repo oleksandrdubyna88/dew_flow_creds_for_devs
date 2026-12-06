@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.6.1...cli-v0.7.0) (2026-12-06)
+
+
+### Features
+
+* **cli:** inside WSL, creds finds creds.exe through a pointer file the person owns (E1 of [#159](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/159), [#196](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/196)) ([#449](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/449)) ([91e5570](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/91e55703d388dcfb0ba2e8605f8d7dae238d65f0))
+
 ## [0.6.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.6.0...cli-v0.6.1) (2026-12-05)
 
 
