@@ -195,3 +195,34 @@ test('every language’s entry-PIN help names Restore This Version… and Remove
     }
   }
 });
+
+/**
+ * #446 — a typed entry PIN lasts until the vault locks or the window closes, and every language says so.
+ *
+ * <p>The help said "for as long as this window lives", which matched the code and not the design: a lock forgot
+ * nothing. Each language's own words for the new lifetime, the old ones that must be gone, and in the same paragraph
+ * the two commands that end it without closing the window (English in every language, as the menus show them).</p>
+ */
+const PIN_LIFETIME: Readonly<Record<HelpLanguage, { readonly now: string; readonly before: string }>> = {
+  en: { now: 'until the vault locks or this window closes', before: 'for as long as this window lives' },
+  de: { now: 'bis der Tresor gesperrt wird oder dieses Fenster schließt', before: 'solange dieses Fenster lebt' },
+  es: { now: 'hasta que la caja fuerte se bloquee o esta ventana se cierre', before: 'mientras viva esta ventana' },
+  ru: { now: 'пока сейф не заблокируется или это окно не закроется', before: 'пока живёт это окно' },
+  uk: { now: 'доки сейф не заблокується або це вікно не закриється', before: 'доки живе це вікно' },
+};
+
+test('every language’s entry-PIN help says a typed PIN lasts until the vault locks, and that a lock or a sign-out forgets it', () => {
+  const article = helpArticle('entity-pin');
+  assert.ok(article !== undefined, 'the entity-pin article exists');
+  for (const language of HELP_LANGUAGES) {
+    const { body } = bodyFor(article, language);
+    const { now, before } = PIN_LIFETIME[language];
+    const paragraphs = [body.whatItIs, body.why, body.setup, body.usage, body.whatCanGoWrong].join('\n\n').split('\n\n');
+    const lifetime = paragraphs.filter((paragraph) => paragraph.includes(now));
+    assert.equal(lifetime.length, 1, `${language}: the entry-PIN help does not say the PIN lasts "${now}"`);
+    assert.ok(!paragraphs.some((paragraph) => paragraph.includes(before)), `${language}: the help still says "${before}"`);
+    for (const command of ['**Lock Vaults**', '**Sign Out / Remove Account**']) {
+      assert.ok(lifetime[0].includes(command), `${language}: the paragraph on the PIN's lifetime does not name ${command}`);
+    }
+  }
+});

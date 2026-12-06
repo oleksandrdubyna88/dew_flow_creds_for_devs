@@ -22,7 +22,8 @@ test('sharing a protected card still names the CVV, the PIN and the second value
   await seedEntry(storage, details, { 'payment details': await locked(JSON.stringify(CARD)), 'second values': await locked('{"cvv2":"999"}') });
   const { withheldNoteFor } = require('../shareWithheld') as typeof import('../shareWithheld');
   // What the share's door leaves behind.
-  (require('../pinSession') as typeof import('../pinSession')).grantPin(ACCOUNT, 'p1', PIN);
+  const pins = require('../pinSession') as typeof import('../pinSession');
+  pins.grantPin(ACCOUNT, 'p1', PIN, pins.pinEpoch());
 
   const note = await withheldNoteFor(storage, ACCOUNT, [{ node: { id: 'p1', name: 'orest payoneer', details } }]);
 
