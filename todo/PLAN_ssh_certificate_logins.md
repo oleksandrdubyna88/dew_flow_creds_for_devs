@@ -8,6 +8,12 @@
 > [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197, implemented 2026-10-22).
 > A first draft: no gate has read it yet.
 
+**Boundary with [PLAN_ssh_forwarded_agent_window.md](PLAN_ssh_forwarded_agent_window.md)** (#271, 2026-12-06): that plan
+adds a reader for OpenSSH's `session-bind` message to `sshAgentProtocol.ts` and hands the request's origin to
+`longWindowClaim`; it does not change `describeSignRequest`. This plan changes which requests ARE logins and leaves the
+claim's inputs alone. Disjoint functions; either may go first and the second rebases. With both built, a certificate
+login through a forwarded agent is `forwarded-login`: no long window covers it.
+
 ## 1. The symptom
 
 A person logs in to a server with an OpenSSH **user certificate**, and the private key is in this extension's SSH

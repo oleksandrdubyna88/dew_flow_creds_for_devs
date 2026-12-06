@@ -1,0 +1,300 @@
+# PLAN — a long SSH login window never covers a request that came through a forwarded agent
+
+> Status: **plan only, nothing implemented yet, 2026-12-06.** Scope: the extension's SSH agent (`src_vs_code/src/sshAgentProtocol.ts`,
+> `sshAgentServer.ts`, `agentConsent.ts`, `sshAgentManager.ts`, the prompt and hint texts), their tests, one live section of the SSH agent itest, the help in five languages, the README, the CHANGELOG and `research/`. Extension only; no server, format or contract change.
+>
+> Issue: [#271](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/271). The open tail of
+> [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197), next to #259. A first draft: no gate has read it yet.
+
+## 1. What the issue asks, and what was decided before
+
+**The title is the requirement, not today's behaviour.** Today a long login window DOES cover a forwarded request: the
+agent cannot tell one from a local request (§2). The issue asks to end that.
+
+- **Who decided, and when.** The owner, 2026-10-21, question Q-C of E3 of #197: *"E3 does nothing about OpenSSH's
+  `session-bind` `is_forwarding`; a long window that never covers a forwarded request is a follow-up GitHub issue next
+  to #259. `longWindowClaim` stays the one place such an input would join."*
+  (`research/PLAN_ssh_allow_longer_windows_E3.md:133-135`, table row `:746`; the open tail,
+  `research/PLAN_ssh_allow_longer_windows.md:719`.)
+- **Why.** E3 added windows of 1, 4, 8 and 12 hours for SSH logins. #259 had already said that with a window open
+  every process on a host the agent is forwarded to signs silently (`research/PLAN_ssh_allow_longer_windows.md:82-84`).
+  The issue: *"A request from a remote host the user forwarded the agent to should not ride such a window silently."*
+- **So this is neither a defect report about "never covers" nor an existing safety rule to relax.** It is a safety rule
+  that was decided and not built. The work is to build the exclusion.
+- **What stays, by the issue's own words:** a forwarded request still gets the per-use prompt and the 10-minute window,
+  as today.
+
+A window that DOES cover forwarded logins for one approved destination host is not what the issue asks. It is open
+question Q4 (§9), with the default "not in this plan".
+
+## 2. What the code does today (read on `origin/main` 7dc70f04, 2026-12-06)
+
+| Fact | Where |
+|---|---|
+| The agent answers two messages, identities (11) and sign (13). Every other frame, the extension message (27) included, gets FAILURE and changes nothing | `src_vs_code/src/sshAgentServer.ts:206-216` (`handle`; the comment at `:211-213`); message numbers `sshAgentProtocol.ts:24-30` (no extension number) |
+| A connection keeps only an abort signal and its reply chain. Nothing about where its requests come from | `sshAgentServer.ts:97-132` (`Connection`) |
+| Frames are dispatched in arrival order, each synchronously up to its first `await`; an oversize frame closes the connection | `sshAgentServer.ts:177-203` (`received`, `hangUp`, `dispatch`); `MAX_FRAME_BYTES` `sshAgentProtocol.ts:43` |
+| The gate is called with the key, the purpose, the data, the abort signal and the flags. No origin | `sshAgentServer.ts:67` (`confirm`), `:235-236`; wired at `sshAgentManager.ts:423` |
+| The claim that decides a long window is made once, at arrival, from the purpose and the SHA-1 answer | `agentConsent.ts:195-203` (`longWindowClaim`); `sshAgentManager.ts:493-500` (`arrivalOf`) |
+| A login window is asked only for the claim `login`; the offer of *Allow longer…* reads the same claim | `sshAgentManager.ts:506-509` (`coveringAt`), `:583-585` (`offerFor`); `agentConsent.ts:220` (`LOGIN_CLAIMS`), `:237-253` (`NO_OFFER`), `:259-262` |
+| The offer is asked three times (button, before the list, at the pick); a waiting request is checked again | `sshAgentManager.ts:562-625`, `:641-663` |
+| The prompt warns in general words: *"a host you forwarded the agent to — uses this key without asking"* | `sshAgentTexts.ts:188-191` (`WINDOW_RISK`); the modal `:172-181`; the reason slot `:196-200` |
+| The *Forward the SSH agent (-A)* hint says a forwarded request rides the same windows, long ones included | `entityFormPage.ts:136-140`, `:356`; pinned by `test/entityFormPage.test.ts:741` |
+| The module document says the same, and names this issue | `research/module_extension.md:5783-5788`, `:6399` |
+| The help says a long window lets *every SSH login with that key* through | `helpEn.ts:188-189` (`ssh-agent`), `:212` (`wsl-relay`); the same article ids at `:183` and `:207` of `helpDe.ts`, `helpEs.ts`, `helpRu.ts`, `helpUk.ts` |
+| The live rig: real `ssh` logins against real `sshd -d` through the real manager, with a login window (section 7); a real forwarded agent, but the system's `ssh-agent`, not ours (section 8) | `scripts/ssh-agent-itest.cjs:634-647`, `:739-759` (792 lines of the 800 limit); `scripts/itestSshd.cjs:102`, `:177`; `scripts/itestForwardAgent.cjs:69` |
+
+**Result:** with a 12-hour login window open, any process on a host reached with `ssh -A` gets a login signature for
+any server that trusts the key, with no prompt, until the window ends.
+
+## 3. OpenSSH facts
+
+**Verified by reading the OpenSSH portable sources, tag `V_9_9_P2`, 2026-12-06** (the extension's full name is
+`session-bind` plus OpenSSH's vendor suffix; it is not written whole here because the public-hygiene check reads
+`name@domain` as an e-mail address):
+
+| Fact | Where |
+|---|---|
+| The message: byte 27, the extension name, `string hostkey`, `string session identifier`, `string signature`, `bool is_forwarding` | `PROTOCOL.agent` §1; built by `ssh_agent_bind_hostkey`, `authfd.c:753-779` |
+| **Forwarding:** when the server opens an agent channel, the client opens a NEW connection to the local agent, sends the bind with `is_forwarding = 1` and waits for the reply, and only then joins the channel to that connection. So the client's mark is the first frame of every forwarded connection, before any byte from the remote host | `clientloop.c` `client_request_agent`, `:1828-1832`, then `channel_new` |
+| **A login of its own:** before it asks for identities, the client sends the bind with `is_forwarding = 0` | `sshconnect2.c:1642-1646` |
+| A refused bind is a `debug2` line in both places; the client goes on. Neither call has a condition or an option that turns it off | the same lines |
+| OpenSSH's own agent reads the flag as "not zero", allows 16 bindings per connection, refuses a new one after a binding made for authentication, and remembers that a bind was attempted even when it failed | `ssh-agent.c:1692-1772` (`:1702`, `:1757`), `:103`, `:485-488` |
+| First release with the bind: 8.9. `ssh_agent_bind_hostkey` does not occur in `authfd.c` or `clientloop.c` of `V_8_8_P1` and does in `V_8_9_P1` | counted in both tags |
+| The binding proves which server a key exchange was made with, not who made it: host key, session identifier and signature are all in the hands of the client of that exchange. OpenSSH says its own constraints hold only *"when it is forwarded by a cooperating ssh"* | `PROTOCOL.agent` §1; `ssh-add.1:206-215` |
+
+**Measured on this machine, 2026-12-06:** the WSL `ssh` is OpenSSH 10.2p1 and the Windows built-in `ssh.exe` is 9.5p2.
+Both are newer than 8.9.
+
+**Read in this repository, not run:** the WSL relay copies bytes, one Windows child per accepted connection
+(`src_cli/src/RelayPipe.cs:159-160`, `src_cli/src/AgentRelay.cs:347`), so a bind sent by `ssh` in WSL should arrive
+unchanged and on its own connection.
+
+**Assumed, not verified:**
+
+- The Windows `ssh.exe` sends the bind over the named pipe (it should: the same `authfd.c`). Step 0 measures it.
+- Older Windows builds ship an `ssh.exe` older than 8.9 (from memory).
+- Other clients (PuTTY family, Paramiko, Go libraries) send no bind (from memory).
+- `ProxyJump` makes a local connection per hop and forwards no agent (known behaviour; not read in the source today).
+  The itest pins it.
+- No request was sent through a live forwarded agent in this task. Step 0 and the itest do that.
+
+## 4. Threat model
+
+**What is protected:** a login signature with a key the agent serves, while a long login window (up to 12 hours,
+`allowWindows.ts:77-80`) is open for that key.
+
+| # | Who | What they can do | Today | After this plan |
+|---|---|---|---|---|
+| T1 | Root, or any process of the login user, on a host the person reached with agent forwarding (`-A`, `ForwardAgent`) from OpenSSH 8.9 or newer | Send any agent frames over the forwarded channel, any number, for as long as the connection lives. They cannot send a byte before the local client's mark and cannot change it | A login signature with no prompt, for the life of the window | Every such request asks, or rides only a 10-minute window |
+| T2 | The same host, when the local `ssh` is older than 8.9, is not OpenSSH, or the socket travels another way (a remote stream forward of the socket, `socat`, a socket mounted into a container) | The same. No mark arrives | As T1 | **Unchanged: the agent cannot see it.** The help and the hint say so. Q1 |
+| T3 | A local process of the person | Reaches the socket directly | Rides the window, by #197's design (`WINDOW_RISK`) | Unchanged. It can also fake the mark; that only takes its own requests out of the long window |
+| T4 | A hostile server the person logs in to | Chooses its host key, the key-exchange signature and the session identifier that the client copies into the bind | — | No gain: each is a length-prefixed string the local client writes; the flag is the client's. A bind larger than the frame limit closes the connection (the existing rule, `sshAgentServer.ts:179-182`) |
+| T5 | T1, asking again and again | Prompt after prompt | #260's budget: 6 prompts per key in 10 minutes | Unchanged; forwarded prompts count in the same budget |
+
+**Why the rule is "marked as forwarded" and not "proven local".** A rule that needed a bind with the flag 0 would not
+stop T2: a process that reaches an unmarked connection can open a key exchange of its own with the server it wants and
+send a bind that is valid in every field (§3, last row). It would only take every long window away from older clients.
+The mark is trustworthy for one reason: on a forwarded connection the person's own `ssh` writes it first.
+
+**Not goals:** the 10-minute window (Q2); hiding the key list from a forwarded connection; verifying a binding's
+signature; OpenSSH destination constraints; a window per destination host (Q4).
+
+## 5. Design, on one road
+
+```mermaid
+sequenceDiagram
+    participant R as process on the remote host
+    participant S as ssh on this computer, 8.9 or newer
+    participant A as CredsForDevs agent
+    S->>A: connection 1 - bind with flag 0, identities, sign the login to the host
+    Note over A: connection 1 is not marked, a login window may cover it
+    R->>S: opens the forwarded agent channel
+    S->>A: connection 2 - bind with flag 1, the first frame, written by ssh
+    Note over A: connection 2 is marked forwarded for its whole life
+    R->>A: connection 2 - sign request, relayed by ssh
+    Note over A: the claim is forwarded-login, no long window, no Allow longer
+```
+
+1. **Read the mark (pure).** `sshAgentProtocol.ts` gets the extension message number and one function that reads a
+   frame as one of: not a bind, a bind for authentication, a bind for forwarding, a malformed bind. "Forwarding" is any
+   flag byte that is not zero, as OpenSSH reads it. "Malformed" is a frame of type 27 whose name cannot be read, or whose
+   name is the bind's and whose rest is not exactly three strings and one byte with nothing after it. The name is built
+   with the existing `OPENSSH` constant (`sshAgentProtocol.ts:235`), so no hygiene exemption is needed. No signature is
+   verified and no key is parsed: nothing is GRANTED on a bind, so nothing needs proof.
+2. **Keep the mark (per connection).** `Connection` gets one flag, off at the start. It turns on for a forwarding bind
+   and for a malformed one (fail closed) and never turns off. It is set in `dispatch`, synchronously, before the frame
+   is handled, so the next frame of the same chunk already sees it. One log line when it turns on.
+3. **The reply does not change.** A bind is still answered FAILURE: the agent does not verify the binding, so it does
+   not say it recorded one, and OpenSSH treats the refusal as a debug line (§3). The agent stays read-only.
+4. **Hand the origin to the gate.** The sign path reads the flag when the request arrives and passes a REQUIRED origin
+   (`forwarded` or `unmarked`) to `confirm`. Required, so the compiler finds every caller and none can default to
+   "local". `unmarked` is the honest name: the agent knows a mark, not a place.
+5. **The claim, in the one place it is made.** `longWindowClaim` takes the origin. A login with the origin `forwarded`
+   is the new claim `forwarded-login`, whatever its digest. It joins `LOGIN_CLAIMS`, and `NO_OFFER` gets its reason
+   after the "logins only" row. `coveringAt` already asks the login scope for the claim `login` only, and `offerFor`
+   already reads the claim at all three checks, so the gate and the offer need no new rule. That is the road Q-C named.
+6. **Decided once, at arrival,** like the generation and the SHA-1 answer. A later bind on the same connection changes
+   later requests only. An attacker gains nothing from the order: the flag only turns on, and on a forwarded connection
+   the client's mark is first.
+7. **The 10-minute window is unchanged.** The `all` scope covers a forwarded request, and *Allow for 10 minutes* on a
+   forwarded prompt opens that window, as the issue says.
+8. **The prompt says it.** A forwarded request of any purpose gets a line of its own, written only by this build, in
+   the place the server line has (`sshAgentTexts.ts:172-181`). The log lines of a forwarded request say so too.
+
+**Size limits.** `sshAgentManager.ts` is at 794 of 800 lines: the change there is one field of `Arrival` and edited
+lines, with no new method; the new words live in `sshAgentTexts.ts` (413) and `sshAgentVoice.ts` (79).
+
+## 6. Texts, docs and help
+
+Wording is a proposal for the plan gate; each sentence is pinned by a test that reads strings.
+
+| Where | Change |
+|---|---|
+| Modal, forwarded request (`sshAgentTexts.ts`) | A line of its own: *"Forwarded request: ssh on this computer passed it on from a remote host (agent forwarding, -A)."* |
+| Reason in place of *Allow longer…* (`agentConsent.ts` `NO_OFFER`) | *"Longer windows never cover a request that came through a forwarded agent"* |
+| Agent log (`sshAgentVoice.ts`) | One line when a connection is marked; the covered and asked lines of a forwarded request name it |
+| The `-A` hint (`entityFormPage.ts:136-140`, `:356`) | Each request asks, except inside a 10-minute allow window. A longer login window never covers a forwarded request when the `ssh` on this computer is OpenSSH 8.9 or newer; an older one leaves no mark. Lengths still read from the constants |
+| Help, **five languages** (`helpEn.ts` is the source; `helpDe.ts`, `helpEs.ts`, `helpRu.ts`, `helpUk.ts` follow; button names stay English) | `ssh-agent` → `usage`: after the SHA-1 sentence, a forwarded request is never covered by a long window, its prompt says so, *Allow for 10 minutes* still covers it, and the mark comes from OpenSSH 8.9 or newer on this computer. `ssh-agent` → `whatCanGoWrong`: the "any process that reaches the agent" sentence names the exception and its limit. `wsl-relay` → `usage`: "any SSH login with it" gets the same exception |
+| `src_vs_code/README.md:370-372` | The 10-minute paragraph and *A longer window, for SSH logins only* say the same |
+| `src_vs_code/CHANGELOG.md`, `[Unreleased]` → *Changed* | A forwarded login asks again inside a long window; what to do (answer it, or *Allow for 10 minutes*); the 8.9 limit |
+| `research/module_extension.md` | `:5783-5788` and `:6399` stop saying the agent cannot tell; a row for the mark in the agent's table; the classifier contract names the new claim |
+| `research/module_tests.md` | The new itest section and its flows; the RED record |
+
+## 7. Build order
+
+0. **Measure, before any code**, and record the result in this plan: the frames a real `ssh` sends on its own
+   connection and on a forwarded one (a throwaway probe on the compiled `FrameReader`, against `sshd -d`); the Windows
+   `ssh.exe` over the named pipe; `ssh` in WSL through the relay. One captured bind becomes the fixture the unit tests
+   are checked against.
+1. **Seam.** The required origin travels server → `confirm` → `arrivalOf` → `longWindowClaim`; the server always says
+   `unmarked`. Behaviour unchanged, suite green.
+2. **RED** on the seam: the tests of §8, each watched failing with its real symptom.
+3. The parser. 4. The connection's flag and the log line. 5. The claim and the offer reason. 6. The modal line, the log
+   words and the hint.
+7. **The live section** (§8), with its RED shown by reverting the line the behaviour depends on.
+8. Help in five languages, README, CHANGELOG, `research/`.
+9. Gates: Fable's security judgement on steps 3-5; coai `review_code`; the owner's hand checks.
+
+## 8. Test plan (red first)
+
+Names state the guarantee. Fixtures are built by one helper beside `test/sshUserauth.ts` and compared once with the
+bind captured in step 0, so no test passes on a frame the parser quietly refuses.
+
+**Parser (`sshAgentProtocol.test.ts`)**
+
+- a bind with the flag 1 is a forwarding bind; with the flag 0 an authentication bind;
+- any flag byte that is not zero (2, 255) is forwarding;
+- a bind cut after the name, the host key, the session identifier or the signature, or with no flag, is malformed;
+- bytes after the flag make it malformed;
+- another extension name, the bind's name in another case or with one more byte, is not a bind;
+- a frame of type 27 whose name cannot be read is malformed; frames 11 and 13 are not binds.
+
+**Server (`sshAgentServer.test.ts`, a real socket)**
+
+- a sign request after a forwarding bind reaches the gate as `forwarded` (RED on the seam: `unmarked`);
+- with no bind, and after an authentication bind, it reaches the gate as `unmarked` (the positive pair);
+- a forwarding bind followed by an authentication bind (the real two-hop chain) stays `forwarded`;
+- a malformed bind marks the connection;
+- the mark belongs to one connection: a second connection without a bind is `unmarked`, in both orders;
+- a bind and a sign request in ONE chunk: the sign request is `forwarded`;
+- a request whose prompt is open keeps the origin it arrived with when a bind comes later; the next request is `forwarded`;
+- a bind is answered FAILURE and replies keep arrival order (bind, identities, sign);
+- an oversize bind closes the connection and nothing is signed;
+- the log names a marked connection once.
+
+**Claim and offer (`agentConsent.test.ts`)**
+
+- a forwarded login is `forwarded-login`, with a SHA-2 and with a SHA-1 signature; a forwarded Git signature is `not-login`;
+- `forwarded-login` gets no offer, with the forwarded reason, before the lock and auto-lock reasons;
+- every claim except `login` is refused an offer in the best case, iterated over the exported list of claims.
+
+**Manager (new `sshAgentManagerForwarded.test.ts`, on `sshAgentLongerRig.ts`)**
+
+- **a long login window does not cover a forwarded login** (RED on the seam: no dialog);
+- with the same window, an unmarked login is covered (the positive pair);
+- the forwarded prompt has three buttons and says why;
+- a 10-minute window covers a forwarded login and a forwarded Git signature;
+- *Allow for 10 minutes* on a forwarded prompt opens a 10-minute window and no login window;
+- an *Allow longer…* answer that comes back although the button was not offered: allowed once, no list, no window, the notice says why;
+- a forwarded login that waited behind another prompt is not covered by a login window opened meanwhile, and is covered by a 10-minute one;
+- the log line of a covered or asked forwarded request names it.
+
+**Texts**
+
+- `sshAgentTexts.test.ts`: the forwarded line is in the modal of a forwarded request only, and a user name that holds the sentence cannot produce the line;
+- `entityFormPage.test.ts:741`, rewritten: the hint says what §6 says;
+- `sshAgentHelp.test.ts`: in each of the five languages the `ssh-agent` article names `ssh -A` and `8.9`, and each replaced sentence is absent from the file that held it.
+
+**One road (a scan, with its companion):** `longWindowClaim` has exactly one production caller, and the scan finds it.
+
+**Live, real forwarded agent — section 12 of the SSH agent itest**, in its own file `scripts/itestForwardedWindow.cjs`
+(POSIX only; a missing `sshd` fails under `CI=true`; two `sshd -d` per leg, A and B, in the section's owned folder).
+The two login helpers of section 7 move to `itestSshd.cjs` so both sections share them and the main script gets shorter.
+
+1. Control: a local login to B with *Allow longer…* → 1 hour, then a second local login with no dialog.
+2. **`ssh -A` to A, whose remote command is `ssh` to B.** The login to A raises no dialog. The login to B, asked from
+   A through the forwarded socket, raises one, with no *Allow longer…* and with the forwarded reason. Answered *Allow for 10 minutes*, it logs in.
+   RED today: *no dialog*.
+3. The same again: no dialog, and the log names the 10-minute window, not the login window.
+4. The rig's proof: the agent log holds the "marked as forwarded" line, so leg 2's request really came through the channel.
+5. `ssh -J` through A to B with the login window open: no dialog for either hop (a jump is not a forward). If the
+   rig's jump helper does not fit, the leg is recorded `not covered`, with the reason, in `research/module_tests.md`.
+
+**By hand (Windows, the owner):** with a 1-hour login window open, `ssh -A` to a host from the built-in `ssh.exe`
+and from WSL through the relay, then a login from that host: the prompt appears on Windows and names the forward.
+
+## 9. Open questions, with defaults
+
+| # | Question | Default |
+|---|---|---|
+| Q1 | A login with no mark at all (an `ssh` older than 8.9, another client, a raw socket forward): may a long window cover it? | **Yes, as today.** Requiring a mark of local origin stops nobody who can reach an unmarked connection (§4) and takes every long window from older clients. The help and the hint state the limit |
+| Q2 | Should a forwarded request also be kept out of the 10-minute window, or *Allow for 10 minutes* be withheld on a forwarded prompt? | **No.** The issue keeps both as today |
+| Q3 | Answer SUCCESS to a bind? | **No, FAILURE as today.** The agent verifies nothing, and the wire stays byte for byte what the live sections already pass with |
+| Q4 | A window that covers forwarded logins for one approved destination host, proven by the chain of bindings? | **Not in this plan; a new issue if wanted.** It needs verification of host-key signatures in an extension with no runtime dependency, it holds only with OpenSSH 8.9 or newer, and windows are per key since #197 |
+| Q5 | Name the forwarding host (its host key) in the prompt? | **No.** It would be an unverified claim on the lines people are told to trust |
+| Q6 | A notice when a login arrives with no mark? | **No; documentation only.** It would show on every login from an older client |
+
+## 10. Boundaries
+
+| Item | This plan | [PLAN_ssh_certificate_logins.md](PLAN_ssh_certificate_logins.md) (#279) |
+|---|---|---|
+| Which requests ARE logins (`describeSignRequest`) | untouched | changes it |
+| Which logins a long window may cover (`longWindowClaim`'s inputs) | adds the origin | untouched |
+| `sshAgentProtocol.ts` | adds the bind reader and one constant | changes the userauth reader; disjoint functions |
+| The SSH agent itest | a section file of its own | a section file of its own |
+
+Either may go first; the second rebases. With both built, a certificate login through a forwarded agent is
+`forwarded-login`.
+
+[PLAN_ssh_exec_own_agent_forwarding.md](PLAN_ssh_exec_own_agent_forwarding.md) decides WHICH agent `ssh:exec` forwards
+(argv and environment). It touches no file of this plan; disjoint.
+
+## 11. Growth budget
+
+One flag per open connection, gone with the connection. One log line per marked connection, in the output channel VS
+Code owns. The itest's `sshd -d` runs serve one connection each and end with their leg; their folder is owned by the
+section's scope and removed by it. Nothing is stored.
+
+## 12. Definition of Done
+
+- [ ] Step 0 measured and recorded here, before any parser code; each assumption of §3 is then verified or stated as open.
+- [ ] Every RED of §8 observed on unfixed code and quoted beside its GREEN in the pull request.
+- [ ] `npm run typecheck`, `npm test`, `npm run lint` and `npm run ratchet` green in `src_vs_code`; no file over 800 lines.
+- [ ] Section 12 RUNS in CI (not skipped), and `research/module_tests.md` names its flows.
+- [ ] Help changed in all five languages; README, CHANGELOG and `research/module_extension.md` say what the code does, the 8.9 limit included.
+- [ ] Fable's security judgement on the mark and the claim; coai `review_plan` → `proceed` before code and `review_code` after; every finding resolved.
+- [ ] The owner's hand checks of §8 on Windows and through the WSL relay.
+- [ ] `public-hygiene.mjs` and `plan-lifecycle.mjs` clean; on release, this plan is promoted with its deviations, and the row of the parent plan's open tail says so.
+
+## Epics
+
+**E1 — the mark, the claim and their proof** (the whole plan; one stories document,
+`todo/PLAN_ssh_forwarded_agent_window_E1.md`, written when the epic starts).
+
+- **Goal:** §5 built, §6 written, §8 green.
+- **Scope:** the files of the status line.
+- **Depends on:** nothing. Q1-Q6 stand at their defaults unless the owner changes one before step 1.
+- **Cornerstones:** the fail-closed read of the mark and its per-connection life (`sshAgentProtocol.ts`,
+  `sshAgentServer.ts`), and the claim (`agentConsent.ts`). Both are authorisation inputs.
+- **Done when:** §12 holds.
