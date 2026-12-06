@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { after, test } from 'node:test';
-import { isCommandTrusted } from '../commandTrust';
+import { commandTrustText, isCommandTrusted } from '../commandTrust';
 import { changedStepRefusal, passwordStepRefusal, planDependencyRun } from '../dependencyRun';
 import { USES_CONFIG } from '../vpnLauncher';
 import { RemotePlan, planLaunch, sshLinkOf, sshLinkRefusal, trustLineFor, typedLine } from '../remoteLaunch';
@@ -56,7 +56,7 @@ function setup(script?: RoadScript, options: ArrowOptions = {}, trusted: readonl
   const box: { aw?: ArrowWorld } = {};
   const lookup = (id: string): TreeNode | undefined => box.aw?.nodes[id] as TreeNode | undefined;
   const road = fakeRoad(script, lookup, events);
-  const aw = arrowWorld({ others, sshRoad: road, ...options }, [['r', 'echo root'], ...trusted]);
+  const aw = arrowWorld({ others, sshRoad: road, ...options }, [['r', commandTrustText('echo root', hostOs)], ...trusted]);
   box.aw = aw;
   recordDialogs(aw, events);
   return { aw, road, events, lookup, planOf: (e) => planOf(e, lookup) };
