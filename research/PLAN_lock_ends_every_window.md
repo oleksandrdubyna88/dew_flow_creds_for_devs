@@ -1,10 +1,10 @@
 # PLAN — a vault lock in any VS Code window ends the SSH signing windows of every window (#270)
 
-> Status: **plan only, nothing implemented yet, 2026-12-06.** Scope: the extension's SSH agent (`src_vs_code/src`): one new
-> `vscode`-free module, the holder of the window book, the agent's wiring, the texts, the help in five languages, the README. No server, CLI or MCP change.
+> Status: **IMPLEMENTED, 2026-12-06.** On `feat/lock-ends-every-window`: not merged, not released. Deviations and the red-first record: `## Changes`. Owed: §10's open boxes (the code gate, the owner's hand check, the owner's answers to §8, the release).
+> Scope: the extension's SSH agent (`src_vs_code/src`): `lockSignal.ts` (new, no `vscode`), the holder of the window book, the server's second look, the wiring, the texts, the help in five languages, the README. No server, CLI or MCP change.
 
 Issue: [#270](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/270), the open tail of #197
-([PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18).
+([PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §18).
 
 ## 0. Decided first: the issue describes a choice, not a defect
 
@@ -377,45 +377,46 @@ reload sentence, and the three limits of §4.9.
 
 ## 8. Open questions, each with the default the build uses
 
-The build keeps each default in ONE named place, so an answer that differs changes one place.
+The build keeps each default in ONE named place (the last column), so an answer that differs changes one place.
+No answer had arrived when the build ended: every row below is built at its default.
 
-| # | Question | Default |
-|---|---|---|
-| Q1 | Which locks cross windows: every lock, or only a lock by hand? | **Every lock** — by hand, idle auto-lock, a corporate deactivation: one event, the issue's *"a lock anywhere"*, and the safe direction. Cost: an idle window's auto-lock ends the windows of a window in use, once per idle window (it is locked afterwards and does not repeat) |
-| Q2 | Does a lock in A also lock B's vault — its cached key, its open forms, its bridges? | **No.** #270 is about signing windows; closing B's forms because A went idle loses typed input. `lockSignal.ts` knows nothing of the agent, so a later plan can subscribe |
-| Q3 | Does *Ask for Every Use Again* cross windows too? | **No.** The row shows this window's window and the button ends what the row shows; the texts now say so. A new issue if wanted |
-| Q4 | How do the texts name the scope? | *"every VS Code window of this profile on this computer"* in the help, the README and the setting; the shorter *"any VS Code window of this profile"* in the prompt and the list |
-| Q5 | A window that cannot READ the signal: fail closed, or keep today's per-window behaviour with a warning? | **Fail closed**: no window is kept, said once per episode |
-| Q6 | Is the person told in B when its windows ended by a lock elsewhere? | **Yes**, one information message per lock, only when a live window was ended; the log line whenever a key is loaded |
-| Q7 | A window still on the older build | **Say it** (CHANGELOG, help); no detection of older windows |
-| Q8 | `LOCK_LOOK_MS` | **2 s** (the bridge board reads every 4 s, `bridgeBoard.ts:32`; this decides only how late a row is) |
+| # | Question | Default | Where it lives |
+|---|---|---|---|
+| Q1 | Which locks cross windows: every lock, or only a lock by hand? | **Every lock** — by hand, idle auto-lock, a corporate deactivation: one event, the issue's *"a lock anywhere"*, and the safe direction. Cost: an idle window's auto-lock ends the windows of a window in use, once per idle window (it is locked afterwards and does not repeat) | `connectAgentToLock` (`sshAgentWiring.ts`): the one listener publishes |
+| Q2 | Does a lock in A also lock B's vault — its cached key, its open forms, its bridges? | **No.** #270 is about signing windows; closing B's forms because A went idle loses typed input. `lockSignal.ts` knows nothing of the agent, so a later plan can subscribe | `connectAgentToOtherWindows`: the signal's one reader is the agent |
+| Q3 | Does *Ask for Every Use Again* cross windows too? | **No.** The row shows this window's window and the button ends what the row shows; the texts now say so. A new issue if wanted | `SshAgentManager.endWindows` publishes nothing; `WINDOW_RISK` says it |
+| Q4 | How do the texts name the scope? | *"every VS Code window of this profile on this computer"* in the help, the README and the setting; *"any VS Code window of this profile"* in the prompt; the shorter *"any VS Code window"* in the list (§7) | `LOCK_REACH`, `LOCK_REACH_OF_PROFILE` (`sshAgentTexts.ts`); the static files are held by R-c, H3, M |
+| Q5 | A window that cannot READ the signal: fail closed, or keep today's per-window behaviour with a warning? | **Fail closed**: no window is kept, said once per episode | `SigningWindows.endedElsewhere` |
+| Q6 | Is the person told in B when its windows ended by a lock elsewhere? | **Yes**, one information message per lock, only when a live window was ended; the log line whenever a key is loaded | `SshAgentVoice.endedElsewhere` |
+| Q7 | A window still on the older build | **Say it** (CHANGELOG, help); no detection of older windows | the CHANGELOG entry; the reload sentence of the `ssh-agent` article (H3b) |
+| Q8 | `LOCK_LOOK_MS` | **2 s** (the bridge board reads every 4 s, `bridgeBoard.ts:32`; this decides only how late a row is) | `LOCK_LOOK_MS` (`sshAgentWindows.ts`), pinned by K4c |
 
 ## 9. Boundaries
 
 | Item | This plan | The other plan |
 |---|---|---|
-| [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18, the #270 row | builds it | implemented; its §18 row links here |
-| [PLAN_ssh_certificate_logins.md](PLAN_ssh_certificate_logins.md) (#279) | does not touch the classifier or the claim | does not touch the holder, the wiring or the lock; either order |
-| [PLAN_consent_coverage_per_door.md](PLAN_consent_coverage_per_door.md) and the broker's 12-hour consent stamp (`mcpConsentPolicy.ts:31`, `:153`) | does not touch it: that stamp is persisted, already shared by every window, and no lock ends it | unchanged |
-| [PLAN_node_writes_refuse_stale_base.md](PLAN_node_writes_refuse_stale_base.md) | reads no memento for the signal | the memento's staleness stays its subject |
+| [PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §18, the #270 row | builds it | implemented; its §18 row links here |
+| [PLAN_ssh_certificate_logins.md](../todo/PLAN_ssh_certificate_logins.md) (#279) | does not touch the classifier or the claim | does not touch the holder, the wiring or the lock; either order |
+| [PLAN_consent_coverage_per_door.md](../todo/PLAN_consent_coverage_per_door.md) and the broker's 12-hour consent stamp (`mcpConsentPolicy.ts:31`, `:153`) | does not touch it: that stamp is persisted, already shared by every window, and no lock ends it | unchanged |
+| [PLAN_node_writes_refuse_stale_base.md](../todo/PLAN_node_writes_refuse_stale_base.md) | reads no memento for the signal | the memento's staleness stays its subject |
 | #271 (a forwarded agent), #259 | not built; named in §2 as who can reach the socket | their own issues |
 
 ## 10. Definition of Done
 
-- [ ] Every test of §6 was watched failing first (the tables say why each is red) and passes; the summary quotes one
-      failure message per story and the pass.
-- [ ] `npm run typecheck` and `npm test` in `src_vs_code` are green at lowered priority; `npm run itest:ssh-agent` ran with
-      the new section on Linux, and the summary says whether it ran on Windows.
-- [ ] K5's scan lists every reader of the book and its companion finds a planted one.
-- [ ] The five help languages, the README, `package.json`, the CHANGELOG and the `research/` documents of §7 are changed
-      in the same pull request, and R-c passes over all of them.
-- [ ] The owner's hand check of §6.5 is done on Windows and on Linux or WSL, or the summary says which is owed.
-- [ ] The `coai` gate: `review_plan` reached a verdict that advances before S1, `review_code` ran on the finished branch,
-      `/security-review` ran (a consent boundary), every finding resolved; the summary reports the verdicts and how many
-      reviewers answered.
-- [ ] The open questions of §8 were put to the consultants and, where unsettled, to the owner; each answer that differs
-      from a default is one line in `## Changes`.
-- [ ] This plan and its stories document are promoted to `research/` with their deviations, and
+- [x] Every test of §6 was watched failing first or broken on purpose afterwards (`## Changes`, the last paragraph), and
+      passes. X6, X7, X8, X10 and X13 were green before the code, as §6.3 says.
+- [x] `npm run typecheck`, `npm run lint` and `npm test` in `src_vs_code` are green (2026-12-06, WSL2: 9293 tests, 9248
+      pass, 45 skipped, 0 fail, under a 4 GB memory cap); `npm run itest:ssh-agent` passed with section 12 on Linux, the
+      `sshd` sections skipped (no `sshd` here). **Not run on Windows.**
+- [x] K5's scan lists every reader of the book (six members) and its companion finds a planted one.
+- [x] The five help languages, the README, `package.json`, the CHANGELOG and the `research/` documents of §7 are changed
+      on the same branch, and R-c passes over all of them.
+- [ ] The owner's hand check of §6.5 is done on Windows and on Linux or WSL — **owed, both**.
+- [ ] The `coai` gate: `review_plan` advanced before S1 (one reviewer answered, codex; two findings, both accepted and
+      built). **Owed:** `review_code` on the finished branch and `/security-review` — neither ran in the build session.
+- [ ] The open questions of §8 were put to the owner by the coordinating session; **no answer yet** — the build stands at
+      the defaults.
+- [x] This plan is promoted to `research/` with its deviations (no stories document, Changes 1), and
       `node .agents/conventions/tools/plan-lifecycle.mjs` passes.
 - [ ] **The release.** The change ships in the next extension release, cut by the session after the merge and batched
       with the other fixes merged by then (`task-lifecycle.md` §3; the tag `extension-vX.Y.Z` through the release pull
@@ -426,7 +427,27 @@ The build keeps each default in ONE named place, so an answer that differs chang
 
 ## Changes
 
-None yet.
+Before approval (the coai plan gate on a92c336d, codex only): the second look of §4.3 and the release box of §10.
+The build's deviations, one line each; none changes §3 or a default of §8:
+
+1. **No stories document.** The one epic was built from §5 directly; `PLAN_lock_ends_every_window_E1.md` was never written.
+2. **A window that could not read the stamp when it started treats the first stamp it can read as a lock** (G7c). §4.1 did not say; this is Q5's direction.
+3. **The rig is `src/test/vaultLockRig.ts`**, taken out of `vaultKeysLock.test.ts`; `unloadRig.ts` was not widened (§6.3). Two rigs are two module graphs (`world()` evicts the graph) over one real folder; the shared memento and keychain of §6.3 play no part and are not shared.
+4. **M is in `sshAgentWords.test.ts`**, beside R-c, not in `manifest.test.ts` (§6.4).
+5. **The itest's controlled race wraps the holder's `covering`, not the port** (§6.5): the row and the timer ask the port too, so "the request's first read" is exact only there. It reaches the manager's private `windows`; a rename fails the section with a TypeError.
+6. **`sshAgentWorld.ts` files a plain warning under `w.warnings`**; before, it landed in `w.dialogs` and took a prompt's answer.
+7. **Tests beyond §6:** G7b, G7c, G12b–d, K3b, K4b, K4c, K7, K7b, V1b, X10b, X18 (the second look inside ONE window), H3b (the reload sentence), "R-c reads something", "R-c's patterns see every old sentence".
+8. **Not built: a retry of the rename.** On Windows a rename over a file another process holds open can fail (`EPERM`, `EBUSY`); the failure is C4's warning. Not measured: no test ran on Windows.
+9. **Q4's row said the list uses the prompt's phrase**; §7 and the build use the shorter *any VS Code window* there. The row was corrected.
+
+**Watched red, per story.** S1: `TS2307 Cannot find module '../lockSignal'`. S2: compile errors (no `LOCK_LOOK_MS`, no fourth
+constructor argument, no `covering`/`uncrossed`); K1–K7 then passed at their first run, so each was broken on purpose:
+`live()` reading `this.book` → K2, K5, K6 red; `uncrossed` answering true → K7, X17, X18 red and three itest checks fail.
+S3: X1 *B signed without asking after the vault was locked in A*, X2–X5, X9, X11, X12, X14a, X14b, X17; afterwards, with
+the port's assignment deleted 12 tests are red again (X1–X5, X9, X12, X14a/b, X17), with `publish()` removed 13 (the same
+without X12, plus X8 and X11); V1 `14 !== 5` (signed, not FAILURE), V1b `0 !== 1`. S4: twelve text
+tests (H3, H3b, L18, T-l, T-n, R-c, M and the modal and list texts). S5: the itest section was written after the code; its
+red is the mutation above (*the covered request is REFUSED — the real client fails — exit 0*).
 
 ## Epics
 
@@ -440,4 +461,4 @@ None yet.
 - **Cornerstones.** **S1** — what counts as a signal (§4.1, §4.8): a wrong rule here is a window that survives a lock or a
   window that ends for nothing, in every window at once. **S2** — the holder is the reader (§4.3): the claim "no window is
   honoured without a look" rests on it and on K5.
-- **Stories document.** `todo/PLAN_lock_ends_every_window_E1.md`, written when the epic starts.
+- **Stories document.** None was written (Changes 1).

@@ -715,7 +715,7 @@ I4 and §6.1 were updated; `keyFingerprintOf` moved out of `sshKeyParse.ts` to b
 | What | Where |
 |---|---|
 | **Certificate logins.** An OpenSSH `…-cert-v01` userauth is classified `unknown` since E1.1 (the safe direction, pinned by a test), so a login window never covers it | [#279](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/279); plan [PLAN_ssh_certificate_logins.md](../todo/PLAN_ssh_certificate_logins.md) |
-| **A cross-window lock.** A lock in one VS Code window does not end the windows of another window's agent | [#270](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/270); plan [PLAN_lock_ends_every_window.md](../todo/PLAN_lock_ends_every_window.md) |
+| **A cross-window lock.** A lock in one VS Code window did not end the windows of another window's agent | [#270](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/270); built 2026-12-06, not released: [PLAN_lock_ends_every_window.md](PLAN_lock_ends_every_window.md) |
 | **A forwarded agent.** A long window does not tell a forwarded request apart (OpenSSH `session-bind` `is_forwarding` is not read) | [#271](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/271) |
 | **A closable turn.** The bound on an open list orphans the slot like a modal's, so waiters are refused for a dialog that is about to close itself (`consentTurns.ts` `end()`) | [#280](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/280) |
 
