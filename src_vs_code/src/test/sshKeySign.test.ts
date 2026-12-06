@@ -131,16 +131,17 @@ test('a signature does not verify against DIFFERENT data — the test above is n
   assert.equal(verified.ok, false);
 });
 
-test('an openssh-key-v1 private key (what ssh-keygen writes) is read', () => {
-  // Node reads this format directly since v12; the agent must not require a PEM conversion,
-  // because what people paste into the vault is whatever ssh-keygen produced.
-  const openssh = crypto
+test('a PKCS#8 PEM key, the form the extension itself generates, is read', () => {
+  // This test used to be named for the OpenSSH format, which it never held: the key below is PKCS#8.
+  // The format ssh-keygen writes is read by sshKeyOpenSsh.ts, and tested in sshKeyOpenSsh.test.ts
+  // (files built here) and sshKeyOpenSshReal.test.ts (files ssh-keygen wrote).
+  const pkcs8 = crypto
     .generateKeyPairSync('ed25519', {
       privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
       publicKeyEncoding: { type: 'spki', format: 'pem' },
     })
     .privateKey.toString();
-  assert.equal(parseSshPrivateKey(openssh).ok, true);
+  assert.equal(parseSshPrivateKey(pkcs8).ok, true);
 });
 
 test('a passphrase-protected key is refused with the command that fixes it', () => {
@@ -199,62 +200,41 @@ test('encodeString is the only framing these modules share', () => {
 
 // --- the format `ssh-keygen` actually writes ------------------------------------------------
 //
-// Measured 2026-09-17 in the extension host itself (Electron, which is BoringSSL) after a person
-// hit it with a real key:
+// The library reads it nowhere. Measured 2026-09-17 in the extension host itself (Electron, which
+// is BoringSSL) after a person hit it with a real key, and plain Node refuses it too:
 //
 //   -----BEGIN OPENSSH PRIVATE KEY-----  FAIL  PEM routines:OPENSSL_internal:NO_START_LINE
 //   -----BEGIN RSA PRIVATE KEY-----      OK    rsa
 //
-// Plain Node 24 refuses it too, with a different sentence, so it is not an Electron quirk. This
-// file's header used to claim the format WAS supported, which is what let it go unnoticed:
-// `ssh-keygen` has written it by default since OpenSSH 7.8, so almost every key is in it.
+// Until #440 the agent refused the format and told the person to convert a copy with
+// `ssh-keygen -p -m PKCS8`. For an Ed25519 key that command ends with code 0 and leaves the file
+// in the OpenSSH format (measured 2026-12-06: OpenSSH 10.2p1 on Ubuntu, and OpenSSH for Windows
+// 9.5p2). The agent now reads the format itself: sshKeyOpenSsh.test.ts and sshKeyOpenSshReal.test.ts.
+// What stays here is the first header of an unencrypted file, cut off after the type name.
 
-/** The header of an UNENCRYPTED openssh-key-v1 container — no key material, just the preamble. */
+/** The start of an UNENCRYPTED file in the OpenSSH format, cut off — no key material, just the preamble. */
 const OPENSSH_HEADER =
   '-----BEGIN OPENSSH PRIVATE KEY-----\n' +
   'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUx\n' +
   '-----END OPENSSH PRIVATE KEY-----';
 
-test('an OpenSSH-format key is refused by NAME, not by an OpenSSL error code', () => {
+test('a cut-off OpenSSH-format key is refused with what to do, not with an OpenSSL error code', () => {
   // "NO_START_LINE" is accurate and tells a person nothing they can do about it.
   const result = parseSshPrivateKey(OPENSSH_HEADER, 'server key 2');
+  const reason = result.ok ? '' : result.reason;
 
   assert.equal(result.ok, false);
-  assert.doesNotMatch(result.ok ? '' : result.reason, /NO_START_LINE|PEM routines/);
+  assert.doesNotMatch(reason, /NO_START_LINE|PEM routines/);
+  assert.match(reason, /damaged or incomplete/);
+  assert.match(reason, /from the BEGIN line to the END line/, 'it says what to do');
 });
 
-test('the refusal names the format, says ssh -i is unaffected, and gives the command', () => {
-  // Everything a person needs to get unstuck, in the sentence they are already reading.
+test('no refusal says the agent cannot read the format, and none names a conversion', () => {
+  // The old sentence sent an Ed25519 owner to a command that changes nothing (above).
   const result = parseSshPrivateKey(OPENSSH_HEADER, 'server key 2');
   const reason = result.ok ? '' : result.reason;
 
-  assert.match(reason, /OPENSSH PRIVATE KEY/);
-  assert.match(reason, /ssh -i/, 'it must say what still works, or it reads as "your key is broken"');
-});
-
-test('the conversion it names is PKCS8, because -m PEM works for RSA ONLY', () => {
-  // Measured after a consultant challenged the first wording, which said `-m PEM` for everything:
-  //   ssh-keygen -p -m PEM   on ed25519 -> Saving key "…" failed: invalid format
-  //   ssh-keygen -p -m PKCS8 on ed25519 -> -----BEGIN PRIVATE KEY-----, and the extension host
-  //                                         then READS it and SIGNS with it (checked under Electron)
-  // Ed25519 has no legacy PEM form at all, so the first wording told most people to run a command
-  // that cannot work — the same defect, inside the sentence written to explain a defect.
-  const result = parseSshPrivateKey(OPENSSH_HEADER, 'server key 2');
-  const reason = result.ok ? '' : result.reason;
-
-  assert.match(reason, /ssh-keygen -p -m PKCS8/);
-  assert.doesNotMatch(reason, /-m PEM/);
-  assert.match(reason, /BEGIN PRIVATE KEY/, 'and it must name the header the person will then see');
-});
-
-test('an ENCRYPTED one still gets the passphrase reason, which is a different problem', () => {
-  // Checked first, and it must stay first: telling somebody to convert the format when the real
-  // obstacle is a passphrase sends them round a loop.
-  const encrypted = OPENSSH_HEADER.replace('BG5vbmUAAAAEbm9uZQ', 'BmFlczI1NgAAAAthZXMyNTYtY3Ry');
-  const result = parseSshPrivateKey(encrypted, 'server key 2');
-
-  assert.equal(result.ok, false);
-  assert.match(result.ok ? '' : result.reason, /passphrase/);
+  assert.doesNotMatch(reason, /cannot read|PKCS8|-m PEM/);
 });
 
 /** The algorithm name at the head of a signature blob — read back with the protocol's own reader. */

@@ -25,6 +25,16 @@ public sealed class WslRelayCannotStartTests
     }
 
     [Fact]
+    public void The_note_for_a_binary_that_cannot_start_names_the_pointer_file()
+    {
+        var notes = new List<string>();
+
+        Program.RelayToWindows(_ => throw new Win32Exception(2, "No such file or directory"), ["list"], Contract, notes.Add);
+
+        notes.Should().ContainSingle().Which.Should().Contain(WindowsPointer.Marker);
+    }
+
+    [Fact]
     public void A_relay_that_starts_returns_the_windows_exit_and_says_nothing()
     {
         var notes = new List<string>();
