@@ -378,11 +378,29 @@ public-hygiene and plan-lifecycle clean. Section 12: 19 checks pass; reverted (`
 six fail — *the login to B raised exactly ONE dialog* `0 dialogs`, and the log shows the login window covering the
 forwarded login. The words of each RED are in `research/module_tests.md`.
 
-**One check outside this change failed once, cause not established.** In the reverted integration run, M7
-`m7-a-m2-mismatch` (M2.5) found a name `creds-<user>-<id>.sock` in the machine's `/tmp` that the leg did not make; the
-run before, on the same code but for one line of `agentConsent.ts`, passed it. This change touches no bridge code.
-Other worktrees on the machine run the same harness, whose bridges make such sockets in the shared `/tmp`; that is a
-guess, not a finding.
+**One check outside this change failed once; its cause was found by reading, not by a re-run.** In the reverted
+integration run (15:36 to 15:43), M7 `m7-a-m2-mismatch` (M2.5) found `creds-<user>-f34b41d6016d.sock` in `/tmp`.
+
+- *What the check reads* (`scripts/itestRowOtherKey.cjs`, `standInGuard`; `scripts/itestProbeInstall.cjs`,
+  `HOST_TMP = '/tmp'`, `tmpNames`): the names in the MACHINE's `/tmp` that begin with `creds-`, were not there when the
+  leg began, and are not the leg's own bridge socket. The product puts the remote end of every Remote Bridge at
+  `/tmp/creds-<user>-<random id>.sock` (`src/sshBridge.ts`, `remoteSocketPath`), and the harness's "remote host" is this
+  machine.
+- *It was not this leg.* Its own checks in the same run say so: all four connection starts ended with 255 (M2.1), its
+  `sshd` logged 0 accepted logins (M2.3), and its own socket was never made (M2.4). The run recorded 42 socket names;
+  this one is in none of its records.
+- *Whose it was.* Another session ran the same harness from another worktree at the same time (its log ended at
+  15:41). That log names the socket as its own: `M5 m5-g: bridge socket creds-<user>-f34b41d6016d.sock`. The mirror
+  image is there too: four of ITS checks (M2.5, M3.8, M7 M2.5, M7 M1.18) failed on socket names that this run's log
+  names as its own bridges (legs `m6-named-bridge`, `m6-stored-replaced`, `m4-a-none`).
+
+**Can it happen on this branch?** Yes, and on `main` as much: whenever two runs of this harness (or a real Remote
+Bridge to this machine) overlap on one machine, the guards M1.18, M2.5 and M3.8 of each can fail on the other's
+sockets. It is a property of a guard that reads a shared `/tmp`, not of this change: nothing here touches the bridge,
+and the reverted line (one origin more in a set) cannot make a file. Where one run has the machine — a CI runner, or
+the run on 483ff1d0, which had no other beside it — every check passed (1768 `ok`, 0 `FAIL`). The fix, if one is
+wanted, belongs to the harness (one run at a time under a lock, or a guard that knows the sockets of its own run
+only); it is not in this plan.
 
 **Still open.** The owner's hand checks on Windows (`ssh.exe` over the named pipe; WSL through the relay); section 12's
 first run in CI; an independent security judgement and the coai code round (neither was run by the implementing

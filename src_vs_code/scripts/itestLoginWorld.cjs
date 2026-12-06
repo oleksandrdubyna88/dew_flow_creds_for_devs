@@ -15,26 +15,38 @@ function loginWorld({ check, OUT, itestStorage, mapSecretStorage }) {
   const { parseSshPrivateKey } = require(path.join(OUT, 'sshKeyParse.js'));
   const { ALLOW_LONGER } = require(path.join(OUT, 'agentConsent.js'));
 
-  /** One leg: the key's public half and authorized_keys line written, a world built, the scenario run, the world closed. */
+  /**
+   * One leg: the key's public half and authorized_keys line written, a world built, the scenario run, the world closed.
+   *
+   * <p>The caller's `rig` is read and never written: the scenario is handed a NEW value, the rig with the leg's
+   * `publicPath`, `authorizedKeys` and `socket`. A scenario therefore uses its own first argument, and a caller that
+   * kept its rig cannot find a socket of a closed world on it.</p>
+   */
   async function windowLeg(rig, scenario) {
     const parsed = parseSshPrivateKey(rig.pem, `itest ${rig.label} key`);
     check(`the ${rig.label} login-window key parses`, parsed.ok === true, parsed.reason);
     if (parsed.ok !== true) {
       return;
     }
-    rig.publicPath = path.join(rig.sshdDir, `${rig.folder}.pub`);
-    fs.writeFileSync(rig.publicPath, `${parsed.key.publicLine}\n`);
-    rig.authorizedKeys = path.join(rig.sshdDir, `${rig.folder}.authorized_keys`);
-    fs.writeFileSync(rig.authorizedKeys, `${parsed.key.publicLine}\n`);
     const world = legWorld(rig);
     try {
-      if (await legServes(rig, world)) {
+      const served = await legServes(withKeyFiles(rig, parsed.key.publicLine), world);
+      if (served !== undefined) {
         [global.__AGENT_DIALOGS__, global.__AGENT_LISTS__, global.__AGENT_LOG__].forEach((list) => { list.length = 0; });
-        await scenario(rig, world.vaultKeys);
+        await scenario(served, world.vaultKeys);
       }
     } finally {
       world.close();
     }
+  }
+
+  /** The rig with the leg's two key files, written: the public half `ssh` is pointed at, and sshd's authorized_keys. */
+  function withKeyFiles(rig, publicLine) {
+    const publicPath = path.join(rig.sshdDir, `${rig.folder}.pub`);
+    fs.writeFileSync(publicPath, `${publicLine}\n`);
+    const authorizedKeys = path.join(rig.sshdDir, `${rig.folder}.authorized_keys`);
+    fs.writeFileSync(authorizedKeys, `${publicLine}\n`);
+    return { ...rig, publicPath, authorizedKeys };
   }
 
   /** A real `VaultKeys`, the lock link and the settings link (auto-lock at its default, 720) and a manager of its own. */
@@ -58,14 +70,17 @@ function loginWorld({ check, OUT, itestStorage, mapSecretStorage }) {
     return { vaultKeys, manager, published, close };
   }
 
-  /** Loads the leg's key and checks the socket path fits a unix socket; true when the scenario may run. */
+  /**
+   * Loads the leg's key and checks the socket path fits a unix socket. Answers the rig the scenario runs with — a new
+   * value, `rig` with the agent's `socket` — or `undefined` when the scenario may not run.
+   */
   async function legServes(rig, world) {
     const loaded = await world.manager.load('a1', { id: `e-window-${rig.folder}`, name: `itest ${rig.label} key`, isSshEnabled: false, isSshKey: true });
     check(`the real manager loads and serves the ${rig.label} key for the login window`, loaded.ok === true, loaded.reason);
-    rig.socket = world.published.SSH_AUTH_SOCK;
-    const fits = typeof rig.socket === 'string' && rig.socket.length < 104;
-    check(`the ${rig.label} login-window agent socket path fits a unix socket`, fits, String(rig.socket));
-    return loaded.ok === true && fits;
+    const socket = world.published.SSH_AUTH_SOCK;
+    const fits = typeof socket === 'string' && socket.length < 104;
+    check(`the ${rig.label} login-window agent socket path fits a unix socket`, fits, String(socket));
+    return loaded.ok === true && fits ? { ...rig, socket } : undefined;
   }
 
   /** Login 1 of a leg: the prompt offers four buttons, the list offers four lengths, `1 hour` is picked and the login succeeds. */

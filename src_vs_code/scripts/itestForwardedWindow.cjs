@@ -168,8 +168,9 @@ async function liveForwardedWindow(rig) {
     if (failure !== undefined) {
       return;
     }
-    const leg = { ...base, hostA, hostB, hostKey: hostA.file, label: 'forwarded', folder: 'w4', extraConfig: [] };
-    await rig.loginWindows.windowLeg(leg, async () => {
+    const given = { ...base, hostA, hostB, hostKey: hostA.file, label: 'forwarded', folder: 'w4', extraConfig: [] };
+    // `leg` is what `windowLeg` hands back: `given` with the key files and the agent's socket. `given` itself is not written.
+    await rig.loginWindows.windowLeg(given, async (leg) => {
       await rig.loginWindows.firstLoginPicksOneHour(leg);
       await rig.loginWindows.secondLoginRidesTheWindow(leg);
       await forwardedLoginAsks(leg, { ALLOW_WINDOW, ALLOW_LONGER, FORWARDED_REQUEST_LINE });

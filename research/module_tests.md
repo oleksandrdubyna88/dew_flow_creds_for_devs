@@ -2959,6 +2959,14 @@ are **not covered** by any harness: the relay copies bytes (read, not run), and 
 bind is the owner's hand check — until then, on Windows the exclusion is unproven and an unmarked forwarded request is
 covered like any other.
 
+**Two runs of `ssh-agent-itest.cjs` on one machine at once fail each other (seen 2026-12-06, found by reading).** The
+stand-in guards M1.18, M2.5 and M3.8 (`standInGuard` in `scripts/itestRowOtherKey.cjs`, `tmpNames` in
+`scripts/itestProbeInstall.cjs`) list the machine's `/tmp` and fail on a new `creds-*` name that is not the leg's own
+bridge socket; every bridge leg of every run makes `/tmp/creds-<user>-<id>.sock` there (`remoteSocketPath`). Two
+overlapping runs from two worktrees each failed on sockets the other's log names as its own (one check in one run, four
+in the other). A CI runner has one run, and a local run with the machine to itself passes. Not fixed here: run it one
+at a time.
+
 ## What none of them covers
 
 Named rather than implied, because the rule asks for exactly this.
