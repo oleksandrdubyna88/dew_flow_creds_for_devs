@@ -159,7 +159,7 @@ function heldByAnotherRun(full, root = runRootOf(), proc = '/proc') {
     return holders.length > 0 && holders.every((pid) => whoseProcess(pid, root, proc) === 'other');
   }
   const claim = readOwner(claimTarget(full), 'folder');
-  if (claim === null || claim === undefined || claim.unreadable === true || processProbe(claim.pid).state !== 'live') {
+  if (claim === null || claim.unreadable === true || processProbe(claim.pid).state !== 'live') {
     return false;
   }
   // A claim is a statement of ownership by a live process: any live process that is not this run's holds it. (Another test suite of the same user,

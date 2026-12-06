@@ -144,7 +144,7 @@ async function socketChecks(ctx, label, roads, id, words) {
 /** The stand-in guard (§1.8): the marker was not written, and the listing of `/usr/local/bin/creds` and `/tmp/creds-install.*` is the same before and after; no new `creds-*` name in `/tmp` but the bridge's own socket. */
 function standInGuard(ctx, label, given, roads, id, opening = 'the stand-in: its marker was not written') {
   const own = roads.bridges.filter((one) => one.remote !== undefined).map((one) => path.basename(one.remote));
-  const fresh = newNamesOfThisRun(given.before.tmp, standIn.tmpNames()).filter((name) => !own.includes(name) && /^creds-/.test(name));
+  const fresh = newNamesOfThisRun(given.before.tmp, standIn.tmpNames()).filter((name) => !own.includes(name) && name.startsWith('creds-'));
   const same = JSON.stringify(given.before.files) === JSON.stringify(standIn.listingOf());
   ctx.check(`${label}: ${opening}, and the listing of /usr/local/bin/creds and /tmp/creds-install.* is the same before and after (${id})`, !fs.existsSync(given.stand.marker) && same && fresh.length === 0, JSON.stringify({ marker: fs.existsSync(given.stand.marker), same, fresh }));
 }
