@@ -6,7 +6,7 @@ import { evictAndLock } from '../corpBindingWiring';
 import { forgetPinsOnLockOrSignOut, makeLockNow } from '../lockNow';
 import { forgetAllAttempts } from '../pinAttempts';
 import { openStored, type PinGate } from '../pinGate';
-import { forgetAllPins, grantCount, grantPin, grantedPin } from '../pinSession';
+import { forgetAllPins, grantCount, grantPin, grantedPin, pinEpoch } from '../pinSession';
 import { lockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
 import { stored } from '../storedSecret';
@@ -168,6 +168,87 @@ test('an ordinary write is not a sign-out: editing the tree keeps the grants', a
   await a.setPassword(ACCOUNT.accountId, ENTITY, stored('a new value'));
 
   assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), PIN);
+});
+
+/**
+ * A PIN box that is open when the vault locks or the account goes (coai plan gate, #446).
+ *
+ * <p>The person types the PIN AFTER the event that forgot every grant. Without a check the right PIN stored a fresh
+ * grant, and the next opening after the unlock asked nothing — the defect of #446 again, through a box left open.
+ * The box below answers only after the event, the way a person finishing their typing does.</p>
+ */
+function gateAnsweringAfter(event: () => Promise<void> | void): PinGate {
+  return {
+    accountId: ACCOUNT.accountId,
+    entityId: ENTITY,
+    entryName: 'prod-db',
+    ask: async () => {
+      await event();
+      return PIN;
+    },
+  };
+}
+
+test('a PIN typed into a box that was open when the vault locked opens nothing for later: no grant is stored', async () => {
+  const { keys } = await lockRig();
+  const value = stored(await protectedValue());
+
+  await openStored(value, gateAnsweringAfter(() => keys.lock()));
+
+  assert.equal(grantCount(), 0, 'a PIN box open across the lock stored a grant after the lock forgot them all');
+});
+
+test('a PIN typed into a box that was open when the account was removed stores no grant', async () => {
+  const { a } = await signOutRig();
+  const value = stored(await protectedValue());
+
+  await openStored(value, gateAnsweringAfter(() => a.removeAccount(ACCOUNT.accountId)));
+
+  assert.equal(grantCount(), 0, 'a PIN box open across Sign Out / Remove Account stored a grant after the removal forgot them all');
+  assert.deepEqual(faults, []);
+});
+
+test('the control: a box that nothing interrupts still stores its grant', async () => {
+  // Without this the two tests above would pass for a gate that never stores anything.
+  await lockRig();
+
+  await openStored(stored(await protectedValue()), gateAnsweringAfter(() => undefined));
+
+  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), PIN);
+});
+
+test('a grant whose question began before everything was forgotten is refused, and one after it is stored', () => {
+  const before = pinEpoch();
+  forgetAllPins();
+
+  assert.equal(grantPin(ACCOUNT.accountId, ENTITY, PIN, before), false);
+  assert.equal(grantCount(), 0);
+  assert.equal(grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch()), true);
+  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), PIN);
+});
+
+/** Every `grantPin(…)` call in a non-test source, with its arguments, matched across lines. */
+function productionGrants(): { file: string; args: string }[] {
+  const src = path.join(__dirname, '..', '..', 'src');
+  const files = fs.readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts') && !file.startsWith('test'));
+  return files.flatMap((file) =>
+    [...fs.readFileSync(path.join(src, file), 'utf8').matchAll(/\bgrantPin\(([^()]*)\)/g)].map((match) => ({ file, args: match[1] })),
+  );
+}
+
+test('every production grant names the epoch its question began in', () => {
+  // A grant without it is stored whatever happened while the box was open — the hole this closes. The definition
+  // in pinSession.ts is not a call and has a typed parameter list; it is left out by its `: string`.
+  const calls = productionGrants().filter(({ args }) => !args.includes(': string'));
+  const bare = calls.filter(({ args }) => args.split(',').length !== 4).map(({ file, args }) => `${file}: grantPin(${args})`);
+
+  assert.deepEqual(bare, [], 'a production grantPin call does not pass the epoch (pinEpoch) its question started in');
+});
+
+test('the grant scan can see a call: it finds the gate and the first-PIN grants', () => {
+  const files = productionGrants().filter(({ args }) => !args.includes(': string')).map(({ file }) => file).sort();
+
+  assert.deepEqual(files, ['pinGate.ts', 'pinOnCreate.ts'], 'the scan no longer finds the known grant sites; its pattern or the layout moved');
 });
 
 /** The code lines of a source file: comments and blank lines are not wiring. */

@@ -1,5 +1,5 @@
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
-import { grantPin, grantedPin, forgetPin } from './pinSession';
+import { grantPin, grantedPin, forgetPin, pinEpoch } from './pinSession';
 import { SecretEnvelope, readSecret } from './secretEnvelope';
 import type { StoredSecret } from './storedSecret';
 
@@ -121,6 +121,7 @@ async function askOnce(envelope: SecretEnvelope, gate: PinGate): Promise<PinOpen
   if (cooling > 0) {
     return { kind: 'cooling', reason: coolingReason(cooling, gate.entryName) };
   }
+  const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
   const typed = await gate.ask(pinPromptFor(gate.purpose), gate.entryName);
   if (dismissed(typed)) {
     return { kind: 'cancelled' };
@@ -129,7 +130,7 @@ async function askOnce(envelope: SecretEnvelope, gate: PinGate): Promise<PinOpen
   if (opened === undefined) {
     return { kind: 'wrong', reason: WRONG_PIN };
   }
-  grantPin(gate.accountId, gate.entityId, typed);
+  grantPin(gate.accountId, gate.entityId, typed, since);
   return { kind: 'value', value: opened };
 }
 

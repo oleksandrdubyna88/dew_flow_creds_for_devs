@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with **Protect with a PIN…**, this window remembered it, and a lock did not forget it: after the next unlock the entry
   opened again without asking. Now every lock forgets every such PIN — **Lock Vaults**, the idle lock and a lock by your
   organization — and so does **Sign Out / Remove Account**, also when another window removed the account; the entry asks
-  for its PIN again. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
+  for its PIN again. A PIN typed into a box that was still open when the vault locked or the account was removed is not
+  remembered either. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
   (#446).
 - **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
   switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the

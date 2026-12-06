@@ -48,9 +48,33 @@ export function entryPinKey(accountId: string, entityId: string): string {
 
 const keyOf = entryPinKey;
 
-/** Remember what opened this entry. Called only after the PIN has actually opened something. */
-export function grantPin(accountId: string, entityId: string, pin: string): void {
+/**
+ * How many times every grant was forgotten at once (#446, coai plan gate). A question for a PIN can be open
+ * when the vault locks or an account is removed, and the person finishes typing afterwards: a grant stored then
+ * would outlive the event that was meant to end it. So a question takes the epoch when it starts, and its grant is
+ * stored only while the epoch is still that one. One counter for every account, because every such event forgets
+ * every account's grants (`forgetPinsOnLockOrSignOut`).
+ */
+let epoch = 0;
+
+/** The epoch a question for a PIN starts in — take it BEFORE the box opens and hand it to `grantPin`. */
+export function pinEpoch(): number {
+  return epoch;
+}
+
+/**
+ * Remember what opened this entry. Called only after the PIN has actually opened something.
+ *
+ * <p>`since` is the epoch the question started in (`pinEpoch`); every production caller passes it, and a test
+ * pins that. When everything was forgotten after the question began, nothing is stored and the answer is
+ * `false`: the next opening asks again. Left out, the grant is about the present moment and is stored.</p>
+ */
+export function grantPin(accountId: string, entityId: string, pin: string, since: number = epoch): boolean {
+  if (since !== epoch) {
+    return false;
+  }
   granted.set(keyOf(accountId, entityId), pin);
+  return true;
 }
 
 /** The PIN for this entry, or nothing — and nothing means ASK, never "it failed". */
@@ -71,6 +95,7 @@ export function forgetPin(accountId: string, entityId: string): void {
 
 /** Everything, at once: what every vault lock and every sign-out call (`forgetPinsOnLockOrSignOut`, #446). */
 export function forgetAllPins(): void {
+  epoch += 1; // a question still open now stores nothing when it is answered
   granted.clear();
 }
 
