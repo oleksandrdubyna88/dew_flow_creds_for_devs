@@ -4,7 +4,8 @@
 > `sshAgentServer.ts`, `agentConsent.ts`, `sshAgentManager.ts`, the prompt and hint texts), their tests, one live section of the SSH agent itest, the help in five languages, the README, the CHANGELOG and `research/`. Extension only; no server, format or contract change.
 >
 > Issue: [#271](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/271). The open tail of
-> [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197), next to #259. A first draft: no gate has read it yet.
+> [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197), next to #259. The coai plan
+> round passed on f34a4f1f (one reviewer, codex); its two findings are accepted and written into §6 and §7.
 
 ## 1. What the issue asks, and what was decided before
 
@@ -147,17 +148,22 @@ lines, with no new method; the new words live in `sshAgentTexts.ts` (413) and `s
 
 ## 6. Texts, docs and help
 
-Wording is a proposal for the plan gate; each sentence is pinned by a test that reads strings.
+Each sentence is pinned by a test that reads strings.
+
+**No text promises more than the mark gives** (plan gate, finding 0). The exclusion applies to agent forwarding that a
+cooperating OpenSSH client, 8.9 or newer, MARKED. Every text below that states the exclusion also names what carries no
+mark, and says a long window still covers it: an older `ssh` or another client, and an agent socket passed on by other
+means (`ssh -R` of the socket, a container mount, `socat`).
 
 | Where | Change |
 |---|---|
-| Modal, forwarded request (`sshAgentTexts.ts`) | A line of its own: *"Forwarded request: ssh on this computer passed it on from a remote host (agent forwarding, -A)."* |
-| Reason in place of *Allow longer…* (`agentConsent.ts` `NO_OFFER`) | *"Longer windows never cover a request that came through a forwarded agent"* |
+| Modal, forwarded request (`sshAgentTexts.ts`) | A line of its own: *"Forwarded request: the ssh on this computer marked it as passed on from a remote host (agent forwarding, -A)."* |
+| Reason in place of *Allow longer…* (`agentConsent.ts` `NO_OFFER`) | *"Longer windows never cover a request that ssh marked as forwarded"* |
 | Agent log (`sshAgentVoice.ts`) | One line when a connection is marked; the covered and asked lines of a forwarded request name it |
-| The `-A` hint (`entityFormPage.ts:136-140`, `:356`) | Each request asks, except inside a 10-minute allow window. A longer login window never covers a forwarded request when the `ssh` on this computer is OpenSSH 8.9 or newer; an older one leaves no mark. Lengths still read from the constants |
-| Help, **five languages** (`helpEn.ts` is the source; `helpDe.ts`, `helpEs.ts`, `helpRu.ts`, `helpUk.ts` follow; button names stay English) | `ssh-agent` → `usage`: after the SHA-1 sentence, a forwarded request is never covered by a long window, its prompt says so, *Allow for 10 minutes* still covers it, and the mark comes from OpenSSH 8.9 or newer on this computer. `ssh-agent` → `whatCanGoWrong`: the "any process that reaches the agent" sentence names the exception and its limit. `wsl-relay` → `usage`: "any SSH login with it" gets the same exception |
-| `src_vs_code/README.md:370-372` | The 10-minute paragraph and *A longer window, for SSH logins only* say the same |
-| `src_vs_code/CHANGELOG.md`, `[Unreleased]` → *Changed* | A forwarded login asks again inside a long window; what to do (answer it, or *Allow for 10 minutes*); the 8.9 limit |
+| The `-A` hint (`entityFormPage.ts:136-140`, `:356`) | Each request asks, except inside a 10-minute allow window. A longer login window does not cover a request that OpenSSH 8.9 or newer on this computer marked as forwarded; the exceptions, by name. Lengths still read from the constants |
+| Help, **five languages** (`helpEn.ts` is the source; `helpDe.ts`, `helpEs.ts`, `helpRu.ts`, `helpUk.ts` follow; button names stay English) | `ssh-agent` → `usage`: after the SHA-1 sentence, a request marked as forwarded is never covered by a long window, its prompt says so, *Allow for 10 minutes* still covers it; the mark comes from OpenSSH 8.9 or newer on this computer, and the exceptions, by name. `ssh-agent` → `whatCanGoWrong`: the "any process that reaches the agent" sentence names the exclusion and its exceptions. `wsl-relay` → `usage`: "any SSH login with it" gets the same exclusion and limit |
+| `src_vs_code/README.md:370-372` | The 10-minute paragraph and *A longer window, for SSH logins only* say the same, exceptions included |
+| `src_vs_code/CHANGELOG.md`, `[Unreleased]` → *Changed* | A login marked as forwarded asks again inside a long window; what to do (answer it, or *Allow for 10 minutes*); the 8.9 limit and the exceptions |
 | `research/module_extension.md` | `:5783-5788` and `:6399` stop saying the agent cannot tell; a row for the mark in the agent's table; the classifier contract names the new claim |
 | `research/module_tests.md` | The new itest section and its flows; the RED record |
 
@@ -168,8 +174,10 @@ Wording is a proposal for the plan gate; each sentence is pinned by a test that 
    `ssh.exe` over the named pipe; `ssh` in WSL through the relay. One captured bind becomes the fixture the unit tests
    are checked against.
 1. **Seam.** The required origin travels server → `confirm` → `arrivalOf` → `longWindowClaim`; the server always says
-   `unmarked`. Behaviour unchanged, suite green.
-2. **RED** on the seam: the tests of §8, each watched failing with its real symptom.
+   `unmarked`. The parser's interface exists too, with a minimal stub that reads every frame as "not a bind", and the
+   new claim and its texts exist as names (plan gate, finding 1). Behaviour unchanged, suite green, everything compiles.
+2. **RED** on the seam: the tests of §8, each watched failing on its BEHAVIOUR with its real symptom, never on
+   compilation.
 3. The parser. 4. The connection's flag and the log line. 5. The claim and the offer reason. 6. The modal line, the log
    words and the hint.
 7. **The live section** (§8), with its RED shown by reverting the line the behaviour depends on.
