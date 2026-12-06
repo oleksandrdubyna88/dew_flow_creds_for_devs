@@ -14,6 +14,8 @@
 //      last check — A's lock is run to its END, synchronously. The real client must FAIL, with no prompt, and B's log
 //      must say the vault was locked before the signature was made (the last check, `SigningWindows.uncrossed`). A lock
 //      published AFTER that last check is not part of this section: such a request may still complete.
+//   4. A PUBLISH THAT CANNOT REPLACE THE STAMP (POSIX, not root): the stamp's folder takes no change, A locks, and B's
+//      next signature asks all the same — A wrote over the stamp in place.
 //
 // What this does not show: two real extension hosts of one VS Code profile. That is the owner's hand check.
 const fs = require('fs');
@@ -49,10 +51,22 @@ async function untilDialogs(count) {
  *   wrote) and `childEnv()` (the environment of a child: the owned temp folder).
  */
 async function lockElsewhereEndsWindows(rig) {
+  const storageDir = path.join(rig.dir, 'x');
+  await asWindowB(rig, storageDir, async (world) => {
+    await lockInAnotherProcess(world);
+    await promptOpenAcrossTheLock(world);
+    await coveredThenLockedBeforeTheSignature(world);
+  });
+  // A window B of its own, over the same folder: a key's prompts are counted per manager (#260), and parts 1-3 asked
+  // five times — a sixth and seventh prompt within ten minutes would be refused by that pause, not by anything of #270.
+  await asWindowB(rig, storageDir, lockWhenTheStampCannotBeReplaced);
+}
+
+/** Window B: the real manager with the key loaded, joined to a real `VaultKeys` as the extension joins them; closed when `parts` end. */
+async function asWindowB(rig, storageDir, parts) {
   const { VaultKeys } = require(path.join(rig.OUT, 'vaultKeys.js'));
   const { connectAgentToLock, connectAgentToOtherWindows } = require(path.join(rig.OUT, 'sshAgentWiring.js'));
   const { SshAgentManager } = require(path.join(rig.OUT, 'sshAgentManager.js'));
-  const storageDir = path.join(rig.dir, 'x');
   const published = {};
   const manager = new SshAgentManager(
     rig.storage,
@@ -67,10 +81,7 @@ async function lockElsewhereEndsWindows(rig) {
     if (loaded.ok !== true) {
       return;
     }
-    const world = { ...rig, manager, storageDir, socket: published.SSH_AUTH_SOCK, childArgs: [CHILD, rig.OUT, rig.stubPath, storageDir] };
-    await lockInAnotherProcess(world);
-    await promptOpenAcrossTheLock(world);
-    await coveredThenLockedBeforeTheSignature(world);
+    await parts({ ...rig, manager, storageDir, socket: published.SSH_AUTH_SOCK, childArgs: [CHILD, rig.OUT, rig.stubPath, storageDir] });
   } finally {
     link.dispose();
     manager.dispose();
@@ -177,6 +188,42 @@ async function coveredThenLockedBeforeTheSignature(world) {
   world.check('window B: its log says the vault was locked before the signature was made', global.__AGENT_LOG__.some((line) => REFUSED_AT_THE_SIGNATURE.test(line)), global.__AGENT_LOG__.join(' | '));
   const signedAfter = global.__AGENT_LOG__.slice(global.__AGENT_LOG__.findIndex((line) => ENDED_ELSEWHERE.test(line))).filter((line) => /SIGNED with/.test(line));
   world.check('window B: and nothing was signed after the lock', signedAfter.length === 0, signedAfter.join(' | '));
+}
+
+/**
+ * Part 4, a publish that cannot REPLACE the stamp (the security review, 2026-12-06). The stamp's folder takes no
+ * change — no draft, no rename, no removal — so window A's first two steps fail. It must still tell B, by writing over
+ * the stamp in place: B's next signature asks. POSIX and not root: a folder's mode means nothing to root or on Windows.
+ */
+async function lockWhenTheStampCannotBeReplaced(world) {
+  if (process.platform === 'win32' || process.getuid() === 0) {
+    console.log('skip  a lock when the stamp cannot be replaced — POSIX and not root only');
+    return;
+  }
+  const { ALLOW_ONCE, ALLOW_WINDOW } = world.answers;
+  const sign = signer(world);
+  const folder = path.join(world.storageDir, 'lock-signal');
+  global.__AGENT_DIALOGS__.length = 0;
+  global.__AGENT_ANSWER__ = [ALLOW_WINDOW, ALLOW_ONCE];
+  const opened = await sign('elsewhere-8.txt');
+  world.check('window B: a window is open once more', opened.code === 0 && global.__AGENT_DIALOGS__.length === 1, `exit ${opened.code}, ${dialogs()}`);
+
+  fs.chmodSync(folder, 0o500);
+  let locked;
+  try {
+    locked = await world.run(process.execPath, world.childArgs);
+  } finally {
+    fs.chmodSync(folder, 0o700);
+  }
+
+  world.check('window A locked where the stamp cannot be replaced, and still says the lock was told', locked.code === 0, `exit ${locked.code}: ${locked.stderr.trim()}`);
+  world.check('no draft was left in the folder', fs.readdirSync(folder).join(',') === 'stamp', fs.readdirSync(folder).join(','));
+  const next = await sign('elsewhere-9.txt');
+  world.check(
+    'window B: the lock written in place ended its window — the next signature asks',
+    global.__AGENT_DIALOGS__.length === 2 && next.code === 0,
+    `${dialogs()}, exit ${next.code}: ${global.__AGENT_LOG__.slice(-4).join(' | ')}`,
+  );
 }
 
 module.exports = { lockElsewhereEndsWindows, mapSecretStorage };

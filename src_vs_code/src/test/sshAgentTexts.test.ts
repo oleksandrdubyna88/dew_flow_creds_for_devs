@@ -21,7 +21,7 @@ import {
   lockSignalUnreadableWarning,
   lockedElsewhereNotice,
   loginWindowsEndedNotice,
-  othersNotToldWarning,
+  othersNotToldError,
   longerItems,
   noListLine,
   pickRefusedLine,
@@ -227,9 +227,9 @@ test('T-n the words of a lock made in another VS Code window (#270): the notice,
   assert.equal(lockedElsewhereNotice(1), 'The vault was locked in another VS Code window, so the signing windows of 1 key in this window were ended.');
   assert.equal(lockedElsewhereNotice(2), 'The vault was locked in another VS Code window, so the signing windows of 2 keys in this window were ended.');
   assert.equal(
-    othersNotToldWarning('EACCES: permission denied'),
-    'The vaults are locked in this VS Code window, but the other VS Code windows could not be told (EACCES: permission denied): ' +
-      'SSH signing windows open there stay open until they end or the vault is locked there.',
+    othersNotToldError('EACCES: permission denied'),
+    'The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told (EACCES: permission denied). ' +
+      'SSH signing windows open in them may still sign without asking: lock the vault in each of them, or close them.',
   );
   assert.equal(
     lockSignalUnreadableWarning('EIO: i/o error'),

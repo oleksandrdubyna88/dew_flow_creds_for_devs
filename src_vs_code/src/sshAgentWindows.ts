@@ -41,6 +41,15 @@ export interface LockedElsewhere {
 /** A holder nobody wired: no other window is heard. Production always wires one (`wireSshAgent`). */
 const NOT_WIRED: LockedElsewhere = { look: () => 'no', ended: () => undefined };
 
+/**
+ * The gate's yes to ONE signing request (#270): made when the request arrives (`SigningWindows.arriving`), returned by
+ * the gate, handed back by the server at the last check. It says nothing by itself — what it stands for is kept by
+ * the holder that made it — so there is nothing in it to copy or forge.
+ */
+export class Approval {
+  readonly of = 'one signing request';
+}
+
 /** Both of the window book's clocks at one instant: the wall clock and the monotonic one. */
 export interface Moment {
   readonly wall: number;
@@ -73,10 +82,11 @@ export class SigningWindows {
   /** The timer that looks for a lock made elsewhere while a window is open and nobody reads the book (#270). */
   private watching: ReturnType<typeof setTimeout> | undefined;
   /**
-   * The lock epoch each request was covered in (#270): a request a window allowed is held to it until its signature is
-   * made (`uncrossed`). Weak: a request that was answered or dropped leaves nothing behind.
+   * Every approval this holder made (`arriving`), with the lock epoch its request was covered in (#270) — `undefined`
+   * while no window covered it. A request a window allowed is held to that epoch until its signature is made
+   * (`uncrossed`). Weak: a request that was answered or dropped leaves nothing behind.
    */
-  private readonly coveredIn = new WeakMap<object, number>();
+  private readonly coveredIn = new WeakMap<object, number | undefined>();
 
   constructor(
     /** What time it is — the manager's own clock, so a test about the prompt's time can stop it. */
@@ -131,10 +141,21 @@ export class SigningWindows {
   }
 
   /**
-   * The window that covers this request at `at`, if any — and the request is remembered with the lock epoch that was
-   * true in, so `uncrossed` can ask again when its signature is about to be made.
+   * A signing request arrived: the APPROVAL that stands for it from here to its signature (#270). The gate returns it
+   * as its yes, the server hands it back at the last check, and that is how the request is known again — by an object
+   * made for it here, never by its bytes or by the buffer they came in (the security review, 2026-12-06).
    */
-  covering(request: object, key: KeyRef, scopes: readonly WindowScope[], at: Moment): { scope: WindowScope; window: OpenWindow } | undefined {
+  arriving(): Approval {
+    const approval = new Approval();
+    this.coveredIn.set(approval, undefined);
+    return approval;
+  }
+
+  /**
+   * The window that covers this request at `at`, if any — and the request's approval is given the lock epoch that
+   * was true in, so `uncrossed` can ask again when its signature is about to be made.
+   */
+  covering(request: Approval, key: KeyRef, scopes: readonly WindowScope[], at: Moment): { scope: WindowScope; window: OpenWindow } | undefined {
     const book = this.looked();
     const found = coveringWindow(book, key, scopes, at.wall, at.mono);
     if (found !== undefined) {
@@ -148,14 +169,18 @@ export class SigningWindows {
    * thing before the signature. A request a window covered is refused when a lock — in another VS Code window or in
    * this one — was published after the cover and before this check: between the two the server awaited, and a lock is
    * one rename away. A request no window covered was allowed by a person, for one signature, and is not held to the
-   * epoch (#197 O3).
+   * epoch (#197 O3). What is handed in must be an approval THIS holder made: anything else — a request's bytes, an
+   * approval of another holder — stands for no request the gate allowed, and is refused.
    *
    * <p>What is left: a request that has already passed this check may still complete — another window is another
    * process and can publish its lock after the check. No cross-process lock is built for it and no time is promised;
    * a lock in one window never stopped a signature already being made either.</p>
    */
-  uncrossed(request: object): boolean {
-    const epoch = this.coveredIn.get(request);
+  uncrossed(approval: object): boolean {
+    if (!this.coveredIn.has(approval)) {
+      return false;
+    }
+    const epoch = this.coveredIn.get(approval);
     return epoch === undefined || this.looked().lockEpoch === epoch;
   }
 

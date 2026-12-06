@@ -3,7 +3,7 @@
 //   node itestLockChild.cjs <out folder> <vscode stub> <storage folder>
 //
 // It builds what a VS Code window builds — a real `VaultKeys`, a real manager, the two links of `sshAgentWiring.ts` —
-// locks its vault once, and exits: 0 when the lock was published, 1 when the wiring warned that it could not be.
+// locks its vault once, and exits: 0 when the lock was published, 1 when the wiring said that it could not be.
 // Started only by `itestLockElsewhere.cjs`; it serves no key and opens no socket.
 const Module = require('module');
 const path = require('path');
@@ -14,7 +14,7 @@ if (OUT === undefined || stubPath === undefined || storageDir === undefined) {
   process.exit(2);
 }
 
-// What the main script's `vscode` stub records into; a warning (the stub files it under the dialogs) means "not published".
+// What the main script's `vscode` stub records into; an error or a warning (the stub files both under the dialogs) means "not published".
 for (const name of ['__AGENT_LOG__', '__AGENT_DIALOGS__', '__AGENT_INFOS__', '__AGENT_INFO_BUTTONS__', '__AGENT_LISTS__', '__AGENT_PICK__']) {
   global[name] = [];
 }

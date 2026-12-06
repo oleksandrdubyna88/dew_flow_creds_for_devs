@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
@@ -13,8 +14,6 @@ import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 const scope = cleanupScope();
 after(() => scope.close());
-
-const NOT_POSIX_OWNER = process.platform === 'win32' || process.getuid?.() === 0;
 
 /** A reporter that collects what it is told. */
 function told(): { problems: string[]; report: (problem: string) => void } {
@@ -59,26 +58,63 @@ test('R3 a folder that is not there: the write\'s own ENOENT is thrown, and the 
   assert.deepEqual(problems, [], 'ENOENT from the cleanup is the one failure that is not a failure');
 });
 
-test('R4 a draft that cannot be removed is SAID, with its path and the reason — and the caller still gets the first error', { skip: NOT_POSIX_OWNER }, () => {
+test('R5 the draft is made new, under a name nobody can guess, and is the owner\'s alone from its first byte', (t) => {
+  const dir = ownedDir(scope, 'replace-draft');
+  const file = path.join(dir, 'list.json');
+  const made: Array<{ draft: string; flag: unknown; mode: unknown }> = [];
+  const write = nodeFs.writeFileSync;
+  t.mock.method(nodeFs, 'writeFileSync', (target: string, text: string, options: { flag?: string; mode?: number }) => {
+    made.push({ draft: target, flag: options.flag, mode: options.mode });
+    write(target, text, options);
+  });
+
+  replaceFileSync(file, 'one', () => undefined);
+  replaceFileSync(file, 'two', () => undefined);
+
+  assert.equal(made.length, 2);
+  for (const one of made) {
+    assert.match(path.basename(one.draft), new RegExp(`^list\\.json\\.${process.pid}\\.[0-9a-f]{16}\\.tmp$`));
+    assert.equal(one.flag, 'wx', 'a file already there under the draft\'s name — a link someone planted — must fail the write, not be written through');
+    assert.equal(one.mode, 0o600);
+  }
+  assert.notEqual(made[0].draft, made[1].draft, 'two drafts of one process had one name');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two');
+});
+
+test('R4 a draft that cannot be removed is SAID, with its path and the reason — and the caller still gets the first error', (t) => {
   const dir = ownedDir(scope, 'replace-stuck');
   const file = path.join(dir, 'list.json');
-  const draft = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(draft, 'an older draft'); // a draft that exists can be written in a folder that takes no change
-  fs.chmodSync(dir, 0o500);
+  fs.mkdirSync(path.join(file, 'kept'), { recursive: true }); // the rename fails, as in R2
+  t.mock.method(nodeFs, 'unlinkSync', () => {
+    throw Object.assign(new Error('EACCES: planted'), { code: 'EACCES', syscall: 'unlink' });
+  });
   const { problems, report } = told();
 
-  try {
-    assert.throws(
-      () => replaceFileSync(file, 'text', report),
-      (error: NodeJS.ErrnoException) => error.syscall === 'rename' && error.code === 'EACCES',
-      'the caller\'s error is the rename\'s, not the cleanup\'s',
-    );
-  } finally {
-    fs.chmodSync(dir, 0o700);
-  }
+  assert.throws(() => replaceFileSync(file, 'text', report), (error: NodeJS.ErrnoException) => error.syscall === 'rename', 'the caller\'s error is the rename\'s, not the cleanup\'s');
 
-  assert.equal(problems.length, 1, JSON.stringify(problems));
-  assert.ok(problems[0].includes(draft), problems[0]);
-  assert.match(problems[0], /could not be removed: .*EACCES/);
-  assert.equal(fs.existsSync(draft), true, 'the fixture: the draft really is still there');
+  const drafts = fs.readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+  assert.equal(drafts.length, 1, 'the fixture: the draft really is still there');
+  assert.deepEqual(problems, [`the draft ${path.join(dir, drafts[0])} could not be removed: EACCES: planted`]);
+});
+
+test('R6 the draft\'s name is taken: the write fails, and what is there — not made here — is neither written nor removed', (t) => {
+  const dir = ownedDir(scope, 'replace-taken');
+  const file = path.join(dir, 'list.json');
+  const planted = path.join(dir, 'planted');
+  fs.writeFileSync(planted, 'someone else\'s file');
+  const write = nodeFs.writeFileSync;
+  // The name cannot be guessed, so the test takes it in the one instant it is known: just before the draft is made.
+  t.mock.method(nodeFs, 'writeFileSync', (target: string, text: string, options: fs.WriteFileOptions) => {
+    fs.copyFileSync(planted, target);
+    write(target, text, options);
+  });
+  const { problems, report } = told();
+
+  assert.throws(() => replaceFileSync(file, 'text', report), (error: NodeJS.ErrnoException) => error.code === 'EEXIST');
+
+  const left = fs.readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+  assert.equal(left.length, 1, 'a file this write did not make was removed');
+  assert.equal(fs.readFileSync(path.join(dir, left[0]), 'utf8'), 'someone else\'s file', 'and it was written through');
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(problems, []);
 });

@@ -11,6 +11,12 @@ import { coveredLine, endedElsewhereReason, lockedElsewhereNotice } from './sshA
  * message, and the notice with a button. Every line the agent writes still goes through `log`, and nothing is said once
  * the window is gone (`close`).
  */
+/** How a message with no button is shown, by how grave it is (`warn`). */
+const SHOWN_AS = {
+  warning: (text: string): Thenable<unknown> => vscode.window.showWarningMessage(text),
+  error: (text: string): Thenable<unknown> => vscode.window.showErrorMessage(text),
+};
+
 export class SshAgentVoice {
   private output: vscode.OutputChannel | undefined;
 
@@ -39,13 +45,14 @@ export class SshAgentVoice {
   }
 
   /**
-   * A line in the log and, with a `text`, a warning with no button (#270) — the message is not shown once the window
-   * is gone. Without a `text` only the log is written: a second failure beside one the person is already told of.
+   * A line in the log and, with a `text`, a message with no button (#270) — not shown once the window is gone.
+   * Without a `text` only the log is written: a second failure beside one the person is already told of. `as` is
+   * how grave it is: an `error` is for what leaves something OPEN that the person believes closed.
    */
-  warn(line: string, text?: string): void {
+  warn(line: string, text?: string, as: 'warning' | 'error' = 'warning'): void {
     this.log(line);
     if (text !== undefined && !this.closed) {
-      void vscode.window.showWarningMessage(text);
+      void SHOWN_AS[as](text);
     }
   }
 

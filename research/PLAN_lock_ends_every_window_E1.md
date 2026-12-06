@@ -70,3 +70,51 @@ that never failed proves nothing. Every run was under a 4 GB memory cap.
   its last check.
 - **Not proved.** Two real extension hosts of one VS Code profile (the owner's hand check, the parent's §6.5), and
   anything on Windows: every run was on WSL2 Ubuntu, without `sshd`.
+
+## S6 — the security review's findings (the parent's Changes 12 and 13)
+
+No High. Two Medium and four Low, all accepted and built; what stays open is the parent's §2 (1) and §4.9.
+
+- **Built, Medium 1 — a publish that fails must not fail open.** `LockSignal.publish` tries, in order, until one works:
+  a new stamp by draft and rename; the same once more; the stamp written over in place (`overwrite`); the stamp removed
+  (`remove`). What is left is read back and remembered as seen. A lock told by a later step is one line in the agent
+  log. Only when every step fails does `connectAgentToLock` speak: an ERROR message (`othersNotToldError`) that the
+  other windows may still sign, and what to do — lock the vault in each, or close them.
+- **Built, Medium 2 — a lock cannot be hidden by putting bytes back.** On POSIX the stamp's mark is its inode, its
+  change time (in nanoseconds) and its bytes, read through one descriptor (`fstat`). A stamp that was seen and is gone
+  is a lock; while it stays gone every look is `unreadable` (said once, with the way out: the next lock in any window
+  writes a stamp) — never "no lock", so a lock made and removed between two looks is not missed.
+- **Built, Low.** (3) The stamp is opened `O_NOFOLLOW | O_NONBLOCK` and must be a regular file: a link or a FIFO is
+  `unreadable`, and cannot hang the extension host. (4) The draft is made with `wx`, a name with 64 random bits, `0600`;
+  a file already there under that name is neither written nor removed. (5) The gate's yes is an `Approval` object made
+  when the request arrives (`SigningWindows.arriving`); the server hands that object back at the last check, and the
+  holder refuses anything it did not make — the request's buffer no longer stands for the request. A gate that answers
+  anything but an object is refused by the server. (6) Tests, below.
+- **Tests.** `lockSignal.test.ts` G6b, G9, G14, G14b, G15, G16, G16b, G12e, G12f (two processes), G17, G17b, G18, G19,
+  G20; `replaceFile.test.ts` R4–R6; `sshAgentLockElsewhere.test.ts` X11, X11b, X11c, X11d, X19;
+  `sshAgentWindows.test.ts` K5, K5b, K7c; `sshAgentServer.test.ts` V1, V1c, V2; `sshAgentLastCheck.test.ts` S1–S4;
+  the itest's part 4 (a second window B: a key's prompts are counted per manager, #260).
+- **Red, watched before the code.** G6b *nothing there twice read as "no lock was made"* (`'no' !== 'unreadable'`);
+  G17 *the lock was hidden by writing the old bytes back*; G17b (the same file moved back); G19 `'no' !== 'unreadable'`;
+  G20 `spawnSync … ETIMEDOUT` — the look hung on the FIFO for the whole 10 s; R5 (the draft's name had no random part);
+  X11b and X11c `0 !== 1` (no error message). The approval's tests did not compile (`arriving` did not exist).
+- **Red, by a break on purpose** (written with or after the code). The in-place step removed → G9, G12e, G15, G16, X11;
+  `uncrossed` allowing what it did not make → K7c, X19; the server approving any truthy answer → V1c; an `await`
+  between the last check and the signature → V2, S1, S4. X11 and X11d were green at their first run, on the signal
+  already built.
+- **Proved.** With the stamp's folder taking no change, A still tells B (X11; with two real processes, the itest's part
+  4). A reader spinning while another process publishes 2000 locks never reads a partial stamp or none, and every look
+  follows what it read (G12f). Two requests in ONE buffer do not share a fate (X19). No promise job and no tick runs
+  between the last check and `key.sign` (V2), and nothing on the road from there to `crypto.sign` can defer (S1–S4).
+- **What the parent's §6 rows say now.** G5: the same mark read again is no signal (on real files a touch IS one). G6:
+  gone is *locked* once, then *unreadable* (G6b). G9: a publish of which every step fails throws with every reason.
+  X11: A cannot replace the stamp, writes over it in place, and B's window ends; X11c is the error when no step works.
+  K5: the book is touched directly only at nine listed SITES, statement by statement — a second read in a listed
+  member, `this['book']` and an alias of `this` are each reported. V1: the last check is asked about the approval.
+- **The cost, accepted by the review's choice.** On POSIX a touch or a restore of the stamp ends the windows as a lock
+  would, and the notice then names a lock nobody made. After a publish by removal no window keeps a signing window
+  until the next lock.
+- **Not proved.** Windows: only bytes are compared there, the open flags do not exist, and whether a rename over a
+  stamp another process is reading fails was not measured — G12f, G17–G20 and X11/X11c are skipped on Windows. A
+  network or synced storage folder. The step by removal with real files (it is shown over the fake port, G16, and by
+  removing the stamp by hand, X11d, G18).

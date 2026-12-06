@@ -30,8 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window still running the older version neither tells the others nor hears them. Limits: a request that has already
   passed its last check when the lock is published may still complete; the promise is for VS Code's storage folder on a local disk — on a
   network or synced one another window may notice it late; *Ask for Every Use Again* still ends a key's windows only in
-  the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. When a
-  window cannot write or read the shared signal it says so — one that cannot read it keeps no signing window open (#270).
+  the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. A window
+  that cannot tell the others in any way shows an error saying that they may still sign, and what to do; one that
+  cannot read the shared signal says so and keeps no signing window open. A program that runs as you and can write VS
+  Code's storage folder is not what this protects against (#270).
 
 ### Fixed
 

@@ -6,7 +6,7 @@ import { signWindowLabel } from './treeRowText';
 import type { VaultKeys } from './vaultKeys';
 import { autoLockMinutesSetting } from './autoLockSetting';
 import { autoLockIsOn } from './agentConsent';
-import { KEYS_SERVED_NOTICE, lockSignalUnreadableWarning, othersNotToldWarning } from './sshAgentTexts';
+import { KEYS_SERVED_NOTICE, lockSignalUnreadableWarning, othersNotToldError } from './sshAgentTexts';
 import { describeError } from './describeError';
 import { LockSignal, lockSignalIn } from './lockSignal';
 import { resumeAgentPrompts } from './sshPromptsCommand';
@@ -50,8 +50,10 @@ export interface SshAgentWiringDeps {
  *
  * <p><b>EVERY lock is published (#270, Q1), and this listener is the one place that decides it.</b> Two steps, in
  * this order: this window's own windows end, THEN the lock is published to the other windows (`lockSignal.ts`). So
- * a publish that fails leaves nothing open here, and it is said — the other windows were not told. Both steps run
- * inside `lock()`, synchronously: when the person reads "Vaults locked", the stamp is on disk or the warning is up.
+ * a publish that fails leaves nothing open here. The publish itself tries every way of changing the stamp before it
+ * gives up (`PUBLISH_STEPS`); when none worked the other windows were NOT told and may go on signing, and that is an
+ * ERROR message with what to do — a line in a log is not enough for a consent the person believes ended. Both steps
+ * run inside `lock()`, synchronously: when the person reads "Vaults locked", the stamp is changed or the error is up.
  * The other windows' vaults, forms and bridges are NOT locked by it (Q2): the signal has one reader, the agent's
  * holder of windows (`wireSshAgent`).</p>
  */
@@ -66,7 +68,7 @@ export function connectAgentToLock(
       signal.publish();
     } catch (error) {
       const reason = describeError(error);
-      sshAgent.warn(`the other VS Code windows could not be told of the lock: ${reason}`, othersNotToldWarning(reason));
+      sshAgent.warn(`the other VS Code windows could not be told of the lock: ${reason}`, othersNotToldError(reason), 'error');
     }
   });
 }
@@ -75,7 +77,8 @@ export function connectAgentToLock(
  * The agent hears the other VS Code windows of the profile (#270): the holder of its signing windows asks the lock
  * signal before every read of its book. A signal that cannot be read is said once per episode; the holder keeps no
  * window meanwhile. A deleted assignment is a window that outlives a lock made elsewhere — `sshAgentLockElsewhere.test.ts`.
- * A draft a failed publish could not take away is a line in the agent log, beside the warning `connectAgentToLock` gives.
+ * A draft a failed publish could not take away, and a lock that was told only by a later step of the publish, are
+ * lines in the agent log: the first beside the error `connectAgentToLock` gives, the second with nothing to act on.
  */
 export function connectAgentToOtherWindows(storageDir: string, sshAgent: Pick<SshAgentManager, 'lockedElsewhere' | 'warn'>): LockSignal {
   const unreadable = (reason: string): void =>

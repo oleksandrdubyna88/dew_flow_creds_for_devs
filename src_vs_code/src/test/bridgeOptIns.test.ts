@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
@@ -38,23 +39,21 @@ test('D8: a write that fails is told and stops nothing', () => {
   assert.deepEqual(optIns.list(), []);
 });
 
-test('D8: a draft the failed write could not remove is told too, before the write\'s own failure (#270)', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+test('D8: a draft the failed write could not remove is told too, before the write\'s own failure (#270)', (t) => {
   const dir = ownedDir(scope, 'optins-stuck');
   const warned: string[] = [];
   const optIns = new BridgeOptIns(dir, (message) => warned.push(message));
-  const draft = path.join(dir, `${OPT_INS_FILE}.${process.pid}.tmp`);
-  fs.writeFileSync(draft, 'an older draft');
-  fs.chmodSync(dir, 0o500);
+  fs.mkdirSync(path.join(dir, OPT_INS_FILE, 'kept'), { recursive: true }); // a folder that is not empty where the list should be: no rename lands on it
+  t.mock.method(nodeFs, 'unlinkSync', () => {
+    throw Object.assign(new Error('EACCES: planted'), { code: 'EACCES', syscall: 'unlink' });
+  });
 
-  try {
-    optIns.add({ accountId: 'a', serverId: 's1' });
-  } finally {
-    fs.chmodSync(dir, 0o700);
-  }
+  optIns.add({ accountId: 'a', serverId: 's1' });
 
   assert.equal(warned.length, 2, JSON.stringify(warned));
-  assert.ok(warned[0].includes(draft) && /could not be removed/.test(warned[0]), warned[0]);
-  assert.match(warned[1], /^the list of bridges to restore could not be written: .*EACCES/);
+  // The draft's name carries random bits since the security review: it is known only by its shape.
+  assert.match(warned[0], new RegExp(`the draft .*bridge-opt-ins\\.json\\.${process.pid}\\.[0-9a-f]{16}\\.tmp could not be removed: EACCES: planted$`));
+  assert.match(warned[1], /^the list of bridges to restore could not be written: .*rename/);
 });
 
 test('D8: the restore brings back each kept bridge in the background, leaves one this window keeps, and skips one whose entry is not readable yet', async () => {

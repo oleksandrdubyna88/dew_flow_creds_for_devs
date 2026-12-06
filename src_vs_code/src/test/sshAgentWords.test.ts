@@ -14,7 +14,7 @@ import {
   lockedElsewhereNotice,
   loginWindowsEndedNotice,
   longerItems,
-  othersNotToldWarning,
+  othersNotToldError,
   signingText,
 } from '../sshAgentTexts';
 import { REPO, assertRepoRoot, read } from './repoFiles';
@@ -266,7 +266,7 @@ function lockTextUnits(): Unit[] {
     { where: 'CROSSING_NOTICE fenced-lock', text: CROSSING_NOTICE.get('fenced-lock') ?? '' },
     { where: 'loginWindowsEndedNotice', text: loginWindowsEndedNotice(1) },
     { where: 'lockedElsewhereNotice', text: lockedElsewhereNotice(1) },
-    { where: 'othersNotToldWarning', text: othersNotToldWarning('EACCES') },
+    { where: 'othersNotToldError', text: othersNotToldError('EACCES') },
     { where: 'lockSignalUnreadableWarning', text: lockSignalUnreadableWarning('EACCES') },
   ];
 }

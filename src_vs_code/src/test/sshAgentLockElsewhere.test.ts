@@ -1,13 +1,14 @@
 import * as assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { evictAndLock } from '../corpBindingWiring';
-import { lockStampFile } from '../lockSignal';
+import { lockSignalIn, lockStampFile } from '../lockSignal';
 import { makeLockNow } from '../lockNow';
 import { LOCK_LOOK_MS } from '../sshAgentWindows';
-import { KEY_ID, SIGNED_BYTES, keyMaterialLogged, servedKey, unanswered } from './sshAgentWorld';
+import { KEY_ID, SIGNED_BYTES, keyMaterialLogged, servedKey, storageDir, unanswered } from './sshAgentWorld';
 import { LONGER } from './sshAgentLongerRig';
 import { ACCOUNT } from './vaultKeysWorld';
 import { LockRig, lockRig } from './vaultLockRig';
@@ -37,11 +38,31 @@ const CROSSED_NOTICE = 'The vault was locked, here or in another VS Code window,
 type WorldOptions = Parameters<typeof lockRig>[0];
 
 /** Two windows of one profile: B is handed A's storage folder. Both are closed when the test ends. */
-async function twoWindows(t: { after(fn: () => void): void }, a: WorldOptions, b: WorldOptions): Promise<{ A: LockRig; B: LockRig }> {
-  const A = await lockRig(a);
+async function twoWindows(
+  t: { after(fn: () => void): void },
+  a: WorldOptions,
+  b: WorldOptions,
+  /** The profile's storage folder, when the test prepared it; otherwise A makes a new one. */
+  storageRoot?: string,
+): Promise<{ A: LockRig; B: LockRig }> {
+  const A = await lockRig(a, undefined, storageRoot);
   const B = await lockRig(b, undefined, A.storageRoot);
   t.after(() => [A, B].forEach(close));
   return { A, B };
+}
+
+/** The gate's yes to one login request, as the server would hold it until the last check; the test fails when the gate says no. */
+async function approved(r: LockRig, why: string, data: Buffer = Buffer.from('bytes a client wants signed')): Promise<object> {
+  const approval = await r.gate.approval(key, login, data);
+  assert.ok(approval !== undefined, why);
+  return approval;
+}
+
+/** A storage folder in which a lock was made before either window started: both find a stamp, and read it as seen. */
+function withStamp(): string {
+  const dir = storageDir();
+  lockSignalIn(dir).publish();
+  return dir;
 }
 
 /** Close a window as VS Code does: everything it registered is disposed (twice is harmless). */
@@ -51,11 +72,11 @@ function close(r: LockRig): void {
 
 /**
  * One signing request as the REAL server runs it (`SshAgentServer.confirmAndSign`): the gate, then — in the step of the
- * signature — the gate's last word about the same bytes. `true` is "a signature would be made".
+ * signature — the gate's last word about the approval it gave. `true` is "a signature would be made".
  */
 async function sign(r: LockRig, purpose: unknown = login): Promise<boolean> {
-  const data = Buffer.from('bytes a client wants signed');
-  return (await r.gate.confirm(key, purpose, data)) && r.gate.stillAllowed(key, data);
+  const approval = await r.gate.approval(key, purpose, Buffer.from('bytes a client wants signed'));
+  return approval !== undefined && r.gate.stillAllowed(key, approval);
 }
 
 /** Wait until the window shows its n-th prompt: a lock "while the prompt is open" must come after the prompt took its ticket. */
@@ -257,47 +278,101 @@ test('X10b a lock in A does not end a prompt pause in B (#260): the pause is not
   assert.equal(B.agent.promptsPaused('a1', KEY_ID), true, 'the lock in A resumed the prompts in B');
 });
 
-test('X11 A cannot write the stamp: its own windows still end, it warns once with the reason, and B is unchanged', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+// ---- X11: a publish that fails must not leave B signing (the security review, 2026-12-06) -------------------------------
+
+const POSIX_OWNER = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
+
+/** The stamp's folder takes no change from here to the end of the test: no draft can be made, nothing renamed or removed. */
+function folderTakesNoChange(t: { after(fn: () => void): void }, storageRoot: string): void {
+  const folder = path.dirname(lockStampFile(storageRoot));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.chmodSync(folder, 0o500);
+  t.after(() => fs.chmodSync(folder, 0o700));
+}
+
+test('X11 A cannot REPLACE the stamp: it writes over it in place, and B\'s window ends all the same — nobody is warned, the log says how', POSIX_OWNER, async (t) => {
+  const { A, B } = await twoWindows(t, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, withStamp());
+  await sign(A);
+  await sign(B);
+  folderTakesNoChange(t, A.storageRoot);
+
+  A.vaultKeys.lock();
+
+  assert.equal(await sign(B), true);
+  assert.equal(B.w.dialogs.length, 2, 'A\'s publish failed, and B went on signing without asking');
+  assert.deepEqual(B.w.infos, [NOTICE_ONE_KEY]);
+  await sign(A);
+  assert.equal(A.w.dialogs.length, 2, 'A\'s own window stayed open');
+  assert.deepEqual([A.w.warnings, A.w.errors], [[], []], 'the lock WAS told: there is nothing for the person to do');
+  const how = A.w.logs.filter((line) => line.includes('the lock was told to the other VS Code windows by'));
+  assert.equal(how.length, 1, JSON.stringify(A.w.logs));
+  assert.match(how[0], /by writing over the stamp in place, after: a new stamp: .*EACCES.*; a new stamp, tried again: .*EACCES/);
+});
+
+test('X11c NO step works (no stamp to write over or remove): A\'s own windows end, and A shows an ERROR that the other windows may still sign', POSIX_OWNER, async (t) => {
   const { A, B } = await twoWindows(t, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, { answers: [ALLOW_WINDOW] });
   await sign(A);
   await sign(B);
-  const folder = path.dirname(lockStampFile(A.storageRoot));
-  fs.mkdirSync(folder, { recursive: true });
-  fs.chmodSync(folder, 0o500); // readable, not writable: the rename is refused
-  t.after(() => fs.chmodSync(folder, 0o700));
+  folderTakesNoChange(t, A.storageRoot);
 
   A.vaultKeys.lock();
   await sign(A);
 
   assert.equal(A.w.dialogs.length, 2, 'a publish that failed left A\'s own window open');
-  assert.equal(A.w.warnings.length, 1, JSON.stringify(A.w.warnings));
+  assert.equal(A.w.errors.length, 1, JSON.stringify(A.w.errors));
   assert.match(
-    A.w.warnings[0],
-    /^The vaults are locked in this VS Code window, but the other VS Code windows could not be told \(.*EACCES.*\): SSH signing windows open there stay open until they end or the vault is locked there\.$/,
+    A.w.errors[0],
+    /^The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told \(a new stamp: .*EACCES.*; removing the stamp: .*ENOENT.*\)\. SSH signing windows open in them may still sign without asking: lock the vault in each of them, or close them\.$/,
   );
-  assert.ok(A.w.logs.some((line) => line.includes('the other VS Code windows could not be told')), JSON.stringify(A.w.logs));
+  assert.deepEqual(A.w.warnings, [], 'an error, not a warning beside it');
+  assert.ok(A.w.logs.some((line) => line.includes('the other VS Code windows could not be told of the lock')), JSON.stringify(A.w.logs));
+  // What the error is about, shown and not hidden: with nothing published, B has nothing to hear.
   assert.equal(await sign(B), true);
   assert.equal(B.w.dialogs.length, 1, 'B heard a lock that was never published');
 });
 
-test('X11b the same with a draft A cannot take away again: the agent log names the draft, and the person gets the one warning', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
-  const { A } = await twoWindows(t, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, {});
+test('X11b a draft A cannot take away again: the agent log names each draft, beside the one message the person gets', async (t) => {
+  const { A } = await twoWindows(t, { answers: [ALLOW_WINDOW] }, {});
   await sign(A);
-  const folder = path.dirname(lockStampFile(A.storageRoot));
-  fs.mkdirSync(folder, { recursive: true });
-  const draft = path.join(folder, `stamp.${process.pid}.tmp`);
-  fs.writeFileSync(draft, 'an older draft'); // a draft that exists can be written where nothing can be renamed or removed
-  fs.chmodSync(folder, 0o500);
-  t.after(() => fs.chmodSync(folder, 0o700));
+  fs.mkdirSync(path.join(lockStampFile(A.storageRoot), 'kept'), { recursive: true }); // no rename lands on a folder that is not empty
+  const unlink = nodeFs.unlinkSync;
+  t.mock.method(nodeFs, 'unlinkSync', (target: fs.PathLike) => {
+    if (String(target).endsWith('.tmp')) {
+      throw Object.assign(new Error('EACCES: planted'), { code: 'EACCES', syscall: 'unlink' });
+    }
+    unlink(target);
+  });
 
   A.vaultKeys.lock();
 
-  assert.equal(A.w.warnings.length, 1, JSON.stringify(A.w.warnings));
-  assert.match(A.w.warnings[0], /could not be told \(.*EACCES.*rename/, 'the person is told the publish\'s own failure');
+  assert.equal(A.w.errors.length, 1, JSON.stringify(A.w.errors));
+  assert.match(A.w.errors[0], /could NOT be told \(a new stamp: .*rename/, 'the person is told the publish\'s own failure');
   const said = A.w.logs.filter((line) => line.includes('could not be removed'));
-  assert.equal(said.length, 1, JSON.stringify(A.w.logs));
-  assert.match(said[0], /the lock signal: the draft .* could not be removed: .*EACCES/);
-  assert.ok(said[0].includes(draft), said[0]);
+  assert.equal(said.length, 2, JSON.stringify(A.w.logs));
+  for (const line of said) {
+    assert.match(line, new RegExp(`the lock signal: the draft .*stamp\\.${process.pid}\\.[0-9a-f]{16}\\.tmp could not be removed: EACCES: planted$`));
+  }
+});
+
+test('X11d the stamp B saw is taken away — A\'s last step, or anyone\'s: B\'s window ends, and none stays open in B until a stamp is written again', async (t) => {
+  const { A, B } = await twoWindows(t, { answers: [ALLOW_WINDOW] }, { answers: [ALLOW_WINDOW, ALLOW_WINDOW, ALLOW_WINDOW, ALLOW_WINDOW] }, withStamp());
+  await sign(B);
+
+  fs.rmSync(lockStampFile(B.storageRoot));
+
+  assert.equal(await sign(B), true);
+  assert.equal(B.w.dialogs.length, 2, 'the stamp vanished, and B went on signing without asking');
+  assert.deepEqual(B.w.infos, [NOTICE_ONE_KEY]);
+  // Still gone: a lock made now could not be told, so the window just granted does not stay.
+  await sign(B);
+  assert.equal(B.w.dialogs.length, 3, 'a window stayed open in B with no stamp to hear a lock by');
+  assert.equal(B.w.warnings.length, 1, JSON.stringify(B.w.warnings));
+  assert.ok(B.w.warnings[0].includes('the lock stamp was removed; locking the vault in any VS Code window writes it again'), B.w.warnings[0]);
+
+  A.vaultKeys.lock(); // any lock writes a stamp again
+  await sign(B);
+  await sign(B);
+  assert.equal(B.w.dialogs.length, 4, 'B\'s windows did not come back with the stamp');
 });
 
 test('X12 B cannot read the stamp: it keeps no window, says so once per episode, and a repaint starts no second repaint', async (t) => {
@@ -403,34 +478,44 @@ test('X17 a request a window in B covered is refused its signature when A\'s loc
   const modal = unanswered();
   const { A, B } = await twoWindows(t, {}, { answers: [ALLOW_WINDOW, modal.answer] });
   await sign(B);
-  const covered = Buffer.from('a request the window covers');
   atNextLook(B, 'after', () => A.vaultKeys.lock());
 
-  assert.equal(await B.gate.confirm(key, login, covered), true, 'the fixture: the window covered it — its look came before the lock');
+  const covered = await approved(B, 'the fixture: the window covered it — its look came before the lock');
   assert.equal(B.w.dialogs.length, 1, 'and nobody was asked');
 
   assert.equal(B.gate.stillAllowed(key, covered), false, 'the vault was locked in A before the signature, and B would still sign');
   assert.ok(B.w.logs.some((line) => line.endsWith(ENDED_ELSEWHERE)), JSON.stringify(B.w.logs));
 
   // A request a PERSON allowed across a lock keeps its one signature (#197 O3): it was never a window's.
-  const asked = Buffer.from('a request a person answers');
-  const pending = B.gate.confirm(key, login, asked);
+  const pending = approved(B, 'the person allowed it');
   await shown(B, 2);
   A.vaultKeys.lock();
   modal.clickLate(ALLOW_ONCE);
-  assert.equal(await pending, true);
-  assert.equal(B.gate.stillAllowed(key, asked), true, 'an answer by a person was refused its one signature');
+  assert.equal(B.gate.stillAllowed(key, await pending), true, 'an answer by a person was refused its one signature');
 });
 
 test('X18 the same inside ONE window: covered, then locked here before the signature — refused', async (t) => {
   const { A } = await twoWindows(t, { answers: [ALLOW_WINDOW] }, {});
   await sign(A);
-  const covered = Buffer.from('a request the window covers');
-  assert.equal(await A.gate.confirm(key, login, covered), true, 'the fixture: the window covered it');
+  const covered = await approved(A, 'the fixture: the window covered it');
 
   A.vaultKeys.lock();
 
   assert.equal(A.gate.stillAllowed(key, covered), false);
+});
+
+test('X19 the last check knows a request by its approval, not by its bytes: two requests in ONE buffer do not share a fate', async (t) => {
+  const { A } = await twoWindows(t, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, {});
+  await sign(A);
+  const bytes = Buffer.from('the same bytes, the same buffer, asked for twice');
+  const covered = await approved(A, 'the fixture: the window covered the first', bytes);
+  A.vaultKeys.lock();
+  const answered = await approved(A, 'the fixture: the person allowed the second', bytes);
+  assert.equal(A.w.dialogs.length, 2, 'the second was asked');
+
+  assert.equal(A.gate.stillAllowed(key, answered), true, 'the person\'s answer was refused because the same bytes were once covered by a window');
+  assert.equal(A.gate.stillAllowed(key, covered), false);
+  assert.equal(A.gate.stillAllowed(key, bytes), false, 'the bytes themselves are no approval');
 });
 
 test('X15 nothing this suite logged carries key material', () => {

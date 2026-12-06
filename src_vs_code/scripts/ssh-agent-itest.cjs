@@ -134,7 +134,7 @@ async function main(scope) {
     keys: () => [key],
     confirm: () => {
       asked += 1;
-      return Promise.resolve(allow);
+      return Promise.resolve(allow ? {} : undefined); // the gate's yes is an approval object (#270); `true` would be refused
     },
     log: () => undefined,
   });
@@ -354,6 +354,8 @@ async function withVscodeStub(dir, body) {
          if (Array.isArray(answer)) return Promise.resolve(answer.shift());
          return answer === NEVER ? new Promise(() => {}) : Promise.resolve(answer);
        },
+       // An error with no button (#270: a lock no step could tell the other windows) is filed with the dialogs, and answers nothing.
+       showErrorMessage: (message) => { global.__AGENT_DIALOGS__.push({ message, buttons: [] }); return Promise.resolve(undefined); },
        // A message with buttons (#260's notice) answers from global.__AGENT_INFO_ANSWER__ — a promise section 11 resolves to press it.
        showInformationMessage: (message, ...buttons) => { global.__AGENT_INFOS__.push(message); global.__AGENT_INFO_BUTTONS__.push(buttons); return buttons.length === 0 ? Promise.resolve(undefined) : Promise.resolve(global.__AGENT_INFO_ANSWER__); },
        createOutputChannel: () => ({ appendLine: (l) => global.__AGENT_LOG__.push(l), dispose() {} }),
