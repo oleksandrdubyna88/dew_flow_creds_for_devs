@@ -14,8 +14,10 @@ import { lockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
 import { stored } from '../storedSecret';
 import type { TreeNode } from '../types';
-import { twoWindows } from './twoWindowsWorld';
+import { ACCOUNT as WORLD_ACCOUNT, PIN as WORLD_PIN, clickVscode, memoryStorage, seedEntry, sinks } from './pinWorld';
+import { sharedMemento, sharedSecrets, storageManagerOver, twoWindows } from './twoWindowsWorld';
 import { ACCOUNT, PIN, keysHolding, vaultWithTwoWraps } from './vaultKeysWorld';
+import { loadWithVscode } from './vscodeStub';
 
 /**
  * A vault lock forgets every entry-PIN grant, and so does a sign-out (#446).
@@ -35,10 +37,18 @@ const SECRET = 'hunter2';
 const faults: string[] = [];
 const LOG = { warn: (source: string, message: string): void => void faults.push(`${source}: ${message}`) };
 
-/** A storage that never changes: the lock tests do not remove an account. */
-const QUIET_STORAGE = { onDidChangeProfile: () => () => undefined };
+/** A storage that never changes, and finds nothing when it looks at other windows: the lock tests remove no account. */
+const QUIET_STORAGE = { onDidChangeProfile: () => () => undefined, catchUpWithOtherWindows: () => undefined };
+
+/** Every subscription a test made, ended before the next test — the look a subscription installs is module state. */
+const live: { dispose(): void }[] = [];
+const subscribed = <T extends { dispose(): void }>(subscription: T): T => {
+  live.push(subscription);
+  return subscription;
+};
 
 beforeEach(() => {
+  live.splice(0).forEach((subscription) => subscription.dispose());
   forgetAllPins();
   forgetAllAttempts();
   faults.length = 0;
@@ -47,7 +57,7 @@ beforeEach(() => {
 /** A real `VaultKeys` whose interactive unlock is answered with `PIN`, and the subscription `extension.ts` makes. */
 async function lockRig() {
   const { keys } = await keysHolding(undefined, PIN);
-  const subscription = forgetPinsOnLockOrSignOut(keys, QUIET_STORAGE, LOG);
+  const subscription = subscribed(forgetPinsOnLockOrSignOut(keys, QUIET_STORAGE, LOG));
   return { keys, subscription };
 }
 
@@ -127,11 +137,14 @@ test('disposing the subscription stops it: a lock after the extension ended leav
   assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), PIN);
 });
 
-/** Two real windows of one profile, each with the subscription, and an account holding one entry. */
+/**
+ * Two real windows of one profile and an account holding one entry. The subscription is window A's — this window's
+ * `pinSession`; window B is another extension host, whose own grants this process does not hold.
+ */
 async function signOutRig() {
   const { a, b } = twoWindows<StorageManager>();
   const { keys } = await keysHolding(undefined);
-  const subscriptions = [a, b].map((storage) => forgetPinsOnLockOrSignOut(keys, storage, LOG));
+  const subscriptions = [subscribed(forgetPinsOnLockOrSignOut(keys, a, LOG))];
   const node: TreeNode = { id: ENTITY, name: 'prod-db', type: 'entity', parentId: null, details: { id: ENTITY, name: 'prod-db', isSshEnabled: false, kind: 'credential' } };
   await a.upsertAccount(ACCOUNT);
   await a.addNode(ACCOUNT.accountId, node);
@@ -160,6 +173,80 @@ test('an account another window removed forgets the grants when this window look
 
   assert.equal(grantCount(), 0, "another window's sign-out left this window's grant in place");
 });
+
+test('an entry of an account another window removed never opens with a remembered PIN: reading the grant looks first', async () => {
+  // CodeRabbit on #448: until this window looked (Refresh, a sync cycle), the grant of an account removed elsewhere
+  // was still handed out. Reading it now takes the same look the SSH agent takes before a listing.
+  const { b } = await signOutRig();
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch()); // window A's grant, from before the removal
+
+  await b.removeAccount(ACCOUNT.accountId); // nothing in window A has looked since
+
+  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), undefined, "the grant of an account another window removed was handed out before this window looked");
+  assert.equal(grantCount(), 0, 'the look forgot every grant, as a removal heard any other way does');
+});
+
+test('a look at other windows that throws fails closed: the grant is not handed out, and the fault is logged', async () => {
+  const blind = { ...QUIET_STORAGE, catchUpWithOtherWindows: () => assert.fail('the memento could not be read') };
+  subscribed(forgetPinsOnLockOrSignOut((await keysHolding(undefined)).keys, blind, LOG));
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
+
+  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), undefined, 'a grant was handed out though nobody could tell whether its account still exists');
+  assert.equal(faults.length, 1);
+  assert.match(faults[0], /^pin: other windows' changes could not be read.*the memento could not be read/);
+});
+
+test('the control: reading a grant when nothing was removed elsewhere keeps it', async () => {
+  await signOutRig();
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
+
+  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), PIN);
+});
+
+/** A keychain whose deletes refuse — a removal that fails part-way, before its last change is told. */
+function refusingDeletes(): object {
+  const { api } = sharedSecrets();
+  return { ...api, delete: () => Promise.reject(new Error('the keychain refused the delete')) };
+}
+
+test('a removal that fails part-way forgets every grant before its error reaches the caller: it fails closed', async () => {
+  const storage = storageManagerOver<StorageManager>(sharedMemento().api, refusingDeletes());
+  subscribed(forgetPinsOnLockOrSignOut((await keysHolding(undefined)).keys, storage, LOG));
+  await storage.upsertAccount(ACCOUNT);
+  await storage.addNode(ACCOUNT.accountId, { id: ENTITY, name: 'prod-db', type: 'entity', parentId: null, details: { id: ENTITY, name: 'prod-db', isSshEnabled: false, kind: 'credential' } });
+  await storage.setPassword(ACCOUNT.accountId, ENTITY, stored('a value the wipe must delete'));
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
+  const before = pinEpoch();
+
+  await assert.rejects(() => storage.removeAccount(ACCOUNT.accountId), /the keychain refused the delete/);
+
+  assert.equal(grantCount(), 0, 'a removal that failed part-way left the grants in place');
+  assert.notEqual(pinEpoch(), before, 'and a PIN box open across it could still store its grant');
+});
+
+test('a first PIN typed into a box open across a lock is not used: firstPinFor answers undefined, as for a cancelled PIN', async () => {
+  // CodeRabbit on #448: the grant was refused, but the PIN was still returned, and Edit, a share update and a
+  // version restore sealed the new value with it after the lock.
+  assert.equal(await firstPinTyped(() => (require('../pinSession') as typeof import('../pinSession')).forgetAllPins()), undefined);
+});
+
+test('the control: a first PIN nothing interrupts is returned', async () => {
+  assert.equal(await firstPinTyped(() => undefined), WORLD_PIN);
+});
+
+/** `firstPinFor` on an empty entry at the root, its box answered with `WORLD_PIN` after `meanwhile` ran. */
+async function firstPinTyped(meanwhile: () => void): Promise<string | undefined> {
+  const s = sinks();
+  const stub = clickVscode([], s);
+  (stub.window as Record<string, unknown>).showInputBox = () => {
+    meanwhile(); // the pinSession the loaded module holds: required at the moment the box is answered
+    return Promise.resolve(WORLD_PIN);
+  };
+  const storage = memoryStorage(stub);
+  await seedEntry(storage, { id: 'empty', name: 'empty', isSshEnabled: false, kind: 'credential' }, {});
+  const { firstPinFor } = loadWithVscode<typeof import('../pinOnCreate')>('../pinOnCreate', stub);
+  return firstPinFor(storage, WORLD_ACCOUNT, { id: 'empty', name: 'empty', parentId: null });
+}
 
 test('an ordinary write is not a sign-out: editing the tree keeps the grants', async () => {
   // The companion of the sign-out tests: a listener that forgot on EVERY profile change would pass them, and ask for
@@ -248,8 +335,9 @@ test('a removal whose listener failed forgets every grant before it logs: an unc
       reportFault = onFault;
       return () => undefined;
     },
+    catchUpWithOtherWindows: () => undefined,
   };
-  forgetPinsOnLockOrSignOut({ onDidLock: () => ({ dispose: () => undefined }) }, failing, LOG);
+  subscribed(forgetPinsOnLockOrSignOut({ onDidLock: () => ({ dispose: () => undefined }) }, failing, LOG));
   grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
   assert.ok(reportFault !== undefined, 'the subscription gave the storage a fault reporter');
 

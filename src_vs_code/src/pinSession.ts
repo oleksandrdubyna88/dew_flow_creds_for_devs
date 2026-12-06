@@ -77,8 +77,29 @@ export function grantPin(accountId: string, entityId: string, pin: string, since
   return true;
 }
 
-/** The PIN for this entry, or nothing — and nothing means ASK, never "it failed". */
+/**
+ * What reading a grant looks at first: whether another window removed this account (#446). Another window's removal
+ * changes only the shared memento, which has no change event, so this window hears of it when it LOOKS — and the
+ * moment a grant is about to be used is a moment to look, as the SSH agent looks before a listing. Installed by
+ * `forgetPinsOnLockOrSignOut`; until then nothing is looked at.
+ */
+let lookFirst: (accountId: string) => void = () => undefined;
+
+/** Install the look `grantedPin` takes first; the answer uninstalls it (only if it is still the one installed). */
+export function lookBeforeGrants(look: (accountId: string) => void): { dispose(): void } {
+  lookFirst = look;
+  return {
+    dispose: () => {
+      if (lookFirst === look) {
+        lookFirst = () => undefined;
+      }
+    },
+  };
+}
+
+/** The PIN for this entry, or nothing — and nothing means ASK, never "it failed". Looks at other windows first. */
 export function grantedPin(accountId: string, entityId: string): string | undefined {
+  lookFirst(accountId); // a removal found here forgets every grant before the read below
   return granted.get(keyOf(accountId, entityId));
 }
 

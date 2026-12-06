@@ -1,6 +1,6 @@
 import { describeError } from './describeError';
 import { lockNotice } from './formPanels';
-import { forgetAllPins } from './pinSession';
+import { forgetAllPins, lookBeforeGrants } from './pinSession';
 import type { VaultKeys } from './vaultKeys';
 
 /**
@@ -57,20 +57,26 @@ export function closeFormsOnLock(
  * the tests: after a lock and an unlock, a PIN-protected entry opened again without asking. Hooked to the lock event,
  * as the SSH windows and the open forms are, so the idle timer, *Lock Vaults* and a corporate deactivation all end
  * the grants. *Sign Out / Remove Account* locks nothing, so the grants also end on the storage's account-removal
- * change (`whole`): this window's removal, a half-done one a sweep finishes, and one another window made, which this
- * window hears when it next looks. Every grant goes, of every account, as on a lock — the cost is one PIN box more.</p>
+ * change (`whole`): this window's removal, a half-done one a sweep finishes, and one another window made — heard at
+ * the latest when a grant is next read, because `grantedPin` looks at other windows first (`lookBeforeGrants`, the
+ * storage's own look, as the SSH agent takes before a listing). A removal that fails part-way (`removal: 'failed'`)
+ * fails closed the same way. Every grant goes, of every account, as on a lock — the cost is one PIN box more.</p>
  *
  * <p>Subscribed in `activate` before any command is registered, so no grant can exist before it.</p>
  */
 export function forgetPinsOnLockOrSignOut(
   vaultKeys: { onDidLock: (listener: () => void) => { dispose(): void } },
-  storage: { onDidChangeProfile(listener: (change: { readonly whole?: true }) => void, onFault: (error: unknown) => void): () => void },
+  storage: {
+    onDidChangeProfile(listener: (change: { readonly whole?: true; readonly removal?: 'failed' }) => void, onFault: (error: unknown) => void): () => void;
+    catchUpWithOtherWindows(also?: readonly string[]): void;
+  },
   log: { warn(source: string, message: string): void },
 ): { dispose(): void } {
   const lock = vaultKeys.onDidLock(() => forgetAllPins());
+  const look = lookBeforeGrants((accountId) => lookElsewhere(storage, accountId, log));
   const unsubscribe = storage.onDidChangeProfile(
     (change) => {
-      if (change.whole === true) {
+      if (change.whole === true || change.removal === 'failed') {
         forgetAllPins();
       }
     },
@@ -83,9 +89,24 @@ export function forgetPinsOnLockOrSignOut(
   return {
     dispose: () => {
       lock.dispose();
+      look.dispose();
       unsubscribe();
     },
   };
+}
+
+/**
+ * The look a grant read takes first: other windows' writes and removals, this account's removal included (`also`),
+ * told as changes now — so a removal made elsewhere reaches the listener above before the grant is read. A look that
+ * throws fails closed: every grant goes, and the fault is logged.
+ */
+function lookElsewhere(storage: { catchUpWithOtherWindows(also?: readonly string[]): void }, accountId: string, log: { warn(source: string, message: string): void }): void {
+  try {
+    storage.catchUpWithOtherWindows([accountId]);
+  } catch (error) {
+    forgetAllPins();
+    log.warn('pin', `other windows' changes could not be read, so every entry PIN this window remembered was forgotten: ${describeError(error)}`);
+  }
 }
 
 /**

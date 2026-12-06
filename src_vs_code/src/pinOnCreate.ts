@@ -157,7 +157,8 @@ async function pinCheckedAgainstFolder(
  * stored nowhere and nothing can check it. When a value is first saved into the entry, the person
  * chooses the PIN it is sealed under — checked against the protected entries of its folder when it
  * has any, typed twice when it has none — and the PIN is granted to this window like any PIN that
- * opened the entry. `undefined` is a decline, a mismatch, or a sibling check not agreed to.
+ * opened the entry. `undefined` is a decline, a mismatch, a sibling check not agreed to, or a PIN typed after
+ * the vaults locked or the account was removed while the box was open (#446).
  */
 export async function firstPinFor(
   storage: StorageManager,
@@ -169,8 +170,8 @@ export async function firstPinFor(
   if (settled.kind !== 'pin') {
     return undefined;
   }
-  grantPin(accountId, entry.id, settled.pin, since);
-  return settled.pin;
+  // A PIN typed after a lock or a sign-out seals nothing: the caller stops as on a cancelled PIN (#446).
+  return grantPin(accountId, entry.id, settled.pin, since) ? settled.pin : undefined;
 }
 
 async function typedTwice(name: string): Promise<CreatePin> {

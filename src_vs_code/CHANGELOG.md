@@ -49,7 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opened again without asking. Now every lock forgets every such PIN — **Lock Vaults**, the idle lock and a lock by your
   organization — and so does **Sign Out / Remove Account**, also when another window removed the account; the entry asks
   for its PIN again. A PIN typed into a box that was still open when the vault locked or the account was removed opens
-  nothing and is not remembered: the copy, view or other action stops and says the vaults were locked. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
+  nothing, seals nothing and is not remembered: the copy, view, save or other action stops. A removal that fails
+  part-way forgets the PINs too, and this window checks for a removal made in another window before it uses a PIN
+  it remembers. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
   (#446).
 - **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
   trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
