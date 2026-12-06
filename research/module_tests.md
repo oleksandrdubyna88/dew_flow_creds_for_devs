@@ -272,6 +272,22 @@ sweep: POSIX only (on Windows the Node sweep only lists `unverified:`, F16, so a
 person), a folder younger than 10 minutes is left alone, and a folder whose owner is not provably dead is kept. A harness started
 alone (`npm run itest:<name>`, or `node scripts/<name>.cjs`) does not sweep.
 
+**Two runs on one machine (#451, 2026-12-06).** `npm run itest:ssh-agent` from two worktrees at once used to fail each other: some paths are the
+PRODUCT's fixed words and cannot move into the run's owned folder (the bridge's forwarded socket `/tmp/creds-<user>-<id>.sock`, the install
+script `/tmp/creds-install.$$.sh`), so the guards that say "no new `creds-*` name in the shared root" (M1.18, the stand-in guard that M2.5 and
+the other rows call, P1.7) listed the machine's whole `/tmp` and read the other run's LIVE socket (and its owned folder and claim) as a leak
+(4 checks failed one way, 6 the other). Now `scripts/lib/runTmp.cjs` decides what a new name is. The harness writes its main process's pid into
+`CREDS_ITEST_RUN_ROOT` at its start; every child inherits it. A new name is dropped ONLY on positive evidence that another run, alive now, holds
+it: a socket whose holders (found from `/proc/net/unix` and `/proc/<pid>/fd`) are ALL another run's, or an owned folder or `.owner` claim whose
+claim names a live process that is not this run's (another harness run, or another test suite of the same user: both make owned folders in the shared root). A process is another run's when its environment names a different root, or it or a parent has
+`ssh-agent-itest` in its command line and is not this run's root; it is this run's when the root is in its parent chain or its environment names
+this root. Every doubt keeps the finding: a name nobody holds (the product's leak, or a killed run's), a socket held by a process of this run, an
+orphan with no mark, a dead claim, and a run with no root. `src/test/itestOwnTmp.test.ts` (OT1 to OT9, Linux only) holds both halves with real
+processes: a foreign live socket leaves P1.7 and the stand-in guard green (OT2, OT5, OT7), and the same socket held by this run's tree, a stale
+socket file and an unmarked orphan turn them red (OT3, OT8, OT9). The file takes a lock folder in the shared root for its whole run (`itest451-unit-lock`, the holder's pid inside, a wait that ends on the holder's end or a 180 s deadline; `scripts/lib/turnLock.cjs`, held by `src/test/turnLock.test.ts` TL1 to TL5, which inject the two races of the first form through the module's hooks: the holder gone between the failed take and the look, and two waiters taking over one dead holder, where the second used to remove the first's new lock; a lock is made whole and renamed into place, a dead holder's folder is moved to a unique `.stale-` name, checked and removed or put back; and a name that is gone when it is judged is no leftover), because two copies of it at once (two worktrees' suites) read each other's folders and sockets as new names: OT7 went red once in 16 runs, and in 1 of 5 rounds of 4 parallel copies; with the lock and the claim rule above, 32 of 32 runs of 4 parallel copies are green. Seen red against the old guard: with the helper made to answer "nobody else's",
+OT2, OT5 and OT7 fail. What it does not cover: a second run that shares NO environment mark and NO `ssh-agent-itest` ancestor (a harness started
+another way) is treated as unknown, so its socket is still a finding for this run; Windows has no such sockets in the shared root.
+
 | Harness | Needs | Leaves behind if killed (SIGKILL; any other end removes its folders) |
 |---|---|---|
 | `src_vs_code/scripts/agent-broker-itest.cjs` | nothing | a loopback listener ends with the process; owned `agent-stub` and `agent` folders (the broker's endpoint file and socket are inside) |
