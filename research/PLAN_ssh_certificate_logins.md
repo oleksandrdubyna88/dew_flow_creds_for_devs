@@ -181,6 +181,13 @@ runs, which end with their test.
 - 2026-12-06: a committed fixture of real `ssh-keygen` certificates (`test/sshCertificateFixtures.ts`, public halves only,
   Ed25519, ECDSA P-256 and RSA; the owner allowed public throwaway keys and certificates on 2026-12-06), so the parser is
   proven on what `ssh-keygen` writes and not only on the test builder's layout.
+- 2026-12-06 (coai code gate on f153d08d, finding 1, security): only a USER certificate (`type` field 1) names a login;
+  the serial and the type are read separately, and a host certificate (2) or any other type is `unknown`.
+- 2026-12-06 (same gate, finding 4): the purpose carries `certificate: true`, and the prompt and the log say *an SSH login
+  as "…" (ssh-connection) with an OpenSSH certificate* — this build's words; the key id and principals stay unshown.
+- re-reviewed 2026-12-06 — the whole plan re-read after the second change: both narrow or name what §4 left open (§4's
+  "nothing else in the certificate may make a request a login" now excludes host certificates explicitly; §4's prompt
+  question is answered without showing the requester's text). No other section changes; the plan did not get smaller.
 
 ## Deviations
 
@@ -193,23 +200,37 @@ runs, which end with their test.
   checked (1), certificate type not checked (1). The live leg, run against a compiled copy with the certificate branch
   cut out (the old behaviour): login 1 offered three buttons (`["Allow once","Allow for 10 minutes","Deny"]`), the
   agent logged *unrecognised signing request*, login 2 asked again and failed (*agent refused operation*); six of its
-  checks FAIL. With the parser, all thirteen pass.
-- **Where the code went.** The parser stays in `sshAgentProtocol.ts` (now 621 lines, under 800), as §5 step 3 allows:
+  checks FAIL. With the parser, all thirteen pass. The gate's two code findings, red on f153d08d: a host certificate
+  (type 2) classified `{ kind: 'ssh-login', user: 'git', service: 'ssh-connection' }`; every certificate login lacked
+  `certificate: true`, and the real-server prompt said *… (ssh-connection)?* with no certificate words (7 of 59 red).
+  After the fix, 59 of 59; with the security review's tests, 61 of 61.
+- **Where the code went.** The parser stays in `sshAgentProtocol.ts` (now 643 lines, under 800), as §5 step 3 allows:
   a module of its own would import `ByteReader` from the file that calls it. The number of key fields per type is a
   closed `Map` keyed by the SIGNING key's type (the agent's own key, found by exact blob equality in `keyFor`), never by
   the requester's text; the certificate algorithm reuses `algorithmMatches` after the suffix.
-- **Where the tests went.** The new unit cases are a file of their own, `sshCertificateLogin.test.ts` (11 tests);
+- **Where the tests went.** The new unit cases are a file of their own, `sshCertificateLogin.test.ts` (15 tests);
   `sshAgentProtocol.test.ts` keeps the rewritten guarantee and the certificate-body test unchanged. The builder is
   `test/sshCertificate.ts`; its layout is checked against the real certificates.
 - **The live leg** is a third leg of section 7, `scripts/itestCertificateLogin.cjs`, through section 7's own
   `windowLeg`, `firstLoginPicksOneHour` and `secondLoginRidesTheWindow`: `windowLeg` takes `rig.authorizedLine` (the
   certificate leg writes an EMPTY `authorized_keys`), and `itestSshd.cjs`'s `login` takes `rig.loginOptions` (the
-  `CertificateFile`) and hands each run's whole `sshd -d` output to `rig.sshdLogs`, so the leg checks that both runs say
-  `Accepted publickey … ED25519-CERT`. Ed25519 only, as §6 asks; section 7 now runs eight `sshd -d` runs, not six
+  `CertificateFile`) and calls `rig.onSshdLog` with each run's whole `sshd -d` output; the scenario logs in on a NEW rig
+  and collects the outputs in its own list (the gate's finding 3: the rig it was given is not changed), so the leg checks
+  that both runs say `Accepted publickey … ED25519-CERT` and that the prompt says *with an OpenSSH certificate*. Ed25519 only, as §6 asks; section 7 now runs eight `sshd -d` runs, not six
   (2188 ms locally). `ssh-agent-itest.cjs` is 794 lines.
 - **#260 merged meanwhile** (§2 said it was open): its section 11 is on `main`, and this branch merged `main`; no
   conflict with the classifier.
 - **Growth (§7):** two more one-connection `sshd -d` runs and a throwaway user CA, inside the section's owned folder,
   removed with the section.
-- **The prompt** names a certificate login exactly as a plain-key login; the certificate's key id and principals are
-  not shown (§4 left it to the gate; nothing asked for it).
+- **The prompt** names a certificate login as a plain-key login plus *with an OpenSSH certificate* (Changes, line 3);
+  the certificate's key id and principals are not shown.
+- **Owner question, default unchanged (the security review of f153d08d).** A login window is per key, not per form: a
+  window opened on a PLAIN-key login also covers certificate logins of the same key (and the reverse), and a certificate
+  login reaches every host that trusts its CA, not only the hosts whose `authorized_keys` hold the key. The prompt now
+  names the certificate, so the person sees which form opened the window; whether a window should cover only the form
+  it was opened on is the owner's to decide. Until then the window covers both forms, as built.
+- **Tests the security review asked for** (red under a mutation each, on a compiled copy): a PLAIN key blob under a
+  certificate algorithm name is `unknown` (a plain-key branch that accepted either family: 1 red); a P-384 and a P-521
+  certificate are logins of their key and not of another key or curve (each map entry removed: 1 red); the type test uses
+  types 2 and 0 (type not checked: 1 red). The 4 GB test is renamed to what it proves (no throw, `unknown`); it does not
+  observe allocation.

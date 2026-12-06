@@ -22,9 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
   trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
   purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now
-  the agent reads the certificate: when it is a certificate of the very key that is signing — its key fields equal that key's,
-  for a key type the agent can hold, read to its exact end — and the algorithm fits that key, the request is the SSH login it
-  is, with the same prompt and the same windows as a plain-key login. The agent does not check the certificate's authority,
+  the agent reads the certificate: when it is a user certificate of the very key that is signing — its key fields equal that
+  key's, for a key type the agent can hold, read to its exact end — and the algorithm fits that key, the request is the SSH
+  login it is: the prompt says *an SSH login as "…" (ssh-connection) with an OpenSSH certificate*, and the windows cover it as
+  they cover a plain-key login. A host certificate is not a login. The agent does not check the certificate's authority,
   principals or dates; the server does. An RSA certificate login that asks for SHA-1 is still never covered by a long window
   (#279).
 

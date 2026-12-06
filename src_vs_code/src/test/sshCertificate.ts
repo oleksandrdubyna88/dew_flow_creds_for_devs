@@ -29,6 +29,8 @@ export interface CertificateParts {
   certType?: string;
   /** Bytes after the signature, the last field — a certificate with a tail is not what `ssh-keygen` writes. */
   trailing?: Buffer;
+  /** The certificate's `type` field: 1 (a user certificate) unless a test says otherwise; 2 is a host certificate. */
+  certKind?: number;
 }
 
 const uint64 = (value: bigint): Buffer => {
@@ -62,7 +64,7 @@ export function certificate(parts: CertificateParts): Buffer {
     encodeString(Buffer.alloc(32, 5)), // nonce
     keyFields,
     uint64(1n), // serial
-    uint32(SSH2_CERT_TYPE_USER),
+    uint32(parts.certKind ?? SSH2_CERT_TYPE_USER),
     encodeString('a test certificate'), // key id
     encodeString(encodeString('git')), // valid principals: one
     uint64(0n), // valid after

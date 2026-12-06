@@ -32,23 +32,29 @@ async function certificateLeg(base, legs) {
   await legs.windowLeg(rig, (leg) => certificateScenario(leg, ca, legs));
 }
 
-/** The leg's public key signed by the CA for the login user, then login 1 (one hour) and login 2 (no dialog), each with the certificate. */
-async function certificateScenario(rig, ca, legs) {
-  const signed = await rig.run(rig.sshKeygen, ['-q', '-s', ca, '-I', 'itest certificate', '-n', os.userInfo().username, '-V', '-5m:+1h', rig.publicPath]);
-  const certificate = rig.publicPath.replace(/\.pub$/, '-cert.pub');
-  rig.check('the certificate leg key was signed by the throwaway CA', signed.code === 0 && fs.existsSync(certificate), signed.stderr.trim());
+/**
+ * The leg's public key signed by the CA for the login user, then login 1 (one hour) and login 2 (no dialog), each with the
+ * certificate. The rig `windowLeg` gave is not changed: the logins run on a NEW rig with the certificate's `ssh` option, and
+ * each `sshd -d` output is collected here, in this scenario's own list.
+ */
+async function certificateScenario(leg, ca, legs) {
+  const signed = await leg.run(leg.sshKeygen, ['-q', '-s', ca, '-I', 'itest certificate', '-n', os.userInfo().username, '-V', '-5m:+1h', leg.publicPath]);
+  const certificate = leg.publicPath.replace(/\.pub$/, '-cert.pub');
+  leg.check('the certificate leg key was signed by the throwaway CA', signed.code === 0 && fs.existsSync(certificate), signed.stderr.trim());
   if (signed.code !== 0) {
     return;
   }
-  rig.loginOptions = ['-o', `CertificateFile=${certificate}`];
-  rig.sshdLogs = [];
+  const sshdLogs = [];
+  const rig = { ...leg, loginOptions: ['-o', `CertificateFile=${certificate}`], onSshdLog: (log) => sshdLogs.push(log) };
   await legs.firstLoginPicksOneHour(rig);
+  const said = global.__AGENT_DIALOGS__[0]?.message ?? '';
+  leg.check('Ed25519 certificate: the prompt names a certificate login', / with an OpenSSH certificate\?/.test(said), JSON.stringify(said));
   await legs.secondLoginRidesTheWindow(rig);
-  const certified = rig.sshdLogs.filter((log) => /Accepted publickey for \S+ from .* ED25519-CERT /.test(log)).length;
-  rig.check(
+  const certified = sshdLogs.filter((log) => /Accepted publickey for \S+ from .* ED25519-CERT /.test(log)).length;
+  leg.check(
     'Ed25519 certificate: sshd accepted both logins by the CERTIFICATE (no plain key is authorised)',
-    rig.sshdLogs.length === 2 && certified === 2,
-    `${certified} of ${rig.sshdLogs.length} sshd runs say ED25519-CERT`,
+    sshdLogs.length === 2 && certified === 2,
+    `${certified} of ${sshdLogs.length} sshd runs say ED25519-CERT`,
   );
 }
 

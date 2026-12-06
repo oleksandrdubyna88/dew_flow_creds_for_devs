@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describeSignRequest, encodeString, keyFingerprintOf, keyTypeOf } from '../sshAgentProtocol';
+import { describePurpose, describePurposeForLog, describeSignRequest, encodeString, keyFingerprintOf, keyTypeOf } from '../sshAgentProtocol';
 import { CERT_SUFFIX, certTypeOf, certificate } from './sshCertificate';
 import { CertificateFixture, ECDSA_P256_CERTIFICATE, ED25519_CERTIFICATE, RSA_CERTIFICATE } from './sshCertificateFixtures';
 import { HOSTBOUND_METHOD, UserauthParts, userauth } from './sshUserauth';
@@ -14,7 +14,8 @@ import { HOSTBOUND_METHOD, UserauthParts, userauth } from './sshUserauth';
  * signature, the principals, the dates — is read: the server checks those.
  */
 
-const LOGIN = { kind: 'ssh-login', user: 'git', service: 'ssh-connection' };
+/** A certificate login: the login a plain key makes, marked as made with a certificate (the coai code gate, finding 4). */
+const LOGIN = { kind: 'ssh-login', user: 'git', service: 'ssh-connection', certificate: true };
 const UNKNOWN = { kind: 'unknown' };
 
 const typeOf = (blob: Buffer): string => keyTypeOf(blob) ?? '';
@@ -102,7 +103,9 @@ test('every truncation of a real certificate is not a login and never throws', (
   }
 });
 
-test('a certificate field announcing 4 GB is not a login, never an allocation or a throw', () => {
+test('a certificate field announcing 4 GB is not a login and never throws', () => {
+  // What this proves: the reader refuses a length that runs past the buffer and the classifier answers `unknown`. It does
+  // not observe allocation; `ByteReader.readString` slices the given buffer and never allocates by the announced length.
   const cert = ED25519_CERTIFICATE.certificate;
   // The type (32 bytes) at 0, the nonce (32) at 36, the key `pk` (32) at 72, and the signature last: an Ed25519 signature
   // blob is string("ssh-ed25519") || string(64 bytes), 83 bytes, so its length sits 87 bytes before the end.
@@ -162,6 +165,60 @@ test('a certificate of another key type is not a login: an ECDSA certificate ask
     for (const algorithm of [typeOf(cert), certTypeOf(typeOf(key))]) {
       assert.deepEqual(describeSignRequest(certLogin(cert, algorithm), key), UNKNOWN, `${what}, saying ${algorithm}`);
     }
+  }
+});
+
+test('a HOST certificate of this key is not a login: only a user certificate (type 1) names a login', () => {
+  // A host certificate (type 2) carries the same key fields; a server would refuse it for a login, and the agent must not
+  // call a request that names one a login either (the coai code gate on f153d08d, finding 1).
+  const key = ED25519_CERTIFICATE.key;
+  const algorithm = certTypeOf('ssh-ed25519');
+  assert.deepEqual(describeSignRequest(certLogin(certificate({ plainBlob: key }), algorithm), key), LOGIN, 'the user certificate beside it is a login');
+  for (const certKind of [2, 0, 3, 0x100_0001]) {
+    const data = certLogin(certificate({ plainBlob: key, certKind }), algorithm);
+    assert.deepEqual(describeSignRequest(data, key), UNKNOWN, `certificate type ${certKind}`);
+  }
+});
+
+test('the prompt and the log name a certificate login as one; a plain login says nothing of a certificate', () => {
+  const certified = describeSignRequest(certLogin(ED25519_CERTIFICATE.certificate, certTypeOf('ssh-ed25519')), ED25519_CERTIFICATE.key);
+  const plain = describeSignRequest(userauth({ blob: ED25519_CERTIFICATE.key }), ED25519_CERTIFICATE.key);
+
+  assert.equal(describePurpose(certified), 'an SSH login as "git" (ssh-connection) with an OpenSSH certificate');
+  assert.equal(describePurposeForLog(certified), 'an SSH login as "git" (ssh-connection) with an OpenSSH certificate');
+  assert.deepEqual(plain, { kind: 'ssh-login', user: 'git', service: 'ssh-connection' }, 'a plain login carries no certificate mark');
+  assert.equal(describePurpose(plain), 'an SSH login as "git" (ssh-connection)');
+});
+
+test('a PLAIN key blob under a certificate algorithm name is not a login (the security review of f153d08d)', () => {
+  const plainUnderCertificateNames: [string, Buffer, string][] = [
+    ['an Ed25519 key', ED25519_CERTIFICATE.key, certTypeOf('ssh-ed25519')],
+    ['an ECDSA key', ECDSA_P256_CERTIFICATE.key, certTypeOf('ecdsa-sha2-nistp256')],
+    ['an RSA key', RSA_CERTIFICATE.key, certTypeOf('rsa-sha2-512')],
+    ['an RSA key', RSA_CERTIFICATE.key, certTypeOf('ssh-rsa')],
+  ];
+  for (const [what, key, algorithm] of plainUnderCertificateNames) {
+    assert.equal(describeSignRequest(userauth({ blob: key }), key).kind, 'ssh-login', `${what}: the plain login beside it is a login`);
+    assert.deepEqual(describeSignRequest(userauth({ blob: key, algorithm }), key), UNKNOWN, `${what} saying ${algorithm}`);
+  }
+});
+
+/** An ECDSA plain blob of the curve `n` (384 or 521) with a point of the curve's uncompressed length, filled with `fill`. */
+function ecdsaKey(n: 384 | 521, fill: number): Buffer {
+  const pointBytes = n === 384 ? 97 : 133;
+  return Buffer.concat([encodeString(`ecdsa-sha2-nistp${n}`), encodeString(`nistp${n}`), encodeString(Buffer.alloc(pointBytes, fill))]);
+}
+
+test('a P-384 and a P-521 certificate of the key are logins; of another key or the other curve they are not', () => {
+  for (const n of [384, 521] as const) {
+    const key = ecdsaKey(n, 1);
+    const algorithm = certTypeOf(`ecdsa-sha2-nistp${n}`);
+    assert.deepEqual(describeSignRequest(certLogin(certificate({ plainBlob: key }), algorithm), key), LOGIN, `P-${n}`);
+    const other = certLogin(certificate({ plainBlob: ecdsaKey(n, 2) }), algorithm);
+    assert.deepEqual(describeSignRequest(other, key), UNKNOWN, `P-${n}: another key`);
+    const otherCurve = n === 384 ? ecdsaKey(521, 1) : ecdsaKey(384, 1);
+    const crossed = certLogin(certificate({ plainBlob: otherCurve }), certTypeOf(typeOf(otherCurve)));
+    assert.deepEqual(describeSignRequest(crossed, key), UNKNOWN, `P-${n}: a certificate of the other curve`);
   }
 });
 

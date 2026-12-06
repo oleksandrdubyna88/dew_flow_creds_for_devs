@@ -386,7 +386,7 @@ test('a userauth that names an OpenSSH certificate of THIS key is a login, as th
   const certType = certTypeOf('ssh-ed25519');
   const data = userauth({ blob: certificate({ plainBlob: SIGNING_KEY }), algorithm: certType });
 
-  assert.deepEqual(describeSignRequest(data, SIGNING_KEY), { kind: 'ssh-login', user: 'git', service: 'ssh-connection' });
+  assert.deepEqual(describeSignRequest(data, SIGNING_KEY), { kind: 'ssh-login', user: 'git', service: 'ssh-connection', certificate: true });
   // The negative beside it: the same request with a certificate of ANOTHER key is not this key's login.
   const other = userauth({ blob: certificate({ plainBlob: OTHER_KEY }), algorithm: certType });
   assert.deepEqual(describeSignRequest(other, SIGNING_KEY), { kind: 'unknown' });

@@ -97,7 +97,7 @@ test('#279 through the real server: a login window covers a certificate login of
     assert.equal(await login(certLogin(), 0), true, 'the first certificate login is asked and answered with a long window');
     assert.equal(w.dialogs.length, 1);
     assert.deepEqual(w.buttons[0], FOUR_BUTTONS, 'a certificate login is a login: it may be offered the longer window');
-    assert.match(w.dialogs[0], /an SSH login as "git" \(ssh-connection\)/, 'and the prompt names it as the login it is');
+    assert.match(w.dialogs[0], /an SSH login as "git" \(ssh-connection\) with an OpenSSH certificate/, 'and the prompt names it as the certificate login it is');
     assert.equal(await login(certLogin(), 0), true, 'the second certificate login is covered');
     assert.equal(w.dialogs.length, 1, 'with no dialog');
   } finally {
