@@ -4810,6 +4810,49 @@ That last point is the subtle one, and `syncMerge.test.ts` covers it explicitly:
 backup cannot resurrect a deleted entry after tombstone GC"* and *"a genuinely new offline node
 (beyond the horizon) is NOT rejected as a phantom"*.
 
+### What a manual Sync Now says when there is nothing to do (#160)
+
+An entry's agent access (`details.mcp`) is vault data: it lives on the node, the node is in the
+snapshot, and `mergeProfiles` fingerprints the whole node, so unticking a switch in the entry form is a
+change like any other and is synced. The consent *stamp* — whether a person has answered the prompt — is
+the only machine-local part (`PLAN_agent_consent_policy.md`, D3/D4). The report was *"I unticked it, Sync
+Now says nothing to sync"*; the cause was never a missed change. With `autoSync` on, every save arms the
+5 s debounce and the cycle that follows pushes the edit without a message, so the click that comes later
+finds both sides equal and printed two zeros.
+
+- **`syncSummary.ts` (pure, no `vscode`)** builds the end-of-cycle sentence: work done keeps the old
+  sentence, which names its units; nothing to do says `Already in sync — nothing to pull or push.` and,
+  when a push is on record, when the last recorded push was (`wallTime`, the offset a number), how long ago and what made it
+  (`by Sync Now`, `by background sync`, or `while <command>`: adding an account, changing the Sync PIN,
+  removing a project folder). A cycle where an account failed or stopped before comparing (locked,
+  tampered, an unreadable local tree, no sync location) never says *Already in sync*: all of them
+  failing prints nothing beyond their own messages, some of them prints `Sync finished with errors`.
+- **The record** is one small object per account, `syncReminder.lastPush.<accountId>` in `globalState`,
+  beside `syncReminder.lastOk.*` and shared by every window of the profile. `pushLogOver` (in
+  `syncReminder.ts`) validates what it reads; the manager takes it as its eighth constructor argument and
+  writes it after the writes of the sync cycle, `pushAccount` and the PIN re-key (`notePush`) — not after every write of a
+  vault: adding or removing a security key, recovery codes and *Backup to NAS* write without it — awaiting the
+  store: a refused write is logged and the push still counts. The instant and the zone are read before the write queue is entered; inside the queue (the road the
+  account's removal runs in) only the check that the account is still listed and the save remain, so a push that ends after
+  the account's removal leaves no record behind. Any failure of the record, the queue's own included, is logged and swallowed:
+  it never aborts a push or the Set Sync PIN change. Inside the queue only the later record is kept: "later" is the order this window's pushes ended in (a counter, `PushNotes`,
+  taken before the queue), never the clock, so a clock set back cannot make a newer push lose, and an earlier push that reaches
+  the queue second never replaces it. The sentence says *the last push recorded for this vault*, because the record is shared by
+  every window and the last record written wins; an account whose newest push could not be recorded here is remembered by this
+  window, and its sentence then leaves the clause out instead of naming an older record. A manual run also shows the paused-sync
+  notice (a local tree that cannot be read), the tamper warning, the locked-vault offer and an administrator's refusal
+  (`VaultKeys.refusedByStanding`, `always` = an interactive unlock) again; the background dedupe stays. The record holds the
+  UTC offset of the push (`offsetMinutes`), and the sentence tells the time in it; a record from before that field uses the
+  zone's offset at that instant, and a stored value `wallTime` cannot print reads as no record. A manual Sync Now shows a
+  failure even when background sync already warned about it. The trigger is passed explicitly at each entry
+  point and never inferred from `verbose`. The clock is a settable field (`SyncManager.clock`, a `SyncClock`),
+  so a test pins the instant, and the push time is told in the zone's offset at the push, not at the click.
+- **Not done yet — [PLAN_sync_one_gate_queue.md](../todo/PLAN_sync_one_gate_queue.md):** the one-gate queue so a
+  click during a running cycle is not lost and `pushAccount` cannot overlap another cycle (§3.1, 3.2, 3.4),
+  the quiet status-bar line (O3), the removal of the other `syncReminder.*` keys with their account (§7; the
+  last-push key is removed through `stateKeys.lastPushKey`, in the list `wipeAccountData` already walks), the
+  measurements M1-M3. Until the queue lands, a click while a cycle runs still returns without an answer.
+
 ## Transports
 
 `isServerLocation(location)` — `/^https?:\/\//` — is the entire routing rule. A URL means the
