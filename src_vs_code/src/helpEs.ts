@@ -57,7 +57,7 @@ export const ES_BODIES: Readonly<Record<string, HelpBody>> = {
     whatItIs: "La sincronización fusiona un archivo cifrado por perfil entre máquinas (de forma causal: dos máquinas que editan a la vez convergen). Las instantáneas son copias fechadas que nunca se fusionan.",
     why: "Una fusión propaga un borrado — ese es su trabajo. La instantánea es la copia que todavía tiene lo que usted borró.",
     setup: "Set Sync Location… por cuenta (carpeta, URL de servidor o un repositorio git). Apunte backupLocation a un almacenamiento DISTINTO. El mismo Sync PIN en todas las máquinas.",
-    usage: "Sync Now, o autoSync. Snapshot Vault Now para un punto manual; Import / Restore para volver.",
+    usage: "Sync Now, o autoSync. Snapshot Vault Now para un punto manual; Import / Restore para volver.\n\nCon autoSync activado, un cambio que guarda se envía unos segundos después sin ningún mensaje, así que un **Sync Now** pulsado tras ello no encuentra nada que hacer. Entonces lo dice — *Already in sync* — y nombra el último envío registrado: cuándo fue, hace cuánto y qué lo hizo. Un cambio guardado en el formulario de una entrada, un interruptor de acceso del agente incluido, forma parte de la caja fuerte y se sincroniza como cualquier otro.",
     whatCanGoWrong: "Sincronización e instantáneas en la misma carpeta anulan la razón de que sean dos. Una restauración devuelve la caja fuerte tal como estaba ENTONCES — sincronizar después vuelve a incorporar las ediciones más nuevas.",
   },
   'install-menu': {

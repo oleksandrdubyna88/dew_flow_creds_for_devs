@@ -8,6 +8,7 @@ import { sharesFromEnvelope } from './shareFormat';
 import { emptySnapshot, mergeProfiles, ProfileSnapshot } from './syncMerge';
 import { keepProtectionLosers, tellProtectionLosers } from './syncProtectionNotice';
 import { ConvergedMark, isIdleCycle, markAfterCycle } from './syncIdle';
+import { CycleResult, PushLog, PushNotes, PushTrigger, SyncClock, cycleSummary, notePush, systemClock } from './syncSummary';
 import {
   encryptJsonWrapped,
   macStatusBlocksSync,
@@ -45,6 +46,8 @@ const CONFIG_SECTION = 'credSshManager';
 const AUTO_SYNC_SETTING = 'autoSync';
 const INTERVAL_SETTING = 'autoSyncIntervalMinutes';
 const DEBOUNCE_MS = 5_000;
+/** The timers, the startup pull and a queued rerun — as the last-push sentence says it. */
+const BACKGROUND: PushTrigger = 'background';
 
 /** One notice per account per distinct escrow change — not one per sync cycle. */
 function escrowNoticeKey(
@@ -131,6 +134,9 @@ export class SyncManager implements vscode.Disposable {
    * it did before the corporate control plane existed.</p>
    */
   resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined;
+  /** The clock the last-push record and its sentence read; a test sets one. */
+  clock: SyncClock = systemClock;
+  private readonly pushNotes = new PushNotes(); // this window's own record bookkeeping (see `notePush`)
   private readonly configListener: vscode.Disposable;
 
   constructor(
@@ -150,6 +156,8 @@ export class SyncManager implements vscode.Disposable {
      * what survives long enough to be sent.</p>
      */
     private readonly log?: { info(source: string, message: string): void; error(source: string, message: string): void },
+    /** Where each account's last push is remembered, so a manual Sync with nothing to do can say when it was (#160). */
+    private readonly pushLog?: PushLog,
   ) {
     this.configListener = vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(CONFIG_SECTION)) {
@@ -177,12 +185,12 @@ export class SyncManager implements vscode.Disposable {
     if (this.debounce !== undefined) {
       clearTimeout(this.debounce);
     }
-    this.debounce = setTimeout(() => void this.syncAll(false), DEBOUNCE_MS);
+    this.debounce = setTimeout(() => void this.syncAll(BACKGROUND), DEBOUNCE_MS);
   }
 
   /** Manual "Sync Now" — verbose; optionally limited to one account. */
   syncNow(onlyAccountId?: string): Promise<void> {
-    return this.syncAll(true, onlyAccountId);
+    return this.syncAll('manual', onlyAccountId);
   }
 
   /**
@@ -196,7 +204,8 @@ export class SyncManager implements vscode.Disposable {
     if (transport === undefined) {
       throw new Error(`No sync location is configured for ${account.email}.`);
     }
-    await this.syncProfile(account, transport, false);
+    const result = await this.syncProfile(account, transport, false);
+    await this.note(account.accountId, result.pushed, { while: 'removing a project folder' });
   }
 
   /**
@@ -205,7 +214,7 @@ export class SyncManager implements vscode.Disposable {
    * decide whether to seed default folders.
    */
   pullAccount(accountId: string): Promise<void> {
-    return this.syncAll(false, accountId);
+    return this.syncAll({ while: 'adding an account' }, accountId);
   }
 
   /** Set the sync PIN for ONE account (asks which one when not given). */
@@ -257,7 +266,7 @@ export class SyncManager implements vscode.Disposable {
         : `Sync PIN saved for ${target.email}.`,
     );
     if (this.isEnabled()) {
-      void this.syncAll(false);
+      void this.syncAll({ while: 'changing the Sync PIN' });
     }
   }
 
@@ -316,6 +325,7 @@ export class SyncManager implements vscode.Disposable {
       content = (await wrapPinVaultAsync(payload, account.accountId, newPin, Date.now(), account, shares)).content;
     }
     await transport.writeVault(account, content, []);
+    await this.note(account.accountId, true, { while: 'changing the Sync PIN' });
     this.keys.clearCache(account.accountId);
     return 'rekeyed';
   }
@@ -335,8 +345,14 @@ export class SyncManager implements vscode.Disposable {
       1,
       vscode.workspace.getConfiguration(CONFIG_SECTION).get<number>(INTERVAL_SETTING, 5),
     );
-    this.interval = setInterval(() => void this.syncAll(false), minutes * 60_000);
-    void this.syncAll(false); // initial pull on startup / enable
+    this.interval = setInterval(() => void this.syncAll(BACKGROUND), minutes * 60_000);
+    void this.syncAll(BACKGROUND); // initial pull on startup / enable
+  }
+
+  private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
+    const { storage, clock, pushLog: log } = this;
+    const report = (m: string): void => this.log?.error('sync', m);
+    return notePush(accountId, pushed, trigger, { log, clock, report, notes: this.pushNotes, queue: (work) => storage.writes.run(work), listed: () => storage.getAccount(accountId) !== undefined });
   }
 
   private stopTimers(): void {
@@ -350,7 +366,7 @@ export class SyncManager implements vscode.Disposable {
     }
   }
 
-  private async syncAll(verbose: boolean, onlyAccountId?: string): Promise<void> {
+  private async syncAll(trigger: PushTrigger, onlyAccountId?: string): Promise<void> {
     // Never run two cycles concurrently; remember to run again if triggered.
     if (this.running) {
       this.rerunWanted = true;
@@ -358,24 +374,21 @@ export class SyncManager implements vscode.Disposable {
     }
     this.running = true;
     try {
-      await this.syncAllOnce(verbose, onlyAccountId);
+      await this.syncAllOnce(trigger, onlyAccountId);
     } finally {
       this.running = false;
       if (this.rerunWanted) {
         this.rerunWanted = false;
-        void this.syncAll(false);
+        void this.syncAll(BACKGROUND);
       }
     }
   }
 
   // eslint-disable-next-line complexity
-  private async syncAllOnce(verbose: boolean, onlyAccountId?: string): Promise<void> {
-    // First, before a locked vault or a missing location ends an account's cycle: what other windows wrote to the trees is
-    // told to the storage's subscribers — the SSH agent lets go of a key another window deleted or trashed (#439).
-    this.storage.catchUpWithOtherWindows();
-    const all = this.storage.getAccounts();
-    const accounts =
-      onlyAccountId === undefined ? all : all.filter((a) => a.accountId === onlyAccountId);
+  private async syncAllOnce(trigger: PushTrigger, onlyAccountId?: string): Promise<void> {
+    const verbose = trigger === 'manual';
+    this.storage.catchUpWithOtherWindows(); // first, before a locked vault ends a cycle: other windows' tree writes reach the subscribers (#439)
+    const accounts = this.storage.getAccounts().filter((a) => onlyAccountId === undefined || a.accountId === onlyAccountId);
     if (accounts.length === 0) {
       if (verbose) {
         void vscode.window.showInformationMessage('Nothing to sync — no account profiles.');
@@ -383,8 +396,7 @@ export class SyncManager implements vscode.Disposable {
       return;
     }
 
-    let applied = 0;
-    let pushed = 0;
+    const tally = { applied: 0, pushed: 0, failed: 0 };
     // A cycle that threw mid-loop must not carry its findings into the next one.
     this.lockedThisCycle = [];
     for (const account of accounts) {
@@ -396,37 +408,37 @@ export class SyncManager implements vscode.Disposable {
             `No sync location configured for ${account.email} — set credSshManager.nasBackupPath or a per-account mapping.`,
           );
         }
+        tally.failed += 1;
         continue;
       }
       try {
         const result = await this.syncProfile(account, transport, verbose);
-        applied += result.applied ? 1 : 0;
-        pushed += result.pushed ? 1 : 0;
+        tally.applied += result.applied ? 1 : 0;
+        tally.pushed += result.pushed ? 1 : 0;
+        tally.failed += result.stopped === true ? 1 : 0;
+        await this.note(account.accountId, result.pushed, trigger);
         this.warnedAccounts.delete(account.accountId);
         this.onAccountSynced?.(account.accountId);
       } catch (error) {
+        tally.failed += 1;
         // A file whose signature says it was altered gets the tamper sentence and the paused
         // cycle, not a generic failure toast: `unlock` now refuses BEFORE it caches anything
         // (audit finding #2), so this arrives as a throw rather than as the post-hoc check below.
         if (error instanceof BackupError && error.kind === 'tampered') {
-          this.warnTampered(account);
+          this.warnTampered(account, verbose);
         } else {
-          this.warnOnce(account, error);
+          this.warnOnce(account, error, verbose);
         }
       }
     }
     this.reportLocked();
-    if (applied > 0) {
+    if (tally.applied > 0) {
       this.onApplied();
     }
     this.onCycleEnd?.();
-    if (verbose) {
-      void vscode.window.showInformationMessage(
-        // Both numbers name their unit. The second one did not, and it counts PROFILES: somebody who
-        // had just added six entities read "pushed 1" as a count of entities and asked whether five
-        // had been lost. One account's vault is one push however much changed inside it.
-        `Sync finished: pulled changes for ${applied} profile(s), pushed the vault for ${pushed} profile(s).`,
-      );
+    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, unrecorded: this.pushNotes.unrecorded, clock: this.clock }) : undefined;
+    if (text !== undefined) {
+      void vscode.window.showInformationMessage(text);
     }
   }
 
@@ -435,7 +447,7 @@ export class SyncManager implements vscode.Disposable {
     account: StoredAccount,
     transport: VaultTransport,
     interactive: boolean,
-  ): Promise<{ applied: boolean; pushed: boolean }> {
+  ): Promise<CycleResult> {
     let remote: ProfileSnapshot = emptySnapshot();
     let remoteExists = false;
     // On the folder transport shares live PLAINTEXT in the envelope —
@@ -455,19 +467,19 @@ export class SyncManager implements vscode.Disposable {
     // PIN, cached master key, or a security-key touch — VaultKeys decides.
     const key = await this.keys.unlock(account, raw, { interactive });
     if (key === undefined) {
-      this.noteLocked(account);
-      return { applied: false, pushed: false };
+      this.noteLocked(account, interactive);
+      return { applied: false, pushed: false, stopped: true };
     }
     // Detect tampering of the envelope's signed fields (account / unlock wraps / the
     // sealed blob) on this — the owner's — file. Only meaningful for v2+ (signed).
     if (raw !== undefined && key.version === 2) {
       const mac = verifyEnvelopeMac(raw, key.masterKey);
       if (macStatusBlocksSync(mac)) {
-        this.warnTampered(account);
+        this.warnTampered(account, interactive);
         // Fail closed. Decrypting, merging and re-encrypting would write a fresh valid MAC
         // over the altered file — healing a detected tamper into a legitimate-looking one.
         // Refuse the whole cycle and leave the evidence for a person to judge.
-        return { applied: false, pushed: false };
+        return { applied: false, pushed: false, stopped: true };
       }
       // Clean again — let a future recurrence warn instead of being silently deduped.
       this.warnedAccounts.delete(`mac:${account.accountId}`);
@@ -563,8 +575,8 @@ export class SyncManager implements vscode.Disposable {
     // So an unreadable local tree stops the cycle before the merge. The remote is left exactly
     // as it is, which is also the copy the data can be restored from.
     if (this.storage.metadataFault !== undefined) {
-      this.warnMetadataFault(account);
-      return { applied: false, pushed: false };
+      this.warnMetadataFault(account, interactive); // a manual run shows the cause again, like `warnOnce`
+      return { applied: false, pushed: false, stopped: true };
     }
 
     const { merged, localChanged, remoteChanged } = mergeProfiles(local, remote, Date.now());
@@ -712,8 +724,8 @@ export class SyncManager implements vscode.Disposable {
     void vscode.window.showInformationMessage(`${account.email}: ${message}`);
   }
 
-  private warnTampered(account: StoredAccount): void {
-    if (this.warnedAccounts.has(`mac:${account.accountId}`)) {
+  private warnTampered(account: StoredAccount, always: boolean): void { // `always`: a manual run repeats the cause
+    if (!always && this.warnedAccounts.has(`mac:${account.accountId}`)) {
       return;
     }
     this.warnedAccounts.add(`mac:${account.accountId}`);
@@ -723,19 +735,13 @@ export class SyncManager implements vscode.Disposable {
   }
 
   /**
-   * Note that this vault is locked. Says nothing yet — the cycle reports once, at the end.
-   *
-   * <p>Per-account popups were the original behaviour and three of them stacked in the
-   * corner, each covering the previous one's buttons.</p>
-   */
-  /**
    * Say, once, that sync is paused because the local vault cache cannot be read.
    *
    * <p>Once per account per session: this repeats every cycle by nature, and a modal every five
    * minutes is how people learn to dismiss modals.</p>
    */
-  private warnMetadataFault(account: StoredAccount): void {
-    if (this.warnedAccounts.has(`meta:${account.accountId}`)) {
+  private warnMetadataFault(account: StoredAccount, always: boolean): void {
+    if (!always && this.warnedAccounts.has(`meta:${account.accountId}`)) {
       return;
     }
     this.warnedAccounts.add(`meta:${account.accountId}`);
@@ -746,8 +752,9 @@ export class SyncManager implements vscode.Disposable {
     );
   }
 
-  private noteLocked(account: StoredAccount): void {
-    if (this.warnedAccounts.has(`locked:${account.accountId}`)) {
+  /** Note that this vault is locked; the cycle reports all of them in ONE message at its end (three popups stacked and hid each other's buttons). `always`: a manual run reports it again. */
+  private noteLocked(account: StoredAccount, always: boolean): void {
+    if (!always && this.warnedAccounts.has(`locked:${account.accountId}`)) {
       return;
     }
     this.warnedAccounts.add(`locked:${account.accountId}`);
@@ -773,13 +780,14 @@ export class SyncManager implements vscode.Disposable {
     };
   }
 
-  private warnOnce(account: StoredAccount, error: unknown): void {
+  /** `always`: a manual Sync Now shows the failure even when background sync already did — the person asked. */
+  private warnOnce(account: StoredAccount, error: unknown, always: boolean): void {
     const message = syncFailureText(account, error);
     // Logged on EVERY failure, deduped only for the toast. The dedupe exists so a five-minute
     // timer does not nag; a log that skipped the recurrences would hide the one fact a reader
     // wants — whether this failed once or has been failing all afternoon.
     this.log?.error('sync', message);
-    if (this.warnedAccounts.has(account.accountId)) {
+    if (!always && this.warnedAccounts.has(account.accountId)) {
       return;
     }
     this.warnedAccounts.add(account.accountId);

@@ -57,7 +57,7 @@ export const DE_BODIES: Readonly<Record<string, HelpBody>> = {
     whatItIs: "Synchronisation führt eine verschlüsselte Datei pro Profil über Maschinen hinweg zusammen (kausal — zwei Maschinen, die gleichzeitig bearbeiten, laufen zusammen). Momentaufnahmen sind datierte Kopien, die nie zusammengeführt werden.",
     why: "Eine Zusammenführung pflanzt eine Löschung fort — das ist ihre Aufgabe. Die Momentaufnahme ist die Kopie, in der das Gelöschte noch steht.",
     setup: "Set Sync Location… pro Konto (Ordner, Server-URL oder ein Git-Repository). backupLocation auf ANDEREN Speicher richten. Dieselbe Sync-PIN auf jeder Maschine.",
-    usage: "Sync Now, oder autoSync. Snapshot Vault Now für einen Punkt von Hand; Import / Restore, um zurückzukommen.",
+    usage: "Sync Now, oder autoSync. Snapshot Vault Now für einen Punkt von Hand; Import / Restore, um zurückzukommen.\n\nIst autoSync an, wird eine gespeicherte Änderung wenige Sekunden später ohne Meldung hochgeladen; ein danach gedrücktes **Sync Now** findet nichts mehr zu tun. Es sagt das dann — *Already in sync* — und nennt den letzten aufgezeichneten Upload: wann er war, wie lange er her ist und was ihn ausgelöst hat. Eine im Formular eines Eintrags gespeicherte Änderung, auch ein Agentenzugriff-Schalter, gehört zum Tresor und wird wie alles andere synchronisiert.",
     whatCanGoWrong: "Synchronisation und Momentaufnahmen in denselben Ordner hebt den Grund auf, warum es zwei gibt. Eine Wiederherstellung bringt den Tresor von DAMALS zurück — eine Synchronisation danach führt die neueren Änderungen wieder ein.",
   },
   'install-menu': {

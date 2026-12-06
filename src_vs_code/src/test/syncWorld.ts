@@ -1,7 +1,14 @@
 import { configStub, loadWithVscode } from './vscodeStub';
 import { resignEnvelopeWraps } from '../cryptoUtils';
 import { emptySnapshot } from '../syncMerge';
+import { PushLog } from '../syncSummary';
 import { StoredAccount, TreeNode } from '../types';
+
+/** The error the unlock road throws for a file that fails its signature; loaded after the manager, so it is the manager's own class. */
+function tamperedError(): Error {
+  const { BackupError } = require('../backupError') as typeof import('../backupError');
+  return new BackupError('tampered', 'the vault failed its signature');
+}
 
 /**
  * The sync cycle's test world — a `SyncManager` over a fake storage, keys and transport, with every
@@ -86,6 +93,10 @@ export interface World {
    * about it is a different fact from what they were told.
    */
   prompts: { message: string; buttons: string[] }[];
+  /** The PIN the person types into the *Set Sync PIN* box. */
+  pin?: string;
+  /** Every PIN `savePin` was asked to keep, in order. */
+  savedPins: string[];
   /** The wrap list `encrypt` was handed, when the cycle passed one. Undefined = it did not. */
   escrowWraps?: unknown[];
   /** What the cycle wrote back into local storage, when it applied anything. */
@@ -116,6 +127,20 @@ export interface Parts {
   storedPin?: string;
   /** The keychain REFUSES to answer — a third state, and not the same as "no PIN stored". */
   storedPinThrows?: boolean;
+  /** Unlocking refuses with the tampered error — what a file whose signature fails says on the unlock road. */
+  unlockTampered?: boolean;
+  /** Where the cycle remembers its last push — the memento-backed log in the extension, a plain map here. */
+  pushLog?: PushLog;
+  /** The sync location refuses every read: the cycle fails and says so. */
+  readFails?: boolean;
+  /** The account was removed while the cycle was in flight: it is no longer listed when the cycle ends. */
+  accountRemoved?: boolean;
+  /** Set to `true` for as long as the storage's write queue is running something — what a test reads to know it was inside. */
+  inWrites?: { value: boolean };
+  /** Held open until it resolves, inside the write queue, before the queued work runs. */
+  holdWrites?: Promise<void>;
+  /** The write queue itself fails (a lock that cannot be claimed). */
+  writesReject?: boolean;
 }
 
 export function world(): World {
@@ -127,6 +152,7 @@ export function world(): World {
     errors: [],
     logs: [],
     prompts: [],
+    savedPins: [],
     order: [],
     recorded: {},
   };
@@ -146,6 +172,7 @@ export function world(): World {
         w.errors.push(m);
         return Promise.resolve(undefined);
       },
+      showInputBox: (): Promise<string | undefined> => Promise.resolve(w.pin),
       showInformationMessage: (m: string): Promise<undefined> => {
         w.warnings.push(m);
         return Promise.resolve(undefined);
@@ -162,6 +189,9 @@ export function world(): World {
  */
 export interface CycleStorage {
   getAccounts(): readonly { accountId: string }[];
+  /** Only a cycle that pushes asks these two (the last-push record); the rig view of a real storage that never pushes has no need to name them. */
+  getAccount?(accountId: string): { accountId: string } | undefined;
+  readonly writes?: { run<T>(work: () => Promise<T>): Promise<T> };
   catchUpWithOtherWindows(also?: readonly string[], only?: readonly string[]): void;
   changeToken(accountId: string): string;
   getSnapshot(accountId: string): Promise<unknown>;
@@ -180,6 +210,25 @@ function fakeStorage(w: World, parts: Parts): CycleStorage {
   };
   return {
     getAccounts: (): StoredAccount[] => [A],
+    getAccount: (id: string): StoredAccount | undefined => (parts.accountRemoved === true || id !== A.accountId ? undefined : A),
+    writes: {
+      run: async <T>(work: () => Promise<T>): Promise<T> => {
+        if (parts.writesReject === true) {
+          throw new Error('EACCES: the lock cannot be claimed');
+        }
+        await parts.holdWrites;
+        if (parts.inWrites !== undefined) {
+          parts.inWrites.value = true;
+        }
+        try {
+          return await work();
+        } finally {
+          if (parts.inWrites !== undefined) {
+            parts.inWrites.value = false;
+          }
+        }
+      },
+    },
     catchUpWithOtherWindows: (): void => undefined,
     changeToken: (): string => parts.changeToken ?? 'token-1',
     getSnapshot: (): Promise<unknown> => Promise.resolve(localSnapshot),
@@ -205,7 +254,12 @@ export function manager(w: World, parts: Parts, realStorage?: CycleStorage): Ins
   // The constructor names the class, whose private members no structural type can carry: the checked type is CycleStorage.
   const storage = (realStorage ?? fakeStorage(w, parts)) as unknown as ConstructorParameters<Sync['SyncManager']>[0];
   const keys = {
-    unlock: (): Promise<unknown> => Promise.resolve(parts.key),
+    unlock: (): Promise<unknown> => (parts.unlockTampered === true ? Promise.reject(tamperedError()) : Promise.resolve(parts.key)),
+    savePin: (_account: unknown, pin: string): Promise<void> => {
+      w.savedPins.push(pin);
+      return Promise.resolve();
+    },
+    clearCache: (): void => undefined,
     storedPin: (): Promise<string | undefined> =>
       parts.storedPinThrows === true
         ? Promise.reject(new Error('the keychain refused'))
@@ -230,7 +284,8 @@ export function manager(w: World, parts: Parts, realStorage?: CycleStorage): Ins
     location: '/mnt/nas',
     kind: 'folder' as const,
     embedsShares: parts.embedsShares ?? false,
-    readVault: (): Promise<string | undefined> => Promise.resolve(parts.raw),
+    readVault: (): Promise<string | undefined> =>
+      parts.readFails === true ? Promise.reject(new Error('share unreachable')) : Promise.resolve(parts.raw),
     writeVault: (_a: unknown, content: string): Promise<void> => {
       w.writes.push(content);
       return Promise.resolve();
@@ -257,6 +312,7 @@ export function manager(w: World, parts: Parts, realStorage?: CycleStorage): Ins
         w.logs.push(m);
       },
     },
+    parts.pushLog,
   );
 }
 

@@ -82,7 +82,7 @@ import { bridgeSpawner, describeBridgeError } from './bridgeSpawner';
 import * as fs from 'node:fs';
 import { applyEnvBindings } from './envApply';
 import { registerPinCommands } from './pinCommands';
-import { syncReminderDue } from './syncReminder';
+import { pushLogOver, syncReminderDue } from './syncReminder';
 export { maskingBanner } from './outputMask';
 import { wireSshAgent } from './sshAgentWiring';
 import { autoLockMinutesSetting } from './autoLockSetting';
@@ -291,7 +291,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     () => void sharing.reload(),
     (accountId) => void context.globalState.update(`syncReminder.lastOk.${accountId}`, Date.now()),
-    log,
+    log, pushLogOver(context.globalState), // where a manual Sync Now finds the last push to name (#160)
   );
   context.subscriptions.push(sync);
 
