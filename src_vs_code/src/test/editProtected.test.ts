@@ -592,7 +592,8 @@ test('the sealing writer still deletes on nothing, keeps on an empty password, a
   const { sealingForNew } = require('../sealingAtWrite') as typeof import('../sealingAtWrite');
   const gate = { accountId: ACCOUNT, entityId: 'c1', entryName: 'godaddy', ask: (): Promise<string> => Promise.resolve(PIN) };
   // What the door leaves behind: the prefill opens with the grant and never asks (the silent gate).
-  (require('../pinSession') as typeof import('../pinSession')).grantPin(ACCOUNT, 'c1', PIN);
+  const pins = require('../pinSession') as typeof import('../pinSession');
+  pins.grantPin(ACCOUNT, 'c1', PIN, pins.pinEpoch());
   const open = await openEntryForEdit(w.storage, ACCOUNT, 'c1', gate);
   assert.ok(open.kind === 'open', 'the entry opened');
   assert.equal(open.prefill.locked, true);

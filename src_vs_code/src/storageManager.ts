@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
-import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, REMOVAL_FAILED, WHOLE_PROFILE } from './profileChanges';
 import { ForeignTreeWrites } from './foreignTreeWrites';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
@@ -316,9 +316,9 @@ export class StorageManager implements vscode.Disposable {
     return true;
   }
 
-  /** Mark, unlist, wipe, unmark — the order and its reasoning are in `accountRemoval.ts`. */
+  /** Mark, unlist, wipe, unmark — the order and its reasoning are in `accountRemoval.ts`; a failure part-way is told before it is thrown (#446). */
   async removeAccount(accountId: string): Promise<void> {
-    await this.writes.run(() => removeWithIntent(this.cleanupPort(), accountId, () => this.unlistAccount(accountId)));
+    await this.writes.run(() => removeWithIntent(this.cleanupPort(), accountId, () => this.unlistAccount(accountId))).catch((error: unknown) => { this.touch(accountId, REMOVAL_FAILED); throw error; });
     this.touch(accountId);
   }
 

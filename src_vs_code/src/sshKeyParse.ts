@@ -2,6 +2,7 @@ import { describeError } from './describeError';
 import * as crypto from 'node:crypto';
 import { encodeString, keyFingerprintOf } from './sshAgentProtocol';
 import { notServedReason, readOpenSshPrivateKey } from './sshKeyOpenSsh';
+import { rsaKeyRefusal } from './sshRsaBounds';
 
 /**
  * Reading a stored private key into something that can sign, and deriving the public blob the
@@ -13,6 +14,11 @@ import { notServedReason, readOpenSshPrivateKey } from './sshKeyOpenSsh';
  * `sshKeyOpenSsh.ts`, and that reader's answer is final: the library reads that format nowhere
  * (measured in the extension host, which is BoringSSL, and in plain Node), so a text the reader
  * refuses is never handed on to it.</p>
+ *
+ * <p><b>One check on every key the road yields</b> (#443). Whatever reader made the key, `readPrivateKey` holds an RSA key
+ * to the bounds of `sshRsaBounds.ts` — length, exponent, primes, and numbers that belong together — read from the
+ * key's own JWK, so the answer does not depend on the format. Before #443 a PEM key had none of them, and on Node a
+ * PEM key whose exponents are 1 signed with the bare padded hash, which anyone can make.</p>
  *
  * <p>What neither gives is the SSH wire-format public key, which is what an agent must publish, so
  * that is derived here from the key's own numbers. For an OpenSSH-format key the derived blob must
@@ -148,8 +154,8 @@ const HEADER_MISMATCH_REASON =
 /** The key, with the public blob of the file's header when the format has one, or the reason it was not read. */
 type PrivateKeyRead = { ok: true; key: crypto.KeyObject; headerBlob?: Buffer } | { ok: false; reason: string };
 
-/** The one road from key text to a key. */
-function readPrivateKey(text: string): PrivateKeyRead {
+/** The key a reader makes of the text: the OpenSSH format's own reader, or the library for PEM. Only `readPrivateKey` calls it. */
+function keyOfText(text: string): PrivateKeyRead {
   // Decided BEFORE `createPrivateKey`, which answers this format with `NO_START_LINE`. The reader's
   // answer is final: a refused OpenSSH text is not offered to the library as something else.
   if (text.includes(OPENSSH_FORMAT_MARK)) {
@@ -160,6 +166,13 @@ function readPrivateKey(text: string): PrivateKeyRead {
   } catch (error) {
     return { ok: false, reason: `the key could not be read: ${describeError(error)}` };
   }
+}
+
+/** The one road from key text to a key: every key, whichever reader made it, is held to the RSA bounds before anything signs with it. */
+function readPrivateKey(text: string): PrivateKeyRead {
+  const read = keyOfText(text);
+  const refusal = read.ok ? rsaKeyRefusal(read.key) : undefined;
+  return refusal === undefined ? read : { ok: false, reason: refusal };
 }
 
 /** The header's public key must be, byte for byte, the blob derived from the private key — the one the agent publishes. */

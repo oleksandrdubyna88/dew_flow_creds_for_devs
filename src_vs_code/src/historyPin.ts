@@ -1,6 +1,7 @@
 import { sealValue } from './sealValue';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
-import { PinGate, PinOpen, openStored, silentPinGate } from './pinGate';
+import { PinGate, PinOpen, interruptedReason, openStored, silentPinGate } from './pinGate';
+import { pinEpoch } from './pinSession';
 import { Revision, RevisionSecrets, SMALL_FIELDS } from './revisionHistory';
 import { SecretEnvelope, SecretRead, isEmptySecret, plainSecret, readSecret } from './secretEnvelope';
 import type { StorageManager } from './storageManager';
@@ -233,8 +234,14 @@ async function versionValues(
   if (cooling > 0) {
     return { kind: 'refused', reason: coolingReason(cooling, gate.entryName) };
   }
+  const since = pinEpoch(); // before the box: a lock or a sign-out while it is open opens nothing (#446)
   const typed = await askVersion(versionPrompt(purpose));
-  return isText(typed) ? openedWithTyped(revision, pending, gate, typed) : { kind: 'refused', reason: '' };
+  return isText(typed) ? unlessInterrupted(await openedWithTyped(revision, pending, gate, typed), since, gate.entryName) : { kind: 'refused', reason: '' };
+}
+
+/** A version opened with a PIN typed after a lock or a sign-out is not handed out (#446), as `pinGate` refuses an entry. */
+function unlessInterrupted(opened: VersionValues, since: number, entryName: string): VersionValues {
+  return opened.kind === 'open' && pinEpoch() !== since ? { kind: 'refused', reason: interruptedReason(entryName) } : opened;
 }
 
 /**

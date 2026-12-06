@@ -73,6 +73,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The SSH agent refuses a weak RSA key in every format, not only in the OpenSSH format.** A PEM key
+  (`-----BEGIN PRIVATE KEY-----` or `-----BEGIN RSA PRIVATE KEY-----`) whose public exponent was 1 was read and signed
+  with, and its signature could be forged by anyone; a PEM key of 512 bits was served too. Now every RSA key the agent
+  reads, whatever its format, is held to one check: 1024 to 16384 bits long, a public exponent that is odd, at least 3 and
+  below 2^33, two primes of about half the length each, and numbers that belong together. A key that fails is not loaded,
+  and the agent says why in one sentence that names the entry — also for a key your vault already holds (#443).
+- **Locking the vaults now forgets the PINs you typed for protected entries.** After a PIN opened an entry protected
+  with **Protect with a PIN…**, this window remembered it, and a lock did not forget it: after the next unlock the entry
+  opened again without asking. Now every lock forgets every such PIN — **Lock Vaults**, the idle lock and a lock by your
+  organization — and so does **Sign Out / Remove Account**, also when another window removed the account; the entry asks
+  for its PIN again. A PIN typed into a box that was still open when the vault locked or the account was removed opens
+  nothing, seals nothing and is not remembered: the copy, view, save or other action stops. A removal that fails
+  part-way forgets the PINs too, and this window checks for a removal made in another window before it uses a PIN
+  it remembers. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
+  (#446).
 - **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
   trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
   purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now
@@ -82,7 +97,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they cover a plain-key login. A host certificate is not a login. The agent does not check the certificate's authority,
   principals or dates; the server does. An RSA certificate login that asks for SHA-1 is still never covered by a long window
   (#279).
-
 - **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
   switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the
   vault for 0 profile(s)*. The change had been synced: with auto-sync on, a save is pushed a few seconds later without a message, and

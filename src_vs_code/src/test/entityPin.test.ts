@@ -13,7 +13,7 @@ import {
 import { sealText } from '../sealValue';
 import { isLockedSecret, isWovenSecret, lockSecret, plainSecret, readSecret, unlockSecret } from '../secretEnvelope';
 import { FREE_TRIES, forgetAllAttempts, noteWrong } from '../pinAttempts';
-import { forgetAllPins, forgetPin, grantCount, grantPin, grantedPin } from '../pinSession';
+import { forgetAllPins, forgetPin, grantCount, grantPin, grantedPin, pinEpoch } from '../pinSession';
 import type { Revision } from '../revisionHistory';
 import { StorageManager } from '../storageManager';
 
@@ -208,12 +208,12 @@ test('siblingsOpened answers the folder question without throwing', async () => 
 });
 
 /**
- * The session grant: what a person typed, held for as long as this window lives and nowhere else.
+ * The session grant: what a person typed, held until the vault locks or this window closes, and nowhere else.
  */
 test('a grant is per entry, and forgetting one leaves the others', () => {
   forgetAllPins();
-  grantPin(ACCOUNT, 'a', 'pin-a');
-  grantPin(ACCOUNT, 'b', 'pin-b');
+  grantPin(ACCOUNT, 'a', 'pin-a', pinEpoch());
+  grantPin(ACCOUNT, 'b', 'pin-b', pinEpoch());
 
   forgetPin(ACCOUNT, 'a');
 
@@ -224,8 +224,8 @@ test('a grant is per entry, and forgetting one leaves the others', () => {
 
 test('the vault lock forgets everything at once', () => {
   forgetAllPins();
-  grantPin(ACCOUNT, 'a', 'pin-a');
-  grantPin(ACCOUNT, 'b', 'pin-b');
+  grantPin(ACCOUNT, 'a', 'pin-a', pinEpoch());
+  grantPin(ACCOUNT, 'b', 'pin-b', pinEpoch());
 
   forgetAllPins();
 

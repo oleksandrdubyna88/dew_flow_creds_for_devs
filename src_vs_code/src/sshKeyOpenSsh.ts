@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import { ByteReader } from './sshAgentProtocol';
+import { RSA_MAX_BITS, rsaNumbersRefusal } from './sshRsaBounds';
 
 /**
  * Reads a private key in the format `ssh-keygen` writes by default (`-----BEGIN OPENSSH PRIVATE KEY-----`) into a key
@@ -20,10 +21,9 @@ import { ByteReader } from './sshAgentProtocol';
  * signature is the bare padded hash, which anyone can make), whose public exponent is 34 or thousands of bits long (with
  * one of 16001 bits the first signature took seconds), or whose private exponent is past the modulus; the extension host
  * (BoringSSL) refuses those at import. Neither refuses an RSA key of 512 bits, short enough to factor, or one whose
- * primes are 1536 and 512 bits long. The checks below give one answer on both,
- * and they run before any key is built or any signature made: an RSA key is 1024 to 16384 bits long, its public exponent
- * is odd, at least 3 and below 2^33, its private exponent is below the modulus, its CRT coefficient below its prime, and
- * each prime about half of the modulus. The key is then built as DER and imported, and three things tie
+ * primes are 1536 and 512 bits long. The checks give one answer on both, and they run before any key is built or any
+ * signature made: ECDSA here, RSA by `rsaNumbersRefusal` of `sshRsaBounds.ts` — the bounds every format shares (#443),
+ * which `sshKeyParse.ts` applies again to the key this reader returns. The key is then built as DER and imported, and three things tie
  * the public half to the private one: the public half inside the file equals the one the library derives; one signature
  * made with the key verifies under it; and `sshKeyParse.ts` compares the file's header with the public blob it derives.</p>
  *
@@ -54,13 +54,6 @@ const MAX_MPINT_BYTES = 2049;
 const BLOCK_BYTES = 8;
 const NOT_ENCRYPTED = 'none';
 const WHITESPACE = /[ \t\r\n]+/g;
-/** The shortest and the longest RSA key `ssh-keygen` makes (it says so itself: "minimum is 1024 bits", "maximum is 16384 bits"). */
-const RSA_MIN_BITS = 1024;
-const RSA_MAX_BITS = 16384;
-/** The public exponent is below this. BoringSSL imports one of 33 bits and refuses one of 34 (measured); real keys use 65537. */
-const RSA_EXPONENT_LIMIT = 1n << 33n;
-/** A prime may be this many bits shorter than half of the modulus. Generators make the two primes the same length. */
-const RSA_PRIME_SLACK_BITS = 8;
 /** Joined here: the public-hygiene check reads a whole name with this suffix as an e-mail address. */
 const AT_OPENSSH = ['@openssh', 'com'].join('.');
 
@@ -84,9 +77,6 @@ const PASSPHRASE_REASON =
   'The vault encrypts the key; Protect with a PIN… adds a PIN to the entry';
 const keyCountReason = (count: number): string =>
   `the file holds ${count} keys, and this agent serves a file that holds exactly one. Export the one key to a file of its own`;
-const rsaSizeReason = (bits: number): string =>
-  `the RSA key is ${bits} bits long, and this agent serves RSA keys of ${RSA_MIN_BITS} to ${RSA_MAX_BITS} bits. ` +
-  'Use a key of a length in that range, or an Ed25519 key';
 const NUMBER_TOO_LONG_REASON =
   `the key holds a number too large for any key this agent serves (an RSA key may be up to ${RSA_MAX_BITS} bits long). ` +
   'Use a shorter RSA key, or an Ed25519 key';
@@ -267,8 +257,6 @@ const sized = (value: Buffer | undefined, length: number): Buffer | undefined =>
 
 const big = (value: Buffer): bigint => BigInt(`0x${value.toString('hex')}`);
 
-const bitsOf = (value: bigint): number => value.toString(2).length;
-
 /** Not empty (zero is no value any field may hold) and not negative. */
 function positiveNumber(value: Buffer): boolean {
   return value.length > 0 && (value[0] & 0x80) === 0;
@@ -302,54 +290,18 @@ function ed25519Fields(reader: ByteReader): Ed25519Fields | undefined {
   return { type: 'ed25519', seed: both.subarray(0, 32), publicHalf };
 }
 
-/** The six numbers of an RSA key, as integers. */
-interface RsaNumbers {
-  readonly n: bigint;
-  readonly e: bigint;
-  readonly d: bigint;
-  readonly iqmp: bigint;
-  readonly p: bigint;
-  readonly q: bigint;
-}
-
-/** The modulus is of a length the agent serves. A key outside it is told its length: copying the file again would not help. */
-function rsaLengthServed(n: bigint, reading: Reading): boolean {
-  const bits = bitsOf(n);
-  if (bits < RSA_MIN_BITS || bits > RSA_MAX_BITS) {
-    reading.stop(rsaSizeReason(bits));
-    return false;
-  }
-  return true;
-}
-
-/** Odd, at least 3, below `RSA_EXPONENT_LIMIT`. An exponent of 1 makes the signature the bare padded hash; a long one makes signing slow. */
-function rsaExponentServed(e: bigint): boolean {
-  return (e & 1n) === 1n && e >= 3n && e < RSA_EXPONENT_LIMIT;
-}
-
-/** Each prime is at most `RSA_PRIME_SLACK_BITS` shorter than half of the modulus: no prime small enough to be found. */
-function rsaPrimesBalanced({ n, p, q }: RsaNumbers): boolean {
-  return 2 * (Math.min(bitsOf(p), bitsOf(q)) + RSA_PRIME_SLACK_BITS) >= bitsOf(n);
-}
-
-/** What the congruences below do not say: how large each number may be. Cheap, and before any multiplication of the numbers. */
-function rsaBoundsHold(numbers: RsaNumbers): boolean {
-  return rsaExponentServed(numbers.e) && numbers.d < numbers.n && numbers.iqmp < numbers.p && rsaPrimesBalanced(numbers);
-}
-
 /**
- * `n = p·q`, `d·e ≡ 1` modulo `p−1` and `q−1`, and `iqmp·q ≡ 1` modulo `p`. The caller has checked the bounds: both
- * primes are hundreds of bits long, so nothing here divides by zero.
+ * The six numbers are held to the RSA bounds every format shares (`sshRsaBounds.ts`, #443), here before a key is built:
+ * the DER below divides by `p − 1`, and a number made to be slow must not reach the library. A refusal is the shared
+ * sentence.
  */
-function rsaNumbersBelong({ n, e, d, iqmp, p, q }: RsaNumbers): boolean {
-  const de = d * e;
-  return n === p * q && de % (p - 1n) === 1n && de % (q - 1n) === 1n && (iqmp * q) % p === 1n;
-}
-
 function rsaNumbersAgree(fields: RsaFields, reading: Reading): boolean {
   const [n, e, d, iqmp, p, q] = [fields.n, fields.e, fields.d, fields.iqmp, fields.p, fields.q].map(big);
-  const numbers: RsaNumbers = { n, e, d, iqmp, p, q };
-  return rsaLengthServed(n, reading) && rsaBoundsHold(numbers) && rsaNumbersBelong(numbers);
+  const refusal = rsaNumbersRefusal({ n, e, d, iqmp, p, q });
+  if (refusal !== undefined) {
+    reading.stop(refusal);
+  }
+  return refusal === undefined;
 }
 
 function rsaFields(reader: ByteReader, reading: Reading): RsaFields | undefined {
