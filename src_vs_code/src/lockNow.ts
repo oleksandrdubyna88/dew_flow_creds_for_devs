@@ -1,5 +1,6 @@
 import { describeError } from './describeError';
 import { lockNotice } from './formPanels';
+import { forgetAllPins } from './pinSession';
 import type { VaultKeys } from './vaultKeys';
 
 /**
@@ -47,6 +48,40 @@ export function closeFormsOnLock(
   forms: { closeAll(): number },
 ): { dispose(): void } {
   return vaultKeys.onDidLock(() => void forms.closeAll());
+}
+
+/**
+ * Every lock forgets every entry-PIN grant, whoever locked, and so does a sign-out (#446).
+ *
+ * <p>`pinSession` says the vault's own lock is the only timer a grant has, and `forgetAllPins` had no caller outside
+ * the tests: after a lock and an unlock, a PIN-protected entry opened again without asking. Hooked to the lock event,
+ * as the SSH windows and the open forms are, so the idle timer, *Lock Vaults* and a corporate deactivation all end
+ * the grants. *Sign Out / Remove Account* locks nothing, so the grants also end on the storage's account-removal
+ * change (`whole`): this window's removal, a half-done one a sweep finishes, and one another window made, which this
+ * window hears when it next looks. Every grant goes, of every account, as on a lock — the cost is one PIN box more.</p>
+ *
+ * <p>Subscribed in `activate` before any command is registered, so no grant can exist before it.</p>
+ */
+export function forgetPinsOnLockOrSignOut(
+  vaultKeys: { onDidLock: (listener: () => void) => { dispose(): void } },
+  storage: { onDidChangeProfile(listener: (change: { readonly whole?: true }) => void, onFault: (error: unknown) => void): () => void },
+  log: { warn(source: string, message: string): void },
+): { dispose(): void } {
+  const lock = vaultKeys.onDidLock(() => forgetAllPins());
+  const unsubscribe = storage.onDidChangeProfile(
+    (change) => {
+      if (change.whole === true) {
+        forgetAllPins();
+      }
+    },
+    (error) => log.warn('pin', `an account was removed, but the entry PINs this window remembers may not be forgotten: ${describeError(error)}`),
+  );
+  return {
+    dispose: () => {
+      lock.dispose();
+      unsubscribe();
+    },
+  };
 }
 
 /**

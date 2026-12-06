@@ -208,7 +208,7 @@ test('siblingsOpened answers the folder question without throwing', async () => 
 });
 
 /**
- * The session grant: what a person typed, held for as long as this window lives and nowhere else.
+ * The session grant: what a person typed, held until the vault locks or this window closes, and nowhere else.
  */
 test('a grant is per entry, and forgetting one leaves the others', () => {
   forgetAllPins();

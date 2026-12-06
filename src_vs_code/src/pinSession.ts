@@ -1,5 +1,5 @@
 /**
- * The PIN a person has already typed for one entry, remembered for as long as this window lives.
+ * The PIN a person has already typed for one entry, remembered until the vault locks or this window closes.
  *
  * <p>Asking again for every field of the entry somebody just unlocked is how a prompt becomes a
  * reflex, and a prompt people type through without reading has stopped being a decision. So the
@@ -17,7 +17,8 @@
  *       at the end can be gone by then; callers ask here every time and treat a miss as a fresh
  *       question, never as a failure and never as corruption.</li>
  *   <li><b>No idle timer.</b> A timeout that re-asks mid-task trains people to type through the
- *       box. The vault's own lock is the timer that matters — `forgetAll` runs with it.</li>
+ *       box. The vault's own lock is the timer that matters — `forgetAllPins` runs with every lock and with a
+ *       sign-out, through `forgetPinsOnLockOrSignOut` in `lockNow.ts` (#446).</li>
  * </ul>
  *
  * <p>Pure of `vscode`, so the lifetime is a test rather than a claim.</p>
@@ -68,7 +69,7 @@ export function forgetPin(accountId: string, entityId: string): void {
   granted.delete(keyOf(accountId, entityId));
 }
 
-/** Everything, at once: what the vault's own lock calls, and what a sign-out calls. */
+/** Everything, at once: what every vault lock and every sign-out call (`forgetPinsOnLockOrSignOut`, #446). */
 export function forgetAllPins(): void {
   granted.clear();
 }
