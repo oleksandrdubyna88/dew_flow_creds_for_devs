@@ -1,6 +1,6 @@
 # PLAN — The SSH agent reads private keys stored in the OpenSSH format
 
-> Status: **IMPLEMENTED, 2026-12-06** (see Deviations). Not released, not pushed; the pull request and the owner's check of his own key (§10) are still to come. Scope: the extension only — one new pure reader beside `src_vs_code/src/sshKeyParse.ts`, that file's one branch, their tests, one itest section, the help in five languages, `src_vs_code/CHANGELOG.md`, `src_vs_code/README.md`, `module_extension.md`, `module_tests.md`, `architecture.md`. Issue #440. Key parsing is security-sensitive: the plan round ran before step 0, and the code round runs before a release.
+> Status: **IMPLEMENTED, 2026-12-06** (see Deviations). Not released, not pushed; the pull request and the owner's check of his own key (§10) are still to come. Scope: the extension only — one new pure reader beside `src_vs_code/src/sshKeyParse.ts`, that file's one branch, their tests, one itest section, the help in five languages, `src_vs_code/CHANGELOG.md`, `src_vs_code/README.md`, `module_extension.md`, `module_tests.md`, `architecture.md`. Issue #440. Key parsing is security-sensitive: a plan round, a code round and a security review of the reader ran (§10).
 
 All `file:line` references were read on `4f6c12f1` (`main`, 2026-12-06). Paths without a folder are under `src_vs_code/src/`.
 
@@ -14,7 +14,7 @@ The sentence is accurate (`sshKeyParse.ts:170-175`). It also says why this is a 
 
 **Goal.** The agent serves an unencrypted OpenSSH-format key of a type it already serves, read strictly. A key under its own passphrase is still refused, with a sentence that says what to do. A key in PEM (PKCS#8, PKCS#1, SEC1) behaves exactly as today.
 
-## 2. What is there today
+## 2. What was there before this change (on `4f6c12f1`)
 
 ### 2.1 The road: one function turns key text into a key
 
@@ -65,7 +65,7 @@ Node 26.12.1 (its own OpenSSL 3.5.9), `ssh-keygen` of OpenSSH 10.2p1. 24 keys wr
 
 ## 3. Decisions
 
-**D1 — Scope: unencrypted `openssh-key-v1`, the five key types the agent serves, one key per file.** Cipher `none` and kdf `none`; `ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`. *Why:* these are the types `describeKey` and `signForAgent` already handle, so nothing after the reader changes. Any other type name is refused with the existing sentence that lists the five (`unsupportedReason`, `sshKeyParse.ts:210-213`): `ssh-dss`, a security-key type (`sk-…`: the file holds no private key), a certificate type.
+**D1 — Scope: unencrypted `openssh-key-v1`, the five key types the agent serves, one key per file.** Cipher `none` and kdf `none`; `ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`. *Why:* these are the types `describeKey` and `signForAgent` already handle, so nothing after the reader changes. Any other type is refused with the one sentence that lists the five (the text of `unsupportedReason`, `sshKeyParse.ts:210-213`): `ssh-dss`, a security-key type (`sk-…`: the file holds no private key), a certificate type. How the type is named in it: D8.
 
 **D2 — The reader is strict, and every rule is a refusal.** In reading order:
 
@@ -73,15 +73,15 @@ Node 26.12.1 (its own OpenSSL 3.5.9), `ssh-keygen` of OpenSSH 10.2p1. 24 keys wr
 2. After `trim`, the text is exactly one armour: the line `-----BEGIN OPENSSH PRIVATE KEY-----`, a body, the line `-----END OPENSSH PRIVATE KEY-----`. Nothing before or after. The body holds only base64 characters and whitespace (CR LF, spaces and one long line are accepted: text pasted through a form changes its line breaks). Found with `startsWith`, `endsWith` and one linear pass, no backtracking pattern.
 3. The body is canonical base64: the decoded bytes, encoded again, equal the body without its whitespace (§2.4).
 4. The bytes begin with `openssh-key-v1` and a zero byte. Then: string cipher, string kdf, string kdf options, uint32 key count, string public blob, string private section. **Then the end.** A trailing byte is a refusal.
-5. Cipher or kdf other than `none`: the passphrase refusal (D3). Cipher `none` with a kdf, or `none` with kdf options that are not empty: damaged.
+5. A cipher other than `none`: the passphrase refusal (D3). Cipher `none` with a kdf, or `none` with kdf options that are not empty: damaged.
 6. The key count is exactly 1. *Why:* OpenSSH writes one; with two, "which key did I load" has no answer.
-7. The private section's length is a multiple of 8. It holds: uint32, uint32 (the two check numbers, which must be equal), string type name, the type's fields (below), string comment, padding. The padding is the bytes 1, 2, 3, …, at most 255 of them, up to the exact end of the section (Q3).
+7. The private section's length is a multiple of 8. It holds: uint32, uint32 (the two check numbers, which must be equal), string type name, the type's fields (below), string comment, padding. The padding is the bytes 1, 2, 3, … up to the exact end of the section (Q3) — so at most 255 of them, because no byte holds 256; there is no separate check of the length.
 8. Every length field is checked against the bytes that remain before anything is sliced or allocated. The existing `ByteReader` does this (`sshAgentProtocol.ts:59-95`: `readUInt32` and `readString` return `undefined` past the end, `done` is the exact end); the reader reuses it and adds no second cursor.
-9. Type fields. **Ed25519:** string public (32 bytes), string private (64 bytes, whose last 32 equal the public). **RSA:** mpint n, e, d, iqmp, p, q. **ECDSA:** string curve name (the one the type names), string point (`0x04`, X, Y at the curve's field length), mpint d. An mpint is canonical — not negative, no surplus leading zero — and at most 2049 bytes.
-10. The numbers are checked, because the library does not (§2.4). ECDSA: `1 ≤ d < n` for the curve's order. RSA: `p` and `q` greater than 1 (checked first: the next checks divide by `p−1` and `q−1`), `n = p·q`, `d·e ≡ 1` modulo `p−1` and modulo `q−1`, `iqmp·q ≡ 1` modulo `p`.
+9. Type fields. **Ed25519:** string public (32 bytes), string private (64 bytes, whose last 32 equal the public). **RSA:** mpint n, e, d, iqmp, p, q. **ECDSA:** string curve name (the one the type names), string point (`0x04`, X, Y at the curve's field length), mpint d. An mpint is canonical — not negative, no surplus leading zero — and at most 2049 bytes; a longer one is refused with a sentence of its own.
+10. The numbers are checked, because one library does not and another does (§2.4, and `module_tests.md`), and before any key is built or any signature made. ECDSA: `1 ≤ d < n` for the curve's order. RSA, the bounds first: the modulus is 1024 to 16384 bits long (what `ssh-keygen` itself makes; a key outside it is told its length); the public exponent is odd, at least 3 and below 2^33; `d < n`; `iqmp < p`; each prime is at most 8 bits shorter than half of the modulus (so both are far above 1, and nothing below divides by zero). Then `n = p·q`, `d·e ≡ 1` modulo `p−1` and modulo `q−1`, `iqmp·q ≡ 1` modulo `p`. Not checked: that `p` and `q` are primes.
 11. The reader never throws: an exception from the library or from arithmetic is a refusal with the damaged-key sentence.
 
-*Why strict:* a reader that accepts more than the format has places to hide data and ways to disagree with `ssh` about which key a file holds. *The limit of strictness:* every file `ssh-keygen` writes is accepted — refusing a real key is the defect this plan fixes. §6.2 proves it on real output; §6.3 lists where the reader is stricter than the real tool.
+*Why strict:* a reader that accepts more than the format has places to hide data and ways to disagree with `ssh` about which key a file holds. *The limit of strictness:* every file the `ssh-keygen` of today writes is accepted — refusing a real key is the defect this plan fixes. (An RSA key under 1024 bits is refused with its length; today's `ssh-keygen` makes none, and an older one was not tried.) §6.2 proves it on real output; §6.3 lists where the reader is stricter than the real tool.
 
 **D3 — A key under its own passphrase is refused, with what to do. Recommended; supporting it is not in this plan.** *Why:*
 
@@ -93,7 +93,7 @@ The old format refusal (`sshKeyParse.ts:170-175`) also sends an Ed25519 owner no
 
 **D4 — The comment inside the key is not used. The entry's name stays the name.** The reader steps over the comment (rule 7) and returns nothing of it: it is not shown, logged or published. *Why:* (a) `ssh-add -l`, the row, the prompt and the public line all say the entry's name today (§2.1), and a PEM key has no comment, so one rule covers both formats; (b) the comment is free text from another machine, usually `user@host` of where the key was made — publishing it through the agent would carry it to every forwarded connection and into the Git signing line, and the public line's comment is a guarded value for that reason (`sshKeyParse.ts:228-248`).
 
-**D5 — One road: the reader is called from `readPrivateKey` and from nowhere else.** A new pure file, `sshKeyOpenSsh.ts`, exports one function: text in; out a `KeyObject` with the header's public blob, or a refusal. `readPrivateKey` calls it when the text names the format (`OPENSSH PRIVATE KEY`, the test it uses today) and treats its answer as final — an OpenSSH text the reader refuses never reaches `createPrivateKey`. `isOpenSshFormat`, `isEncryptedOpenSsh` and `OPENSSH_FORMAT_REASON` are deleted (no other user; §2.3). No caller of §2.1 changes. *Why a file of its own:* `sshKeyParse.ts` is 268 lines and has one job (key → what the agent publishes); the reader is a second job. Lint allows complexity 4 and 50 lines a function (`src_vs_code/eslint.config.mjs:30-32`), so the reader is small steps over `ByteReader` and one field table per type.
+**D5 — One road: the reader is called from `readPrivateKey` and from nowhere else.** A new pure file, `sshKeyOpenSsh.ts`, exports the reading function — text in; out a `KeyObject` with the header's public blob, or a refusal — and the one sentence for a type the agent does not serve, which the PEM side uses too. `readPrivateKey` calls it when the text names the format (`OPENSSH PRIVATE KEY`, the test it uses today) and treats its answer as final — an OpenSSH text the reader refuses never reaches `createPrivateKey`. `isOpenSshFormat`, `isEncryptedOpenSsh` and `OPENSSH_FORMAT_REASON` are deleted (no other user; §2.3). No caller of §2.1 changes. *Why a file of its own:* `sshKeyParse.ts` is 268 lines and has one job (key → what the agent publishes); the reader is a second job. Lint allows complexity 4 and 50 lines a function (`src_vs_code/eslint.config.mjs:30-32`), so the reader is small steps over `ByteReader` and one field table per type.
 
 **D6 — The key is built as DER and imported by the library.** Ed25519: the fixed PKCS#8 prefix and the 32-byte seed (the method of `orgEscrowCrypto.ts:27`). RSA: PKCS#1 `RSAPrivateKey`, with `d mod (p−1)` and `d mod (q−1)` computed. ECDSA: PKCS#8 around `ECPrivateKey` **without** its optional public point, so the library derives the point from `d`. *Why DER:* it is what the extension host is known to import (§2.4); importing a private JWK is used nowhere in the product, and `orgEscrowCrypto.ts:16-21` records one refused when its public member is missing. The DER writer is three shapes (INTEGER, OCTET STRING, SEQUENCE) and constant object identifiers. Step 0 found that the extension host imports all three shapes, the `ECPrivateKey` without the point included, so the point from the file never goes into the DER.
 
@@ -105,9 +105,9 @@ The old format refusal (`sshKeyParse.ts:170-175`) also sends an Ed25519 owner no
 
 The agent advertises only the derived blob, as today; the header is never published. *Why refuse a mismatch instead of ignoring the header:* `ssh-keygen -lf` and `ssh -i` read the header, so a file whose halves differ shows one fingerprint there and another here.
 
-**D8 — A refusal is a fixed sentence.** No byte of the file is in it: no offset, no comment, no number of the key. The two exceptions are the key count (a number) and the type name, shown only when it is 1 to 64 characters of `a-z 0-9 @ . _ -` (otherwise "this key type"). Each sentence says what to do: *copy the whole key file again, from the BEGIN line to the END line* for a damaged text; *do not use this file — export the key again where it was made* for a public half that does not match. The decoded bytes and the DER the reader builds are overwritten with zeros before it returns, on every path. That is best effort and the docblock says so: the stored text, the `KeyObject` and the big integers of rule 10 cannot be wiped (the limit `sshAgentKeys.ts:65-69` already states).
+**D8 — A refusal is a fixed sentence.** No byte of the file is in it: no offset, no comment, no number of the key, no name as the file spells it. A sentence may repeat a number the reader counted — the keys in the file, the bits of an RSA key — and a type's name from a closed list: `ssh-dss` is *dsa keys* (the PEM road's word), the two security-key types are *security-key (FIDO) keys*, every other type is *such keys*. Each sentence says what to do: *copy the whole key file again, from the BEGIN line to the END line* for a damaged text; *do not use this file — export the key again where it was made* for a public half that does not match; *use a key of a length in that range, or an Ed25519 key* for an RSA key outside 1024 to 16384 bits, and the like for a number longer than 2049 bytes. The decoded bytes and the DER the reader builds are overwritten with zeros before it returns, on every path. That is best effort and the docblock says so: the stored text, the `KeyObject` and the big integers of rule 10 cannot be wiped (the limit `sshAgentKeys.ts:65-69` already states).
 
-**D9 — What does not change.** The PEM branch (`sshKeyParse.ts:193-197`) and everything after the `KeyObject` are not edited: a PKCS#8, PKCS#1 or SEC1 key gives the same public blob, fingerprint, public line and signatures as before. The generator keeps writing PKCS#8. No stored key is converted or rewritten: the vault keeps the text the person pasted, so export, share, *Install SSH Key to System* and `ssh -i` hand back the same bytes.
+**D9 — What does not change.** The PEM branch (`sshKeyParse.ts:193-197`) and everything after the `KeyObject` answer as before: a PKCS#8, PKCS#1 or SEC1 key gives the same public blob, fingerprint, public line and signatures, and the same refusals. That includes what the PEM road does not check: the bounds of D2 rule 10 are the new reader's only (Deviations 14). The generator keeps writing PKCS#8. No stored key is converted or rewritten: the vault keeps the text the person pasted, so export, share, *Install SSH Key to System* and `ssh -i` hand back the same bytes.
 
 ## 4. What changes for a person, through the one road
 
@@ -118,12 +118,13 @@ The agent advertises only the derived blob, as today; the header is never publis
 | *Copy Git Signing Config* for a key that is not loaded (C2) | A warning with the refusal | The signing lines |
 | The form's Generate (C3, C4) | PKCS#8 | Unchanged |
 | A key under its own passphrase | Refused; the advice edits the person's file | Refused; the advice works on a copy (D3) |
+| An OpenSSH-format RSA key shorter than 1024 or longer than 16384 bits | Refused, as every key in the format | Refused, with its length (D2 rule 10) |
 | Connect over SSH, export, share, install to `~/.ssh` (§2.2) | Work | Unchanged |
 
 ## 5. Build order
 
 0. **Measure the extension host.** A throwaway script builds the three DER shapes of D6 from numbers Node generates, imports them, signs and verifies; it runs under the installed VS Code's own runtime (`ELECTRON_RUN_AS_NODE=1` with the VS Code executable, started from Windows). Record the Electron and Node versions and the three answers in `research/module_tests.md`. A refused shape changes D6 before any product code.
-1. **The scan** (§6.1), red on today's tree where it must be.
+1. **The scan** (§6.1), red on the tree before the reader where it must be.
 2. **The rig** (`test/openSshKeyRig.ts`) and its proof against the real tool (§6.2 R8).
 3. **The red rows** of §6.2 and §6.3, watched failing, with the failure messages kept for the summary.
 4. **The reader** (`sshKeyOpenSsh.ts`) and the branch in `readPrivateKey`; the two exports and the constant of D5 deleted; the docblock of `sshKeyParse.ts:5-35` rewritten to what is now true.
@@ -131,6 +132,8 @@ The agent advertises only the derived blob, as today; the header is never publis
 6. **The itest section** (§6.6).
 7. **The documents** (§7), the help test with them.
 8. Own review of the whole diff; the code round; the pull request.
+
+As built, A1, A2 and the itest section came after the reader, and the fixes of the two reviews after step 8 (`## Changes`).
 
 ## 6. Test plan
 
@@ -140,15 +143,15 @@ No key material is committed. Every key is generated when the test runs, in an o
 
 ### 6.1 The scan (`test/sshKeyRoadScan.test.ts`, written first)
 
-Over the whole text of every shipped source file, each match as `file:line`, with an allow-list keyed by file and exact line, a stale-entry test and a self-check that finds a planted case (the machinery of `test/launchRoadScan.test.ts`):
+Over the whole text of every shipped source file, each match as `file:line`, with an allow-list keyed by file and the number of calls in it, a stale-entry test and a self-check that finds a planted case (the machinery of `test/launchRoadScan.test.ts`):
 
 - S1: every `createPrivateKey(` call, matched across lines. Allowed: `sshKeyParse.ts` (the PEM branch), `sshKeyOpenSsh.ts`, `shareSignature.ts`, `orgEscrowCrypto.ts`.
 - S2: `sshKeyOpenSsh` is imported by `sshKeyParse.ts` only.
-- S3: the literal `openssh-key-v1` appears in `sshKeyOpenSsh.ts` and `hygiene.ts` only. Red today: `sshKeyParse.ts:102`.
+- S3: the literal `openssh-key-v1` appears in `sshKeyOpenSsh.ts` and `hygiene.ts` only, also in a comment between backticks. Red before the reader: `sshKeyParse.ts:102`.
 
 ### 6.2 Red rows: real `ssh-keygen` output (`test/sshKeyOpenSshReal.test.ts`)
 
-| # | Row | Red today because |
+| # | Row | Red before the reader because |
 |---|---|---|
 | R1 | `ssh-keygen -t ed25519 -N ''`: parsed | the format is refused |
 | R2 | `-t rsa -b 2048`, `3072`, `4096`: parsed | the same |
@@ -164,7 +167,7 @@ Over the whole text of every shipped source file, each match as `file:line`, wit
 
 ### 6.3 Red rows: damaged files (`test/sshKeyOpenSsh.test.ts`, built with the rig, run on every platform)
 
-The rig builds a container from a key pair Node generates, with every field replaceable. Each row asserts a refusal, the sentence family, that nothing threw, and that the reason holds no 16-character run of the file's body.
+The rig builds a container from a key pair Node generates, with every field replaceable. Each row asserts a refusal, the sentence family, that nothing threw, and that the reason holds nothing of the file: no 16-character run of its base64 body, no 8 bytes of it as hex, no 8 bytes of it as text (`test/openSshKeyAsserts.ts`; one row shows the check finding each).
 
 | # | Damage |
 |---|---|
@@ -172,29 +175,32 @@ The rig builds a container from a key pair Node generates, with every field repl
 | M2 | **Trailing bytes:** after the private section; a further block after correct padding; text after the END line; text before the BEGIN line; two armours |
 | M3 | **Bad check number:** the two differ |
 | M4 | **Key count** 0, 2 (with two real keys) and `0xffffffff` |
-| M5 | **Wrong padding:** `1, 2, 4`; zeros; a section whose length is not a multiple of 8; 256 bytes |
+| M5 | **Wrong padding:** `1, 2, 4`; zeros; a section whose length is not a multiple of 8. In row Q3: 255 bytes are read, 256 and 259 are not |
 | M6 | **Mismatched public:** the header of another key of the same type; of another type; inside the section, another Ed25519 public half, another ECDSA point, another RSA modulus |
-| M7 | **Unknown type:** `ssh-dss`, and the security-key type `sk-ssh-ed25519` at `openssh.com`; a type name with a line break, and one of 300 characters — neither is echoed |
+| M7 | **Unknown type:** `ssh-dss`, and the two security-key types, `sk-ssh-ed25519` and `sk-ecdsa-sha2-nistp256` at `openssh.com`, are named as in D8; names the file chooses — one that looks like a type, one with a line break, one of 300 characters, another spelling of a listed one, the empty one — all get the one fixed sentence |
 | M8 | **Encrypted:** cipher `aes256-ctr` with kdf `bcrypt` (the passphrase sentence); cipher `none` with kdf `bcrypt`, and `none` with kdf options (damaged) |
 | M9 | **Lengths:** each length field in turn set to `0xffffffff` and to one more than what remains |
 | M10 | **Base64:** a character outside the alphabet, `=` in the middle, surplus bits in the last character |
-| M11 | **Numbers:** Ed25519 halves of 31, 63 and 65 bytes, and a private half whose tail is not the public; ECDSA with another curve's name, a point of the wrong length or first byte, `d = 0`, `d = n`; RSA with `n ≠ p·q`, a changed `iqmp`, a changed `d`; an mpint with a surplus zero and a negative one |
+| M11 | **Numbers:** Ed25519 halves of 31, 63 and 65 bytes, and a private half whose tail is not the public; ECDSA with another curve's name, a point of the wrong length or first byte, `d = 0`, `d = n`; RSA with `n ≠ p·q`, a changed `iqmp`, a changed `d`; an mpint with a surplus zero and a negative one; an mpint of 2049 bytes is read as a number and one of 2050 gets the length rule's sentence |
+| S1, S2 | **RSA numbers that belong together and are no key** (`test/sshKeyOpenSshRsa.test.ts`): a row for each bound of rule 10, with the nearest value that is read beside the one refused. S2: three files made to be slow or lopsided are refused with no call of `createPrivateKey` and none of `sign` |
 | M12 | **Every single-byte change** of one Ed25519 container (each byte in turn, plus 1), judged by the parsed result: nothing throws, and a change that is still accepted gives the original public blob. What may stay accepted is only a change to the ignored comment or to where it ends; a change that gives another key, or no valid container, is refused |
 | M12a | **The accepted case, by itself:** a container with exactly one byte of padding, its comment length raised by one. The comment now ends one byte later and the padding is empty, which rule 7 allows: accepted, with the original public blob |
 | M13 | **Too large:** text past 64 KiB, refused before decoding |
 
 Beside the table, where `ssh-keygen` is present: each damaged file is also given to `ssh-keygen -y -f`, and a test holds the list of rows the real tool accepts while the reader refuses. That list is the written record of "stricter than OpenSSH, on purpose"; a row that joins it without being added fails.
 
-Rows through the agent (`test/sshAgentManager.test.ts`, with the world of `test/sshAgentWorld.ts`): A1 an OpenSSH key loads and is listed under the entry's name, and no listing or log line holds the key's own comment; A2 the same key under an entry PIN loads through the click opener and is refused with the PIN sentence through the automatic one.
+Rows through the agent: A1 (`test/sshAgentManagerOpenSsh.test.ts`) an OpenSSH key loads and is listed under the entry's name, and no listing, log line, message or public line holds the key's own comment; A2 (`test/pinClickPaths.test.ts`) the same key under an entry PIN loads through the click opener and is refused with the PIN sentence through the automatic one.
 
 ### 6.4 Mutation checks of the code (each must turn a named row red)
 
 Remove in turn: the exact-end check (M2), the check-number compare (M3), the key-count check (M4), the padding check (M5), the header compare of D7.2 (M6), the section compare of D7.1 (M6), the number checks of rule 10 (M11), the canonical-base64 check (M10), the size limit (M13), the comment's absence from the result (A1). A removal that leaves the suite green means a row is missing; write it first.
 
+The security review's rules have ten mutations of their own (`module_tests.md`). Two cannot turn a row red on Node, and the tests say why: an even exponent, and `iqmp ≥ p`.
+
 ### 6.5 Guard rows, and the tests that change
 
 - Green before and after, unedited: every PEM test of `test/sshKeySign.test.ts` (Ed25519, RSA with each flag, the three curves, the unsupported type, the empty value), `test/formGenerate.test.ts`, `test/secretGenerator.test.ts`.
-- Replaced: the four tests at `test/sshKeySign.test.ts:218-258`, which assert the refusal this plan removes, and `OPENSSH_HEADER` (`:213-216`). `:250-258` becomes the encrypted row of M8.
+- Replaced by two: the four tests at `test/sshKeySign.test.ts:218-258`, which asserted the refusal this plan removes. `OPENSSH_HEADER` (`:213-216`) stays as their cut-off key. The encrypted case is M8.
 - Renamed: `test/sshKeySign.test.ts:134-144` is called *an openssh-key-v1 private key … is read* and reads a PKCS#8 key. It gets the name of what it tests.
 - `:179-182` (garbage in an OpenSSH armour is refused, not thrown) stays and now meets rule 3.
 
@@ -208,23 +214,24 @@ On every platform the itest runs on, with the real `SshAgentManager` and the sto
 4. `ssh-keygen -Y verify` accepts it against an `allowed_signers` line built from the `.pub` file **`ssh-keygen` wrote**, not from the line the product derived.
 5. A key written with `-N 'x'`: `load` refuses with the passphrase sentence, and `ssh-add -l` does not list it.
 
-Red before step 4 of §5: leg 1 fails with the old refusal.
+Every child is started by the main script's `run`, with its temp environment and timeout; `verify` gets the signed bytes through `run`'s `input`. Written after the reader; against a reader that reads nothing, six checks failed.
 
 ### 6.7 What the tests do not prove
 
-- The extension host: unit tests and the itest run on plain Node. Step 0 measures the import shapes there once; the owner's key, served by an installed build, is the observation that closes the issue (§10).
-- Files from other writers (PuTTYgen, a password manager's export, a library). Only `ssh-keygen` output and the rig are tested. A real file that is refused is a defect to bring back with the tool's name, never with the file.
+- The extension host: unit tests and the itest run on plain Node. The import shapes, and what its library does with odd RSA numbers, were measured there by two scripts; the owner's key, served by an installed build, is the observation that closes the issue (§10).
+- Files from other writers (PuTTYgen, a password manager's export, a library). Only `ssh-keygen` output and the rig are tested; a writer whose two primes differ in length by more than the rule allows would be refused, and none was looked for. A real file that is refused is a defect to bring back with the tool's name, never with the file.
+- That `p` and `q` are primes: the reader does not test it.
 - Timing: the checks of rule 10 and the two CRT values of D6 use JavaScript big integers, which are not constant-time. They run once per load, on the person's machine, on a value no caller chooses or repeats. Accepted, and written in the reader's docblock.
 
 ## 7. Documents
 
 | Document | Change |
 |---|---|
-| Help, `ssh-agent` article, all five (`helpEn.ts:183`, and the same key in `helpDe.ts`, `helpEs.ts`, `helpRu.ts`, `helpUk.ts`) | One paragraph in `setup`, English as the source: the agent reads a key as `ssh-keygen` writes it (`-----BEGIN OPENSSH PRIVATE KEY-----`) and PEM keys, Ed25519, RSA and ECDSA; a key under its own passphrase is not served, with the copy-first steps of D3 and *Protect with a PIN…*. Button and command names stay English; Russian and Ukrainian say «сейф» for the vault |
-| `test/sshAgentHelp.test.ts` | H3: every language names `BEGIN OPENSSH PRIVATE KEY` and `ssh-keygen -p -N`; the new Russian and Ukrainian paragraphs say «сейф»; no language and no shipped text keeps `-m PKCS8` or "cannot read" for the format (a scan with a self-check, as that file's other rows) |
+| Help, `ssh-agent` article, all five (`helpEn.ts:183`, and the same key in `helpDe.ts`, `helpEs.ts`, `helpRu.ts`, `helpUk.ts`) | One paragraph in `setup`, English as the source: the agent reads a key as `ssh-keygen` writes it (`-----BEGIN OPENSSH PRIVATE KEY-----`) and PEM keys, Ed25519, RSA and ECDSA; a key under its own passphrase is not served, with the copy-first steps of D3 — the command whole, with a quoted example path and what it stands for — and *Protect with a PIN…*. Button and command names stay English; Russian and Ukrainian say «сейф» for the vault |
+| `test/sshAgentHelp.test.ts` | H3: every language names `BEGIN OPENSSH PRIVATE KEY` and `ssh-keygen -p -N`; the new Russian and Ukrainian paragraphs say «сейф»; every language and the README show the passphrase command with a quoted example path and no `<placeholder>`; no language and no shipped text keeps `-m PKCS8` or "cannot read" for the format (a scan with a self-check, as that file's other rows) |
 | The old refusal | `OPENSSH_FORMAT_REASON` deleted; `PASSPHRASE_REASON` replaced by the sentence of D3 |
-| `src_vs_code/README.md:381-383` | The passphrase bullet: refused, the steps on a copy; one sentence that OpenSSH-format keys are served |
-| `src_vs_code/CHANGELOG.md`, `[Unreleased]` | **Added:** the agent serves keys in the OpenSSH format (#440), with what is checked. **Changed:** the passphrase advice works on a copy |
+| `src_vs_code/README.md:381-383` | The passphrase bullet: refused, the steps on a copy; one bullet that OpenSSH-format keys are served, RSA from 1024 to 16384 bits |
+| `src_vs_code/CHANGELOG.md`, `[Unreleased]` | **Added:** the agent serves keys in the OpenSSH format (#440), with what is checked. **Changed:** the passphrase advice works on a copy. **Removed:** the advice to convert with `-m PKCS8` |
 | `research/module_extension.md` | The agent's decision table (`:6346-6363`): a row for the reader (D2, D5, D7) and the passphrase row (`:6363`) rewritten; `:6344` names the new file; `:187-188` no longer says the agent cannot parse the format |
 | `research/architecture.md:503-504` | The same sentence about the Windows client route, made true |
 | `research/module_tests.md` | The catalogue rows of `ssh-agent-itest.cjs` (`:41`, `:282`) gain section 12; a section for this plan: the rows, the RED messages, step 0's measurement |
@@ -236,7 +243,8 @@ Red before step 4 of §5: leg 1 fails with the old refusal.
 - Use, show or store the key's comment (D4).
 - Check a pasted key on Save (Q4), convert stored keys (D9), or change what the generator writes.
 - Serve DSA, security-key, certificate or XMSS keys.
-- Change `hygiene.ts` (Q5) or the silent return in `test/hostKeyPin.test.ts`.
+- Change what `hygiene.ts` does (Q5; one comment in it names the new reader) or the silent return in `test/hostKeyPin.test.ts`.
+- Bound the numbers of an RSA key on the PEM road (D9, Deviations 14).
 - Add anything that grows: no table, cache, file or process.
 
 ## 9. Open questions, each with a default
@@ -248,43 +256,63 @@ Red before step 4 of §5: leg 1 fails with the old refusal.
 | Q3 | Padding longer than 7 bytes: accept (up to 255, the bytes still 1, 2, 3, …) or refuse as not minimal? | Accept. `ssh-keygen` writes 0 to 7 (§2.4), but another honest writer may add a whole block, and refusing a key `ssh` reads is this issue again. The bytes are fixed, so they carry nothing |
 | Q4 | Should Save warn when a pasted key cannot be served by the agent? | No. Such a key is still right for `ssh -i` (a key under a passphrase, for one). A hint beside the field is a separate, small change |
 | Q5 | `hygiene.ts` reads the cipher name with its own five lines. Share the new reader's header step? | Leave it. It answers another question about other files and fails the other way on purpose; S3 keeps a third reader from appearing |
-| Q6 | A sentence of its own for a security-key (`sk-…`) file? | No: the sentence that lists the five supported types |
+| Q6 | A sentence of its own for a security-key (`sk-…`) file? | No: the one sentence that lists the five supported types, which calls it *security-key (FIDO) keys* (D8) |
 | Q7 | Step 0 starts the installed VS Code's executable as a script runner on the owner's Windows. Who runs it? | The implementing session, once, with nothing written outside its owned folder. If that is not wanted, the owner's hand check of §10 is the only observation of the extension host |
 
 ## 10. Definition of Done
 
 - [x] Step 0's three answers are in `module_tests.md`, with the versions.
-- [x] The scan, R1 to R9, M1 to M13 and H3's positive rows were watched red before the reader, and green after; A1, A2, the itest section and H3's scan row were not (Deviations 4). `module_tests.md` has the messages.
-- [x] Every mutation check of §6.4 turned its row red (`module_tests.md` names the rows).
+- [x] The rows were watched red before the reader and green after, except those of Deviations 4; `module_tests.md` has the messages.
+- [x] Every mutation check of §6.4's first list turned its row red, and eight of the security review's ten (`module_tests.md` names the rows, and the two that cannot).
 - [x] `npm run typecheck`, `npm test` and `npm run itest:ssh-agent` green at lowered priority, under a memory cap of 4 GB; lint green with no new exemption and no entry in `.size-baseline.json`.
 - [x] The list "stricter than OpenSSH, on purpose" (§6.3) is in `module_tests.md` as the test printed it.
-- [x] No key material in the diff: the lines of `git diff origin/main` that hold `PRIVATE KEY-----` are the armour lines the reader, the rig, the tests and the texts name, each read by eye.
+- [x] No key material in the diff: every line of `git diff origin/main` with `PRIVATE KEY-----` is an armour line that code or text names, read by eye.
 - [x] The documents of §7, in the same branch. The one Mermaid node that changed is a label.
-- [x] The `coai` plan round reached a verdict that advances before step 0 (one reviewer, two findings, both accepted). The code round ran on the committed branch (one reviewer, three findings), and a separate security review of the reader after it (four findings); all accepted and applied (Deviations 13 and 14). A second reviewer answered in neither `coai` round.
+- [x] Reviews: the `coai` plan round before step 0 (two findings), the code round on the committed branch (three), a security review of the reader (four); one reviewer each, every finding accepted and applied (Deviations 13, 14).
 - [ ] Released as an extension release: not yet. Nothing shipped; the branch is not pushed.
 - [ ] The owner's key "server key 2" is served by the installed build: *Add to SSH Agent* answers with a fingerprint equal to `ssh-keygen -lf` of its public half. Until then the issue stays open.
 - [x] This plan promoted to `research/` with its deviations; `node .agents/conventions/tools/plan-lifecycle.mjs` clean.
 
 ## Deviations
 
-1. **The reader exports two names, not one (D5).** `readOpenSshPrivateKey`, and `notServedReason`: the sentence for a key type the agent does not serve, so that it exists once for both formats. `unsupportedReason` in `sshKeyParse.ts` now calls it — one line on the PEM side, with the same text as before (the PEM test of the unsupported type pins it). The reader's result carries the header's public blob as `headerBlob`.
-2. **The scan counts per file (§6.1).** S1 holds how many `createPrivateKey(` calls each of the four files has, not an exact line each; the reader has one call, for all three shapes. S3 also matches the literal in a comment between backticks, so the docblock of `sshKeyParse.ts` does not spell it.
-3. **Where A1 and A2 are (§6.3).** A1 is `test/sshAgentManagerOpenSsh.test.ts`, a new file (`sshAgentManager.test.ts` is near the size limit). A2 is in `test/pinClickPaths.test.ts`, where the real vault and the PIN door already are. A1 also reads the public line through `parsedKey`, the door `load` uses: the manager lists `details.name`, so a comment that reached only the public line would not show in a listing.
+Each entry is a difference from the plan as approved. The re-review of 2026-12-06 (`## Changes`) brought the sections above to what the code does, so they now say what the entries say.
+
+1. **The reader exports two names, not one (D5):** also `notServedReason`, so that sentence exists once for both formats. `unsupportedReason` on the PEM side calls it, with the text it had (a PEM test pins it). The result carries the header's blob as `headerBlob`.
+2. **The scan counts calls per file (§6.1)**, not an exact line each; the reader has one `createPrivateKey` call for all three shapes. S3 also matches the literal between backticks in a comment, so the docblock of `sshKeyParse.ts` does not spell it.
+3. **Where A1 and A2 are (§6.3):** `sshAgentManager.test.ts` is near the size limit, and the real vault with its PIN door is in `pinClickPaths.test.ts`. A1 also reads the public line through `parsedKey`: the manager lists `details.name`, so a comment that reached only the public line would not show in a listing.
 4. **Not every row was red before the reader (§5, §10).** The scan, R1 to R9, R6n, M1 to M13 and H3's two positive rows were. A1, A2 and the itest section were written after the reader; their red was shown against a compiled reader that reads nothing (the itest: six checks failed). H3's scan row was green when written, because the old sentence was already deleted.
-5. **The "stricter than OpenSSH" list is the decided rows, not the observed ones (§6.3).** It holds eleven rows; OpenSSH 10.2p1 read five of them. A listed row that an `ssh-keygen` also refuses is no failure, because versions differ; a row the tool reads that is not listed fails. `module_tests.md` has the five.
-6. **The limit on padding is no check of its own.** Padding counts 1, 2, 3 …, and no byte holds 256, so 255 bytes is the most there can be; a separate check for it was dead code and is gone. Row Q3 reads 255 bytes and refuses 256 and 259.
-7. **A type the agent does not serve is named from a closed list, or not at all** (D8 allowed a name that looks like one): `ssh-dss` is *dsa keys*, the word the PEM road has; the two security-key types are *security-key (FIDO) keys*; every other name is *such keys are not supported by this agent (…)*. The file chooses a type name's bytes, so none is repeated.
+5. **The "stricter than OpenSSH" list is the decided rows, not the observed ones (§6.3).** It holds eleven rows; OpenSSH 10.2p1 read five (`module_tests.md`). A row the tool reads that is not listed fails; a listed row that another version refuses does not.
+6. **No separate check of the padding's length (rule 7):** it was dead code, because no byte holds 256.
+7. **A type is named from a closed list, or not at all (D8).** The approved plan let a name of 1 to 64 plain characters through as the file spelled it; the file chooses those bytes.
 8. **The stories document was written after the code**, at the code round, not when the epic started: [PLAN_agent_reads_openssh_keys_E1.md](PLAN_agent_reads_openssh_keys_E1.md).
 9. **`hygiene.ts` has one changed comment** (§8 said the file is not changed): the comment named `isEncryptedOpenSsh`, which is deleted. Its code is as it was.
 10. **`CHANGELOG.md` also has a Removed entry**, for the conversion advice (§7 named Added and Changed).
-11. **An older measurement is contradicted.** A test comment of 2026-09 said `ssh-keygen -p -m PKCS8` turns an Ed25519 key into `-----BEGIN PRIVATE KEY-----`. Measured 2026-12-06: OpenSSH 10.2p1 (Ubuntu) and OpenSSH for Windows 9.5p2 both end with code 0 and leave the file in the OpenSSH format. Other builds were not tried; the row that covers it passes whichever format is left.
-12. **Step 0 ran on the owner's Windows** (Q7's default): the script was fed on standard input to the installed VS Code's executable, left no file there, and is not in the tree. It measured the import shapes, not the product.
-13. **The code round changed three things** (one reviewer, three findings, all accepted). The passphrase sentence shows the command with a quoted example path, `-f "id_ed25519-copy"`, and says the path of the copy goes in its place: the first form, `-f <the copy>`, pasted into a shell is a redirection (D3 above quotes the sentence as it is now). The itest section starts `ssh-keygen -Y verify` through the main script's `run`, which gained an `input` for the child's stdin. And deviation 8.
-14. **The security review of the reader added rules to D2** (one reviewer, four findings, all accepted; deviations 6 and 7 are two of them). An RSA key's numbers could belong together and still be no key to sign with: both exponents 1, a modulus of 512 bits, a file whose exponent of thousands of bits kept `crypto.sign` busy for seconds. Now, before any key is built: the modulus is 1024 to 16384 bits long (a key outside it is told its length), the public exponent is odd, at least 3 and below 2^33, `d < n`, `iqmp < p`, and each prime is at most 8 bits shorter than half of the modulus. A number longer than 2049 bytes has a sentence of its own. So D8's list of sentences has two more. Not checked: that `p` and `q` are primes. **The PEM road has none of these bounds and is not changed here:** measured on Node (OpenSSL 3.5.9), a PEM key with both exponents 1, with an exponent of 34 or 2048 bits, of 512 or 768 bits, or with `d ≥ n` is read and signs; in the extension host (BoringSSL) the import of the same numbers refuses all of those but the two short keys. Bounding the PEM road is a change of its own, with its own decision on keys that work today.
+11. **An older measurement is contradicted.** A test comment of 2026-09 said `ssh-keygen -p -m PKCS8` turns an Ed25519 key into PKCS#8. Measured 2026-12-06 on OpenSSH 10.2p1 (Ubuntu) and OpenSSH for Windows 9.5p2: code 0, and the file stays in the OpenSSH format. Other builds were not tried; the row passes whichever format is left.
+12. **Step 0 ran on the owner's Windows** (Q7's default), the script fed on standard input to the installed VS Code's executable; it left no file there and is not in the tree. It measured the import shapes, not the product.
+13. **The code round changed three things** (one reviewer, three findings, all accepted): the passphrase command has a quoted example path, because the first form, `-f <the copy>`, pasted into a shell is a redirection; the itest starts `ssh-keygen -Y verify` through the main script's `run`; and deviation 8.
+14. **The security review of the reader added rules to D2 and D8** (one reviewer, four findings, all accepted; deviations 6 and 7 are two of them): the bounds on an RSA key's numbers (rule 10), and two sentences, for an RSA key's length and for a number longer than 2049 bytes. Before, a file with both exponents 1, with a modulus of 512 bits, or with an exponent of thousands of bits that kept `crypto.sign` busy for seconds passed every congruence and was read. **The PEM road has none of these bounds and is not changed here:** measured on Node (OpenSSL 3.5.9), a PEM key with both exponents 1, with an exponent of 34 or 2048 bits, of 512 or 768 bits, or with `d ≥ n` is read and signs; in the extension host (BoringSSL) the import of the same numbers refuses all of those but the two short keys. Bounding the PEM road is a change of its own, with its own decision on keys that work today.
 
 ## Changes
 
-None after approval. The two findings of the plan round were applied before step 0 and are in the text above: R6 runs for RSA and ECDSA only, with R6e and R6n beside it, and the old advice is deleted (finding 0); M12 is judged by the parsed result, with M12a for the one accepted case (finding 1).
+Approval was the plan round; its two findings (R6, M12) were applied before step 0. Each line below was decided after it, on 2026-12-06.
+
+- implementation: the reader exports a second name, `notServedReason`, and its result carries the header's blob (D5; Deviations 1)
+- implementation: the scan's allow-list is a count of calls per file, not a line each (§6.1; Deviations 2)
+- implementation: A1 is in a new test file and A2 in `pinClickPaths.test.ts` (§6.3; Deviations 3)
+- implementation, order: A1, A2 and the itest section were written after the reader, not before it (§5; Deviations 4)
+- implementation: the "stricter than OpenSSH" list holds the decided rows, not only the observed ones (§6.3; Deviations 5)
+- implementation, scope: one comment of `hygiene.ts` changes, and `CHANGELOG.md` gets a Removed entry (§7, §8; Deviations 9, 10)
+- code round: the passphrase sentence, the help and the README show the command with a quoted example path, not `<the copy>` (D3, §7; Deviations 13)
+- code round: the itest section starts every child through the main script's `run`, which gained `input` (§6.6; Deviations 13)
+- code round, order: the stories document is written, after the code (Epics; Deviations 8)
+- security review: an RSA key's numbers are bounded before any key is built: the modulus's length, the exponent, `d < n`, `iqmp < p`, the primes' balance (D2 rule 10; Deviations 14)
+- security review, scope: the PEM road gets none of these bounds and is not changed (D9, §8; Deviations 14)
+- security review: two more refusal sentences, for an RSA key's length and for a number longer than 2049 bytes (D2 rule 9, D8; Deviations 14)
+- security review: a refusal names a type from a closed list only, never as the file spells it (D8; Deviations 7)
+- security review: the separate check for padding past 255 bytes is removed as dead code (D2 rule 7; Deviations 6)
+- re-reviewed 2026-12-06
+
+The re-review read every section against the code of that day and changed D1, D2 (rules 5, 7, 9, 10, the limit of strictness), D5, D8, D9, §4 to §8, Q6 and §10. The stop the second line asks for was missed: these lines were written at the re-review, not as each change was decided. The plan did not get smaller — every change adds a check, a row or a text — so the owner was not asked.
 
 ## Epics
 
