@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The SSH agent refuses a weak RSA key in every format, not only in the OpenSSH format.** A PEM key
+  (`-----BEGIN PRIVATE KEY-----` or `-----BEGIN RSA PRIVATE KEY-----`) whose public exponent was 1 was read and signed
+  with, and its signature could be forged by anyone; a PEM key of 512 bits was served too. Now every RSA key the agent
+  reads, whatever its format, is held to one check: 1024 to 16384 bits long, a public exponent that is odd, at least 3 and
+  below 2^33, two primes of about half the length each, and numbers that belong together. A key that fails is not loaded,
+  and the agent says why in one sentence that names the entry — also for a key your vault already holds (#443).
 - **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
   trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
   purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now

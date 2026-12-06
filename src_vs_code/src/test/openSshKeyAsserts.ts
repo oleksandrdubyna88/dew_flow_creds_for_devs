@@ -17,6 +17,10 @@ export const UNSUPPORTED = /not supported by this agent/;
 export const LARGE = /larger than any SSH key/;
 export const RSA_SIZE = /the RSA key is \d+ bits long/;
 export const NUMBER_TOO_LONG = /a number too large for any key this agent serves/;
+/** The RSA bounds of `sshRsaBounds.ts` (#443), the same sentences in every format. */
+export const RSA_EXPONENT = /^the public exponent of the RSA key is not one this agent serves/;
+export const RSA_PRIMES = /^the two primes of the RSA key are not each about half of its length/;
+export const RSA_NUMBERS = /^the numbers of the RSA key do not belong together/;
 
 export function parsed(text: string): KeyParseResult {
   let result: KeyParseResult | undefined;
