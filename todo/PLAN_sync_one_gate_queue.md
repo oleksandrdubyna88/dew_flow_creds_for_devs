@@ -232,7 +232,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 
 - **No toast after a background push.** The owner chose the quiet status-bar line (O3); a toast every five seconds of editing would be noise.
 - **No change to the debounce interval.** Five seconds is not the defect; being invisible is.
-- **No cycle timeout, until the owner answers §4.1.** Bounding the WAIT (§5.1) keeps callers from hanging; cancelling a transport is option A of the open question, with its own failure modes.
+- **No cycle timeout, until the owner answers §4.1.** What bounding the WAIT (§5.1) gives depends on the owner's choice of `syncNow`'s return there: under option I the caller's `await` ends at `QUEUED_WAIT_MS` and so cannot hang; under option II only the notice is bounded, and the caller's `await` can last as long as a hung transport does. Cancelling a transport is option A of the open question, with its own failure modes.
 
 ## 11. Definition of Done
 
