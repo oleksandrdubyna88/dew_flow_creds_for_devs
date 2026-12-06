@@ -68,7 +68,7 @@ export function composedShellPath(): string | undefined {
 
 /**
  * The shell that READS a typed ssh line (E2-D7 of `PLAN_terminal_command_over_ssh.md`): the pinned native shell in a
- * local window, else the window's default profile, which in a WSL window is a posix shell. It feeds only `typedLine`'s
+ * local window, the pinned `/bin/sh` in a WSL window, else the window's default profile. It feeds only `typedLine`'s
  * PowerShell 5.1 check; the quoting of the line itself follows the platform of the prepared session.
  */
 export function sshReaderShell(): HostShell {

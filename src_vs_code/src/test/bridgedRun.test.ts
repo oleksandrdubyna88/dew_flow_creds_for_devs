@@ -308,7 +308,7 @@ test('S4-9: "Runs on" Windows runs here: the value in the child\'s environment o
   assert.equal(w.ssh.length, 0, 'nothing went to the server');
   assert.ok(!out.stdout.includes(DB_PASSWORD), 'the value, printed across two chunks, is masked');
   assert.equal(out.stdout.split(placeholderFor('CREDS_REF_1')).length - 1, 1, `the value stood once, in the printed output only: ${out.stdout}`);
-  assert.ok(out.stdout.includes('"$CREDS_REF_1"'), `the shell's command line reads the value by name: ${out.stdout}`);
+  assert.ok(out.stdout.includes('"${CREDS_REF_1}"'), `the shell's command line reads the value by name: ${out.stdout}`);
   assert.deepEqual(w.reads, ['db'], 'the reference was read once, through the bridge\'s scope');
   assert.ok(!w.notes.join('\n').includes(DB_PASSWORD), 'no journal line holds it');
 });

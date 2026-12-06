@@ -153,7 +153,7 @@ test('an_entity_with_no_safe_host_is_refused_with_the_no_host_sentence', async (
 test('the_remote_line_reads_each_reference_from_the_posix_environment', () => {
   const plan = planOf();
   const line = secretsRemoteLine(plan, planRefs([plan.line]));
-  assert.equal(line, 'printenv "$CREDS_REF_1"');
+  assert.equal(line, 'printenv "${CREDS_REF_1}"');
   assert.ok(!line.includes('creds://'));
 });
 

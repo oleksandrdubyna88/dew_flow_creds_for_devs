@@ -168,7 +168,7 @@ test('stdin_carries_the_exports_and_the_line_in_a_group_then_exit', async () => 
   await aw.runWithSecrets(LINKED);
   const run = theRun(aw);
   const nonce = nonceOf(run);
-  assert.equal(run.stdinText, secretsStdin({ CREDS_REF_1: VALUE }, 'printenv "$CREDS_REF_1"', nonce));
+  assert.equal(run.stdinText, secretsStdin({ CREDS_REF_1: VALUE }, 'printenv "${CREDS_REF_1}"', nonce));
   assert.ok(run.stdinText.includes('} </dev/null'));
   assert.ok(run.stdinText.endsWith(`exit $?\n${secretsScriptLast(nonce)}\n`), 'the exit, then the last marker line');
   assert.ok(run.stdinText.startsWith(`${secretsScriptFirst(nonce)}\n`), 'the first marker line');

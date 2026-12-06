@@ -199,8 +199,8 @@ test('G2: no other door to a spawned ssh: the generic runner, the spawn launches
   // A raw `spawn` of `ssh` has to live in a file that imports `child_process`: they are listed whole.
   assert.deepEqual(
     [...new Set(matchesOf(/^\s*(?:import\b[^\n]*\bfrom|(?:const|let|var)\b[^\n]*=\s*require\()\s*['"](?:node:)?child_process['"]/gm))],
-    // Change 11.1, S1: bridgeNoteWriter.ts spawns the note's one-shot ssh, its argv from buildNoteArgv and the note on stdin.
-    ['binaryInstaller.ts', 'bridgeNoteWriter.ts', 'bridgeSpawner.ts', 'childKill.ts', 'helpLookup.ts', 'installFlow.ts', 'maskedTerminal.ts', 'materializedKeys.ts', 'sshExecRunner.ts', 'wslProcess.ts', 'wslRelayManager.ts'],
+    // Change 11.1, S1: bridgeNoteWriter.ts spawns the note's one-shot ssh, its argv from buildNoteArgv and the note on stdin. Review 2026-12-06: pwshVersion.ts starts `pwsh -Command $PSVersionTable...` by its absolute path and never ssh.
+    ['binaryInstaller.ts', 'bridgeNoteWriter.ts', 'bridgeSpawner.ts', 'childKill.ts', 'helpLookup.ts', 'installFlow.ts', 'maskedTerminal.ts', 'materializedKeys.ts', 'pwshVersion.ts', 'sshExecRunner.ts', 'wslProcess.ts', 'wslRelayManager.ts'],
     HOW_TO_FIX,
   );
 });
