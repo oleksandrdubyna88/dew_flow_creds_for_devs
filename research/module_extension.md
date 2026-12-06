@@ -4834,7 +4834,10 @@ finds both sides equal and printed two zeros.
   store: a refused write is logged and the push still counts. The instant and the zone are read before the write queue is entered; inside the queue (the road the
   account's removal runs in) only the check that the account is still listed and the save remain, so a push that ends after
   the account's removal leaves no record behind. Any failure of the record, the queue's own included, is logged and swallowed:
-  it never aborts a push or the Set Sync PIN change. The record holds the
+  it never aborts a push or the Set Sync PIN change. Inside the queue only the later record is kept (an earlier push that reaches
+  the queue second never replaces it); an account whose newest push could not be recorded is remembered for the session, and
+  the sentence then leaves the last-push clause out instead of naming an older push. A manual run also shows the paused-sync
+  notice (a local tree that cannot be read) again; the background dedupe stays. The record holds the
   UTC offset of the push (`offsetMinutes`), and the sentence tells the time in it; a record from before that field uses the
   zone's offset at that instant, and a stored value `wallTime` cannot print reads as no record. A manual Sync Now shows a
   failure even when background sync already warned about it. The trigger is passed explicitly at each entry

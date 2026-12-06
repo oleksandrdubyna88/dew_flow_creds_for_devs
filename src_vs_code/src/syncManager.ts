@@ -136,6 +136,7 @@ export class SyncManager implements vscode.Disposable {
   resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined;
   /** The clock the last-push record and its sentence read; a test sets one. */
   clock: SyncClock = systemClock;
+  private readonly unrecorded = new Set<string>(); // accounts whose newest push has no record (see `notePush`)
   private readonly configListener: vscode.Disposable;
 
   constructor(
@@ -351,7 +352,7 @@ export class SyncManager implements vscode.Disposable {
   private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
     const { storage, clock, pushLog: log } = this;
     const report = (m: string): void => this.log?.error('sync', m);
-    return notePush(accountId, pushed, trigger, { log, clock, report, queue: (work) => storage.writes.run(work), listed: () => storage.getAccount(accountId) !== undefined });
+    return notePush(accountId, pushed, trigger, { log, clock, report, unrecorded: this.unrecorded, queue: (work) => storage.writes.run(work), listed: () => storage.getAccount(accountId) !== undefined });
   }
 
   private stopTimers(): void {
@@ -434,7 +435,7 @@ export class SyncManager implements vscode.Disposable {
       this.onApplied();
     }
     this.onCycleEnd?.();
-    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, clock: this.clock }) : undefined;
+    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, unrecorded: this.unrecorded, clock: this.clock }) : undefined;
     if (text !== undefined) {
       void vscode.window.showInformationMessage(text);
     }
@@ -573,7 +574,7 @@ export class SyncManager implements vscode.Disposable {
     // So an unreadable local tree stops the cycle before the merge. The remote is left exactly
     // as it is, which is also the copy the data can be restored from.
     if (this.storage.metadataFault !== undefined) {
-      this.warnMetadataFault(account);
+      this.warnMetadataFault(account, interactive); // a manual run shows the cause again, like `warnOnce`
       return { applied: false, pushed: false, stopped: true };
     }
 
@@ -744,8 +745,8 @@ export class SyncManager implements vscode.Disposable {
    * <p>Once per account per session: this repeats every cycle by nature, and a modal every five
    * minutes is how people learn to dismiss modals.</p>
    */
-  private warnMetadataFault(account: StoredAccount): void {
-    if (this.warnedAccounts.has(`meta:${account.accountId}`)) {
+  private warnMetadataFault(account: StoredAccount, always: boolean): void {
+    if (!always && this.warnedAccounts.has(`meta:${account.accountId}`)) {
       return;
     }
     this.warnedAccounts.add(`meta:${account.accountId}`);

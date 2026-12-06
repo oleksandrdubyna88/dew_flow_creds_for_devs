@@ -299,3 +299,22 @@ test('a write queue that fails does not abort a push either', async () => {
 
   assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
 });
+
+test('a manual Sync Now shows why sync is paused even when it already said so', async () => {
+  const w = world();
+  const sync = manager(w, { ...stale().parts, metadataFault: 'the keychain refused' });
+  const paused = (): number => w.warnings.filter((m) => /^Sync is paused for/.test(m)).length;
+
+  try {
+    await sync.pullAccount('a1'); // background: says it once, then the dedupe keeps it quiet
+    assert.equal(paused(), 1);
+    await sync.pullAccount('a1');
+    assert.equal(paused(), 1, 'a background run stays quiet');
+    await sync.syncNow();
+  } finally {
+    sync.dispose();
+  }
+
+  assert.equal(paused(), 2, 'the person asked, so the cause is shown again');
+  assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
+});

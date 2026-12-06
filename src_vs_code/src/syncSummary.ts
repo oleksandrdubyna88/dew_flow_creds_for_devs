@@ -172,6 +172,8 @@ export interface NotePorts {
   readonly queue: (work: () => Promise<void>) => Promise<void>;
   /** Whether the account is still listed; asked inside the queue. */
   readonly listed: () => boolean;
+  /** Accounts whose newest push could not be recorded this session; owned by the caller, updated here. */
+  readonly unrecorded: Set<string>;
 }
 
 /**
@@ -180,6 +182,10 @@ export interface NotePorts {
  * <p>The instant and the zone are read BEFORE the queue is entered — a push that ended at 12:00 and waited for the
  * queue until 12:05 is still a push of 12:00. Inside the queue only the check that the account is still listed and the
  * save remain, so a push that ends after the account's removal leaves no record.</p>
+ *
+ * <p>Inside the queue the record is kept only if it is the later one: an earlier push that reaches the queue after a later
+ * one has been saved never replaces it. A push whose record could not be saved puts its account in `unrecorded`, so the
+ * sentence does not name an older push as the last one; the next record that does save clears it.</p>
  *
  * <p>The record is a convenience for a sentence, never a condition of the sync: anything that fails here — the store
  * refusing the write, or the queue itself (a lock that cannot be claimed) — is reported and swallowed. The push already
@@ -193,10 +199,17 @@ export async function notePush(accountId: string, pushed: boolean, trigger: Push
   const record: PushRecord = { at, trigger, offsetMinutes: ports.clock.offsetMinutesAt(at) };
   const { log } = ports;
   try {
-    await ports.queue(async () => (ports.listed() ? log.record(accountId, record) : undefined));
+    await ports.queue(async () => (ports.listed() && !isLater(log.last(accountId), record) ? log.record(accountId, record) : undefined));
+    ports.unrecorded.delete(accountId);
   } catch (error) {
+    ports.unrecorded.add(accountId);
     ports.report(`Could not remember when the vault of account ${accountId} was last pushed: ${describeError(error)}`);
   }
+}
+
+/** Whether a record already stored is later than the one about to be saved. */
+function isLater(stored: PushRecord | undefined, record: PushRecord): boolean {
+  return stored !== undefined && stored.at > record.at;
 }
 
 /** The end-of-cycle sentence for a manual Sync Now, from what the cycle counted and what the log remembers. */
@@ -206,9 +219,12 @@ export function cycleSummary(cycle: {
   readonly failed: number;
   readonly accounts: readonly { readonly accountId: string; readonly email: string }[];
   readonly pushLog: PushLog | undefined;
+  /** Accounts whose newest push has no record: the last-push clause is left out rather than name an older push. */
+  readonly unrecorded: ReadonlySet<string>;
   readonly clock: SyncClock;
 }): string | undefined {
-  const latest = latestPush(cycle.accounts.map((a) => ({ push: cycle.pushLog?.last(a.accountId), email: a.email })));
+  const unknown = cycle.accounts.some((a) => cycle.unrecorded.has(a.accountId));
+  const latest = unknown ? undefined : latestPush(cycle.accounts.map((a) => ({ push: cycle.pushLog?.last(a.accountId), email: a.email })));
   const { applied, pushed, failed, clock } = cycle;
   return syncSummary({ applied, pushed, failed, checked: cycle.accounts.length, latest, now: clock.now(), offsetAt: (at) => clock.offsetMinutesAt(at) });
 }

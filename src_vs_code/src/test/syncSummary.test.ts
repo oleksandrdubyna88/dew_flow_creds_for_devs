@@ -113,7 +113,7 @@ test('the log over a memento keeps one record per account and ignores a damaged 
 test('cycleSummary reads the log of every account it covered', () => {
   const log: PushLog = { record: () => Promise.resolve(), last: (id) => (id === 'a2' ? { at: PUSHED_AT, trigger: 'background' } : undefined) };
   const text = cycleSummary({
-    applied: 0, pushed: 0, failed: 0, pushLog: log, clock: clockAt(PUSHED_AT + 5_000),
+    applied: 0, pushed: 0, failed: 0, pushLog: log, unrecorded: new Set<string>(), clock: clockAt(PUSHED_AT + 5_000),
     accounts: [{ accountId: 'a1', email: 'one@example.com' }, { accountId: 'a2', email: 'two@example.com' }],
   });
   assert.match(text ?? '', /^Already in sync — 2 profile\(s\) checked/);
@@ -122,7 +122,7 @@ test('cycleSummary reads the log of every account it covered', () => {
 
 /** The ports of a push on a healthy machine: a queue that just runs the work, an account that is listed. */
 function ports(log: PushLog | undefined, clock: SyncClock, overrides: Partial<NotePorts> = {}): NotePorts {
-  return { log, clock, report: () => undefined, queue: (work) => work(), listed: () => true, ...overrides };
+  return { log, clock, report: () => undefined, queue: (work) => work(), listed: () => true, unrecorded: new Set<string>(), ...overrides };
 }
 
 function clockAt(now: number, offsetMinutesAt: (epochMs: number) => number = () => 180): SyncClock {
@@ -195,3 +195,32 @@ test('a queue that itself fails is reported and swallowed', async () => {
 function memoryLogOf(): PushLog {
   return { record: () => Promise.resolve(), last: () => undefined };
 }
+
+function storeLog(store: Map<string, PushRecord>): PushLog {
+  return { record: (id, push) => { store.set(id, push); return Promise.resolve(); }, last: (id) => store.get(id) };
+}
+
+test('an older push that reaches the queue later never replaces a newer record', async () => {
+  const store = new Map<string, PushRecord>();
+  const log = storeLog(store);
+  const waiting: (() => Promise<void>)[] = [];
+  const deferred = (work: () => Promise<void>): Promise<void> => new Promise<void>((resolve) => { waiting.push(() => work().then(resolve)); });
+  const first = notePush('a1', true, 'manual', ports(log, clockAt(100), { queue: deferred }));
+  const second = notePush('a1', true, 'background', ports(log, clockAt(200), { queue: deferred }));
+  await waiting[1]?.(); // the later push is saved first ...
+  await waiting[0]?.(); // ... and the earlier one must not overwrite it
+  await Promise.all([first, second]);
+  assert.equal(store.get('a1')?.at, 200);
+});
+
+test('when the newest push could not be recorded, the sentence does not name an older one as the last', async () => {
+  const store = new Map<string, PushRecord>([['a1', { at: PUSHED_AT, trigger: 'background', offsetMinutes: 180 }]]);
+  const unrecorded = new Set<string>();
+  const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: (id) => store.get(id) };
+  await notePush('a1', true, 'manual', ports(refusing, clockAt(PUSHED_AT + 60_000), { unrecorded }));
+  const accounts = [{ accountId: 'a1', email: 'ada@example.com' }];
+  const sentence = (): string | undefined => cycleSummary({ applied: 0, pushed: 0, failed: 0, accounts, pushLog: storeLog(store), unrecorded, clock: clockAt(PUSHED_AT + 120_000) });
+  assert.equal(sentence(), 'Already in sync — nothing to pull or push.', 'the clause is left out rather than naming a push that is not the last');
+  await notePush('a1', true, 'manual', ports(storeLog(store), clockAt(PUSHED_AT + 90_000), { unrecorded }));
+  assert.match(sentence() ?? '', /last pushed .*by Sync Now/, 'a later record that did save names the push again');
+});

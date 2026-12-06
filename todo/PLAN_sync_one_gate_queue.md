@@ -14,7 +14,7 @@ The manual Sync Now names the last push when it finds nothing to do, an all-fail
 All three sit in the same hundred lines of `syncManager.ts`.
 
 **2.1 A manual Sync pressed during a running cycle is lost.** `syncAll` (`syncManager.ts:352-368`): when a
-cycle is running, the call sets `rerunWanted = true` and **returns**. The rerun is `syncAll(false)` — quiet, and
+cycle is running, the call sets `rerunWanted = true` and **returns**. The rerun is `syncAll(BACKGROUND)` (the `PushTrigger` of the timers) — quiet, and
 for **all** accounts even when the click asked for one (`syncNow(onlyAccountId)`, `:183-185`). A person who
 clicks while the 5-second debounce cycle runs gets no answer at all.
 
@@ -31,7 +31,7 @@ promise immediately, and three callers depend on it having finished:
 `projectFolderWiring.ts:88-93`, reached from `corpPolicyWiring.ts:50-51` whenever `refreshOrgPolicy` succeeds inside
 `refreshReadiness()` (`extension.ts:452-478`). That runs on activation, after every unlock and lock, and at the top
 of Sync Now (`accountCommands.ts:57`). None of these is coordinated with the startup, interval or debounce
-`syncAll(false)` (`syncManager.ts:338`, `:337`, `:179`). So on an ordinary activation with a corporate account and
+`syncAll(BACKGROUND)` (`syncManager.ts:338`, `:337`, `:179`). So on an ordinary activation with a corporate account and
 auto-sync on, two `syncProfile` runs for **one account** can overlap:
 - they share `decryptedByHash`, `converged` and `securityKeyAccounts`;
 - each reads the remote and then writes it, so the second `writeVault` silently discards the first.
@@ -50,7 +50,7 @@ This is the clobber the fail-closed comments at `syncManager.ts:547-558` exist t
 
 These bind the one gate of §5.1 below. Each is a requirement, with the test that proves it.
 
-- **Re-key through the gate.** *Set Sync PIN*'s re-key write and its follow-up sync run through the gate, so a background cycle that read the vault before the re-key cannot overwrite it; test: a PIN change overlapping a blocked background cycle.
+- **Re-key through the gate.** *Set Sync PIN*'s re-key write and its follow-up sync run through the gate, so a background cycle that read the vault before the re-key cannot overwrite it, and the new PIN is saved here before the gate is released (§5.1); test: a PIN change overlapping a blocked background cycle.
 - **A throwing cycle strands nobody.** A cycle's failure is caught inside the driver loop, settles that cycle with a failure outcome and hands off; test: a throwing cycle with a queued manual request.
 - **Scope and trigger survive folding.** A scoped *Sync Now* for one account folded with an all-accounts background request keeps its own scope and trigger through running and reporting: the two queue apart (§5.1); test: a scoped manual request folded with a background one.
 - **A stalled transport: open question for the owner (§4.1).** What a transport that never completes does to the gate is not decided; the requirement is written once the owner has chosen between the two options there. Whatever is chosen, no write overlaps another and dependent work runs on `settled`.
@@ -61,6 +61,11 @@ Today a transport can hang (an unreachable NAS share has no timeout; `ServerTran
 
 - **A. A safe cycle abort.** The cycle carries an abort that the transport honours, and it may fire only before a `writeVault` has started; a write already in flight is never aborted, and the gate stays closed until the aborted cycle's promise has settled, so no two writes of one account overlap. Cost: a signal through `VaultTransport`, a timeout per transport (the folder transport has none), and a new failure mode to test (aborted between read and write). **A bounds only a hang BEFORE `writeVault` starts** (a hung read, an unreachable share at the first access). A hang INSIDE `writeVault` still holds the gate for as long as it lasts, exactly as in B: A cannot abort a write in flight without risking a half-written vault, and it never overlaps a second write. Gain: a hung read or connect stops blocking sync after one bounded time.
 - **B. A bounded wait only, no cycle abort.** Waiters are released at `QUEUED_WAIT_MS`; the gate stays held for as long as the transport hangs, later requests queue behind it and are released at their own ceiling, nothing is written twice, and dependent work waits for `settled`. The requirement is reworded to *waiters bounded, no overlapping write, dependent work on `settled`*; a hung share keeps blocking sync until it returns, as it does today.
+
+A second question depends on the same hang: **what does `await syncNow()` mean when the transport hangs?** §5.1 says both that it waits for `settled` and that it returns `stillRunning` at `QUEUED_WAIT_MS`. Two contracts; not picked:
+
+- **I. It returns at the ceiling.** `await syncNow()` resolves after at most `QUEUED_WAIT_MS` with a `stillRunning` outcome and the toast *Sync is still running*; a caller that needs the finished state (`refreshReadiness()` after a security-key change, `reportTeamRefusals()`) awaits `settled` itself. No caller hangs on a stalled share, but every caller must know the difference.
+- **II. It returns only when the cycle has settled.** `await syncNow()` never returns a partial state, so the dependent callers stay simple; the person's *still running* toast is shown at the ceiling on its own, and a stalled share leaves those callers waiting for as long as it stalls.
 
 Until the owner answers, the build of §5.1 can proceed with B's behaviour, which is today's behaviour plus the bounded wait; A is an addition on top.
 
@@ -74,26 +79,34 @@ Until the owner answers, the build of §5.1 can proceed with B's behaviour, whic
 interface CycleRequest {
   accounts: ReadonlySet<string> | 'all';   // this request's own scope, never widened by another
   trigger: PushTrigger;                    // this request's own trigger; verbose is 'manual' alone
+  operation: { kind: 'sync' } | { kind: 'rekey'; account: StoredAccount; newPin: string };  // the re-key is a gated operation
   waiters: Array<(outcome: CycleOutcome) => void>;
 }
 // One driver owns both:
 private current: CycleRequest | undefined;   // the cycle that is running
-private next: CycleRequest[] = [];           // what arrived while it ran, one entry per distinct (scope, trigger)
+private next: CycleRequest[] = [];           // what arrived while it ran: background requests folded per scope, every other one alone
 ```
 
 - **One entry for everyone.** `syncNow`, `pullAccount`, the debounce, the interval, startup **and `pushAccount`**
   (fixes 2.3) all call `request(…)`. `syncProfile` has no other caller.
-- **One operation, so a request carries no operation type.** Every entry point runs the same two-way `syncProfile`
-  (read the remote, merge, apply locally, write when needed). `pullAccount` is today `syncAll(false, id)` and
+- **Two operations.** Every entry point but one runs the same two-way `syncProfile` (read the remote, merge, apply
+  locally, write when needed). The exception is the *Set Sync PIN* re-key, `{ kind: 'rekey' }`, which the §4 requirement puts
+  behind the gate: the person is asked for the new PIN **before** the request is made (the gate is never held across a
+  dialog); the gated operation then reads the vault under the current credentials, writes it under the new PIN, and
+  **saves the new PIN locally (`keys.savePin`) as its last step, before the gate is released** — so no queued cycle ever
+  meets a vault on the new PIN with this machine still on the old one. If the write succeeded and the local save failed,
+  the outcome is a failure that says exactly that. The follow-up sync is an ordinary request queued after it, trigger
+  `{ while: 'changing the Sync PIN' }`. For the sync operation: `pullAccount` is today `syncAll({ while: 'adding an account' }, id)` and
   `pushAccount` is today `syncProfile(account, transport, false)` — the same cycle, differing only in scope, trigger
   and whether a failure is thrown. The last is a per-waiter property of the outcome (below), not of the request, so
   one request shape serves them all.
 - **`request` never starts a second cycle.**
   - If `current` is empty, it becomes `current` and the driver starts.
-  - Otherwise it goes through a pure `foldRequest(next, incoming)` in `syncIdle.ts`, which folds **only an identical
-    request** — the same scope and the same trigger, in practice the background ticks — by adding its waiters to the entry
-    already queued. Any other request (a click, a command, a different scope) is its own entry, so a scoped *Sync Now*
-    is never widened to all accounts and a push is never labelled with another request's trigger. It returns a promise.
+  - Otherwise it goes through a pure `foldRequest(next, incoming)` in `syncIdle.ts`, which folds **only identical
+    background requests** — the same scope, trigger `BACKGROUND`, operation `sync` — by adding its waiters to the entry
+    already queued. Every other request is its own entry, even an identical one: two `syncNow('A')` run two cycles, each with
+    its own result and toast (O2), a scoped *Sync Now* is never widened to all accounts, and a push is never labelled with
+    another request's trigger. It returns a promise.
 - **The driver is one `async` loop:**
 
   ```ts
@@ -114,7 +127,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran, one e
   never resolved early.
 - **What a waiter receives:** `CycleOutcome = { ran: true, perAccount: Map<id, 'ok' | Error> } | { ran: false, stillRunning: true, settled: Promise<CycleOutcome> }`.
   `settled` resolves when that same cycle really ends.
-  - `syncNow` awaits it, so `await syncNow()` means what its callers already believe (fixes 2.2).
+  - `syncNow` returns according to the contract chosen in §4.1 (second question): at the ceiling, or only on `settled`. The text below that says both is to be read as the pair of options, not as one rule (fixes 2.2).
   - `pushAccount` awaits it and **throws** when its account's entry is an `Error`. This keeps its contract,
     *"reported rather than warned"* (`syncManager.ts:186-192`); the epic-3 ack must not follow a failed push.
 - **A bounded wait, not a bounded cycle**. A transport can hang today (an unreachable NAS share),
@@ -131,7 +144,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran, one e
     call runs once, after completion, not before.
 - **A verbose request that had to queue says so at once:** `Sync is already running — yours will follow it.` One
   information toast, only for `manual`, only when it actually queued.
-- **Many debounce ticks during one cycle still fold into ONE rerun.** They are identical requests (all accounts, background), so they fold; that is today's `rerunWanted` guarantee, kept. The queue is bounded by the distinct (scope, trigger) pairs, at most the accounts times three triggers.
+- **Many debounce ticks during one cycle still fold into ONE rerun.** They are identical background requests (all accounts), so they fold; that is today's `rerunWanted` guarantee, kept. **The queue bound:** at most one background entry per scope (a set of accounts or `all`), plus one entry per outstanding manual, command or re-key request. A `{ while: '…' }` trigger is the label of its own request, not a key that folds, so it adds an entry only for the request that carries it. The second part is bounded by the callers alive at once, and each is released by its cycle or by `QUEUED_WAIT_MS`.
 - **Complexity:** the fold, the failure outcome and the outcome mapping are pure functions in `syncIdle.ts` (the
   module of pure cycle decisions), each with unit tests; `request` and the loop stay under the ceiling.
 
@@ -166,14 +179,14 @@ private next: CycleRequest[] = [];           // what arrived while it ran, one e
 ## 7. Growth budget
 
 - **Per-account keys left behind by an account's removal.** Nothing removes `syncReminder.lastOk.*`, `firstSeen`, `lastReminded` or `orgPolicy.lastOk.*` (`policyHeartbeatKey`, `corpPolicy.ts`) when an account is removed. The new key already goes through `stateKeys.lastPushKey` in the list `wipeAccountData` walks; add the four to it the same way (and `policyHeartbeatKey` from its own module, never by retyping the string). **Owner decision 2026-09-26: clear `orgPolicy.lastOk` in the same place.**
-- **The queue** is `current` plus one entry per distinct (scope, trigger) pair, at most the accounts times three. Waiters are bounded by the callers alive at once, and each is released by its cycle's `finally` or by `QUEUED_WAIT_MS`.
+- **The queue** is `current` plus the bound of §5.1: one background entry per scope, and one entry per outstanding manual, command or re-key request. Waiters are bounded by the callers alive at once, and each is released by its cycle's `finally` or by `QUEUED_WAIT_MS`.
 
 ## 8. Build order
 
 1. **RED — 2.1 and 2.2**: a transport whose `readVault` waits on a deferred; start `pullAccount()`, call `syncNow('A')` while it is blocked, assert that the returned promise is **still pending**, release, then assert: two cycles ran, the second was verbose, only account A was in it, and a summary toast appeared.
 2. **RED — 2.3**: an instrumented transport counts concurrent `readVault`/`writeVault` calls per account; start a background cycle, call `pushAccount(A)` while it is blocked; assert the maximum concurrency for A is 1.
 3. **RED** — one test per requirement of §4.
-4. `foldRequest` (identical requests only), the failure outcome and the outcome mapping in `syncIdle.ts` + tests; the `request` / driver rework; `pushAccount` and the re-key through it.
+4. `foldRequest` (identical background requests only), the failure outcome and the outcome mapping in `syncIdle.ts` + tests; the `request` / driver rework; `pushAccount` and the re-key through it.
 5. `onCycleState` field; `lockStatus.ts` wording + `statusBar.test.ts`; `statusBar.render` gets the real `syncing` value.
 6. The account-removal cleanup of §7.
 7. **Scenario** through the repository's scenario harness (`research/PLAN_scenario_harness_catalogue.md`): save → debounce push → Sync Now; assert the summary names the push and the status-bar model shows `pushed HH:MM`. Catalogued in `research/module_tests.md`; any part the harness cannot drive is listed there as not covered.
@@ -189,7 +202,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran, one e
 | `pushAccount` never overlaps another cycle for its account; it still throws when its push failed or is still running | `syncManager.test.ts` (step 2) |
 | A request arriving during cycle 2 runs in cycle 3, and every waiter resolves exactly once; five debounce ticks cause ONE rerun | `syncManager.test.ts` + `syncIdle.test.ts` (`foldRequest`) |
 | A hung transport releases waiters after `QUEUED_WAIT_MS` (fake clock) and does not cancel the cycle; dependent work runs on `settled`, once | `syncManager.test.ts` |
-| Only identical requests fold; a scoped or manual request queues apart and keeps its scope and trigger | `syncIdle.test.ts` |
+| Only identical background requests fold; a scoped or manual request queues apart and keeps its scope and trigger; two manual requests for one account run two cycles | `syncIdle.test.ts` |
 | The requirements of §4 (the stalled-transport one once the owner has answered §4.1) | `syncManager.test.ts` |
 | Every §5.2 row; locked untouched | `statusBar.test.ts` |
 | Removing an account removes its four other `syncReminder.*` keys and its `orgPolicy.lastOk` key | account-removal test |

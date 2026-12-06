@@ -528,7 +528,7 @@ test('the sync summary says what its numbers count', () => {
   // profiles — one account's vault is one push however much changed inside it — and a number
   // without a unit beside a number with one invites exactly that reading. The sentence is built in
   // `syncSummary.ts` now; `syncSummary.test.ts` holds every row, this keeps the one that was reported.
-  const text = cycleSummary({ applied: 0, pushed: 1, failed: 0, accounts: [{ accountId: 'a1', email: 'me@example.com' }], pushLog: undefined, clock: systemClock });
+  const text = cycleSummary({ applied: 0, pushed: 1, failed: 0, accounts: [{ accountId: 'a1', email: 'me@example.com' }], pushLog: undefined, unrecorded: new Set<string>(), clock: systemClock });
   assert.match(text ?? '', /pushed the vault for 1 profile\(s\)/);
   assert.match(text ?? '', /pulled changes for 0 profile\(s\)/);
 });
