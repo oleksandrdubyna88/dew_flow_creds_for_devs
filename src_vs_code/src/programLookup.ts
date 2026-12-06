@@ -64,3 +64,26 @@ export function spawnProgram(
 function unquoted(text: string): string {
   return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text;
 }
+
+/** The folders of a POSIX system that hold its own tools, in the order a distribution lays them out (`/bin` is a link to `/usr/bin` on most). */
+const POSIX_SYSTEM_FOLDERS: readonly string[] = ['/usr/bin', '/bin'];
+
+/**
+ * The absolute path of a tool that ships with the operating system (`tar`, `chmod`), looked for in the system's own folders and
+ * NEVER in `PATH`: an earlier `PATH` entry (a user-writable folder, a repository's `node_modules/.bin`) holding a program of the same
+ * name would otherwise run in its place (CWE-426). Windows: `<SystemRoot>\System32\<name>.exe` (the root is taken from the
+ * environment only when it is an absolute path). `undefined` when the system folders hold no such file.
+ */
+export function systemProgram(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+  exists: (candidate: string) => boolean = fs.existsSync,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (platform === 'win32') {
+    const root = [env.SystemRoot, env.windir].find((value) => value !== undefined && path.win32.isAbsolute(value)) ?? 'C:\\Windows';
+    const candidate = path.win32.join(root, 'System32', `${name}.exe`);
+    return exists(candidate) ? candidate : undefined;
+  }
+  return POSIX_SYSTEM_FOLDERS.map((folder) => `${folder}/${name}`).find((candidate) => exists(candidate));
+}

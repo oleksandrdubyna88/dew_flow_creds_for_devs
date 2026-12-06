@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { execFile } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 import {
   CredsAction,
@@ -14,7 +14,7 @@ import {
   entryPathIn,
   ridFor,
 } from './credsInstall';
-import { describeError } from './describeError';
+import { unpackArchive } from './archiveExtract';
 import { latestRelease } from './githubReleases';
 
 /**
@@ -186,17 +186,9 @@ async function publishedSum(sumUrl: string): Promise<string | undefined> {
   }
 }
 
-/** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for. */
+/** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for; the system's own, by absolute path (`archiveExtract`). */
 function extract(archive: vscode.Uri, into: vscode.Uri): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile('tar', ['-xf', archive.fsPath, '-C', into.fsPath], (error) => {
-      if (error) {
-        reject(new Error(`could not unpack the download (${describeError(error)})`));
-        return;
-      }
-      resolve();
-    });
-  });
+  return unpackArchive(archive.fsPath, into.fsPath);
 }
 
 /**
@@ -210,9 +202,8 @@ async function makeExecutable(target: vscode.Uri): Promise<void> {
   if (process.platform === 'win32') {
     return;
   }
-  await new Promise<void>((resolve) => {
-    execFile('chmod', ['755', target.fsPath], () => resolve());
-  });
+  // No process at all: the mode is set by the runtime, so no `chmod` of a `PATH` entry can answer (CWE-426).
+  await fs.promises.chmod(target.fsPath, 0o755).catch(() => undefined);
 }
 
 /** What the menu should say and offer, for this product on this machine. */
