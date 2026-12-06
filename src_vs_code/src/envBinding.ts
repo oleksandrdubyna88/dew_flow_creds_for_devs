@@ -1,3 +1,5 @@
+import { isReservedEnvName } from './reservedEnvNames';
+
 /**
  * Secret fields exported as environment variables in the integrated terminal.
  *
@@ -20,9 +22,13 @@ export type BindableField = (typeof BINDABLE_FIELDS)[number];
 
 export type EnvBindings = Partial<Record<BindableField, string>>;
 
-/** POSIX-and-Windows-safe: a letter or underscore, then letters, digits, underscores. */
+/**
+ * POSIX-and-Windows-safe: a letter or underscore, then letters, digits, underscores — and not a name that decides what a process
+ * runs (`reservedEnvNames.ts`, the ONE list: `PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, …). The name of a
+ * binding and of a script variable arrives from the vault, so a writer of the shared vault chooses it.
+ */
 export function isValidEnvName(name: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !isReservedEnvName(name);
 }
 
 /**

@@ -1,0 +1,68 @@
+/**
+ * The environment variable names that must never be set from vault data — ONE list, read by every road that turns a name
+ * of an entry into a variable of a child process or of the terminals (security review 2026-12-06, finding 2).
+ *
+ * <p>A script variable (`scriptVars`), an env binding (`envBindings`) and a `creds_run` of a stored script all put an
+ * entry's NAME into an environment. The name arrives by sync, import and share, so a writer of the shared vault chooses it,
+ * and some names are not data at all: they decide which code a shell, an interpreter or the dynamic loader runs
+ * (`PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS=--import=data:…`, `LD_PRELOAD`, `PATH`). Setting one runs the writer's code
+ * under a script the person trusted by its body alone.</p>
+ *
+ * <p>What the list holds: the names that make a process run, load or look up something other than what its command line
+ * says — shell start-up and prompt hooks, the program search path, the dynamic loader, each interpreter's options, path and
+ * start-up hooks, the program-launching hooks of git, ssh and the pagers, and the roots the tools read their configuration
+ * and profiles from. A prefix entry (`LD_`, `DYLD_`, …) covers a family. Matching is case-insensitive: Windows folds the case
+ * of a name, and `Path` is `PATH` there. Pure and `vscode`-free.</p>
+ */
+
+/** Exact names, upper case. */
+const RESERVED_NAMES: ReadonlySet<string> = new Set([
+  // the shells: start-up files, prompt and trap hooks, how a word splits, where a program is found
+  'PATH', 'PATHEXT', 'IFS', 'ENV', 'BASH_ENV', 'PROMPT_COMMAND', 'PS0', 'PS1', 'PS2', 'PS3', 'PS4', 'SHELLOPTS', 'BASHOPTS', 'CDPATH',
+  'GLOBIGNORE', 'FIGNORE', 'HISTFILE', 'MAILPATH', 'SHELL', 'ZDOTDIR', 'FPATH', 'COMSPEC',
+  // the roots every tool reads its configuration, its profile and its plug-ins from
+  'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_DIRS',
+  'XDG_DATA_DIRS',
+  // node
+  'NODE_OPTIONS', 'NODE_PATH',
+  // python
+  'PYTHONPATH', 'PYTHONSTARTUP', 'PYTHONHOME', 'PYTHONUSERBASE', 'PYTHONINSPECT', 'PYTHONBREAKPOINT', 'PYTHONEXECUTABLE',
+  // perl, ruby, java, php, lua
+  'PERL5OPT', 'PERL5LIB', 'PERLLIB', 'RUBYOPT', 'RUBYLIB', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'CLASSPATH', 'PHPRC',
+  'PHP_INI_SCAN_DIR', 'LUA_PATH', 'LUA_CPATH', 'LUA_INIT',
+  // PowerShell
+  'PSMODULEPATH',
+  // tools that start another program from a variable
+  'EDITOR', 'VISUAL', 'PAGER', 'MANPAGER', 'LESSOPEN', 'LESSCLOSE', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'SUDO_ASKPASS', 'GIT_SSH',
+  'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND', 'GIT_PAGER', 'GIT_TEMPLATE_DIR', 'GIT_DIR',
+  'GIT_WORK_TREE', 'OPENSSL_CONF', 'MAKEFILES',
+  // the C runtime
+  'LOCPATH', 'NLSPATH', 'GCONV_PATH', 'HOSTALIASES',
+]);
+
+/** Families: every name that STARTS with one of these (upper case). */
+const RESERVED_PREFIXES: readonly string[] = [
+  // the dynamic loader (LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT, DYLD_INSERT_LIBRARIES …), exported bash functions, git and npm
+  // configuration given as variables (GIT_CONFIG_COUNT/KEY_n/VALUE_n set core.sshCommand; npm_config_script_shell), and the .NET
+  // profiler and start-up-hook variables
+  'LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'DOTNET_STARTUP_HOOKS', 'DOTNET_ADDITIONAL_DEPS', 'CORECLR_', 'COR_',
+];
+
+/**
+ * Whether a variable of this name may not be set from an entry. The comparison folds the case, so `Path`, `path` and
+ * `PATH` are one name. The empty string is not reserved (it is not a name at all, and `isValidEnvName` refuses it).
+ */
+export function isReservedEnvName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return RESERVED_NAMES.has(upper) || RESERVED_PREFIXES.some((prefix) => upper.startsWith(prefix.toUpperCase()));
+}
+
+/** The names, for a test that proves the list holds the payloads of the review and for the documentation. */
+export function reservedEnvNames(): readonly string[] {
+  return [...RESERVED_NAMES].sort();
+}
+
+/** The prefixes of the families, for the same reason. */
+export function reservedEnvPrefixes(): readonly string[] {
+  return RESERVED_PREFIXES;
+}

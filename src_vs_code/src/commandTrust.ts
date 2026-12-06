@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import { hasOs, osLabel } from './hostShell';
 
 /**
  * Whether a stored terminal command has been vouched for on THIS machine.
@@ -33,6 +34,16 @@ export interface TrustStore {
 }
 
 const KEY = 'credSshManager.trustedCommands';
+
+/**
+ * What a person approves when they allow an entry's OWN line to run on this machine: the line, verbatim and first, and — when the
+ * entry records the system it is written for — that system, because it decides which shell reads the line (the native one pinned, or
+ * the window's default; `hostShell.entryShell`). A synced change of "Runs on" then asks again instead of running an approved
+ * line under another parser (security review 2026-12-06, finding 2). An entry with no system keeps the text it always had.
+ */
+export function commandTrustText(line: string, terminalOs: string | undefined): string {
+  return hasOs(terminalOs) ? `${line}\n\n--- creds: runs on: ${osLabel(terminalOs)}` : line;
+}
 
 /** Identifies one exact command line on one entity — not the entity alone. */
 export function commandFingerprint(entityId: string, line: string): string {
