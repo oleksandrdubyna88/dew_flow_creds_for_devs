@@ -156,8 +156,22 @@ export function world(): World {
   return w;
 }
 
+/**
+ * What a sync cycle asks of its storage. The fake below and a real `StorageManager` (the `unloadRig` view of one) both satisfy
+ * it, so the compiler checks whatever a test hands the cycle; the one conversion to the constructor's class type is in `manager`.
+ */
+export interface CycleStorage {
+  getAccounts(): readonly { accountId: string }[];
+  catchUpWithOtherWindows(also?: readonly string[], only?: readonly string[]): void;
+  changeToken(accountId: string): string;
+  getSnapshot(accountId: string): Promise<unknown>;
+  applySnapshot(accountId: string, snapshot: never): Promise<void>;
+  recordRevision(accountId: string, entityId: string, revision: never): Promise<void>;
+  readonly metadataFault: string | undefined;
+}
+
 /** The storage a cycle is given unless a test passes a real one: the local snapshot `parts` describes, recording into `w`. */
-function fakeStorage(w: World, parts: Parts): object {
+function fakeStorage(w: World, parts: Parts): CycleStorage {
   const localSnapshot = {
     ...emptySnapshot(),
     nodes: parts.localNodes ?? [],
@@ -187,7 +201,9 @@ function fakeStorage(w: World, parts: Parts): object {
 }
 
 /** `realStorage`: a real `StorageManager` in place of the fake one — for a test of what a cycle tells the storage's subscribers (#439). */
-export function manager(w: World, parts: Parts, realStorage?: object): InstanceType<Sync['SyncManager']> {
+export function manager(w: World, parts: Parts, realStorage?: CycleStorage): InstanceType<Sync['SyncManager']> {
+  // The constructor names the class, whose private members no structural type can carry: the checked type is CycleStorage.
+  const storage = (realStorage ?? fakeStorage(w, parts)) as unknown as ConstructorParameters<Sync['SyncManager']>[0];
   const keys = {
     unlock: (): Promise<unknown> => Promise.resolve(parts.key),
     storedPin: (): Promise<string | undefined> =>
@@ -227,7 +243,7 @@ export function manager(w: World, parts: Parts, realStorage?: object): InstanceT
   };
   const transports = { forAccount: (): unknown => transport };
   return new w.mod.SyncManager(
-    (realStorage ?? fakeStorage(w, parts)) as never,
+    storage,
     keys as never,
     transports as never,
     () => undefined,

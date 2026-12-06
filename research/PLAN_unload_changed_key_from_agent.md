@@ -424,7 +424,8 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
   (one entry is silent). Fixed on the storage's one road: `StorageManager.catchUpWithOtherWindows` (`foreignTreeWrites.ts`)
   `touch`es a tree written since the last look as a `foreign` change; *Refresh* (`refreshView`), the start of every sync cycle
   and `changeToken` call it; after the coai gate, also the agent before a key listing and a signature's vault check
-  (`lookElsewhere`), so an idle window needs no Refresh or sync. A `foreign` change, and a signature refused for a gone entry,
+  (`lookElsewhere`), so an idle window needs no Refresh or sync; after the code gate, an account no longer listed (seen
+  before, or a served key's) is told as removed. A `foreign` change, and a signature refused for a gone entry,
   tell even one key that went (`sshAgentOtherWindow.test.ts`, X1-X8; red on the roads before the calls were added).
 
 END OF PLAN

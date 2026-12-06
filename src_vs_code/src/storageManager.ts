@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
-import { APPLY_BEGINS, APPLY_ENDED, FOREIGN_WRITE, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
 import { ForeignTreeWrites } from './foreignTreeWrites';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
@@ -232,13 +232,13 @@ export class StorageManager implements vscode.Disposable {
    * the snapshot.</p>
    */
   changeToken(accountId: string): string {
-    this.catchUpWithOtherWindows([accountId]);
+    this.catchUpWithOtherWindows([], [accountId]);
     return `${this.mutations.get(accountId) ?? 0}.${this.secretsEpoch}`;
   }
 
-  /** What other windows wrote to these profiles' trees (all by default), told now as a `foreign` change: *Refresh*, each sync cycle (#439). */
-  catchUpWithOtherWindows(accountIds = this.getAccounts().map((account) => account.accountId)): void {
-    accountIds.filter((id) => this.foreign.found(id)).forEach((id) => this.touch(id, FOREIGN_WRITE));
+  /** What other windows wrote (to `only` these trees, or all) or removed (also the accounts in `also`), told now as `foreign` changes (#439). */
+  catchUpWithOtherWindows(also: readonly string[] = [], only?: readonly string[]): void {
+    this.foreign.look(this.getAccounts().map((account) => account.accountId), also, only).forEach(([id, scope]) => this.touch(id, scope));
   }
 
   /** THE one road every local write of a profile ends in: it moves the change token and tells the subscribers. */

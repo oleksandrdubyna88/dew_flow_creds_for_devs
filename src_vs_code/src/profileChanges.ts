@@ -49,6 +49,9 @@ export const APPLY_ENDED: ProfileScope = Object.freeze({ apply: 'ended' });
 /** The scope of a tree write another window made, found by a look (#439). */
 export const FOREIGN_WRITE: ProfileScope = Object.freeze({ foreign: true });
 
+/** The scope of a profile no longer listed, found by a look: another window removed the account (#439). */
+export const FOREIGN_REMOVAL: ProfileScope = Object.freeze({ whole: true, foreign: true });
+
 export class ProfileChanges {
   private readonly listeners = new Map<ProfileListener, FaultReporter>();
 

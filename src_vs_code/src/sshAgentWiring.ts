@@ -60,10 +60,11 @@ export function connectAgentToLock(
  */
 export function connectAgentToStorage(
   storage: Pick<StorageManager, 'onDidChangeProfile' | 'catchUpWithOtherWindows'>,
-  sshAgent: Pick<SshAgentManager, 'reconciler' | 'lookElsewhere'>,
+  sshAgent: Pick<SshAgentManager, 'reconciler' | 'lookElsewhere' | 'loadedOf'>,
 ): vscode.Disposable {
   const { reconciler } = sshAgent;
-  sshAgent.lookElsewhere = () => storage.catchUpWithOtherWindows(); // #439: before a key is listed or used, another window's write is looked for
+  // #439: before a key is listed or used, another window's write is looked for — and the removal of an account a served key belongs to
+  sshAgent.lookElsewhere = () => storage.catchUpWithOtherWindows(sshAgent.loadedOf(undefined).map((key) => key.accountId));
   // A failure the reconciler did not catch itself is a decision nobody made: no key stays served on its account.
   return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error)) };
 }
