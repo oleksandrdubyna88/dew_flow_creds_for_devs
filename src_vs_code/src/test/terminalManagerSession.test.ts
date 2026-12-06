@@ -342,3 +342,34 @@ test('F5 a plain Connect does not reuse a tab opened for another target either',
   assert.notEqual(again, first);
   assert.equal(w.created.length, 2);
 });
+
+// ---- the strict `start` request (PLAN_open_terminal_attaches_a_session.md section 16) ------------------------------------------------------
+
+const START_ID = '123e4567-e89b-12d3-a456-426614174000';
+
+test('a start request becomes the last word of the argv: new-session -A, the folder in single quotes, then claude and its id', () => {
+  const w = world();
+
+  w.mod.openSshSessionTerminal(entity(), parts({ request: { ...WORK, start: { program: 'claude', resume: START_ID, folder: '/srv/my app' } } }), place());
+
+  assert.equal(w.created[0].shellArgs?.at(-1), `tmux new-session -A -s work -c '/srv/my app' -- claude --resume ${START_ID}`);
+  assert.deepEqual(w.created[0].sent, [], 'still nothing typed');
+});
+
+test('a start request that was built by hand with attach-only opens no terminal and throws', () => {
+  const w = world();
+
+  assert.throws(() => w.mod.openSshSessionTerminal(entity(), parts({ request: { session: 'work', mode: 'attach-only', start: { program: 'claude' } } }), place()), /checked/);
+  assert.equal(w.created.length, 0);
+});
+
+test('a live tab for the same session is shown whatever start the second call has: nothing new is started', () => {
+  const w = world();
+  w.mod.openSshSessionTerminal(entity(), parts({ request: { ...WORK, start: { program: 'claude' } } }), place());
+
+  const again = w.mod.openSshSessionTerminal(entity(), parts({ request: { ...WORK, start: { program: 'claude', folder: '/srv/other' } } }), place());
+
+  assert.equal(again?.reused, true);
+  assert.equal(w.created.length, 1);
+  assert.equal(w.created[0].shellArgs?.at(-1), 'tmux new-session -A -s work -- claude', 'the tab keeps the command it was opened with');
+});

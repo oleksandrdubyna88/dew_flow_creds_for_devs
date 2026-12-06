@@ -1,6 +1,6 @@
 # PLAN — `creds_open_terminal` attaches a named tmux session, and ssh is that terminal's own process
 
-> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S7 and the POSIX harness `itest:session-terminal` implemented on this branch (extension window, broker action, creds-mcp, the window that asked, the documents); S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
+> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S7, the POSIX harness `itest:session-terminal` and the owner-confirmed `start` request of §16 implemented on this branch (extension window, broker action, creds-mcp, the window that asked, the documents); S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
 > (`src_vs_code/src`: `terminalManager.ts`, `sshConnect.ts`, `sshCommand.ts`, `sshTerminalOwners.ts`, `terminalTitles.ts`,
 > `sshUseActions.ts`, `brokerProtocol.ts`), `creds-mcp` (`src_mcp/src`: `UseTools.cs`, `Program.cs`, `Windows.cs`),
 > `src_broker_client/src/Endpoints.cs`, the generated `contract/mcp-tools-v1.json`, the help in five languages and the
@@ -332,6 +332,55 @@ Decisions above stand. What the rounds after the build changed or added is writt
 - 2026-12-06 security review: the notice the person sees when the terminal opened names the session.
 - 2026-12-06 §8 harness: `itest:session-terminal` is built and wired into CI (`session-terminal-itest.cjs`; the CI job installs `tmux`). It runs the argv of S2 in a pty against a real `sshd -d` and a real `tmux` and holds four endings: a detach ends ssh with 0; attach-only on a missing name ends with a code that is not 0 (tmux's 1); create-or-attach twice reaches one session; a killed connection ends ssh with 255. Seen red once with a wrong remote command. The tmux server of the run is private (`SetEnv TMUX_TMPDIR` of the rig's `sshd`).
 - 2026-12-06 CI of #445: `windowsParsers.test.ts` ("the words buildSshCommand emits for win32 reach the program as the raw values") now holds F1: a key path, jump or pin file with a double quote gets no line and the `whyNoLine` sentence; every other hostile value (a bare injected command, so the single and curly quotes and the `$(...)` subexpression have no double quote) still reaches the program as the raw value and creates no file. The case runs on Windows CI only; its logic was checked by hand on Windows PowerShell 5.1 through WSL interop.
+
+
+- 2026-12-06 owner decision (§16): `start` is added to `creds_open_terminal`: a NEW session starts Claude Code, an existing one is only attached. Built in `sshSessionStart.ts` (TypeScript) and `SessionRule.cs` (C#), with the contract, the tool description, the consent text, the echo, the help in five languages and the changelog. The folder alphabet leaves out `'` and `$` (decision in §16).
+- 2026-12-06 self security review of the `start` road (method: read every place a `start` word travels, then try hostile values on each; the checks below are tests). Findings, none open:
+  - S-1 injection by a field: each word is checked against an alphabet in four places (the window's `validate`, `parseSessionRequest`, `sessionRemoteCommand`, which throws, and the C# rule in `creds-mcp`), and nothing is escaped. Tests: the owner's payloads (`-x`, `a#{pane_id}`, `/tmp/a'b`, `/tmp/$(id)`, a newline, a relative path), every ASCII control character at the start and the middle of a folder, a trailing newline, full-width and Arabic-Indic digits, `__proto__` and unknown fields. The live parity leg of `creds-mcp-itest.cjs` sends the same generated cases to the real `creds-mcp` and to the window's validator and fails on any difference in decision or sentence.
+  - S-2 option injection: `--` ends tmux's options before `claude`, the id is hexadecimal and follows `--resume`, the folder starts with `/` and follows `-c`, the program is one fixed word. No caller word can be read as an option.
+  - S-3 the login shell: ssh sends one argument and the host's shell splits it. The alphabet has no character that any shell family (sh, bash, zsh, fish, csh) reads as syntax, except the space, which is held by single quotes that csh and fish read the same way. The shell family was not measured for fish and csh; the argument does not need it.
+  - S-4 the Windows client (F1): the command holds no `"`. Tests in `sshArgv.test.ts`: no word of the argv holds `"` for win32, for an ssh.exe under `/mnt/c` and for linux; a hostile folder is refused before any argv is built.
+  - S-5 a session already there: tmux ignores the command and `-c` (measured, 3.6); the real-sshd test T6 shows the fake `claude` is started once for two opens. A live tab is shown and nothing is started.
+  - S-6 old windows: an older window ignores `start` and opens the session without Claude Code; `creds-mcp` compares the echo and tells the agent. An older creds refuses the unknown field. Tests in `SessionTerminalTests.cs`.
+  - S-7 leaks: the echo is the checked request only (no key, path of the key, entry name, workspace). The folder is the agent's own value, and the consent text shows it to the person before anything starts.
+  - S-8 accepted limit, for the owner: the consent memory is keyed by account, entry and rungs, not by `start`, so inside a "once every 12 hours" window the person is not asked again for a different folder or id. This is the same as for the session name (§12), and the agent can neither read nor type in the tab. A call that is asked every time (the default) shows the start each time.
+  - S-10 found by the live parity leg: a `start` with two keys that differ only in case (`program` and `Program`) is refused by the SDK's own reader before the rule of `creds-mcp` runs, so its sentence is the SDK's and not the rule's. It is a refusal and nothing is posted, so it is kept out of the same-sentence comparison and has a check of its own (both sides refuse).
+  - S-9 accepted limit: `claude` is found by the host's PATH for `$SHELL -c`, which can be shorter than a login PATH; when it is not found the tab closes with code 127. Said in the help and the changelog.
+- 2026-12-06 owner decision (§16), tests: the work of `start` is in `sshSessionStart.ts` and `SessionRule.cs` and is held by `sshSessionCommand.test.ts`, `sshUseActionsStart.test.ts` (with `sshUseWorld.ts`, the world of the action tests, moved out of `sshUseActions.test.ts` to keep it under the 800-line limit), `terminalManagerSession.test.ts`, `sshArgv.test.ts`, `sessionTerminalHelp.test.ts`, `SessionTerminalTests.cs`, the `start` cases of the parity leg and the rows T5 to T7 of `itest:session-terminal`. T5 to T7 were seen red once, with the `start` taken out of the request: six checks failed.
+
+## 16. Owner-confirmed plan change, 2026-12-06: a strict `start` request
+
+The owner decided (2026-12-06) that a session call may also say what a NEW session runs. It is a change to §4 to §6, made before
+any code of it. Everything above stands; this section adds to it.
+
+- **The field.** `start`, optional, an object, accepted only together with `session` and only when the mode is `create-or-attach`
+  (the default). With `sessionMode: "attach-only"` it is refused: a reconnect never starts anything.
+- **`start.program`**, required: the one word `claude`. An allow-list of one; any other value is refused and the sentence names the legal value.
+- **`start.resume`**, optional: a canonical id, 8-4-4-4-12 hexadecimal digits. Upper case is changed to lower case on both sides, and the
+  lower-case text is what is sent, run and echoed.
+- **`start.folder`**, optional: an absolute POSIX path on the host: it starts with `/`, has 1 to 1024 characters, and every character is
+  a letter, a digit, a space or one of `/ . _ - + @`. Everything else is refused, so a control character, NUL, `#` (tmux formats it in `-c`),
+  `'`, `"`, `$`, a backtick, a backslash, `;`, a newline, a leading `-` and a relative path never reach a host. **Decision: `'` and `$` are NOT
+  allowed.** They would be safe only if the word were quoted correctly for every login shell a host can have, and the one rule that cannot be wrong is
+  an alphabet in which no quoting is ever needed (as for the name, D3). The folder still stands in single quotes in the remote command, for the
+  one character left that a shell splits on, the space.
+- **The remote command** of a call with `start`: `tmux new-session -A -s <name> [-c '<folder>'] -- claude [--resume <id>]`. ssh sends the remote command as
+  ONE argument (`buildSshArgv` puts it after `--`, the destination); the host's sshd hands that text to the account's shell as `$SHELL -c '<text>'`, which
+  splits it into words. So the text is what a shell reads, and it is fixed text plus a checked name, a checked id and a checked folder in single
+  quotes. It holds no `"`, so the Windows command-line refusal of F1 never triggers on it.
+- **Measured, tmux 3.6, this machine.** With `-A` on a session that exists, tmux attaches and does not run the command again (a fake `claude` that logs its
+  start ran once for two opens), and `-c` does not change that session's start directory. `#{pane_id}` in `-c` is expanded by tmux (a format), `$HOME` is not.
+  A folder that does not exist does not fail the call: tmux makes the session and its shell starts in another folder. **Not measured:** other tmux versions.
+- **The answer** echoes the checked request: `start: { program, resume?, folder? }`. `creds-mcp` compares the echo with what it sent; a 200 without it
+  is an older window, answered with a sentence that says Claude Code was not started (the older window has already opened the session: the same limit as D5).
+- **A tab that is already open** for the same entry and session is shown, as before, and nothing is started or changed: `reused` says so.
+- **When `claude` is not installed** on the host, tmux's command ends at once and the session closes with it; the tab closes. This is shown in VS Code, as every
+  later failure is.
+- **The consent text** says that a new session starts Claude Code, with the id and the folder when they were sent.
+- **Not changed:** the gates, `--caller`, the window order, the title of the tab, the reuse key (account, entry, session, target).
+- **Tests, red first:** the allow-list, the id, the folder payloads (`-x`, `a#{pane_id}`, `/tmp/a'b`, `/tmp/$(id)`, a newline, a relative path), `start` with
+  `attach-only`, the Windows client (no `"` in any word), the live parity check of the two validators with generated `start` cases, and the
+  `itest:session-terminal` rows: a new session runs a fake `claude` placed first on the host's PATH, a second open only attaches.
 
 ## Epics
 

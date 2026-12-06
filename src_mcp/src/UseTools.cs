@@ -110,6 +110,18 @@ internal static class UseTools
             terminal's own process: the tab closes when ssh ends, and a call after that opens a new one.
             While a tab for the same entry and session is open, a call shows that tab and opens nothing.
 
+            `start` (optional) says what a NEW session runs. It is accepted only with `session`, and
+            never with `sessionMode: "attach-only"`: a reconnect starts nothing. It is an object:
+            `program` is "claude" (the only program, required), `resume` (optional) is a Claude Code session id
+            of 8-4-4-4-12 hexadecimal digits, and `folder` (optional) is an absolute path on the host of at most
+            1024 letters, digits, spaces and the characters / . _ - + @. The terminal then runs
+            `tmux new-session -A -s <session> -c <folder> -- claude [--resume <resume>]`:
+            a new session starts Claude Code, and an existing session is only attached
+            (`start` does nothing then). When Claude Code is not installed on the host, the new session
+            ends at once and the tab closes. The answer echoes `start` as the window understood it.
+            A window older than `start` opens the session without Claude Code, and the call says so.
+            The person's approval shows what will start.
+
             The answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the
             tab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window
             is one where CredsForDevs runs and holds the entry. It can be another window than yours, and
@@ -331,41 +343,66 @@ internal static class UseTools
         string? session,
         string? sessionMode,
         CancellationToken ct = default,
-        int? window = null)
+        int? window = null,
+        JsonNode? start = null)
     {
         if (string.IsNullOrWhiteSpace(entryId))
         {
             return Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
         }
 
-        if (SessionRule.Refusal(session, sessionMode) is { } refusal)
+        if (SessionRule.Refusal(session, sessionMode, start) is { } refusal)
         {
             return Failure(refusal, HintFor("invalid_request"));
         }
 
-        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode), ct, WindowFor(session, window));
-        return reply is null ? NoWindowFailure() : TerminalAnswer(reply, session);
+        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, start), ct, WindowFor(session, window));
+        return reply is null ? NoWindowFailure() : TerminalAnswer(reply, session, start);
     }
 
-    /// <summary>The answer to a terminal call: a refusal in the window's words, an old window's plain shell named as one, or the window's own body.</summary>
-    internal static string TerminalAnswer(BrokerReply reply, string? session)
+    /// <summary>
+    /// The answer to a terminal call: a refusal in the window's words, an old window's plain shell named as one, a window that knows
+    /// <c>session</c> and not <c>start</c> named as one, or the window's own body.
+    /// </summary>
+    internal static string TerminalAnswer(BrokerReply reply, string? session, JsonNode? start = null)
     {
         if (reply.Status != 200)
         {
             return Refused(reply);
         }
 
-        return session is not null && !SessionRule.Echoes(reply.Body, session)
-            ? Failure(SessionRule.OldWindowError, SessionRule.OldWindowHint)
+        if (session is not null && !SessionRule.Echoes(reply.Body, session))
+        {
+            return Failure(SessionRule.OldWindowError, SessionRule.OldWindowHint);
+        }
+
+        return SessionRule.Normalised(start) is { } sent && !SessionRule.EchoesStart(reply.Body, sent)
+            ? Failure(SessionRule.OldWindowStartError, SessionRule.OldWindowHint)
             : reply.Body;
     }
 
-    /// <summary>The terminal body, field by field: the entry, then the session and its mode only when they were sent. Its own method so the SET of keys is a unit test.</summary>
-    internal static string TerminalBody(BrokerContract contract, CallerRecord caller, string entryId, string? session, string? sessionMode)
+    /// <summary>
+    /// The terminal body, field by field: the entry, then the session, its mode and its start only when they were sent. The start is the
+    /// normalised one (the id in lower case). Its own method so the SET of keys is a unit test.
+    /// </summary>
+    internal static string TerminalBody(BrokerContract contract, CallerRecord caller, string entryId, string? session, string? sessionMode, JsonNode? start = null)
     {
-        var fields = new Dictionary<string, string> { ["entry"] = entryId };
-        Put(fields, "session", session);
-        Put(fields, "sessionMode", sessionMode);
+        var fields = new List<KeyValuePair<string, JsonNode>> { new("entry", JsonValue.Create(entryId)) };
+        if (session is not null)
+        {
+            fields.Add(new("session", JsonValue.Create(session)));
+        }
+
+        if (sessionMode is not null)
+        {
+            fields.Add(new("sessionMode", JsonValue.Create(sessionMode)));
+        }
+
+        if (SessionRule.Normalised(start) is { } wire)
+        {
+            fields.Add(new("start", wire));
+        }
+
         return Bodies.Compose(fields, caller, contract);
     }
 

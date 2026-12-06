@@ -11,7 +11,11 @@
 //   T2  attach-only on a name that is not there: ssh ends with a code that is not 0 (tmux's 1), and no session was made;
 //        its control: attach-only on a name that IS there attaches and detaches with 0, so T2 is not a command that always fails;
 //   T3  create-or-attach twice on one name reaches the SAME session: the second login sees what the first typed, and there is still one;
-//   T4  the connection is killed (the one `sshd -d` is killed): ssh ends with 255, and the session survives on the host.
+//   T4  the connection is killed (the one `sshd -d` is killed): ssh ends with 255, and the session survives on the host;
+//   T5  a NEW session with `start` runs `claude` (a fake one, placed first on the host's PATH, that logs its arguments and its folder) with
+//        `--resume <id>` in the folder, a folder with a space in its name;
+//   T6  a second open of the same session with the same `start` only attaches: the fake is not started again, and still one session;
+//   T7  a new session with `start` of the program alone runs `claude` with no argument.
 //
 // The words of the argv are the product's own. The harness adds only `-F <empty file>` in front (the person's ~/.ssh/config must not change a
 // leg) and an entry whose key and pin are the rig's. Each login has its own `sshd -d` (it serves ONE connection), which sets `TMUX_TMPDIR`
@@ -81,7 +85,12 @@ async function makeRig(scope) {
   const dir = ownedDir(scope, 'sessterm', { parent: shortSocketRoot() });
   const tmuxDir = path.join(dir, 'tmux');
   fs.mkdirSync(tmuxDir, { recursive: true, mode: 0o700 });
-  const rig = { scope, dir, tmuxDir, key: path.join(dir, 'user_key'), hostKey: path.join(dir, 'host_key'), config: path.join(dir, 'ssh_config'), logins: 0 };
+  const fakeBin = path.join(dir, 'fakebin');
+  fs.mkdirSync(fakeBin, { mode: 0o700 });
+  const startLog = path.join(dir, 'claude-starts.log');
+  // The host's `claude`: it says that it ran, logs its arguments and its folder, and stays (a program that ended would close the session).
+  fs.writeFileSync(path.join(fakeBin, 'claude'), `#!/bin/sh\nprintf 'args=%s|cwd=%s\\n' "$*" "$(pwd)" >> '${startLog}'\nprintf 'FAKE-CLAUDE-UP\\n'\nexec sleep 600\n`, { mode: 0o700 });
+  const rig = { scope, dir, tmuxDir, fakeBin, startLog, key: path.join(dir, 'user_key'), hostKey: path.join(dir, 'host_key'), config: path.join(dir, 'ssh_config'), logins: 0 };
   for (const file of [rig.key, rig.hostKey]) {
     const failed = await keygen(file);
     check(`the throwaway key ${path.basename(file)} was generated`, failed === undefined, failed);
@@ -134,7 +143,7 @@ async function login(rig, product, request) {
   rig.logins += 1;
   const sshdDir = path.join(rig.dir, `sshd-${rig.logins}`);
   fs.mkdirSync(sshdDir, { recursive: true });
-  const started = await startSshd(rig.scope, sshdDir, rig.hostKey, path.join(rig.dir, 'authorized'), [`SetEnv TMUX_TMPDIR=${rig.tmuxDir}`]);
+  const started = await startSshd(rig.scope, sshdDir, rig.hostKey, path.join(rig.dir, 'authorized'), [`SetEnv TMUX_TMPDIR=${rig.tmuxDir} PATH=${rig.fakeBin}:/usr/local/bin:/usr/bin:/bin`]);
   if (started.failure !== undefined) {
     check(`the sshd of login ${rig.logins} started`, false, started.failure);
     return undefined;
@@ -225,6 +234,32 @@ async function killedConnection(rig, product) {
   check('T4: and the session survives on the host (tmux is not the connection)', sessionsOf(rig).some((line) => line.startsWith('itest-b ')), JSON.stringify(sessionsOf(rig)));
 }
 
+/** The lines the fake `claude` logged: one per start. */
+const startsOf = (rig) => (fs.existsSync(rig.startLog) ? fs.readFileSync(rig.startLog, 'utf8').split('\n').filter((line) => line !== '') : []);
+
+/** T5 and T6: a new session runs the fake `claude` in the folder, and a second open of it only attaches. */
+async function startLegs(rig, product) {
+  const folder = path.join(rig.dir, 'work dir');
+  fs.mkdirSync(folder);
+  const id = '123e4567-e89b-12d3-a456-426614174000';
+  const request = { session: 'itest-c', mode: 'create-or-attach', start: { program: 'claude', resume: id, folder } };
+  console.log(`record (T5) the remote command is ${JSON.stringify(product.sessionRemoteCommand(request))}`);
+  const first = await attachAndDetach(rig, product, request, { wait: /FAKE-CLAUDE-UP/ });
+  check('T5: the new session ended its login with 0 on a detach', first.code === 0, JSON.stringify(first.code));
+  check('T5: the fake claude ran once, with --resume and the id, in the folder (the one with a space)', JSON.stringify(startsOf(rig)) === JSON.stringify([`args=--resume ${id}|cwd=${folder}`]), JSON.stringify(startsOf(rig)));
+  const before = sessionsOf(rig).filter((line) => line.startsWith('itest-c '));
+
+  const second = await attachAndDetach(rig, product, request, { wait: /FAKE-CLAUDE-UP/ });
+  check('T6: the second open ended with 0', second.code === 0, JSON.stringify(second.code));
+  check('T6: and it SAW the program of the first (the same session)', /FAKE-CLAUDE-UP/.test(second.out));
+  check('T6: the fake claude was NOT started again', startsOf(rig).length === 1, JSON.stringify(startsOf(rig)));
+  check('T6: there is still one session of that name, the same one', before.length === 1 && JSON.stringify(sessionsOf(rig).filter((line) => line.startsWith('itest-c '))) === JSON.stringify(before), JSON.stringify(sessionsOf(rig)));
+
+  const bare = await attachAndDetach(rig, product, { session: 'itest-d', mode: 'create-or-attach', start: { program: 'claude' } }, { wait: /FAKE-CLAUDE-UP/ });
+  check('T7: a new session with the program alone ended its login with 0 on a detach', bare.code === 0, JSON.stringify(bare.code));
+  check('T7: and the fake claude ran with no argument', startsOf(rig).length === 2 && startsOf(rig)[1].startsWith('args=|cwd='), JSON.stringify(startsOf(rig)));
+}
+
 harnessScope.run(async (scope) => {
   if (process.platform === 'win32') {
     console.log('SKIP  the session terminal harness needs sshd, tmux and a pty: POSIX only');
@@ -245,6 +280,7 @@ harnessScope.run(async (scope) => {
   await createThenAttach(rig, product);
   await attachOnly(rig, product);
   await killedConnection(rig, product);
+  await startLegs(rig, product);
   console.log(fails === 0 ? '\nall checks passed' : `\n${fails} check(s) failed`);
   return fails === 0 ? 0 : 1;
 });

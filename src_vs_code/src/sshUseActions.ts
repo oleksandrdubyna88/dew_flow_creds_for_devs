@@ -28,7 +28,7 @@ import { E3_INHERITED_DROP, envWithout, hasAgentSocket, sshSpawnLaunch } from '.
 import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
-import { SessionRequest, parseSessionRequest } from './sshSessionCommand';
+import { SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
 import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
 import { WslRelayManager } from './wslRelayManager';
 import { EntityMetadata } from './types';
@@ -537,16 +537,24 @@ function connectOptionsOf(deps: SshUseDeps, ctx: UseActionContext, entity: Entit
   };
 }
 
-/** The two optional fields of the terminal body, checked by the one rule (`sshSessionCommand.ts`). `body` is any JSON the client sent. */
+/** The three optional fields of the terminal body, checked by the one rule (`sshSessionCommand.ts`). `body` is any JSON the client sent. */
 function sessionOf(body: unknown): ReturnType<typeof parseSessionRequest> {
-  const fields = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; sessionMode?: unknown };
-  return parseSessionRequest(fields.session, fields.sessionMode);
+  const fields = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; sessionMode?: unknown; start?: unknown };
+  return parseSessionRequest(fields.session, fields.sessionMode, fields.start);
 }
 
 /** The one dialog text of a session call, in both modes (§6.4). The name is of the checked alphabet, so it needs no escaping. */
 function sessionSummary(request: SessionRequest): string {
   const when = request.mode === 'attach-only' ? 'only if it exists' : 'created if it is not there';
-  return `open an interactive SSH terminal in VS Code and attach the tmux session "${request.session}" (${when})`;
+  const head = `open an interactive SSH terminal in VS Code and attach the tmux session "${request.session}" (${when})`;
+  return request.start === undefined ? head : `${head}; a new session starts Claude Code${startDetail(request.start)}; an existing session is only attached`;
+}
+
+/** The id and the folder of a start, in the words of the consent text: ` resuming "<id>" in "<folder>"`, each only when it was sent. Both are of the checked alphabet. */
+function startDetail(start: SessionStart): string {
+  const resume = start.resume === undefined ? '' : ` resuming "${start.resume}"`;
+  const folder = start.folder === undefined ? '' : ` in "${start.folder}"`;
+  return `${resume}${folder}`;
 }
 
 /**
@@ -562,6 +570,7 @@ function sessionAnswer(deps: SshUseDeps, request: SessionRequest, landed: Sessio
     opened: true,
     session: request.session,
     sessionMode: request.mode,
+    ...(request.start === undefined ? {} : { start: request.start }),
     reused: landed.reused,
     terminal: landed.label,
     window: (deps.windowInfo ?? defaultWindowInfo)(),
@@ -595,7 +604,11 @@ function openedMessage(entityName: string, entity: EntityMetadata, request: Sess
 
 /** What the terminal does with the session, in the words of the consent text: attach it, creating it, or only attach. */
 function sessionSentence(request: SessionRequest): string {
-  return request.mode === 'attach-only' ? `attaches the tmux session "${request.session}" (only if it exists)` : `attaches the tmux session "${request.session}" (created if it is not there)`;
+  if (request.mode === 'attach-only') {
+    return `attaches the tmux session "${request.session}" (only if it exists)`;
+  }
+  const then = request.start === undefined ? '' : ', and then starts Claude Code';
+  return `attaches the tmux session "${request.session}" (created if it is not there${then})`;
 }
 
 /**

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace CredsMcp;
 
@@ -28,13 +29,26 @@ internal static class SessionRule
     internal const string OldWindowError =
         "A terminal opened, but it is a plain shell and not the tmux session: that window's CredsForDevs is older than the session argument.";
 
+    internal const string StartNeedsSession = "start needs session.";
+    internal const string StartAttachOnly = "start cannot be used with sessionMode \"attach-only\": a reconnect never starts anything.";
+    internal const string StartBadShape = "start must be an object with the fields program, resume and folder only.";
+    internal const string StartBadProgram = "start.program must be \"claude\".";
+    internal const string StartBadResume = "start.resume must be a session id: 8-4-4-4-12 hexadecimal digits.";
+    internal const string StartBadFolder =
+        "start.folder must be an absolute path on the host: it starts with \"/\", has 1 to 1024 characters, and uses only letters, digits, spaces and these characters: / . _ - + @";
+
+    internal const string OldWindowStartError =
+        "A terminal opened and attached the tmux session, but that window's CredsForDevs is older than the start argument, so Claude Code was not started.";
+
+    internal const int FolderMax = 1024;
+
     internal const string OldWindowHint = "Ask the person to update the CredsForDevs extension and to close that terminal, then call again.";
 
     /// <summary>
     /// The sentence that refuses the two optional arguments, or null when they may be sent. A null argument is "not sent";
     /// an empty or blank text is sent and wrong. The name is judged first, then the mode, then a mode that stands alone.
     /// </summary>
-    internal static string? Refusal(string? session, string? sessionMode)
+    internal static string? Refusal(string? session, string? sessionMode, JsonNode? start = null)
     {
         if (session is not null && !IsName(session))
         {
@@ -46,7 +60,84 @@ internal static class SessionRule
             return BadMode;
         }
 
-        return session is null && sessionMode is not null ? ModeNeedsSession : null;
+        return session is null && sessionMode is not null ? ModeNeedsSession : StartRefusal(session, sessionMode, start);
+    }
+
+    /// <summary>
+    /// The sentence that refuses <c>start</c>, or null. Judged in the window's order: a session to start in, a mode that starts, the shape, the
+    /// program, the id, the folder. A null node is "not sent"; inside the object a null is sent and wrong.
+    /// </summary>
+    private static string? StartRefusal(string? session, string? sessionMode, JsonNode? start)
+    {
+        if (start is null)
+        {
+            return null;
+        }
+
+        if (session is null)
+        {
+            return StartNeedsSession;
+        }
+
+        if (sessionMode == AttachOnly)
+        {
+            return StartAttachOnly;
+        }
+
+        return start is JsonObject fields && fields.All(pair => pair.Key is "program" or "resume" or "folder") ? FieldsRefusal(fields) : StartBadShape;
+    }
+
+    private static string? FieldsRefusal(JsonObject fields)
+    {
+        if (TextOf(fields, "program") != "claude")
+        {
+            return StartBadProgram;
+        }
+
+        if (fields.ContainsKey("resume") && !IsResumeId(TextOf(fields, "resume")))
+        {
+            return StartBadResume;
+        }
+
+        return fields.ContainsKey("folder") && !IsFolder(TextOf(fields, "folder")) ? StartBadFolder : null;
+    }
+
+    /// <summary>The text of a field, or null when it is missing, null, or not text.</summary>
+    private static string? TextOf(JsonObject fields, string key) =>
+        fields.TryGetPropertyValue(key, out var node) && node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>8-4-4-4-12 hexadecimal digits, ASCII only.</summary>
+    private static bool IsResumeId(string? text) =>
+        text is { Length: 36 }
+        && text.Select((c, i) => i is 8 or 13 or 18 or 23 ? c == '-' : char.IsAsciiHexDigit(c)).All(ok => ok);
+
+    /// <summary>An absolute path of letters, digits, spaces and `/ . _ - + @`, 1 to 1024 characters. Checked character by character.</summary>
+    private static bool IsFolder(string? text) =>
+        text is { Length: >= 1 and <= FolderMax } && text[0] == '/' && text.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '_' or '+' or '@' or '/' or '-');
+
+    /// <summary>
+    /// The start as it goes on the wire and as the window must echo it: the program, the id in lower case, the folder, each only when it was sent.
+    /// Call only after <see cref="Refusal"/> passed.
+    /// </summary>
+    internal static JsonObject? Normalised(JsonNode? start)
+    {
+        if (start is not JsonObject fields)
+        {
+            return null;
+        }
+
+        var wire = new JsonObject { ["program"] = "claude" };
+        if (TextOf(fields, "resume") is { } resume)
+        {
+            wire["resume"] = resume.ToLowerInvariant();
+        }
+
+        if (TextOf(fields, "folder") is { } folder)
+        {
+            wire["folder"] = folder;
+        }
+
+        return wire;
     }
 
     private static bool IsName(string text) =>
@@ -74,4 +165,28 @@ internal static class SessionRule
             return false;
         }
     }
+
+    /// <summary>
+    /// Whether a 200 answer to a call with <c>start</c> carries it back: an object with exactly the fields that were sent (see
+    /// <see cref="Normalised"/>) and the same texts. A window older than the argument ignores it and says nothing of it.
+    /// </summary>
+    internal static bool EchoesStart(string body, JsonObject sent)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("start", out var echoed)
+                && echoed.ValueKind == JsonValueKind.Object
+                && SameFields(echoed, sent);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool SameFields(JsonElement echoed, JsonObject sent) =>
+        echoed.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(sent.Select(p => p.Key).Order())
+        && sent.All(pair => echoed.GetProperty(pair.Key) is { ValueKind: JsonValueKind.String } text && text.GetString() == pair.Value!.GetValue<string>());
 }

@@ -5870,13 +5870,24 @@ flowchart LR
     action --> answer["{ opened, session, sessionMode,<br/>reused, terminal, window }"]
 ```
 
-- **The name is the only text of the caller's that reaches the remote command**, so it is checked against an alphabet and never escaped:
+- **The name (and, since the change of 2026-12-06, each field of `start`) is the only text of the caller's that reaches the remote command**
   `sshSessionCommand.ts` (`parseSessionRequest`: 1 to 64 of letters, digits, `_` and `-`, no leading `-`; three fixed sentences) and
   `sessionRemoteCommand` (`tmux new-session -A -s <name>`, or `tmux attach-session -t '=<name>'`, where `=` makes the match exact and the single quotes keep zsh from expanding a word that starts with `=`; it checks the name and the mode again and throws, so no hand-built request reaches the remote shell). The
   argv is `buildSshArgv` (`sshCommand.ts`) with `remote = { command, tty: true }` and no quote added, and its program comes from
   `spawnableSshProgram` (`sshProgram.ts`), so a program is absolute or refused: a spawn on Windows never searches the current folder.
   `creds-mcp` writes the same rule a second time (`SessionRule.cs`), because the two binaries ship on their own clocks; the window
   checks it again before any dialog.
+- **`start` says what a NEW session runs** (owner-confirmed change of 2026-12-06, plan §16; `sshSessionStart.ts`). Optional, an object, accepted only
+  with `session` and only with `create-or-attach`. `program` is the one word `claude`; `resume` is an id of 8-4-4-4-12 hexadecimal digits (upper case
+  becomes lower case); `folder` is an absolute path of letters, digits, spaces and `/ . _ - + @`, 1 to 1024 characters. Nothing of it is escaped: the
+  alphabet leaves out every character a shell, tmux or an option reads (`#` is a tmux format in `-c`; `'`, `"`, `$`, a backtick and a backslash are shell
+  syntax), so a login shell of any kind reads the words the same way. The command is `tmux new-session -A -s <name> [-c '<folder>'] -- claude [--resume <id>]`:
+  ssh sends it as one argument and the host's sshd gives that text to the account's shell (`$SHELL -c`), which splits it; the folder stands in single
+  quotes only because of the space, and the text has no `"`, so the Windows command-line refusal never meets it. With `-A` on a session that exists tmux
+  attaches and runs nothing (the fake `claude` of `itest:session-terminal` starts once for two opens). `sessionRemoteCommand` checks `start` again and throws
+  for a hand-built one. The consent text says that a new session starts Claude Code (with the id and the folder); the answer echoes `start`, which is how
+  `creds-mcp` knows the window is new enough. A tab that is already open is shown and nothing is started. The person's consent setting for the entry covers a
+  start as it covers a session name: `start` adds no gate.
 - **A terminal's identity is (account, entry, session)** (`sshTerminalOwners.ts`). A plain Connect never finds a session terminal and a
   session call never finds a Connect terminal; the password road never closes one. A terminal with an exit status is never reused. The
   lookup and the creation of one identity are one turn (`runOnePerIdentity`), so two overlapping calls make one terminal. The title is

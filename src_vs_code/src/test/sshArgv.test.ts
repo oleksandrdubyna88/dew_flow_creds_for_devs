@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, whyNoLine, withAcceptNew } from '../sshCommand';
 import { NO_SSH_TO_SPAWN, builtInOpenSsh } from '../sshProgram';
 import { EntityMetadata } from '../types';
+import { parseSessionRequest, sessionRemoteCommand } from '../sshSessionCommand';
 import { lineWords } from './lineWords';
 
 // S2 of PLAN_open_terminal_attaches_a_session.md, the cornerstone: `buildSshArgv` is the argv form of the typed line.
@@ -296,4 +297,32 @@ test('F1 a path with no double quote is accepted for every client, and a typogra
 test('F1 without a double quote anywhere the sentence of no host stays what it was', () => {
   assert.match(whyNoLine(entity({ host: undefined, name: 'prod' }), 'linux', {}), /no host|host/iu);
   assert.doesNotMatch(whyNoLine(entity({ host: undefined, name: 'prod' }), 'linux', {}), /double quote/u);
+});
+
+// ---- the strict `start` request (PLAN_open_terminal_attaches_a_session.md section 16) ------------------------------------------------------
+
+test('the remote command of a start request has no double quote, so a Windows client is given it and the argv ends with it as ONE word', () => {
+  const command = sessionRemoteCommand({ session: 'work', mode: 'create-or-attach', start: { program: 'claude', resume: '123e4567-e89b-12d3-a456-426614174000', folder: '/srv/my app' } });
+  assert.ok(!command.includes('"'), command);
+
+  for (const [platform, program] of [['win32', undefined], ['linux', '/mnt/c/Windows/System32/OpenSSH/ssh.exe'], ['linux', undefined]] as const) {
+    const argv = buildSshArgv(entity(), platform, {
+      ...(program === undefined ? {} : { program }),
+      pathValue: WIN_PATH,
+      exists: everythingExists,
+      remote: { command, tty: true },
+    });
+    assert.equal(argv.ok, true, `${platform} ${program}`);
+    if (argv.ok) {
+      assert.equal(argv.args.at(-1), command, 'the command is the last word, whole');
+      assert.ok(argv.args.every((word) => !word.includes('"')), `${platform}: no word of the argv holds a double quote`);
+    }
+  }
+});
+
+test('the hostile folders of the review never reach the argv: the request is refused before a word is made, and a hand-built one throws', () => {
+  for (const folder of ['-x', 'a#{pane_id}', "/tmp/a'b", '/tmp/$(id)', '/tmp/a\nb', 'tmp/a', '/tmp/a"b']) {
+    assert.equal(parseSessionRequest('work', undefined, { program: 'claude', folder }).ok, false, folder);
+    assert.throws(() => sessionRemoteCommand({ session: 'work', mode: 'create-or-attach', start: { program: 'claude', folder } }), /checked/, folder);
+  }
 });

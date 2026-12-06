@@ -906,7 +906,7 @@ async function windowOrderLeg() {
 }
 
 /** How many checks {@link sessionRuleParityLeg} owns before its own contribution assertion. */
-const EXPECTED_PARITY_CHECKS = 5;
+const EXPECTED_PARITY_CHECKS = 7;
 
 /**
  * Every pair of (session, sessionMode) the parity level sends to both sides. Built by rule and not typed out as a list of verdicts: the
@@ -930,6 +930,42 @@ function sessionRuleCases() {
       cases.push({ session, sessionMode });
     }
   }
+  return [...cases, ...startCases(modes)];
+}
+
+/** A start whose two keys differ only in case. */
+const SAME_KEY_TWICE = JSON.parse('{"program":"claude","Program":"claude"}');
+
+/** The parity cases of `start` (section 16 of the plan): the places it may stand, its shape, and each of its three fields by rule. */
+function startCases(modes) {
+  const good = { program: 'claude' };
+  const id = '123e4567-e89b-12d3-a456-426614174000';
+  const cases = [];
+  for (const sessionMode of modes) {
+    for (const session of [undefined, 'work', 'a b']) {
+      cases.push({ session, sessionMode, start: good });
+    }
+  }
+  for (const start of ['claude', 7, true, [], [good], {}, { ...good, args: ['--x'] }, { ...good, env: {} }, { ...good, '': 'x' }, { resume: id }, { folder: '/a' }]) {
+    cases.push({ session: 'work', start });
+  }
+  for (const program of ['claude', 'Claude', 'CLAUDE', 'claude ', ' claude', 'claude\n', 'claude\u0000', 'bash', 'sh', 'codex', '', 'claude;id', 'claude --x', null, 1, true, ['claude'], { program: 'claude' }]) {
+    cases.push({ session: 'work', start: { program } });
+  }
+  const ids = [id, id.toUpperCase(), '', id.slice(1), `${id}0`, `${id}\n`, ` ${id}`, id.replace(/-/g, ''), id.replace('e', 'g'), 'ｅ23e4567-e89b-12d3-a456-426614174000', `${id.slice(0, -1)}\u0660`, `${id};id`, '$(id)', null, 7, true, {}, [id]];
+  for (let at = 0; at < id.length; at += 1) {
+    ids.push(`${id.slice(0, at)}-${id.slice(at + 1)}`, `${id.slice(0, at)}G${id.slice(at + 1)}`);
+  }
+  for (const resume of ids) {
+    cases.push({ session: 'work', start: { program: 'claude', resume } });
+  }
+  const folders = ['/', '/a', '/srv/my app', '/opt/a-b_c.d+e@f', `/${'a'.repeat(1023)}`, `/${'a'.repeat(1024)}`, '', ' ', 'a', '-x', 'a#{pane_id}', './a', '~/a', 'C:\\Users\\me', '/tmp/a\n', '/tmp/café', '/tmp/работа', '/tmp/😀', '//', '/a/../b', null, 7, true, {}, ['/a']];
+  for (let code = 0; code < 128; code += 1) {
+    folders.push(`/a${String.fromCharCode(code)}b`, `${String.fromCharCode(code)}/a`);
+  }
+  for (const folder of folders) {
+    cases.push({ session: 'work', start: { program: 'claude', folder } });
+  }
   return cases;
 }
 
@@ -952,13 +988,19 @@ async function sessionRuleParityLeg() {
     const args = { entry: 'e-1' };
     if (c.session !== undefined) args.session = c.session;
     if (c.sessionMode !== undefined) args.sessionMode = c.sessionMode;
+    if (c.start !== undefined) args.start = c.start;
     return args;
   };
-  const requests = [...HANDSHAKE, ...cases.map((c, i) => ({ jsonrpc: '2.0', id: 1000 + i, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: asked(c) } })), { jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: { entry: 'e-1', session: 'ok' } } }];
+  const requests = [...HANDSHAKE, ...cases.map((c, i) => ({ jsonrpc: '2.0', id: 1000 + i, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: asked(c) } })), { jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: { entry: 'e-1', session: 'ok' } } }, { jsonrpc: '2.0', id: 998, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: { entry: 'e-1', session: 'ok', start: SAME_KEY_TWICE } } }];
   const said = await speak(env, requests, 5000);
 
   const noWindow = JSON.parse(replyText(said, 999) || '{}').error;
   check('a good name reaches the "no window" answer, so that answer is how "accepted" is read', typeof noWindow === 'string' && noWindow.length > 0 && !noWindow.startsWith('session'), replyText(said, 999).slice(0, 200));
+
+  // Two keys that differ only in case: the SDK's own reader refuses the argument before our rule runs, so its sentence differs from the window's.
+  // That is a safe refusal (nothing is posted), so it is not part of the same-sentence comparison; both sides must refuse it.
+  const caseTwin = replyText(said, 998);
+  check('a start with two keys that differ only in case is refused by both sides (the sentence of creds-mcp is the SDK\'s)', !window.validate({ entry: 'e-1', session: 'ok', start: SAME_KEY_TWICE }).ok && caseTwin !== '' && !caseTwin.includes(noWindow), caseTwin.slice(0, 200));
 
   const decisionOfWindow = (c) => {
     const checked = window.validate(asked(c));
@@ -967,7 +1009,8 @@ async function sessionRuleParityLeg() {
   const decisionOfBinary = (id) => {
     const text = replyText(said, id);
     if (text === '') return `(no answer)`;
-    const error = JSON.parse(text).error;
+    // An answer that is not JSON is the SDK's own refusal of the arguments (it never reached our rule): a difference to report, not a crash.
+    const error = text.startsWith('{') ? JSON.parse(text).error : `(sdk: ${text.slice(0, 80)})`;
     return error === undefined || error === noWindow ? null : error;
   };
 
@@ -984,7 +1027,10 @@ async function sessionRuleParityLeg() {
   check(`the window and creds-mcp decide the same for all ${cases.length} cases, with the same sentence`, differ.length === 0, `${differ.length} differ; first: ${differ[0] ?? ''}`.slice(0, 600));
   check('the cases are not all one verdict: some pass and some are refused', accepted >= 20 && refused >= 100, `${accepted} accepted, ${refused} refused`);
   const sentences = new Set(cases.map(decisionOfWindow).filter((s) => s !== null));
-  check('and all three refusal sentences were exercised', sentences.size === 3, [...sentences].join(' | ').slice(0, 300));
+  check('and all nine refusal sentences were exercised (three of the name and the mode, six of start)', sentences.size === 9, [...sentences].join(' | ').slice(0, 600));
+  const starts = cases.filter((c) => c.start !== undefined);
+  const startAccepted = starts.filter((c) => decisionOfWindow(c) === null).length;
+  check(`the ${starts.length} start cases are not one verdict either: some pass and some are refused`, startAccepted >= 10 && starts.length - startAccepted >= 150, `${startAccepted} accepted of ${starts.length}`);
   check('a name of exactly 64 passes and one of 65 is refused, on both sides', decisionOfWindow({ session: 'a'.repeat(64) }) === null && decisionOfWindow({ session: 'a'.repeat(65) }) !== null && decisionOfBinary(1000 + cases.findIndex((c) => c.session === 'a'.repeat(64) && c.sessionMode === undefined)) === null, '');
   check('the session-rule parity level contributed every check it owns', checksRun - before === EXPECTED_PARITY_CHECKS, `ran ${checksRun - before} of ${EXPECTED_PARITY_CHECKS}`);
 }

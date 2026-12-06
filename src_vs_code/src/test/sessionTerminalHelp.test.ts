@@ -60,3 +60,22 @@ test('S7 code gate: the help says that opened means a started process, not a con
     assert.ok((section(language, 'usage').match(/"-"/gu) ?? []).length >= 2, `${language}: the dash is named in the alphabet and again as a first character`);
   }
 });
+
+// ---- the strict `start` request (PLAN_open_terminal_attaches_a_session.md section 16) ------------------------------------------------------
+
+test('S7 start: the help says in every language that a NEW session starts Claude Code with start, what its three fields are, and that an existing session is only attached', () => {
+  for (const language of HELP_LANGUAGES) {
+    const bullet = section(language, 'usage').split('\n').filter((line) => line.startsWith('- ') && line.includes('`session`'))[0] ?? '';
+    for (const token of ['`start`', '`program`', '"claude"', '`resume`', '`folder`', 'Claude Code', '`create-or-attach`', '`session`']) {
+      assert.ok(bullet.includes(token), `${language}: the usage bullet does not hold ${token}`);
+    }
+    assert.ok(bullet.includes('/ . _ - + @'), `${language}: the folder alphabet`);
+  }
+});
+
+test('S7 start: and what goes wrong when claude is not on the host, in every language', () => {
+  for (const language of HELP_LANGUAGES) {
+    const bullet = section(language, 'whatCanGoWrong').split('\n').filter((line) => line.startsWith('- ') && line.includes('CREDS_WINDOW'))[0] ?? '';
+    assert.ok(bullet.includes('`claude`') && bullet.includes('`start`'), `${language}: the trouble bullet does not name claude and start`);
+  }
+});

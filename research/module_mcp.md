@@ -53,7 +53,7 @@ flowchart TB
 | `LifetimeTimings` (record) | `Drain` 1 s, `Deadline` 5 s |
 | `Tools`, `UseTools`, `FolderTools` | The tool catalogue: descriptions, the body each verb composes field by field, refusals passed on in the window's words. `UseTools.Rotation` (record) is a rotation's request |
 | `Windows` | Finding live windows (announcement files + health probe) and the read/post walks over them, newest first. Since 2026-10-11 both walks read through `Endpoints.ReadLive`, so an announcement whose pid is gone is never dialled; `ReadAllInAsync` / `PostInAsync` take the folder, the seam the tests point at a folder of their own |
-| `SessionRule` | The tmux session name and mode as `creds_open_terminal` takes them: the alphabet (checked character by character, because a .NET end anchor matches before a final newline), the three refusal sentences, the old-window sentence, and `Echoes` (a 200 whose body does not repeat the session is an older window's plain shell). The window checks the same rule again |
+| `SessionRule` | The tmux session name and mode as `creds_open_terminal` takes them: the alphabet (checked character by character, because a .NET end anchor matches before a final newline), the three refusal sentences, the old-window sentence, and `Echoes` (a 200 whose body does not repeat the session is an older window's plain shell). Since the change of 2026-12-06 also `start`: the six sentences, the folder and id checks (character by character), `Normalised` (the id in lower case, what goes on the wire) and `EchoesStart` (a 200 that does not carry `start` back is a window older than `start`, which has already opened the session without Claude Code). The window checks the same rule again |
 | `WindowForwarding` | The window that asked: `CREDS_WINDOW` read from the environment, and `--window <pid>` for the Windows half behind the same kind of `--help` probe as `--caller` |
 | `CallerSource`, `CallerForwarding` | Who is asking: the record computed from this process's environment (or forwarded from the Linux half), the client's name from the handshake, the tab title per call |
 | `ClientNaming` | An incoming message filter: names the client once, logs method names at Debug — never a body |
@@ -81,7 +81,8 @@ flowchart TB
   with the plan's sentences before anything is posted, composes the body field by field (the entry, then `session` and `sessionMode`
   only when they were sent, then the caller), and turns a 200 whose body does not echo the session into the old-window failure
   (`SessionRule.OldWindowError`), because an older window opens a plain shell and still answers 200. A call without `session` is the old
-  call, byte for byte. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`; it says that a name cannot begin with `-`, and that
+  call, byte for byte. With `start` (a `JsonNode`, so that the rule and not the SDK refuses a start that is no object) the body also carries `start`
+  in its normalised form, and a 200 without the same `start` in it is `OldWindowStartError`. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`; it says that a name cannot begin with `-`, and that
   `opened` means the terminal process was started, not that ssh connected or tmux attached (a later failure shows in VS Code, where the tab closes with ssh's exit code).
 - **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a call with `session` only
   (`UseTools.WindowFor`), `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps

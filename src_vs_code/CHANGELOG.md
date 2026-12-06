@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Older windows.** A window that predates this ignores `session` and opens a plain shell. `creds-mcp` now says so instead of telling the agent
   that a tmux session is open; update the extension and close that terminal.
 - The help article *What an agent can and cannot do* has the new bullets in all five languages.
+- **`start`: a new session starts Claude Code.** `creds_open_terminal` also takes `start`, with `session` and `create-or-attach` only:
+  `{ "program": "claude", "resume": "<session id>", "folder": "/absolute/path" }`. A NEW session runs
+  `tmux new-session -A -s <name> -c '<folder>' -- claude [--resume <id>]`; an existing session is only attached and nothing is started. `program`
+  must be `claude`, `resume` an id of 8-4-4-4-12 hexadecimal digits, `folder` an absolute path of letters, digits, spaces and `/ . _ - + @`
+  (no quote, `$`, `#` or backslash, so no shell or tmux can read more into it). The consent dialog says that a new session starts Claude Code, and the
+  answer echoes `start`. A window older than this opens the session without Claude Code, and `creds-mcp` says so. If `claude` is not installed on
+  the host, the new session ends at once and the tab closes.
 
 ### Added
 
