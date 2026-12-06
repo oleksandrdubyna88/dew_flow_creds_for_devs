@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any window ends every window's signing windows; a long login window never covers a forwarded login; Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
+
 ### Added
 
 - **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
