@@ -7,7 +7,8 @@ import { ByteReader } from './sshAgentProtocol';
  *
  * <p><b>What is read.</b> One key, stored without a passphrase, of a type the agent serves: Ed25519, RSA, ECDSA
  * P-256/384/521. Everything else is refused with a fixed sentence that says what to do. No sentence holds a byte of the
- * file; the two things repeated are the key count (a number) and a type name that looks like one.</p>
+ * file: what a sentence repeats is a number the reader counted (how many keys, how many bits) or a type's name from a
+ * closed list of this file, never a name as the file spells it.</p>
  *
  * <p><b>The reader is strict on purpose.</b> The text is one armour and nothing else; the base64 is canonical; the file ends
  * where the private section ends; the padding is 1, 2, 3 …; every length is checked against what is left (`ByteReader`);
@@ -15,8 +16,14 @@ import { ByteReader } from './sshAgentProtocol';
  * with `ssh` about which key a file holds. Every file `ssh-keygen` writes is accepted.</p>
  *
  * <p><b>The numbers are checked here, not left to the library.</b> Plain Node (OpenSSL) imports an ECDSA key whose private
- * number is zero or the curve's order, and an RSA key whose CRT coefficient is wrong; the extension host (BoringSSL)
- * refuses those. The checks below give one answer on both. The key is then built as DER and imported, and three things tie
+ * number is zero or the curve's order, and an RSA key whose CRT coefficient is wrong, whose exponents are both 1 (its
+ * signature is the bare padded hash, which anyone can make), whose public exponent is 34 or thousands of bits long (with
+ * one of 16001 bits the first signature took seconds), or whose private exponent is past the modulus; the extension host
+ * (BoringSSL) refuses those at import. Neither refuses an RSA key of 512 bits, short enough to factor, or one whose
+ * primes are 1536 and 512 bits long. The checks below give one answer on both,
+ * and they run before any key is built or any signature made: an RSA key is 1024 to 16384 bits long, its public exponent
+ * is odd, at least 3 and below 2^33, its private exponent is below the modulus, its CRT coefficient below its prime, and
+ * each prime about half of the modulus. The key is then built as DER and imported, and three things tie
  * the public half to the private one: the public half inside the file equals the one the library derives; one signature
  * made with the key verifies under it; and `sshKeyParse.ts` compares the file's header with the public blob it derives.</p>
  *
@@ -44,12 +51,18 @@ const MAGIC = Buffer.from('openssh-key-v1\0', 'latin1');
 const MAX_TEXT_CHARS = 64 * 1024;
 /** 16384 bits and the zero in front of a set high bit. */
 const MAX_MPINT_BYTES = 2049;
-const MAX_PADDING_BYTES = 255;
 const BLOCK_BYTES = 8;
 const NOT_ENCRYPTED = 'none';
 const WHITESPACE = /[ \t\r\n]+/g;
-/** A type name that may be repeated to the person. Anything else is called "such". */
-const SHOWN_TYPE = /^[a-z0-9@._-]{1,64}$/;
+/** The shortest and the longest RSA key `ssh-keygen` makes (it says so itself: "minimum is 1024 bits", "maximum is 16384 bits"). */
+const RSA_MIN_BITS = 1024;
+const RSA_MAX_BITS = 16384;
+/** The public exponent is below this. BoringSSL imports one of 33 bits and refuses one of 34 (measured); real keys use 65537. */
+const RSA_EXPONENT_LIMIT = 1n << 33n;
+/** A prime may be this many bits shorter than half of the modulus. Generators make the two primes the same length. */
+const RSA_PRIME_SLACK_BITS = 8;
+/** Joined here: the public-hygiene check reads a whole name with this suffix as an e-mail address. */
+const AT_OPENSSH = ['@openssh', 'com'].join('.');
 
 const DAMAGED_REASON =
   'the key text is damaged or incomplete. Copy the whole key file again, from the BEGIN line to the END line, ' +
@@ -66,6 +79,12 @@ const PASSPHRASE_REASON =
   'The vault encrypts the key; Protect with a PIN… adds a PIN to the entry';
 const keyCountReason = (count: number): string =>
   `the file holds ${count} keys, and this agent serves a file that holds exactly one. Export the one key to a file of its own`;
+const rsaSizeReason = (bits: number): string =>
+  `the RSA key is ${bits} bits long, and this agent serves RSA keys of ${RSA_MIN_BITS} to ${RSA_MAX_BITS} bits. ` +
+  'Use a key of a length in that range, or an Ed25519 key';
+const NUMBER_TOO_LONG_REASON =
+  `the key holds a number too large for any key this agent serves (an RSA key may be up to ${RSA_MAX_BITS} bits long). ` +
+  'Use a shorter RSA key, or an Ed25519 key';
 
 /** One read: the first reason a step gave, and the buffers to overwrite when the read ends. */
 class Reading {
@@ -243,9 +262,11 @@ const sized = (value: Buffer | undefined, length: number): Buffer | undefined =>
 
 const big = (value: Buffer): bigint => BigInt(`0x${value.toString('hex')}`);
 
-/** Not empty (zero is no value any field may hold), not negative, not longer than any key. */
-function plausibleNumber(value: Buffer): boolean {
-  return value.length > 0 && value.length <= MAX_MPINT_BYTES && (value[0] & 0x80) === 0;
+const bitsOf = (value: bigint): number => value.toString(2).length;
+
+/** Not empty (zero is no value any field may hold) and not negative. */
+function positiveNumber(value: Buffer): boolean {
+  return value.length > 0 && (value[0] & 0x80) === 0;
 }
 
 /** A zero in front only where the next byte has its high bit set. */
@@ -253,10 +274,18 @@ function minimalNumber(value: Buffer): boolean {
   return value[0] !== 0 || (value.length > 1 && (value[1] & 0x80) !== 0);
 }
 
-/** A number in the one form the format allows: positive, canonical, at most `MAX_MPINT_BYTES`. */
-function readNumber(reader: ByteReader): Buffer | undefined {
+const canonicalNumber = (value: Buffer): boolean => positiveNumber(value) && minimalNumber(value);
+
+/** A number in the one form the format allows: positive, canonical, at most `MAX_MPINT_BYTES`. A longer one has its own sentence. */
+function readNumber(reader: ByteReader, reading: Reading): Buffer | undefined {
   const value = reader.readString();
-  return value !== undefined && plausibleNumber(value) && minimalNumber(value) ? value : undefined;
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value.length > MAX_MPINT_BYTES) {
+    return reading.stop(NUMBER_TOO_LONG_REASON);
+  }
+  return canonicalNumber(value) ? value : undefined;
 }
 
 function ed25519Fields(reader: ByteReader): Ed25519Fields | undefined {
@@ -268,30 +297,65 @@ function ed25519Fields(reader: ByteReader): Ed25519Fields | undefined {
   return { type: 'ed25519', seed: both.subarray(0, 32), publicHalf };
 }
 
-/** `d·e ≡ 1` modulo `p−1` and `q−1`, and `iqmp·q ≡ 1` modulo `p`. The caller has checked that `p` and `q` are above 1. */
-function rsaExponentsAgree(d: bigint, e: bigint, iqmp: bigint, p: bigint, q: bigint): boolean {
-  const de = d * e;
-  return de % (p - 1n) === 1n && de % (q - 1n) === 1n && (iqmp * q) % p === 1n;
+/** The six numbers of an RSA key, as integers. */
+interface RsaNumbers {
+  readonly n: bigint;
+  readonly e: bigint;
+  readonly d: bigint;
+  readonly iqmp: bigint;
+  readonly p: bigint;
+  readonly q: bigint;
 }
 
-function rsaNumbersAgree(fields: RsaFields): boolean {
-  const p = big(fields.p);
-  const q = big(fields.q);
-  if (p <= 1n || q <= 1n || big(fields.n) !== p * q) {
+/** The modulus is of a length the agent serves. A key outside it is told its length: copying the file again would not help. */
+function rsaLengthServed(n: bigint, reading: Reading): boolean {
+  const bits = bitsOf(n);
+  if (bits < RSA_MIN_BITS || bits > RSA_MAX_BITS) {
+    reading.stop(rsaSizeReason(bits));
     return false;
   }
-  return rsaExponentsAgree(big(fields.d), big(fields.e), big(fields.iqmp), p, q);
+  return true;
 }
 
-function rsaFields(reader: ByteReader): RsaFields | undefined {
+/** Odd, at least 3, below `RSA_EXPONENT_LIMIT`. An exponent of 1 makes the signature the bare padded hash; a long one makes signing slow. */
+function rsaExponentServed(e: bigint): boolean {
+  return (e & 1n) === 1n && e >= 3n && e < RSA_EXPONENT_LIMIT;
+}
+
+/** Each prime is at most `RSA_PRIME_SLACK_BITS` shorter than half of the modulus: no prime small enough to be found. */
+function rsaPrimesBalanced({ n, p, q }: RsaNumbers): boolean {
+  return 2 * (Math.min(bitsOf(p), bitsOf(q)) + RSA_PRIME_SLACK_BITS) >= bitsOf(n);
+}
+
+/** What the congruences below do not say: how large each number may be. Cheap, and before any multiplication of the numbers. */
+function rsaBoundsHold(numbers: RsaNumbers): boolean {
+  return rsaExponentServed(numbers.e) && numbers.d < numbers.n && numbers.iqmp < numbers.p && rsaPrimesBalanced(numbers);
+}
+
+/**
+ * `n = p·q`, `d·e ≡ 1` modulo `p−1` and `q−1`, and `iqmp·q ≡ 1` modulo `p`. The caller has checked the bounds: both
+ * primes are hundreds of bits long, so nothing here divides by zero.
+ */
+function rsaNumbersBelong({ n, e, d, iqmp, p, q }: RsaNumbers): boolean {
+  const de = d * e;
+  return n === p * q && de % (p - 1n) === 1n && de % (q - 1n) === 1n && (iqmp * q) % p === 1n;
+}
+
+function rsaNumbersAgree(fields: RsaFields, reading: Reading): boolean {
+  const [n, e, d, iqmp, p, q] = [fields.n, fields.e, fields.d, fields.iqmp, fields.p, fields.q].map(big);
+  const numbers: RsaNumbers = { n, e, d, iqmp, p, q };
+  return rsaLengthServed(n, reading) && rsaBoundsHold(numbers) && rsaNumbersBelong(numbers);
+}
+
+function rsaFields(reader: ByteReader, reading: Reading): RsaFields | undefined {
   // Read in the file's order: n, e, d, iqmp, p, q.
-  const numbers = Array.from({ length: 6 }, () => readNumber(reader));
+  const numbers = Array.from({ length: 6 }, () => readNumber(reader, reading));
   if (numbers.includes(undefined)) {
     return undefined;
   }
   const [n, e, d, iqmp, p, q] = numbers as Buffer[];
   const fields: RsaFields = { type: 'rsa', n, e, d, iqmp, p, q };
-  return rsaNumbersAgree(fields) ? fields : undefined;
+  return rsaNumbersAgree(fields, reading) ? fields : undefined;
 }
 
 /** The curve is the one the type names, the point is uncompressed, and the private number is below the curve's order (it is above zero: `readNumber`). */
@@ -299,10 +363,10 @@ function ecdsaAgrees(named: string | undefined, point: Buffer, d: Buffer, curve:
   return named === curve.sshName && point[0] === 4 && big(d) < curve.order;
 }
 
-function ecdsaFields(reader: ByteReader, curve: Curve): EcdsaFields | undefined {
+function ecdsaFields(reader: ByteReader, curve: Curve, reading: Reading): EcdsaFields | undefined {
   const named = ascii(reader.readString());
   const point = sized(reader.readString(), 1 + 2 * curve.fieldBytes);
-  const d = readNumber(reader);
+  const d = readNumber(reader, reading);
   if (point === undefined || d === undefined) {
     return undefined;
   }
@@ -323,25 +387,40 @@ function curveOf(typeName: string): Curve | undefined {
   }
 }
 
-const shown = (typeName: string): string => (SHOWN_TYPE.test(typeName) ? typeName : 'such');
+/**
+ * What a key type the agent does not serve is called in the refusal: a name from this closed list — `dsa` is the word
+ * the PEM road has for the same key — and for every other type the word "such". A name as the file spells it is never
+ * repeated: the file chooses those bytes.
+ */
+function namedType(typeName: string): string {
+  switch (typeName) {
+    case 'ssh-dss':
+      return 'dsa';
+    case `sk-ssh-ed25519${AT_OPENSSH}`:
+    case `sk-ecdsa-sha2-nistp256${AT_OPENSSH}`:
+      return 'security-key (FIDO)';
+    default:
+      return 'such';
+  }
+}
 
 function fieldsFor(typeName: string, reader: ByteReader, reading: Reading): KeyFields | undefined {
   if (typeName === 'ssh-ed25519') {
     return ed25519Fields(reader);
   }
   if (typeName === 'ssh-rsa') {
-    return rsaFields(reader);
+    return rsaFields(reader, reading);
   }
   const curve = curveOf(typeName);
-  return curve === undefined ? reading.stop(notServedReason(shown(typeName))) : ecdsaFields(reader, curve);
+  return curve === undefined ? reading.stop(notServedReason(namedType(typeName))) : ecdsaFields(reader, curve, reading);
 }
 
 // ---- the private section ---------------------------------------------------------------------------------------------------
 
-/** The rest of the section is 1, 2, 3 … to its exact end. */
+/** The rest of the section is 1, 2, 3 … to its exact end. That is 255 bytes at most: no byte holds 256. */
 function paddingCounts(reader: ByteReader): boolean {
   for (let expected = 1; !reader.done; expected += 1) {
-    if (expected > MAX_PADDING_BYTES || reader.readByte() !== expected) {
+    if (reader.readByte() !== expected) {
       return false;
     }
   }

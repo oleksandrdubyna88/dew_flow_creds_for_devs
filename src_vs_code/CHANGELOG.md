@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-----BEGIN OPENSSH PRIVATE KEY-----` — the default of `ssh-keygen`, so the format most keys are in — was refused by
   *Add to SSH Agent*. It is now read, for Ed25519, RSA and ECDSA P-256/384/521 keys stored without a passphrase; a PEM key
   works as before. The reader is strict: it takes one whole key and nothing around it, and it refuses a file whose public
-  half does not belong to its private half. A refusal says what to do. The comment inside the key file is not used:
+  half does not belong to its private half. An RSA key in this format is served when it is 1024 to 16384 bits long —
+  the lengths `ssh-keygen` itself makes — and its numbers are those of a real key: a file with a public exponent of 1,
+  with one of more than 33 bits, or with one very small prime is refused. A refusal says what to do. The comment inside the key file is not used:
   `ssh-add -l` and the public line show the entry's name, as they do for a PEM key. An entry under an entry PIN works the
   same way, after its PIN.
 

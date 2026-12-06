@@ -380,7 +380,8 @@ Honest boundaries:
 
 - **The agent serves a key as `ssh-keygen` writes it** (`-----BEGIN OPENSSH PRIVATE KEY-----`) and a
   PEM key, for Ed25519, RSA and ECDSA keys. The key's own comment is not used: `ssh-add -l` shows
-  the entry's name.
+  the entry's name. An RSA key in the `ssh-keygen` format is served from 1024 to 16384 bits, the
+  lengths `ssh-keygen` makes.
 - **A key protected by its own passphrase is refused**, with the steps that fix it: copy the key
   file, run `ssh-keygen -p -N "" -f "id_ed25519-copy"` with the path of your copy in place of
   `id_ed25519-copy`, inside the quotes, paste the copy's text into the entry, delete the copy.

@@ -28,7 +28,7 @@ const FACTS: Record<RigType, TypeFacts> = {
   p521: { sshName: 'ecdsa-sha2-nistp521', curve: 'secp521r1', curveId: 'nistp521' },
 };
 
-interface PrivateJwk {
+export interface PrivateJwk {
   n?: string;
   e?: string;
   d?: string;
@@ -139,6 +139,57 @@ export function ecKeyWithScalar(type: 'p256' | 'p384' | 'p521', scalar: bigint, 
     y: point.subarray(1 + half).toString('base64url'),
   };
   return { type, sshName: FACTS[type].sshName, pem: '', jwk, publicBlob: publicBlobOf(type, jwk) };
+}
+
+export const bigOf = (value: string | undefined): bigint => BigInt(`0x${bytes(value).toString('hex') || '0'}`);
+
+function gcd(a: bigint, b: bigint): bigint {
+  let [x, y] = [a, b];
+  while (y !== 0n) {
+    [x, y] = [y, x % y];
+  }
+  return x;
+}
+
+/** `a⁻¹ mod m` by the extended Euclidean algorithm, or `undefined` when the two share a factor. */
+export function inverseMod(a: bigint, m: bigint): bigint | undefined {
+  let [r0, r1, s0, s1] = [a % m, m, 1n, 0n];
+  while (r1 !== 0n) {
+    const quotient = r0 / r1;
+    [r0, r1, s0, s1] = [r1, r0 - quotient * r1, s1, s0 - quotient * s1];
+  }
+  return r0 === 1n ? ((s0 % m) + m) % m : undefined;
+}
+
+/** The six numbers of an RSA key as the OpenSSH format stores them. */
+export interface RsaNumbers {
+  readonly n: bigint;
+  readonly e: bigint;
+  readonly d: bigint;
+  readonly iqmp: bigint;
+  readonly p: bigint;
+  readonly q: bigint;
+}
+
+/** `lcm(p − 1, q − 1)`: the private exponent is the public one's inverse modulo this. */
+export const rsaLambda = (p: bigint, q: bigint): bigint => ((p - 1n) * (q - 1n)) / gcd(p - 1n, q - 1n);
+
+/** The numbers that belong to `p`, `q` and `e`, or `undefined` when `e` has no inverse (it shares a factor with `p − 1` or `q − 1`). */
+export function rsaNumbersFor(p: bigint, q: bigint, e: bigint): RsaNumbers | undefined {
+  const d = inverseMod(e, rsaLambda(p, q));
+  const iqmp = inverseMod(q, p);
+  return d === undefined || iqmp === undefined ? undefined : { n: p * q, e, d, iqmp, p, q };
+}
+
+export function rsaNumbersOf(j: PrivateJwk): RsaNumbers {
+  return { n: bigOf(j.n), e: bigOf(j.e), d: bigOf(j.d), iqmp: bigOf(j.qi), p: bigOf(j.p), q: bigOf(j.q) };
+}
+
+/** An RSA key file's subject with chosen numbers, right or wrong — for the edges, where no key can be generated. */
+export function rsaKeyWithNumbers(numbers: RsaNumbers): RigKey {
+  const text = (value: bigint): string => bigBytes(value).toString('base64url');
+  const jwk: PrivateJwk = { n: text(numbers.n), e: text(numbers.e), d: text(numbers.d), qi: text(numbers.iqmp), p: text(numbers.p), q: text(numbers.q) };
+  return { type: 'rsa', sshName: FACTS.rsa.sshName, pem: '', jwk, publicBlob: publicBlobOf('rsa', jwk) };
 }
 
 /** The private fields of one key as the format orders them, each replaceable by `over`. */

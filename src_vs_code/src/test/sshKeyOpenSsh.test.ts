@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import { test } from 'node:test';
 import { encodeString } from '../sshAgentProtocol';
 import { signForAgent } from '../sshAgentSign';
-import { KeyParseResult, ParsedSshKey, parseSshPrivateKey } from '../sshKeyParse';
+import { ARMOUR, COUNT, DAMAGED, LARGE, LEAK_RUNS, MISMATCH, NUMBER_TOO_LONG, PASSPHRASE, UNSUPPORTED, accepted, leaks, parsed, refused } from './openSshKeyAsserts';
 import {
   BEGIN,
   CURVE_ORDERS,
@@ -40,46 +40,10 @@ const ED = KEYS.ed25519;
 const RSA = KEYS.rsa;
 const P256 = KEYS.p256;
 
-const DAMAGED = /damaged or incomplete/;
-const ARMOUR = /not one whole OpenSSH private key/;
-const PASSPHRASE = /protected by its own passphrase/;
-const COUNT = /holds \d+ keys/;
-const MISMATCH = /does not belong to the private key/;
-const UNSUPPORTED = /not supported by this agent/;
 /** An OpenSSH name with its `@` suffix, joined here: the public-hygiene check reads the whole name as an e-mail address. */
 const atOpenSsh = (name: string): string => [name, 'openssh.com'].join('@');
-const LARGE = /larger than any SSH key/;
 
 const DATA = Buffer.from('bytes a client asks to have signed');
-
-function parsed(text: string): KeyParseResult {
-  let result: KeyParseResult | undefined;
-  assert.doesNotThrow(() => {
-    result = parseSshPrivateKey(text, 'entry name');
-  }, 'the reader answers with a value; it never throws');
-  return result as KeyParseResult;
-}
-
-function accepted(text: string, why: string): ParsedSshKey {
-  const result = parsed(text);
-  assert.equal(result.ok, true, `${why}: ${result.ok ? '' : result.reason}`);
-  return (result as { ok: true; key: ParsedSshKey }).key;
-}
-
-/** No 16-character run of the file's body is in what the person is told. */
-function leaks(reason: string, text: string): boolean {
-  const body = bodyOf(text);
-  return Array.from({ length: Math.max(0, body.length - 15) }, (_unused, at) => body.slice(at, at + 16)).some((run) => reason.includes(run));
-}
-
-function refused(text: string, family: RegExp, why: string): string {
-  const result = parsed(text);
-  assert.equal(result.ok, false, `${why}: it was read`);
-  const reason = result.ok ? '' : result.reason;
-  assert.match(reason, family, why);
-  assert.equal(leaks(reason, text), false, `${why}: the reason holds bytes of the file`);
-  return reason;
-}
 
 /** A file of `key` whose default padding is exactly `length` bytes: the comment is grown until it is. */
 function partsWithPadding(key: RigKey, length: number): ContainerParts {
@@ -175,12 +139,15 @@ test('M5 padding that is not 1, 2, 3 … is refused, and so is a section that is
   refused(rigFile(ED, { ...three, padding: countingBytes(4) }), DAMAGED, 'a section one byte past a block');
 });
 
-test('Q3 padding may run past one block while it keeps counting: 251 bytes are read, 259 are not', () => {
-  const three = partsWithPadding(ED, 3);
+test('Q3 padding may run past one block while it keeps counting: 255 bytes are read, and a byte cannot count to 256', () => {
   const fingerprint = accepted(rigFile(ED), 'the key').fingerprint;
+  const three = partsWithPadding(ED, 3);
   assert.equal(accepted(rigFile(ED, { ...three, padding: countingBytes(11) }), 'one more block').fingerprint, fingerprint);
-  assert.equal(accepted(rigFile(ED, { ...three, padding: countingBytes(251) }), 'the longest: 251 bytes, under the limit of 255').fingerprint, fingerprint);
-  refused(rigFile(ED, { ...three, padding: countingBytes(259) }), DAMAGED, 'the first refused length of this file: 259 bytes');
+  const longest = rigFile(ED, { ...partsWithPadding(ED, 7), padding: countingBytes(255) });
+  assert.equal(accepted(longest, 'the longest padding there is: 255 bytes').fingerprint, fingerprint);
+  assert.equal(countingBytes(256)[255], 0, 'the rig counts on from 255 to 0: there is no byte for 256');
+  refused(rigFile(ED, { ...partsWithPadding(ED, 0), padding: countingBytes(256) }), DAMAGED, '256 bytes, on a section of whole blocks');
+  refused(rigFile(ED, { ...three, padding: countingBytes(259) }), DAMAGED, '259 bytes');
 });
 
 test('M6 a public key in the header that is another key is refused, as a file not to use', () => {
@@ -201,15 +168,28 @@ test('M6 a public half inside the private section that is another key is refused
   refused(rigFile(RSA, { fields: { n: mpint(bytes(rigKey('rsa').jwk.n)) } }), DAMAGED, 'another RSA modulus');
 });
 
-test('M7 a key type the agent does not serve is refused by its name, and a name that is not a name is not repeated', () => {
-  assert.match(refused(rigFile(ED, { typeName: 'ssh-dss' }), UNSUPPORTED, 'DSA'), /ssh-dss/);
-  const securityKey = atOpenSsh('sk-ssh-ed25519');
-  assert.ok(refused(rigFile(ED, { typeName: securityKey }), UNSUPPORTED, 'a security key').startsWith(`${securityKey} keys `));
-  assert.match(refused(rigFile(ED, { typeName: 'ssh-dss' }), UNSUPPORTED, 'DSA'), /Ed25519, RSA and ECDSA P-256\/384\/521/, 'it lists what is served');
-  const forged = refused(rigFile(ED, { typeName: 'ssh-ed25519\nthis key is fine' }), UNSUPPORTED, 'a type name with a line break');
-  assert.doesNotMatch(forged, /\n|this key is fine/);
-  const long = refused(rigFile(ED, { typeName: 'a'.repeat(300) }), UNSUPPORTED, 'a type name of 300 characters');
-  assert.doesNotMatch(long, /aaaaaaaa/);
+test('M7 a key type the agent does not serve is named from a closed list, and no other name from the file is repeated', () => {
+  const served = 'are not supported by this agent (Ed25519, RSA and ECDSA P-256/384/521 are)';
+  assert.equal(refused(rigFile(ED, { typeName: 'ssh-dss' }), UNSUPPORTED, 'DSA'), `dsa keys ${served}`, 'the sentence a DSA key in PEM gets');
+  for (const name of ['sk-ssh-ed25519', 'sk-ecdsa-sha2-nistp256']) {
+    assert.equal(refused(rigFile(ED, { typeName: atOpenSsh(name) }), UNSUPPORTED, name), `security-key (FIDO) keys ${served}`);
+  }
+  // Names the file chooses: one that looks like a type, one with a line break, a long one, another spelling of a listed one, none.
+  const chosen = ['ssh-made-up-type', 'ssh-ed25519\nthis key is fine', 'a'.repeat(300), 'SSH-DSS', atOpenSsh('sk-ssh-ed25519 '), ''];
+  for (const name of chosen) {
+    assert.equal(refused(rigFile(ED, { typeName: name }), UNSUPPORTED, JSON.stringify(name.slice(0, 40))), `such keys ${served}`, 'one fixed sentence');
+  }
+});
+
+test('the leak check finds a piece of the file spelled as base64, as hex in either case, and as text', () => {
+  const file = rigFile(ED, { comment: 'alice@build-host' });
+  const seed = bytes(ED.jwk.d).subarray(0, LEAK_RUNS.hex / 2).toString('hex');
+  assert.equal(leaks(`told: ${bodyOf(file).slice(40, 40 + LEAK_RUNS.base64)}`, file), true, 'sixteen characters of the body');
+  assert.equal(leaks(`told: ${seed}`, file), true, 'eight bytes of the seed as hex');
+  assert.equal(leaks(`told: ${seed.toUpperCase()}`, file), true, 'and as upper-case hex');
+  assert.equal(leaks('told: build-host', file), true, 'the comment as text');
+  assert.equal(leaks('told: ssh-ed25519', file), true, 'the type name as text');
+  assert.equal(leaks('the key text is damaged or incomplete', file), false, 'a sentence that holds nothing of the file');
 });
 
 test('M8 a key under its own passphrase gets the passphrase sentence; a kdf with no cipher is damage', () => {
@@ -340,7 +320,15 @@ test('M11 a number that is not in the form the format requires is refused', () =
   refused(rigFile(RSA, { fields: { n: encodeString(modulus) } }), DAMAGED, 'a negative number: the zero in front is missing');
   refused(rigFile(RSA, { fields: { n: encodeString(Buffer.concat([Buffer.alloc(2), modulus])) } }), DAMAGED, 'a surplus zero in front');
   refused(rigFile(RSA, { fields: { e: encodeString(Buffer.concat([Buffer.alloc(1), bytes(RSA.jwk.e)])) } }), DAMAGED, 'a zero in front of a number that needs none');
-  refused(rigFile(RSA, { fields: { d: encodeString(Buffer.alloc(2050, 0x11)) } }), DAMAGED, 'a number of 2050 bytes');
+});
+
+test('M11 a number may be 2049 bytes long and no longer: the length rule answers with its own sentence', () => {
+  // A canonical number of exactly `length` bytes: a zero, a byte with its high bit set, zeros. 2049 bytes are 16384 bits.
+  const long = (length: number): Buffer => encodeString(Buffer.concat([Buffer.from([0, 0x80]), Buffer.alloc(length - 2)]));
+  refused(rigFile(RSA, { fields: { n: long(2049) } }), DAMAGED, 'the longest number: it is read as a number, and refused because the numbers do not belong together');
+  refused(rigFile(RSA, { fields: { n: long(2050) } }), NUMBER_TOO_LONG, 'one byte more, in the modulus');
+  refused(rigFile(RSA, { fields: { q: long(2050) } }), NUMBER_TOO_LONG, 'one byte more, in the last number');
+  refused(rigFile(P256, { fields: { d: long(2050) } }), NUMBER_TOO_LONG, 'one byte more, in an ECDSA private number');
 });
 
 /** The public blob a changed container is read as, or `undefined` when it is refused. */
