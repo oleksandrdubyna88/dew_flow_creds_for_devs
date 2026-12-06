@@ -417,5 +417,15 @@ release is cut from that and verified (`task-lifecycle` §3). The plan moves to 
     such an entry reads nothing.
   - Lines: `sshAgentManager.ts` stays under 800 (the `loadMarked` loop moved to `loadMarkedKeys` in `sshAgentReconcile.ts`,
     `revokeAll` inlined into `dispose`); the ratchet baseline of `storageManager.ts` fell from 1002 to 1000.
+- **Follow-up, #439 (2026-12-06, the owner's hand check of 1.26.0):** step 4's road did not fire as promised. `changeToken`
+  was called only by the sync cycle, deep in an account's cycle (after the location, the unlock and the decrypt), and only
+  with auto-sync on; *Refresh* repainted a tree that reads the memento afresh and told the storage's subscribers nothing.
+  So the tree showed another window's Trash move while the agent kept the key until a signature, which let it go silently
+  (one entry is silent). Fixed on the storage's one road: `StorageManager.catchUpWithOtherWindows` (`foreignTreeWrites.ts`)
+  `touch`es a tree written since the last look as a `foreign` change; *Refresh* (`refreshView`), the start of every sync cycle
+  and `changeToken` call it; after the coai gate, also the agent before a key listing and a signature's vault check
+  (`lookElsewhere`), so an idle window needs no Refresh or sync; after the code gate, an account no longer listed (seen
+  before, or a served key's) is told as removed. A `foreign` change, and a signature refused for a gone entry,
+  tell even one key that went (`sshAgentOtherWindow.test.ts`, X1-X8; red on the roads before the calls were added).
 
 END OF PLAN

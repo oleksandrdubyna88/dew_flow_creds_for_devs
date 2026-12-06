@@ -367,7 +367,7 @@ an SSH login as a particular user, or a Git commit signature — and when it was
 anyone can decide about. Unanswered for five minutes it refuses — the same bound as the agent
 consent dialog — and a click after that signs nothing. Four answers: **Allow once**, **Allow for 10 minutes**
 (a `git push` signs and authenticates in one breath, and two modals per push is how people learn
-to click without reading), **Allow longer…** (below), or **Deny**. While a 10-minute window is open, any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in this VS Code window. A key whose window is open says so on its row — *signs without asking until 12:10* — and **Ask for Every Use Again** on that row (the button beside the name, or its context menu) ends the window: the key stays loaded and the next signature asks. A login prompt names the login and, for a current OpenSSH server, the server's host key on a line of its own. Every request is a line in **CredsForDevs: SSH Agent**.
+to click without reading), **Allow longer…** (below), or **Deny**. While a 10-minute window is open, any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in this VS Code window. A key shows at most 6 prompts in 10 minutes, so a process cannot wear you down with prompt after prompt until you allow it: past that, its requests are refused without a prompt, one line in the log and one notice say so, and **Resume Prompts** on the notice lets the key ask again. Closed the notice? The key's row says *prompts paused*, and **Resume SSH Agent Prompts** — on that row, or in the Command Palette (a pick when several keys are paused) — does the same. Prompts also come back once nothing has asked for 10 minutes, or when the key is removed from the agent and added again; a lock does not end the pause. A window you opened is not affected — what it covers still signs. A key whose window is open says so on its row — *signs without asking until 12:10* — and **Ask for Every Use Again** on that row (the button beside the name, or its context menu) ends the window: the key stays loaded and the next signature asks. A login prompt names the login and, for a current OpenSSH server, the server's host key on a line of its own. Every request is a line in **CredsForDevs: SSH Agent**.
 
 **A longer window, for SSH logins only.** On a login prompt — never on a Git signature — *Allow longer…* opens a list: 1, 4, 8 or 12 hours, each with the time it would end. The one you pick lets every SSH login with that key through without asking until then (`git push` and `git fetch` over SSH included), while a Git signature, or anything else, still asks. The key's row says *logins without asking until 18:40*. Locking the vault **in this VS Code window** ends it, and so do **Ask for Every Use Again** and setting auto-lock to `0`; with the default 60-minute auto-lock a long window therefore usually ends after an hour, unless you keep using the vault. *Allow longer…* is not offered while the vault is locked or auto-lock is off, and an RSA login that asks for the old SHA-1 signature is never covered by a long window (its prompt says so; *Allow for 10 minutes* still covers it).
 
@@ -378,9 +378,16 @@ those separate from authentication keys.
 
 Honest boundaries:
 
-- **A passphrase-protected key is refused**, with the `ssh-keygen -p -N ""` command that fixes it.
-  OpenSSH encrypts with bcrypt_pbkdf and Node has no implementation of it; the vault already
-  encrypts the key at rest, so storing it unencrypted here loses nothing.
+- **The agent serves a key as `ssh-keygen` writes it** (`-----BEGIN OPENSSH PRIVATE KEY-----`) and a
+  PEM key, for Ed25519, RSA and ECDSA keys. The key's own comment is not used: `ssh-add -l` shows
+  the entry's name. An RSA key in the `ssh-keygen` format is served from 1024 to 16384 bits, the
+  lengths `ssh-keygen` makes.
+- **A key protected by its own passphrase is refused**, with the steps that fix it: copy the key
+  file, run `ssh-keygen -p -f "id_ed25519-copy"` with the path of your copy in place of
+  `id_ed25519-copy`, inside the quotes — when it asks, enter the old passphrase, then press Enter
+  twice to leave the new one empty — paste the copy's text into the entry, delete the copy.
+  `ssh-keygen -p` rewrites the file it is given, so run it on the copy. The agent never asks
+  for a passphrase; the vault encrypts the key at rest, and *Protect with a PIN…* adds a PIN to the entry.
 - **On Windows use the built-in OpenSSH** (`C:\Windows\System32\OpenSSH`). The `ssh` that ships
   with Git for Windows is an MSYS build that cannot connect to a named pipe — the signing config
   sets `gpg.ssh.program` accordingly, and this is measured, not assumed.

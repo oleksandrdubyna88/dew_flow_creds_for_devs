@@ -6,6 +6,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
+  request after request, each one a new signing prompt, until a tired person allowed one. Now a key shows at most 6 prompts
+  in a sliding 10 minutes; past that, its requests are refused without a prompt, and one log line and one notice say so. The
+  notice's **Resume Prompts** button lets the key ask again; once the notice is closed, the key's row says *prompts paused*
+  and **Resume SSH Agent Prompts** (on that row, or in the Command Palette) does the same. Prompts also come back once nothing has asked for 10 minutes
+  (a request refused meanwhile restarts those minutes), or when the key is removed from the agent and added again. A lock
+  does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
+  refused, so *Allow for 10 minutes* and a login window work as before (#260).
+- **The SSH agent serves keys in the format `ssh-keygen` writes** (#440). A private key that begins
+  `-----BEGIN OPENSSH PRIVATE KEY-----` — the default of `ssh-keygen`, so the format most keys are in — was refused by
+  *Add to SSH Agent*. It is now read, for Ed25519, RSA and ECDSA P-256/384/521 keys stored without a passphrase; a PEM key
+  works as before. The reader is strict: it takes one whole key and nothing around it, and it refuses a file whose public
+  half does not belong to its private half. An RSA key in this format is served when it is 1024 to 16384 bits long —
+  the lengths `ssh-keygen` itself makes — and its numbers are those of a real key: a file with a public exponent of 1,
+  with one of more than 33 bits, or with one very small prime is refused. A refusal says what to do. The comment inside the key file is not used:
+  `ssh-add -l` and the public line show the entry's name, as they do for a PEM key. An entry under an entry PIN works the
+  same way, after its PIN.
+
+### Changed
+
+- **The advice for a key under its own passphrase works on a copy** (#440). The agent still refuses such a key, because it
+  never asks for a passphrase. The message used to name the key file itself in `ssh-keygen -p -N "" -f <file>`, and that
+  command rewrites the file it is given. It now says to copy the file first and to delete the copy afterwards, and it
+  shows the command as `ssh-keygen -p -f "id_ed25519-copy"`: with a quoted example path, because `<file>` pasted into a
+  shell is a redirection, and without `-N ""`, because Windows PowerShell 5.1 drops an empty argument and `ssh-keygen`
+  then ends with its usage text. So `ssh-keygen` asks, and the message says what to answer: the old passphrase, then
+  Enter twice to leave the new one empty.
+
+### Removed
+
+- **The advice to convert a key with `ssh-keygen -p -m PKCS8`** (#440), which the agent gave for every OpenSSH-format key.
+  For an Ed25519 key that command ends without an error and leaves the file in the OpenSSH format (measured with
+  OpenSSH 10.2p1 and with OpenSSH for Windows 9.5p2), so the step changed nothing. No conversion is needed now.
+
+### Fixed
+
+- **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
+  switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the
+  vault for 0 profile(s)*. The change had been synced: with auto-sync on, a save is pushed a few seconds later without a message, and
+  your click found nothing left to do. The agent-access switches are part of the vault and sync like any other field. Sync Now now
+  says *Already in sync — nothing to pull or push.* and, when a push was recorded, names the last recorded one (the record is shared by every window of the profile) — when it was, how long ago
+  and what made it (Sync Now, background sync, or a command such as adding an account). A cycle that could not look at a vault (locked,
+  tampered, unreadable, no sync location) is no longer reported as in sync, and when every vault failed it prints no *finished* line
+  after the failure messages, and a manual Sync Now shows a failure, a paused-sync notice, a failed-integrity-check warning, the locked-vault offer and an administrator's refusal (a deactivated account, an offline period that ran out) even when background sync already showed them (#160). The rest of the plan for this issue — a click during a running cycle is queued rather than lost,
+  and a quiet status-bar line after a background push — is not in this change.
+- **A key moved to the Trash or deleted in another VS Code window leaves this window's SSH agent when this window looks
+  again.** *Refresh* showed the entry in the Trash, but the agent kept listing the key (`ssh-add -l`). Only a signature
+  request let the key go, and it did so without a word. Now this window looks for what other windows wrote at the next
+  key listing (`ssh-add -l`) or signature request, on *Refresh*, and at the start of every sync cycle (also one that stops
+  at a locked vault). The key goes at whichever comes first, with a notice, and is never listed or used after that. This
+  needs no *Refresh* and no auto-sync. An account removed in another window takes its keys with it the same way, with
+  the account-removal notice. An unrelated change made in another window unloads nothing (#439).
+
 ## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
 
 ### Added

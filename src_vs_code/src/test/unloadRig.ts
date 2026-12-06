@@ -109,6 +109,10 @@ export interface RigStorage {
   getSnapshot(accountId: string): Promise<{ nodes: TreeNode[] }>;
   exportBundle(accountId: string): Promise<{ nodes: TreeNode[]; privateKeys?: Record<string, string> }>;
   changeToken(accountId: string): string;
+  catchUpWithOtherWindows(also?: readonly string[], only?: readonly string[]): void;
+  getAccounts(): readonly { accountId: string }[];
+  readonly metadataFault: string | undefined;
+  recordRevision(accountId: string, entityId: string, revision: never): Promise<void>;
   onDidChangeProfile(listener: ProfileListener, onFault: (error: unknown) => void): () => void;
 }
 
@@ -221,7 +225,7 @@ const NO_LOCK: SshAgentWiringDeps['vaultKeys'] = {
   dueForAutoLock: () => false,
   noteUserActivity: (): void => undefined,
 };
-const NO_TREE: SshAgentWiringDeps['provider'] = { refresh: (): void => undefined, signWindowLabel: (): string => '' };
+const NO_TREE: SshAgentWiringDeps['provider'] = { refresh: (): void => undefined, signWindowLabel: (): string => '', promptsPaused: (): boolean => false };
 
 /** A test's own subscriber: its faults fail the test rather than vanish. */
 const failTest = (error: unknown): never => {
