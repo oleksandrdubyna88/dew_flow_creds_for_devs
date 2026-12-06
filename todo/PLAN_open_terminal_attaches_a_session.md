@@ -331,6 +331,7 @@ Decisions above stand. What the rounds after the build changed or added is writt
 - 2026-12-06 security review F6 (hardening): `sessionRemoteCommand` checks the name and the mode again and throws.
 - 2026-12-06 security review: the notice the person sees when the terminal opened names the session.
 - 2026-12-06 §8 harness: `itest:session-terminal` is built and wired into CI (`session-terminal-itest.cjs`; the CI job installs `tmux`). It runs the argv of S2 in a pty against a real `sshd -d` and a real `tmux` and holds four endings: a detach ends ssh with 0; attach-only on a missing name ends with a code that is not 0 (tmux's 1); create-or-attach twice reaches one session; a killed connection ends ssh with 255. Seen red once with a wrong remote command. The tmux server of the run is private (`SetEnv TMUX_TMPDIR` of the rig's `sshd`).
+- 2026-12-06 CI of #445: `windowsParsers.test.ts` ("the words buildSshCommand emits for win32 reach the program as the raw values") now holds F1: a key path, jump or pin file with a double quote gets no line and the `whyNoLine` sentence; every other hostile value (a bare injected command, so the single and curly quotes and the `$(...)` subexpression have no double quote) still reaches the program as the raw value and creates no file. The case runs on Windows CI only; its logic was checked by hand on Windows PowerShell 5.1 through WSL interop.
 
 ## Epics
 
