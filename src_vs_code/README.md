@@ -378,9 +378,13 @@ those separate from authentication keys.
 
 Honest boundaries:
 
-- **A passphrase-protected key is refused**, with the `ssh-keygen -p -N ""` command that fixes it.
-  OpenSSH encrypts with bcrypt_pbkdf and Node has no implementation of it; the vault already
-  encrypts the key at rest, so storing it unencrypted here loses nothing.
+- **The agent serves a key as `ssh-keygen` writes it** (`-----BEGIN OPENSSH PRIVATE KEY-----`) and a
+  PEM key, for Ed25519, RSA and ECDSA keys. The key's own comment is not used: `ssh-add -l` shows
+  the entry's name.
+- **A key protected by its own passphrase is refused**, with the steps that fix it: copy the key
+  file, run `ssh-keygen -p -N "" -f <the copy>`, paste the copy's text into the entry, delete the
+  copy. `ssh-keygen -p` rewrites the file it is given, so run it on the copy. The agent never asks
+  for a passphrase; the vault encrypts the key at rest, and *Protect with a PIN…* adds a PIN to the entry.
 - **On Windows use the built-in OpenSSH** (`C:\Windows\System32\OpenSSH`). The `ssh` that ships
   with Git for Windows is an MSYS build that cannot connect to a named pipe — the signing config
   sets `gpg.ssh.program` accordingly, and this is measured, not assumed.

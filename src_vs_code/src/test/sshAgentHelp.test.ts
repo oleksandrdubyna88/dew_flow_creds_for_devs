@@ -287,3 +287,57 @@ test('H2 the help names Resume SSH Agent Prompts, the way back once the notice i
   const missing = HELP_LANGUAGES.filter((language) => !articleText(SSH_AGENT, language).includes(RESUME_COMMAND));
   assert.deepEqual(missing, []);
 });
+
+/**
+ * H3 (#440): the agent reads the format `ssh-keygen` writes. Every language names that format by the line a person sees
+ * in the file, and gives the step for a key under its own passphrase — on a copy — with the menu's own name for the PIN.
+ */
+const KEY_FORMAT_NAMES: readonly string[] = ['BEGIN OPENSSH PRIVATE KEY', 'ssh-keygen -p -N "" -f', 'Protect with a PIN…'];
+
+test('H3 the help names the OpenSSH key format, the passphrase step and Protect with a PIN…, in every language', () => {
+  const missing: string[] = [];
+  for (const language of HELP_LANGUAGES) {
+    const text = articleText(SSH_AGENT, language);
+    missing.push(...KEY_FORMAT_NAMES.filter((name) => !text.includes(name)).map((name) => `${SSH_AGENT} (${language}) does not name ${name}`));
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('H3 the Russian and the Ukrainian paragraph on key formats call the vault «сейф»', () => {
+  for (const language of ['ru', 'uk'] as const) {
+    const paragraph = articleText(SSH_AGENT, language).split('\n').find((one) => one.includes('BEGIN OPENSSH PRIVATE KEY')) ?? '';
+    assert.match(paragraph, /сейф/, `${language}: the paragraph that names the format does not say «сейф»`);
+    assert.doesNotMatch(paragraph, /хранилищ|сховищ/, `${language}: the vault is «сейф» in this product`);
+  }
+});
+
+/**
+ * The advice the agent gave until #440, and the sentence around it. `ssh-keygen -p -m PKCS8` leaves an Ed25519 key in
+ * the OpenSSH format (measured 2026-12-06: OpenSSH 10.2p1, and OpenSSH for Windows 9.5p2), so no text may send a
+ * person there again.
+ */
+const OLD_FORMAT_ADVICE: readonly RegExp[] = [/-m PKCS8/, /which this agent\s+cannot read/, /To convert a\s+copy/];
+const OLD_FORMAT_REFUSAL =
+  'it is stored in the OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), which this agent cannot read — `ssh-keygen` ' +
+  'has written that format by default since OpenSSH 7.8, so most keys are in it. To convert a copy: save the key to a ' +
+  'file, run `ssh-keygen -p -m PKCS8 -N "" -f <file>`, and paste the result back into this entry with Edit.';
+
+test('H3 the scan matches the old refusal with each of its patterns — a scan that matches nothing proves nothing', () => {
+  assert.deepEqual(OLD_FORMAT_ADVICE.filter((pattern) => !pattern.test(OLD_FORMAT_REFUSAL)).map(String), []);
+});
+
+test('H3 no shipped text and no reader of key text keeps the advice to convert the key', () => {
+  const sources = ['sshKeyParse.ts', 'sshKeyOpenSsh.ts'].map((file) => path.join(REPO, 'src_vs_code', 'src', file));
+  assertRepoRoot(sources);
+  const texts = [
+    ...shippedEnglishTexts(),
+    ...HELP_LANGUAGES.map((language) => ({ where: `help article ${SSH_AGENT} (${language})`, text: articleText(SSH_AGENT, language) })),
+    ...sources.map((file) => ({ where: path.relative(REPO, file).split(path.sep).join('/'), text: read(file) })),
+  ];
+  const found: string[] = [];
+  for (const { where, text } of texts) {
+    assert.notEqual(text.trim(), '', `${where}: read nothing — the scan would pass on empty text`);
+    found.push(...OLD_FORMAT_ADVICE.filter((pattern) => pattern.test(text)).map((pattern) => `${where} still matches ${String(pattern)}`));
+  }
+  assert.deepEqual(found, []);
+});
