@@ -36,6 +36,17 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set([
   'EDITOR', 'VISUAL', 'PAGER', 'MANPAGER', 'LESSOPEN', 'LESSCLOSE', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'SUDO_ASKPASS', 'GIT_SSH',
   'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND', 'GIT_PAGER', 'GIT_TEMPLATE_DIR', 'GIT_DIR',
   'GIT_WORK_TREE', 'OPENSSL_CONF', 'MAKEFILES',
+  // more programs started or configured from a variable (security re-check of 2026-12-06, finding M9): editors and sequence editors, archive and build
+  // options, the browser and the remote shell of rsync, the editors' start-up lines, the line editor's keymap, an ssh security-key provider, the
+  // proxies and trust roots a tool sends its requests through, the roots of a cloud or cluster tool, the temporary folders, the drive of a home,
+  // and the variables that turn an interpreter into something else or end a shell
+  'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_SSL_NO_VERIFY', 'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH', 'TAR_OPTIONS', 'MAKEFLAGS', 'MFLAGS', 'MAKE', 'PYTHONWARNINGS',
+  'PYTHONDONTWRITEBYTECODE', 'PYTHONPYCACHEPREFIX', 'PYTHONSAFEPATH', 'BROWSER', 'RSYNC_RSH', 'VIMINIT', 'EXINIT', 'INPUTRC', 'SSH_SK_PROVIDER', 'SSH_AUTH_SOCK',
+  'RUSTC_WRAPPER', 'RUSTC', 'RUSTFLAGS', 'RUSTDOCFLAGS', 'KUBECONFIG', 'AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CA_BUNDLE', 'AZURE_CONFIG_DIR',
+  'CLOUDSDK_CONFIG', 'DOCKER_HOST', 'DOCKER_CONFIG', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'FTP_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'TMPDIR', 'TEMP', 'TMP', 'HOMEDRIVE', 'HOMEPATH', 'ELECTRON_RUN_AS_NODE', 'TMOUT', 'PROMPT',
+  'LESS', 'LESSKEY', 'LESSHISTFILE', 'MANPATH', 'GOFLAGS', 'GOPROXY', 'GOPATH', 'GOROOT', 'GONOPROXY', 'GOPRIVATE', 'GOSUMDB', 'GOTOOLCHAIN', 'GOCACHEPROG', 'GOENV',
+  'MAVEN_OPTS', 'MAVEN_CONFIG', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'ANT_OPTS', 'JAVA_HOME', 'JAVA_OPTS', 'DENO_DIR', 'BUN_CONFIG_REGISTRY', 'COMPOSER_HOME',
   // the C runtime
   'LOCPATH', 'NLSPATH', 'GCONV_PATH', 'HOSTALIASES',
 ]);
@@ -45,7 +56,7 @@ const RESERVED_PREFIXES: readonly string[] = [
   // the dynamic loader (LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT, DYLD_INSERT_LIBRARIES …), exported bash functions, git and npm
   // configuration given as variables (GIT_CONFIG_COUNT/KEY_n/VALUE_n set core.sshCommand; npm_config_script_shell), and the .NET
   // profiler and start-up-hook variables
-  'LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'DOTNET_STARTUP_HOOKS', 'DOTNET_ADDITIONAL_DEPS', 'CORECLR_', 'COR_',
+  'LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'PIP_', 'UV_', 'POETRY_', 'CARGO_', 'GEM_', 'BUNDLE_', 'YARN_', 'PNPM_', 'DENO_', 'PYTHONW', 'PYTHONPLATLIB', 'PYTHONNOUSERSITE', 'PYTHONCASEOK', 'PYTHONIOENCODING', 'PYTHONMALLOC', 'PYTHONFAULT', 'PYTHONTRACE', 'PYTHONPROFILE', 'PYTHONCOERCE', 'DOTNET_STARTUP_HOOKS', 'DOTNET_ADDITIONAL_DEPS', 'CORECLR_', 'COR_',
 ];
 
 /**

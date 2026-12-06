@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
+import { system32Tool } from '../programLookup';
 import { KILL_GRACE_MS, killChild, treeKillArgv } from '../childKill';
 
 test('on Windows a shell-spawned child needs the whole TREE killed, not just the wrapper', () => {
   // `spawn(line, [], { shell: true })` makes cmd.exe the child and the real program a
   // grandchild, so kill() alone leaves the program running — with the secrets it was given.
-  assert.deepEqual(treeKillArgv(4242, 'win32'), ['taskkill', '/pid', '4242', '/T', '/F']);
+  assert.deepEqual(treeKillArgv(4242, 'win32'), [system32Tool('taskkill', 'win32'), '/pid', '4242', '/T', '/F']);
+  assert.match(system32Tool('taskkill', 'win32', {}), /^C:\\Windows\\System32\\taskkill\.exe$/, 'an absolute path, never the bare name');
 });
 
 test('POSIX needs no separate tree command — the signal is enough', () => {

@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { isAbsoluteWindows } from './programLookup';
 import * as path from 'path';
 import type { EntityMetadata } from './types';
 
@@ -351,10 +352,6 @@ export const NO_SSH_TO_SPAWN =
   'No ssh client was found to start: no absolute folder of PATH holds ssh.exe, and C:\\Windows\\System32\\OpenSSH\\ssh.exe is not there. ' +
   'Nothing was run: install the OpenSSH client, then run this again.';
 
-/** A Windows path that names its own drive or share: a drive letter, or a `\\` (two backslashes) prefix. `.`, `tools` and `\dir` are relative to something. */
-function isAbsoluteWindows(candidate: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(candidate) || candidate.startsWith('\\\\');
-}
 
 /**
  * The program to SPAWN for Run with Secrets over SSH, from the one `openSshBinary` chose: never a bare name on Windows (CWE-426).

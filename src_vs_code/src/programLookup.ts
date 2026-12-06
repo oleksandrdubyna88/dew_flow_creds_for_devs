@@ -12,6 +12,22 @@ import * as path from 'node:path';
  * the child is started by its full path. Pure: the platform, the `PATH` text and the file test are arguments.</p>
  */
 
+/**
+ * A Windows path that names its own drive or share: `C:\x` or `\\server\share`. NOT `\tools` (rooted on the current drive, so it
+ * depends on where the process is) and not `C:tools` (relative to the drive's current folder), both of which `path.win32.isAbsolute`
+ * calls absolute (security re-check of 2026-12-06, finding L12).
+ */
+export function isAbsoluteWindows(candidate: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(candidate) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(candidate);
+}
+
+/** The `PATH` of an environment: Windows spells it `Path`, and a block holding both is read as `Path` first (the spelling its own tools write). */
+export function pathOf(env: NodeJS.ProcessEnv): string | undefined {
+  const keys = Object.keys(env).filter((name) => name.toUpperCase() === 'PATH');
+  const key = keys.find((name) => name === 'Path') ?? keys.find((name) => name === 'PATH') ?? keys[0];
+  return key === undefined ? undefined : env[key];
+}
+
 /** A name with no folder part and no drive: the shape Windows searches the current folder for before `PATH`. */
 export function isBareProgram(name: string): boolean {
   return name.length > 0 && !/[\\/:]/.test(name);
@@ -25,7 +41,7 @@ export function findOnWindowsPath(name: string, pathValue: string | undefined, e
   const spellings = /\.(?:exe|com)$/i.test(name) ? [name] : RUNNABLE_EXTENSIONS.map((extension) => `${name}${extension}`);
   for (const folder of (pathValue ?? '').split(';')) {
     const trimmed = unquoted(folder.trim());
-    if (trimmed.length === 0 || !path.win32.isAbsolute(trimmed)) {
+    if (trimmed.length === 0 || !isAbsoluteWindows(trimmed)) {
       continue;
     }
     const found = spellings.map((spelling) => path.win32.join(trimmed, spelling)).find((candidate) => exists(candidate));
@@ -54,9 +70,7 @@ export function spawnProgram(
   if (platform !== 'win32' || shell || !isBareProgram(command)) {
     return { program: command };
   }
-  const source = env ?? process.env;
-  const key = Object.keys(source).find((name) => name.toUpperCase() === 'PATH');
-  const found = findOnWindowsPath(command, key === undefined ? undefined : source[key], exists);
+  const found = findOnWindowsPath(command, pathOf(env ?? process.env), exists);
   return found === undefined ? { missing: command } : { program: found };
 }
 
@@ -81,9 +95,74 @@ export function systemProgram(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (platform === 'win32') {
-    const root = [env.SystemRoot, env.windir].find((value) => value !== undefined && path.win32.isAbsolute(value)) ?? 'C:\\Windows';
+    const root = [env.SystemRoot, env.windir].find((value) => value !== undefined && isAbsoluteWindows(value)) ?? 'C:\\Windows';
     const candidate = path.win32.join(root, 'System32', `${name}.exe`);
     return exists(candidate) ? candidate : undefined;
   }
   return POSIX_SYSTEM_FOLDERS.map((folder) => `${folder}/${name}`).find((candidate) => exists(candidate));
+}
+
+/** What decides whether a program word names an executable: the extensions Windows tries, in its order, where it looks, and the file test. */
+export interface ProgramProbe {
+  readonly pathValue: string | undefined;
+  readonly pathExt: string | undefined;
+  readonly exists: (candidate: string) => boolean;
+}
+
+/** The probe of this process: its `PATH` (spelled `Path` on Windows), its `PATHEXT`, and the real file system. */
+export function processProbe(env: NodeJS.ProcessEnv = process.env): ProgramProbe {
+  return { pathValue: pathOf(env), pathExt: env.PATHEXT, exists: fs.existsSync };
+}
+
+/** What a spawn is given as its `shell`: the shell, as an absolute path or as `true` off Windows, or the refusal that none is found. */
+export type ShellProgram = { readonly shell: string | true } | { readonly missing: string };
+
+/**
+ * The shell to hand to `spawn(…, { shell })` (finding H5). On Windows a shell named without a folder (`pwsh.exe`, `powershell.exe`) or `true`
+ * (Node's `cmd.exe`) is looked for by `CreateProcess` in the CURRENT folder first, and Run with Secrets starts it in the workspace — a
+ * `pwsh.exe` in a repository would run with the secrets in its environment. So a bare shell becomes its absolute path out of `PATH`
+ * (Windows PowerShell also from its own folder), `true` becomes `System32\cmd.exe`, and a relative path is `missing`. Off Windows it stands.
+ */
+export function shellProgram(
+  shell: string | true,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (candidate: string) => boolean = fs.existsSync,
+): ShellProgram {
+  if (platform !== 'win32') {
+    return { shell };
+  }
+  if (shell === true) {
+    const cmd = systemProgram('cmd', platform, exists, env);
+    return cmd === undefined ? { missing: 'cmd.exe' } : { shell: cmd };
+  }
+  if (!isBareProgram(shell)) {
+    return isAbsoluteWindows(shell) ? { shell } : { missing: shell };
+  }
+  const found = findOnWindowsPath(shell, pathOf(env), exists);
+  if (found !== undefined) {
+    return { shell: found };
+  }
+  const own = /^powershell(?:\.exe)?$/i.test(shell) ? systemRootFile(env, 'System32\\WindowsPowerShell\\v1.0\\powershell.exe', exists) : undefined;
+  return own === undefined ? { missing: shell } : { shell: own };
+}
+
+function systemRootFile(env: NodeJS.ProcessEnv, relative: string, exists: (candidate: string) => boolean): string | undefined {
+  const root = [env.SystemRoot, env.windir].find((value) => value !== undefined && isAbsoluteWindows(value)) ?? 'C:\\Windows';
+  const candidate = path.win32.join(root, relative);
+  return exists(candidate) ? candidate : undefined;
+}
+
+/**
+ * The absolute path of a tool of Windows' own `System32` folder, for an argv that is started WITHOUT a shell (`taskkill`, `icacls`,
+ * `where`). Built, not probed: the file is the system's, and the point is that the name is never left bare for `CreateProcess` to
+ * look up in the current folder (CWE-426, re-check of 2026-12-06, finding L12). The root is taken from the environment only when it names a
+ * drive or share. Off Windows the name stands.
+ */
+export function system32Tool(name: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform !== 'win32') {
+    return name;
+  }
+  const root = [env.SystemRoot, env.windir].find((value) => value !== undefined && isAbsoluteWindows(value)) ?? 'C:\\Windows';
+  return path.win32.join(root, 'System32', `${name}.exe`);
 }

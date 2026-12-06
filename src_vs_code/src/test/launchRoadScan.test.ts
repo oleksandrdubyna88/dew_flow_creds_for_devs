@@ -191,7 +191,7 @@ const ALLOWED_SENDS: AllowList = {
   ],
   'maskedTerminal.ts': [
     {
-      line: 'const child = childProcess.spawn(launch.program, launch.args, {',
+      line: 'const child = childProcess.spawn(started.program, launch.args, {',
       because: 'the masked child of Run with Secrets: through a shell (local) or by argv with shell false (over SSH, E3.S1)',
     },
     { line: 'export function runInMaskedTerminal(options: MaskedRunOptions): vscode.Terminal {', because: 'the declaration' },

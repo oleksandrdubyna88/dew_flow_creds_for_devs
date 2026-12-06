@@ -278,7 +278,7 @@ test('T2 the reserved list holds every payload of the review, case-folded, and l
     assert.equal(isReservedEnvName(name), true, name);
     assert.equal(isReservedEnvName(name.toLowerCase()), true, `${name} lower`);
   }
-  for (const name of ['TOKEN', 'API_KEY', 'DB_PASSWORD', 'BUCKET', 'AWS_PROFILE', 'KUBECONFIG', 'DOCKER_HOST', 'JAVA_HOME', 'CARGO_REGISTRY_TOKEN', 'PIP_INDEX_URL', 'SRC']) {
+  for (const name of ['TOKEN', 'API_KEY', 'DB_PASSWORD', 'BUCKET', 'AWS_PROFILE', 'SRC', 'OPENAI_API_KEY', 'PGPASSWORD']) {
     assert.equal(isReservedEnvName(name), false, name);
   }
   // The list is not a copy per road: the env bindings read the same one.

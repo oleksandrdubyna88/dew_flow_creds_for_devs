@@ -318,15 +318,21 @@ function planBinding(key: string, name: string): { field?: BindableField; reason
   if (!BINDABLE_FIELDS.includes(key as BindableField)) {
     return { reason: `"${name}" is bound to "${key}", which this build does not know — it may come from a newer version. Nothing was written.` };
   }
-  if (isBindableEnvName(name, key as BindableField)) {
-    return { field: key as BindableField, reason: '' };
+  const refusal = nameRefusal(name, key as BindableField);
+  return refusal === undefined ? { field: key as BindableField, reason: '' } : { reason: refusal };
+}
+
+/** Why a variable name may not carry this field's value — or `undefined`. The ONE judgement of a name: the save paths and the viewer's button both ask it. */
+export function nameRefusal(name: string, field?: BindableField): string | undefined {
+  if (isBindableEnvName(name, field)) {
+    return undefined;
   }
   if (isValidEnvName(name) && !isReservedEnvName(name)) {
-    return { reason: `"${name}" is not a name for a secret: a binding may take the default name (ENV_…) or a name that ends like one (\`_KEY\`, \`_TOKEN\`, \`_SECRET\`, \`_PASSWORD\`, \`_PW\`, \`_USER\`, and \`_URL\` for a connection string), and not a name a tool reads as an option or a hook. Nothing was written; rename the binding in Edit.` };
+    return `"${name}" is not a name for a secret: a binding may take the default name (ENV_…) or a name that ends like one (\`_KEY\`, \`_TOKEN\`, \`_SECRET\`, \`_PASSWORD\`, \`_PW\`, \`_USER\`, and \`_URL\` for a connection string), and not a name a tool reads as an option or a hook. Nothing was written; rename the binding in Edit.`;
   }
   return isReservedEnvName(name)
-    ? { reason: `"${name}" is a name that decides what a program runs (a search path, a start-up hook, a loader option), so a binding may not set it. Nothing was written.` }
-    : { reason: `"${name}" is not a name a shell can read: a variable name starts with a letter or underscore, then letters, digits or underscores. Nothing was written.` };
+    ? `"${name}" is a name that decides what a program runs (a search path, a start-up hook, a loader option), so a binding may not set it. Nothing was written.`
+    : `"${name}" is not a name a shell can read: a variable name starts with a letter or underscore, then letters, digits or underscores. Nothing was written.`;
 }
 
 /** Every `key → variable name` pair the entity binds, as STORED — a key this build does not know included. */
@@ -337,10 +343,17 @@ function boundPairs(details: EntityMetadata): [string, string][] {
 
 /**
  * One variable into the collection, with the description that says who put it there — the one road
- * in for the save paths and the viewer's `ENV` button, which used to spell the pair by hand.
+ * in for the save paths and the viewer's `ENV` button, which used to spell the pair by hand. Answers the refusal of a name it will
+ * not write, or `undefined` once written.
  */
-export function exposeEnv(env: vscode.GlobalEnvironmentVariableCollection, name: string, value: string): void {
+export function exposeEnv(env: vscode.GlobalEnvironmentVariableCollection, name: string, value: string, field?: BindableField): string | undefined {
+  // The name is judged HERE, at the one road into the collection (finding M8): the viewer's button writes a name that was STORED, and a synced one is not trusted.
+  const refusal = nameRefusal(name, field);
+  if (refusal !== undefined) {
+    return refusal;
+  }
   env.replace(name, value);
   env.description = 'CredsForDevs: secrets exposed as terminal variables';
+  return undefined;
 }
 

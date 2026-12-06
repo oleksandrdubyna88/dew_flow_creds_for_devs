@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { EnvApplyResult, envAppliedNotice } from './envApplyNotice';
+import { sweepEnvCollection, sweptNotice } from './envCollectionSweep';
 
 /**
  * The window's environment-variable collection, kept where every command module can reach it.
@@ -18,6 +19,11 @@ let windowRemoteName: string | undefined;
 export function setEnvCollection(value: vscode.GlobalEnvironmentVariableCollection, remoteName?: string): void {
   collection = value;
   windowRemoteName = remoteName;
+  // A variable an earlier build left under a name this one refuses is cleared and said, once (re-check 2026-12-06, finding M9).
+  const swept = sweepEnvCollection(value);
+  if (swept.length > 0) {
+    void vscode.window.showWarningMessage(sweptNotice(swept));
+  }
 }
 
 export function envCollection(): vscode.GlobalEnvironmentVariableCollection {
