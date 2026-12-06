@@ -154,9 +154,8 @@ function opensshCipherIsNone(content: string): boolean {
     // "your key has no passphrase" costs the reader's trust in every other line of it, so an
     // unparseable key counts as encrypted and produces no finding.
     //
-    // Deliberately the opposite direction from `sshKeyParse.isEncryptedOpenSsh`, which answers
-    // a different question — there, a parse failure should fall through to `createPrivateKey`
-    // so the user gets the real reason the key would not load.
+    // Deliberately the opposite direction from the agent's reader (`sshKeyOpenSsh.ts`), which answers
+    // a different question — there, a file that cannot be read is refused, with what to do.
     return false;
   }
 }
