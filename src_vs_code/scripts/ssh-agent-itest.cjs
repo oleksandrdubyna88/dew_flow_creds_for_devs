@@ -60,6 +60,7 @@ const { certificateLeg } = require('./itestCertificateLogin.cjs');
 const { openSshKeysServed } = require('./itestOpenSshKeys.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
+const { claimRunRoot } = require('./lib/runTmp.cjs');
 
 const OUT = path.join(__dirname, '..', 'out');
 const { SshAgentServer, agentSocketPath } = require(path.join(OUT, 'sshAgentServer.js'));
@@ -101,6 +102,9 @@ function run(exe, args, { input, ...options } = {}) {
 }
 
 async function main(scope) {
+  // The run's root, handed to every child through the environment: the guards that list the machine's shared /tmp (M1.18, P1.7, the stand-in
+  // guard of the rows) drop a new name only when ANOTHER run holds it (`lib/runTmp.cjs`, #451).
+  claimRunRoot();
   // Short on purpose: the manager's socket is <dir>/<m|l>/keys/<pid>/agent.sock, and a unix socket
   // path may not pass ~104 bytes (macOS). So `what` is short and the folder is under the short socket root.
   // The owned name `testsToDelete-<owner>-creds-ait-<id>` is the sweep's, and the scope removes it on every way out.
