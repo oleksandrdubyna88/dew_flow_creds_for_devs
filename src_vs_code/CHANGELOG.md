@@ -16,6 +16,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (a request refused meanwhile restarts those minutes), or when the key is removed from the agent and added again. A lock
   does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
   refused, so *Allow for 10 minutes* and a login window work as before (#260).
+- **The SSH agent serves keys in the format `ssh-keygen` writes** (#440). A private key that begins
+  `-----BEGIN OPENSSH PRIVATE KEY-----` — the default of `ssh-keygen`, so the format most keys are in — was refused by
+  *Add to SSH Agent*. It is now read, for Ed25519, RSA and ECDSA P-256/384/521 keys stored without a passphrase; a PEM key
+  works as before. The reader is strict: it takes one whole key and nothing around it, and it refuses a file whose public
+  half does not belong to its private half. An RSA key in this format is served when it is 1024 to 16384 bits long —
+  the lengths `ssh-keygen` itself makes — and its numbers are those of a real key: a file with a public exponent of 1,
+  with one of more than 33 bits, or with one very small prime is refused. A refusal says what to do. The comment inside the key file is not used:
+  `ssh-add -l` and the public line show the entry's name, as they do for a PEM key. An entry under an entry PIN works the
+  same way, after its PIN.
+
+### Changed
+
+- **The advice for a key under its own passphrase works on a copy** (#440). The agent still refuses such a key, because it
+  never asks for a passphrase. The message used to name the key file itself in `ssh-keygen -p -N "" -f <file>`, and that
+  command rewrites the file it is given. It now says to copy the file first and to delete the copy afterwards, and it
+  shows the command as `ssh-keygen -p -f "id_ed25519-copy"`: with a quoted example path, because `<file>` pasted into a
+  shell is a redirection, and without `-N ""`, because Windows PowerShell 5.1 drops an empty argument and `ssh-keygen`
+  then ends with its usage text. So `ssh-keygen` asks, and the message says what to answer: the old passphrase, then
+  Enter twice to leave the new one empty.
+
+### Removed
+
+- **The advice to convert a key with `ssh-keygen -p -m PKCS8`** (#440), which the agent gave for every OpenSSH-format key.
+  For an Ed25519 key that command ends without an error and leaves the file in the OpenSSH format (measured with
+  OpenSSH 10.2p1 and with OpenSSH for Windows 9.5p2), so the step changed nothing. No conversion is needed now.
 
 ### Changed
 
@@ -36,6 +61,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Code's storage folder is not what this protects against (#270).
 
 ### Fixed
+
+- **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
+  trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
+  purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now
+  the agent reads the certificate: when it is a user certificate of the very key that is signing — its key fields equal that
+  key's, for a key type the agent can hold, read to its exact end — and the algorithm fits that key, the request is the SSH
+  login it is: the prompt says *an SSH login as "…" (ssh-connection) with an OpenSSH certificate*, and the windows cover it as
+  they cover a plain-key login. A host certificate is not a login. The agent does not check the certificate's authority,
+  principals or dates; the server does. An RSA certificate login that asks for SHA-1 is still never covered by a long window
+  (#279).
 
 - **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
   switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the

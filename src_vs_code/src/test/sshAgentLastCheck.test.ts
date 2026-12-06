@@ -108,13 +108,26 @@ test('S2 the server goes from its last await straight into the last check: the c
   assert.deepEqual(gapsIn(last), [], 'an await in the statement that makes the signature');
 });
 
-test('S3 every signature of the agent is made on this road: crypto.sign is called nowhere else in the agent', () => {
+/** What each `crypto.sign` call in a source text signs: its second argument, as written. */
+function signedDataIn(text: string): string[] {
+  return nodesOf(ts.createSourceFile('signs.ts', text, ts.ScriptTarget.ES2022, true))
+    .filter((node) => calleeOf(node) === 'crypto.sign')
+    .map((node) => (node as ts.CallExpression).arguments[1]?.getText() ?? '(nothing)');
+}
+
+/**
+ * The one `crypto.sign` of the SSH sources that is off the road (#440): a key read from the OpenSSH format signs its own
+ * constant once, when it is read, to show that its two halves belong together. It signs nothing a requester sent.
+ */
+const OFF_THE_ROAD = ['sshKeyOpenSsh.ts: SELF_TEST'];
+
+test('S3 every signature a requester gets is made on this road: no other SSH source calls crypto.sign on anything but its own constant', () => {
   const others = fs
     .readdirSync(SRC)
-    .filter((file) => /^sshAgent.*\.ts$/.test(file) && file !== 'sshAgentSign.ts')
-    .filter((file) => /\bcrypto\s*\.\s*sign\s*\(/.test(source(file)));
+    .filter((file) => /^ssh.*\.ts$/.test(file) && file !== 'sshAgentSign.ts')
+    .flatMap((file) => signedDataIn(source(file)).map((data) => `${file}: ${data}`));
 
-  assert.deepEqual(others, []);
+  assert.deepEqual(others, OFF_THE_ROAD);
 });
 
 // ---- the scan has teeth ----------------------------------------------------------------------------------------------------
@@ -141,4 +154,6 @@ test('S4 the scan has teeth: an await, an async, a .then, a timer and a callback
   // A signature made BEFORE the check is a road that no longer runs in order — also when the old one still follows it.
   const swapped = changed(check, top, '$1\n    this.signed(key, request.data, request.flags);');
   assert.equal(inOrder(callsIn(swapped), check.calls), false);
+  // S3 reads what a second signing site would sign, also when the call is broken over lines.
+  assert.deepEqual(signedDataIn('const made = crypto\n  .sign(null, request.data, key);'), ['request.data']);
 });

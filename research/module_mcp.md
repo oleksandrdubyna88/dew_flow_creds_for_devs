@@ -131,7 +131,7 @@ flowchart TB
 
 `ModelContextProtocol` 2.2.0 (the stdio transport and server; its EOF-with-listen behaviour is upstream
 csharp-sdk#1914, worked around by `ServerLifetime`), `src_broker_client` (discovery, health probe, wire contract,
-WSL interop — shared with `creds`), `src_service_defaults` (logging, `ShutdownSignals`, `ParentWatch`,
+WSL interop — shared with `creds`: [module_broker_client.md](module_broker_client.md)), `src_service_defaults` (logging, `ShutdownSignals`, `ParentWatch`,
 `ChildLifetime`).
 
 ## Tests

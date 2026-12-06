@@ -62,7 +62,7 @@ that never failed proves nothing. Every run was under a 4 GB memory cap.
 
 ## S5 — two real processes, and the documents
 
-- **Built.** `ssh-agent-itest.cjs` section 12 (`itestLockElsewhere.cjs`, `itestLockChild.cjs`); `research/`; the CHANGELOG.
+- **Built.** `ssh-agent-itest.cjs` section 13 — 12 until the merge of S7 — (`itestLockElsewhere.cjs`, `itestLockChild.cjs`); `research/`; the CHANGELOG.
 - **Red.** The section was written after the code, so its red is a break on purpose: with `uncrossed` answering true,
   *the covered request is REFUSED — the real client fails — exit 0*, and two more checks fail.
 - **Proved.** With a real socket and a real `ssh-keygen -Y sign`: a lock in another PROCESS ends this one's window; a
@@ -118,3 +118,21 @@ No High. Two Medium and four Low, all accepted and built; what stays open is the
   stamp another process is reading fails was not measured — G12f, G17–G20 and X11/X11c are skipped on Windows. A
   network or synced storage folder. The step by removal with real files (it is shown over the fake port, G16, and by
   removing the stamp by hand, X11d, G18).
+
+## S7 — the merge of main: certificate logins (#279) and OpenSSH-format keys (#440)
+
+- **What main brought.** A login with an OpenSSH user certificate of the signing key is classified as that key's login
+  (`sshAgentProtocol.ts`), so a login window covers it. A key in the OpenSSH format is read by `sshKeyOpenSsh.ts`, which
+  signs one constant of its own when the key is read. The itest got a section 12 of its own, so #270's became 13.
+- **Read, not assumed.** A certificate login changes only what the request is CALLED: the purpose carries
+  `certificate: true`. The client still asks for a signature of the plain key, and the server takes it down the one
+  road — `confirm`, the approval, `signUnlessLocked`, `stillAllowed`, `crypto.sign`. No code of #279 signs.
+- **Built.** `sshAgentLockElsewhereCertificate.test.ts` X20, through the real server and the real classifier on a real
+  socket, two windows over one folder. S3 of `sshAgentLastCheck.test.ts` now reads every SSH source (`ssh*.ts`) and
+  what each `crypto.sign` signs: the one site off the road is the reader's self-test, which signs its own constant.
+- **Red, by a break on purpose.** With the server's last check taken out, X20 fails: *a covered certificate login was
+  signed after the vault was locked in A* (`true !== false`).
+- **Proved.** In window B a certificate login opens a login window, the next is covered, the one whose signature comes
+  after A's lock is answered with a failure and no dialog, and the one after that asks again and signs.
+- **Not proved.** A real `ssh` with a real certificate across a lock in another window: the certificate leg of the
+  itest's section 7 has one window, and needs `sshd`, which this machine does not have.

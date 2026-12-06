@@ -21,6 +21,7 @@ import {
   describeUnknownShape,
   displayText,
 } from '../sshAgentProtocol';
+import { certTypeOf, certificate } from './sshCertificate';
 import { HOSTBOUND_METHOD, userauth } from './sshUserauth';
 
 const blob = (type: string, body = 'body') => Buffer.concat([encodeString(type), encodeString(body)]);
@@ -379,16 +380,16 @@ test('the session id must be the size of a key-exchange hash', () => {
   }
 });
 
-test('a userauth that names an OpenSSH certificate is unrecognised when the agent signs with the plain key', () => {
-  // A certificate login signs the SAME userauth bytes but names the certificate blob. The agent
-  // holds only the plain key, so what it is asked to sign is not a login this build can name.
-  const certType = ['ssh-ed25519-cert-v01', '@openssh.com'].join('');
-  const certificate = blob(certType, 'nonce and the rest of the certificate');
-  const data = userauth({ blob: certificate, algorithm: certType });
+test('a userauth that names an OpenSSH certificate of THIS key is a login, as the plain key is (#279)', () => {
+  // A certificate login signs the userauth bytes with the plain key the agent holds, but names the certificate blob
+  // (measured on OpenSSH 10.2, 2026-12-06). The certificate's embedded key fields are this key's, so it is this key's login.
+  const certType = certTypeOf('ssh-ed25519');
+  const data = userauth({ blob: certificate({ plainBlob: SIGNING_KEY }), algorithm: certType });
 
-  assert.deepEqual(describeSignRequest(data, SIGNING_KEY), { kind: 'unknown' });
-  // Positive control: the same request for the plain key is a login, so the refusal is about the certificate.
-  assert.equal(describeSignRequest(userauth({ blob: SIGNING_KEY }), SIGNING_KEY).kind, 'ssh-login');
+  assert.deepEqual(describeSignRequest(data, SIGNING_KEY), { kind: 'ssh-login', user: 'git', service: 'ssh-connection', certificate: true });
+  // The negative beside it: the same request with a certificate of ANOTHER key is not this key's login.
+  const other = userauth({ blob: certificate({ plainBlob: OTHER_KEY }), algorithm: certType });
+  assert.deepEqual(describeSignRequest(other, SIGNING_KEY), { kind: 'unknown' });
 });
 
 test('a certificate BODY handed over as data to sign is unrecognised', () => {

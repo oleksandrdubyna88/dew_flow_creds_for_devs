@@ -1,4 +1,4 @@
-// Section 12 of `ssh-agent-itest.cjs` (#270, `PLAN_lock_ends_every_window.md` §6.5), in a file of its own so that script
+// Section 13 of `ssh-agent-itest.cjs` (#270, `PLAN_lock_ends_every_window.md` §6.5), in a file of its own so that script
 // stays under the 800-line limit.
 //
 // A vault lock in ONE VS Code window ends the SSH signing windows of EVERY window of the profile — with two real

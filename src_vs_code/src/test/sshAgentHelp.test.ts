@@ -325,3 +325,107 @@ test('H2 the help names Resume SSH Agent Prompts, the way back once the notice i
   const missing = HELP_LANGUAGES.filter((language) => !articleText(SSH_AGENT, language).includes(RESUME_COMMAND));
   assert.deepEqual(missing, []);
 });
+
+/**
+ * H3 (#440): the agent reads the format `ssh-keygen` writes. Every language names that format by the line a person sees
+ * in the file, and gives the step for a key under its own passphrase — on a copy — with the menu's own name for the PIN.
+ */
+const KEY_FORMAT_NAMES: readonly string[] = ['BEGIN OPENSSH PRIVATE KEY', 'ssh-keygen -p -f', 'Protect with a PIN…'];
+
+test('H3 the help names the OpenSSH key format, the passphrase step and Protect with a PIN…, in every language', () => {
+  const missing: string[] = [];
+  for (const language of HELP_LANGUAGES) {
+    const text = articleText(SSH_AGENT, language);
+    missing.push(...KEY_FORMAT_NAMES.filter((name) => !text.includes(name)).map((name) => `${SSH_AGENT} (${language}) does not name ${name}`));
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('H3 the Russian and the Ukrainian paragraph on key formats call the vault «сейф»', () => {
+  for (const language of ['ru', 'uk'] as const) {
+    const paragraph = articleText(SSH_AGENT, language).split('\n').find((one) => one.includes('BEGIN OPENSSH PRIVATE KEY')) ?? '';
+    assert.match(paragraph, /сейф/, `${language}: the paragraph that names the format does not say «сейф»`);
+    assert.doesNotMatch(paragraph, /хранилищ|сховищ/, `${language}: the vault is «сейф» in this product`);
+  }
+});
+
+/**
+ * The command as every text shows it: whole, with a quoted example path. `-f <the copy>` pasted into a shell is a
+ * redirection. And with no `-N ""`: Windows PowerShell 5.1 drops an empty argument on the way to a program (measured:
+ * `ssh-keygen` then ends with "Too many arguments" and its usage text), so the command asks, and the text says what to answer.
+ */
+const PASSPHRASE_COMMAND = 'ssh-keygen -p -f "id_ed25519-copy"';
+const ANGLE_PLACEHOLDER = /ssh-keygen -p[^`\n]*-f\s+</;
+const EMPTY_ARGUMENT = /ssh-keygen -p[^`\n]*-N/;
+/** The key to press when `ssh-keygen` asks for the new passphrase; its name is the same word in every language. */
+const ENTER_KEY = /\bEnter\b/;
+
+/** The texts that show the passphrase step: the SSH agent article in every language, and the extension's README. */
+function passphraseStepTexts(): Array<{ where: string; text: string }> {
+  const readme = path.join(REPO, 'src_vs_code', 'README.md');
+  assertRepoRoot([readme]);
+  return [
+    ...HELP_LANGUAGES.map((language) => ({ where: `help article ${SSH_AGENT} (${language})`, text: articleText(SSH_AGENT, language) })),
+    { where: 'src_vs_code/README.md', text: read(readme) },
+  ];
+}
+
+/** What follows the command, up to the end of its paragraph (a README paragraph is wrapped: up to the next list item). */
+const afterTheCommand = (text: string): string => (text.split(PASSPHRASE_COMMAND)[1] ?? '').split(/\n\s*\n|\n- /)[0];
+
+test('H3 the passphrase step can be pasted: a quoted example path in the help of every language and in the README, never a <placeholder>', () => {
+  assert.match('run `ssh-keygen -p -f <the copy>`', ANGLE_PLACEHOLDER, 'the scan matches the form it bans');
+  assert.match('run `ssh-keygen -p -N "" -f <the copy>`', ANGLE_PLACEHOLDER, 'and the older form');
+  const wrong = passphraseStepTexts().flatMap(({ where, text }) => {
+    const rows: Array<[boolean, string]> = [
+      [text.includes(PASSPHRASE_COMMAND), `${where} does not show ${PASSPHRASE_COMMAND}`],
+      [!ANGLE_PLACEHOLDER.test(text), `${where} shows the command with a <placeholder>`],
+      [/`id_ed25519-copy`/.test(text), `${where} does not say what the example path stands for`],
+    ];
+    return rows.filter(([holds]) => !holds).map(([, said]) => said);
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test('H3 the passphrase step works in every shell: no empty argument, and the text says what to answer when ssh-keygen asks', () => {
+  assert.match('with `ssh-keygen -p -N "" -f "id_ed25519-copy"`', EMPTY_ARGUMENT, 'the scan matches the form it bans');
+  const wrong = passphraseStepTexts().flatMap(({ where, text }) => {
+    const rows: Array<[boolean, string]> = [
+      [!EMPTY_ARGUMENT.test(text), `${where} shows the command with -N: Windows PowerShell 5.1 drops the empty argument after it`],
+      [ENTER_KEY.test(afterTheCommand(text)), `${where} does not say, after the command, to press Enter for an empty new passphrase`],
+    ];
+    return rows.filter(([holds]) => !holds).map(([, said]) => said);
+  });
+  assert.deepEqual(wrong, []);
+});
+
+/**
+ * The advice the agent gave until #440, and the sentence around it. `ssh-keygen -p -m PKCS8` leaves an Ed25519 key in
+ * the OpenSSH format (measured 2026-12-06: OpenSSH 10.2p1, and OpenSSH for Windows 9.5p2), so no text may send a
+ * person there again.
+ */
+const OLD_FORMAT_ADVICE: readonly RegExp[] = [/-m PKCS8/, /which this agent\s+cannot read/, /To convert a\s+copy/];
+const OLD_FORMAT_REFUSAL =
+  'it is stored in the OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), which this agent cannot read — `ssh-keygen` ' +
+  'has written that format by default since OpenSSH 7.8, so most keys are in it. To convert a copy: save the key to a ' +
+  'file, run `ssh-keygen -p -m PKCS8 -N "" -f <file>`, and paste the result back into this entry with Edit.';
+
+test('H3 the scan matches the old refusal with each of its patterns — a scan that matches nothing proves nothing', () => {
+  assert.deepEqual(OLD_FORMAT_ADVICE.filter((pattern) => !pattern.test(OLD_FORMAT_REFUSAL)).map(String), []);
+});
+
+test('H3 no shipped text and no reader of key text keeps the advice to convert the key', () => {
+  const sources = ['sshKeyParse.ts', 'sshKeyOpenSsh.ts'].map((file) => path.join(REPO, 'src_vs_code', 'src', file));
+  assertRepoRoot(sources);
+  const texts = [
+    ...shippedEnglishTexts(),
+    ...HELP_LANGUAGES.map((language) => ({ where: `help article ${SSH_AGENT} (${language})`, text: articleText(SSH_AGENT, language) })),
+    ...sources.map((file) => ({ where: path.relative(REPO, file).split(path.sep).join('/'), text: read(file) })),
+  ];
+  const found: string[] = [];
+  for (const { where, text } of texts) {
+    assert.notEqual(text.trim(), '', `${where}: read nothing — the scan would pass on empty text`);
+    found.push(...OLD_FORMAT_ADVICE.filter((pattern) => pattern.test(text)).map((pattern) => `${where} still matches ${String(pattern)}`));
+  }
+  assert.deepEqual(found, []);
+});

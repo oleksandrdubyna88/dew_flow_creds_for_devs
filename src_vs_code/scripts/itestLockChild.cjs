@@ -1,4 +1,4 @@
-// Window A of section 12 of `ssh-agent-itest.cjs` (#270): ANOTHER PROCESS over the same storage folder.
+// Window A of section 13 of `ssh-agent-itest.cjs` (#270): ANOTHER PROCESS over the same storage folder.
 //
 //   node itestLockChild.cjs <out folder> <vscode stub> <storage folder>
 //

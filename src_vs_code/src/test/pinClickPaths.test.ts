@@ -17,6 +17,8 @@ import type { AgentDoors } from '../agentDoors';
 const NO_DOORS: AgentDoors = { cliAliases: [], codeAccess: false, bridgeOpen: false, wslRelay: false, standingConsent: false };
 import { cleanupScope, ownedDir, tempRoot } from '../../scripts/lib/leftovers.cjs';
 import { recordingLog } from './liveColourStorage';
+import { keyFingerprintOf } from '../sshAgentProtocol';
+import { rigFile, rigKey } from './openSshKeyRig';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end â€” also when one of them fails. */
 const scope = cleanupScope();
@@ -201,11 +203,12 @@ const keyEntry = (over: Partial<EntityMetadata> = {}): EntityMetadata =>
 async function keyWorld(
   inputs: (string | undefined)[],
   details: EntityMetadata = keyEntry(),
+  key: string = REAL_KEY,
 ): Promise<{ s: Sinks; stub: Record<string, unknown>; storage: StorageManager }> {
   const s = sinks();
   const stub = clickVscode([...inputs], s);
   const storage = memoryStorage(stub);
-  await seedEntry(storage, details, { 'private key': await locked(REAL_KEY) });
+  await seedEntry(storage, details, { 'private key': await locked(key) });
   return { s, stub, storage };
 }
 
@@ -249,6 +252,30 @@ test('the startup sweep (loadMarked) never prompts, and says the PIN sentence â€
   assert.equal(await agent.instance.loadMarked(), 0);
   assert.equal(w.s.boxes, 0, 'an automatic path never prompts');
   assert.match(agent.logs.join('\n'), /could not load "signing key": "signing key" is protected with its own PIN, so it cannot be used automatically/);
+});
+
+test('A2 a protected key in the OpenSSH format is served after its PIN on a click, with the fingerprint of the key inside (#440)', async () => {
+  // The envelope wraps whatever text the person pasted; the one road reads it after the door opened it.
+  const key = rigKey('ed25519');
+  const w = await keyWorld([PIN], keyEntry(), rigFile(key, { comment: 'alice@build-host' }));
+  const agent = agentManager(w.stub, w.storage);
+  const { clickOpener } = loadWithVscode<typeof import('../pinClick')>('../pinClick', w.stub);
+
+  const result = await agent.instance.load(ACCOUNT, keyEntry(), clickOpener(w.storage, ACCOUNT, 'load its key into the SSH agent'));
+
+  assert.equal(result.ok, true, result.ok ? '' : result.reason);
+  assert.equal(result.ok ? result.fingerprint : '', keyFingerprintOf(key.publicBlob));
+  assert.equal(w.s.boxes, 1);
+});
+
+test('A2 the startup sweep on a protected OpenSSH-format key never prompts and says the PIN sentence, not a word about the format (#440)', async () => {
+  const w = await keyWorld([], keyEntry({ sshAgent: true }), rigFile(rigKey('ed25519')));
+  const agent = agentManager(w.stub, w.storage);
+
+  assert.equal(await agent.instance.loadMarked(), 0);
+  assert.equal(w.s.boxes, 0, 'an automatic path never prompts');
+  assert.match(agent.logs.join('\n'), /could not load "signing key": "signing key" is protected with its own PIN, so it cannot be used automatically/);
+  assert.doesNotMatch(agent.logs.join('\n'), /OpenSSH|damaged|passphrase/);
 });
 
 test('the bridge (a click) opens a borrowed protected key with ITS PIN and writes the key in the clear', async () => {

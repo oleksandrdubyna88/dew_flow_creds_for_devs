@@ -23,7 +23,7 @@ import { LockRig, lockRig } from './vaultLockRig';
  *
  * <p>What the stamp MEANS is `lockSignal.test.ts`; how the holder reads it is `sshAgentWindows.test.ts`. What is only
  * true here is what a person sees: window B asks again, says why, and nothing else of B changes. What this does NOT
- * show: two real processes (the socket, `ssh-keygen`) — that is section 12 of `scripts/ssh-agent-itest.cjs`; two real
+ * show: two real processes (the socket, `ssh-keygen`) — that is section 13 of `scripts/ssh-agent-itest.cjs`; two real
  * extension hosts — that is the owner's hand check.</p>
  */
 

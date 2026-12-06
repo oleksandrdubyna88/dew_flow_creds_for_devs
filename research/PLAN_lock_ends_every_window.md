@@ -408,7 +408,7 @@ No answer had arrived when the build ended: every row below is built at its defa
 | Item | This plan | The other plan |
 |---|---|---|
 | [PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §18, the #270 row | builds it | implemented; its §18 row links here |
-| [PLAN_ssh_certificate_logins.md](../todo/PLAN_ssh_certificate_logins.md) (#279) | does not touch the classifier or the claim | does not touch the holder, the wiring or the lock; either order |
+| [PLAN_ssh_certificate_logins.md](PLAN_ssh_certificate_logins.md) (#279) | does not touch the classifier or the claim | does not touch the holder, the wiring or the lock; either order |
 | [PLAN_consent_coverage_per_door.md](../todo/PLAN_consent_coverage_per_door.md) and the broker's 12-hour consent stamp (`mcpConsentPolicy.ts:31`, `:153`) | does not touch it: that stamp is persisted, already shared by every window, and no lock ends it | unchanged |
 | [PLAN_node_writes_refuse_stale_base.md](../todo/PLAN_node_writes_refuse_stale_base.md) | reads no memento for the signal | the memento's staleness stays its subject |
 | #271 (a forwarded agent), #259 | not built; named in §2 as who can reach the socket | their own issues |
@@ -418,7 +418,7 @@ No answer had arrived when the build ended: every row below is built at its defa
 - [x] Every test of §6 was watched failing first or broken on purpose afterwards (`## Changes`, the last paragraph), and
       passes. X6, X7, X8, X10 and X13 were green before the code, as §6.3 says.
 - [x] `npm run typecheck`, `npm run lint` and `npm test` in `src_vs_code` are green (2026-12-06, WSL2: 9330 tests, 9285
-      pass, 45 skipped, 0 fail, under a 4 GB memory cap); `npm run itest:ssh-agent` passed with section 12 on Linux, the
+      pass, 45 skipped, 0 fail, under a 4 GB memory cap); `npm run itest:ssh-agent` passed with section 13 on Linux, the
       `sshd` sections skipped (no `sshd` here). **Not run on Windows.**
 - [x] K5's scan lists every direct touch of the book (nine sites) and its companion finds planted ones.
 - [x] The five help languages, the README, `package.json`, the CHANGELOG and the `research/` documents of §7 are changed
