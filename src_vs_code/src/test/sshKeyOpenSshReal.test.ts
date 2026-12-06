@@ -198,17 +198,58 @@ test('R8 the rig is not agreeing with itself: ssh-keygen reads a rig-made file o
   }
 });
 
+/** Prints the next line of the answers file for each question and keeps the questions. `ssh-keygen` starts it; no shell line does. */
+const ASKPASS_SCRIPT = [
+  '#!/bin/sh',
+  'asked=$(wc -l < "$CREDS_RIG_ASKED")',
+  'printf \'%s\\n\' "$1" >> "$CREDS_RIG_ASKED"',
+  'sed -n "$((asked + 1))p" "$CREDS_RIG_ANSWERS"',
+  '',
+].join('\n');
+
+/**
+ * `ssh-keygen` run as a person runs it, with its questions. It has no terminal here, and `SSH_ASKPASS_REQUIRE=force`
+ * (OpenSSH 8.4 and later) sends each question to a script, which answers with the next line of `answers`. Answers what
+ * was asked. The files are made in `dir`, which the test owns. POSIX only: the script is `sh`.
+ */
+function sshKeygenAsked(dir: string, args: readonly string[], answers: readonly string[]): string[] {
+  const files = { script: path.join(dir, 'askpass.sh'), asked: path.join(dir, 'asked'), answers: path.join(dir, 'answers') };
+  fs.writeFileSync(files.script, ASKPASS_SCRIPT, { mode: 0o700 });
+  fs.writeFileSync(files.asked, '');
+  fs.writeFileSync(files.answers, answers.map((answer) => `${answer}\n`).join(''), { mode: 0o600 });
+  const ran = sshKeygen(args, undefined, { SSH_ASKPASS: files.script, SSH_ASKPASS_REQUIRE: 'force', CREDS_RIG_ASKED: files.asked, CREDS_RIG_ANSWERS: files.answers });
+  assert.equal(ran.status, 0, `ssh-keygen ${args.join(' ')} failed: ${ran.stderr}`);
+  return fs.readFileSync(files.asked, 'utf8').split('\n').filter((line) => line !== '');
+}
+
+/**
+ * The step the sentence names, run on the copy. Where `sh` runs, it is the sentence's own command, answered as the
+ * sentence says: the old passphrase, then Enter twice. On Windows the same change is made with arguments, so there this
+ * row does not prove what `ssh-keygen` asks.
+ */
+function removePassphrase(dir: string, command: string, copy: string, passphrase: string): void {
+  if (process.platform === 'win32') {
+    assert.equal(sshKeygen(['-p', '-P', passphrase, '-N', '', '-f', copy]).status, 0, 'the passphrase is removed from the copy');
+    return;
+  }
+  const flags = /^ssh-keygen (.+) "id_ed25519-copy"$/.exec(command)?.[1].split(' ') ?? [];
+  assert.deepEqual(flags, ['-p', '-f'], 'the command of the sentence, with the path of the copy to follow');
+  const asked = sshKeygenAsked(dir, [...flags, copy], [passphrase, '', '']);
+  assert.equal(asked.length, 3, `ssh-keygen asks three times — the old passphrase, the new one, the new one again: ${JSON.stringify(asked)}`);
+  assert.match(asked[0], /old passphrase/i, 'and the old passphrase comes first');
+}
+
 test('R9 a key under a passphrase is refused with steps on a copy, and those steps give a key that is read', NEEDS_SSH_KEYGEN, (t: TestContext) => {
   const dir = ownedDir(t, 'osk');
   const made = keygen(dir, 'ed', ['-t', 'ed25519'], 'a passphrase');
   const result = parseSshPrivateKey(made.text, 'entry name');
   const reason = result.ok ? '' : result.reason;
   assert.match(reason, /protected by its own passphrase/);
-  assert.match(reason, /ssh-keygen -p -N "" -f "id_ed25519-copy"/);
+  assert.match(reason, /enter the old passphrase, then press Enter twice/);
   assert.doesNotMatch(reason, /PKCS8/);
   const copy = path.join(dir, 'copy');
   fs.copyFileSync(made.file, copy);
-  assert.equal(sshKeygen(['-p', '-P', 'a passphrase', '-N', '', '-f', copy]).status, 0, 'the step the sentence names, on the copy');
+  removePassphrase(dir, /`(ssh-keygen [^`]*)`/.exec(reason)?.[1] ?? '', copy, 'a passphrase');
   assert.equal(read(fs.readFileSync(copy, 'utf8'), 'the copy without its passphrase').fingerprint, made.fingerprint);
   assert.equal(fs.readFileSync(made.file, 'utf8'), made.text, 'and the original still has its passphrase');
 });

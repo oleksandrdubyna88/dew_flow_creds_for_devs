@@ -110,7 +110,7 @@ async function passphraseRefused(rig) {
     rig.check('a key under its own passphrase is not loaded', served.ok === true && refused.ok === false, `${served.ok} / ${refused.ok}`);
     const reason = refused.ok === false ? refused.reason : '';
     rig.check('the reason is the passphrase sentence, with the steps on a copy and no conversion',
-      /protected by its own passphrase/.test(reason) && reason.includes('ssh-keygen -p -N "" -f "id_ed25519-copy"') && !/PKCS8/.test(reason), reason);
+      /protected by its own passphrase/.test(reason) && reason.includes('ssh-keygen -p -f "id_ed25519-copy"') && !/PKCS8/.test(reason), reason);
     const listed = await rig.run(rig.sshAdd, ['-l'], { env: { ...process.env, SSH_AUTH_SOCK: published.SSH_AUTH_SOCK } });
     rig.check('ssh-add -l lists the served key and not the one under a passphrase',
       listed.stdout.includes(open.fingerprint) && !listed.stdout.includes(sealed.fingerprint), `exit ${listed.code}: ${listed.stdout.trim() || listed.stderr.trim()}`);

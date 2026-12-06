@@ -292,7 +292,7 @@ test('H2 the help names Resume SSH Agent Prompts, the way back once the notice i
  * H3 (#440): the agent reads the format `ssh-keygen` writes. Every language names that format by the line a person sees
  * in the file, and gives the step for a key under its own passphrase — on a copy — with the menu's own name for the PIN.
  */
-const KEY_FORMAT_NAMES: readonly string[] = ['BEGIN OPENSSH PRIVATE KEY', 'ssh-keygen -p -N "" -f', 'Protect with a PIN…'];
+const KEY_FORMAT_NAMES: readonly string[] = ['BEGIN OPENSSH PRIVATE KEY', 'ssh-keygen -p -f', 'Protect with a PIN…'];
 
 test('H3 the help names the OpenSSH key format, the passphrase step and Protect with a PIN…, in every language', () => {
   const missing: string[] = [];
@@ -311,23 +311,50 @@ test('H3 the Russian and the Ukrainian paragraph on key formats call the vault �
   }
 });
 
-/** The command as every text shows it: whole, with a quoted example path. `-f <the copy>` pasted into a shell is a redirection. */
-const PASSPHRASE_COMMAND = 'ssh-keygen -p -N "" -f "id_ed25519-copy"';
-const ANGLE_PLACEHOLDER = /ssh-keygen -p -N "" -f\s+</;
+/**
+ * The command as every text shows it: whole, with a quoted example path. `-f <the copy>` pasted into a shell is a
+ * redirection. And with no `-N ""`: Windows PowerShell 5.1 drops an empty argument on the way to a program (measured:
+ * `ssh-keygen` then ends with "Too many arguments" and its usage text), so the command asks, and the text says what to answer.
+ */
+const PASSPHRASE_COMMAND = 'ssh-keygen -p -f "id_ed25519-copy"';
+const ANGLE_PLACEHOLDER = /ssh-keygen -p[^`\n]*-f\s+</;
+const EMPTY_ARGUMENT = /ssh-keygen -p[^`\n]*-N/;
+/** The key to press when `ssh-keygen` asks for the new passphrase; its name is the same word in every language. */
+const ENTER_KEY = /\bEnter\b/;
 
-test('H3 the passphrase step can be pasted: a quoted example path in the help of every language and in the README, never a <placeholder>', () => {
+/** The texts that show the passphrase step: the SSH agent article in every language, and the extension's README. */
+function passphraseStepTexts(): Array<{ where: string; text: string }> {
   const readme = path.join(REPO, 'src_vs_code', 'README.md');
   assertRepoRoot([readme]);
-  const texts = [
+  return [
     ...HELP_LANGUAGES.map((language) => ({ where: `help article ${SSH_AGENT} (${language})`, text: articleText(SSH_AGENT, language) })),
     { where: 'src_vs_code/README.md', text: read(readme) },
   ];
-  assert.match('run `ssh-keygen -p -N "" -f <the copy>`', ANGLE_PLACEHOLDER, 'the scan matches the form it bans');
-  const wrong = texts.flatMap(({ where, text }) => {
+}
+
+/** What follows the command, up to the end of its paragraph (a README paragraph is wrapped: up to the next list item). */
+const afterTheCommand = (text: string): string => (text.split(PASSPHRASE_COMMAND)[1] ?? '').split(/\n\s*\n|\n- /)[0];
+
+test('H3 the passphrase step can be pasted: a quoted example path in the help of every language and in the README, never a <placeholder>', () => {
+  assert.match('run `ssh-keygen -p -f <the copy>`', ANGLE_PLACEHOLDER, 'the scan matches the form it bans');
+  assert.match('run `ssh-keygen -p -N "" -f <the copy>`', ANGLE_PLACEHOLDER, 'and the older form');
+  const wrong = passphraseStepTexts().flatMap(({ where, text }) => {
     const rows: Array<[boolean, string]> = [
       [text.includes(PASSPHRASE_COMMAND), `${where} does not show ${PASSPHRASE_COMMAND}`],
       [!ANGLE_PLACEHOLDER.test(text), `${where} shows the command with a <placeholder>`],
       [/`id_ed25519-copy`/.test(text), `${where} does not say what the example path stands for`],
+    ];
+    return rows.filter(([holds]) => !holds).map(([, said]) => said);
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test('H3 the passphrase step works in every shell: no empty argument, and the text says what to answer when ssh-keygen asks', () => {
+  assert.match('with `ssh-keygen -p -N "" -f "id_ed25519-copy"`', EMPTY_ARGUMENT, 'the scan matches the form it bans');
+  const wrong = passphraseStepTexts().flatMap(({ where, text }) => {
+    const rows: Array<[boolean, string]> = [
+      [!EMPTY_ARGUMENT.test(text), `${where} shows the command with -N: Windows PowerShell 5.1 drops the empty argument after it`],
+      [ENTER_KEY.test(afterTheCommand(text)), `${where} does not say, after the command, to press Enter for an empty new passphrase`],
     ];
     return rows.filter(([holds]) => !holds).map(([, said]) => said);
   });

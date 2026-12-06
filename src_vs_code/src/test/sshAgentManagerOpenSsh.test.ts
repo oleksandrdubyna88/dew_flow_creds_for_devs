@@ -64,7 +64,7 @@ test('a key under its own passphrase is not loaded, and the reason names the ent
 
   assert.equal(result.ok, false);
   assert.match(result.ok ? '' : result.reason, /"prod" cannot be served: the key is protected by its own passphrase/);
-  assert.match(result.ok ? '' : result.reason, /ssh-keygen -p -N "" -f "id_ed25519-copy"/);
+  assert.match(result.ok ? '' : result.reason, /ssh-keygen -p -f "id_ed25519-copy"/);
   assert.equal(instance.isLoaded(KEY_ID), false);
 });
 

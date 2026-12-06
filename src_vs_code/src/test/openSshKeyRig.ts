@@ -319,9 +319,14 @@ export function bodyOf(text: string): string {
   return text.replace(BEGIN, '').replace(END, '').replace(/\s+/g, '');
 }
 
-// The PATH lookup is on purpose: the PATH's ssh-keygen is the tool a person's key came from.
-export function sshKeygen(args: readonly string[], input?: string): { status: number | null; stdout: string; stderr: string; missing: boolean } {
-  const ran = spawnSync('ssh-keygen', [...args], { encoding: 'utf8', timeout: 30_000, input }); // NOSONAR: the PATH's ssh-keygen is the subject
+// The PATH lookup is on purpose: the PATH's ssh-keygen is the tool a person's key came from. `more` is added to the environment.
+export function sshKeygen(
+  args: readonly string[],
+  input?: string,
+  more: Readonly<Record<string, string>> = {},
+): { status: number | null; stdout: string; stderr: string; missing: boolean } {
+  const env = { ...process.env, ...more };
+  const ran = spawnSync('ssh-keygen', [...args], { encoding: 'utf8', timeout: 30_000, input, env }); // NOSONAR: the PATH's ssh-keygen is the subject
   return { status: ran.status, stdout: ran.stdout ?? '', stderr: ran.stderr ?? '', missing: ran.error !== undefined };
 }
 

@@ -197,8 +197,10 @@ test('M8 a key under its own passphrase gets the passphrase sentence; a kdf with
   const reason = refused(rigFile(ED, { cipher: 'aes256-ctr', kdf: 'bcrypt', kdfOptions: options }), PASSPHRASE, 'aes256-ctr with bcrypt');
   assert.match(reason, /copy/i, 'the steps work on a copy: ssh-keygen -p rewrites the file it is given');
   const command = /`(ssh-keygen [^`]*)`/.exec(reason)?.[1] ?? '';
-  assert.equal(command, 'ssh-keygen -p -N "" -f "id_ed25519-copy"', 'the command can be pasted: a quoted example path, and no <placeholder> a shell reads as a redirection');
+  assert.equal(command, 'ssh-keygen -p -f "id_ed25519-copy"', 'the command can be pasted: a quoted example path, and no <placeholder> a shell reads as a redirection');
   assert.match(reason, /the path of your copy in place of `id_ed25519-copy`/, 'and the sentence says what the example path stands for');
+  assert.doesNotMatch(reason, /-N\b/, 'no empty argument: Windows PowerShell 5.1 drops the "" of -N "", and ssh-keygen then ends with its usage text');
+  assert.match(reason, /enter the old passphrase, then press Enter twice/, 'so ssh-keygen asks, and the sentence says what to answer');
   assert.doesNotMatch(reason, /PKCS8/, 'no conversion is named: -m PKCS8 leaves an Ed25519 file as it is');
   assert.match(reason, /Protect with a PIN…/);
   const sealed = { cipher: atOpenSsh('chacha20-poly1305'), kdf: 'bcrypt', kdfOptions: options, trailing: Buffer.alloc(16, 9) };

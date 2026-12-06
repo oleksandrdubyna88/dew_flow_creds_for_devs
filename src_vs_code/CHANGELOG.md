@@ -31,7 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The advice for a key under its own passphrase works on a copy** (#440). The agent still refuses such a key, because it
   never asks for a passphrase. The message used to name the key file itself in `ssh-keygen -p -N "" -f <file>`, and that
   command rewrites the file it is given. It now says to copy the file first and to delete the copy afterwards, and it
-  shows the command with a quoted example path, because `<file>` pasted into a shell is a redirection.
+  shows the command as `ssh-keygen -p -f "id_ed25519-copy"`: with a quoted example path, because `<file>` pasted into a
+  shell is a redirection, and without `-N ""`, because Windows PowerShell 5.1 drops an empty argument and `ssh-keygen`
+  then ends with its usage text. So `ssh-keygen` asks, and the message says what to answer: the old passphrase, then
+  Enter twice to leave the new one empty.
 
 ### Removed
 

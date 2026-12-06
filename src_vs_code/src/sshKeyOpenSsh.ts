@@ -72,10 +72,15 @@ const ARMOUR_REASON =
   'and hold nothing else. Copy the whole key file again, from the BEGIN line to the END line';
 const TOO_LARGE_REASON =
   'the text is larger than any SSH key (more than 64 KiB). Copy the key file again, from the BEGIN line to the END line';
+/**
+ * The command has no `-N ""`: Windows PowerShell 5.1 drops an empty argument on the way to a program, and `ssh-keygen`
+ * then ends with its usage text (measured). So `ssh-keygen` asks, and the sentence says what to answer.
+ */
 const PASSPHRASE_REASON =
   'the key is protected by its own passphrase, and this agent never asks for one. Copy the key file, then remove the ' +
-  'passphrase from the copy: `ssh-keygen -p -N "" -f "id_ed25519-copy"`, with the path of your copy in place of ' +
-  '`id_ed25519-copy`, inside the quotes. Paste the copy\'s text into this entry with Edit, then delete the copy. ' +
+  'passphrase from the copy: run `ssh-keygen -p -f "id_ed25519-copy"`, with the path of your copy in place of ' +
+  '`id_ed25519-copy`, inside the quotes; enter the old passphrase, then press Enter twice to leave the new one empty. ' +
+  'Paste the copy\'s text into this entry with Edit, then delete the copy. ' +
   'The vault encrypts the key; Protect with a PIN… adds a PIN to the entry';
 const keyCountReason = (count: number): string =>
   `the file holds ${count} keys, and this agent serves a file that holds exactly one. Export the one key to a file of its own`;
@@ -477,11 +482,14 @@ function tlv(reading: Reading, tag: number, ...parts: Buffer[]): Buffer {
   return reading.own(Buffer.concat([Buffer.from([tag, ...derLength(length)]), ...parts]));
 }
 
-/** A big integer as the bytes of a DER INTEGER: no surplus zero, one zero in front of a set high bit. */
+/**
+ * A big integer as the bytes of a DER INTEGER: no surplus zero, one zero in front of a set high bit. That zero makes a
+ * second buffer, and both are the reading's to overwrite: the number is a private one.
+ */
 function integerBytes(reading: Reading, value: bigint): Buffer {
   const hex = value.toString(16);
-  const bytes = Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
-  return reading.own((bytes[0] & 0x80) === 0 ? bytes : Buffer.concat([Buffer.from([0]), bytes]));
+  const bytes = reading.own(Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex'));
+  return (bytes[0] & 0x80) === 0 ? bytes : reading.own(Buffer.concat([Buffer.from([0]), bytes]));
 }
 
 type Der = { readonly der: Buffer; readonly type: 'pkcs1' | 'pkcs8' };

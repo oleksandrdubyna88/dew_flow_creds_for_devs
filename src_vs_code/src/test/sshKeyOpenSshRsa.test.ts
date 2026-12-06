@@ -13,6 +13,9 @@ import { PrivateJwk, RsaNumbers, rigFile, rigKey, rsaKeyWithNumbers, rsaLambda, 
  *
  * <p>Every number is generated here, when the test runs. Numbers no generator gives are computed from generated
  * primes. What this file does not prove: what the PEM road does with the same numbers (it is not changed here).</p>
+ *
+ * <p>Row W1 is here because it needs the same numbers: the bytes the reader makes from a private number of an RSA
+ * key are overwritten when the read ends.</p>
  */
 
 const RSA = rigKey('rsa');
@@ -107,6 +110,63 @@ test('S1 each prime is about half of the modulus: at most 8 bits shorter than ha
   const far = numbersNear(prime(1034), prime(1014), 65537n, 2n);
   assert.equal(2 * (bitsOf(far.q) + 8) >= bitsOf(far.n), false, 'the shorter prime is more than 8 bits short of half');
   refused(fileOf(far), DAMAGED, 'primes of 1034 and 1014 bits: every congruence holds');
+});
+
+const evenHex = (value: bigint): string => {
+  const hex = value.toString(16);
+  return hex.length % 2 === 0 ? hex : `0${hex}`;
+};
+
+/** `d mod (prime − 1)` as the hex the reader turns into bytes, for both primes of a key. */
+const crtExponents = (numbers: RsaNumbers): Array<{ numbers: RsaNumbers; hex: string }> =>
+  [numbers.p, numbers.q].map((one) => ({ numbers, hex: evenHex(numbers.d % (one - 1n)) }));
+
+/**
+ * A generated key and one of its CRT exponents whose first byte has the high bit set, or has it clear. A DER INTEGER
+ * with the high bit set gets a zero in front, which is a second buffer; so the two cases are two roads in the reader.
+ */
+function crtExponent(highBit: boolean): { numbers: RsaNumbers; hex: string } {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const found = crtExponents(generatedNumbers({ modulusLength: 1024 })).find(({ hex }) => parseInt(hex.slice(0, 2), 16) >= 0x80 === highBit);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  throw new Error(`no generated key in 40 had a CRT exponent with the high bit ${highBit ? 'set' : 'clear'}`);
+}
+
+/**
+ * Every buffer that held the bytes made from `hex` during the read that just ended: the result of `Buffer.from(hex, 'hex')`,
+ * and each result of a `Buffer.concat` that took such a buffer — the copy with a zero in front, the DER INTEGER, the whole DER.
+ */
+function buffersThatHeld(hex: string, from: readonly { arguments: readonly unknown[]; result?: unknown }[], concat: typeof from): Buffer[] {
+  const held = from.filter((call) => call.arguments[0] === hex && call.arguments[1] === 'hex').map((call) => call.result);
+  for (const call of concat) {
+    const parts = call.arguments[0];
+    if (Array.isArray(parts) && parts.some((part) => held.includes(part))) {
+      held.push(call.result);
+    }
+  }
+  return held.filter((one): one is Buffer => Buffer.isBuffer(one));
+}
+
+test('W1 the bytes of d mod (p − 1) are overwritten when the read ends: the buffer made from the number, and the copy with a zero in front', (t: TestContext) => {
+  const from = t.mock.method(Buffer, 'from');
+  const concat = t.mock.method(Buffer, 'concat');
+  for (const highBit of [true, false]) {
+    const { numbers, hex } = crtExponent(highBit);
+    const file = fileOf(numbers);
+    from.mock.resetCalls();
+    concat.mock.resetCalls();
+    accepted(file, `a key whose CRT exponent has the high bit ${highBit ? 'set' : 'clear'}`);
+    const held = buffersThatHeld(hex, from.mock.calls, concat.mock.calls);
+    // The number's own bytes, the DER INTEGER and the whole DER; with the high bit set, also the copy with a zero in front.
+    const own = 1 + Number(highBit);
+    assert.equal(held.length, own + 2, 'the test saw every buffer the bytes went through');
+    assert.deepEqual(held.slice(0, own).map((one) => one.length), [hex.length / 2, hex.length / 2 + 1].slice(0, own), 'first the number, at its own length');
+    const left = held.filter((one) => one.some((byte) => byte !== 0)).map((one) => `${one.length} bytes`);
+    assert.deepEqual(left, [], `high bit ${highBit ? 'set' : 'clear'}: buffers that still hold the number after the read`);
+  }
 });
 
 test('S2 a file made to keep the library busy is refused before any key is built or any signature is made', (t: TestContext) => {
