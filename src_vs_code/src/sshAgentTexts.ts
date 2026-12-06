@@ -243,9 +243,13 @@ function namesOf(names: readonly string[]): string {
   return names.length > NAMES_SHOWN ? `${shown.join(', ')} and ${names.length - NAMES_SHOWN} more` : shown.join(', ');
 }
 
-/** One event took several keys out of the vault or into the Trash (a folder deleted, say): said once, not once per key (#257). */
+/**
+ * One event took keys out of the vault or into the Trash: several (a folder deleted, say), said once, not once per key (#257);
+ * or one this window was not told of — another window's delete or Trash move (#439).
+ */
 export function goneNotice(names: readonly string[]): string {
-  return `${names.length} keys are no longer served by the SSH agent: their entries were deleted or moved to the Trash (${namesOf(names)}).`;
+  const one = names.length === 1;
+  return `${one ? '1 key is' : `${names.length} keys are`} no longer served by the SSH agent: ${one ? 'its entry was' : 'their entries were'} deleted or moved to the Trash (${namesOf(names)}).`;
 }
 
 /** An account was removed: its keys went with it, said once (#257). */

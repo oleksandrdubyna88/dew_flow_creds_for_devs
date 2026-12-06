@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
 import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { ForeignTreeWrites } from './foreignTreeWrites';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
 import { EscrowShareWrap } from './orgEscrowShareWrap';
@@ -35,7 +36,7 @@ import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys
 import { BackupBundle, EntityMetadata, StoredAccount, TreeNode, isStoredAccount, isTreeNode, withOwnId } from './types';
 import { EntityFields, serializeFields } from './entityFields';
 import { SecondValues, serializeSecondValues } from './secondValues';
-import { horizonKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
+import { horizonKey, lastPushKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
 
 const ACCOUNTS_KEY = 'credSshManager.accounts';
 /** Account ids that already received their one-time default folder set. */
@@ -113,8 +114,8 @@ export class StorageManager implements vscode.Disposable {
   private readonly mutations = new Map<string, number>();
   /** Bumped on every SecretStorage change event — including another window's writes. */
   private secretsEpoch = 0;
-  /** The memento values `changeToken` last saw for each profile, to notice a foreign write. */
-  private readonly seenRefs = new Map<string, readonly unknown[]>();
+  /** The tree writes of other windows, found by `catchUpWithOtherWindows` (and so by `changeToken`). */
+  private readonly foreign = new ForeignTreeWrites((key) => this.globalState.get<unknown>(key));
   private readonly secretsListener: vscode.Disposable;
 
   constructor(
@@ -231,15 +232,13 @@ export class StorageManager implements vscode.Disposable {
    * the snapshot.</p>
    */
   changeToken(accountId: string): string {
-    const refs = [nodesKey, tombstonesKey, horizonKey].map((key) =>
-      this.globalState.get<unknown>(key(accountId)),
-    );
-    const seen = this.seenRefs.get(accountId);
-    if (seen === undefined || refs.some((ref, i) => ref !== seen[i])) {
-      this.seenRefs.set(accountId, refs);
-      this.touch(accountId);
-    }
+    this.catchUpWithOtherWindows([], [accountId]);
     return `${this.mutations.get(accountId) ?? 0}.${this.secretsEpoch}`;
+  }
+
+  /** What other windows wrote (to `only` these trees, or all) or removed (also the accounts in `also`), told now as `foreign` changes (#439). */
+  catchUpWithOtherWindows(also: readonly string[] = [], only?: readonly string[]): void {
+    this.foreign.look(this.getAccounts().map((account) => account.accountId), also, only).forEach(([id, scope]) => this.touch(id, scope));
   }
 
   /** THE one road every local write of a profile ends in: it moves the change token and tells the subscribers. */
@@ -353,7 +352,7 @@ export class StorageManager implements vscode.Disposable {
     for (const node of this.getNodes(accountId).filter((n) => n.type === 'entity')) {
       await this.forgetEntitySecrets(accountId, node.id);
     }
-    for (const key of [nodesKey, tombstonesKey, horizonKey]) {
+    for (const key of [nodesKey, tombstonesKey, horizonKey, lastPushKey]) {
       await this.globalState.update(key(accountId), undefined);
     }
     this.touch(accountId, WHOLE_PROFILE); // a removal a killed window left half-done ends here too, and the agent hears it (#257)
