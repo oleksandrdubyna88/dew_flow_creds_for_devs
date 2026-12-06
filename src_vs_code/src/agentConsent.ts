@@ -25,6 +25,7 @@
  *
  * <p>What may be OFFERED a long window is decided here too (`longWindowClaim`, `longerOffer`): a login only, never
  * one whose signature would be SHA-1 RSA (the owner's decision of 2026-10-21; a 10-minute window still covers it),
+ * never one whose connection `ssh` marked as forwarded (#271; a 10-minute window still covers that too),
  * never while the vault is locked, never with idle auto-lock off. `decideSigning` is the table of what each answer
  * means; the dialog, the list and the manager only carry the answer to it.</p>
  *
@@ -44,7 +45,7 @@
  */
 
 import type { WindowScope } from './allowWindows';
-import type { SignPurpose } from './sshAgentProtocol';
+import type { SignOrigin, SignPurpose } from './sshAgentProtocol';
 
 /** The labels the dialog offers. Exported so the dialog and this decision cannot drift apart. */
 export const ALLOW_ONCE = 'Allow once';
@@ -192,12 +193,38 @@ export function decideSigning(answer: SigningAnswer, now: number): SigningDecisi
  * SHA-1 RSA. `sha1-login`: an RSA login the signer would sign with SHA-1 (the owner's decision of 2026-10-21: SHA-1
  * stays signable, and a 10-minute window still covers it, but no long window ever does). `not-login`: everything else.
  */
-export type LongWindowClaim = 'login' | 'sha1-login' | 'not-login';
+/**
+ * `forwarded-login` (#271): an SSH login whose connection the client marked as forwarded. No long window ever covers
+ * it and none is offered for it — for ANY host: there is no window "for this one destination" (question Q4 of the
+ * plan, default no; this claim is the place such a window would start from). A 10-minute window still covers it.
+ */
+export const LONG_WINDOW_CLAIMS = ['login', 'sha1-login', 'forwarded-login', 'not-login'] as const;
+export type LongWindowClaim = (typeof LONG_WINDOW_CLAIMS)[number];
 
-/** The one place the claim is made; the gate and the offer both read it. `sha1` is `signsWithSha1`'s answer. */
-export function longWindowClaim(purpose: SignPurpose, sha1: boolean): LongWindowClaim {
+/**
+ * The origins whose logins a long window may cover — question Q1 of the plan, and the ONE place its default lives.
+ * The default: every origin except the forwarded mark. `unmarked` is what an `ssh` older than OpenSSH 8.9, another
+ * client, and an agent socket passed on by other means (`ssh -R` of the socket, a container mount, `socat`) all look
+ * like, and it is also what the person's own tools look like; `bound` proves nothing more (see `SignOrigin`). So the
+ * exclusion is exactly as strong as the mark, and every text that states it says so.
+ *
+ * <p>A closed set of what IS covered, not a list of what is not: an origin nobody foresaw is refused. To cover
+ * marked-as-own logins only, remove `unmarked` here — and give it a claim and a reason of its own, because
+ * "marked as forwarded" would no longer be true of everything this refuses.</p>
+ */
+const ORIGINS_A_LONG_WINDOW_COVERS: ReadonlySet<SignOrigin> = new Set<SignOrigin>(['unmarked', 'bound']);
+
+/**
+ * The one place the claim is made; the gate and the offer both read it. `sha1` is `signsWithSha1`'s answer, `origin`
+ * what the request's connection said when it arrived. Forwarded is asked before SHA-1: it is the reason that stays
+ * true whatever key and algorithm the next request uses.
+ */
+export function longWindowClaim(purpose: SignPurpose, sha1: boolean, origin: SignOrigin): LongWindowClaim {
   if (purpose.kind !== 'ssh-login') {
     return 'not-login';
+  }
+  if (!ORIGINS_A_LONG_WINDOW_COVERS.has(origin)) {
+    return 'forwarded-login';
   }
   return sha1 ? 'sha1-login' : 'login';
 }
@@ -217,7 +244,7 @@ interface OfferFacts {
  * comparing against `'not-login'`, so a claim nobody foresaw (a widened union, a cast) is refused, not offered
  * (E3.2 review M2). `longWindowClaim` is the same shape: only an `ssh-login` purpose ever leaves `'not-login'`.
  */
-const LOGIN_CLAIMS: ReadonlySet<LongWindowClaim> = new Set<LongWindowClaim>(['login', 'sha1-login']);
+const LOGIN_CLAIMS: ReadonlySet<LongWindowClaim> = new Set<LongWindowClaim>(['login', 'sha1-login', 'forwarded-login']);
 
 /**
  * Idle auto-lock is on only for a positive finite NUMBER: `0`, a negative one, `NaN`, `Infinity` and anything that is
@@ -236,6 +263,11 @@ export function autoLockIsOn(minutes: number): boolean {
  */
 const NO_OFFER: readonly { why: string; applies: (facts: OfferFacts) => boolean }[] = [
   { why: 'Longer windows cover SSH logins only', applies: (facts) => !LOGIN_CLAIMS.has(facts.claim) },
+  {
+    // Before SHA-1, locked and auto-lock: those can change by the next request, this cannot (#271).
+    why: 'Longer windows never cover a request that ssh marked as forwarded',
+    applies: (facts) => facts.claim === 'forwarded-login',
+  },
   {
     why: 'Longer windows need a SHA-2 signature: this RSA login asked for SHA-1',
     applies: (facts) => facts.claim === 'sha1-login',

@@ -7,6 +7,7 @@ import {
   ALLOW_WINDOW_MS,
   DENY,
   LONGER_WINDOWS_MS,
+  LONG_WINDOW_CLAIMS,
   SIGNING_BUTTONS,
   LongWindowClaim,
   SigningAnswer,
@@ -20,7 +21,7 @@ import {
   withinAllowWindow,
 } from '../agentConsent';
 import { MAX_WINDOW_MS } from '../allowWindows';
-import { SignPurpose } from '../sshAgentProtocol';
+import { SIGN_ORIGINS, SignOrigin, SignPurpose } from '../sshAgentProtocol';
 
 const NOW = 1_800_000_000_000;
 
@@ -132,11 +133,54 @@ test('the lengths are 1, 4, 8 and 12 hours, shortest first, none past the login 
 });
 
 test('a login with a SHA-2 or non-RSA signature may have a long window; SHA-1 RSA and every other purpose may not', () => {
-  assert.equal(longWindowClaim(LOGIN, false), 'login');
-  assert.equal(longWindowClaim(LOGIN, true), 'sha1-login');
-  assert.equal(longWindowClaim(GIT_SIGNATURE, false), 'not-login');
-  assert.equal(longWindowClaim(UNKNOWN, false), 'not-login');
-  assert.equal(longWindowClaim(GIT_SIGNATURE, true), 'not-login', 'SHA-1 does not turn a signature into a login');
+  assert.equal(longWindowClaim(LOGIN, false, 'unmarked'), 'login');
+  assert.equal(longWindowClaim(LOGIN, true, 'unmarked'), 'sha1-login');
+  assert.equal(longWindowClaim(GIT_SIGNATURE, false, 'unmarked'), 'not-login');
+  assert.equal(longWindowClaim(UNKNOWN, false, 'unmarked'), 'not-login');
+  assert.equal(longWindowClaim(GIT_SIGNATURE, true, 'unmarked'), 'not-login', 'SHA-1 does not turn a signature into a login');
+});
+
+/** The reason a forwarded login gets, written out: a rewording must turn this red. */
+const FORWARDED = 'Longer windows never cover a request that ssh marked as forwarded';
+
+test('a login on a connection marked as forwarded is never the login a long window covers (#271)', () => {
+  assert.equal(longWindowClaim(LOGIN, false, 'forwarded'), 'forwarded-login');
+  assert.equal(longWindowClaim(LOGIN, true, 'forwarded'), 'forwarded-login', 'forwarded is said before SHA-1: it is the reason that stays true with any key');
+  assert.equal(longWindowClaim(GIT_SIGNATURE, false, 'forwarded'), 'not-login', 'a forwarded signature is still not a login');
+  assert.equal(longWindowClaim(UNKNOWN, false, 'forwarded'), 'not-login');
+});
+
+test('Q1 at its default: a login with no forwarded mark — unmarked or bound — is still the login a long window covers', () => {
+  // The mark is the client's cooperation (OpenSSH 8.9 or newer). An older ssh, another client, or a socket passed on
+  // by other means sends none, and nothing here can tell such a request from the person's own.
+  for (const origin of ['unmarked', 'bound'] as const) {
+    assert.equal(longWindowClaim(LOGIN, false, origin), 'login', origin);
+    assert.equal(longWindowClaim(LOGIN, true, origin), 'sha1-login', origin);
+  }
+  assert.deepEqual(
+    SIGN_ORIGINS.filter((origin) => longWindowClaim(LOGIN, false, origin) !== 'login'),
+    ['forwarded'],
+    'of every origin there is, only the mark takes the claim away',
+  );
+});
+
+test('an origin nobody foresaw is refused a long window, not given one', () => {
+  for (const origin of ['', 'FORWARDED', 'local', undefined] as unknown as SignOrigin[]) {
+    assert.equal(longWindowClaim(LOGIN, false, origin), 'forwarded-login', `origin ${JSON.stringify(origin)}`);
+  }
+});
+
+test('a forwarded login is not offered the longer answer, and its reason comes before every other', () => {
+  assert.deepEqual(longerOffer('forwarded-login', false, 60, false), { offer: false, why: FORWARDED });
+  assert.equal((longerOffer('forwarded-login', true, 0, true) as { why: string }).why, FORWARDED, 'locked, auto-lock off and overdue do not hide it');
+});
+
+test('of every claim there is, only "login" is ever offered the longer answer, and each of the others has a reason of its own', () => {
+  const offers = LONG_WINDOW_CLAIMS.map((claim) => [claim, longerOffer(claim, false, 60, false)] as const);
+
+  assert.deepEqual(offers.filter(([, offer]) => offer.offer).map(([claim]) => claim), ['login']);
+  const reasons = offers.filter(([, offer]) => !offer.offer).map(([, offer]) => (offer as { why: string }).why);
+  assert.equal(new Set(reasons).size, LONG_WINDOW_CLAIMS.length - 1, `one reason per claim:\n${reasons.join('\n')}`);
 });
 
 test('the longer answer is offered only for a login: never for SHA-1, locked, or with auto-lock off — and says which', () => {
@@ -164,15 +208,16 @@ test('an auto-lock that is overdue is not offered a long window either — the g
   });
 });
 
-test('a claim that is neither login nor sha1-login is never offered a long window, and gets the "logins only" reason', () => {
-  for (const claim of ['forwarded-login', '', 'LOGIN', 'sshsig'] as unknown as LongWindowClaim[]) {
+test('a claim nobody foresaw is never offered a long window, and gets the "logins only" reason', () => {
+  // `forwarded-login` stood in this list as the unforeseen claim until #271 made it a real one, with a reason of its own.
+  for (const claim of ['proxied-login', '', 'LOGIN', 'sshsig'] as unknown as LongWindowClaim[]) {
     assert.deepEqual(
       longerOffer(claim, false, 60, false),
       { offer: false, why: 'Longer windows cover SSH logins only' },
       `claim "${claim}"`,
     );
   }
-  assert.equal((longerOffer('forwarded-login' as unknown as LongWindowClaim, true, 0, false) as { why: string }).why, 'Longer windows cover SSH logins only');
+  assert.equal((longerOffer('proxied-login' as unknown as LongWindowClaim, true, 0, false) as { why: string }).why, 'Longer windows cover SSH logins only');
 });
 
 test('the answers shared by every prompt are frozen, so no caller can turn "once" into something else', () => {

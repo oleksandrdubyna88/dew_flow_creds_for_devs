@@ -28,6 +28,8 @@ export const SSH_AGENTC_REQUEST_IDENTITIES = 11;
 export const SSH_AGENT_IDENTITIES_ANSWER = 12;
 export const SSH_AGENTC_SIGN_REQUEST = 13;
 export const SSH_AGENT_SIGN_RESPONSE = 14;
+/** The extension message (draft-miller-ssh-agent). Answered with FAILURE like the rest, but READ: see `readSessionBind`. */
+export const SSH_AGENTC_EXTENSION = 27;
 
 /** Signature flags a client may ask for (RFC 8332 for the RSA hashes). */
 export const SSH_AGENT_RSA_SHA2_256 = 0x02;
@@ -419,6 +421,89 @@ export function describeSignRequest(data: Buffer, signingKeyBlob: Buffer): SignP
   return data.subarray(0, 6).toString('latin1') === 'SSHSIG'
     ? describeSshsig(data)
     : describeUserauth(data, signingKeyBlob);
+}
+
+/**
+ * Where a connection's requests come from, as far as the MARKS its client sent say (#271). `forwarded`: the client
+ * marked the connection as one it passes on from a remote host (agent forwarding, `ssh -A`). `bound`: the only mark is
+ * one for a login of the client's own. `unmarked`: no mark at all — an `ssh` older than OpenSSH 8.9, another client, a
+ * signer such as `ssh-keygen -Y sign`, or a socket passed on by other means.
+ *
+ * <p>Only `forwarded` is evidence, and only because of who writes it: on a forwarded connection the person's own `ssh`
+ * sends its mark before it relays one byte from the remote host. `bound` and `unmarked` are NOT proof of a local
+ * program: nothing in a bind says who made the key exchange it names, so a process that reaches an unmarked connection
+ * can send a valid one.</p>
+ */
+export const SIGN_ORIGINS = ['forwarded', 'bound', 'unmarked'] as const;
+export type SignOrigin = (typeof SIGN_ORIGINS)[number];
+
+/**
+ * The first OpenSSH release whose client sends the bind — checked in its sources: `ssh_agent_bind_hostkey` is absent
+ * in `V_8_8_P1` and present in `V_8_9_P1`. Every text that states the exclusion of a forwarded request names it.
+ */
+export const SESSION_BIND_SINCE = '8.9';
+
+/** What one frame is, read as OpenSSH's `session-bind` extension (its `PROTOCOL.agent`, section 1). */
+export type SessionBind = 'not-a-bind' | 'authentication' | 'forwarding' | 'malformed';
+
+/** The extension's name on the wire. Built, not written out: the repository's hygiene scan reads `name@domain` as an address. */
+const SESSION_BIND = `session-bind${OPENSSH}`;
+
+/** The last field: one byte, and nothing after it. Any byte that is not zero is "forwarding", as OpenSSH reads it. */
+function bindFlag(reader: ByteReader): SessionBind {
+  const flag = reader.readByte();
+  if (flag === undefined || !reader.done) {
+    return 'malformed';
+  }
+  return flag === 0 ? 'authentication' : 'forwarding';
+}
+
+/** The host key, the session identifier and the signature — read to be stepped over, never believed (see below). */
+function bindBody(reader: ByteReader): SessionBind {
+  const fields = [reader.readString(), reader.readString(), reader.readString()];
+  return fields.includes(undefined) ? 'malformed' : bindFlag(reader);
+}
+
+/**
+ * Reads a frame as the bind an OpenSSH client (8.9 or newer) sends before it uses the agent:
+ * `byte 27 || string name || string hostkey || string session identifier || string signature || bool is_forwarding`.
+ *
+ * <p><b>Strict, and failing closed.</b> A frame that says it is this extension and cannot be read to its exact end is
+ * `malformed`, which the caller treats as forwarding: a reader that shrugged at a bind it could not parse would turn a
+ * crafted or future-format mark into "no mark". An extension frame whose NAME cannot be read is malformed too, since
+ * it could have been the bind. The name is compared exactly — case, length, no tail.</p>
+ *
+ * <p><b>Nothing is verified, on purpose.</b> The signature is the server's, over the session identifier; checking it
+ * would prove which server a key exchange was with, not who made it, and nothing here is GRANTED on a bind — the only
+ * thing a mark can do is take a long window away. A program that forges a forwarding bind only makes itself be asked.</p>
+ */
+export function readSessionBind(frame: Buffer): SessionBind {
+  const reader = new ByteReader(frame);
+  if (reader.readByte() !== SSH_AGENTC_EXTENSION) {
+    return 'not-a-bind';
+  }
+  const name = reader.readString();
+  if (name === undefined) {
+    return 'malformed';
+  }
+  return name.toString('latin1') === SESSION_BIND ? bindBody(reader) : 'not-a-bind';
+}
+
+/**
+ * A connection's origin after one more frame of its client. A forwarding bind, or one that cannot be read, makes it
+ * `forwarded`, and that never comes off: what a real forwarded connection carries next is the REMOTE `ssh`'s own bind
+ * with the flag 0 (measured, OpenSSH 10.2), and whatever else the remote host chooses to send. A bind for a login of
+ * the client's own makes it `bound`; every other frame leaves it as it was.
+ */
+export function originAfter(origin: SignOrigin, frame: Buffer): SignOrigin {
+  if (origin === 'forwarded') {
+    return origin;
+  }
+  const bind = readSessionBind(frame);
+  if (bind === 'not-a-bind') {
+    return origin;
+  }
+  return bind === 'authentication' ? 'bound' : 'forwarded';
 }
 
 /**

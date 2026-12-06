@@ -1,8 +1,8 @@
-import { ALLOW_LONGER, ALLOW_WINDOW, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
-import { GrantOutcome, OpenWindow, WindowScope } from './allowWindows';
+import { ALLOW_LONGER, ALLOW_WINDOW, ALLOW_WINDOW_MS, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
+import { GrantOutcome, MAX_WINDOW_MS, OpenWindow, WindowScope } from './allowWindows';
 import { RefusalKind } from './consentTurns';
 import { clockUntil, localRequestTimeLine, localWallTime } from './requestTime';
-import { MAX_DISPLAY, SignPurpose, describePurpose, describePurposeForLog, describeServerLine, displayText } from './sshAgentProtocol';
+import { MAX_DISPLAY, SESSION_BIND_SINCE, SignOrigin, SignPurpose, describePurpose, describePurposeForLog, describeServerLine, displayText } from './sshAgentProtocol';
 import { AgentKey } from './sshAgentServer';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from './sshPromptBudget';
 
@@ -162,6 +162,34 @@ export interface SigningPrompt {
   readonly asked: Date;
   readonly leftMs: number;
   readonly offer: LongerOffer;
+  /** What the connection's marks said when the request arrived (#271): a forwarded one gets a line of its own. */
+  readonly origin: SignOrigin;
+}
+
+/**
+ * The line a request marked as forwarded gets in its prompt (#271), whatever it signs. Written by this build only, as
+ * a paragraph of its own: no user name can imitate it. It says what the agent KNOWS — the mark of the `ssh` on this
+ * computer — and names no host: the host key in a bind is not verified here (question Q5 of the plan: this is the place).
+ */
+export const FORWARDED_REQUEST_LINE = 'Forwarded request: the ssh on this computer marked it as passed on from a remote host (agent forwarding, -A).';
+
+/**
+ * What the allow windows mean for a host the agent is forwarded to — the end of the hint under *Forward the SSH agent*
+ * in the entry form (#259, #271), as HTML. The lengths and the OpenSSH version are read from the constants the agent
+ * enforces, so the hint cannot drift from them.
+ *
+ * <p>It must promise no more than the mark gives (#271, the plan round's finding 0): what sends NO mark is named, with
+ * the plain statement that a longer window still covers it.</p>
+ */
+export const FORWARD_WINDOWS_HINT_HTML =
+  `${ALLOW_WINDOW_MS / 60_000} minutes for any signature. A longer window (up to ${MAX_WINDOW_MS.login / 3_600_000} hours for SSH logins) ` +
+  `does not cover a request that OpenSSH ${SESSION_BIND_SINCE} or newer on this computer marked as forwarded, so such a login asks again. ` +
+  'What sends no mark is not told apart from your own logins, and a longer window still covers it: an older <code>ssh</code> or another client, ' +
+  'and an agent socket passed on by other means (<code>ssh -R</code> of the socket, a container mount, <code>socat</code>)';
+
+/** The agent log's line for a request marked as forwarded, written when it arrives — covered by a window or asked. */
+export function forwardedArrivalLine(name: string, purposeText: string): string {
+  return `"${name}": a request marked as forwarded (agent forwarding) — ${purposeText}`;
 }
 
 /**
@@ -169,11 +197,12 @@ export interface SigningPrompt {
  * does, and the time left. `window` is a `windowLabel` — already safe to show. Moved here from `sshSignPrompt.ts` so
  * the whole text is pure and a test reads strings, not a stubbed `vscode`.
  */
-export function signingText({ key, purpose, asked, leftMs, offer }: SigningPrompt, window: string): string {
+export function signingText({ key, purpose, asked, leftMs, offer, origin }: SigningPrompt, window: string): string {
   return (
     `Use the SSH key "${displayText(key.name, MAX_DISPLAY)}" to sign ${describePurpose(purpose)}?\n${localRequestTimeLine(asked)}\n` +
     `${windowLine(window)}\n\n` +
     `${key.fingerprint}\n\n` +
+    forwardedParagraph(origin) +
     serverParagraph(purpose) +
     `The key itself never leaves this window. ${offerSentence(offer)}\n\n` +
     `${WINDOW_RISK}\n\nUnanswered, it is refused after ${timeLeftText(leftMs)}.`
@@ -197,6 +226,11 @@ function offerSentence(offer: LongerOffer): string {
   return offer.offer
     ? `Allow once; ${TEN_MINUTES}; or allow SSH logins with this key for longer, up to 12 hours — logins include git push and fetch over SSH.`
     : `Allow once, or ${TEN_MINUTES}. ${offer.why}.`;
+}
+
+/** The forwarded line as a paragraph of its own — nothing unless the request's connection was marked as forwarded. */
+function forwardedParagraph(origin: SignOrigin): string {
+  return origin === 'forwarded' ? `${FORWARDED_REQUEST_LINE}\n\n` : '';
 }
 
 /** The server line of a login prompt as a paragraph of its own — nothing for a request that names no server. */

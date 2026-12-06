@@ -2,7 +2,8 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SIGNING_BUTTONS } from '../agentConsent';
-import { RESUME_COMMAND, RESUME_PROMPTS } from '../sshAgentTexts';
+import { SESSION_BIND_SINCE } from '../sshAgentProtocol';
+import { FORWARDED_REQUEST_LINE, RESUME_COMMAND, RESUME_PROMPTS } from '../sshAgentTexts';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import { HELP_ARTICLES, HELP_LANGUAGES, HelpBody, HelpLanguage, bodyFor } from '../helpContent';
 import { REPO, assertRepoRoot, read } from './repoFiles';
@@ -286,4 +287,75 @@ test('H1 the help names the prompt budget — Resume Prompts and the number of p
 test('H2 the help names Resume SSH Agent Prompts, the way back once the notice is closed, in every language', () => {
   const missing = HELP_LANGUAGES.filter((language) => !articleText(SSH_AGENT, language).includes(RESUME_COMMAND));
   assert.deepEqual(missing, []);
+});
+
+/** One field of one article in one language. */
+function fieldText(id: string, field: keyof HelpBody, language: HelpLanguage): string {
+  const article = HELP_ARTICLES.find((one) => one.id === id);
+  assert.notEqual(article, undefined, `the help has no article "${id}"`);
+  const { body, fallback } = bodyFor(article as (typeof HELP_ARTICLES)[number], language);
+  assert.equal(fallback, false, `${id} (${language}) is not translated — the reader would get English`);
+  return (body as HelpBody)[field];
+}
+
+/**
+ * The three paragraphs that say what a long login window covers (#271). Each must state the exclusion of a request
+ * marked as forwarded AND what carries no mark — the plan round's finding 0: no text promises more than the mark gives.
+ */
+const FORWARDED_PARAGRAPHS: ReadonlyArray<{ id: string; field: keyof HelpBody }> = [
+  { id: SSH_AGENT, field: 'usage' },
+  { id: SSH_AGENT, field: 'whatCanGoWrong' },
+  { id: WSL_RELAY, field: 'usage' },
+];
+
+/**
+ * What every one of them names, in every language: the forwarding that is marked, whose mark it is (the version is
+ * read from the code), and the two written-out ways a socket travels with no mark. Commands are not translated.
+ */
+const FORWARDED_NAMES: readonly string[] = ['`ssh -A`', `OpenSSH ${SESSION_BIND_SINCE}`, '`ssh -R`', '`socat`'];
+
+test('H3 every language says a long window does not cover a request marked as forwarded, whose mark it is, and what carries none', () => {
+  const missing: string[] = [];
+  for (const language of HELP_LANGUAGES) {
+    for (const { id, field } of FORWARDED_PARAGRAPHS) {
+      const text = fieldText(id, field, language);
+      missing.push(...FORWARDED_NAMES.filter((name) => !text.includes(name)).map((name) => `${id}.${field} (${language}) does not name ${name}`));
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('H4 every language names the line a forwarded request\'s prompt carries, in the prompt\'s own English', () => {
+  const missing = HELP_LANGUAGES.filter((language) => !fieldText(SSH_AGENT, 'usage', language).includes('*Forwarded request*'));
+  assert.deepEqual(missing, []);
+  assert.ok(FORWARDED_REQUEST_LINE.startsWith('Forwarded request:'), 'the words the help quotes are the words the prompt begins with');
+});
+
+test('H5 the English help says the exclusion, its limit and its exceptions in so many words', () => {
+  const usage = fieldText(SSH_AGENT, 'usage', 'en');
+  assert.ok(usage.includes('is never covered by a long window either'), usage);
+  assert.ok(usage.includes('**Allow for 10 minutes** still covers it. That mark is written by'), 'the short window still covers a forwarded request');
+  for (const { id, field } of FORWARDED_PARAGRAPHS) {
+    const text = fieldText(id, field, 'en');
+    assert.match(text, /an older `ssh`, another client/i, `${id}.${field}: the clients that send no mark`);
+    assert.match(text, /container mount/, `${id}.${field}: a socket mounted into a container`);
+    assert.match(text, /no mark/, `${id}.${field}: says why they are covered`);
+  }
+});
+
+/** The WSL article's unconditional promise, per language: "any SSH login with it", straight into the lock sentence. */
+const ANY_LOGIN_UNCONDITIONAL: Readonly<Record<HelpLanguage, string>> = {
+  en: 'any SSH login with it. Locking',
+  de: 'jeden SSH-Login mit diesem Schlüssel. Das Sperren',
+  es: 'cualquier inicio de sesión SSH con ella. Bloquear',
+  ru: 'любой вход по SSH с ним. Блокировка',
+  uk: 'будь-який вхід по SSH із ним. Блокування',
+};
+
+test('H6 no language still says a login window covers ANY SSH login through the relay', () => {
+  const survivors = HELP_LANGUAGES.filter((language) => fieldText(WSL_RELAY, 'usage', language).includes(ANY_LOGIN_UNCONDITIONAL[language]));
+  assert.deepEqual(survivors, []);
+  for (const language of HELP_LANGUAGES) {
+    assert.match(fieldText(WSL_RELAY, 'usage', language), /SSH/, `${language}: read nothing of the article`);
+  }
 });

@@ -3,15 +3,19 @@ import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { localWallTime } from '../requestTime';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
+import { SIGN_ORIGINS, SignOrigin, SignPurpose } from '../sshAgentProtocol';
 import {
+  FORWARDED_REQUEST_LINE,
   NO_PAUSED_PROMPTS,
   PROMPTS_PAUSED_ROW,
   RESUME_COMMAND,
   RESUME_PROMPTS,
+  SigningPrompt,
   budgetPausedLine,
   budgetPausedNotice,
   crossedLine,
   durationText,
+  forwardedArrivalLine,
   keptLaterLine,
   keptLaterNotice,
   loginWindowsEndedNotice,
@@ -21,6 +25,7 @@ import {
   pickRefusedNotice,
   promptsResumedLine,
   promptsResumedNotice,
+  signingText,
   timeLeftText,
 } from '../sshAgentTexts';
 
@@ -214,4 +219,44 @@ test('T4 the notice names the command that resumes later, and the command has it
   assert.equal(promptsResumedNotice('prod\nx'), '"prod?x" asks again: its next signature request shows a prompt.');
   assert.equal(NO_PAUSED_PROMPTS, 'No key in the SSH agent has its prompts paused.');
   assert.equal(PROMPTS_PAUSED_ROW, 'prompts paused');
+});
+
+/** A signing prompt as the manager builds one: a login by "git", nothing unusual, unless a test says otherwise. */
+function prompt(overrides: Partial<SigningPrompt> = {}): SigningPrompt {
+  return {
+    key: { entityId: 'e-1', name: 'prod', fingerprint: 'SHA256:abc', identity: { publicBlob: Buffer.alloc(0), comment: 'prod' }, sign: () => undefined },
+    purpose: { kind: 'ssh-login', user: 'git', service: 'ssh-connection' },
+    asked: new Date(Date.UTC(2026, 9, 21, 12, 0, 0)),
+    leftMs: 300_000,
+    offer: { offer: true },
+    origin: 'unmarked',
+    ...overrides,
+  };
+}
+
+test('F1 a forwarded request\'s prompt says so in a paragraph of its own, between the fingerprint and the answers (#271)', () => {
+  const paragraphs = signingText(prompt({ origin: 'forwarded' }), 'billing-api').split('\n\n');
+
+  assert.equal(FORWARDED_REQUEST_LINE, 'Forwarded request: the ssh on this computer marked it as passed on from a remote host (agent forwarding, -A).');
+  assert.equal(paragraphs.indexOf(FORWARDED_REQUEST_LINE), paragraphs.indexOf('SHA256:abc') + 1, paragraphs.join('\n--\n'));
+});
+
+test('F2 the line is there for whatever a forwarded request signs, and never for a request with no forwarded mark', () => {
+  const purposes: SignPurpose[] = [{ kind: 'ssh-login', user: 'git', service: 'ssh-connection' }, { kind: 'sshsig', namespace: 'git' }, { kind: 'unknown' }];
+  for (const purpose of purposes) {
+    const says = (origin: SignOrigin): boolean => signingText(prompt({ purpose, origin }), 'w').split('\n').includes(FORWARDED_REQUEST_LINE);
+    assert.deepEqual(SIGN_ORIGINS.filter(says), ['forwarded'], purpose.kind);
+  }
+});
+
+test('F3 no name a remote host chooses can write the forwarded line: a user or key name holding it stays inside its own sentence', () => {
+  const crafted = `git\n\n${FORWARDED_REQUEST_LINE}\n\n`;
+  const text = signingText(prompt({ purpose: { kind: 'ssh-login', user: crafted, service: 'ssh-connection' }, key: { ...prompt().key, name: crafted } }), 'w');
+
+  assert.equal(text.split('\n').includes(FORWARDED_REQUEST_LINE), false, text);
+  assert.equal(text.split('\n').length, signingText(prompt(), 'w').split('\n').length, 'the crafted names added no line');
+});
+
+test('F4 the log line of a forwarded request names the key and what was asked', () => {
+  assert.equal(forwardedArrivalLine('prod', 'an SSH login as "git"'), '"prod": a request marked as forwarded (agent forwarding) — an SSH login as "git"');
 });

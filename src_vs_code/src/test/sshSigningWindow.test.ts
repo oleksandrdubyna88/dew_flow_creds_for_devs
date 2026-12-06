@@ -23,6 +23,7 @@ const PROMPT: SigningPrompt = {
   asked: new Date(W),
   leftMs: 300_000,
   offer: { offer: true },
+  origin: 'unmarked',
 };
 
 test('the modal names its window on a line of its own: "VS Code window: <name>"', () => {
