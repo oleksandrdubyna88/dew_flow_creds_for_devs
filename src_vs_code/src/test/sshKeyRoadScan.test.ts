@@ -118,10 +118,14 @@ test('S4 the raw readers are reached only through readPrivateKey, and readPrivat
 
 // ---- S5: who signs, who makes an RSA key, who builds what the agent serves ----------------------------------------------
 
-/** A private-key operation: the library's sign, a signer object, a raw private-key encryption. */
-const PRIVATE_OPERATION = /\bcrypto\s*\.\s*(?:sign|createSign|privateEncrypt)\s*\(|\b(?:createSign|privateEncrypt)\s*\(/g;
-/** `sign` taken out of the crypto module by name would hide from the pattern above. */
-const SIGN_IMPORTED_BY_NAME = /import\s*\{[^}]*\b(?:sign|createSign|privateEncrypt)\b[^}]*\}\s*from\s*['"](?:node:)?crypto['"]/g;
+/**
+ * A private-key operation — the library's sign, a signer object, a raw private-key encryption — on ANY receiver, so a
+ * crypto module imported under another name (`nodeCrypto.sign(`) is found too; `Math.sign(` is the one receiver left out.
+ */
+const PRIVATE_OPERATION = /(?<!\bMath\s*)\.\s*(?:sign|createSign|privateEncrypt)\s*\(|\b(?:createSign|privateEncrypt)\s*\(/g;
+/** `sign` taken out of a module by name — an import or a destructuring — would hide from the pattern above. */
+const SIGN_IMPORTED_BY_NAME =
+  /import\s*\{[^}]*\b(?:sign|createSign|privateEncrypt)\b[^}]*\}\s*from|\{[^}]*\b(?:sign|createSign|privateEncrypt)\b[^}]*\}\s*=[^=>]/g;
 const RSA_GENERATED = /\bgenerateKeyPair(?:Sync)?\s*\(\s*['"]rsa/g;
 /** `publicKeyOnly` is a required field of `ParsedSshKey`, so every literal that builds one names it. */
 const SERVED_KEY_LITERAL = /\bpublicKeyOnly\s*:/g;
@@ -130,13 +134,14 @@ const SIGNERS: Record<string, { calls: number; because: string }> = {
   'sshAgentSign.ts': { calls: 3, because: 'the agent signs with a ParsedSshKey only, and only parseSshPrivateKey makes one (S5 below)' },
   'sshKeyOpenSsh.ts': { calls: 1, because: "the reader's self-test, after the bounds, on a key it built" },
   'shareSignature.ts': { calls: 1, because: "the extension's own Ed25519 share-signing key; not an SSH key" },
+  'sshAgentServer.ts': { calls: 1, because: "the served key's own sign, which signingFor in sshAgentKeys.ts makes from a ParsedSshKey" },
 };
 
-test('S5 a private key signs in three files only, and the agent signs only with a key parseSshPrivateKey made', () => {
+test('S5 a private key signs in the listed files only, and the agent signs only with a key parseSshPrivateKey made', () => {
   const found = sites(PRIVATE_OPERATION);
   const expected = Object.fromEntries(Object.entries(SIGNERS).map(([file, row]) => [file, row.calls]));
   assert.deepEqual(perFile(found), expected, `a private-key operation off the listed sites. Found: ${found.join(', ')}`);
-  assert.deepEqual(sites(SIGN_IMPORTED_BY_NAME), [], 'sign, createSign or privateEncrypt imported by name hides from the scan');
+  assert.deepEqual(sites(SIGN_IMPORTED_BY_NAME), [], 'sign, createSign or privateEncrypt imported or destructured by name hides from the scan');
   // The interface's own field and the one literal in publishedKey, which only parseSshPrivateKey reaches.
   assert.deepEqual(perFile(sites(SERVED_KEY_LITERAL)), { 'sshKeyParse.ts': 2 }, 'a ParsedSshKey built outside sshKeyParse.ts skips the bounds');
 });
@@ -157,15 +162,19 @@ test('S4 and S5 find a planted case of each shape, across a line break too', () 
     'const sig = crypto',
     '  .sign(digest, data, key);',
     "import { sign } from 'node:crypto';",
+    'const back = nodeCrypto.sign(null, data, key); const turn = Math.sign(-1);',
+    'const { createSign } = nodeCrypto;',
+    'const fine = rsaNumbersRefusal(numbers);',
     "crypto.generateKeyPairSync(\n  'rsa', {});",
     '  publicKeyOnly: line,',
   ].join('\n');
   assert.deepEqual(sitesIn('planted.ts', planted, RAW_READER), ['planted.ts:1']);
   assert.deepEqual(sitesIn('planted.ts', planted, BOUNDS_CHECK), ['planted.ts:3']);
-  assert.deepEqual(sitesIn('planted.ts', planted, PRIVATE_OPERATION), ['planted.ts:4']);
-  assert.deepEqual(sitesIn('planted.ts', planted, SIGN_IMPORTED_BY_NAME), ['planted.ts:6']);
-  assert.deepEqual(sitesIn('planted.ts', planted, RSA_GENERATED), ['planted.ts:7']);
-  assert.deepEqual(sitesIn('planted.ts', planted, SERVED_KEY_LITERAL), ['planted.ts:9']);
+  assert.deepEqual(sitesIn('planted.ts', planted, PRIVATE_OPERATION), ['planted.ts:5', 'planted.ts:7'], 'any receiver, also across a line break (found where the dot is); Math.sign is not one');
+  assert.deepEqual(sitesIn('planted.ts', planted, SIGN_IMPORTED_BY_NAME), ['planted.ts:6', 'planted.ts:8']);
+  assert.deepEqual(sitesIn('planted.ts', planted, NUMBERS_CHECK), ['planted.ts:9']);
+  assert.deepEqual(sitesIn('planted.ts', planted, RSA_GENERATED), ['planted.ts:10']);
+  assert.deepEqual(sitesIn('planted.ts', planted, SERVED_KEY_LITERAL), ['planted.ts:12']);
   assert.equal(bodyOf('function readPrivateKey(t) {\n  return 1;\n}\n', 'readPrivateKey'), 'function readPrivateKey(t) {\n  return 1;');
 });
 
