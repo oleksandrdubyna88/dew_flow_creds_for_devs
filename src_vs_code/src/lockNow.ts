@@ -74,7 +74,11 @@ export function forgetPinsOnLockOrSignOut(
         forgetAllPins();
       }
     },
-    (error) => log.warn('pin', `an account was removed, but the entry PINs this window remembers may not be forgotten: ${describeError(error)}`),
+    // A removal nobody could confirm fails closed: every grant goes before the fault is written down.
+    (error) => {
+      forgetAllPins();
+      log.warn('pin', `a profile change could not be handled, so every entry PIN this window remembered was forgotten: ${describeError(error)}`);
+    },
   );
   return {
     dispose: () => {

@@ -2,7 +2,10 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { beforeEach, test } from 'node:test';
+import * as ts from 'typescript';
 import { evictAndLock } from '../corpBindingWiring';
+import { openRevision } from '../historyPin';
+import type { Revision } from '../revisionHistory';
 import { forgetPinsOnLockOrSignOut, makeLockNow } from '../lockNow';
 import { forgetAllAttempts } from '../pinAttempts';
 import { openStored, type PinGate } from '../pinGate';
@@ -102,8 +105,8 @@ const LOCK_KINDS: readonly { readonly kind: string; readonly lock: (keys: Awaite
 for (const { kind, lock } of LOCK_KINDS) {
   test(`${kind} forgets every entry-PIN grant, of every account`, async () => {
     const { keys } = await lockRig();
-    grantPin(ACCOUNT.accountId, ENTITY, PIN);
-    grantPin(OTHER_ACCOUNT, 'e2', 'another-pin');
+    grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
+    grantPin(OTHER_ACCOUNT, 'e2', 'another-pin', pinEpoch());
     assert.equal(grantCount(), 2, 'the rig holds two grants');
 
     lock(keys);
@@ -116,7 +119,7 @@ test('disposing the subscription stops it: a lock after the extension ended leav
   // The positive half of the tests above: the grants they see cleared are cleared by THIS subscription, not by
   // something the lock does on its own.
   const { keys, subscription } = await lockRig();
-  grantPin(ACCOUNT.accountId, ENTITY, PIN);
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
 
   subscription.dispose();
   keys.lock();
@@ -139,8 +142,8 @@ async function signOutRig() {
 
 test('Sign Out / Remove Account forgets the grants, though it locks nothing', async () => {
   const { a } = await signOutRig();
-  grantPin(ACCOUNT.accountId, ENTITY, PIN);
-  grantPin(OTHER_ACCOUNT, 'e2', 'another-pin');
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
+  grantPin(OTHER_ACCOUNT, 'e2', 'another-pin', pinEpoch());
 
   await a.removeAccount(ACCOUNT.accountId); // what the command does after its confirmations
 
@@ -151,7 +154,7 @@ test('Sign Out / Remove Account forgets the grants, though it locks nothing', as
 test('an account another window removed forgets the grants when this window looks', async () => {
   const { a, b } = await signOutRig();
   await b.removeAccount(ACCOUNT.accountId);
-  grantPin(ACCOUNT.accountId, ENTITY, PIN); // as window A holds it: it never heard of the removal
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch()); // as window A holds it: it never heard of the removal
 
   a.catchUpWithOtherWindows();
 
@@ -162,7 +165,7 @@ test('an ordinary write is not a sign-out: editing the tree keeps the grants', a
   // The companion of the sign-out tests: a listener that forgot on EVERY profile change would pass them, and ask for
   // the PIN again after every rename and every sync.
   const { a, node } = await signOutRig();
-  grantPin(ACCOUNT.accountId, ENTITY, PIN);
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
 
   await a.addNode(ACCOUNT.accountId, { ...node, id: 'e2', name: 'another', details: { id: 'e2', name: 'another', isSshEnabled: false, kind: 'credential' } });
   await a.setPassword(ACCOUNT.accountId, ENTITY, stored('a new value'));
@@ -193,19 +196,68 @@ test('a PIN typed into a box that was open when the vault locked opens nothing f
   const { keys } = await lockRig();
   const value = stored(await protectedValue());
 
-  await openStored(value, gateAnsweringAfter(() => keys.lock()));
+  const opened = await openStored(value, gateAnsweringAfter(() => keys.lock()));
 
   assert.equal(grantCount(), 0, 'a PIN box open across the lock stored a grant after the lock forgot them all');
+  assert.equal(opened.kind, 'interrupted', 'the value was handed to the operation the lock was meant to stop');
+  assert.match(opened.kind === 'interrupted' ? opened.reason : '', /"prod-db" was not opened: the vaults were locked/);
 });
 
-test('a PIN typed into a box that was open when the account was removed stores no grant', async () => {
+test('a PIN typed into a box that was open when the account was removed stores no grant and opens nothing', async () => {
   const { a } = await signOutRig();
   const value = stored(await protectedValue());
 
-  await openStored(value, gateAnsweringAfter(() => a.removeAccount(ACCOUNT.accountId)));
+  const opened = await openStored(value, gateAnsweringAfter(() => a.removeAccount(ACCOUNT.accountId)));
 
   assert.equal(grantCount(), 0, 'a PIN box open across Sign Out / Remove Account stored a grant after the removal forgot them all');
+  assert.equal(opened.kind, 'interrupted', 'the value was handed out after the account was removed');
   assert.deepEqual(faults, []);
+});
+
+/** A kept version whose password is sealed under the entry's OLD PIN: no grant opens it, so its own box asks. */
+async function keptUnderOldPin(): Promise<Revision> {
+  const password = stored(await lockSecret('old password', ACCOUNT.accountId, 'old-pin'));
+  return { at: 1, name: 'prod-db', details: { id: ENTITY, name: 'prod-db', isSshEnabled: false, kind: 'credential' }, secrets: { password } };
+}
+
+test("a kept version's own PIN box open across a lock opens nothing: the same road, the version's box", async () => {
+  // The sweep for the class: the version's box never grants, but it opened the version after a lock all the same.
+  const { gate } = countingGate();
+
+  const opened = await openRevision(await keptUnderOldPin(), gate, async () => {
+    forgetAllPins(); // what every lock runs
+    return 'old-pin';
+  }, 'view it');
+
+  assert.equal(opened.kind, 'refused', 'a kept version opened after the vault locked');
+  assert.match(opened.kind === 'refused' ? opened.reason : '', /"prod-db" was not opened: the vaults were locked/);
+});
+
+test("the control: a kept version's box that nothing interrupts opens the version", async () => {
+  const { gate } = countingGate();
+
+  const opened = await openRevision(await keptUnderOldPin(), gate, () => Promise.resolve('old-pin'), 'view it');
+
+  assert.equal(opened.kind, 'open');
+});
+
+test('a removal whose listener failed forgets every grant before it logs: an uncertain removal fails closed', () => {
+  let reportFault: ((error: unknown) => void) | undefined;
+  const failing = {
+    onDidChangeProfile: (_listener: unknown, onFault: (error: unknown) => void) => {
+      reportFault = onFault;
+      return () => undefined;
+    },
+  };
+  forgetPinsOnLockOrSignOut({ onDidLock: () => ({ dispose: () => undefined }) }, failing, LOG);
+  grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
+  assert.ok(reportFault !== undefined, 'the subscription gave the storage a fault reporter');
+
+  reportFault(new Error('the listener broke'));
+
+  assert.equal(grantCount(), 0, 'a removal nobody could confirm left the grants in place');
+  assert.equal(faults.length, 1);
+  assert.match(faults[0], /^pin: .*the listener broke/);
 });
 
 test('the control: a box that nothing interrupts still stores its grant', async () => {
@@ -251,25 +303,38 @@ test('the grant scan can see a call: it finds the gate and the first-PIN grants'
   assert.deepEqual(files, ['pinGate.ts', 'pinOnCreate.ts'], 'the scan no longer finds the known grant sites; its pattern or the layout moved');
 });
 
-/** The code lines of a source file: comments and blank lines are not wiring. */
-function codeLines(file: string): string[] {
-  return fs
-    .readFileSync(path.join(__dirname, '..', '..', 'src', file), 'utf8')
-    .split('\n')
-    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line));
+/** The calls the wiring scans look for; whitespace and line breaks may stand between any two tokens. */
+const FORGET_WIRING = /\bforgetPinsOnLockOrSignOut\s*\(\s*vaultKeys\s*,\s*storage\s*,\s*log\s*,?\s*\)/g;
+const FORMS_WIRING = /\bcloseFormsOnLock\s*\(\s*vaultKeys\s*,\s*formPanels\s*,?\s*\)/g;
+
+/**
+ * How many times `pattern` occurs in `source` outside its comments — over the WHOLE source, so a call a formatter
+ * wrapped over several lines still counts. The comments are removed by the TypeScript printer, not by a regex: a
+ * `//` inside a string or a URL is not a comment.
+ */
+function callsIn(source: string, pattern: RegExp): number {
+  const tree = ts.createSourceFile('scanned.ts', source, ts.ScriptTarget.ES2022, true);
+  const code = ts.createPrinter({ removeComments: true }).printFile(tree);
+  return [...code.matchAll(pattern)].length;
 }
+
+const extensionSource = (): string => fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
+
+test('the wiring scan reads the source as a whole: a call wrapped over lines counts, a commented-out one does not', () => {
+  const wrapped = 'context.subscriptions.push(\n  forgetPinsOnLockOrSignOut(\n    vaultKeys,\n    storage,\n    log,\n  ),\n);\n';
+  const commented = '// forgetPinsOnLockOrSignOut(vaultKeys, storage, log);\n/* forgetPinsOnLockOrSignOut(\n  vaultKeys, storage, log) */\nconst x = 1; // forgetPinsOnLockOrSignOut(vaultKeys, storage, log)\n';
+
+  assert.equal(callsIn(wrapped, FORGET_WIRING), 1, 'a call a formatter wrapped over six lines is invisible to the scan');
+  assert.equal(callsIn(commented, FORGET_WIRING), 0, 'a commented-out call reads as wiring');
+});
 
 test('the window hangs the grants on the lock event and on sign-out, rather than the tests doing it', () => {
   // Every test above subscribes by hand. Delete the call from `extension.ts` and they all stay green while no real
   // window forgets a PIN on a lock — the defect of #446 — so this reads the wiring.
-  const wired = codeLines('extension.ts').filter((line) => /forgetPinsOnLockOrSignOut\(vaultKeys, storage, log\)/.test(line));
-
-  assert.equal(wired.length, 1, 'extension.ts does not subscribe forgetAllPins to VaultKeys.onDidLock and to sign-out');
+  assert.equal(callsIn(extensionSource(), FORGET_WIRING), 1, 'extension.ts does not subscribe forgetAllPins to VaultKeys.onDidLock and to sign-out');
 });
 
 test('the wiring scan can see a call: the same scan finds a lock hook the window already makes', () => {
   // The companion of the scan above: a pattern that matches nothing would pass forever.
-  const known = codeLines('extension.ts').filter((line) => /closeFormsOnLock\(vaultKeys, formPanels\)/.test(line));
-
-  assert.equal(known.length, 1, 'the scan no longer finds a known lock hook; its pattern or the file layout moved');
+  assert.equal(callsIn(extensionSource(), FORMS_WIRING), 1, 'the scan no longer finds a known lock hook; its pattern or the file layout moved');
 });

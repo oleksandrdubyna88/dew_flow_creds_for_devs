@@ -58,6 +58,11 @@ export type PinOpen =
   | { readonly kind: 'wrong'; readonly reason: string }
   /** Five wrong PINs in a row: nothing was tried and no box was raised — see `pinAttempts`. */
   | { readonly kind: 'cooling'; readonly reason: string }
+  /**
+   * The vaults locked, or the account was removed, while the box was open (#446): the right PIN typed afterwards
+   * opens nothing and is not remembered — the operation the lock was meant to stop does not run after it.
+   */
+  | { readonly kind: 'interrupted'; readonly reason: string }
   | { readonly kind: 'corrupt'; readonly reason: string };
 
 /**
@@ -123,15 +128,27 @@ async function askOnce(envelope: SecretEnvelope, gate: PinGate): Promise<PinOpen
   }
   const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
   const typed = await gate.ask(pinPromptFor(gate.purpose), gate.entryName);
-  if (dismissed(typed)) {
-    return { kind: 'cancelled' };
-  }
+  return dismissed(typed) ? { kind: 'cancelled' } : answered(envelope, gate, typed, since);
+}
+
+/** What was typed, tried — and granted and handed out only if nothing forgot the grants while the box was open. */
+async function answered(envelope: SecretEnvelope, gate: PinGate, typed: string, since: number): Promise<PinOpen> {
   const opened = await tryPin(envelope, gate, typed);
   if (opened === undefined) {
     return { kind: 'wrong', reason: WRONG_PIN };
   }
-  grantPin(gate.accountId, gate.entityId, typed, since);
-  return { kind: 'value', value: opened };
+  // The vault locked or the account went while the box was open: the operation that asked is stopped too.
+  return grantPin(gate.accountId, gate.entityId, typed, since)
+    ? { kind: 'value', value: opened }
+    : { kind: 'interrupted', reason: interruptedReason(gate.entryName) };
+}
+
+/**
+ * Why a value whose PIN was typed after a lock or a sign-out is not opened (#446). The one sentence for every box
+ * that opens a value — the entry's door here, and a kept version's own box (`historyPin.ts`).
+ */
+export function interruptedReason(entryName: string): string {
+  return `"${entryName}" was not opened: the vaults were locked, or its account was removed, while its PIN was asked. Nothing was done with it — try again.`;
 }
 
 /** Dismissed, or an empty box: either way there is nothing to try. */

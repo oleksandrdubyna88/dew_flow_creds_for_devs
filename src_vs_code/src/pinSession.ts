@@ -65,11 +65,11 @@ export function pinEpoch(): number {
 /**
  * Remember what opened this entry. Called only after the PIN has actually opened something.
  *
- * <p>`since` is the epoch the question started in (`pinEpoch`); every production caller passes it, and a test
- * pins that. When everything was forgotten after the question began, nothing is stored and the answer is
- * `false`: the next opening asks again. Left out, the grant is about the present moment and is stored.</p>
+ * <p>`since` is the epoch the question started in (`pinEpoch`), and it is required, so the compiler holds every
+ * caller to it. When everything was forgotten after the question began, nothing is stored and the answer is
+ * `false`: the next opening asks again.</p>
  */
-export function grantPin(accountId: string, entityId: string, pin: string, since: number = epoch): boolean {
+export function grantPin(accountId: string, entityId: string, pin: string, since: number): boolean {
   if (since !== epoch) {
     return false;
   }

@@ -93,10 +93,14 @@ interface Clicked {
 }
 
 /** Seed the entry, register the entity commands, and click `command` on it. */
-async function click(row: Row, inputs: (string | undefined)[], protect = true): Promise<Clicked> {
+function click(row: Row, inputs: (string | undefined)[], protect = true): Promise<Clicked> {
   const s = sinks();
+  return clickThrough(row, s, clickVscode([...inputs], s), protect);
+}
+
+/** `click`, over a stub the caller built (and may have changed) around the sinks `s`. */
+async function clickThrough(row: Row, s: Sinks, stub: Record<string, unknown>, protect: boolean): Promise<Clicked> {
   const c: Collaborators = { db: [], installed: [] };
-  const stub = clickVscode([...inputs], s);
   const storage = memoryStorage(stub);
   const details = protect ? row.details : { ...row.details, pinProtected: undefined };
   await seedEntry(storage, details, { [row.slot]: protect ? await locked(row.plain) : row.plain });
@@ -162,6 +166,27 @@ test('a wrong PIN is said, and hands nothing to the clipboard', async () => {
 
   assert.deepEqual(s.clipboard, []);
   assert.match(s.warnings.join(' '), /That PIN does not open this entry/);
+});
+
+test('Copy Password: the vault locks while its PIN box is open — the right PIN typed afterwards copies nothing, and the lock is said', async () => {
+  // #446, the coai code gate: the box answered after the lock forgot every grant still handed the value to the
+  // clipboard. The lock is what every lock road runs (`forgetAllPins`, through `forgetPinsOnLockOrSignOut`), on the
+  // pinSession instance the clicked command holds — required at the moment the box opens, after the graph is loaded.
+  const s = sinks();
+  const stub = clickVscode([], s);
+  const window = stub.window as Record<string, unknown>;
+  const ask = window.showInputBox as (...args: unknown[]) => Promise<string | undefined>;
+  window.showInputBox = async (...args: unknown[]) => {
+    await ask(...args); // the box is recorded as raised
+    (require('../pinSession') as typeof import('../pinSession')).forgetAllPins();
+    return PIN;
+  };
+
+  await clickThrough(ROWS[0], s, stub, true);
+
+  assert.deepEqual(s.clipboard, [], 'the password reached the clipboard after the vault locked');
+  assert.equal(s.boxes, 1, 'the box was raised once');
+  assert.match(s.warnings.join(' '), /"prod" was not opened: the vaults were locked/);
 });
 
 test('installing a protected key says the file is outside the PIN', async () => {
