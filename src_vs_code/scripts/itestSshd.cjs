@@ -173,6 +173,8 @@ async function startOneSshd(rig) {
 /**
  * One real `ssh` login against its own `sshd -d`, answered from `answers` (the clicks, in order) and `picks` (the list's
  * labels). Ends the client, then sshd by its pid, and says what happened in `detail` — including sshd's last lines.
+ * `rig.loginOptions` (#279) are more `ssh` arguments for every login of the leg (the certificate leg's `CertificateFile`),
+ * before the call's own `options`; when `rig.sshdLogs` is an array, the whole `sshd -d` output of each login is pushed to it.
  */
 async function login(rig, given) {
   const { answers, picks, options } = { answers: [], picks: [], options: [], ...given };
@@ -191,6 +193,7 @@ async function login(rig, given) {
     '-o', 'BatchMode=yes',
     '-o', `UserKnownHostsFile=${started.knownHosts}`,
     '-o', 'StrictHostKeyChecking=yes',
+    ...(rig.loginOptions ?? []),
     ...options,
     '-p', String(started.port),
     `${os.userInfo().username}@127.0.0.1`,
@@ -205,6 +208,7 @@ async function login(rig, given) {
     clearTimeout(timer);
     await endChild(client);
     await endChild(started.sshd);
+    rig.sshdLogs?.push(started.sshd.stderr);
   }
 }
 

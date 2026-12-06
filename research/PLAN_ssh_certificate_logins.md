@@ -1,12 +1,13 @@
 # PLAN — an SSH login with an OpenSSH certificate is named as a login, and a login window can cover it
 
-> Status: **plan only, nothing implemented yet, 2026-10-23; re-read against `origin/main` 45a9f882 on 2026-12-05.**
+> Status: **IMPLEMENTED, 2026-12-06** on `feat/ssh-certificate-logins`, not released; deviations in
+> [§ Deviations](#deviations).
 > Scope: `src_vs_code/src/sshAgentProtocol.ts` (the userauth classifier), its tests, one live leg of the SSH agent
 > itest, `research/module_extension.md` and `research/module_tests.md`. Extension only; no format, contract or server
 > change.
 >
 > Issue: [#279](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/279). Extracted from the open tail of
-> [PLAN_ssh_allow_longer_windows.md](../research/PLAN_ssh_allow_longer_windows.md) §18 (#197, implemented 2026-10-22).
+> [PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §18 (#197, implemented 2026-10-22).
 > The coai plan gate passed on 2026-12-05 with two findings, both accepted and folded into §6 and §8.
 
 ## 1. The symptom
@@ -61,7 +62,24 @@ that are shown. A certificate login that a window covers shows no prompt, so it 
 plain login. Both branches touch the two module docs and `CHANGELOG.md`, and the itest too if the new leg is called
 from it. Whichever branch merges second rebases those files.
 
-## 3. Not verified yet — measure before any code
+## 3. Measured 2026-12-06, before the parser code
+
+**Result** (`OpenSSH_10.2p1 Ubuntu-2ubuntu3.8` client and sshd, a throwaway Ed25519 CA, `TrustedUserCAKeys`, an empty
+`authorized_keys`, the certificate given by `CertificateFile`, the key in an agent, every `SIGN_REQUEST` recorded on the
+socket):
+
+| Key | `SIGN_REQUEST` key blob | userauth method | userauth algorithm | userauth key blob | flags | sshd |
+|---|---|---|---|---|---|---|
+| Ed25519 | the PLAIN `ssh-ed25519` key | host-bound | the `ssh-ed25519` certificate name | the certificate | 0 | `Accepted publickey … ED25519-CERT` |
+| RSA 3072 | the PLAIN `ssh-rsa` key | host-bound | the `rsa-sha2-512` certificate name | the `ssh-rsa` certificate | 4 | `… RSA-CERT` |
+| ECDSA P-256 | the PLAIN `ecdsa-sha2-nistp256` key | host-bound | the `ecdsa-sha2-nistp256` certificate name | the certificate | 0 | `… ECDSA-CERT` |
+| RSA, client forced to the `ssh-rsa` certificate name (SHA-1) | no `SIGN_REQUEST` reached the agent; `ssh` exit 255 | | | | | |
+
+So the plan holds: the request names the plain key (`keyFor` finds it), and only the classifier was in the way. The SHA-1 RSA
+certificate login could not be produced with this client; the classifier still accepts its name, and the flags make it
+`sha1-login`, which a unit test and a manager test hold.
+
+What was to be measured, as planned:
 
 - **What OpenSSH really sends** when the certificate is a file (`CertificateFile`) and the key is in this agent: the
   `SIGN_REQUEST`'s key blob (plain key or certificate?), the userauth's blob and its algorithm name. The existing
@@ -148,12 +166,50 @@ runs, which end with their test.
 
 ## 8. Definition of Done
 
-- [ ] §3 measured and recorded here, before any parser code.
-- [ ] Every RED observed on unfixed code and quoted beside its GREEN in the PR.
-- [ ] `npm test`, `npm run typecheck`, `npm run lint`, `npm run ratchet` green in `src_vs_code`; files ≤ 800 lines.
-- [ ] The live certificate leg RUNS in CI (not skipped).
-- [ ] Fable's security judgement on the classifier change; coai `review_plan` → `proceed` before code, `review_code`
-      after; every finding resolved.
-- [ ] Docs per §5 step 6; `plan-lifecycle.mjs` clean.
-- [ ] When the implementation is finished (not at release), this plan is promoted to `research/` with status
+- [x] §3 measured and recorded here, before any parser code.
+- [x] Every RED observed on unfixed code (recorded below, for the PR).
+- [x] `npm test`, `npm run typecheck`, `npm run lint`, `npm run ratchet` green in `src_vs_code`; files ≤ 800 lines.
+- [ ] The live certificate leg RUNS in CI (not skipped) — it ran locally; CI runs it with section 7 on the PR.
+- [ ] Fable's security judgement on the classifier change; coai `review_code` after; every finding resolved — owed on
+      the branch before the PR (`review_plan` reached `proceed` on 2026-12-05).
+- [x] Docs per §5 step 6; `plan-lifecycle.mjs` clean.
+- [x] When the implementation is finished (not at release), this plan is promoted to `research/` with status
       IMPLEMENTED and a Deviations section, in the same branch.
+
+## Changes
+
+- 2026-12-06: a committed fixture of real `ssh-keygen` certificates (`test/sshCertificateFixtures.ts`, public halves only,
+  Ed25519, ECDSA P-256 and RSA; the owner allowed public throwaway keys and certificates on 2026-12-06), so the parser is
+  proven on what `ssh-keygen` writes and not only on the test builder's layout.
+
+## Deviations
+
+- **REDs, on unfixed code (2026-12-06), then GREEN.** Six tests failed: the rewritten guarantee in
+  `sshAgentProtocol.test.ts` and three in `sshCertificateLogin.test.ts` with `actual: { kind: 'unknown' }` where
+  `expected: { kind: 'ssh-login', user: 'git', service: 'ssh-connection' }` (the host-bound one with its host key); the two
+  manager tests through the real server with `actual: [ 'Allow once', 'Allow for 10 minutes', 'Deny' ]` where
+  `expected: [ 'Allow once', 'Allow for 10 minutes', 'Allow longer…', 'Deny' ]`. After the parser: 57 of 57 in the three
+  files. Break-its on a compiled copy: no exact-end parse (3 tests red), key fields not compared (2), algorithm not
+  checked (1), certificate type not checked (1). The live leg, run against a compiled copy with the certificate branch
+  cut out (the old behaviour): login 1 offered three buttons (`["Allow once","Allow for 10 minutes","Deny"]`), the
+  agent logged *unrecognised signing request*, login 2 asked again and failed (*agent refused operation*); six of its
+  checks FAIL. With the parser, all thirteen pass.
+- **Where the code went.** The parser stays in `sshAgentProtocol.ts` (now 621 lines, under 800), as §5 step 3 allows:
+  a module of its own would import `ByteReader` from the file that calls it. The number of key fields per type is a
+  closed `Map` keyed by the SIGNING key's type (the agent's own key, found by exact blob equality in `keyFor`), never by
+  the requester's text; the certificate algorithm reuses `algorithmMatches` after the suffix.
+- **Where the tests went.** The new unit cases are a file of their own, `sshCertificateLogin.test.ts` (11 tests);
+  `sshAgentProtocol.test.ts` keeps the rewritten guarantee and the certificate-body test unchanged. The builder is
+  `test/sshCertificate.ts`; its layout is checked against the real certificates.
+- **The live leg** is a third leg of section 7, `scripts/itestCertificateLogin.cjs`, through section 7's own
+  `windowLeg`, `firstLoginPicksOneHour` and `secondLoginRidesTheWindow`: `windowLeg` takes `rig.authorizedLine` (the
+  certificate leg writes an EMPTY `authorized_keys`), and `itestSshd.cjs`'s `login` takes `rig.loginOptions` (the
+  `CertificateFile`) and hands each run's whole `sshd -d` output to `rig.sshdLogs`, so the leg checks that both runs say
+  `Accepted publickey … ED25519-CERT`. Ed25519 only, as §6 asks; section 7 now runs eight `sshd -d` runs, not six
+  (2188 ms locally). `ssh-agent-itest.cjs` is 794 lines.
+- **#260 merged meanwhile** (§2 said it was open): its section 11 is on `main`, and this branch merged `main`; no
+  conflict with the classifier.
+- **Growth (§7):** two more one-connection `sshd -d` runs and a throwaway user CA, inside the section's owned folder,
+  removed with the section.
+- **The prompt** names a certificate login exactly as a plain-key login; the certificate's key id and principals are
+  not shown (§4 left it to the gate; nothing asked for it).
