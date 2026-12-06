@@ -44,6 +44,8 @@
 // connection carries the pin words and logs in; when another key answers at the same address, every connection is refused, the server logs no login,
 // and the person is told so.
 // Leg 0 (E3.S2) shows that a master connection outlives the stop of its listener and carries one more command, and the section ends with the record of identities of what ran.
+//
+// Section 12 (every platform, no sshd, `itestOpenSshKeys.cjs`) is #440: keys as `ssh-keygen` writes them (the OpenSSH format) are served and sign; one under a passphrase is refused.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -54,6 +56,7 @@ const { liveNoAgentForward } = require('./itestForwardAgent.cjs');
 const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
+const { openSshKeysServed } = require('./itestOpenSshKeys.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
 
@@ -86,11 +89,13 @@ function check(name, ok, detail) {
 /** The owned folder every child gets as its `TMPDIR`, `TEMP` and `TMP`; set in `main`. */
 let childTemp;
 
-function run(exe, args, options = {}) {
+function run(exe, args, { input, ...options } = {}) {
   return new Promise((resolve) => {
-    execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
+    const child = execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
       resolve({ code: error ? (error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
     });
+    // `input`, when given, is written to the child's stdin, which is then closed. A child that ended before reading says so with its exit code.
+    if (input !== undefined) { child.stdin.on('error', () => undefined).end(input); }
   });
 }
 
@@ -236,6 +241,8 @@ async function main(scope) {
     await livePinnedRoads(check, OUT);
     // ---- 11. six prompts, then a pause; Resume Prompts brings the prompt back (#260) -----------------------------------------------
     await promptBudgetResumes({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem) });
+    // ---- 12. keys in the format ssh-keygen writes are served and sign; one under a passphrase is refused (#440) --------------------
+    await openSshKeysServed({ check, run, sshKeygen: tools.sshKeygen, sshAdd: tools.sshAdd, OUT, dir, storageFor: itestStorage });
   });
 
   // --- what makes `-A` more than a flag (2026-08-26) --------------------------------------
