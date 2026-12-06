@@ -204,6 +204,15 @@ test('D14: on a bridge, a served route passes and anything else is refused with 
   assert.deepEqual(refused.answers, [['not_supported', BRIDGE_NOT_SERVED]]);
 });
 
+test('S4 of the session terminal: a body field changes nothing on a bridge — terminal is refused by its route path, with or without a session', () => {
+  // The refusal is decided from the method and the path alone (`bridgeRouteRefusal` takes no body), so a `session` in the body can
+  // neither reach the window nor change the answer: both routes of the action answer the one sentence.
+  assert.equal(bridgeRouteRefusal.length, 2, 'the decision reads two arguments: the method and the path');
+  for (const route of ['/v1/use/terminal', '/v1/mcp/use/terminal', '/v1/alias/terminal']) {
+    assert.deepEqual(bridgeRouteRefusal('POST', route), { code: 'not_supported', message: BRIDGE_NOT_SERVED }, route);
+  }
+});
+
 test('D14: Connection: close is set BEFORE the answer is written, so the answer carries it', () => {
   const order: string[] = [];
   const res = { setHeader: () => void order.push('header') };

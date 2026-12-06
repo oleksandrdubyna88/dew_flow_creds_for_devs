@@ -367,6 +367,9 @@ function isAbsoluteWindows(candidate: string): boolean {
  * built-in OpenSSH when it exists, else `undefined` (the caller says `NO_SSH_TO_SPAWN`). That keeps the client a bare spawn would
  * find, minus the current folder, as `openSshBinary`'s doc wants. Off Windows the program is kept: `execvp` searches `PATH`, not
  * the current folder. The caller also gives the child a folder of its own, which closes the same hole on POSIX with a `.` in `PATH`.</p>
+ *
+ * <p>A program that is neither absolute nor a bare word (`.\\ssh.exe`, `tools/ssh`, `C:ssh.exe`) names a file relative to the current folder, which
+ * is the hole itself: the answer is `undefined`, and nothing is looked up. The argv form of the typed line (`buildSshArgv`) takes its program from here.</p>
  */
 export function spawnableSshProgram(
   program: string,
@@ -377,6 +380,11 @@ export function spawnableSshProgram(
   if (platform !== 'win32' || isAbsoluteWindows(program)) {
     return program;
   }
+  return /[\\/:]/.test(program) ? undefined : searchedSshProgram(pathValue, exists); // a place relative to the current folder (`.\\ssh.exe`, `tools/ssh`, `C:ssh.exe`) is not a name to look up
+}
+
+/** The first `ssh.exe` in an ABSOLUTE folder of `PATH`, else the built-in client when it is there, else nothing. */
+function searchedSshProgram(pathValue: string | undefined, exists: (candidate: string) => boolean): string | undefined {
   const found = pathDirsOf(pathValue, ';')
     .filter(isAbsoluteWindows)
     .map((dir) => path.win32.join(dir, 'ssh.exe'))

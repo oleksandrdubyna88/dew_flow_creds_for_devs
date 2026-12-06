@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
-import { SshTerminalPlace, buildSshCommand, openSshTerminal } from './terminalManager';
-import { claimSshTerminal, isSshTerminalOf } from './sshTerminalOwners';
-import { entryTerminalKeyOf, sshTerminalTitle } from './terminalTitles';
+import { SshSessionParts, SshSessionTerminal, SshTerminalPlace, buildSshCommand, openSshSessionTerminal, openSshTerminal } from './terminalManager';
+import { claimSshTerminal, isSshTerminalOf, runOnePerIdentity } from './sshTerminalOwners';
+import { entryTerminalKeyOf, sshSessionLabel, sshTerminalTitle } from './terminalTitles';
 import { requestGone } from './requestLife';
+import { SessionRequest, sessionEndedSentence } from './sshSessionCommand';
 import { withAcceptNew } from './sshCommand';
 import { composedShellPath } from './pinnedTerminal';
 import { DiagnosticWriter } from './diagnosticWriter';
@@ -36,7 +37,21 @@ export type { RemoteWindowDeps } from './sshSession';
  * <p>Everything before a terminal exists is `prepareSshSession` (`sshSession.ts`); this file keeps the
  * open half and the refusal's modal.</p>
  */
+/** The terminal a session call got: whether it was already open, and the last part of its tab (`<entry> [<session>]`). */
+export interface SessionLanded {
+  readonly reused: boolean;
+  readonly label: string;
+}
+
 export interface ConnectOptions extends PrepareOptions {
+  /**
+   * A session call: the terminal's own process is ssh and it runs the tmux command of this request
+   * (PLAN_open_terminal_attaches_a_session.md). Absent: the typed line, exactly as before. Two overlapping calls for one
+   * account, entry and session run one after the other (`runOnePerIdentity`), so they never make two terminals.
+   */
+  readonly session?: SessionRequest;
+  /** Told once, synchronously, when a session call got a terminal (new or shown): the broker's answer reads it. Never told for a refusal or a failure. */
+  readonly onSessionTerminal?: (landed: SessionLanded) => void;
   /**
    * The agent, asked AGAIN — because the remedy has just changed it.
    *
@@ -64,11 +79,18 @@ export interface ConnectOptions extends PrepareOptions {
 }
 
 /** @returns whether a terminal was actually opened — a remote window can refuse. */
-export async function connectEntity(
-  accountId: string,
-  entity: EntityMetadata,
-  connect: ConnectOptions,
-): Promise<boolean> {
+export function connectEntity(accountId: string, entity: EntityMetadata, connect: ConnectOptions): Promise<boolean> {
+  const { session } = connect;
+  return session === undefined
+    ? connectOnce(accountId, entity, connect)
+    : runOnePerIdentity(accountId, entity.id, session.session, () => connectOnce(accountId, entity, connect));
+}
+
+/**
+ * One attempt. The retry after a remedy calls THIS and not `connectEntity`: it runs inside the first attempt's turn of its
+ * identity, and asking for a second turn would wait for itself for ever.
+ */
+async function connectOnce(accountId: string, entity: EntityMetadata, connect: ConnectOptions): Promise<boolean> {
   // First, and before `prepareSshSession`: everything after prepare is the synchronous open half (an await there would let
   // a gone agent request get a terminal). `placeOf` reads storage after prepare, so it sees the colour written here.
   await ensureFolderColor(connect.storage, accountId, entity.id, connect.onMutated).catch(noteColourFailure(connect.log));
@@ -78,7 +100,7 @@ export async function connectEntity(
   }
   return prepared.kind === 'refused'
     ? offerAfterRefusal(prepared, accountId, entity, connect)
-    : openReady(prepared, placeOf(accountId, entity, connect));
+    : openReady(prepared, placeOf(accountId, entity, connect), connect);
 }
 
 /**
@@ -89,7 +111,7 @@ export async function connectEntity(
  */
 function placeOf(accountId: string, entity: EntityMetadata, connect: ConnectOptions): SshTerminalPlace {
   const key = entryTerminalKeyOf(connect.storage, accountId, entity.id, entity.name);
-  return { title: sshTerminalTitle(key), accountId, color: key.folderColor };
+  return { title: sshTerminalTitle(key, connect.session?.session), accountId, color: key.folderColor };
 }
 
 /** The window refused: the modal is OURS (a road shows its own sentence), and so is the one retry. */
@@ -109,7 +131,10 @@ function offerAfterRefusal(
 }
 
 /** Prepared: the open half. Rows 24-26 of the seam's table — synchronous, so no gate is needed here. */
-function openReady(ready: ReadySsh, place: SshTerminalPlace): boolean {
+function openReady(ready: ReadySsh, place: SshTerminalPlace, connect: ConnectOptions): boolean {
+  if (connect.session !== undefined) {
+    return openSessionTerminal(ready, place, connect.session, connect.onSessionTerminal);
+  }
   return ready.env === undefined ? openKeyTerminal(ready, place) : openPasswordTerminal(ready, place);
 }
 
@@ -124,7 +149,7 @@ function openReady(ready: ReadySsh, place: SshTerminalPlace): boolean {
 function openKeyTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean {
   // The terminals of the window DIRECTLY before the open, with no `await` between: one that is in this set was not made by this call.
   const before = new Set(vscode.window.terminals);
-  const terminal = forgetWhenTheOpenThrows(ready, place);
+  const terminal = forgetWhenTheOpenThrows(ready, () => openSshTerminal(ready.entity, ready.options, ready.platform, ready.prefix, place));
   const materialized = ready.materializedKeyPath;
   if (materialized !== undefined) {
     if (terminal === undefined || before.has(terminal)) {
@@ -142,13 +167,76 @@ function openKeyTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean {
 }
 
 /**
+ * The terminal of a session call: ssh is its own process, so it needs no shell and nothing is typed. The key file of this call
+ * goes by the same three rules as `openKeyTerminal`'s: when THAT terminal closes (which is when ssh ended), at once when no
+ * terminal was made or a live one was shown (its own argv names another file), and at once when the open throws.
+ */
+function openSessionTerminal(
+  ready: ReadySsh,
+  place: SshTerminalPlace,
+  request: SessionRequest,
+  report: ConnectOptions['onSessionTerminal'],
+): boolean {
+  const opened = forgetWhenTheOpenThrows(ready, () => openSshSessionTerminal(ready.entity, sessionParts(ready, request), place));
+  holdKeyUntilSshEnds(ready, opened, request);
+  if (opened !== undefined) {
+    report?.({ reused: opened.reused, label: sshSessionLabel(ready.entity.name, request.session) });
+  }
+  return opened !== undefined;
+}
+
+/** A NEW terminal waits for ssh to end (one listener); no terminal, or a shown one, forgets this call's key file at once. */
+function holdKeyUntilSshEnds(ready: ReadySsh, opened: SshSessionTerminal | undefined, request: SessionRequest): void {
+  if (opened !== undefined && !opened.reused) {
+    whenSshEnds(opened.terminal, ready.materializedKeyPath, ready.entity.name, request.session);
+  } else {
+    forgetKeyFile(ready.materializedKeyPath);
+  }
+}
+
+/** The one forget of a call's key file, for a call that wrote none too. `forgetMaterializedKey` never throws. */
+function forgetKeyFile(materialized: string | undefined): void {
+  if (materialized !== undefined) {
+    forgetMaterializedKey(materialized);
+  }
+}
+
+/** The argv's options and the process's environment: the askpass variables of a password, or the relay's socket; never a line. */
+function sessionParts(ready: ReadySsh, request: SessionRequest): SshSessionParts {
+  const env = ready.env ?? (ready.relaySocket === undefined ? undefined : { SSH_AUTH_SOCK: ready.relaySocket });
+  return { request, platform: ready.platform, options: { ...ready.options, acceptNew: ready.acceptNew }, ...(env === undefined ? {} : { env }) };
+}
+
+/**
+ * ONE listener per new session terminal. ssh ended when the tab closes: the key file is forgotten, and a code that is not 0
+ * gets one notice (a person who closed the tab has no code, and ssh's own 0 is a detach). Disposed on the first close.
+ */
+function whenSshEnds(terminal: vscode.Terminal, materialized: string | undefined, entryName: string, session: string): void {
+  const sub = vscode.window.onDidCloseTerminal((closed) => {
+    if (closed !== terminal) {
+      return;
+    }
+    forgetKeyFile(materialized);
+    sub.dispose();
+    noticeOfFailedEnd(closed.exitStatus?.code, entryName, session);
+  });
+}
+
+/** One warning for an exit code that is not 0; nothing for 0 and nothing for a tab the person closed (no code). */
+function noticeOfFailedEnd(code: number | undefined, entryName: string, session: string): void {
+  if (code !== undefined && code !== 0) {
+    void vscode.window.showWarningMessage(sessionEndedSentence(entryName, session, code));
+  }
+}
+
+/**
  * `openSshTerminal`, with the one cleanup its throw needs: the key file of this call is forgotten and the SAME error is rethrown.
  * A catch and not a `finally`: after a normal return the key of a new terminal must stay until that terminal closes
  * (`openKeyTerminal`). `forgetMaterializedKey` never throws, so it cannot hide the original error.
  */
-function forgetWhenTheOpenThrows(ready: ReadySsh, place: SshTerminalPlace): ReturnType<typeof openSshTerminal> {
+function forgetWhenTheOpenThrows<T>(ready: ReadySsh, open: () => T): T {
   try {
-    return openSshTerminal(ready.entity, ready.options, ready.platform, ready.prefix, place);
+    return open();
   } catch (error) {
     if (ready.materializedKeyPath !== undefined) {
       forgetMaterializedKey(ready.materializedKeyPath);
@@ -180,6 +268,8 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     // Composed for `platform` — pinned in a local window, as `openSshTerminal` is (issue #103).
     shellPath: composedShellPath(),
     env: ready.env,
+    // Not saved by VS Code: a saved terminal keeps its environment, the password, in the workspace storage, and runs again at the next start.
+    isTransient: true,
     ...folderColorOption(place.color),
   });
   claimSshTerminal(passTerminal, place.accountId, ready.entity.id);
@@ -282,7 +372,7 @@ function retryAfterRemedy(
   entity: EntityMetadata,
   connect: ConnectOptions,
 ): Promise<boolean> {
-  return connectEntity(accountId, entity, {
+  return connectOnce(accountId, entity, {
     ...connect,
     remote: freshWindow(connect),
     agentServesKey: freshAgent(connect),

@@ -5895,6 +5895,74 @@ The sweep stops entirely on a metadata fault, mirroring `SyncManager`’s fail-c
 the node list cannot be trusted, "this expired" and "this is unreadable" are indistinguishable,
 and one of those two answers deletes data.
 
+### A session terminal for an agent's call (plan [PLAN_open_terminal_attaches_a_session.md](../todo/PLAN_open_terminal_attaches_a_session.md), S1 to S6)
+
+`creds_open_terminal` takes two optional arguments, `session` (a tmux session name) and `sessionMode` (`create-or-attach`, the
+default, or `attach-only`). **With `session`, ssh is the terminal's own process**: `createTerminal({ name, shellPath, shellArgs,
+env? })` and nothing typed, so the tab closes when ssh ends and `exitStatus.code` is the ssh code (measured, M2 to M4 of the plan: a
+local Windows window and a Remote-WSL window). **Without it, the call is what it always was**: the pinned shell, the ssh line sent as
+text, the answer `{ "opened": true }`, byte for byte (a test per road holds this).
+
+```mermaid
+flowchart LR
+    call["creds_open_terminal<br/>entry · session · sessionMode"] --> action["sshUseActions<br/>validate → consent text → run"]
+    action --> connect["connectEntity<br/>runOnePerIdentity(account, entry, session)"]
+    connect --> ready["prepareSshSession<br/>key file · relaySocket · askpass env"]
+    ready --> open["openSshSessionTerminal<br/>find a live terminal, else<br/>createTerminal(shellPath, shellArgs, env)"]
+    open --> held["holdKeyUntilSshEnds<br/>forget the key file when THAT terminal closes"]
+    action --> answer["{ opened, session, sessionMode,<br/>reused, terminal, window }"]
+```
+
+- **The name is the only text of the caller's that reaches the remote command**, so it is checked against an alphabet and never escaped:
+  `sshSessionCommand.ts` (`parseSessionRequest`: 1 to 64 of letters, digits, `_` and `-`, no leading `-`; three fixed sentences) and
+  `sessionRemoteCommand` (`tmux new-session -A -s <name>`, or `tmux attach-session -t '=<name>'`, where `=` makes the match exact and the single quotes keep zsh from expanding a word that starts with `=`; it checks the name and the mode again and throws, so no hand-built request reaches the remote shell). The
+  argv is `buildSshArgv` (`sshCommand.ts`) with `remote = { command, tty: true }` and no quote added, and its program comes from
+  `spawnableSshProgram` (`sshProgram.ts`), so a program is absolute or refused: a spawn on Windows never searches the current folder.
+  `creds-mcp` writes the same rule a second time (`SessionRule.cs`), because the two binaries ship on their own clocks; the window
+  checks it again before any dialog.
+- **A terminal's identity is (account, entry, session)** (`sshTerminalOwners.ts`). A plain Connect never finds a session terminal and a
+  session call never finds a Connect terminal; the password road never closes one. A terminal with an exit status is never reused. The
+  lookup and the creation of one identity are one turn (`runOnePerIdentity`), so two overlapping calls make one terminal. The title is
+  `Creds SSH: [<folder> / ]<entry> [<session>]` (`terminalTitles.ts`, `sshTerminalTitle(key, session)`); the answer carries the last part.
+- **The key file is written before the terminal and is forgotten at once in three cases**: when a live terminal was reused, when none was
+  made, and when the open throws. Otherwise it is forgotten when THAT terminal closes (`holdKeyUntilSshEnds`, `whenSshEnds`); a close with
+  an exit code that is not 0 says so in one notice (a tab the person closed has no code and says nothing) (`sessionEndedSentence`). Every road of the call keeps what it had: the WSL relay route
+  passes `SSH_AUTH_SOCK` as the terminal's `env` (`ReadySsh.relaySocket`), the password route passes the askpass environment and
+  `StrictHostKeyChecking=accept-new`.
+- **The action** (`sshUseActions.ts`, `sshTerminalAction`): `validate` refuses a bad name or mode before any dialog and before any key file;
+  `summarize` is the consent text, `open an interactive SSH terminal in VS Code and attach the tmux session "<s>" (created if it is not
+  there)` or `(only if it exists)`; `run` answers `{ opened, session, sessionMode, reused, terminal: "<entry> [<session>]", window: { pid,
+  remote } }` and names no folder, workspace, path or secret. A session call whose terminal could not be named is an `internal` failure, not
+  `opened`. No gate changed: the entry's switches, the consent memory (keyed by account, entry and rungs, **not by session**, so inside a
+  "once every 12 hours" window a second session name on the same entry is not asked again) and the refusal of `terminal` on a Remote Bridge by
+  route path (`bridgeAllowList.ts`) stand.
+- **What VS Code may do with the terminal, and where it starts** (security review of 2026-12-06, F2, F4, F5). The terminal is created with
+  `isTransient: true`: without it VS Code saves the launch config and the environment in the workspace storage when it closes (the askpass
+  password of a password entry in plain text) and runs ssh again at the next start, without a dialog. The same flag is on every other
+  `createTerminal` that carries an `env` (`openPasswordTerminal`, `openSshEntryTerminal`, `pinnedTerminal`); `terminalSecretEnvScan.test.ts`
+  reads every source file as a syntax tree and fails on a new one without it. The terminal starts in a folder the workspace does not control
+  (`sessionTerminalCwd`: home, and `/` for a WSL terminal of a Windows host), because a bare `ssh` with no folder is looked up in the workspace folder first.
+  A live tab is reused only for the target it was opened with (`openedForTarget`: login, host and port), so an edited entry gets a new tab.
+- **A double quote and a Windows ssh client** (F1). A terminal whose own process is a Windows ssh client gets one command-line text that the platform builds
+  from the words (node-pty's `argsToCommandLine`, or WSL interop), and the client splits it again at its quotes: a key path of `"a" -oProxyCommand=x -i "`
+  would become options, and ProxyCommand runs a local file. `buildSshArgv` refuses a double quote in any word on win32, for an `.exe` and for a program under
+  `/mnt/`; `buildSshCommand` refuses it in the key path, the jump, the pin file and the destination for the same clients (the remote command of a typed
+  line has its own PowerShell 5.1 check in `remoteLaunch.typedLine`). `whyNoLine` gives the person the true sentence. The roads that were read for it:
+  every `createTerminal` (the argv road and the typed-line roads), every `sendText` of a composed line, every `spawn` or `execFile` of ssh and of a helper
+  (`sshExecRunner` and `bridgeSpawner` hand an argv to node, whose Windows quoting escapes inner quotes; `wslProcess` and `wslRelayManager` pass no entry field),
+  and every use of `sshKeyPath` (the form, the import, the agent's create, the sync). The method was a grep of the call sites and of the field, then a read of each.
+- **The window that asked** (S6, `windowVariable.ts`, called from `wireSshAgent`): the extension puts `CREDS_WINDOW=<its pid>` into the
+  environment collection it already holds, so its window's terminals, and an agent started in one, carry the number of the window's
+  announcement (measured in a local and in a Remote-WSL window, M5). `creds-mcp` asks that window first for a session call only. The value
+  is a hint and no permission; a window that does not hold the entry answers `not_found` and the walk goes on. `remoteConnectHost.ts` is
+  where `windowInfoOf` reads `vscode.env.remoteName` (a parity test allows no other file to).
+- **Old windows** (D5): a window older than this feature ignores `session`, opens a plain shell and answers 200 with no `session` in the
+  answer. A new `creds-mcp` turns that into a failure sentence instead of telling the agent that a tmux session is open.
+
+Pinned by `sshSessionCommand.test.ts`, `terminalManagerSession.test.ts`, `sshConnectSession.test.ts`, `sshTerminalOwners.test.ts`,
+`sshUseActions.test.ts`, `bridgeAllowList.test.ts`, `brokerConsentMemory.test.ts`, `windowVariable.test.ts`, `sessionTerminalHelp.test.ts`
+and the road scans (`terminalTitleScan.test.ts`, `shellQuotingRoadScan.test.ts`); see `module_tests.md`.
+
 ### Reaching the broker from a terminal (0.60.0–0.61.0)
 
 Three pieces, each with a boundary worth stating exactly.

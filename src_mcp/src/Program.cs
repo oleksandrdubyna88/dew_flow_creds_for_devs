@@ -93,13 +93,44 @@ internal static class Program
             [] => Startup.Serve,
             ["--help" or "-h" or "help", ..] => Startup.Help,
             ["--version"] => Startup.Version,
-            [CallerForwarding.Flag, _] => Startup.Serve,
+            _ when IsForwarding(args) => Startup.Serve,
             _ => Startup.Usage,
         };
 
+    /// <summary>
+    /// Is this the arguments of a session the Linux half forwarded: <c>--caller &lt;record&gt;</c>, <c>--window &lt;pid&gt;</c>, or both in
+    /// either order, each flag once with its one value. Nothing else — an argument this build does not know stays a usage error.
+    /// </summary>
+    private static bool IsForwarding(string[] args)
+    {
+        if (args.Length is not (2 or 4))
+        {
+            return false;
+        }
+
+        var seen = new HashSet<string>();
+        for (var i = 0; i < args.Length; i += 2)
+        {
+            if (args[i] is not (CallerForwarding.Flag or WindowForwarding.Flag) || !seen.Add(args[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string? ValueOf(string[] args, string flag) =>
+        IsForwarding(args) ? Enumerable.Range(0, args.Length / 2).Select(pair => pair * 2).Where(i => args[i] == flag).Select(i => args[i + 1]).FirstOrDefault() : null;
+
     /// <summary>The record the Linux half forwarded, still encoded — or <c>null</c> for a plain start.</summary>
-    internal static string? ForwardedCaller(string[] args) =>
-        args is [CallerForwarding.Flag, var encoded] ? encoded : null;
+    internal static string? ForwardedCaller(string[] args) => ValueOf(args, CallerForwarding.Flag);
+
+    /// <summary>
+    /// The window number the Linux half forwarded, or <c>null</c> when it sent none or sent something that is not a number —
+    /// a wrong value changes nothing.
+    /// </summary>
+    internal static int? ForwardedWindow(string[] args) => Endpoints.WindowFrom(ValueOf(args, WindowForwarding.Flag));
 
     private static async Task<int> Main(string[] args)
     {
@@ -122,7 +153,7 @@ internal static class Program
                 return contract.Exit("usage");
 
             default:
-                return await ServeAsync(contract, ForwardedCaller(args));
+                return await ServeAsync(contract, ForwardedCaller(args), ForwardedWindow(args));
         }
     }
 
@@ -140,17 +171,20 @@ internal static class Program
     /// one field this half does fill is the agent, from the client that shakes hands with it
     /// (<see cref="CallerSource"/>).</para>
     /// </remarks>
-    private static async Task<int> ServeAsync(BrokerContract contract, string? forwarded)
+    private static async Task<int> ServeAsync(BrokerContract contract, string? forwarded, int? forwardedWindow)
     {
         var relayed = WslInterop.ShouldRelayHere();
         using var log = CredsLogging.Create(relayed ? WslAppName : AppName);
-        var run = HostRun.Start(log, ModeOf(relayed, forwarded), Version);
+        var run = HostRun.Start(log, ModeOf(relayed, forwarded, forwardedWindow is not null), Version);
         try
         {
             var caller = forwarded is null ? CallerIdentity.Current(agent: string.Empty) : CallerIdentity.Decode(forwarded);
+            // The window that asked (S6): forwarded, or this process's own variable — never this half's when the Linux half
+            // spoke for the session, for the reason the caller record is never recomputed.
+            var window = forwardedWindow ?? (forwarded is null ? WindowForwarding.FromEnvironment(Environment.GetEnvironmentVariable) : null);
             return run.End(relayed
-                ? await RelayAsync(contract, caller, log, run)
-                : await ServeHereAsync(contract, caller, forwarded is null, log, run));
+                ? await RelayAsync(contract, caller, window, log, run)
+                : await ServeHereAsync(contract, caller, forwarded is null, window, log, run));
         }
         catch (Exception e)
         {
@@ -163,15 +197,15 @@ internal static class Program
     /// The start line's mode. A forwarded caller record is named only as PRESENT — its content is a
     /// session id and a folder name, and nothing from argv is ever logged (plan §5.1).
     /// </summary>
-    internal static string ModeOf(bool relayed, string? forwarded) =>
+    internal static string ModeOf(bool relayed, string? forwarded, bool windowForwarded = false) =>
         (relayed, forwarded) switch
         {
             (true, _) => "wsl-pump",
-            (false, null) => "serve",
-            _ => "serve, caller forwarded by the Linux half",
+            (false, null) => "serve" + (windowForwarded ? ", window forwarded by the Linux half" : string.Empty),
+            _ => "serve, caller forwarded by the Linux half" + (windowForwarded ? ", window forwarded by the Linux half" : string.Empty),
         };
 
-    private static async Task<HostEnding> ServeHereAsync(BrokerContract contract, CallerRecord caller, bool ownSession, Logger log, HostRun run)
+    private static async Task<HostEnding> ServeHereAsync(BrokerContract contract, CallerRecord caller, bool ownSession, int? window, Logger log, HostRun run)
     {
         try
         {
@@ -184,7 +218,7 @@ internal static class Program
             using var signals = ShutdownSignals.Register();
             using var parent = WatchParent(log);
             var lifetime = new LifetimeSignals(transport.MessageReader.Completion, parent.Gone, signals.Received);
-            return await ServeOnAsync(transport, contract, source, log, lifetime, LifetimeTimings.Default, run.ForcedExit(log));
+            return await ServeOnAsync(transport, contract, source, log, lifetime, LifetimeTimings.Default, run.ForcedExit(log), window);
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
         {
@@ -207,7 +241,7 @@ internal static class Program
     /// answering here (<see cref="WatchParent(ILogger)"/>: off under the kill switch), end the session and stop
     /// the child; past the backstop the process is exited through the same forced exit the server uses.</para>
     /// </remarks>
-    private static async Task<HostEnding> RelayAsync(BrokerContract contract, CallerRecord caller, Logger log, HostRun run)
+    private static async Task<HostEnding> RelayAsync(BrokerContract contract, CallerRecord caller, int? window, Logger log, HostRun run)
     {
         try
         {
@@ -216,12 +250,19 @@ internal static class Program
             // Once per session, never per call: ask the Windows half whether it knows `--caller`,
             // and hand it the record only if it does. An old half handed the flag would die with a
             // usage error before the handshake — a dead server, not a degraded one.
-            var args = await CallerForwarding.ArgumentsForAsync(
+            // One launch of the probe serves both flags: `--window` has its own check of the help text, not its own process.
+            var help = new Lazy<Task<string?>>(() => WslInterop.CredsMcp.CaptureAsync(["--help"], CallerForwarding.ProbeTimeout));
+            var callerArgs = await CallerForwarding.ArgumentsForAsync(
                 caller,
-                () => WslInterop.CredsMcp.CaptureAsync(["--help"], CallerForwarding.ProbeTimeout),
+                () => help.Value,
                 CallerForwarding.ProbeTimeout,
                 sentence => log.Warning("{Sentence}", sentence));
-            return await WslPump.RunAsync(args, lifetime, log);
+            var windowArgs = await WindowForwarding.ArgumentsForAsync(
+                window,
+                () => help.Value,
+                CallerForwarding.ProbeTimeout,
+                sentence => log.Warning("{Sentence}", sentence));
+            return await WslPump.RunAsync([.. callerArgs, .. windowArgs], lifetime, log);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -398,9 +439,10 @@ internal static class Program
         ILogger log,
         LifetimeSignals signals,
         LifetimeTimings timings,
-        Action<HostEnding> forceExit) =>
+        Action<HostEnding> forceExit,
+        int? window = null) =>
         ServerLifetime.RunAsync(
-            ct => ServeUntilAsync(transport, Options(contract, source, log), source, ct), signals, timings, log, forceExit, TimeProvider.System);
+            ct => ServeUntilAsync(transport, Options(contract, source, log, window), source, ct), signals, timings, log, forceExit, TimeProvider.System);
 
     /// <summary>The run itself: the server over the transport until <paramref name="ct"/>, then both closed.</summary>
     private static async Task ServeUntilAsync(TransportBase transport, McpServerOptions options, CallerSource source, CancellationToken ct)
@@ -414,7 +456,7 @@ internal static class Program
         }
     }
 
-    private static McpServerOptions Options(BrokerContract contract, CallerSource source, ILogger log) =>
+    private static McpServerOptions Options(BrokerContract contract, CallerSource source, ILogger log, int? window) =>
         new()
         {
             ServerInfo = new ModelContextProtocol.Protocol.Implementation { Name = ServerName, Version = Version },
@@ -425,7 +467,7 @@ internal static class Program
             {
                 Message = new McpMessageFilters { IncomingFilters = [new ClientNaming(log).Filter] },
             },
-            ToolCollection = [.. ToolsFor(contract, source)],
+            ToolCollection = [.. ToolsFor(contract, source, window)],
         };
 
     /// <summary>
@@ -440,14 +482,14 @@ internal static class Program
     /// <c>ToolCancellationTests</c>). It flows to the broker call, so a session that ends closes its connection
     /// instead of holding it for the broker's ten-minute ceiling (plan §5.3).
     /// </remarks>
-    internal static IEnumerable<McpServerTool> ToolsFor(BrokerContract contract, CallerSource source) =>
+    internal static IEnumerable<McpServerTool> ToolsFor(BrokerContract contract, CallerSource source, int? window = null) =>
     [
         ListTool(contract),
         ConfigSnippetTool(contract),
         FolderListTool(contract),
         .. KindTools(contract),
         .. FolderTool(contract, source),
-        .. UseTools.All.Select(tool => UseTool(contract, tool, source)),
+        .. UseTools.All.Select(tool => UseTool(contract, tool, source, window)),
     ];
 
     /// <summary>
@@ -637,9 +679,9 @@ internal static class Program
     /// <summary>`true`/`false` as the words the broker's reader accepts, or nothing.</summary>
     private static string? Word(bool? flag) => flag is null ? null : (flag.Value ? "true" : "false");
 
-    private static McpServerTool UseTool(BrokerContract contract, UseTools.UseTool tool, CallerSource caller) =>
+    private static McpServerTool UseTool(BrokerContract contract, UseTools.UseTool tool, CallerSource caller, int? window) =>
         McpServerTool.Create(
-            ArgumentsFor(contract, tool, caller),
+            ArgumentsFor(contract, tool, caller, window),
             new McpServerToolCreateOptions
             {
                 Name = tool.Name,
@@ -661,7 +703,7 @@ internal static class Program
     /// NOT a parameter — it is read from the holder on each call — so no schema here moved when
     /// the label arrived.
     /// </remarks>
-    private static Delegate ArgumentsFor(BrokerContract contract, UseTools.UseTool tool, CallerSource caller) =>
+    private static Delegate ArgumentsFor(BrokerContract contract, UseTools.UseTool tool, CallerSource caller, int? window) =>
         tool.Action switch
         {
             "exec" => async (string entry, string command, CancellationToken cancellationToken = default) =>
@@ -672,6 +714,10 @@ internal static class Program
             // second destination. That is the permission, not a default.
             // The generation options ride along, named one by one. A model cannot add a field to
             // a body it does not compose, which is the same rule the window keeps on its side.
+            // `terminal` takes the entry and, optionally, the name of a tmux session and how to attach it. Defaults, not just
+            // nullable types: a parameter with no default is REQUIRED in the schema, and a plain call would fail to bind.
+            "terminal" => async (string entry, string? session = null, string? sessionMode = null, CancellationToken cancellationToken = default) =>
+                Answer.From(await UseTools.TerminalAsync(contract, tool, caller.Current, entry, session, sessionMode, cancellationToken, window)),
             "rotate" => async (
                     string entry,
                     string statement,
@@ -817,6 +863,12 @@ internal static class Program
         this process's environment. Under WSL the Linux half computes that record and passes it to
         creds-mcp.exe as `--caller <base64url json>`; the Windows half never recomputes it. It is a
         label the person sees, never a permission — the modal says so.
+
+        A call that opens a tmux session in a terminal (creds_open_terminal with `session`) asks the
+        window that asked first, when this process was started in one of its terminals: the extension
+        sets CREDS_WINDOW there to the number of its announcement. Under WSL the Linux half passes it
+        to creds-mcp.exe as `--window <pid>`. A missing, dead or wrong value changes nothing, and every
+        other call keeps its order. It chooses which window is asked first and never what is allowed.
 
         It ends when its client is gone: stdin closing (in-flight work gets a second to finish),
         SIGINT/SIGTERM/SIGHUP/SIGQUIT, or the process that started it exiting. Set

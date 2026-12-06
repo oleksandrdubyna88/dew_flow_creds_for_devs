@@ -51,8 +51,19 @@ interface Log {
   runs: { argv: string[]; program?: string; env: NodeJS.ProcessEnv; timeoutMs: number }[];
   notes: string[];
   warnings: string[];
+  /** The information notices the person was shown. */
+  infos: string[];
   /** Counters live in one object, so the stubs and the world share them by reference. */
   tally: { slotsHeld: number; connected: number };
+  /** The options every `connectEntity` call was handed, in order: a session call carries `session` and `onSessionTerminal`. */
+  connects: ConnectCall[];
+}
+
+/** What a stood-in `connectEntity` is handed that a session call adds (S4). */
+interface ConnectCall {
+  session?: { session: string; mode: string };
+  onSessionTerminal?: (landed: { reused: boolean; label: string }) => void;
+  startGate?: AbortSignal;
 }
 
 interface World extends Log {
@@ -80,6 +91,8 @@ interface Parts {
   credentialThrows?: boolean;
   /** The journal will not take a line: `deps.note` throws (X3). */
   noteThrows?: boolean;
+  /** What the window says about the session terminal it got, when a session call opens one: the stand-in reports it through `onSessionTerminal`. */
+  landed?: { reused: boolean; label: string };
 }
 
 const ENTITY = {
@@ -93,14 +106,17 @@ const ENTITY = {
 
 async function world(parts: Parts): Promise<World> {
   const storageDir = ownedDir(scope, 'use');
-  const log: Log = { materialised: [], runs: [], notes: [], warnings: [], tally: { slotsHeld: 0, connected: 0 } };
+  const log: Log = { materialised: [], runs: [], notes: [], warnings: [], infos: [], tally: { slotsHeld: 0, connected: 0 }, connects: [] };
   const stub = {
     window: {
       showWarningMessage: (m: string): Promise<undefined> => {
         log.warnings.push(m);
         return Promise.resolve(undefined);
       },
-      showInformationMessage: (): Promise<undefined> => Promise.resolve(undefined),
+      showInformationMessage: (m: string): Promise<undefined> => {
+        log.infos.push(m);
+        return Promise.resolve(undefined);
+      },
     },
   };
   const mod = loadWithVscode<Actions>('../sshUseActions', stub, mocks(parts, storageDir, log));
@@ -148,8 +164,12 @@ function mocks(parts: Parts, storageDir: string, log: Log): Record<string, unkno
     './sshConnect': {
       // It answers whether a terminal actually opened, so the action can stop reporting success
       // for a connection a remote window refused.
-      connectEntity: (): Promise<boolean> => {
+      connectEntity: (_accountId: string, _entity: unknown, options: ConnectCall): Promise<boolean> => {
         log.tally.connected += 1;
+        log.connects.push(options);
+        if (parts.connectRefuses !== true && parts.landed !== undefined) {
+          options.onSessionTerminal?.(parts.landed);
+        }
         return Promise.resolve(parts.connectRefuses !== true);
       },
     },
@@ -592,4 +612,180 @@ test('X4 (b): a hidden unsafe hop on exec and a journal that throws — the catc
 
 test('X4 (c): a hidden unsafe hop in a linked run and a journal that throws — the call rejects with the error of the journal', async () => {
   await inWorld({ hops: 3, unsafeAt: 1, noteThrows: true }, async (w) => assert.equal(await rejectedWith(w, 'run'), JOURNAL_BROKEN));
+});
+
+// ---- a session call (PLAN_open_terminal_attaches_a_session.md S4) --------------------------------------------------------------------------
+
+const BAD_NAME = 'session must be 1 to 64 characters: letters, digits, "_" and "-", and it must not start with "-".';
+const BAD_MODE = 'sessionMode must be "create-or-attach" or "attach-only".';
+const MODE_ALONE = 'sessionMode needs session.';
+
+test('the terminal action refuses a bad session or mode with the sentences of the plan, as invalid_request, before any dialog', async () => {
+  const parts: Parts = { source: KEY_SOURCE };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+  const refusals: [string, Record<string, unknown>, string][] = [
+    ['a space', { session: 'a b' }, BAD_NAME],
+    ['a quote', { session: "a'b" }, BAD_NAME],
+    ['a semicolon', { session: 'a;b' }, BAD_NAME],
+    ['a dollar', { session: 'a$b' }, BAD_NAME],
+    ['a dot', { session: 'a.b' }, BAD_NAME],
+    ['a leading dash', { session: '-a' }, BAD_NAME],
+    ['65 characters', { session: 'a'.repeat(65) }, BAD_NAME],
+    ['an empty name', { session: '' }, BAD_NAME],
+    ['a number', { session: 7 }, BAD_NAME],
+    ['null', { session: null }, BAD_NAME],
+    ['an unknown mode', { session: 'work', sessionMode: 'attach' }, BAD_MODE],
+    ['a mode that is not text', { session: 'work', sessionMode: 1 }, BAD_MODE],
+    ['a mode without a session', { sessionMode: 'attach-only' }, MODE_ALONE],
+  ];
+
+  for (const [what, body, message] of refusals) {
+    assert.deepEqual(action.validate(body, CTX), { ok: false, message }, what);
+  }
+  assert.equal(w.tally.connected, 0, 'validate opens nothing, and the key was never written');
+  assert.deepEqual(w.materialised, []);
+});
+
+test('the terminal action accepts no session, a name, and a name with either mode', async () => {
+  const parts: Parts = { source: KEY_SOURCE };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+
+  for (const body of [{}, { session: 'work' }, { session: 'work', sessionMode: 'create-or-attach' }, { session: 'work', sessionMode: 'attach-only' }, { session: 'a'.repeat(64) }]) {
+    assert.deepEqual(action.validate(body, CTX), { ok: true }, JSON.stringify(body));
+  }
+});
+
+test('the consent dialog shows the session name in both modes, and the plain text for a call without one', async () => {
+  const parts: Parts = { source: KEY_SOURCE };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+
+  assert.equal(action.summarize({}, CTX), 'open an interactive SSH terminal in VS Code');
+  assert.equal(
+    action.summarize({ session: 'work' }, CTX),
+    'open an interactive SSH terminal in VS Code and attach the tmux session "work" (created if it is not there)',
+  );
+  assert.equal(
+    action.summarize({ session: 'work', sessionMode: 'create-or-attach' }, CTX),
+    'open an interactive SSH terminal in VS Code and attach the tmux session "work" (created if it is not there)',
+  );
+  assert.equal(
+    action.summarize({ session: 'work', sessionMode: 'attach-only' }, CTX),
+    'open an interactive SSH terminal in VS Code and attach the tmux session "work" (only if it exists)',
+  );
+});
+
+test('no gate of the terminal action changed: still asks after consent, still not a secret writer, still the same verb', async () => {
+  const parts: Parts = { source: KEY_SOURCE };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+
+  assert.equal(action.asksAfterConsent, true);
+  assert.equal(action.mutatesSecrets, false);
+  assert.equal(action.verb, 'open an interactive terminal to');
+  assert.equal(action.action, 'terminal');
+});
+
+type TerminalAnswer = { status: number; body: Record<string, unknown> };
+
+test('a session call is connected with the checked request, and the answer has the shape of the plan and nothing else', async () => {
+  const parts: Parts = { source: KEY_SOURCE, landed: { reused: false, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction({ ...deps(w, parts), windowInfo: () => ({ pid: 12345, remote: 'wsl' }) });
+
+  const result = (await action.run(CTX, { session: 'work', sessionMode: 'attach-only' })) as TerminalAnswer;
+
+  assert.deepEqual(w.connects.map((c) => c.session), [{ session: 'work', mode: 'attach-only' }]);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {
+    opened: true,
+    session: 'work',
+    sessionMode: 'attach-only',
+    reused: false,
+    terminal: 'prod [work]',
+    window: { pid: 12345, remote: 'wsl' },
+  });
+});
+
+test('the default mode is create-or-attach, and a shown live terminal is reported as reused', async () => {
+  const parts: Parts = { source: KEY_SOURCE, landed: { reused: true, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction({ ...deps(w, parts), windowInfo: () => ({ pid: 7, remote: '' }) });
+
+  const result = (await action.run(CTX, { session: 'work' })) as TerminalAnswer;
+
+  assert.deepEqual(w.connects.map((c) => c.session), [{ session: 'work', mode: 'create-or-attach' }]);
+  assert.equal(result.body.sessionMode, 'create-or-attach');
+  assert.equal(result.body.reused, true);
+  assert.deepEqual(result.body.window, { pid: 7, remote: '' });
+});
+
+test('the answer of a session call names no folder, no workspace, no path, no key file and no secret', async () => {
+  const entity = { ...ENTITY, sshKeyPath: '/home/me/.ssh/id_ed25519' } as unknown as EntityMetadata;
+  const parts: Parts = { source: KEY_SOURCE, entity, landed: { reused: false, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction({ ...deps(w, parts), windowInfo: () => ({ pid: 1, remote: 'wsl' }) });
+
+  const result = (await action.run(CTX, { session: 'work' })) as TerminalAnswer;
+
+  const text = JSON.stringify(result.body);
+  for (const leak of [w.storageDir, '.key', '/home/me', 'id_ed25519', 'PRIVATE', 'ssh connections', 'prod.corp.com', 'deploy', 'keys']) {
+    assert.ok(!text.includes(leak), `the answer holds "${leak}": ${text}`);
+  }
+  assert.deepEqual(Object.keys(result.body).sort(), ['opened', 'reused', 'session', 'sessionMode', 'terminal', 'window']);
+  assert.deepEqual(Object.keys(result.body.window as object).sort(), ['pid', 'remote'], 'a window is its number and its remote kind, no workspace');
+});
+
+test('a call without a session answers exactly { opened: true } and connects with no session, byte for byte as before', async () => {
+  const parts: Parts = { source: KEY_SOURCE, landed: { reused: false, label: 'never used' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+
+  const result = (await action.run(CTX, {})) as TerminalAnswer;
+
+  assert.deepEqual(result, { status: 200, body: { opened: true } });
+  assert.equal(JSON.stringify(result.body), '{"opened":true}');
+  assert.equal('session' in w.connects[0], false, 'no session field at all in the options of a plain call');
+  assert.equal('onSessionTerminal' in w.connects[0], false);
+});
+
+test('a session call the window refused does not say it opened', async () => {
+  const parts: Parts = { source: KEY_SOURCE, connectRefuses: true, landed: { reused: false, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+
+  const result = (await action.run(CTX, { session: 'work' })) as TerminalAnswer;
+
+  assert.notEqual(result.status, 200);
+  assert.notEqual(result.body.opened, true);
+  assert.equal('session' in result.body, false);
+});
+
+test('a session call that opened but could not say which terminal is not reported as success', async () => {
+  const parts: Parts = { source: KEY_SOURCE };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+
+  const result = (await action.run(CTX, { session: 'work' })) as TerminalAnswer;
+
+  assert.notEqual(result.status, 200);
+  assert.equal((result.body.error as { code: string }).code, 'internal');
+});
+
+test('the notice that the person sees names the session of a session call, and says nothing more than before for a plain call', async () => {
+  const parts: Parts = { source: KEY_SOURCE, landed: { reused: false, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction({ ...deps(w, parts), windowInfo: () => ({ pid: 1, remote: '' }) });
+
+  await action.run(CTX, { session: 'work', sessionMode: 'attach-only' });
+  assert.equal(w.infos.length, 1);
+  assert.match(w.infos[0], /tmux session "work"/u, w.infos[0]);
+  assert.match(w.infos[0], /only if it exists|attach-only/u, w.infos[0]);
+
+  const plain = await world(parts);
+  await plain.mod.sshTerminalAction(deps(plain, parts)).run(CTX, {});
+  assert.equal(plain.infos.length, 1);
+  assert.doesNotMatch(plain.infos[0], /tmux/u, plain.infos[0]);
 });

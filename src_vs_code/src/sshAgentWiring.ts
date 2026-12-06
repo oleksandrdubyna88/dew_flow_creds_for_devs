@@ -7,6 +7,7 @@ import type { VaultKeys } from './vaultKeys';
 import { autoLockMinutesSetting } from './autoLockSetting';
 import { autoLockIsOn } from './agentConsent';
 import { KEYS_SERVED_NOTICE } from './sshAgentTexts';
+import { markWindowInTerminals } from './windowVariable';
 import { resumeAgentPrompts } from './sshPromptsCommand';
 
 /**
@@ -112,6 +113,8 @@ export function connectAgentToSettings(
  */
 export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   const { context, storage, storageDir, envCollection, vaultKeys, provider, onAddress } = deps;
+  // The same collection that carries `SSH_AUTH_SOCK`: this window's number, for the agent that starts in one of its terminals.
+  markWindowInTerminals(envCollection, process.pid);
   const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
   // The storage link stays LAST and the lock link second: tests dispose them by position.
   const resume = vscode.commands.registerCommand('credSshManager.resumeAgentPrompts', (target: unknown) => resumeAgentPrompts(sshAgent, target)); // #260

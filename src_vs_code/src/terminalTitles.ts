@@ -56,10 +56,19 @@ export function entryTerminalTitle(key: EntryTerminalKey): string {
 /**
  * The terminal of SSH Connect: `Creds SSH: <folder> / <entry>`, or `Creds SSH: <entry>` with no folder (the owner,
  * 2026-11-10 — the tab said `SSH: <user>@<host>`). Its own prefix keeps it a different key from the entry's own
- * terminal: a linked Terminal entry's arrow finds `Creds: …` and must never find an SSH session.
+ * terminal: a linked Terminal entry's arrow finds `Creds: …` and must never find an SSH session. A session call's tab
+ * ends with ` [<session>]`, so two sessions of one entry have two tabs.
  */
-export function sshTerminalTitle(key: EntryTerminalKey): string {
-  return titleUnder('Creds SSH', key);
+export function sshTerminalTitle(key: EntryTerminalKey, session?: string): string {
+  return `${titleUnder('Creds SSH', key)}${session === undefined ? '' : ` [${session}]`}`;
+}
+
+/**
+ * The last part of a session terminal's tab: `<entry> [<session>]`. The answer of a session call names this and no more
+ * (PLAN_open_terminal_attaches_a_session.md §6.3): the folder half of the tab is never in it. The tab ends with this text.
+ */
+export function sshSessionLabel(entryName: string, session: string): string {
+  return `${entryName} [${session}]`;
 }
 
 /** `<prefix>: <folder> / <entry>`, the folder through `escapeControl`; `<prefix>: <entry>` with no folder. */
