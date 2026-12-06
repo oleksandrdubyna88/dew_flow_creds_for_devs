@@ -18,7 +18,7 @@ import { flagOf, parseCommandLine } from './commandParse';
 import { highlightScript } from './scriptRender';
 import { describeFlag, isProbeSafe } from './helpText';
 import { readHelpText } from './helpLookup';
-import { BINDABLE_FIELDS, isValidEnvName } from './envBinding';
+import { BINDABLE_FIELDS, isBindableEnvName } from './envBinding';
 import { parseTotpSecret } from './totp';
 import { kindCarriesTotp } from './formSections';
 import { readPastedQr } from './qrPaste';
@@ -512,7 +512,7 @@ function readEnvBindings(data: Record<string, unknown>): Record<string, string> 
   const out: Record<string, string> = {};
   for (const field of BINDABLE_FIELDS) {
     const name = (raw as Record<string, unknown>)[field];
-    if (typeof name === 'string' && isValidEnvName(name.trim())) {
+    if (typeof name === 'string' && isBindableEnvName(name.trim(), field)) {
       out[field] = name.trim();
     }
   }

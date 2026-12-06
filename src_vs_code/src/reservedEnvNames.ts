@@ -66,3 +66,19 @@ export function reservedEnvNames(): readonly string[] {
 export function reservedEnvPrefixes(): readonly string[] {
   return RESERVED_PREFIXES;
 }
+
+/**
+ * Names a BINDING may not take on top of `isReservedEnvName`. A binding is window-wide and its value is a secret of the entry — which
+ * a sender of a shared entry chooses — so a name that points a tool at another server, another registry or another set of options
+ * would send that value somewhere or run it as an option. A script variable is named in the body the person approved and is not
+ * subject to these. Prefixes, upper case.
+ */
+const BINDING_DENIED_PREFIXES: readonly string[] = ['PIP_', 'UV_', 'POETRY_', 'CARGO_', 'GEM_', 'BUNDLE_', 'COMPOSER_', 'DOCKER_', 'GOFLAGS', 'GOPROXY', 'GOPATH', 'GOROOT', 'GONOPROXY', 'GOPRIVATE', 'GOSUMDB', 'MAVEN_', 'GRADLE_', 'JAVA_', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'SSL_CERT', 'REQUESTS_CA', 'CURL_CA', 'NODE_'];
+
+/** Words in a name that mean "options, a start-up step or a program to run", wherever they stand. */
+const BINDING_DENIED_WORDS = /(?:^|_)(?:OPTIONS|OPTS|FLAGS|PRELOAD|STARTUP|HOOK|COMMAND|CMD|ASKPASS|EXEC|PLUGIN|SHELL|INIT)(?:_|$)/;
+
+export function isHookLikeBindingName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return isReservedEnvName(name) || BINDING_DENIED_PREFIXES.some((prefix) => upper.startsWith(prefix)) || BINDING_DENIED_WORDS.test(upper);
+}

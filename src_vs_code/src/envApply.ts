@@ -4,7 +4,7 @@
 // this story is `envCollectionRef.showEnvNotice`, and it is there for exactly this reason.
 import * as vscode from 'vscode';
 import { parseDbConnectionString } from './dbConnString';
-import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, isValidEnvName, staleEnvNames } from './envBinding';
+import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, isBindableEnvName, isValidEnvName, staleEnvNames } from './envBinding';
 import { isReservedEnvName } from './reservedEnvNames';
 import { EnvApplyResult, EnvWithheld } from './envApplyNotice';
 import { StorageManager } from './storageManager';
@@ -318,8 +318,11 @@ function planBinding(key: string, name: string): { field?: BindableField; reason
   if (!BINDABLE_FIELDS.includes(key as BindableField)) {
     return { reason: `"${name}" is bound to "${key}", which this build does not know — it may come from a newer version. Nothing was written.` };
   }
-  if (isValidEnvName(name)) {
+  if (isBindableEnvName(name, key as BindableField)) {
     return { field: key as BindableField, reason: '' };
+  }
+  if (isValidEnvName(name) && !isReservedEnvName(name)) {
+    return { reason: `"${name}" is not a name for a secret: a binding may take the default name (ENV_…) or a name that ends like one (\`_KEY\`, \`_TOKEN\`, \`_SECRET\`, \`_PASSWORD\`, \`_PW\`, \`_USER\`, and \`_URL\` for a connection string), and not a name a tool reads as an option or a hook. Nothing was written; rename the binding in Edit.` };
   }
   return isReservedEnvName(name)
     ? { reason: `"${name}" is a name that decides what a program runs (a search path, a start-up hook, a loader option), so a binding may not set it. Nothing was written.` }

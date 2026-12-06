@@ -342,15 +342,15 @@ test('CREATE with a woven password bound: nothing is written and the person is T
 
 test('CREATE with one writable and one withheld binding says both', async () => {
   const w = createWorld(
-    plainDetails({ password: 'PROD_PW', publicKey: 'PUB' }, { passwordWoven: true, publicKey: 'ssh-ed25519 AAAA' }),
+    plainDetails({ password: 'PROD_PW', publicKey: 'PUB_KEY' }, { passwordWoven: true, publicKey: 'ssh-ed25519 AAAA' }),
     'PLAIN-PW',
     [],
   );
 
   await w.addEntity();
 
-  assert.deepEqual(w.env.replaced, { PUB: 'ssh-ed25519 AAAA' });
-  assert.match(w.said.infos[0] ?? '', /\$PUB is set/);
+  assert.deepEqual(w.env.replaced, { PUB_KEY: 'ssh-ed25519 AAAA' });
+  assert.match(w.said.infos[0] ?? '', /\$PUB_KEY is set/);
   assert.match(w.said.warnings[0] ?? '', /\$PROD_PW was not written/);
 });
 
@@ -358,7 +358,7 @@ test('CREATE in a Remote-SSH window: the collection is still written, and the wa
   // The terminals of an ssh-remote window run on ANOTHER computer. The value is written all the same
   // (owner decision 5), and the person is told, through the same `showEnvNotice` every surface uses.
   const w = createWorld(
-    plainDetails({ publicKey: 'PUB' }, { publicKey: 'ssh-ed25519 AAAA' }),
+    plainDetails({ publicKey: 'PUB_KEY' }, { publicKey: 'ssh-ed25519 AAAA' }),
     undefined,
     [],
     'ssh-remote',
@@ -366,14 +366,14 @@ test('CREATE in a Remote-SSH window: the collection is still written, and the wa
 
   await w.addEntity();
 
-  assert.deepEqual(w.env.replaced, { PUB: 'ssh-ed25519 AAAA' }, 'the value is still written');
-  assert.match(w.said.infos[0] ?? '', /\$PUB is set for NEW integrated terminals/);
+  assert.deepEqual(w.env.replaced, { PUB_KEY: 'ssh-ed25519 AAAA' }, 'the value is still written');
+  assert.match(w.said.infos[0] ?? '', /\$PUB_KEY is set for NEW integrated terminals/);
   assert.equal(w.said.warnings.length, 1, `one warning, got: ${JSON.stringify(w.said.warnings)}`);
-  assert.match(w.said.warnings[0], /\$PUB reaches another computer: the new terminals of this window run there \(ssh-remote\)/);
+  assert.match(w.said.warnings[0], /\$PUB_KEY reaches another computer: the new terminals of this window run there \(ssh-remote\)/);
 });
 
 test('CREATE in a window with no remote name: no such warning (stubs without an `env` read as local)', async () => {
-  const w = createWorld(plainDetails({ publicKey: 'PUB' }, { publicKey: 'ssh-ed25519 AAAA' }), undefined, []);
+  const w = createWorld(plainDetails({ publicKey: 'PUB_KEY' }, { publicKey: 'ssh-ed25519 AAAA' }), undefined, []);
 
   await w.addEntity();
 
@@ -449,12 +449,12 @@ test('EDIT with one writable and one withheld binding says both', async () => {
   // half-state the mark fallback exists for — so the public key, which only the mark can withhold,
   // is still written. `editProtected.test.ts` has the marked case, where it is not.
   const locked = await lockSecret('hunter2', 'a1', '1234');
-  const details = { ...DETAILS, envBindings: { password: 'PROD_PW', publicKey: 'PUB' }, publicKey: 'ssh-ed25519 BBBB' } as EntityMetadata;
+  const details = { ...DETAILS, envBindings: { password: 'PROD_PW', publicKey: 'PUB_KEY' }, publicKey: 'ssh-ed25519 BBBB' } as EntityMetadata;
   const w = editWorld({ password: locked }, details, undefined, ['1234']);
 
   await w.editNode();
 
-  assert.deepEqual(w.env.replaced, { PUB: 'ssh-ed25519 BBBB' });
-  assert.match(w.said.infos[0] ?? '', /\$PUB is set/);
+  assert.deepEqual(w.env.replaced, { PUB_KEY: 'ssh-ed25519 BBBB' });
+  assert.match(w.said.infos[0] ?? '', /\$PUB_KEY is set/);
   assert.match(w.said.warnings[0] ?? '', /\$PROD_PW was not written/);
 });

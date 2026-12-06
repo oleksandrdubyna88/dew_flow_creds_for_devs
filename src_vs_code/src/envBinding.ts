@@ -1,4 +1,4 @@
-import { isReservedEnvName } from './reservedEnvNames';
+import { isHookLikeBindingName, isReservedEnvName } from './reservedEnvNames';
 
 /**
  * Secret fields exported as environment variables in the integrated terminal.
@@ -29,6 +29,29 @@ export type EnvBindings = Partial<Record<BindableField, string>>;
  */
 export function isValidEnvName(name: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !isReservedEnvName(name);
+}
+
+/** The endings of a name that says "this holds a secret of mine" (compared without case, as the last word or glued to it: `PGPASSWORD`). */
+const SECRET_ENDINGS: readonly string[] = ['KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'PASS', 'PWD', 'PW', 'CREDENTIAL', 'CREDENTIALS', 'CRED', 'CREDS', 'USER', 'USERNAME', 'LOGIN', 'PEM', 'PRIVATEKEY', 'PUBLICKEY', 'SSHKEY'];
+
+/** The endings a connection string's name has, accepted for the `dbConnection` field only (a `DATABASE_URL`). */
+const CONNECTION_ENDINGS: readonly string[] = ['URL', 'URI', 'DSN', 'CONN', 'CONNECTION', 'CONNSTR', 'CONNECTIONSTRING'];
+
+/**
+ * Whether a BINDING may take this name — the allow rule. The binding is window-wide, so the name must be one the person or the
+ * kind plainly defines for a secret: the default `ENV_<ENTRY>_<FIELD>`, or a name that ends the way the names of secrets end
+ * (`OPENAI_API_KEY`, `GITHUB_TOKEN`, `PGPASSWORD`, `PROD_PW`; and for a connection string `DATABASE_URL`). A name of anything
+ * else — `FOO_OPTIONS`, a variable a tool reads for its behaviour that nobody has listed yet — is refused by default, not
+ * allowed by default. And not a name that decides what a program runs (`isHookLikeBindingName`). The script variables do not use this:
+ * they are named in the body the person approved.
+ */
+export function isBindableEnvName(name: string, field?: BindableField): boolean {
+  if (!isValidEnvName(name) || isHookLikeBindingName(name)) {
+    return false;
+  }
+  const upper = name.toUpperCase();
+  const endings = field === 'dbConnection' ? [...SECRET_ENDINGS, ...CONNECTION_ENDINGS] : SECRET_ENDINGS;
+  return upper.startsWith('ENV_') || endings.some((ending) => upper.endsWith(ending));
 }
 
 /**
