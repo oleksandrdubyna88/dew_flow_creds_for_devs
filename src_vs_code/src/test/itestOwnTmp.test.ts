@@ -39,60 +39,19 @@ let folder = '';
 /**
  * Two copies of this file at once (two worktrees' suites; a repeat under load) read each other's owned folders and sockets in the shared root
  * as new names, so OT7 went red now and then (seen in a 5-round run of 4 copies, #451). The copies take turns: one lock folder with the holder's
- * pid, taken before any folder or socket is made and released after the last one is removed. The wait ends on the lock being free or its
- * holder being gone, and fails at a deadline; a fixed sleep decides nothing.
+ * pid (`scripts/lib/turnLock.cjs`, held by `turnLock.test.ts`), taken before any folder or socket is made and released after the last one is
+ * removed. The wait ends on the lock being free or its holder being gone, and fails at a deadline; a fixed sleep decides nothing.
  */
 const LOCK = path.join(shortSocketRoot(), 'itest451-unit-lock');
-const LOCK_DEADLINE_MS = 180_000;
-const LOCK_UNWRITTEN_MS = 5_000;
-
-/** Whether the process of the lock's pid file has gone, or the file never came (the taker died between the two steps). */
-function lockIsStale(): boolean {
-  try {
-    process.kill(Number(fs.readFileSync(path.join(LOCK, 'pid'), 'utf8')), 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ESRCH' || Date.now() - fs.statSync(LOCK).mtimeMs > LOCK_UNWRITTEN_MS;
-  }
-}
-
-/** Takes the lock, waiting for a holder that is alive. */
-async function takeLock(): Promise<void> {
-  const deadline = Date.now() + LOCK_DEADLINE_MS;
-  for (;;) {
-    try {
-      fs.mkdirSync(LOCK);
-      fs.writeFileSync(path.join(LOCK, 'pid'), String(process.pid));
-      return;
-    } catch (error) {
-      assert.equal((error as NodeJS.ErrnoException).code, 'EEXIST', 'the lock folder could be made');
-    }
-    if (lockIsStale()) {
-      fs.rmSync(LOCK, { recursive: true, force: true });
-    } else {
-      assert.ok(Date.now() < deadline, `another copy of this file held ${LOCK} for ${LOCK_DEADLINE_MS} ms`);
-      await sleep(50);
-    }
-  }
-}
+const turnLock = requireScript(path.join(SCRIPTS, 'lib', 'turnLock.cjs')) as { takeLock(lock: string): Promise<void>; releaseLock(lock: string): void };
 
 before(async () => {
   if (linux) {
-    await takeLock();
+    await turnLock.takeLock(LOCK);
     folder = ownedDir(scope, 'otmp', { parent: shortSocketRoot() });
   }
 });
-/** Gives the lock back, only when it is this process's: a copy that gave up waiting never took it. */
-function releaseLock(): void {
-  try {
-    if (fs.readFileSync(path.join(LOCK, 'pid'), 'utf8') === String(process.pid)) {
-      fs.rmSync(LOCK, { recursive: true, force: true });
-    }
-  } catch {
-    // not there: nothing to give back
-  }
-}
-after(releaseLock);
+after(() => turnLock.releaseLock(LOCK));
 
 /** Holds a unix socket at `argv[1]` until it is ended. */
 const HOLDER = "require('node:net').createServer().listen(process.argv[1], () => console.log('bound')); setInterval(() => undefined, 1000);";
@@ -246,6 +205,13 @@ test('[OT6] a name that was there before the run is never new, and an ordinary f
   fs.writeFileSync(path.join(folder, plain), 'x');
   assert.deepEqual(runTmp.newNamesOfThisRun([plain], [plain], { folder, runRoot: ME }), []);
   assert.deepEqual(runTmp.newNamesOfThisRun([], [plain], { folder, runRoot: ME }), [plain]);
+});
+
+test('[OT10] a name that was listed and is gone when it is judged is no leftover; the same name still there is one', { skip }, () => {
+  const gone = nameOf('gone');
+  const kept = nameOf('kept-file');
+  fs.writeFileSync(path.join(folder, kept), 'x');
+  assert.deepEqual(runTmp.newNamesOfThisRun([], [gone, kept], { folder, runRoot: ME }), [kept]);
 });
 
 // ---- the real guards, over the real shared root ----------------------------------------------------------------------------------------------

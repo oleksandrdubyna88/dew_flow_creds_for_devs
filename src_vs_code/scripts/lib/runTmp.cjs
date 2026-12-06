@@ -167,12 +167,23 @@ function heldByAnotherRun(full, root = runRootOf(), proc = '/proc') {
   return whoseProcess(claim.pid, root, proc) !== 'own';
 }
 
+/** Whether `full` exists now: a name in a listing that another run removed since (a folder and its claim, at the end of its test) is no leftover. */
+function stillThere(full) {
+  try {
+    fs.lstatSync(full);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The names new in `after` since `before`, minus those another live run holds: what THIS run (or nobody) made. `folder` is the shared root
- * the names are in; `runRoot` is this run's root pid (the environment's by default; with none, nothing is dropped).
+ * the names are in; `runRoot` is this run's root pid (the environment's by default; with none, nothing is dropped). A name that is gone by the
+ * time it is judged is dropped too: it is no leftover.
  */
 function newNamesOfThisRun(before, after, { folder = shortSocketRoot(), runRoot = runRootOf() } = {}) {
-  return after.filter((name) => !before.includes(name) && !heldByAnotherRun(path.join(folder, name), runRoot));
+  return after.filter((name) => !before.includes(name) && stillThere(path.join(folder, name)) && !heldByAnotherRun(path.join(folder, name), runRoot));
 }
 
 module.exports = {
