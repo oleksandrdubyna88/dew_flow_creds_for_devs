@@ -180,7 +180,8 @@ internal static class CommandLine
     /// </remarks>
     internal const string ConfigStdinMarker = "config-key-stdin";
 
-    internal const string HelpText = """
+    /// <summary>What <c>creds --help</c> prints. Two dollar signs: the one hole is in double braces, and the shell line it holds keeps its own single ones.</summary>
+    internal const string HelpText = $$"""
         creds — use a credential from CredsForDevs without ever receiving it.
 
           creds ls                           the names enabled for the CLI here
@@ -208,6 +209,14 @@ internal static class CommandLine
         The key stays in the VS Code window on Windows; a signature asks there, unless a
         window you opened in that prompt covers it. It prints the export line to set; leave
         it running.
+
+        In WSL, `creds` runs the Windows creds.exe. It finds it by CREDS_WINDOWS_BINARY, then
+        by the pointer file creds/windows-binary below XDG_CONFIG_HOME (or below ~/.config):
+        one line, the path of creds.exe as WSL sees it. Then on the Windows PATH.
+        To write the pointer file, run this line inside the distribution; it asks for the
+        Windows path of creds.exe:
+
+        {{WindowsPointer.SetupCommand}}
 
         Quoting: put double quotes around the whole command and single quotes inside.
         Inner double quotes are dropped by Windows PowerShell, which silently changes what

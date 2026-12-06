@@ -2916,6 +2916,36 @@ as "another window". Which tests were proved red, and how, is in the plan's Devi
 | **Listener and wiring** | `profileChanges.test.ts` a listener that throws is reported to its own reporter, a failing reporter is surfaced and fails nothing, a subscription ends · **U15–U18** the agent hears the storage through the wiring, the storage names what a write touched, an event that cannot be decided lets the account's keys go |
 | **No other road** | `sshAgentSlotRoads.test.ts` reads every non-test source as a TypeScript syntax tree: every site that builds a private-key slot's key or calls the slot writers is listed by its identity (the function it sits in and the call as printed, no line number) with its file's reason; a new site, a sanctioned call replaced by another in the same file (on a fixture and against the real list), a call moved to another function, a new file, a stale site, a call broken over lines, one in a subdirectory and one after an `https://` string on the same line are all caught, and a comment or a string is never a site |
 
+## A generated shell line is run in a box (2026-12-06, E1 of `PLAN_creds_cli_reachable_from_every_caller`)
+
+The pointer file's setup line (`WindowsPointer.SetupCommand`, [module_broker_client.md](module_broker_client.md)) is
+text the product prints for a person to run. The shared testing rule asks that such text is EXECUTED by its test,
+behind a boundary that denies by default. The repository had no harness for a generated shell command — the one
+other use of bubblewrap, `src_vs_code/scripts/itestHiddenSsh.cjs`, shows a whole machine with one folder replaced —
+so `src_cli/tests/ShellSandbox.cs` is that harness, for the C# test executables.
+
+- **The box** is bubblewrap with nothing in it that the test did not name: an empty read-only root, the C
+  library's folders read-only, a fresh `/dev`, `sh` and the named tools each bound as one file, ONE writable
+  folder (the test's owned folder, which also holds the run's HOME and working directory), an environment that is
+  exactly the given dictionary, and its own network and pid namespaces. No home, no `/mnt` (inside WSL that is the
+  Windows disk, and interop starts Windows programs from it), no `/run`, no `/proc`.
+- **The bounds:** wall time (the tree is killed), CPU seconds, address space, the size of a written file, and how
+  much of each output stream is kept.
+- **What it does not deny, said in the file:** a program below the library folders can be started by its full
+  path, and it would run in the same box; that the network is absent is the launcher's flag, which no test
+  observes from inside.
+- **`ShellSandboxTests`** try to cross it: a file of this machine, `/mnt/c`, `/etc/passwd`, `/proc/version` and
+  this process's environment are not seen; a write outside the owned folder fails; a tool that was not named is
+  not found; an endless command is ended at the bound; output past the cap is cut and the run says so.
+- **`WindowsPointerSetupCommandTests`** run the line in it with a stand-in `wslpath` and the four tools the line
+  names (`mkdir`, `mktemp`, `mv`, `rm`), typing the Windows path on its input: a path with apostrophes, with a
+  command substitution, with a leading dash, inside double quotes, with no final newline, and no path at all;
+  each config-home case; a `wslpath` that fails or answers no absolute path, after which a working pointer is
+  byte for byte what it was.
+- **Where the box cannot be made the test SKIPS with the reason** — no `bwrap` on the PATH (macOS, Windows, a
+  machine without the package) or a kernel that refuses unprivileged namespaces — and the line is not run unboxed.
+  On the machine these were written on (WSL2, bubblewrap installed) none skips. Whether the Ubuntu leg of
+  `ci-clients` can make the box is not known until a run of it is read: its list of skipped tests says.
 ## The agent reads the format `ssh-keygen` writes (2026-12-06, #440, [PLAN_agent_reads_openssh_keys.md](PLAN_agent_reads_openssh_keys.md))
 
 A private key in the OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`) is read by `sshKeyOpenSsh.ts`, called only from
@@ -3074,6 +3104,12 @@ Named rather than implied, because the rule asks for exactly this.
 - **macOS and Linux.** Every harness here runs on Windows, and four of them are Windows-only by
   construction (named pipes, WSL). The Linux keychain fallback the README warns about is asserted by
   unit tests and has no scenario coverage at all.
+- **The pointer file against the real `wslpath` and the real `creds.exe` (2026-12-06).** The tests give the setup
+  line a stand-in `wslpath` and the reader files of their own; no harness runs the built Linux `creds` inside a
+  distribution with a pointer that names the real Windows binary. That crossing was made by hand on one WSL2
+  machine, with the built binary and with a Native AOT one, and is recorded in the plan's E1 document
+  (*What was built and seen*). **The limit is exact**: that the real `wslpath` accepts `--` before the path was
+  seen on that machine's WSL only, and a vault value read through the pointer has not been seen at all.
 
 ## How to run everything
 

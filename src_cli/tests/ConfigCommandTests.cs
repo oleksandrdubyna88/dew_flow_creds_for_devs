@@ -94,6 +94,17 @@ public class ConfigCommandTests
     }
 
     [Fact]
+    public void The_help_carries_the_pointer_marker_the_extension_probes_for()
+    {
+        // The extension's WSL setup reads a Linux creds's --help for this exact string to learn whether that binary
+        // reads the pointer file at all. Changing its VALUE makes every such binary read as too old — so the value is
+        // pinned here, and it is the tail of the path the reader computes.
+        CredsBroker.WindowsPointer.Marker.Should().Be("creds/windows-binary");
+        CommandLine.HelpText.Should().Contain(CredsBroker.WindowsPointer.Marker);
+        CommandLine.HelpText.Should().Contain(CredsBroker.WslInterop.BinaryOverrideVariable, "the three rungs are named in their order");
+    }
+
+    [Fact]
     public void The_old_help_does_not_carry_the_marker()
     {
         // The probe is only as good as its negative: the help line every released CLI up to 0.3.0
