@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any VS Code window of this profile ends the signing windows of its other windows on this computer; a long login window never covers a login marked as forwarded (ssh -A, OpenSSH 8.9+); Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
+
 ### Added
 
 - **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
