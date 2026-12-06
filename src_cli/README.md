@@ -125,13 +125,37 @@ to configure and nothing new listening anywhere. On a **Remote-SSH** host, *Open
 holds an `ssh -R` open and `CREDS_BROKER_SOCKET` points this binary at the forwarded socket —
 the credential stays on your laptop, the consent prompt appears there, and only output comes back.
 
-The Windows `creds.exe` is found by `CREDS_WINDOWS_BINARY` or else by the name on the interop `PATH`. The
-extension's *Install `creds` (terminal CLI)…* puts it in its own storage
+**Where the Windows `creds.exe` is, inside WSL.** The Linux binary looks in three places, in this order, at every
+launch:
+
+1. `CREDS_WINDOWS_BINARY`, when it is set. Nothing else is read then.
+2. **The pointer file** `creds/windows-binary` below `XDG_CONFIG_HOME`, or below `~/.config` when that variable is
+   unset, empty or not an absolute path. It holds one line: the absolute path of `creds.exe` as WSL sees it. It is
+   your own file, needs no `sudo`, and is read by every process of yours — a terminal, or an MCP server something
+   else started — with no variable in anybody's environment.
+3. The name `creds.exe` on the interop `PATH`.
+
+The extension's *Install `creds` (terminal CLI)…* puts `creds.exe` in its own storage
 (`%APPDATA%\Code\User\globalStorage\remsoftdev.creds-for-devs\bin\creds.exe`; Code - Insiders and VSCodium use their
-own folder), which is **not** on the `PATH`, so inside WSL set `CREDS_WINDOWS_BINARY` to that file as WSL sees it
-(`wslpath -u` converts the Windows path) or put `creds.exe` on the Windows `PATH`. When it cannot be started the Linux
-binary exits 99 and says exactly this. It does not look for the file itself — a path guessed from Linux would be a
-guess; a pointer file the extension writes is the planned fix (`todo/PLAN_creds_cli_reachable_from_every_caller.md` §5.5).
+own folder), which is **not** on the `PATH`. So write the pointer once, in the distribution, with the Windows path of
+`creds.exe` in the quotes:
+
+```sh
+( case "${XDG_CONFIG_HOME:-}" in /*) d=$XDG_CONFIG_HOME ;; *) case "${HOME:-}" in /*) d=$HOME/.config ;; *) echo 'creds: neither XDG_CONFIG_HOME nor HOME is an absolute path; nothing was written' >&2; exit 1 ;; esac ;; esac; p=$(wslpath -u '<Windows path of creds.exe>') || exit 1; case "$p" in /*) ;; *) echo 'creds: wslpath did not answer an absolute path; nothing was written' >&2; exit 1 ;; esac; d=$d/creds; mkdir -p "$d" && t=$(mktemp "$d/windows-binary.XXXXXX") || exit 1; if printf '%s\n' "$p" > "$t" && mv -f "$t" "$d/windows-binary"; then :; else rm -f "$t"; exit 1; fi )
+```
+
+It asks `wslpath` first and replaces the file only with a complete answer, so a pointer that works is never left
+empty by a run that failed. A Linux `creds` that reads the pointer names it in its `--help`
+(`creds/windows-binary`) and in the sentence below; an older one does not, and needs the variable. The extension
+does not write this file yet.
+
+**A pointer that is there and cannot serve is ignored, and says so once on stderr:** it is not a regular file, it
+cannot be read, its first line is not an absolute path, or the file it names does not exist or may not be executed
+by you. The note names the pointer file and the reason, never what the file holds, and the search goes on to the
+`PATH`. No pointer at all is silent.
+
+When `creds.exe` cannot be started the Linux binary exits 99 and prints the line above. It does not look for the
+file itself: a path guessed from Linux would be a guess.
 
 ## The SSH agent inside WSL — `creds relay`
 

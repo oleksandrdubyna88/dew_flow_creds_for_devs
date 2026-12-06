@@ -1,6 +1,7 @@
 # PLAN — `creds` reachable from every caller, E1: the Linux `creds` inside WSL finds `creds.exe` through a pointer file
 
-> Status: **plan only, nothing implemented yet, 2026-12-06; the `coai` plan gate passed, its five findings are in.** Stories of epic E1 of
+> Status: **E1.1–E1.3 built on the branch `feat/creds-cli-reachable`, 2026-12-06, not released; of E1.4 the crossing check is done, the
+> vault-value checks, the code review and the release are open (§9).** Stories of epic E1 of
 > [PLAN_creds_cli_reachable_from_every_caller.md](PLAN_creds_cli_reachable_from_every_caller.md) (§5.5, §9, §10.1, `## Epics` E1; F8, M5, O7).
 > Scope: `src_broker_client/src` (`WslInterop.cs` and a new unit for the pointer) and its tests, `src_cli/src` (`CommandLine.cs`, `ConfigRelay.cs`, `Program.cs`) and
 > its tests, `src_cli/README.md`, `research/architecture.md`. A cli-v minor release. No extension, `src_mcp` or server change.
@@ -81,8 +82,9 @@ command computes the same config home by the same rule** (E1.3), so the file a p
 descriptor, whose layout is the same on x64 and arm64). Only a regular file is read. A FIFO, a socket, a device or a
 directory is refused at once, with the note. A plain open of a FIFO with no writer blocks for ever, and a `creds` that
 hangs is worse than one that fails. The check is on the descriptor, never on the path, so a file swapped between a
-check and the open cannot pass. Links are followed: the type is the target's. The two calls are Linux calls: on any
-other system there is no pointer rung, and a Linux without `statx` ignores the pointer with the note.
+check and the open cannot pass. Links are followed: the type is the target's. The two calls are Linux calls, and
+the flag values compiled in are those of x64 and arm64, the two processors the release builds for: on any other
+system or processor there is no pointer rung. A Linux without `statx` ignores the pointer with the note.
 
 **What it holds.** Text; the **first line** is the path as WSL sees it, trimmed of a trailing carriage return and
 surrounding white space. Later lines are not read. At most 4,096 **bytes** are read (Linux `PATH_MAX`): a longer file
@@ -164,18 +166,20 @@ evaluated by a shell, and the launch is exe + argv as before.
 
    ```sh
    ( case "${XDG_CONFIG_HOME:-}" in /*) d=$XDG_CONFIG_HOME ;; *) case "${HOME:-}" in /*) d=$HOME/.config ;;
-       *) echo 'creds: neither XDG_CONFIG_HOME nor HOME is an absolute path' >&2; exit 1 ;; esac ;; esac;
+       *) echo 'creds: neither XDG_CONFIG_HOME nor HOME is an absolute path; nothing was written' >&2; exit 1 ;; esac ;; esac;
+     p=$(wslpath -u '<Windows path of creds.exe>') || exit 1;
+     case "$p" in /*) ;; *) echo 'creds: wslpath did not answer an absolute path; nothing was written' >&2; exit 1 ;; esac;
      d=$d/creds; mkdir -p "$d" && t=$(mktemp "$d/windows-binary.XXXXXX") || exit 1;
-     if wslpath -u '<Windows path of creds.exe>' > "$t" && [ -s "$t" ]; then mv -f "$t" "$d/windows-binary";
-     else rm -f "$t"; exit 1; fi )
+     if printf '%s\n' "$p" > "$t" && mv -f "$t" "$d/windows-binary"; then :; else rm -f "$t"; exit 1; fi )
    ```
 
    - **The same config home as the reader** (§4): a relative `XDG_CONFIG_HOME` falls back to `$HOME/.config`, and with
      neither absolute the command stops and writes nothing.
-   - **A working pointer is never truncated.** `wslpath` writes a temporary file in the same directory; only a
-     non-empty result is moved over the pointer (a rename within one directory), and a failure removes the temporary
-     file and leaves the pointer as it was. A run killed between the two steps can leave one temporary file of at
-     most a path's length beside the pointer; nothing reads it, and the next successful run does not remove it.
+   - **A working pointer is never truncated.** `wslpath` answers before anything is written, and an answer that is
+     not an absolute path is refused. The text goes to a temporary file in the same directory, which is moved over
+     the pointer (a rename within one directory) only when it is complete; a failure removes the temporary file and
+     leaves the pointer as it was. A run killed between the two steps can leave one temporary file of at most a
+     path's length beside the pointer; nothing reads it, and the next successful run does not remove it.
    - The Windows path is the command's one argument, in single quotes; a builder quotes it, and the tests run the
      command it builds.
 2. `CredsCouldNotStart` leads with the pointer and that command, and keeps what it says today: the launcher's
@@ -221,7 +225,8 @@ Every row is watched failing with an assertion message before its code: a new fu
 compiles. `BrokerClient.Tests` and `CredsCli.Tests` run on Linux, macOS and Windows (`ci-clients.yml:54`), so the pure
 tests name no host path. The real-reader tests run on Linux only (the rung is Linux-only, §4) and the command tests
 wherever `/bin/sh` is; each skip says why. They keep their files in an owned scope (the test leftovers guard). The
-rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`.
+rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`, and the real readers' in
+`WindowsPointerFilesTests`.
 
 | # | Guarantee | Where | Story |
 |---|---|---|---|
@@ -236,10 +241,10 @@ rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`.
 | T7b | **A target whose mode denies the caller is not runnable**: mode `0001`, owned by the caller (skipped as root, with the reason) — **red on "some execute bit"** | same, Linux | E1.1 |
 | T8 | The same note text is written once per process | same | E1.1 |
 | T9 | One resolution per launch: the piped start reads once and wraps the first read — **red on E1.1's wiring** | same | E1.2 |
-| T10 | `creds config` reads once across its probe and its launch — **red before the pinned bridge** | `ConfigRelayTests` | E1.2 |
+| T10 | `creds config` reads once across its probe and its launch, and feeds the binary it probed — **red before the pinned bridge** | `ConfigRelayOneBinaryTests` | E1.2 |
 | T11 | `CredsCouldNotStart` carries the setup command and `windows-binary`, keeps today's facts and never the override's value — **red today** | `WslInteropTests`, `WslRelayCannotStartTests` | E1.3 |
 | T12 | The help carries the marker; the marker's value is pinned and is the tail of `PointerPath` — **red today** | `ConfigCommandTests` or `CommandLineTests` | E1.3 |
-| T13 | **The setup command is run, not read**: under `/bin/sh` with a cleared environment, an owned `HOME` and a stub `wslpath`, it writes exactly the file `PointerPath` computes — with an absolute `XDG_CONFIG_HOME`, with a **relative** one (the file lands under `HOME`, nothing under the working directory), and with neither absolute it fails and writes nothing. The real reader then resolves the file it wrote | `WindowsPointerTests` | E1.3 |
+| T13 | **The setup command is run, not read**: under `/bin/sh` with a cleared environment, an owned `HOME` and a stub `wslpath`, it writes exactly the file `PointerPath` computes — with an absolute `XDG_CONFIG_HOME`, with a **relative** one (the file lands under `HOME`, nothing under the working directory), and with neither absolute it fails and writes nothing. The real reader then resolves the file it wrote. The README's copy of the line is pinned to the builder's | `WindowsPointerSetupCommandTests`, in `CredsCli.Tests` | E1.3 |
 | T14 | **A failed `wslpath` leaves a working pointer byte for byte and no temporary file**; an empty answer the same; a success replaces the pointer | same | E1.3 |
 
 **Commands** (`.agents/PROJECT.md` §Commands; every run under a memory cap, a cap hit or a timeout is a failure):
@@ -257,13 +262,49 @@ rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`.
 
 ## 8. Definition of Done
 
-- [ ] M5 measured before the rung's code and recorded in the parent's §7, with what was not checked.
-- [ ] T1–T14 each watched failing first; the summary reports each failure message and the pass.
-- [ ] The build is 0 warnings; the three client test executables are green under the memory cap, at lowered priority.
-- [ ] E1.4's crossing check (a)–(c) run on this machine and its output recorded in the summary.
+- [x] M5 measured before the rung's code and recorded in the parent's §7, with what was not checked.
+- [x] T1–T14 each watched failing first; the summary reports each failure message and the pass (two exceptions, §9).
+- [ ] The build is 0 warnings; the three client test executables are green under the memory cap, at lowered priority
+      (the broker-client and CLI executables are; the MCP one has two failures that `main` has too on this machine, §9).
+- [x] E1.4's crossing check (a)–(c) run on this machine and its output recorded in the summary.
 - [ ] E1.4's config scenario read a vault value through the built Linux CLI **before** the release, and the published
       artefact read one **after** it; both records are in the pull request or the release summary.
-- [ ] `src_cli/README.md`, `research/architecture.md` and the two remarks in `WslInterop.cs` say what the code does.
+- [x] `src_cli/README.md`, `research/architecture.md` and the two remarks in `WslInterop.cs` say what the code does.
 - [ ] `review_code` over the committed diff; every finding resolved; verdict and reviewer count reported.
 - [ ] `plan-lifecycle.mjs` and `pin-check.mjs` pass. The parent's status says E1 is built; this document promotes with
       the parent.
+
+## 9. What was built and seen, 2026-12-06 — and what is open
+
+**Seen.**
+
+- **M5.** From `Ubuntu`, `cmd.exe` with a directory appended to its process PATH started a new `wsl.exe`: that
+  session's PATH had the entry (38 entries against 37 without it). A session's interop PATH is its launcher's.
+  **Not checked:** a registry write.
+- **The crossing (E1.4 step 1)**, with the JIT build and with an AOT `linux-x64` build: (a) exit 99, and the sentence
+  names the pointer and carries the command; (b) the command, cut from that sentence, wrote the pointer, and
+  `creds --help` printed the Windows half's help, exit 0, nothing on stderr; (c) one note, exit 99, the pointer's
+  content not printed. The AOT build also refused a FIFO pointer in 21 ms, a target of mode `0001` and a pointer of
+  mode `000`, each with its note.
+
+**Deviations from this document.**
+
+- **T13 and T14 live in `CredsCli.Tests`**, not beside the reader's tests: the bounded child launcher is linked there.
+- **The setup command asks `wslpath` before it creates the temporary file** and refuses an answer that is not an
+  absolute path; the first form of E1.3 tested for a non-empty file only.
+- **The rung exists on x64 and arm64 only** (§4): the flag values are compiled in.
+- **The AOT check linked with `gcc`**, because this machine has no `clang`; the release links with `clang`.
+- **Two tests were not watched failing.** `A_creds_exe_that_cannot_start_is_told_about_the_pointer_file_first` first
+  ran after the sentence was written (its CLI twin was watched failing on the same sentence). The three rows of
+  `The_note_never_prints_what_the_file_holds` assert an absence, which a stub satisfies.
+
+**Open.**
+
+- **E1.4 steps 2 and 4, the vault value.** They need a key the owner mints. The scenario, for the built binary and
+  later for the published one: in a scratch `XDG_CONFIG_HOME`, run the setup command; then, with
+  `CREDS_WINDOWS_BINARY` unset and a `PATH` without `/usr/local/bin` and without any `/mnt/` entry, write the key and a
+  newline to the stdin of `creds config -`. Record the exit code, the byte count and a hash of stdout.
+- **The MCP test executable** fails two tests of `ParentWatchProcessTests` on this machine, at `af2a7d20` (the
+  code of `main`) as well: they start their host without the step that keeps it off the WSL pump. Not E1's, and not
+  fixed here; E1 changes no `src_mcp` file.
+- **`review_code`**, the pull request and the release.

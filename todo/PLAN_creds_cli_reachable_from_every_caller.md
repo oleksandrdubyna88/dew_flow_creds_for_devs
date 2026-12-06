@@ -1,7 +1,7 @@
 # PLAN — `creds` can be found by every program that is told to run it: on PATH by consent, and inside WSL
 
-> Status: **plan only, nothing implemented yet, 2026-09-26; refreshed against `main` `45a9f882` and re-split into five epics,
-> WSL first, 2026-12-05; the owner's answers O5–O7 and the plan gate on E1, re-reviewed 2026-12-06 (§Changes).**
+> Status: **E1 built on the branch `feat/creds-cli-reachable`, 2026-12-06, not released (its vault-value checks are open: E1
+> document §9); E2–E5 plan only. Re-split into five epics 2026-12-05; re-reviewed 2026-12-06 (§Changes).**
 > Scope: `src_broker_client/src` (one resolution rung), `src_cli` (messages, help), `src_vs_code/src` (the
 > install flow, `binaryInstaller.ts`, `credsInstall.ts`, `installCommand.ts`, the WSL install, the code-access panel, the
 > snippets, help, an uninstall hook), and `src_mcp` (the agent-facing instructions). Issues #159 and #196.
@@ -308,7 +308,7 @@ is visibly a contract change; the pointer's path is written into `src_cli/README
 | M2 | The cheapest reliable `WM_SETTINGCHANGE` broadcast from PowerShell without compiling P/Invoke | a freshly started `cmd` from Explorer sees the new PATH | §5.2's last step | E3 |
 | M3 | Does "Reload Window" hand a window the new PATH? What does? | reload vs full quit | the button's honest label | E3 |
 | M4 | Does `workspace.fs.copy(…, { overwrite: true })` over a running `creds.exe` fail, and does the §5.1 rename sequence work? | start `creds relay`, update | F3 | E3 |
-| M5 | Does a new `wsl.exe` started from a VS Code launched **before** a PATH change see the new entry through interop? | E1 document, E1.1 step 1 | confirms the pointer is needed, not merely nicer | E1 |
+| M5 | Does a new `wsl.exe` started from a VS Code launched **before** a PATH change see the new entry through interop? | E1 document, E1.1 step 1 | **Yes, for its launcher's process PATH (2026-12-06; E1 document §9): the pointer is needed.** Not checked: a registry write | E1 |
 | M6 | Which CLI verb proves a round trip to the window **without** raising a consent modal? | `src_cli/src/CommandLine.cs` verbs against a live window | the probe in §5.5 step 3 | E2 |
 | M7 | Does `vscode:uninstall` run on 1.93 (the `engines` floor, `package.json:10`) and on current stable, and with which cwd? | install, uninstall, restart | §5.6 — if it does not run, §5.6 becomes a documented manual step | E5 |
 

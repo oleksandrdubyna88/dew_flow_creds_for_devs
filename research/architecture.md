@@ -475,7 +475,7 @@ Four things about it are decided ACROSS modules rather than inside one:
 | The server | [module_server.md](module_server.md) | The HTTP contract, authorization, storage |
 | The deployment | [module_deployment.md](module_deployment.md) | Containers, TLS, updates, backups |
 | The CLI | [../src_cli/README.md](../src_cli/README.md) | `creds` — the terminal client of the broker. A .NET Native AOT binary holding no secret: it relays a request to the VS Code window named by a grant token and prints what comes back. `creds relay` inside WSL is its one long-lived verb: a unix socket whose every connection becomes a Windows `relay-pipe` child — stopped when the connection ends, and all of them when a signal ends the relay (E3) |
-| The broker client | `src_broker_client/` | Discovery, the health probe, the wire contract and the WSL bridge — shared by both binaries, so a fix to any of it is made once. The bridge is an instance per binary (`WslInterop.Creds`, `WslInterop.CredsMcp`), each with its own override variable, because one shared `creds.exe` would have sent an MCP handshake to the CLI. Discovery reads the extension's per-window announcements and, since 2026-10-11, never dials a window whose pid is gone (`Endpoints.ReadLive`), while the probe's loopback connect is refused at once on Windows (`LoopbackConnect`) — together they took a refusal over 35 stale announcements from 68 s to well under the 3 s the plan asked for; the extension sweeps the dead files at activation ([PLAN_stale_endpoint_files_slow_every_refusal.md](PLAN_stale_endpoint_files_slow_every_refusal.md)) |
+| The broker client | `src_broker_client/` | Discovery, the health probe, the wire contract and the WSL bridge — shared by both binaries, so a fix to any of it is made once. The bridge is an instance per binary (`WslInterop.Creds`, `WslInterop.CredsMcp`), each with its own override variable, because one shared `creds.exe` would have sent an MCP handshake to the CLI. Each launch resolves its Windows binary once (`WindowsBridge.Resolve`): the override variable, then — for `creds` only — the pointer file `creds/windows-binary` below the config home (`WindowsPointer`, read by `WindowsPointerFiles`), then the bare name on the interop PATH. Discovery reads the extension's per-window announcements and, since 2026-10-11, never dials a window whose pid is gone (`Endpoints.ReadLive`), while the probe's loopback connect is refused at once on Windows (`LoopbackConnect`) — together they took a refusal over 35 stale announcements from 68 s to well under the 3 s the plan asked for; the extension sweeps the dead files at activation ([PLAN_stale_endpoint_files_slow_every_refusal.md](PLAN_stale_endpoint_files_slow_every_refusal.md)) |
 | The shared logging and lifetimes | [module_service_defaults.md](module_service_defaults.md) | `CredsForDevs.ServiceDefaults` — the repository's one Serilog configuration, used by the server and both AOT binaries: the coloured console, the file per run, retention, the level binding, and `HostRun`'s start and exit lines (see *Logging* above) — and, since E2/E3, the process-lifetime primitives every serving host composes: `ShutdownSignals`, `ParentWatch`, `ChildLifetime` |
 | The MCP server | [module_mcp.md](module_mcp.md) (`src_mcp/`) | `creds-mcp` — what an AI agent talks to. **Eighteen tools** over the same broker, across two objects: entries (list, use, rotate, create, delete, export-env, and `creds_config_snippet` — read-only public text, how code reads a config, from the viewer's own catalog) and folders (list, create, edit, delete, since 0.85.0) — plus, since 1.12.0 / relay 0.9.0, the kind catalogue `creds_kinds` / `creds_kind_help` (`GET /v1/mcp/kinds`, `/v1/mcp/kind-help`, read-only, answered from the window's one per-kind table `agentKindFields.ts`: a folder says what it `holds`, a kind which fields an agent may set, and `creds_create` refuses anything else). Every one is gated by a switch that is off by default — **two ladders, ten switches, inherited down the whole tree** — and by the same consent prompt. Holds no secret and can obtain none, and no request it can compose has a field the switches could arrive in. **Inside WSL it carries the session rather than serving it** — see below |
 
@@ -572,6 +572,21 @@ Three consequences worth stating, because each was a decision:
   argument.
 - **The Windows half does the finding.** No Linux-side guess at `/mnt/c/Users/…`, which breaks on
   the first machine whose disk is not `C:`.
+- **Where the Windows half is, is told, never guessed.** `creds-mcp` is told by its client's config
+  (`CREDS_MCP_WINDOWS_BINARY`). `creds` has no config block: a terminal, or a server something else
+  started, runs it by name. So it reads a **pointer file**, `creds/windows-binary` below
+  `XDG_CONFIG_HOME` (or `~/.config`): one line, the answer `wslpath` gave. It is read at each launch,
+  so it has none of the lag of a PATH that a process inherits once. The order is the override
+  variable, the pointer, the interop PATH; a launch resolves once and uses that one answer for its
+  guard check, its start and its message, and `creds config` once for its probe and its launch.
+  - The pointer is opened without blocking and read only if the open descriptor is a regular file of
+    at most 4,096 bytes: a FIFO in its place is refused, never waited on.
+  - Its first line must be an absolute path to a file this process may execute (`access`, `X_OK`).
+  - No pointer is silent. A pointer that cannot serve is ignored with one note on stderr per process,
+    naming the file and the reason and never its content.
+  - Linux on x64 and arm64 only; `creds-mcp` has no pointer and never reads one.
+  - A person writes it with the one line `WindowsPointer.SetupCommand` builds, which the
+    could-not-start sentence and `src_cli/README.md` print; the tests run that line.
 
 - **Who is asking is computed on the Linux side and forwarded as an ARGUMENT (2026-09-12).** The
   consent modal names its caller — agent, session, folder — and the Linux half is the process the

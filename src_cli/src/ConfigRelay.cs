@@ -17,12 +17,24 @@ internal sealed record ConfigRelaySeams(
     Action<string> Note)
 {
     /// <summary>The real seams: this process's stdin and environment, and the Windows <c>creds.exe</c>.</summary>
-    internal static ConfigRelaySeams ForThisMachine(Action<string> note) =>
-        new(
+    internal static ConfigRelaySeams ForThisMachine(Action<string> note) => Over(WslInterop.Creds, note);
+
+    /// <summary>The real seams over <paramref name="bridge"/>.</summary>
+    /// <remarks>
+    /// The probe and the launch share ONE resolution of the Windows binary, made when the probe first asks: the
+    /// binary whose help was read is the binary that is fed the key. Two resolutions could meet two binaries — a
+    /// pointer file can be rewritten in between — and a binary that was never probed may be one that reads
+    /// <c>-</c> as the name of a key.
+    /// </remarks>
+    internal static ConfigRelaySeams Over(WindowsBridge bridge, Action<string> note)
+    {
+        var one = new Lazy<WindowsBridge>(bridge.ResolvedOnce);
+        return new(
             source => ConfigKeyInput.Resolve(source, Environment.GetEnvironmentVariable, Console.OpenStandardInput),
-            () => WslInterop.Creds.CaptureAsync(["--help"], ConfigRelay.ProbeTimeout),
-            WslInterop.Creds.RelayWithInput,
+            () => one.Value.CaptureAsync(["--help"], ConfigRelay.ProbeTimeout),
+            (args, input) => one.Value.RelayWithInput(args, input),
             note);
+    }
 }
 
 /// <summary>

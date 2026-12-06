@@ -209,6 +209,10 @@ internal static class CommandLine
         window you opened in that prompt covers it. It prints the export line to set; leave
         it running.
 
+        In WSL, `creds` runs the Windows creds.exe. It finds it by CREDS_WINDOWS_BINARY, then
+        by the pointer file creds/windows-binary below XDG_CONFIG_HOME (or below ~/.config):
+        one line, the path of creds.exe as WSL sees it. Then on the Windows PATH.
+
         Quoting: put double quotes around the whole command and single quotes inside.
         Inner double quotes are dropped by Windows PowerShell, which silently changes what
         runs rather than failing.
