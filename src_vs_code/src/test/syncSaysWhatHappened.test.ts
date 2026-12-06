@@ -89,7 +89,7 @@ test('Sync Now after a cycle already pushed an mcp-only change names that push',
 
   assert.equal(w.writes.length, 1, 'the click had nothing left to push');
   assert.match(lastToast(w), /^Already in sync/, lastToast(w));
-  assert.match(lastToast(w), /last pushed 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/, lastToast(w));
+  assert.match(lastToast(w), /push recorded for this vault was 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/, lastToast(w));
   assert.match(lastToast(w), /while adding an account/, 'it says what pushed it');
   assert.doesNotMatch(lastToast(w), /pushed the vault for 0 profile/, 'no pair of zeros that reads as "nothing happened"');
 });
@@ -135,7 +135,7 @@ test('a manual Sync Now that pushes is itself recorded, so the next one can name
     sync.dispose();
   }
 
-  assert.match(lastToast(w), /last pushed .* by Sync Now\./, lastToast(w));
+  assert.match(lastToast(w), /push recorded for this vault was .* by Sync Now\./, lastToast(w));
 });
 
 test('a cycle that failed is never reported as "Already in sync"', async () => {
@@ -318,3 +318,30 @@ test('a manual Sync Now shows why sync is paused even when it already said so', 
   assert.equal(paused(), 2, 'the person asked, so the cause is shown again');
   assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
 });
+
+/** The two roads that end in the tamper warning: the file's signature failing at unlock, and its envelope MAC failing after it. */
+const TAMPER_ROADS: readonly { readonly name: string; readonly parts: Partial<Parts> }[] = [
+  { name: 'unlock refuses the file', parts: { unlockTampered: true } },
+  { name: 'the envelope MAC does not match', parts: { raw: envelope({ version: 2, mac: 'AAAA' }), key: { masterKey: Buffer.alloc(32, 1), version: 2 } } },
+];
+
+for (const road of TAMPER_ROADS) {
+  test(`a manual Sync Now shows the tamper warning again even when background sync already did (${road.name})`, async () => {
+    const w = world();
+    const sync = manager(w, { ...stale().parts, ...road.parts });
+    const tamper = (): number => w.warnings.filter((m) => /integrity check/.test(m)).length;
+
+    try {
+      await sync.pullAccount('a1');
+      assert.equal(tamper(), 1);
+      await sync.pullAccount('a1');
+      assert.equal(tamper(), 1, 'a background run stays quiet');
+      await sync.syncNow();
+    } finally {
+      sync.dispose();
+    }
+
+    assert.equal(tamper(), 2, 'the person asked, so the cause is shown again');
+    assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
+  });
+}

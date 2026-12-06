@@ -4822,7 +4822,7 @@ finds both sides equal and printed two zeros.
 
 - **`syncSummary.ts` (pure, no `vscode`)** builds the end-of-cycle sentence: work done keeps the old
   sentence, which names its units; nothing to do says `Already in sync — nothing to pull or push.` and,
-  when a push is on record, when it was (`wallTime`, the offset a number), how long ago and what made it
+  when a push is on record, when the last recorded push was (`wallTime`, the offset a number), how long ago and what made it
   (`by Sync Now`, `by background sync`, or `while <command>`: adding an account, changing the Sync PIN,
   removing a project folder). A cycle where an account failed or stopped before comparing (locked,
   tampered, an unreadable local tree, no sync location) never says *Already in sync*: all of them
@@ -4834,10 +4834,12 @@ finds both sides equal and printed two zeros.
   store: a refused write is logged and the push still counts. The instant and the zone are read before the write queue is entered; inside the queue (the road the
   account's removal runs in) only the check that the account is still listed and the save remain, so a push that ends after
   the account's removal leaves no record behind. Any failure of the record, the queue's own included, is logged and swallowed:
-  it never aborts a push or the Set Sync PIN change. Inside the queue only the later record is kept (an earlier push that reaches
-  the queue second never replaces it); an account whose newest push could not be recorded is remembered for the session, and
-  the sentence then leaves the last-push clause out instead of naming an older push. A manual run also shows the paused-sync
-  notice (a local tree that cannot be read) again; the background dedupe stays. The record holds the
+  it never aborts a push or the Set Sync PIN change. Inside the queue only the later record is kept: "later" is the order this window's pushes ended in (a counter, `PushNotes`,
+  taken before the queue), never the clock, so a clock set back cannot make a newer push lose, and an earlier push that reaches
+  the queue second never replaces it. The sentence says *the last push recorded for this vault*, because the record is shared by
+  every window and the last record written wins; an account whose newest push could not be recorded here is remembered by this
+  window, and its sentence then leaves the clause out instead of naming an older record. A manual run also shows the paused-sync
+  notice (a local tree that cannot be read) and the tamper warning again; the background dedupe stays. The record holds the
   UTC offset of the push (`offsetMinutes`), and the sentence tells the time in it; a record from before that field uses the
   zone's offset at that instant, and a stored value `wallTime` cannot print reads as no record. A manual Sync Now shows a
   failure even when background sync already warned about it. The trigger is passed explicitly at each entry

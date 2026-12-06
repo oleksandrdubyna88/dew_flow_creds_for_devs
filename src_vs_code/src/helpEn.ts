@@ -57,7 +57,7 @@ export const EN_BODIES: Readonly<Record<string, HelpBody>> = {
     whatItIs: "Sync merges one encrypted file per profile across machines (causally — two machines editing at once converge). Snapshots are dated copies that never merge.",
     why: "A merge propagates a deletion — that is its job. The snapshot is the copy that still has what you deleted.",
     setup: "Set Sync Location… per account (folder, server URL, or a git repo). Point backupLocation at DIFFERENT storage. Same Sync PIN on every machine.",
-    usage: "Sync Now, or autoSync. Snapshot Vault Now for a manual point; Import / Restore to come back.\n\nWith autoSync on, a change you save is pushed a few seconds later with no message, so a **Sync Now** pressed after that finds nothing left to do. It then says so — *Already in sync* — and names the last push: when it was, how long ago, and what made it. A change saved in an entry's form, an agent-access switch included, is part of the vault and syncs like any other.",
+    usage: "Sync Now, or autoSync. Snapshot Vault Now for a manual point; Import / Restore to come back.\n\nWith autoSync on, a change you save is pushed a few seconds later with no message, so a **Sync Now** pressed after that finds nothing left to do. It then says so — *Already in sync* — and names the last recorded push: when it was, how long ago, and what made it. A change saved in an entry's form, an agent-access switch included, is part of the vault and syncs like any other.",
     whatCanGoWrong: "Sync and snapshots into the same folder defeats the reason there are two. A restore brings back a vault as of THEN — sync after restoring merges the newer edits back in.",
   },
   'install-menu': {

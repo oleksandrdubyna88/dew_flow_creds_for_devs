@@ -4,6 +4,12 @@ import { emptySnapshot } from '../syncMerge';
 import { PushLog } from '../syncSummary';
 import { StoredAccount, TreeNode } from '../types';
 
+/** The error the unlock road throws for a file that fails its signature; loaded after the manager, so it is the manager's own class. */
+function tamperedError(): Error {
+  const { BackupError } = require('../backupError') as typeof import('../backupError');
+  return new BackupError('tampered', 'the vault failed its signature');
+}
+
 /**
  * The sync cycle's test world — a `SyncManager` over a fake storage, keys and transport, with every
  * warning, write and applied snapshot recorded. Moved out of `syncManager.test.ts` when that file
@@ -121,6 +127,8 @@ export interface Parts {
   storedPin?: string;
   /** The keychain REFUSES to answer — a third state, and not the same as "no PIN stored". */
   storedPinThrows?: boolean;
+  /** Unlocking refuses with the tampered error — what a file whose signature fails says on the unlock road. */
+  unlockTampered?: boolean;
   /** Where the cycle remembers its last push — the memento-backed log in the extension, a plain map here. */
   pushLog?: PushLog;
   /** The sync location refuses every read: the cycle fails and says so. */
@@ -221,7 +229,7 @@ export function manager(w: World, parts: Parts): InstanceType<Sync['SyncManager'
     },
   };
   const keys = {
-    unlock: (): Promise<unknown> => Promise.resolve(parts.key),
+    unlock: (): Promise<unknown> => (parts.unlockTampered === true ? Promise.reject(tamperedError()) : Promise.resolve(parts.key)),
     savePin: (_account: unknown, pin: string): Promise<void> => {
       w.savedPins.push(pin);
       return Promise.resolve();

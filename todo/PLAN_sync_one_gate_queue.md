@@ -7,7 +7,7 @@
 
 ## 1. What is already built, and what is not
 
-The manual Sync Now names the last push when it finds nothing to do, an all-failed cycle prints no *finished* line, and the last-push record is removed with its account (`syncSummary.ts`, `pushLogOver` in `syncReminder.ts`, `stateKeys.lastPushKey`). Not built: the defects below, the status-bar line, and the rest of the account-removal cleanup. `file:line` references below are those of the plan as written on 2026-09-26 and are to be re-read before building.
+The manual Sync Now names the last recorded push when it finds nothing to do, an all-failed cycle prints no *finished* line, and the last-push record is removed with its account (`syncSummary.ts`, `pushLogOver` in `syncReminder.ts`, `stateKeys.lastPushKey`). Not built: the defects below, the status-bar line, and the rest of the account-removal cleanup. `file:line` references below are those of the plan as written on 2026-09-26 and are to be re-read before building.
 
 ## 2. Three defects in the cycle gate
 
@@ -53,6 +53,8 @@ These bind the one gate of §5.1 below. Each is a requirement, with the test tha
 - **Re-key through the gate.** *Set Sync PIN*'s re-key write and its follow-up sync run through the gate, so a background cycle that read the vault before the re-key cannot overwrite it, and the new PIN is saved here before the gate is released (§5.1); test: a PIN change overlapping a blocked background cycle.
 - **A throwing cycle strands nobody.** A cycle's failure is caught inside the driver loop, settles that cycle with a failure outcome and hands off; test: a throwing cycle with a queued manual request.
 - **Scope and trigger survive folding.** A scoped *Sync Now* for one account folded with an all-accounts background request keeps its own scope and trigger through running and reporting: the two queue apart (§5.1); test: a scoped manual request folded with a background one.
+- **Credentials before the gate; a half-done re-key recovers.** A cycle that may prompt prepares its credentials before it is queued and re-checks the vault after the dialog (§5.1); a re-key whose PIN save failed stops that account's cycles until a retry succeeds (§5.1); tests as written there.
+- **One window.** The gate is per window; cross-window coordination of the read-write cycle is out of scope (§4.2).
 - **A stalled transport: open question for the owner (§4.1).** What a transport that never completes does to the gate is not decided; the requirement is written once the owner has chosen between the two options there. Whatever is chosen, no write overlaps another and dependent work runs on `settled`.
 
 ### 4.1 Open question for the owner — a transport that never completes
@@ -68,6 +70,10 @@ A second question depends on the same hang: **what does `await syncNow()` mean w
 - **II. It returns only when the cycle has settled.** `await syncNow()` never returns a partial state, so the dependent callers stay simple; the person's *still running* toast is shown at the ceiling on its own, and a stalled share leaves those callers waiting for as long as it stalls.
 
 Until the owner answers, the build of §5.1 can proceed with B's behaviour, which is today's behaviour plus the bounded wait; A is an addition on top.
+
+### 4.2 Scope: one window, stated — cross-window coordination of the read-write cycle is a non-goal here
+
+Checked in the code (2026-12-06). The gate of §5.1 is a field of one `SyncManager`, so it serialises the cycles of **one extension host**, and VS Code runs one per window. What already crosses windows is the lease under `storage.writes` (`LeasedQueue`, `windowLock.ts`; [PLAN_cross_window_write_coordination.md](../research/PLAN_cross_window_write_coordination.md)), and it covers the **local** state writes (nodes, tombstones, the account's removal, the last-push record) — the sync cycle's read of the vault file, merge and write of it **do not run under it**. And `FolderTransport.writeVault` replaces the whole file atomically (`nasFileWrite.ts`: temp file, then rename) **without checking a version**: of two windows that read the file and then write it, the second write replaces the first, and the first window's change is absent from the file until a later cycle of that window finds it missing and pushes it again (its own local state still holds it; the version-vector merge is what makes that cycle's push complete). **This plan does not close that.** It declares it out of scope for the same reason §2.3 is in: the defect §2.3 names is two cycles of one window racing on shared in-memory state (`decryptedByHash`, `converged`), which one gate fixes; two windows share no such state. Naming it here keeps a reader from taking the gate for a cross-window guarantee. Two things stay open and are listed, not claimed: whether the later cycle really repairs a clobbered write on the NAS path (a measurement, M4 below), and whether a cross-window gate would be a lease around the cycle's read-merge-write or a version check in `writeVault` — a separate plan, to be written if M4 shows a loss.
 
 ## 5. Design
 
@@ -94,12 +100,20 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
   behind the gate: the person is asked for the new PIN **before** the request is made (the gate is never held across a
   dialog); the gated operation then reads the vault under the current credentials, writes it under the new PIN, and
   **saves the new PIN locally (`keys.savePin`) as its last step, before the gate is released** — so no queued cycle ever
-  meets a vault on the new PIN with this machine still on the old one. If the write succeeded and the local save failed,
-  the outcome is a failure that says exactly that. The follow-up sync is an ordinary request queued after it, trigger
+  meets a vault on the new PIN with this machine still on the old one. **If the write succeeded and the local save
+  failed**, the vault is on the new PIN and this machine is not, and the driver does not leave that to the next cycle to
+  stumble on: the account goes into `pinOutOfStep` and the new PIN is held **in memory only**, never logged or persisted;
+  the outcome is a failure that says exactly that (*the vault is now on the new Sync PIN, this computer could not save it;
+  it will try again*); the save is retried **once at once** and again **at the start of every later request for that
+  account**; **while the state disagrees, that account's cycles do not run** (they settle with the same message, not with a
+  write or a prompt), other accounts are unaffected; the first retry that succeeds clears `pinOutOfStep` and the cycle runs.
+  A restart loses the held PIN: the account is then simply locked on the new PIN, and the existing *Unlock…* offer is the
+  recovery. Test: a `savePin` that fails twice and then succeeds, with a cycle queued behind the re-key. The follow-up sync is an ordinary request queued after it, trigger
   `{ while: 'changing the Sync PIN' }`. For the sync operation: `pullAccount` is today `syncAll({ while: 'adding an account' }, id)` and
   `pushAccount` is today `syncProfile(account, transport, false)` — the same cycle, differing only in scope, trigger
   and whether a failure is thrown. The last is a per-waiter property of the outcome (below), not of the request, so
   one request shape serves them all.
+- **Credentials are prepared outside the gate.** Today `keys.unlock(account, raw, { interactive })` runs inside `syncProfile`, so a manual cycle would hold the gate across a PIN dialog, and every request behind it would wait for the person. So a request that may prompt (a manual one) first runs a *prepare* step **before** it is queued: read the vault (a read, no write), call `keys.unlock` interactively, and keep the key (the cache `VaultKeys` already has) together with a **fingerprint of the wraps** that key was prepared against. Inside the gate the cycle reads the vault **again**, calls `unlock` with `interactive: false`, and **re-checks** the fingerprint: if the wraps changed while the dialog was open (another machine or window re-keyed, or an escrow wrap was added), the cycle stops **with no write** and says *the vault changed while you were entering the PIN — run Sync Now again*; a gated cycle never prompts. A background request has no prepare step and a locked vault stays the quiet locked notice. Test: a PIN dialog left open while a background request is queued (it runs; the dialog does not hold the gate), and a vault re-keyed between the dialog and the gate (no write, the message above).
 - **`request` never starts a second cycle.**
   - If `current` is empty, it becomes `current` and the driver starts.
   - Otherwise it goes through a pure `foldRequest(next, incoming)` in `syncIdle.ts`, which folds **only identical
@@ -174,6 +188,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 |---|---|---|---|
 | M1 | Does window B read window A's write of `syncReminder.lastPush.<id>` without a restart? (`PLAN_cross_window_write_coordination.md` already relies on it for the nodes) | Two windows of one profile, write in one, read in the other; on 1.93 (the `engines` floor) and current stable | The status-bar line may then say *pushed HH:MM* for a push another window made; otherwise it names this window |
 | M2 | Does the 5-second debounce cycle really finish before a human reaches Sync Now? | Log timestamps (`log.info('sync', …)`) of save, debounce start/end and manual start, on the owner's NAS path | Confirms the reconstruction of the symptom on the real transport |
+| M4 | Two windows of one profile, auto-sync on, both cycles overlapping at the NAS file (§4.2): does the window whose write was replaced push its change again on its next cycle, and after how long? | A fake transport that delays `writeVault` of one window, then the next cycle of both | Decides whether §4.2's non-goal can stay one; a loss that does not repair opens the cross-window plan |
 | M3 | How long does a cycle against an unreachable NAS share take to fail, today? | Disconnect the share, time one `pushAccount` | Sets `QUEUED_WAIT_MS`. **120 s is the owner-confirmed placeholder** (2026-09-26): it stays unless M3 shows a normal failure takes longer |
 
 ## 7. Growth budget
@@ -183,7 +198,9 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 
 ## 8. Build order
 
-1. **RED — 2.1 and 2.2**: a transport whose `readVault` waits on a deferred; start `pullAccount()`, call `syncNow('A')` while it is blocked, assert that the returned promise is **still pending**, release, then assert: two cycles ran, the second was verbose, only account A was in it, and a summary toast appeared.
+1. **RED — 2.1 and 2.2**: a transport whose `readVault` waits on a deferred; start `pullAccount()`, call `syncNow('A')` while it is blocked, release, then assert what holds under **either** answer of §4.1: two cycles ran, the second was verbose, only account A was in it, and a summary toast appeared. What `await syncNow()` does while the cycle is blocked depends on the owner's answer to the second question of §4.1, so there is one test per option and only the chosen one is written:
+   - **Option I** — advance the fake clock to `QUEUED_WAIT_MS`: the promise resolves with `stillRunning` and the *Sync is still running* toast, `settled` is still pending, and a dependent call awaiting `settled` has not run; then release, and `settled` resolves with the finished outcome.
+   - **Option II** — the promise is **still pending** while the transport is blocked, also past `QUEUED_WAIT_MS` (the *still running* toast appears on its own at the ceiling); it resolves only after the release, with the finished outcome.
 2. **RED — 2.3**: an instrumented transport counts concurrent `readVault`/`writeVault` calls per account; start a background cycle, call `pushAccount(A)` while it is blocked; assert the maximum concurrency for A is 1.
 3. **RED** — one test per requirement of §4.
 4. `foldRequest` (identical background requests only), the failure outcome and the outcome mapping in `syncIdle.ts` + tests; the `request` / driver rework; `pushAccount` and the re-key through it.
@@ -192,13 +209,16 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 7. **Scenario** through the repository's scenario harness (`research/PLAN_scenario_harness_catalogue.md`): save → debounce push → Sync Now; assert the summary names the push and the status-bar model shows `pushed HH:MM`. Catalogued in `research/module_tests.md`; any part the harness cannot drive is listed there as not covered.
 8. Docs: `research/module_extension.md`, the help (five languages; RU/UK say «сейф»), `src_vs_code/CHANGELOG.md`.
 
-**Break-it checks:** revert only the waiter resolution to the old early return and confirm the step-1 test goes red naming the pending promise; route `pushAccount` back to `syncProfile` directly and confirm the step-2 concurrency assertion fails.
+**Break-it checks:** revert only the waiter resolution to the old early return and confirm the step-1 test of the chosen option goes red (option II: the promise is no longer pending; option I: the `stillRunning` outcome and `settled` are missing); route `pushAccount` back to `syncProfile` directly and confirm the step-2 concurrency assertion fails.
 
 ## 9. Test plan
 
 | Guarantee | Test |
 |---|---|
-| `await syncNow()` resolves only after its own cycle; a click during a cycle keeps its account and its toast | `syncManager.test.ts` (step 1) |
+| A click during a cycle runs its own verbose cycle, keeps its account and shows its toast | `syncManager.test.ts` (step 1, both options) |
+| What `await syncNow()` does while the transport is blocked: **option I** — resolves with `stillRunning` at `QUEUED_WAIT_MS`, `settled` resolves at the end; **option II** — stays pending until the cycle has settled. One test for the option the owner picks in §4.1, none for the other | `syncManager.test.ts` (step 1) |
+| Credentials are prepared outside the gate: a PIN dialog left open does not hold it, and a vault that changed meanwhile fails the cycle closed without a write (§5.1) | `syncManager.test.ts` |
+| A re-key whose PIN save failed: the account's cycles stop with the explaining message, the save is retried, and the first retry that succeeds lets them run (§5.1) | `syncManager.test.ts` |
 | `pushAccount` never overlaps another cycle for its account; it still throws when its push failed or is still running | `syncManager.test.ts` (step 2) |
 | A request arriving during cycle 2 runs in cycle 3, and every waiter resolves exactly once; five debounce ticks cause ONE rerun | `syncManager.test.ts` + `syncIdle.test.ts` (`foldRequest`) |
 | A hung transport releases waiters after `QUEUED_WAIT_MS` (fake clock) and does not cancel the cycle; dependent work runs on `settled`, once | `syncManager.test.ts` |
@@ -218,7 +238,7 @@ private next: CycleRequest[] = [];           // what arrived while it ran: backg
 
 - [ ] Steps 1–3 were watched failing first; the summary reports each failure message and the pass; both break-it checks were run.
 - [ ] `npm run typecheck` and `npm test` in `src_vs_code` are green; the scenario is catalogued in `module_tests.md`.
-- [ ] M1–M3 measured and recorded here; `QUEUED_WAIT_MS` follows M3.
+- [ ] M1–M4 measured and recorded here; `QUEUED_WAIT_MS` follows M3.
 - [ ] `module_extension.md`, the help files and `CHANGELOG` updated.
 - [ ] A `review_code` round of the `coai` gate ran on the branch; every finding resolved; the verdicts and how many reviewers answered are reported.
 - [ ] `node .agents/conventions/tools/plan-lifecycle.mjs` and `pin-check.mjs` pass; this plan is promoted with its deviations when it ships.

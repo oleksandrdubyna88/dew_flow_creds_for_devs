@@ -8,7 +8,7 @@ import { sharesFromEnvelope } from './shareFormat';
 import { emptySnapshot, mergeProfiles, ProfileSnapshot } from './syncMerge';
 import { keepProtectionLosers, tellProtectionLosers } from './syncProtectionNotice';
 import { ConvergedMark, isIdleCycle, markAfterCycle } from './syncIdle';
-import { CycleResult, PushLog, PushTrigger, SyncClock, cycleSummary, notePush, systemClock } from './syncSummary';
+import { CycleResult, PushLog, PushNotes, PushTrigger, SyncClock, cycleSummary, notePush, systemClock } from './syncSummary';
 import {
   encryptJsonWrapped,
   macStatusBlocksSync,
@@ -136,7 +136,7 @@ export class SyncManager implements vscode.Disposable {
   resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined;
   /** The clock the last-push record and its sentence read; a test sets one. */
   clock: SyncClock = systemClock;
-  private readonly unrecorded = new Set<string>(); // accounts whose newest push has no record (see `notePush`)
+  private readonly pushNotes = new PushNotes(); // this window's own record bookkeeping (see `notePush`)
   private readonly configListener: vscode.Disposable;
 
   constructor(
@@ -352,7 +352,7 @@ export class SyncManager implements vscode.Disposable {
   private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
     const { storage, clock, pushLog: log } = this;
     const report = (m: string): void => this.log?.error('sync', m);
-    return notePush(accountId, pushed, trigger, { log, clock, report, unrecorded: this.unrecorded, queue: (work) => storage.writes.run(work), listed: () => storage.getAccount(accountId) !== undefined });
+    return notePush(accountId, pushed, trigger, { log, clock, report, notes: this.pushNotes, queue: (work) => storage.writes.run(work), listed: () => storage.getAccount(accountId) !== undefined });
   }
 
   private stopTimers(): void {
@@ -424,7 +424,7 @@ export class SyncManager implements vscode.Disposable {
         // cycle, not a generic failure toast: `unlock` now refuses BEFORE it caches anything
         // (audit finding #2), so this arrives as a throw rather than as the post-hoc check below.
         if (error instanceof BackupError && error.kind === 'tampered') {
-          this.warnTampered(account);
+          this.warnTampered(account, verbose);
         } else {
           this.warnOnce(account, error, verbose);
         }
@@ -435,7 +435,7 @@ export class SyncManager implements vscode.Disposable {
       this.onApplied();
     }
     this.onCycleEnd?.();
-    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, unrecorded: this.unrecorded, clock: this.clock }) : undefined;
+    const text = verbose ? cycleSummary({ ...tally, accounts, pushLog: this.pushLog, unrecorded: this.pushNotes.unrecorded, clock: this.clock }) : undefined;
     if (text !== undefined) {
       void vscode.window.showInformationMessage(text);
     }
@@ -474,7 +474,7 @@ export class SyncManager implements vscode.Disposable {
     if (raw !== undefined && key.version === 2) {
       const mac = verifyEnvelopeMac(raw, key.masterKey);
       if (macStatusBlocksSync(mac)) {
-        this.warnTampered(account);
+        this.warnTampered(account, interactive);
         // Fail closed. Decrypting, merging and re-encrypting would write a fresh valid MAC
         // over the altered file — healing a detected tamper into a legitimate-looking one.
         // Refuse the whole cycle and leave the evidence for a person to judge.
@@ -723,8 +723,8 @@ export class SyncManager implements vscode.Disposable {
     void vscode.window.showInformationMessage(`${account.email}: ${message}`);
   }
 
-  private warnTampered(account: StoredAccount): void {
-    if (this.warnedAccounts.has(`mac:${account.accountId}`)) {
+  private warnTampered(account: StoredAccount, always: boolean): void { // `always`: a manual run repeats the cause
+    if (!always && this.warnedAccounts.has(`mac:${account.accountId}`)) {
       return;
     }
     this.warnedAccounts.add(`mac:${account.accountId}`);

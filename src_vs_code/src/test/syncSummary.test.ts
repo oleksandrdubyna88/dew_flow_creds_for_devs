@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pushLogOver } from '../syncReminder';
-import { NotePorts, PushLog, PushRecord, SummaryInput, SyncClock, ageOf, cycleSummary, isPushRecord, latestPush, notePush, syncSummary } from '../syncSummary';
+import { NotePorts, PushLog, PushNotes, PushRecord, SummaryInput, SyncClock, ageOf, cycleSummary, isPushRecord, latestPush, notePush, syncSummary } from '../syncSummary';
 
 /**
  * The end-of-cycle sentence of a manual Sync Now (issue #160), row by row. The offset is a number, so no
@@ -34,7 +34,7 @@ test('nothing to do and no push on record', () => {
 test('nothing to do, and a background push is on record: it says when, how long ago and by what', () => {
   assert.equal(
     syncSummary(input({ latest: push('background') })),
-    'Already in sync — nothing to pull or push. This vault was last pushed 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.',
+    'Already in sync — nothing to pull or push. The last push recorded for this vault was 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.',
   );
 });
 
@@ -46,7 +46,7 @@ test('the push of the person\'s own click, and of another command, are told apar
 test('several profiles: the count checked, and whose vault the push was', () => {
   assert.equal(
     syncSummary(input({ checked: 3, latest: push('background') })),
-    'Already in sync — 3 profile(s) checked, nothing to pull or push. The vault of ada@example.com was last pushed 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.',
+    'Already in sync — 3 profile(s) checked, nothing to pull or push. The last push recorded for the vault of ada@example.com was 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.',
   );
 });
 
@@ -117,12 +117,12 @@ test('cycleSummary reads the log of every account it covered', () => {
     accounts: [{ accountId: 'a1', email: 'one@example.com' }, { accountId: 'a2', email: 'two@example.com' }],
   });
   assert.match(text ?? '', /^Already in sync — 2 profile\(s\) checked/);
-  assert.match(text ?? '', /The vault of two@example.com was last pushed .*, 5 s ago, by background sync\.$/);
+  assert.match(text ?? '', /The last push recorded for the vault of two@example.com was .*, 5 s ago, by background sync\.$/);
 });
 
 /** The ports of a push on a healthy machine: a queue that just runs the work, an account that is listed. */
 function ports(log: PushLog | undefined, clock: SyncClock, overrides: Partial<NotePorts> = {}): NotePorts {
-  return { log, clock, report: () => undefined, queue: (work) => work(), listed: () => true, unrecorded: new Set<string>(), ...overrides };
+  return { log, clock, report: () => undefined, queue: (work) => work(), listed: () => true, notes: new PushNotes(), ...overrides };
 }
 
 function clockAt(now: number, offsetMinutesAt: (epochMs: number) => number = () => 180): SyncClock {
@@ -136,7 +136,7 @@ test('the push time is told in the offset AT the push, across a clock change', (
   const now = Date.UTC(2026, 2, 29, 12, 0, 0);
   const offsetAt = (epochMs: number): number => (epochMs < Date.UTC(2026, 2, 29, 1, 0, 0) ? 60 : 120);
   const text = syncSummary(input({ now, offsetAt, latest: { push: { at: pushedAt, trigger: 'background' }, email: 'ada@example.com' } }));
-  assert.match(text ?? '', /last pushed 2026-03-28 22:00:00 \(UTC\+01:00\), 15 h ago/, text);
+  assert.match(text ?? '', /recorded for this vault was 2026-03-28 22:00:00 \(UTC\+01:00\), 15 h ago/, text);
 });
 
 test('the record carries the injected clock\'s instant, and nothing is recorded when nothing was pushed', async () => {
@@ -166,12 +166,12 @@ test('the log over a memento that rejects the write rejects the record, which th
 test('the push time is told in the zone it was pushed in, even when the zone changed after', () => {
   // Pushed at 17:15:02 in UTC+03:00 and then the machine moved to UTC-05:00: the record's own offset wins, the click's does not.
   const text = syncSummary(input({ offsetAt: () => -300, latest: { push: { at: PUSHED_AT, trigger: 'manual', offsetMinutes: 180 }, email: 'ada@example.com' } }));
-  assert.match(text ?? '', /last pushed 2026-09-26 17:15:02 \(UTC\+03:00\)/, text);
+  assert.match(text ?? '', /recorded for this vault was 2026-09-26 17:15:02 \(UTC\+03:00\)/, text);
 });
 
 test('a record from before the offset was kept falls back to the zone at that instant', () => {
   const text = syncSummary(input({ offsetAt: () => 120, latest: { push: { at: PUSHED_AT, trigger: 'manual' }, email: 'ada@example.com' } }));
-  assert.match(text ?? '', /last pushed 2026-09-26 16:15:02 \(UTC\+02:00\)/, text);
+  assert.match(text ?? '', /recorded for this vault was 2026-09-26 16:15:02 \(UTC\+02:00\)/, text);
 });
 
 test('the instant is read before the queue is entered, and an unlisted account is not recorded', async () => {
@@ -205,8 +205,9 @@ test('an older push that reaches the queue later never replaces a newer record',
   const log = storeLog(store);
   const waiting: (() => Promise<void>)[] = [];
   const deferred = (work: () => Promise<void>): Promise<void> => new Promise<void>((resolve) => { waiting.push(() => work().then(resolve)); });
-  const first = notePush('a1', true, 'manual', ports(log, clockAt(100), { queue: deferred }));
-  const second = notePush('a1', true, 'background', ports(log, clockAt(200), { queue: deferred }));
+  const notes = new PushNotes();
+  const first = notePush('a1', true, 'manual', ports(log, clockAt(100), { notes, queue: deferred }));
+  const second = notePush('a1', true, 'background', ports(log, clockAt(200), { notes, queue: deferred }));
   await waiting[1]?.(); // the later push is saved first ...
   await waiting[0]?.(); // ... and the earlier one must not overwrite it
   await Promise.all([first, second]);
@@ -215,12 +216,57 @@ test('an older push that reaches the queue later never replaces a newer record',
 
 test('when the newest push could not be recorded, the sentence does not name an older one as the last', async () => {
   const store = new Map<string, PushRecord>([['a1', { at: PUSHED_AT, trigger: 'background', offsetMinutes: 180 }]]);
-  const unrecorded = new Set<string>();
+  const notes = new PushNotes();
   const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: (id) => store.get(id) };
-  await notePush('a1', true, 'manual', ports(refusing, clockAt(PUSHED_AT + 60_000), { unrecorded }));
+  await notePush('a1', true, 'manual', ports(refusing, clockAt(PUSHED_AT + 60_000), { notes }));
   const accounts = [{ accountId: 'a1', email: 'ada@example.com' }];
-  const sentence = (): string | undefined => cycleSummary({ applied: 0, pushed: 0, failed: 0, accounts, pushLog: storeLog(store), unrecorded, clock: clockAt(PUSHED_AT + 120_000) });
+  const sentence = (): string | undefined => cycleSummary({ applied: 0, pushed: 0, failed: 0, accounts, pushLog: storeLog(store), unrecorded: notes.unrecorded, clock: clockAt(PUSHED_AT + 120_000) });
   assert.equal(sentence(), 'Already in sync — nothing to pull or push.', 'the clause is left out rather than naming a push that is not the last');
-  await notePush('a1', true, 'manual', ports(storeLog(store), clockAt(PUSHED_AT + 90_000), { unrecorded }));
-  assert.match(sentence() ?? '', /last pushed .*by Sync Now/, 'a later record that did save names the push again');
+  await notePush('a1', true, 'manual', ports(storeLog(store), clockAt(PUSHED_AT + 90_000), { notes }));
+  assert.match(sentence() ?? '', /last push recorded .*by Sync Now/, 'a later record that did save names the push again');
+});
+
+test('a clock set back does not make a newer push lose to the older record', async () => {
+  const store = new Map<string, PushRecord>();
+  const log = storeLog(store);
+  const notes = new PushNotes();
+  await notePush('a1', true, 'background', ports(log, clockAt(PUSHED_AT), { notes }));
+  await notePush('a1', true, 'manual', ports(log, clockAt(PUSHED_AT - 3 * 60 * MINUTE), { notes })); // the clock moved back 3 h
+  assert.equal(store.get('a1')?.trigger, 'manual', 'the push that came later is the record, whatever the clock said');
+  assert.equal(store.get('a1')?.at, PUSHED_AT - 3 * 60 * MINUTE);
+});
+
+test('the place of a push is taken when it ends, so a clock set back cannot reorder pushes that wait for the queue', async () => {
+  const store = new Map<string, PushRecord>();
+  const log = storeLog(store);
+  const notes = new PushNotes();
+  const waiting: (() => Promise<void>)[] = [];
+  const deferred = (work: () => Promise<void>): Promise<void> => new Promise<void>((resolve) => { waiting.push(() => work().then(resolve)); });
+  const first = notePush('a1', true, 'manual', ports(log, clockAt(1_000), { notes, queue: deferred }));
+  const second = notePush('a1', true, 'background', ports(log, clockAt(500), { notes, queue: deferred })); // later push, clock behind
+  await waiting[1]?.();
+  await waiting[0]?.();
+  await Promise.all([first, second]);
+  assert.equal(store.get('a1')?.trigger, 'background', 'the later push stays, though its clock reads earlier');
+});
+
+test('a second window and a restart read the same shared record, worded as recorded, never as the last push', async () => {
+  const store = new Map<string, PushRecord>();
+  await notePush('a1', true, 'background', ports(storeLog(store), clockAt(PUSHED_AT), { notes: new PushNotes() })); // window B pushes
+  const accounts = [{ accountId: 'a1', email: 'ada@example.com' }];
+  const read = (notes: PushNotes): string | undefined => cycleSummary({ applied: 0, pushed: 0, failed: 0, accounts, pushLog: storeLog(store), unrecorded: notes.unrecorded, clock: clockAt(PUSHED_AT + 40_000) });
+  const expected = 'Already in sync — nothing to pull or push. The last push recorded for this vault was 2026-09-26 17:15:02 (UTC+03:00), 40 s ago, by background sync.';
+  assert.equal(read(new PushNotes()), expected, 'window A, which pushed nothing itself, shows the record window B wrote');
+  assert.equal(read(new PushNotes()), expected, 'and so does a window opened after a restart, with a fresh PushNotes');
+});
+
+test('a push this window could not record hides the clause here only; another window still shows the record', async () => {
+  const store = new Map<string, PushRecord>([['a1', { at: PUSHED_AT, trigger: 'background', offsetMinutes: 180 }]]);
+  const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: (id) => store.get(id) };
+  const mine = new PushNotes();
+  await notePush('a1', true, 'manual', ports(refusing, clockAt(PUSHED_AT + MINUTE), { notes: mine }));
+  const accounts = [{ accountId: 'a1', email: 'ada@example.com' }];
+  const read = (notes: PushNotes): string | undefined => cycleSummary({ applied: 0, pushed: 0, failed: 0, accounts, pushLog: storeLog(store), unrecorded: notes.unrecorded, clock: clockAt(PUSHED_AT + 2 * MINUTE) });
+  assert.equal(read(mine), 'Already in sync — nothing to pull or push.');
+  assert.match(read(new PushNotes()) ?? '', /The last push recorded for this vault was .*by background sync\./);
 });
