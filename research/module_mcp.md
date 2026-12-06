@@ -36,7 +36,7 @@ flowchart TB
     serve --> on["ServeOnAsync<br/>McpServer.Create(options) · owns the transport"]
     on --> life["ServerLifetime<br/>drain · cancel · deadline"]
     on --> tools["ToolsFor<br/>Tools · UseTools · FolderTools<br/>each delegate takes a CancellationToken"]
-    tools --> windows["Windows<br/>Endpoints.ReadLive (dead pids skipped)<br/>ReadFromAsync · PostToAsync"]
+    tools --> windows["Windows<br/>Endpoints.ReadLive (dead pids skipped)<br/>Endpoints.Preferred (a session call only)<br/>ReadFromAsync · PostToAsync"]
     windows --> broker["BrokerClient<br/>health probe · linked token + ceiling<br/>LoopbackConnect (refused at once)"]
     broker -- "loopback / socket" --> window["VS Code window<br/>broker + consent"]
     on --> naming["ClientNaming filter<br/>client name, method names"]
@@ -53,6 +53,8 @@ flowchart TB
 | `LifetimeTimings` (record) | `Drain` 1 s, `Deadline` 5 s |
 | `Tools`, `UseTools`, `FolderTools` | The tool catalogue: descriptions, the body each verb composes field by field, refusals passed on in the window's words. `UseTools.Rotation` (record) is a rotation's request |
 | `Windows` | Finding live windows (announcement files + health probe) and the read/post walks over them, newest first. Since 2026-10-11 both walks read through `Endpoints.ReadLive`, so an announcement whose pid is gone is never dialled; `ReadAllInAsync` / `PostInAsync` take the folder, the seam the tests point at a folder of their own |
+| `SessionRule` | The tmux session name and mode as `creds_open_terminal` takes them: the alphabet (checked character by character, because a .NET end anchor matches before a final newline), the three refusal sentences, the old-window sentence, and `Echoes` (a 200 whose body does not repeat the session is an older window's plain shell). The window checks the same rule again |
+| `WindowForwarding` | The window that asked: `CREDS_WINDOW` read from the environment, and `--window <pid>` for the Windows half behind the same kind of `--help` probe as `--caller` |
 | `CallerSource`, `CallerForwarding` | Who is asking: the record computed from this process's environment (or forwarded from the Linux half), the client's name from the handshake, the tab title per call |
 | `ClientNaming` | An incoming message filter: names the client once, logs method names at Debug — never a body |
 | `WslPump` | The Linux half of the bridge: starts the Windows half and tracks it in a `ChildLifetime`, pumps both directions, settles who ended first — three endings since E3: `ClientClosed`, `WindowsHalfClosed`, `Interrupted` (a signal or the parent's death returned the pump at once) — and stops the child through the lifetime's one killer. `HangUpBound` (the Windows half's drain + deadline, 6 s) is how long it waits for the child's stdout after the client hung up; `GraceFor` is how long the child may take to leave on its own by what ended the session |
@@ -61,11 +63,12 @@ flowchart TB
 
 - **stdio JSON-RPC** — the only way a client uses it. The 2025-06-18 `initialize` handshake and the 2026-07-28
   `server/discover` + `subscriptions/listen` one are both served by ModelContextProtocol 2.2.0.
-- **`--help`** — the help text; also the probe signal the Linux half reads for `--caller`.
+- **`--help`** — the help text; also the probe signal the Linux half reads for `--caller` and `--window`.
 - **`--version`** — `creds-mcp <version>` (the `ServerInfo.Version` source), written and flushed at once; inside WSL
   a second line, `windows half: <answer> (<executable asked>)`, where no answer reads `older than --version, or no
   answer`, an empty one `answered without a version`, a launch failure `not started`.
 - **`--caller <base64url json>`** — the record the Linux half forwards; never typed by a person.
+- **`--window <pid>`** — the number of the window that asked, forwarded by the Linux half beside `--caller` (either order, each once); a value that is not a positive whole number serves with no preference.
 
 ## Behaviour worth knowing
 
@@ -73,6 +76,19 @@ flowchart TB
   leaves it out of the schema). It flows through `Windows` into every `BrokerClient` call as a linked source bounded
   by the call's own ceiling, so a session that ends closes its connection at once — which is what the extension's
   abandon path (E4.S1, `requestLife.ts`) observes as a gone request.
+- **A session terminal** (plan [PLAN_open_terminal_attaches_a_session.md](../todo/PLAN_open_terminal_attaches_a_session.md), S5 and S6).
+  `creds_open_terminal` takes the optional `session` and `sessionMode`. `UseTools.TerminalAsync` refuses a bad name or mode
+  with the plan's sentences before anything is posted, composes the body field by field (the entry, then `session` and `sessionMode`
+  only when they were sent, then the caller), and turns a 200 whose body does not echo the session into the old-window failure
+  (`SessionRule.OldWindowError`), because an older window opens a plain shell and still answers 200. A call without `session` is the old
+  call, byte for byte. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`.
+- **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a call with `session` only
+  (`UseTools.WindowFor`), `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps
+  the others in their order; `creds_list` and every other call walk as before. A missing, dead or malformed value (`Endpoints.WindowFrom`
+  reads plain digits only) gives today's order, and the choice is no permission: a window that does not hold the entry answers
+  `not_found` and the walk goes on. In WSL the Linux half reads the variable from its own environment and passes `--window <pid>` after one
+  `--help` probe, shared with `--caller`; an old `creds-mcp.exe` is started without the flag and the log says so once. The Windows half's
+  start line says that a window number arrived and never the number.
 - **A crashed window costs nothing** (2026-10-11,
   [PLAN_stale_endpoint_files_slow_every_refusal.md](PLAN_stale_endpoint_files_slow_every_refusal.md)). The walks skip
   an announcement whose pid is gone, and the probe's connect is refused at once on Windows (`LoopbackConnect`) instead

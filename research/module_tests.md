@@ -2839,6 +2839,26 @@ the host's lines in `keyCommands.ts`, not driven here (no VS Code host in the un
 The commands' VS Code wiring (`accountCommands.ts` `serverAccepted` and `nagOnce`, `shareCommands.ts` `declineAllOf`)
 is not driven here, like every command (no VS Code host in the unit run).
 
+## A session terminal and the window that asked (2026-12-05, [PLAN_open_terminal_attaches_a_session.md](../todo/PLAN_open_terminal_attaches_a_session.md), S1 to S7)
+
+What holds the promises of `creds_open_terminal` with `session` (what the code does is in `module_extension.md`, *A session terminal for an
+agent's call*; the relay side is in `module_mcp.md`). Each row was written red first against a stub or a missing module.
+
+| Promise | Held by |
+|---|---|
+| The name is checked by an alphabet and never reaches a shell as anything else; the remote command is exactly `tmux new-session -A -s <name>` or `tmux attach-session -t =<name>` | `sshSessionCommand.test.ts`; the argv scan of `shellQuotingRoadScan.test.ts`; `SessionTerminalTests.cs` (the same rule, a second time, in C#: names with a newline, a non-ASCII letter, a blank, 64 against 65 characters) |
+| ssh is the terminal's process: `shellPath` is an absolute program, `shellArgs` the argv, nothing typed; a plain Connect is unchanged | `terminalManagerSession.test.ts`, `sshConnectSession.test.ts` (a world whose `createTerminal` records `shellPath` and `shellArgs`) |
+| A mistake cannot leave a private key on disk: forgotten when THAT terminal closes, at once on reuse, at once when no terminal was made, at once when the open throws | `sshConnectSession.test.ts` |
+| A mistake cannot hand one entry's session to another call: identity is (account, entry, session); a closed terminal is never reused; two overlapping calls make one terminal | `sshTerminalOwners.test.ts`, `sshConnectSession.test.ts` |
+| The consent text names the session in both modes; no gate changed; a bridge still refuses `terminal`; the answer has the shape of the plan and names no folder, workspace, path or secret; a call without `session` answers `{ "opened": true }` | `sshUseActions.test.ts`, `bridgeAllowList.test.ts`, `brokerConsentMemory.test.ts` |
+| `creds-mcp` posts the body field by field, refuses a bad name before any post, and names an older window's plain shell | `SessionTerminalTests.cs` (run with an empty `CREDS_ENDPOINT_DIR`, so a refused call proves nothing was posted); `contract/mcp-tools-v1.json` (`npm run contract:mcp`, `listFieldsHidden.test.ts`); the level `sessionTerminalLeg` of `creds-mcp-itest.cjs` runs the real binary against the real broker |
+| The window that asked is asked first, for a session call only; a missing, dead or malformed number gives today's order; `creds_list` still merges every window | `EndpointsTests.cs` (`Preferred`, `WindowFrom`), `PreferredWindowTests.cs` (two stub windows that hold every post, so "asked first" is observed), `WindowForwardingTests.cs` and `StartupTests.cs` (`--window` and its probe, an old `creds-mcp.exe` started without the flag), `windowVariable.test.ts`, and the level `windowOrderLeg` of `creds-mcp-itest.cjs` (the real binary, a real window and a newer stub window) |
+| The number crosses the WSL bridge | `creds-mcp-wsl-itest.cjs` (`forwardsTheWindow`: the Windows half's start line says that a window number arrived, never the number); it skips with a printed reason on a machine without WSL interop |
+| The help says it, in five languages | `sessionTerminalHelp.test.ts` |
+
+What this does not cover, by design: `createTerminal` itself and the tab closing with ssh's real exit code (the S0 measuring tool and the
+owner's hand checks cover them), and a real `sshd` with a real `tmux` (the plan's POSIX harness `itest:session-terminal` is not built).
+
 ## What none of them covers
 
 Named rather than implied, because the rule asks for exactly this.

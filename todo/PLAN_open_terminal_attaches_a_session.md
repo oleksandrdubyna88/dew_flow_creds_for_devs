@@ -1,6 +1,6 @@
 # PLAN — `creds_open_terminal` attaches a named tmux session, and ssh is that terminal's own process
 
-> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S5 implemented on this branch (extension window, broker action, creds-mcp); S6, S7, S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
+> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S7 implemented on this branch (extension window, broker action, creds-mcp, the window that asked, the documents); S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
 > (`src_vs_code/src`: `terminalManager.ts`, `sshConnect.ts`, `sshCommand.ts`, `sshTerminalOwners.ts`, `terminalTitles.ts`,
 > `sshUseActions.ts`, `brokerProtocol.ts`), `creds-mcp` (`src_mcp/src`: `UseTools.cs`, `Program.cs`, `Windows.cs`),
 > `src_broker_client/src/Endpoints.cs`, the generated `contract/mcp-tools-v1.json`, the help in five languages and the
@@ -307,9 +307,9 @@ The owner confirmed every answer on 2026-12-05 ("Approve all drafts").
 - [x] The answer has the shape of §6.3 and names no folder, no workspace, no path and no secret (a single-folder workspace
       test); a bridged call is refused as before.
 - [x] `creds-mcp` answers the old-window sentence for a 200 with no echo; `contract/mcp-tools-v1.json` is regenerated.
-- [ ] S6 is built with its tests, or cut with the reason written here.
+- [x] S6 is built with its tests, or cut with the reason written here.
 - [ ] `dotnet build` has 0 warnings; the test executables and `npm test` are green; the new itest rows pass.
-- [ ] The help in five languages, `research/module_extension.md`, `module_mcp.md`, `module_tests.md` and the changelog
+- [x] The help in five languages, `research/module_extension.md`, `module_mcp.md`, `module_tests.md` and the changelog
       say what is true.
 - [ ] The coai gate: a plan round reached `proceed` before code, a code round ran on the finished branch, every finding
       was resolved, and the summary says how many reviewers answered. A security review ran.

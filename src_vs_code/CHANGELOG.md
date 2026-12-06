@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — an agent can open a terminal that attaches a tmux session, in the window that asked
+
+- **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 letters, digits, `_` or `-`) and the terminal that opens
+  runs ssh itself and attaches that session on the host: it creates the session when the host has none, or, with
+  `sessionMode: "attach-only"`, only attaches. Because ssh is the terminal's own process, the tab closes when ssh ends and a call after that
+  opens a new one; a call while the tab is still open shows that tab and opens nothing. The consent dialog names the session. The answer
+  says `opened`, `session`, `sessionMode`, `reused`, `terminal` (the tab's name) and `window` (the process id and remote kind of the
+  window that opened it). A call without `session` is exactly what it was.
+- **The window that asked.** The extension sets `CREDS_WINDOW` in its window's terminals, and `creds-mcp` asks that window first for a call
+  with `session` (in WSL the Linux half passes it on as `--window`). It works for an agent started in an integrated terminal opened after the
+  update; an agent started from a panel or a desktop app has no number and gets the order it always had. It chooses which window is asked first,
+  never what is allowed.
+- **Older windows.** A window that predates this ignores `session` and opens a plain shell. `creds-mcp` now says so instead of telling the agent
+  that a tmux session is open; update the extension and close that terminal.
+- The help article *What an agent can and cannot do* has the new bullets in all five languages.
+
 ## [1.25.0] — 2026-12-03 — Changed — the idle auto-lock is 12 hours; a green account icon while unlocked; Decline All; a new Remote Bridge flow, built and kept off
 
 ### Not on in this release — a new Remote Bridge flow, built and kept off by a switch
