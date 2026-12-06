@@ -1,4 +1,5 @@
 import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavingNow, switchNoticeFor } from './paymentSaveGate';
+import { firstControlCharacter } from './controlCharacters';
 import { FormMessage } from './formMessage';
 import { hasMixedField } from './mixedFieldGuard';
 import { readDependsOnRows, readForwardRows } from './formRowReaders';
@@ -260,6 +261,7 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
   // and a list reads as what the comment above says — every gate, in order, the first refusal ends it.
   const gates: readonly (() => boolean | Promise<boolean>)[] = [
     () => passwordPairAccepted(data),
+    () => keyPathAccepted(data),
     () => paymentGates(data, options),
     () => confirmInvalidSave(data, options),
     () => confirmUnwovenSave(data, options),
@@ -281,6 +283,16 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
  */
 function beforeSaveAgreed(data: Record<string, unknown>, options: EntityFormOptions): Promise<boolean> {
   return options.beforeSave === undefined ? Promise.resolve(true) : options.beforeSave(toValues(data, options));
+}
+
+/** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */
+function keyPathAccepted(data: Record<string, unknown>): boolean {
+  const control = firstControlCharacter(str(data, 'sshKeyPath'));
+  if (control === undefined) {
+    return true;
+  }
+  refuse(`The key path holds a control character (${control}), which a terminal acts on instead of typing. Remove it and save again.`);
+  return false;
 }
 
 /**

@@ -1,8 +1,10 @@
 import * as vscode from 'vscode';
+import { typedLineRefusal } from './controlCharacters';
 import { TrustStore, isCommandTrusted, trustCommands, trustTextOf, trustedLineOf } from './commandTrust';
 import { RunPlan, RunStep, StepVerdict, changedStepRefusal, describeRunPlan, passwordStepRefusal, planDependencyRun, stepVerdict } from './dependencyRun';
+import { ChainShell, chainShellOf } from './chainShell';
 import { ShellContext, entryShell } from './hostShell';
-import { composedShellPath, pinnedShell, pinnedTerminal, shellContext } from './pinnedTerminal';
+import { pinnedShell, pinnedTerminal, shellContext, sshReaderShell } from './pinnedTerminal';
 import { NodeLookup, RemotePlan, shownTrustLine } from './remoteLaunch';
 import { OwnedSessions, SshRoad, linkedNow, ownedSessions, recheckedLine } from './sshRoad';
 import type { ReadySsh } from './sshSession';
@@ -116,7 +118,11 @@ export async function runDependenciesFirst(request: DependencyRunRequest): Promi
   }
   const ctx = shellContext();
   const plan = shownPlan(request, ctx);
-  return plan.ok ? approveAndRun(request, plan.steps, plan.missing, chainIsPinned(ctx, plan.steps)) : refused(plan.reason);
+  if (!plan.ok) {
+    return refused(plan.reason);
+  }
+  const shell = chainShellOf(ctx, plan.steps);
+  return typeof shell === 'string' ? approveAndRun(request, plan.steps, plan.missing, shell) : refused(shell.refusal);
 }
 
 /**
@@ -168,9 +174,9 @@ export const NO_CHAIN: ChainEnd = { ready: true, typed: false };
 const NOTHING_RAN: ChainEnd = { ready: false, typed: false };
 
 /** The modal, then — if the request it serves is still there — the preparation of the linked steps and the steps. */
-async function approveAndRun(request: DependencyRunRequest, steps: readonly RunStep[], missing: readonly string[], pinned: boolean): Promise<ChainEnd> {
-  const approved = await approve(request, steps, missing, pinned);
-  return approved && !requestGone(request.startGate) ? prepareAndRun(request, steps, pinned) : NOTHING_RAN;
+async function approveAndRun(request: DependencyRunRequest, steps: readonly RunStep[], missing: readonly string[], shell: ChainShell): Promise<ChainEnd> {
+  const approved = await approve(request, steps, missing, shell);
+  return approved && !requestGone(request.startGate) ? prepareAndRun(request, steps, shell) : NOTHING_RAN;
 }
 
 /** What the chain prepared: the one owner of every session (made before the first `prepare`), and each step's own session. */
@@ -189,11 +195,11 @@ interface ChainStep extends RunStep {
  * `finally` cleans all of it — a throw in a later preparation, a refused step, a closed terminal, a stop, a thrown request end.
  * Each step's own session is also cleaned when THAT step ends (`runAll`); `cleanup()` is idempotent.
  */
-async function prepareAndRun(request: DependencyRunRequest, steps: readonly RunStep[], pinned: boolean): Promise<ChainEnd> {
+async function prepareAndRun(request: DependencyRunRequest, steps: readonly RunStep[], shell: ChainShell): Promise<ChainEnd> {
   const sessions: Sessions = { owner: ownedSessions(), byStep: new Map() };
   try {
     const ready = await prepareSteps(request, steps, sessions);
-    return ready === undefined || requestGone(request.startGate) ? NOTHING_RAN : await runSteps(request, ready, pinned, sessions);
+    return ready === undefined || requestGone(request.startGate) ? NOTHING_RAN : await runSteps(request, ready, shell, sessions);
   } finally {
     sessions.owner.cleanAll();
   }
@@ -270,16 +276,6 @@ function refusalIn(ctx: ShellContext, name: string, terminalOs: string | undefin
   return choice.kind === 'refused' ? choice.reason : undefined;
 }
 
-/**
- * One terminal for the whole chain: the default profile when every step would have run there on
- * its own (no OS recorded, or a default shell of the right system), the native shell otherwise —
- * and the modal then names that shell, so a step written for the default profile is not typed
- * into PowerShell without the person being told. A linked step is composed for the local shell, so in a local window it
- * pins the chain (E2.S3).
- */
-function chainIsPinned(ctx: ShellContext, steps: readonly RunStep[]): boolean {
-  return steps.some((step) => (step.remote === undefined ? entryShell(step.name, step.terminalOs, ctx).kind === 'pinned' : composedShellPath() !== undefined));
-}
 
 /**
  * One modal for the whole chain, before the first step: every line in order, the shell, every
@@ -287,14 +283,14 @@ function chainIsPinned(ctx: ShellContext, steps: readonly RunStep[]): boolean {
  * person has already read and run passes straight through, as a single trusted line always has.
  * Nothing to run means nothing to ask — a missing dependency matters only to a chain that runs.
  */
-async function approve(request: DependencyRunRequest, steps: readonly RunStep[], missing: readonly string[], pinned: boolean): Promise<boolean> {
+async function approve(request: DependencyRunRequest, steps: readonly RunStep[], missing: readonly string[], shell: ChainShell): Promise<boolean> {
   const untrusted = steps.filter((step) => !isCommandTrusted(request.trust, step.id, trustTextOf(step)));
   if (!needsApproval(steps, untrusted, missing)) {
     return true;
   }
   const button = missing.length > 0 ? 'Run the rest' : 'Run';
   const choice = await vscode.window.showWarningMessage(
-    describeRunPlan(request.ownerName, steps, missing, chainShellName(pinned), request.ownerIsFolder),
+    describeRunPlan(request.ownerName, steps, missing, chainShellName(shell), request.ownerIsFolder),
     { modal: true },
     button,
   );
@@ -305,8 +301,11 @@ function needsApproval(steps: readonly RunStep[], untrusted: readonly RunStep[],
   return steps.length > 0 && untrusted.length + missing.length > 0;
 }
 
-function chainShellName(pinned: boolean): string {
-  return pinned ? pinnedShell().shellPath : 'your default terminal';
+function chainShellName(shell: ChainShell): string {
+  if (shell === 'composed') {
+    return sshReaderShell().shellPath;
+  }
+  return shell === 'native' ? pinnedShell().shellPath : 'your default terminal';
 }
 
 /** One read and one write of the whole list for all the steps (`trustCommands`): a write per step would rewrite the list per line. */
@@ -315,11 +314,11 @@ export async function trustAll(trust: TrustStore, steps: readonly { readonly id:
   return true;
 }
 
-async function runSteps(request: DependencyRunRequest, steps: readonly ChainStep[], pinned: boolean, sessions: Sessions): Promise<ChainEnd> {
+async function runSteps(request: DependencyRunRequest, steps: readonly ChainStep[], shell: ChainShell, sessions: Sessions): Promise<ChainEnd> {
   if (steps.length === 0) {
     return NO_CHAIN;
   }
-  const opened = chainTerminal(chainTerminalTitle(request.ownerName), pinned);
+  const opened = chainTerminal(chainTerminalTitle(request.ownerName), shell);
   if (!opened.ok) {
     return refused(opened.reason);
   }
@@ -338,9 +337,9 @@ function refused(message: string): ChainEnd {
 type ChainTerminal = { ok: true; terminal: vscode.Terminal; shellName: string } | { ok: false; reason: string };
 
 /** A FRESH terminal per run: an earlier chain's output must not be read as this one's. */
-function chainTerminal(name: string, pinned: boolean): ChainTerminal {
-  if (pinned) {
-    const opened = pinnedTerminal(name, { fresh: true });
+function chainTerminal(name: string, shell: ChainShell): ChainTerminal {
+  if (shell !== 'default') {
+    const opened = pinnedTerminal(name, { fresh: true, ...(shell === 'composed' ? { shell: sshReaderShell() } : {}) });
     return opened.ok ? { ok: true, terminal: opened.terminal, shellName: opened.shell.shellPath } : opened;
   }
   vscode.window.terminals.filter((t) => t.name === name && t.exitStatus === undefined).forEach((t) => t.dispose());
@@ -439,6 +438,10 @@ function typedAndStillWanted(startGate: AbortSignal | undefined): void {
 async function runStep(terminal: vscode.Terminal, integration: Integration, step: ChainStep, request: QuestionRequest): Promise<StepEnd> {
   if (requestGone(request.startGate)) {
     return { next: false, typed: false };
+  }
+  const control = typedLineRefusal(step.typed);
+  if (control !== undefined) {
+    return { next: refuse(`"${step.name}" was not typed. ${control} Nothing after it ran.`), typed: false };
   }
   if (terminal.exitStatus !== undefined) {
     return { next: refuse(`The terminal was closed before "${step.name}" could run — nothing after it ran.`), typed: false };

@@ -30,6 +30,7 @@
  */
 
 import { EntityMetadata } from './types';
+import { hasControlCharacter } from './controlCharacters';
 import { canConnectSsh } from './entityKind';
 import { quoteFor } from './hostShell';
 import { sshOptionArgv } from './sshOptions';
@@ -240,10 +241,14 @@ export function endsInBackslashAfterSpace(word: string): boolean {
   return word.endsWith('\\') && /\s/.test(word);
 }
 
+/** Every word the line is made of that a person or a synced entry chose. */
+function chosenWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
+  return [entity.sshKeyPath ?? '', options.knownHostsFile ?? '', ...sshOptionArgv(entity, options.jump), sshDestination(entity), options.remote?.command ?? ''];
+}
+
 /** The words of a win32 line a person's PowerShell reads: the key path, the pin file, the options, the destination and the remote command. */
 function hasBackslashEndedWord(entity: EntityMetadata, options: SshCommandOptions): boolean {
-  const words = [entity.sshKeyPath ?? '', options.knownHostsFile ?? '', ...sshOptionArgv(entity, options.jump), sshDestination(entity), options.remote?.command ?? ''];
-  return words.some(endsInBackslashAfterSpace);
+  return chosenWords(entity, options).some(endsInBackslashAfterSpace);
 }
 
 /**
@@ -259,6 +264,10 @@ export function buildSshCommand(
   options: SshCommandOptions = {},
 ): string | undefined {
   if (!isSafeSshTarget(entity) || options.remote?.command === '') {
+    return undefined;
+  }
+  // On every platform: a control character is acted on by the terminal's line editor, whatever the quoting (finding H1).
+  if (chosenWords(entity, options).some(hasControlCharacter)) {
     return undefined;
   }
   if (platform === 'win32' && hasBackslashEndedWord(entity, options)) {

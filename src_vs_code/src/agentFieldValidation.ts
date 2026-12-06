@@ -1,4 +1,5 @@
 import { AGENT_FIELD_MAX_BYTES, AGENT_KINDS, AgentField, allowedFieldsSentence } from './agentKindFields';
+import { firstControlCharacter } from './controlCharacters';
 import { normalizeArgs } from './commandLine';
 import { EntityFields } from './entityFields';
 import { normalizeTags } from './sshOptions';
@@ -142,6 +143,10 @@ function readString(raw: unknown, field: AgentField): Read {
   }
   if (raw.trim().length === 0) {
     return { ok: true, value: undefined };
+  }
+  const control = field.multiline === true ? undefined : firstControlCharacter(raw);
+  if (control !== undefined) {
+    return { ok: false, why: `must be one line: it holds a control character (${control}), which a terminal acts on instead of typing` };
   }
   return field.name === 'tags' ? readTags(raw) : { ok: true, value: keptOrTrimmed(raw, field) };
 }

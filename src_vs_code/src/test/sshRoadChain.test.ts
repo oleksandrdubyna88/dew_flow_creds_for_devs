@@ -6,6 +6,7 @@ import { changedStepRefusal, passwordStepRefusal, planDependencyRun } from '../d
 import { USES_CONFIG } from '../vpnLauncher';
 import { RemotePlan, planLaunch, sshLinkOf, sshLinkRefusal, trustLineFor, typedLine } from '../remoteLaunch';
 import { chainTerminalTitle } from '../terminalTitles';
+import { chainShellOf } from '../chainShell';
 import type { ReadySsh } from '../sshSession';
 import type { EntityMetadata, TreeNode } from '../types';
 import { ArrowOptions, ArrowWorld, arrowWorld } from './arrowWorld';
@@ -270,6 +271,25 @@ test('the_chain_is_pinned_when_a_step_is_linked_in_a_local_window', async () => 
   const pinned = process.platform === 'win32' ? /^(pwsh|powershell)\.exe$/ : new RegExp(`^${fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'}$`);
   assert.match(String(terminalNamed(s.aw, CHAIN_TITLE).shellPath), pinned);
   assert.equal(terminalNamed(s.aw, CHAIN_TITLE).executed.length, 2);
+});
+
+// Re-check 2026-12-06, finding M6: in a WSL window an ssh step is composed for LINUX, so it is typed into the pinned /bin/sh and never into the
+// host's PowerShell (where U+2019 ends a quote).
+test('M6 in_a_wsl_window_the_chain_of_ssh_steps_opens_its_terminal_with_the_linux_shell', async () => {
+  const s = setup(undefined, { remoteName: 'wsl' });
+  await s.aw.run(rootOver('st'));
+  assert.equal(terminalNamed(s.aw, CHAIN_TITLE).shellPath, '/bin/sh');
+});
+
+test('M6 the shell of a chain: ssh steps alone in a WSL window use /bin/sh, a Windows step beside an ssh step there is refused, a local window keeps the native shell', () => {
+  const ssh = { remote: {} } as never;
+  const local = { name: 'prep', terminalOs: 'windows' } as never;
+  const wsl = { platform: 'win32', remoteName: 'wsl', defaultShell: undefined } as const;
+  assert.equal(chainShellOf(wsl, [ssh]), 'composed');
+  assert.match(String((chainShellOf(wsl, [local, ssh]) as { refusal: string }).refusal), /cannot type both into one terminal/);
+  assert.equal(chainShellOf(wsl, [local]), 'native');
+  assert.equal(chainShellOf({ ...wsl, remoteName: undefined }, [ssh]), 'native');
+  assert.equal(chainShellOf({ ...wsl, remoteName: 'ssh-remote' }, [ssh]), 'default');
 });
 
 // D13

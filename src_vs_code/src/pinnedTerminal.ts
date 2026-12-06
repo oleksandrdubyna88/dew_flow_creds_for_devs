@@ -15,7 +15,8 @@ import {
 } from './hostShell';
 import { onPath } from './installFlow';
 import { watchComposedStart } from './composedStartWatch';
-import { probePwshVersion } from './pwshVersion';
+import { typedLineRefusal } from './controlCharacters';
+import { knownPwshVersion } from './pwshVersion';
 import { EntryTerminalKey, entryTerminalTitle } from './terminalTitles';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
@@ -33,16 +34,16 @@ export type PinnedTerminal =
   | { ok: true; terminal: vscode.Terminal; shell: HostShell }
   | { ok: false; reason: string };
 
-let cachedShell: HostShell | undefined;
+let cachedHasPwsh: boolean | undefined;
 
-/** The shell a composed line is for on this machine — `pwsh` looked up once per session. */
+/**
+ * The shell a composed line is for on this machine — `pwsh` looked up once per session. Its version is NOT cached with it: it is read in
+ * the background (`pwshVersion`) and is whatever is known at the moment of the call, so a version that arrives late is used, and one
+ * that never arrives is `undefined` — unknown, which the roads refuse on, instead of the extension host waiting on the program.
+ */
 export function pinnedShell(): HostShell {
-  if (cachedShell === undefined) {
-    const hasPwsh = process.platform === 'win32' && onPath('pwsh.exe');
-    // The version of a pwsh decides whether it passes a native argument's double quote intact (7.3 and later do): read once.
-    cachedShell = hostShell(process.platform, fs.existsSync, hasPwsh, hasPwsh ? probePwshVersion() : undefined);
-  }
-  return cachedShell;
+  cachedHasPwsh ??= process.platform === 'win32' && onPath('pwsh.exe');
+  return hostShell(process.platform, fs.existsSync, cachedHasPwsh, cachedHasPwsh ? knownPwshVersion('pwsh.exe') : undefined);
 }
 
 /** The editor's three facts `entryShell` decides from. */
@@ -85,6 +86,8 @@ export interface PinnedOptions {
   env?: Record<string, string>;
   /** Dispose a live terminal of this name first — a script re-run must not inherit old values. */
   fresh?: boolean;
+  /** The shell to pin instead of the native one: a WSL window's `/bin/sh` for a line composed for Linux (`sshReaderShell`). */
+  shell?: HostShell;
   /** The folder's colour. Like `env`, only settable at creation: a terminal that is found keeps the colour it was made with. */
   color?: DepColorKey;
 }
@@ -94,7 +97,7 @@ export function pinnedTerminal(name: string, options: PinnedOptions = {}): Pinne
   if (refusal !== undefined) {
     return { ok: false, reason: refusal };
   }
-  const shell = pinnedShell();
+  const shell = options.shell ?? pinnedShell();
   const terminal =
     reusableTerminal(name, shell, options) ??
     vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, ...folderColorOption(options.color) });
@@ -107,6 +110,11 @@ export function pinnedTerminal(name: string, options: PinnedOptions = {}): Pinne
  * window may not. The shape every composed-line caller had written out for itself.
  */
 export function sendPinned(name: string, line: string, options: PinnedOptions = {}): boolean {
+  const control = typedLineRefusal(line);
+  if (control !== undefined) {
+    void vscode.window.showWarningMessage(control);
+    return false;
+  }
   const opened = pinnedTerminal(name, options);
   if (!opened.ok) {
     void vscode.window.showWarningMessage(opened.reason);

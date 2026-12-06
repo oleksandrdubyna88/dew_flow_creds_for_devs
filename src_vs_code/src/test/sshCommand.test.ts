@@ -728,7 +728,6 @@ test('T1 posix every_character_a_POSIX_shell_reads_is_inside_single_quotes_and_a
     ['/k/a!b/id', `'/k/a!b/id'`],
     ['/k/a*b/id', `'/k/a*b/id'`],
     ['/k/a;b/id', `'/k/a;b/id'`],
-    ['/k/a\nb/id', `'/k/a\nb/id'`],
     ["/k/O'Brien/id", `'/k/O'"'"'Brien/id'`],
     ['/k/a^b/id', `'/k/a^b/id'`],
     ['', "''"],
