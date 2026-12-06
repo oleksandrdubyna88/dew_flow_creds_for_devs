@@ -95,16 +95,52 @@ test('X3 Refresh after an UNRELATED write in another window unloads nothing, rea
   assert.deepEqual([r.w.infos, r.w.dialogs], [[], []], 'nothing is said and nobody is asked');
 });
 
-test('X4 a signature refused because another window trashed the key is not silent: the key goes with the same notice', async () => {
-  const { r } = await trashedElsewhere();
+test('X4 a signature asked BEFORE any look (no Refresh, no sync, no listing) for a key another window trashed: refused, unloaded, one notice', async () => {
+  const { r, old } = await trashedElsewhere();
 
   const answered = await r.gate().confirm({ entityId: 'k', name: 'k', fingerprint: 'x' }, { kind: 'auth' });
   await r.settled();
 
   assert.equal(answered, false);
+  assert.deepEqual(r.w.dialogs, [], 'nobody is asked to sign');
   assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(signs(old), false, 'the old object signs nothing');
+  assert.equal(r.w.infos.length, 1, `exactly one notice: ${r.w.infos.join(' | ')}`);
+  assert.match(r.w.infos[0], ONE_GONE);
+  r.gate().keys(); // a listing afterwards looks again: the key went already, so nothing more is said
+  refresh(r);
+  await r.settled();
+  assert.equal(r.w.infos.length, 1, `still one notice: ${r.w.infos.join(' | ')}`);
+});
+
+test('X7 window A otherwise idle (no Refresh, no sync): the next key listing (`ssh-add -l`) looks first, so the key another window trashed is not listed', async () => {
+  const { r, old } = await trashedElsewhere();
+
+  const listed = r.gate().keys() as Array<{ entityId: string }>; // what the server answers REQUEST_IDENTITIES with, synchronously
+  await r.settled();
+
+  assert.deepEqual(listed.map((key) => key.entityId), [], 'the trashed key is not listed');
+  assert.equal(r.agent.isLoaded('k'), false);
+  assert.equal(signs(old), false);
+  assert.equal(marked(r, 'k'), undefined, 'its mark goes, as for a Trash move made here');
   assert.equal(r.w.infos.length, 1, `one notice: ${r.w.infos.join(' | ')}`);
   assert.match(r.w.infos[0], ONE_GONE);
+});
+
+test('X8 a key listing while nothing changed elsewhere lists every served key, reads no key and says nothing', async () => {
+  const r = await rig();
+  await r.serve('k');
+  await r.serve('j');
+  r.storage.catchUpWithOtherWindows(); // the first look is behind us
+  r.keychain.reads.length = 0;
+  r.w.infos.length = 0;
+
+  const listed = r.gate().keys() as Array<{ entityId: string }>;
+  await r.settled();
+
+  assert.deepEqual(listed.map((key) => key.entityId).sort(), ['j', 'k']);
+  assert.deepEqual(r.keychain.reads, [], 'a listing reads no keychain slot');
+  assert.deepEqual(r.w.infos, []);
 });
 
 test('X5 a delete made in THIS window still goes without a word: the notice is for writes this window was not told of', async () => {
