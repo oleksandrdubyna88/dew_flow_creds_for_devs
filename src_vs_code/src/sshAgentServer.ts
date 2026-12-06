@@ -65,6 +65,13 @@ export interface SshAgentServerOptions {
    * answer is the signer's own (#197, E3.3).
    */
   confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number): Promise<boolean>;
+  /**
+   * The gate's last word (#270), asked SYNCHRONOUSLY in the same step as the signature, after `confirm` said yes and
+   * after every `await`: may this request — `data` is the very buffer `confirm` was handed — still be signed? `false`
+   * when a window had covered it and the vault was locked, in this VS Code window or another, before the signature.
+   * Optional: a server with no such gate signs what `confirm` allowed.
+   */
+  stillAllowed?(key: AgentKey, data: Buffer): boolean;
   /** One line per request, for the audit channel. */
   log(message: string): void;
 }
@@ -242,6 +249,18 @@ export class SshAgentServer {
     // so a key re-loaded with identical bytes is refused too (#197, I1/I2).
     if (!this.options.keys().includes(key)) {
       return this.refused(`REFUSED a signature with "${key.name}" — the key was removed or replaced while its prompt was open`);
+    }
+    return this.signUnlessLocked(key, request);
+  }
+
+  /**
+   * The gate's last word and the signature, as ONE synchronous step (#270): nothing — no timer, no other request, no
+   * message from another VS Code window — can run between the two. A lock published while `key.sign` is running does
+   * not stop that signature; that is the whole of what is left, and it was always true of a lock in one window.
+   */
+  private signUnlessLocked(key: AgentKey, request: SignRequest): Buffer {
+    if (this.options.stillAllowed?.(key, request.data) === false) {
+      return this.refused(`REFUSED a signature with "${key.name}" — the vault was locked before the signature was made`);
     }
     return this.signed(key, request.data, request.flags);
   }

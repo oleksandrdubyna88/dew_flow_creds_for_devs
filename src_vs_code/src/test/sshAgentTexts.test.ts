@@ -4,6 +4,9 @@ import { ALLOW_WINDOW } from '../agentConsent';
 import { localWallTime } from '../requestTime';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import {
+  CROSSING_NOTICE,
+  LOCK_REACH,
+  LOCK_REACH_OF_PROFILE,
   NO_PAUSED_PROMPTS,
   PROMPTS_PAUSED_ROW,
   RESUME_COMMAND,
@@ -12,9 +15,13 @@ import {
   budgetPausedNotice,
   crossedLine,
   durationText,
+  endedElsewhereReason,
   keptLaterLine,
   keptLaterNotice,
+  lockSignalUnreadableWarning,
+  lockedElsewhereNotice,
   loginWindowsEndedNotice,
+  othersNotToldWarning,
   longerItems,
   noListLine,
   pickRefusedLine,
@@ -80,10 +87,10 @@ test('the list offers four items with their end times and the auto-lock sentence
   assert.deepEqual(
     items.map((item) => [item.label, item.description, item.ms]),
     [
-      ['1 hour', 'from your pick, about 12:55, or until the vault locks in this VS Code window (idle auto-lock: 60 min)', 3_600_000],
-      ['4 hours', 'from your pick, about 15:55, or until the vault locks in this VS Code window (idle auto-lock: 60 min)', 4 * 3_600_000],
-      ['8 hours', 'from your pick, about 19:55, or until the vault locks in this VS Code window (idle auto-lock: 60 min)', 8 * 3_600_000],
-      ['12 hours', 'from your pick, about 23:55, or until the vault locks in this VS Code window (idle auto-lock: 60 min)', 12 * 3_600_000],
+      ['1 hour', 'from your pick, about 12:55, or until the vault locks in any VS Code window (idle auto-lock here: 60 min)', 3_600_000],
+      ['4 hours', 'from your pick, about 15:55, or until the vault locks in any VS Code window (idle auto-lock here: 60 min)', 4 * 3_600_000],
+      ['8 hours', 'from your pick, about 19:55, or until the vault locks in any VS Code window (idle auto-lock here: 60 min)', 8 * 3_600_000],
+      ['12 hours', 'from your pick, about 23:55, or until the vault locks in any VS Code window (idle auto-lock here: 60 min)', 12 * 3_600_000],
     ],
   );
 });
@@ -93,10 +100,10 @@ test('the list says "tomorrow" across midnight and reads the zone as an offset n
   assert.deepEqual(
     longerItems(evening, 0, 15).map((item) => item.description),
     [
-      'from your pick, about 17:55, or until the vault locks in this VS Code window (idle auto-lock: 15 min)',
-      'from your pick, about 20:55, or until the vault locks in this VS Code window (idle auto-lock: 15 min)',
-      'from your pick, about 00:55 tomorrow, or until the vault locks in this VS Code window (idle auto-lock: 15 min)',
-      'from your pick, about 04:55 tomorrow, or until the vault locks in this VS Code window (idle auto-lock: 15 min)',
+      'from your pick, about 17:55, or until the vault locks in any VS Code window (idle auto-lock here: 15 min)',
+      'from your pick, about 20:55, or until the vault locks in any VS Code window (idle auto-lock here: 15 min)',
+      'from your pick, about 00:55 tomorrow, or until the vault locks in any VS Code window (idle auto-lock here: 15 min)',
+      'from your pick, about 04:55 tomorrow, or until the vault locks in any VS Code window (idle auto-lock here: 15 min)',
     ],
   );
   // 08:55 UTC is 11:55 in UTC+03:00: the end times are wall-clock times of THAT zone.
@@ -145,11 +152,11 @@ test('the notices read as the plan says', () => {
   );
   assert.equal(
     loginWindowsEndedNotice(1),
-    'Idle auto-lock is off, so the login windows of 1 key were ended \u2014 a long window needs a lock in this VS Code window to end it.',
+    'Idle auto-lock is off, so the login windows of 1 key were ended \u2014 a long window needs idle auto-lock to end it.',
   );
   assert.equal(
     loginWindowsEndedNotice(2),
-    'Idle auto-lock is off, so the login windows of 2 keys were ended \u2014 a long window needs a lock in this VS Code window to end it.',
+    'Idle auto-lock is off, so the login windows of 2 keys were ended \u2014 a long window needs idle auto-lock to end it.',
   );
 });
 
@@ -214,4 +221,27 @@ test('T4 the notice names the command that resumes later, and the command has it
   assert.equal(promptsResumedNotice('prod\nx'), '"prod?x" asks again: its next signature request shows a prompt.');
   assert.equal(NO_PAUSED_PROMPTS, 'No key in the SSH agent has its prompts paused.');
   assert.equal(PROMPTS_PAUSED_ROW, 'prompts paused');
+});
+
+test('T-n the words of a lock made in another VS Code window (#270): the notice, the two warnings, the log reasons, the crossing', () => {
+  assert.equal(lockedElsewhereNotice(1), 'The vault was locked in another VS Code window, so the signing windows of 1 key in this window were ended.');
+  assert.equal(lockedElsewhereNotice(2), 'The vault was locked in another VS Code window, so the signing windows of 2 keys in this window were ended.');
+  assert.equal(
+    othersNotToldWarning('EACCES: permission denied'),
+    'The vaults are locked in this VS Code window, but the other VS Code windows could not be told (EACCES: permission denied): ' +
+      'SSH signing windows open there stay open until they end or the vault is locked there.',
+  );
+  assert.equal(
+    lockSignalUnreadableWarning('EIO: i/o error'),
+    'CredsForDevs cannot read whether the vault was locked in another VS Code window (EIO: i/o error): until it can, ' +
+      'no SSH signing window stays open in this window — every signature asks.',
+  );
+  assert.equal(endedElsewhereReason('locked'), 'the vaults were locked in another VS Code window');
+  assert.equal(endedElsewhereReason('unreadable'), 'whether the vault was locked in another VS Code window cannot be read');
+  assert.equal(
+    CROSSING_NOTICE.get('fenced-lock'),
+    'The vault was locked, here or in another VS Code window, while you were choosing — this signature was allowed once; no window was opened.',
+  );
+  assert.equal(LOCK_REACH, 'any VS Code window');
+  assert.equal(LOCK_REACH_OF_PROFILE, 'any VS Code window of this profile');
 });

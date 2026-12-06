@@ -44,6 +44,9 @@
 // connection carries the pin words and logs in; when another key answers at the same address, every connection is refused, the server logs no login,
 // and the person is told so.
 // Leg 0 (E3.S2) shows that a master connection outlives the stop of its listener and carries one more command, and the section ends with the record of identities of what ran.
+//
+// Section 12 (every platform, no sshd; `itestLockElsewhere.cjs`) is #270 with two real PROCESSES over one storage folder: a lock in window A (a
+// child) ends window B's signing window, fences a prompt open across it, and refuses a covered request whose signature was not yet made.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -54,6 +57,7 @@ const { liveNoAgentForward } = require('./itestForwardAgent.cjs');
 const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
+const { lockElsewhereEndsWindows, mapSecretStorage } = require('./itestLockElsewhere.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
 
@@ -236,6 +240,9 @@ async function main(scope) {
     await livePinnedRoads(check, OUT);
     // ---- 11. six prompts, then a pause; Resume Prompts brings the prompt back (#260) -----------------------------------------------
     await promptBudgetResumes({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem) });
+    // ---- 12. a lock in another PROCESS over the same storage folder ends this one's windows (#270) ----------------------------------
+    const twoWindows = { stubPath: path.join(dir, 'vscode-stub.cjs'), childEnv: () => harnessScope.tempEnv(childTemp), answers: { ALLOW_ONCE, ALLOW_WINDOW } };
+    await lockElsewhereEndsWindows({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem), ...twoWindows });
   });
 
   // --- what makes `-A` more than a flag (2026-08-26) --------------------------------------
@@ -415,18 +422,6 @@ async function driveUnansweredPrompt(pem, publicPath, dir) {
   manager.dispose();
 }
 
-/** A `vscode.SecretStorage` held in a Map — all a real `VaultKeys` needs to be built (it is never mocked). */
-function mapSecretStorage() {
-  const stored = new Map();
-  return {
-    get: (key) => Promise.resolve(stored.get(key)),
-    store: (key, value) => Promise.resolve(void stored.set(key, value)),
-    delete: (key) => Promise.resolve(void stored.delete(key)),
-    keys: () => Promise.resolve([...stored.keys()]),
-    onDidChange: () => ({ dispose() {} }),
-  };
-}
-
 /**
  * Every lock ends every window — proven end to end (#197, E2.1). A REAL `VaultKeys`, a real manager, and
  * the production `connectAgentToLock` between them; three real `ssh-keygen -Y sign`. The first is answered
@@ -436,7 +431,7 @@ function mapSecretStorage() {
  */
 async function lockEndsTheWindow(pem, publicPath, dir) {
   const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
-  const { connectAgentToLock } = require(path.join(OUT, 'sshAgentWiring.js'));
+  const { connectAgentToLock, connectAgentToOtherWindows } = require(path.join(OUT, 'sshAgentWiring.js'));
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
@@ -446,7 +441,7 @@ async function lockEndsTheWindow(pem, publicPath, dir) {
     () => undefined,
   );
   const vaultKeys = new VaultKeys(mapSecretStorage());
-  const link = connectAgentToLock(vaultKeys, manager);
+  const link = connectAgentToLock(vaultKeys, manager, connectAgentToOtherWindows(path.join(dir, 'w'), manager));
   try {
     const loaded = await manager.load('a1', { id: 'e-lock', name: 'itest key', isSshEnabled: false, isSshKey: true });
     check('the real manager loads and serves the key for the lock section', loaded.ok === true, loaded.reason);
@@ -704,7 +699,7 @@ async function windowLeg(rig, scenario) {
 /** A real `VaultKeys`, the lock link and the settings link (auto-lock at its default, 720) and a manager of its own. */
 function legWorld(rig) {
   const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
-  const { connectAgentToLock, connectAgentToSettings } = require(path.join(OUT, 'sshAgentWiring.js'));
+  const { connectAgentToLock, connectAgentToOtherWindows, connectAgentToSettings } = require(path.join(OUT, 'sshAgentWiring.js'));
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const vaultKeys = new VaultKeys(mapSecretStorage());
@@ -714,7 +709,8 @@ function legWorld(rig) {
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => vaultKeys.noteUserActivity(),
   );
-  const links = [connectAgentToLock(vaultKeys, manager), connectAgentToSettings(vaultKeys, manager)];
+  const heard = connectAgentToOtherWindows(path.join(rig.dir, rig.folder), manager);
+  const links = [connectAgentToLock(vaultKeys, manager, heard), connectAgentToSettings(vaultKeys, manager)];
   const close = () => {
     links.forEach((link) => link.dispose());
     manager.dispose();

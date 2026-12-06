@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
   refused, so *Allow for 10 minutes* and a login window work as before (#260).
 
+### Changed
+
+- **Locking the vault in one VS Code window ends the SSH signing windows of every window.** Until now a lock ended only the
+  windows of the VS Code window it was made in: after you locked one window, a window opened in another with *Allow for
+  10 minutes* or *Allow longer…* (up to 12 hours) still signed without asking. Now every lock — *Lock Vaults*, idle
+  auto-lock, an administrator's deactivation — ends them in every VS Code window of the same profile on this computer.
+  The next signature there asks again, and a signature a window had already allowed but not yet made is refused. The
+  other window says so once, and an answer given across the lock is allowed once and opens no window. The other
+  windows' vaults are not locked, and the keys stay in the agent. **After this update, reload every VS Code window:** a
+  window still running the older version neither tells the others nor hears them. Limits: a signature that is being
+  made at the instant of the lock still completes; the promise is for VS Code's storage folder on a local disk — on a
+  network or synced one another window may notice it late; *Ask for Every Use Again* still ends a key's windows only in
+  the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. When a
+  window cannot write or read the shared signal it says so — one that cannot read it keeps no signing window open (#270).
+
 ### Fixed
 
 - **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access

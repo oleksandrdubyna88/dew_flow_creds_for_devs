@@ -41,6 +41,8 @@ export interface FakeServer {
     flags?: number,
   ): Promise<boolean>;
   keys(): unknown[];
+  /** The gate's last word, as the real server asks it in the step of the signature (#270): `true` when the manager set none. */
+  stillAllowed(key: { entityId: string; name: string; fingerprint: string }, data: Buffer): boolean;
   dispose(): void;
 }
 
@@ -52,6 +54,8 @@ export interface World {
   /** Modal answers, consumed in order; undefined means dismissed, a pending promise means unanswered. */
   answers: (string | undefined | Promise<string>)[];
   dialogs: string[];
+  /** The warnings shown that are NOT a modal — no button, no answer (#270: the lock signal could not be written or read). */
+  warnings: string[];
   /** The information messages shown, in order — what a person is TOLD (E2.3). */
   infos: string[];
   /** The buttons each information message offered, in order (`[]` for a plain one) — #260's notice has one. */
@@ -200,6 +204,20 @@ function outputChannelStub(w: World): unknown {
   };
 }
 
+/**
+ * `showWarningMessage` of the stub. A MODAL is a prompt: it is recorded with its buttons and takes the next answer. A
+ * plain warning (#270) is only recorded: nobody answers it, and it must not take the answer a prompt is waiting for.
+ */
+function warningShown(w: World, message: string, shown: { modal?: boolean } | undefined, buttons: string[]): Promise<string | undefined> {
+  if (shown?.modal !== true) {
+    w.warnings.push(message);
+    return Promise.resolve(undefined);
+  }
+  w.dialogs.push(message);
+  w.buttons.push(buttons);
+  return Promise.resolve(w.answers.shift());
+}
+
 export type KeyType = 'ed25519' | 'rsa';
 
 export function realPrivateKey(type: KeyType = 'ed25519'): string {
@@ -229,6 +247,7 @@ export function world(options: {
     server: (): FakeServer | undefined => server,
     answers: [...(options.answers ?? [])],
     dialogs: [],
+    warnings: [],
     infos: [],
     infoButtons: [],
     infoAnswers: [],
@@ -258,6 +277,7 @@ export function world(options: {
     listening = false;
     readonly confirm: FakeServer['confirm'];
     readonly keys: () => unknown[];
+    readonly stillAllowed: FakeServer['stillAllowed'];
 
     constructor(o: {
       socketPath: string;
@@ -269,12 +289,14 @@ export function world(options: {
         signal: AbortSignal,
         flags: number,
       ) => Promise<boolean>;
+      stillAllowed?: (key: { entityId: string; name: string; fingerprint: string }, data: Buffer) => boolean;
       log: (m: string) => void;
     }) {
       this.socketPath = o.socketPath;
       this.confirm = (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0) =>
         o.confirm(key, purpose, data, signal, flags);
       this.keys = o.keys;
+      this.stillAllowed = (key, data) => o.stillAllowed?.(key, data) ?? true;
       server = this as unknown as FakeServer;
     }
 
@@ -320,11 +342,7 @@ export function world(options: {
           w.infoButtons.push(buttons);
           return Promise.resolve(buttons.length === 0 ? undefined : w.infoAnswers.shift());
         },
-        showWarningMessage: (m: string, _options?: unknown, ...buttons: string[]): Promise<string | undefined> => {
-          w.dialogs.push(m);
-          w.buttons.push(buttons);
-          return Promise.resolve(w.answers.shift());
-        },
+        showWarningMessage: (m: string, shown?: { modal?: boolean }, ...buttons: string[]) => warningShown(w, m, shown, buttons),
         createOutputChannel: (): unknown => outputChannelStub(w),
       },
     },

@@ -73,7 +73,7 @@ test('L3 the list offers 1, 4, 8 and 12 hours, shortest first, each with its end
     items.map((item) => item.description),
     [1, 4, 8, 12].map(
       (hours) =>
-        `from your pick, about ${clockUntil(W + hours * H, W, offset)}, or until the vault locks in this VS Code window (idle auto-lock: 60 min)`,
+        `from your pick, about ${clockUntil(W + hours * H, W, offset)}, or until the vault locks in any VS Code window (idle auto-lock here: 60 min)`,
     ),
   );
   assert.equal(
@@ -348,7 +348,7 @@ test('L16 an Allow longer… given across a lock or Ask for Every Use Again name
       'a lock',
       (rig) => rig.instance.endAllWindows('the vaults were locked'),
       '"prod": answered "Allow longer…" (4 hours) after the vaults were locked — allowed once, no window was opened',
-      /^The vault locked while you were choosing/,
+      /^The vault was locked, here or in another VS Code window, while you were choosing/,
     ],
     [
       'Ask for Every Use Again',
@@ -481,8 +481,8 @@ test('the modal text, whole: with the longer window offered, and without it', as
     `Use the SSH key "prod" to sign ${what(purpose)}?\n${localRequestTimeLine(new Date(W))}\nVS Code window: billing-api\n\nSHA256:abc\n\n`;
   const risk =
     'While a window is open, any process running as you that reaches this agent — an AI agent in a terminal, a script, WSL, ' +
-    'a host you forwarded the agent to — uses this key without asking. Locking the vault in this VS Code window ends every ' +
-    'window, and so does "Ask for Every Use Again" on the key\'s row.';
+    'a host you forwarded the agent to — uses this key without asking. Locking the vault in any VS Code window of this profile ' +
+    'ends every window; "Ask for Every Use Again" on the key\'s row ends this key\'s windows in this VS Code window.';
   assert.equal(
     w.dialogs[0],
     `${head(LOGIN)}The key itself never leaves this window. Allow once; allow every use of this key for 10 minutes — long enough ` +

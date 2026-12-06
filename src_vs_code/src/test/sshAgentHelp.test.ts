@@ -282,6 +282,44 @@ test('H1 the help names the prompt budget — Resume Prompts and the number of p
   assert.deepEqual(missing, []);
 });
 
+/**
+ * H3 (#270): a vault lock in ANY VS Code window of the profile ends the SSH windows of every window. Each of the three
+ * articles that says what a lock ends names the PROFILE, in every language — the word a reader needs to tell "this
+ * window" from "every window of mine". One pattern per language; none of the three articles named a profile before.
+ */
+const PROFILE_WORD: Readonly<Record<HelpLanguage, RegExp>> = {
+  en: /\bprofile\b/,
+  de: /Profils?\b/,
+  es: /\bperfil\b/,
+  ru: /профил[ья]/,
+  uk: /профіл[юь]/,
+};
+
+test('H3 the help says a lock reaches every VS Code window of the profile — protection, ssh-agent and wsl-relay, in every language', () => {
+  const missing: string[] = [];
+  for (const language of HELP_LANGUAGES) {
+    for (const id of ['protection', SSH_AGENT, WSL_RELAY]) {
+      if (!PROFILE_WORD[language].test(articleText(id, language))) {
+        missing.push(`${id} (${language}) does not name the profile a lock reaches`);
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('H3b the ssh-agent article says to reload every VS Code window after an update, in every language', () => {
+  // An older window neither tells the others nor hears them (#270, Q7): the one sentence that names the limit.
+  const reload: Readonly<Record<HelpLanguage, RegExp>> = {
+    en: /reload every VS Code window/,
+    de: /jedes VS-Code-Fenster neu/,
+    es: /recargue todas las ventanas de VS Code/,
+    ru: /перезагрузите каждое окно VS Code/,
+    uk: /перезавантажте кожне вікно VS Code/,
+  };
+  const missing = HELP_LANGUAGES.filter((language) => !reload[language].test(articleText(SSH_AGENT, language)));
+  assert.deepEqual(missing, []);
+});
+
 /** H2 (#260, coai code round finding 1): the way back after the notice is closed is named in every language. */
 test('H2 the help names Resume SSH Agent Prompts, the way back once the notice is closed, in every language', () => {
   const missing = HELP_LANGUAGES.filter((language) => !articleText(SSH_AGENT, language).includes(RESUME_COMMAND));

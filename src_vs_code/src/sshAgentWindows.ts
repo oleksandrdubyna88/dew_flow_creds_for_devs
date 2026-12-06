@@ -1,11 +1,45 @@
 import { unrefTimer } from './withTimeout';
-import { AllowWindows, KeyRef, NO_WINDOWS, ScopeWindows, WindowScope, nextExpiry, windowsFor as windowsInBook, withoutExpired } from './allowWindows';
+import {
+  AllowWindows,
+  KeyRef,
+  NO_WINDOWS,
+  OpenWindow,
+  ScopeWindows,
+  WindowScope,
+  coveringWindow,
+  endAllWindows,
+  nextExpiry,
+  windowsFor as windowsInBook,
+  withoutExpired,
+} from './allowWindows';
+import type { LockLook } from './lockSignal';
 
 /**
  * How long the expiry timer may sleep (#197, E2.2). The row repaints when a window ends; a timer armed for the
  * full ten minutes would sleep through a wall clock that jumped (a laptop waking), so it looks every five at most.
  */
 const EXPIRY_LOOK_MS = 5 * 60_000;
+
+/**
+ * How often a holder with a window open looks for a lock made in another VS Code window when nobody reads the book
+ * (#270, Q8). It is for the row, the log and the notice only: no signature waits for it — every read of the book looks
+ * first, in the same synchronous step as the decision.
+ */
+export const LOCK_LOOK_MS = 2_000;
+
+/**
+ * The holder's view of the other VS Code windows of the profile (#270): was the vault locked in one of them, and whom
+ * to tell when that ended the windows here. The manager hands it in; `lockSignal.ts` is what answers in production.
+ */
+export interface LockedElsewhere {
+  /** Asked before EVERY read of the book, synchronously. */
+  look(): LockLook;
+  /** Told after the book was replaced because of what a look found: what it found, and how many keys had a live window. */
+  ended(look: LockLook, keys: number): void;
+}
+
+/** A holder nobody wired: no other window is heard. Production always wires one (`wireSshAgent`). */
+const NOT_WIRED: LockedElsewhere = { look: () => 'no', ended: () => undefined };
 
 /** Both of the window book's clocks at one instant: the wall clock and the monotonic one. */
 export interface Moment {
@@ -36,6 +70,13 @@ export class SigningWindows {
   private book: AllowWindows = NO_WINDOWS;
   /** The timer that repaints the row when the nearest window ends; re-armed by every change of the book. */
   private expiry: ReturnType<typeof setTimeout> | undefined;
+  /** The timer that looks for a lock made elsewhere while a window is open and nobody reads the book (#270). */
+  private watching: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * The lock epoch each request was covered in (#270): a request a window allowed is held to it until its signature is
+   * made (`uncrossed`). Weak: a request that was answered or dropped leaves nothing behind.
+   */
+  private readonly coveredIn = new WeakMap<object, number>();
 
   constructor(
     /** What time it is — the manager's own clock, so a test about the prompt's time can stop it. */
@@ -44,11 +85,75 @@ export class SigningWindows {
     private readonly monotonic: () => number,
     /** Told whenever the book changes, so the key's row can repaint. */
     private readonly changed: () => void,
+    /** The other VS Code windows of the profile (#270). */
+    private readonly elsewhere: LockedElsewhere = NOT_WIRED,
   ) {}
 
-  /** The book as it is now — an immutable value, never to be mutated. */
+  /** The book as it is now — an immutable value, never to be mutated. Read AFTER a look at the other windows. */
   get current(): AllowWindows {
+    return this.looked();
+  }
+
+  /**
+   * THE read of the book for anything that decides (#270): first, was the vault locked in another VS Code window?
+   * The look and the read are one synchronous step, so no decision is made on a book a lock elsewhere already ended —
+   * and because the manager reaches the book only through this holder, every decision is covered by construction:
+   * the cover at arrival and after a wait, a prompt's ticket, the grant, the row. `sshAgentWindows.test.ts` (K5)
+   * scans this class for any other read.
+   */
+  private looked(): AllowWindows {
+    const look = this.elsewhere.look();
+    if (look !== 'no') {
+      this.endedElsewhere(look);
+    }
     return this.book;
+  }
+
+  /**
+   * A look found something. `locked`: exactly what a lock in this window does — every window ends and the epoch moves,
+   * also with nothing open, because a prompt on screen must be fenced. `unreadable` (#270, Q5): nothing is known, so no
+   * window is kept — FAIL CLOSED; but with nothing open nothing is replaced, or a repaint would start another repaint.
+   */
+  private endedElsewhere(look: LockLook): void {
+    const open = this.book.open.size > 0;
+    if (open || look === 'locked') {
+      const keys = open ? this.keysWithWindows(this.book) : 0;
+      this.set(endAllWindows(this.book));
+      this.elsewhere.ended(look, keys);
+    }
+  }
+
+  /** How many keys hold a window no clock has ended yet — what the person is told was ended. */
+  private keysWithWindows(book: AllowWindows): number {
+    const at = this.moment();
+    return withoutExpired(book, at.wall, at.mono).open.size;
+  }
+
+  /**
+   * The window that covers this request at `at`, if any — and the request is remembered with the lock epoch that was
+   * true in, so `uncrossed` can ask again when its signature is about to be made.
+   */
+  covering(request: object, key: KeyRef, scopes: readonly WindowScope[], at: Moment): { scope: WindowScope; window: OpenWindow } | undefined {
+    const book = this.looked();
+    const found = coveringWindow(book, key, scopes, at.wall, at.mono);
+    if (found !== undefined) {
+      this.coveredIn.set(request, book.lockEpoch);
+    }
+    return found;
+  }
+
+  /**
+   * THE SECOND LOOK (#270): may the signature of this request still be made? Asked in the same synchronous step as
+   * the signature. A request a window covered is refused when a lock — in another VS Code window or in this one —
+   * came after the cover: between the two the server awaited, and a lock is one rename away. A request no window
+   * covered was allowed by a person, for one signature, and is not held to the epoch (#197 O3).
+   *
+   * <p>What is left after this is the synchronous signature itself: a lock published while it is being made does not
+   * stop it. That was always true of a lock in one window; no cross-process lock is built for it.</p>
+   */
+  uncrossed(request: object): boolean {
+    const epoch = this.coveredIn.get(request);
+    return epoch === undefined || this.looked().lockEpoch === epoch;
   }
 
   /**
@@ -71,7 +176,7 @@ export class SigningWindows {
 
   /** The windows of this key that cover a request at `at`, on BOTH clocks (the gate's own rule). */
   live(key: KeyRef, scopes: readonly WindowScope[], at: Moment): ScopeWindows {
-    return windowsInBook(this.book, key, scopes, at.wall, at.mono);
+    return windowsInBook(this.looked(), key, scopes, at.wall, at.mono);
   }
 
   /** How many of these keys hold a login window that covers a request now — what auto-lock set to 0 is about to end. */
@@ -80,10 +185,12 @@ export class SigningWindows {
     return [...keys].filter((key) => this.live(key, ['login'], at).login !== undefined).length;
   }
 
-  /** Stop the expiry timer for good — the book is not read again. */
+  /** Stop both timers for good — the book is not read again. */
   dispose(): void {
     clearTimeout(this.expiry);
+    clearTimeout(this.watching);
     this.expiry = undefined;
+    this.watching = undefined;
   }
 
   /**
@@ -94,6 +201,22 @@ export class SigningWindows {
   private arm(at?: Moment): void {
     clearTimeout(this.expiry);
     this.expiry = this.book.open.size === 0 ? undefined : this.timerFor(at ?? this.moment());
+    this.watch();
+  }
+
+  /**
+   * The look timer (#270): armed only while a window is open, so a window with nothing to end costs nothing. It reads
+   * no clock — a tick that finds nothing must not move the gate's count of clock reads.
+   */
+  private watch(): void {
+    clearTimeout(this.watching);
+    this.watching = this.book.open.size === 0 ? undefined : unrefTimer(setTimeout(() => this.watched(), LOCK_LOOK_MS));
+  }
+
+  /** The look timer fired: look (a lock made elsewhere ends the windows and repaints the row), and go on only while a window is open. */
+  private watched(): void {
+    this.looked();
+    this.watch();
   }
 
   /**
@@ -111,6 +234,6 @@ export class SigningWindows {
   /** The timer fired: drop what ended (the same book, silently, when nothing did) and look again. */
   private expired(): void {
     const at = this.moment();
-    this.set(withoutExpired(this.book, at.wall, at.mono), at);
+    this.set(withoutExpired(this.looked(), at.wall, at.mono), at);
   }
 }
