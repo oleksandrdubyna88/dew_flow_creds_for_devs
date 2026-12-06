@@ -30,6 +30,7 @@ class FakeTreeItem {
 interface Provider {
   passwordIds?: Set<string>;
   signWindowLabel?: (accountId: string, nodeId: string) => string;
+  promptsPaused?: (accountId: string, nodeId: string) => boolean;
   getChildren(element?: TreeElement): TreeElement[];
   getTreeItem(element: TreeElement): FakeTreeItem | Promise<FakeTreeItem>;
 }
@@ -232,5 +233,27 @@ test('a key with an open window carries :signwindow and says so in the descripti
   assert.match(open.contextValue ?? '', /:agenton:signwindow/);
   assert.equal(open.description, 'signs without asking until 12:10');
   assert.equal((other.contextValue ?? '').includes(':signwindow'), false, 'the hook is asked per row');
+  assert.equal(other.description, '');
+});
+
+// ---- a key whose prompts are paused (#260, coai code round finding 1) ----------------------------------------------
+
+/** A row's context value, `''` when it has none. */
+const tokensOf = (item: FakeTreeItem): string => item.contextValue ?? '';
+
+test('a paused key carries :promptspaused and says "prompts paused"; the hook is asked per row; the default says nothing', async () => {
+  const { tree } = build([]);
+  const node = keyEntity('k5', { sshAgent: true });
+  const quiet = await tree.getTreeItem({ kind: 'node', accountId: 'a1', node });
+  assert.equal(tokensOf(quiet).includes(':promptspaused'), false, 'no hook set: not paused');
+
+  tree.promptsPaused = (accountId, nodeId) => accountId === 'a1' && nodeId === 'k5';
+  const paused = await tree.getTreeItem({ kind: 'node', accountId: 'a1', node });
+  const other = await tree.getTreeItem({ kind: 'node', accountId: 'a1', node: keyEntity('k6', { sshAgent: true }) });
+
+  assert.match(tokensOf(paused), /:agenton:promptspaused/);
+  assert.equal(tokensOf(paused).includes(':signwindow'), false, 'a pause is not a window');
+  assert.equal(paused.description, 'prompts paused');
+  assert.equal(tokensOf(other).includes(':promptspaused'), false);
   assert.equal(other.description, '');
 });

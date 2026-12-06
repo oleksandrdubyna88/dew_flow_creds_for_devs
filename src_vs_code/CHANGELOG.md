@@ -22,6 +22,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that a tmux session is open; update the extension and close that terminal.
 - The help article *What an agent can and cannot do* has the new bullets in all five languages.
 
+### Added
+
+- **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
+  request after request, each one a new signing prompt, until a tired person allowed one. Now a key shows at most 6 prompts
+  in a sliding 10 minutes; past that, its requests are refused without a prompt, and one log line and one notice say so. The
+  notice's **Resume Prompts** button lets the key ask again; once the notice is closed, the key's row says *prompts paused*
+  and **Resume SSH Agent Prompts** (on that row, or in the Command Palette) does the same. Prompts also come back once nothing has asked for 10 minutes
+  (a request refused meanwhile restarts those minutes), or when the key is removed from the agent and added again. A lock
+  does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
+  refused, so *Allow for 10 minutes* and a login window work as before (#260).
+
+## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
+
+### Added
+
+- **Copy Login in the entry's right-click menu** (#242). When an entry has a login, its row offers *Copy Login*, next to
+  *Copy Password*. It covers a credential (its stored login), an SSH entry (its user) and a VPN entry (its login). It puts the login
+  on the clipboard as plain text and does not clear it later: a login is not a secret. A PIN-protected credential asks for its
+  PIN first, as *Open Site in Browser* does. The command is not in the Command Palette, because it acts on the row you
+  right-clicked.
+
+### Fixed
+
+- **Run on a terminal folder no longer refuses a folder with many or long lines.** It was refused before anything ran when its
+  question went over 4000 characters or 32 lines, so a folder of long `claude …` lines or of a hundred sessions started nothing
+  (#430). Now every line is shown in full, as before, in as many questions as the two limits need — `Run the entries of "wsl"?
+  (part 1 of 4)` — and nothing is typed, trusted or closed until every part is accepted; *Cancel* on any part types nothing. The
+  earlier parts offer *Next*, and *Run* or *Close Open Terminals and Run* is chosen on the last. A folder that fits one question
+  is asked exactly as before. A line too long for any one question is not run (the question and the report name it and say to
+  shorten it) while the other entries run. A run takes at most 99 parts; a folder that needs more is refused before the first
+  question, with its entry count and the advice to move some entries into a subfolder. Approving a big folder now saves its
+  trusted lines in one write, not one rewrite of the whole list per line.
+- **A request waiting behind the *Allow longer…* list is no longer refused when the list times out.** When the five
+  minutes ran out while the length list was open, the SSH agent refused every request waiting for that key and said
+  "A signing prompt … is still open from an earlier request — answer or close it", although the list is meant to go away
+  by itself. Now the timeout asks VS Code to close the list, the next request is asked once the list has ended, and no
+  notice appears; if the list is still there after two seconds, the old refusal and notice apply. A prompt that cannot be
+  closed (the first dialog) behaves as before, and nothing is ever signed by the request that timed out (#280).
+- **A deleted, trashed or replaced SSH key no longer stays in the SSH agent.** The agent kept serving the old key from memory,
+  with its allow window, until *Remove from SSH Agent* or a window reload, even after its entry was deleted or given another key.
+  Now deleting a key entry, moving it to the Trash, removing its account, or a sync or restore that removes it unloads it at
+  once; saving a key into an entry the agent already serves serves it afresh with none of the old key's allow window, the same
+  key again included, so the next signature asks (any other entry still needs *Add to SSH Agent*); a new key that cannot be served without asking (cleared, not a key, protected by the entry's PIN) is
+  removed from the agent and you are told. A sync that did not change a key leaves it served, a PIN-protected key included.
+  A trashed key also loses its *Add to SSH Agent* mark, and a key that was trashed on another machine is no longer served at
+  the next start. A trash move made in another VS Code window is noticed at the next sync poll, and at the latest when a
+  signature is asked of the key, and again right before it is made, so a key trashed while its prompt is open signs nothing.
+  The notice for a key let go now says what to do: fix the key, or try *Add to SSH Agent* again (#257).
+- **Every vault lock closes the open entry forms.** When a corporate server deactivated the account, the vaults were locked
+  but any open entry form stayed on screen with its text, secret included. Now every lock closes the open forms: the idle
+  timer, *Lock Vaults*, a deactivation and any other. The *Lock Vaults* message still says how many forms it closed (#258).
+- **The *Forward the SSH agent (-A)* hint no longer says every request asks you.** Inside an allow window the agent signs without
+  asking, so the hint now says that the remote host can ask your agent to sign while you are connected, and that inside an allow
+  window it does so without asking: for 10 minutes for any signature, up to 12 hours for SSH logins (#259). The agent cannot yet
+  tell a forwarded request from a local one (#271), so a forwarded request rides the same windows.
+- **The SSH signing prompt now names its VS Code window (#284).** Every VS Code window runs its own SSH agent and shows its own
+  signing prompts, and a process outside VS Code (WSL, a script, an AI agent) can reach any window's agent, so a prompt could open in
+  a window you were not looking at, with a vault and allow-windows that were not the ones in front of you. The prompt now has a line
+  *VS Code window: <name>* (the folder or workspace name; *(no folder open)* for a window with none), and the list that
+  **Allow longer…** opens carries it in its title. The name is made safe first: control characters and line breaks become `?`, and
+  it is cut at 64 characters, so a crafted folder name cannot add lines to the prompt.
+
 ## [1.25.0] — 2026-12-03 — Changed — the idle auto-lock is 12 hours; a green account icon while unlocked; Decline All; a new Remote Bridge flow, built and kept off
 
 ### Not on in this release — a new Remote Bridge flow, built and kept off by a switch

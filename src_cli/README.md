@@ -125,6 +125,14 @@ to configure and nothing new listening anywhere. On a **Remote-SSH** host, *Open
 holds an `ssh -R` open and `CREDS_BROKER_SOCKET` points this binary at the forwarded socket —
 the credential stays on your laptop, the consent prompt appears there, and only output comes back.
 
+The Windows `creds.exe` is found by `CREDS_WINDOWS_BINARY` or else by the name on the interop `PATH`. The
+extension's *Install `creds` (terminal CLI)…* puts it in its own storage
+(`%APPDATA%\Code\User\globalStorage\remsoftdev.creds-for-devs\bin\creds.exe`; Code - Insiders and VSCodium use their
+own folder), which is **not** on the `PATH`, so inside WSL set `CREDS_WINDOWS_BINARY` to that file as WSL sees it
+(`wslpath -u` converts the Windows path) or put `creds.exe` on the Windows `PATH`. When it cannot be started the Linux
+binary exits 99 and says exactly this. It does not look for the file itself — a path guessed from Linux would be a
+guess; a pointer file the extension writes is the planned fix (`todo/PLAN_creds_cli_reachable_from_every_caller.md` §5.5).
+
 ## The SSH agent inside WSL — `creds relay`
 
 The rest of this binary crosses into Windows by re-executing itself, because a call is one short

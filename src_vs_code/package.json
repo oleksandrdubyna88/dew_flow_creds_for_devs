@@ -2,7 +2,7 @@
   "name": "creds-for-devs",
   "displayName": "CredsForDevs",
   "description": "Your coding agent can run the migration — and can never be handed the password. SSH hosts, keys, databases, VPNs, secrets and config files in VS Code, with optional end-to-end encrypted team sync.",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "publisher": "remsoftdev",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -765,6 +765,11 @@
         "category": "CredsForDevs"
       },
       {
+        "command": "credSshManager.copyLogin",
+        "title": "Copy Login",
+        "category": "CredsForDevs"
+      },
+      {
         "command": "credSshManager.copyTotpCode",
         "title": "Copy One-Time Code",
         "category": "CredsForDevs"
@@ -816,6 +821,11 @@
         "title": "Ask for Every Use Again",
         "category": "CredsForDevs",
         "icon": "$(circle-slash)"
+      },
+      {
+        "command": "credSshManager.resumeAgentPrompts",
+        "title": "Resume SSH Agent Prompts",
+        "category": "CredsForDevs"
       },
       {
         "command": "credSshManager.copyGitSigningConfig",
@@ -1294,6 +1304,10 @@
           "when": "false"
         },
         {
+          "command": "credSshManager.copyLogin",
+          "when": "false"
+        },
+        {
           "command": "credSshManager.prepareDbContainer",
           "when": "credSshManager.bridgeFlow"
         },
@@ -1559,6 +1573,11 @@
           "group": "2_actions@2"
         },
         {
+          "command": "credSshManager.copyLogin",
+          "when": "view == credSshManagerView && viewItem =~ /:login/",
+          "group": "2_actions@3"
+        },
+        {
           "command": "credSshManager.copyPassword",
           "when": "view == credSshManagerView && viewItem =~ /:pwd/",
           "group": "2_actions@3"
@@ -1601,6 +1620,11 @@
         {
           "command": "credSshManager.askEveryUseAgain",
           "when": "view == credSshManagerView && viewItem =~ /:signwindow/",
+          "group": "2_actions@13"
+        },
+        {
+          "command": "credSshManager.resumeAgentPrompts",
+          "when": "view == credSshManagerView && viewItem =~ /:promptspaused/",
           "group": "2_actions@13"
         },
         {

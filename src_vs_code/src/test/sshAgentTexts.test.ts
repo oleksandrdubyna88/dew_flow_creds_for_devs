@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { localWallTime } from '../requestTime';
+import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from '../sshPromptBudget';
 import {
+  NO_PAUSED_PROMPTS,
+  PROMPTS_PAUSED_ROW,
+  RESUME_COMMAND,
+  RESUME_PROMPTS,
+  budgetPausedLine,
+  budgetPausedNotice,
   crossedLine,
   durationText,
   keptLaterLine,
@@ -12,6 +19,8 @@ import {
   noListLine,
   pickRefusedLine,
   pickRefusedNotice,
+  promptsResumedLine,
+  promptsResumedNotice,
   timeLeftText,
 } from '../sshAgentTexts';
 
@@ -166,4 +175,43 @@ test('the two log lines of the answer table name the key, the answer and the rea
     pickRefusedLine(KEY, 12 * 60 * MINUTE, 'Longer windows need the vault unlocked \u2014 a lock ends them'),
     '"prod": picked 12 hours but longer windows need the vault unlocked \u2014 a lock ends them \u2014 allowed once, no window was opened',
   );
+});
+
+/** The prompt budget's words (#260): the notice, the log line of a pause and the line when prompts come back. */
+
+test('T1 the pause notice and its log line name the key, the budget and the window from the constants, and the button', () => {
+  const notice = budgetPausedNotice('prod');
+  assert.ok(notice.startsWith('"prod" showed '), notice);
+  assert.ok(notice.includes(`${SSH_PROMPT_BUDGET} signing prompts in ${durationText(SSH_BUDGET_WINDOW_MS)}`), notice);
+  assert.ok(notice.includes(`Press ${RESUME_PROMPTS} to be asked again`), notice);
+  assert.ok(notice.includes(`answer ${ALLOW_WINDOW}`), notice);
+  const line = budgetPausedLine('prod');
+  assert.ok(line.startsWith(`"prod": ${SSH_PROMPT_BUDGET} signing prompts in ${durationText(SSH_BUDGET_WINDOW_MS)} — `), line);
+  assert.ok(line.includes(`until ${RESUME_PROMPTS} is pressed or nothing asks for ${durationText(SSH_BUDGET_WINDOW_MS)}`), line);
+  assert.ok(line.endsWith('(one line for this pause)'), line);
+  assert.equal(promptsResumedLine('prod', 'pressed'), `"prod": prompts resume — ${RESUME_PROMPTS} was pressed`);
+  assert.equal(promptsResumedLine('prod', 'quiet'), `"prod": prompts resume — nothing asked for ${durationText(SSH_BUDGET_WINDOW_MS)}`);
+});
+
+test('T2 a key name with a line break cannot start a second line of the notice', () => {
+  const notice = budgetPausedNotice('prod\nSIGNED with "x"');
+  assert.equal(notice.includes('\n'), false, notice);
+  assert.ok(notice.startsWith(String.raw`"prod?SIGNED with \"x\"" showed`), notice);
+});
+
+test('T3 the notice says how prompts come back without the button', () => {
+  assert.ok(
+    budgetPausedNotice('prod').includes(`prompts also come back by themselves once nothing has asked for ${durationText(SSH_BUDGET_WINDOW_MS)}`),
+    budgetPausedNotice('prod'),
+  );
+});
+
+test('T4 the notice names the command that resumes later, and the command has its own words (coai code round, finding 1)', () => {
+  assert.ok(budgetPausedNotice('prod').includes(`run ${RESUME_COMMAND}`), budgetPausedNotice('prod'));
+  assert.equal(RESUME_COMMAND, 'Resume SSH Agent Prompts');
+  assert.equal(promptsResumedLine('prod', 'command'), `"prod": prompts resume — ${RESUME_COMMAND} was used`);
+  assert.equal(promptsResumedNotice('prod'), '"prod" asks again: its next signature request shows a prompt.');
+  assert.equal(promptsResumedNotice('prod\nx'), '"prod?x" asks again: its next signature request shows a prompt.');
+  assert.equal(NO_PAUSED_PROMPTS, 'No key in the SSH agent has its prompts paused.');
+  assert.equal(PROMPTS_PAUSED_ROW, 'prompts paused');
 });

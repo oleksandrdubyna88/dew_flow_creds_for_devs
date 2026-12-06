@@ -287,8 +287,13 @@ alone an entry whose terminal is already open; **Close Open Terminals and Run**,
 open, closes those terminals and types their lines too. Closing ends whatever runs there; a tmux
 client only detaches, and its session goes on. The lines do not wait for each other: something that
 has to finish first goes outside the folder, under *Depends on*, and a dependency that never exits
-holds the whole run. At most 32 lines and a 4000-character question, because it has to show every
-line; an entry whose name holds a control character is not run. A line set to run over SSH is shown as the
+holds the whole run. One question shows at most 32 lines and 4000 characters, because it has to show
+every line in full, so a bigger folder is asked in parts (`part 1 of 4`): nothing is typed until every
+part is accepted, the run is chosen on the last part, and *Cancel* on any part types nothing. A run takes
+at most 99 parts: a folder that needs more is refused before the first question, so move some entries into a
+subfolder. A line too
+long for any one question is not run, and the question names it. An entry whose name holds a control
+character is not run. A line set to run over SSH is shown as the
 `ssh … -- user@host '<line>'` it runs. After the question and the dependencies, each such entry connects in
 turn, in the folder's order, and only then is anything typed: cancelling one of its questions types nothing
 at all, and an entry whose SSH entry or jump host changed while the question was open is not typed — run
@@ -362,7 +367,7 @@ an SSH login as a particular user, or a Git commit signature — and when it was
 anyone can decide about. Unanswered for five minutes it refuses — the same bound as the agent
 consent dialog — and a click after that signs nothing. Four answers: **Allow once**, **Allow for 10 minutes**
 (a `git push` signs and authenticates in one breath, and two modals per push is how people learn
-to click without reading), **Allow longer…** (below), or **Deny**. While a 10-minute window is open, any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in this VS Code window. A key whose window is open says so on its row — *signs without asking until 12:10* — and **Ask for Every Use Again** on that row (the button beside the name, or its context menu) ends the window: the key stays loaded and the next signature asks. A login prompt names the login and, for a current OpenSSH server, the server's host key on a line of its own. Every request is a line in **CredsForDevs: SSH Agent**.
+to click without reading), **Allow longer…** (below), or **Deny**. While a 10-minute window is open, any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in this VS Code window. A key shows at most 6 prompts in 10 minutes, so a process cannot wear you down with prompt after prompt until you allow it: past that, its requests are refused without a prompt, one line in the log and one notice say so, and **Resume Prompts** on the notice lets the key ask again. Closed the notice? The key's row says *prompts paused*, and **Resume SSH Agent Prompts** — on that row, or in the Command Palette (a pick when several keys are paused) — does the same. Prompts also come back once nothing has asked for 10 minutes, or when the key is removed from the agent and added again; a lock does not end the pause. A window you opened is not affected — what it covers still signs. A key whose window is open says so on its row — *signs without asking until 12:10* — and **Ask for Every Use Again** on that row (the button beside the name, or its context menu) ends the window: the key stays loaded and the next signature asks. A login prompt names the login and, for a current OpenSSH server, the server's host key on a line of its own. Every request is a line in **CredsForDevs: SSH Agent**.
 
 **A longer window, for SSH logins only.** On a login prompt — never on a Git signature — *Allow longer…* opens a list: 1, 4, 8 or 12 hours, each with the time it would end. The one you pick lets every SSH login with that key through without asking until then (`git push` and `git fetch` over SSH included), while a Git signature, or anything else, still asks. The key's row says *logins without asking until 18:40*. Locking the vault **in this VS Code window** ends it, and so do **Ask for Every Use Again** and setting auto-lock to `0`; with the default 60-minute auto-lock a long window therefore usually ends after an hour, unless you keep using the vault. *Allow longer…* is not offered while the vault is locked or auto-lock is off, and an RSA login that asks for the old SHA-1 signature is never covered by a long window (its prompt says so; *Allow for 10 minutes* still covers it).
 
@@ -1284,6 +1289,7 @@ also on the right-click menu where it applies.
   Type… · Move Up · Move Down · View Details · Restore This Version… · Refresh
 - **SSH** — Connect SSH · Toggle SSH (on/off) · Copy Password · Install SSH Key to System
   (~/.ssh) · Add to SSH Agent · Remove from SSH Agent · Ask for Every Use Again · Copy Git Signing Config
+- **Logins** — Copy Login (in the menu of a credential, SSH or VPN entry that has a login, as plain text; not cleared later)
 - **One-time codes** — Copy One-Time Code
 - **Websites** — Open Site in Browser (an entry's URL, http and https only; also a button beside the
   URL in *View Details*)

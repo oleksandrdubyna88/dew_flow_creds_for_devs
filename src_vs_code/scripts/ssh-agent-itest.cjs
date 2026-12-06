@@ -53,6 +53,7 @@ const { SSHD, setChildTemp, startSshd, launch, endChild, lastLines, login } = re
 const { liveNoAgentForward } = require('./itestForwardAgent.cjs');
 const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
+const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
 
@@ -233,6 +234,8 @@ async function main(scope) {
     await liveNoSharing(check, OUT);
     // ---- 10. a pinned entry's roads connect only to its saved host key (G1, E1.S4) ---------------------------------------------------
     await livePinnedRoads(check, OUT);
+    // ---- 11. six prompts, then a pause; Resume Prompts brings the prompt back (#260) -----------------------------------------------
+    await promptBudgetResumes({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem) });
   });
 
   // --- what makes `-A` more than a flag (2026-08-26) --------------------------------------
@@ -344,13 +347,15 @@ async function withVscodeStub(dir, body) {
          if (Array.isArray(answer)) return Promise.resolve(answer.shift());
          return answer === NEVER ? new Promise(() => {}) : Promise.resolve(answer);
        },
-       showInformationMessage: (message) => { global.__AGENT_INFOS__.push(message); return Promise.resolve(undefined); },
+       // A message with buttons (#260's notice) answers from global.__AGENT_INFO_ANSWER__ — a promise section 11 resolves to press it.
+       showInformationMessage: (message, ...buttons) => { global.__AGENT_INFOS__.push(message); global.__AGENT_INFO_BUTTONS__.push(buttons); return buttons.length === 0 ? Promise.resolve(undefined) : Promise.resolve(global.__AGENT_INFO_ANSWER__); },
        createOutputChannel: () => ({ appendLine: (l) => global.__AGENT_LOG__.push(l), dispose() {} }),
      } };`,
   );
   global.__AGENT_LOG__ = [];
   global.__AGENT_DIALOGS__ = [];
   global.__AGENT_INFOS__ = [];
+  global.__AGENT_INFO_BUTTONS__ = [];
   global.__AGENT_LISTS__ = [];
   global.__AGENT_PICK__ = [];
   const original = Module._resolveFilename;
@@ -362,11 +367,25 @@ async function withVscodeStub(dir, body) {
   }
 }
 
+/**
+ * The storage side the real manager reads (#257): the key, and the vault facts it checks before it serves or answers —
+ * the account is listed, the entry is in the tree and not in the Trash. One account, every entry at the root.
+ */
+function itestStorage(pem) {
+  return {
+    getPrivateKey: () => Promise.resolve(pem),
+    getAccount: (accountId) => ({ accountId }),
+    getAccounts: () => [],
+    getNode: (_accountId, id) => ({ id, name: id, type: 'entity', parentId: null, details: { id, name: id } }),
+    updateDetailsFields: () => Promise.resolve(),
+  };
+}
+
 async function driveUnansweredPrompt(pem, publicPath, dir) {
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
-    { getPrivateKey: () => Promise.resolve(pem) },
+    itestStorage(pem),
     path.join(dir, 'm'),
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => undefined,
@@ -421,7 +440,7 @@ async function lockEndsTheWindow(pem, publicPath, dir) {
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
-    { getPrivateKey: () => Promise.resolve(pem) },
+    itestStorage(pem),
     path.join(dir, 'w'),
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => undefined,
@@ -537,7 +556,7 @@ async function liveHostBoundLogin(pem, publicPath, dir) {
     const published = {};
     const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
     manager = new SshAgentManager(
-      { getPrivateKey: () => Promise.resolve(pem) },
+      itestStorage(pem),
       path.join(dir, 'l'),
       { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
       () => undefined,
@@ -690,7 +709,7 @@ function legWorld(rig) {
   const published = {};
   const vaultKeys = new VaultKeys(mapSecretStorage());
   const manager = new SshAgentManager(
-    { getPrivateKey: () => Promise.resolve(rig.pem) },
+    itestStorage(rig.pem),
     path.join(rig.dir, rig.folder),
     { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
     () => vaultKeys.noteUserActivity(),

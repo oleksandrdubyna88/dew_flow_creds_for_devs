@@ -8,6 +8,7 @@ import { autoLockMinutesSetting } from './autoLockSetting';
 import { autoLockIsOn } from './agentConsent';
 import { KEYS_SERVED_NOTICE } from './sshAgentTexts';
 import { markWindowInTerminals } from './windowVariable';
+import { resumeAgentPrompts } from './sshPromptsCommand';
 
 /**
  * The SSH agent's wiring, out of `extension.ts` (#197, E2.1): the manager, the notice about the keys it
@@ -24,10 +25,10 @@ export interface SshAgentWiringDeps {
   readonly context: Pick<vscode.ExtensionContext, 'subscriptions'>;
   readonly storage: StorageManager;
   readonly storageDir: string;
-  readonly envCollection: vscode.GlobalEnvironmentVariableCollection;
+  readonly envCollection: Pick<vscode.GlobalEnvironmentVariableCollection, 'replace' | 'delete' | 'description'>;
   readonly vaultKeys: Pick<VaultKeys, 'noteUserActivity' | 'onDidLock' | 'isLocked' | 'dueForAutoLock'>;
   /** The tree: told to repaint when a window opens or ends, and given the text a key's row shows (E2.2). */
-  readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel'>;
+  readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'>;
   /**
    * Called on both edges of the agent's life with its address, or `undefined` once it stops.
    *
@@ -53,18 +54,34 @@ export function connectAgentToLock(
 }
 
 /**
+ * Every local write of a profile, and a keychain write by another window, reaches the agent (#257): a key whose entry
+ * was deleted, trashed or given another key stops signing at once, and its replacement is read again as a new
+ * generation (`sshAgentReconcile.ts`). Hooked to the storage's one event, not to a command, so a road nobody listed
+ * is still covered; a deleted subscription is a key that outlives its entry, which `wireSshAgent`'s test shows.
+ */
+export function connectAgentToStorage(
+  storage: Pick<StorageManager, 'onDidChangeProfile'>,
+  sshAgent: Pick<SshAgentManager, 'reconciler'>,
+): vscode.Disposable {
+  const { reconciler } = sshAgent;
+  // A failure the reconciler did not catch itself is a decision nobody made: no key stays served on its account.
+  return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error)) };
+}
+
+/**
  * The key's row and the agent's windows (#197, E2.2): the row shows an open window as `signs without asking until
  * 12:10`, and is told to repaint whenever the book of windows changes — a grant, an expiry, a lock, *Ask for Every
- * Use Again*, an unload. Two assignments, both under test through `wireSshAgent`: a deleted one is a tree that
+ * Use Again*, an unload, a key's prompts pausing or resuming (#260). Three assignments, under test through `wireSshAgent` and W1: a deleted one is a tree that
  * keeps claiming a window after it ended, or never claims one at all.
  */
 export function connectAgentToTree(
-  provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel'>,
-  sshAgent: Pick<SshAgentManager, 'windowsFor' | 'onWindowsChanged'>,
+  provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'>,
+  sshAgent: Pick<SshAgentManager, 'windowsFor' | 'onWindowsChanged' | 'promptsPaused'>,
 ): void {
   sshAgent.onWindowsChanged = () => provider.refresh();
   provider.signWindowLabel = (accountId, nodeId) =>
     signWindowLabel(sshAgent.windowsFor(accountId, nodeId), Date.now(), -new Date().getTimezoneOffset());
+  provider.promptsPaused = (accountId, nodeId) => sshAgent.promptsPaused(accountId, nodeId); // #260: `:promptspaused`, *prompts paused*
 }
 
 /**
@@ -97,7 +114,9 @@ export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   // The same collection that carries `SSH_AUTH_SOCK`: this window's number, for the agent that starts in one of its terminals.
   markWindowInTerminals(envCollection, process.pid);
   const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
-  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent));
+  // The storage link stays LAST and the lock link second: tests dispose them by position.
+  const resume = vscode.commands.registerCommand('credSshManager.resumeAgentPrompts', (target: unknown) => resumeAgentPrompts(sshAgent, target)); // #260
+  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent), resume, connectAgentToStorage(storage, sshAgent));
   connectAgentToTree(provider, sshAgent);
   void sshAgent.loadMarked().then(tellKeysServed);
   return sshAgent;

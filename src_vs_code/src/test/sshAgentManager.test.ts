@@ -48,6 +48,17 @@ test('a key with nothing stored is refused with an instruction, not "could not l
   assert.match(result.ok ? '' : result.reason, /key file \(which the agent cannot serve\)/);
 });
 
+test('a key whose entry is not in the vault is not served, however readable its key (the fixture lists what the vault holds)', async () => {
+  const w = world({});
+  const { instance } = manager(w, { keys: { [KEY_ID]: realPrivateKey() }, nodes: [] });
+
+  const result = await instance.load('a1', keyEntity(KEY_ID, 'prod'));
+
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? '' : result.reason, /no longer in the vault/);
+  assert.equal(instance.isLoaded(KEY_ID), false);
+});
+
 test('an unparseable key names the parse failure rather than swallowing it', async () => {
   const w = world({});
   const { instance } = manager(w, { keys: { [KEY_ID]: 'not a key at all' } });
@@ -276,9 +287,10 @@ test('the prompt says WHEN the signature was asked for, on its second line (#131
 
   await (w.server() as FakeServer).confirm({ entityId: KEY_ID, name: 'prod', fingerprint: 'SHA256:abc' }, { kind: 'auth' });
 
-  const [question, when, blank] = w.dialogs[0].split('\n');
+  const [question, when, window, blank] = w.dialogs[0].split('\n');
   assert.match(question, /^Use the SSH key "prod" to sign .*\?$/);
   assert.equal(when, requestTimeLine(asked.getTime(), -asked.getTimezoneOffset()));
+  assert.match(window, /^VS Code window: /, 'the window is named on the third line (#284)');
   assert.equal(blank, '', 'a blank line still separates the head from the fingerprint');
 });
 

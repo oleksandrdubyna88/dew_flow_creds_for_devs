@@ -7,9 +7,9 @@ import { StubEventEmitter } from './vscodeStub';
  * `lockNow` — the one function the idle timer and *Lock Vaults* both go through (#197, E2.1 review).
  *
  * <p>Plain fakes that record the order of what happened: the guarantee is that a lock really calls
- * `vaultKeys.lock()` (everything that ends on a lock — the SSH windows, the cached master key — hangs on that
- * one call), and that the forms are closed and the person told, in that order. The repaint hangs on the lock event
- * (`repaintOnLock`), so it follows every lock, this one too.</p>
+ * `vaultKeys.lock()` (everything that ends on a lock — the SSH windows, the cached master key, the open forms — hangs on
+ * that one call), and that the person is told how many forms it closed, counted before the lock because the lock
+ * closes them. The repaint hangs on the lock event (`repaintOnLock`), so it follows every lock, this one too.</p>
  */
 
 function rig(closedForms = 0): { calls: string[]; messages: string[]; lockNow: (notice: string) => void } {
@@ -17,8 +17,8 @@ function rig(closedForms = 0): { calls: string[]; messages: string[]; lockNow: (
   const messages: string[] = [];
   const lockNow = makeLockNow({
     vaultKeys: { lock: () => void calls.push('lock') },
-    closeForms: () => {
-      calls.push('closeForms');
+    openForms: () => {
+      calls.push('openForms');
       return closedForms;
     },
     say: (message) => {
@@ -29,12 +29,12 @@ function rig(closedForms = 0): { calls: string[]; messages: string[]; lockNow: (
   return { calls, messages, lockNow };
 }
 
-test('lockNow locks the vaults first, then closes the forms, and says so', () => {
+test('lockNow counts the open forms, then locks the vaults, then says so', () => {
   const { calls, lockNow } = rig();
 
   lockNow('Vaults locked.');
 
-  assert.deepEqual(calls, ['lock', 'closeForms', 'say'], 'a lock left a step out or did them in another order');
+  assert.deepEqual(calls, ['openForms', 'lock', 'say'], 'a lock left a step out or did them in another order (the count must come before the lock event closes the forms)');
 });
 
 test('lockNow says what it was told when no form was open', () => {

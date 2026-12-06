@@ -7,11 +7,9 @@ import {
   FolderFacts,
   FolderNotice,
   FolderOutcome,
-  FolderPlan,
   FolderRow,
   LineRow,
   MAX_FOLDER_LINES,
-  MAX_QUESTION_CHARACTERS,
   NO_FOLDER_TARGET,
   RUN,
   beforeAsking,
@@ -156,16 +154,12 @@ test('run_types_run_rows_and_close_types_open_rows_too', () => {
   assert.deepEqual(linesToType(plan, true).map((row) => row.name), ['a', 'b']);
 });
 
-test('the_cap_counts_every_row_with_a_line_and_names_the_count', () => {
-  const within = planFolderRun(many(MAX_FOLDER_LINES), FACTS);
+test('a_folder_over_the_per_question_caps_is_not_refused_before_asking', () => {
   const over = planFolderRun(many(MAX_FOLDER_LINES + 1), FACTS);
-  const overWithOpen = planFolderRun(many(MAX_FOLDER_LINES + 1), { ...FACTS, isOpen: (name) => name !== 'e0' });
+  const long = planFolderRun(Array.from({ length: 5 }, (_, i) => term(`e${i}`, 'x'.repeat(2000), [])), FACTS);
 
-  assert.equal(beforeAsking('F', within, never), undefined);
-  const refused = beforeAsking('F', over, never);
-  assert.equal(refused?.warning, true);
-  assert.match(textOf(refused), /"F" has 33 entries that could run.*at most 32/);
-  assert.equal(textOf(beforeAsking('F', overWithOpen, never)), textOf(refused), 'Close Open Terminals and Run could type all of them, and the modal shows all of them');
+  assert.equal(beforeAsking('F', over), undefined, 'asked in parts (folderRunPages.ts), not refused');
+  assert.equal(beforeAsking('F', long), undefined);
 });
 
 test('the_cap_ignores_rows_with_no_line', () => {
@@ -174,15 +168,15 @@ test('the_cap_ignores_rows_with_no_line', () => {
 
   assert.equal(plan.rows.filter((row) => row.kind === 'notRun').length, 40);
   assert.equal(lineRows(plan).length, 1, 'the one row with a line: the fixture is not rejected wholesale');
-  assert.equal(beforeAsking('F', plan, never), undefined);
+  assert.equal(beforeAsking('F', plan), undefined);
 });
 
 test('no_line_reports_with_no_modal_and_an_empty_folder_says_so', () => {
   const none = planFolderRun([term('x', '', [])], FACTS);
   const empty = planFolderRun([subfolder('sub')], FACTS);
 
-  assert.deepEqual(beforeAsking('F', none, never), { text: 'Typed 0 of 1 in "F". Not run: x — no command.', warning: true });
-  assert.deepEqual(beforeAsking('F', empty, never), {
+  assert.deepEqual(beforeAsking('F', none), { text: 'Typed 0 of 1 in "F". Not run: x — no command.', warning: true });
+  assert.deepEqual(beforeAsking('F', empty), {
     text: '"F" has no entries of its own to run. A folder run covers only its direct entries, and subfolders are not run.',
     warning: false,
   });
@@ -325,7 +319,7 @@ test('a_name_or_a_line_with_a_control_character_is_escaped_in_the_question_the_r
   assert.ok(text.includes('1 subfolder is not run: s\\u000aub.'), text);
   assert.ok(!report.includes('\n'), report);
   assert.equal(report, 'Typed 1 of 2 in "F\\u000a9. fake". Not run: p\\u000aq — no\\u000aline. Typed: a\\u000a2. (new) b.');
-  assert.ok(!textOf(beforeAsking('F\nG', planFolderRun([term('x', '', [])], FACTS), never)).includes('\n'));
+  assert.ok(!textOf(beforeAsking('F\nG', planFolderRun([term('x', '', [])], FACTS))).includes('\n'));
   assert.equal(lineRows(plan)[0].line, 'echo hi\r\nrm -rf ~', 'the row keeps the string that is typed, unescaped');
 });
 
@@ -364,40 +358,10 @@ test('a_name_with_a_control_character_is_no_duplicate_of_the_name_without_it', (
   assert.match((plan.rows[2] as { reason: string }).reason, /same name/);
 });
 
-test('a_question_of_exactly_the_bound_is_asked_and_one_more_character_is_refused_naming_the_count', () => {
-  const planOf = (length: number): FolderPlan => planFolderRun([term('a', 'x'.repeat(length), [])], FACTS);
-  const overhead = folderQuestion('F', planOf(1), never).length - 1;
-  const exact = planOf(MAX_QUESTION_CHARACTERS - overhead);
-
-  assert.equal(MAX_QUESTION_CHARACTERS, 4000);
-  assert.equal(folderQuestion('F', exact, never).length, 4000);
-  assert.equal(beforeAsking('F', exact, never), undefined);
-  assert.deepEqual(beforeAsking('F', planOf(MAX_QUESTION_CHARACTERS - overhead + 1), never), {
-    text: 'The question for "F" would run to 4001 characters, and a folder run shows at most 4000, because the question has to show every line. Nothing was typed. Shorten a line, or move some entries into a subfolder: a subfolder is not run.',
-    warning: true,
-  });
-});
-
-test('the_bound_counts_the_text_as_shown', () => {
-  const planOf = (line: string): FolderPlan => planFolderRun([term('a', line, [])], FACTS);
-  const overhead = folderQuestion('F', planOf('x'), never).length - 1;
-  const atTheBound = 'x'.repeat(MAX_QUESTION_CHARACTERS - overhead);
-
-  assert.equal(beforeAsking('F', planOf(atTheBound), never), undefined);
-  assert.match(textOf(beforeAsking('F', planOf(atTheBound), () => true)), /would run to 4\d\d\d characters/, '(new) and its note count');
-  assert.match(textOf(beforeAsking('F', planOf(`x\n${atTheBound.slice(2)}`), never)), /would run to 4005 characters/, 'an escape counts as the six characters it shows');
-});
-
-test('the_row_cap_is_judged_before_the_character_bound', () => {
-  const long = Array.from({ length: MAX_FOLDER_LINES + 1 }, (_, i) => term(`e${i}`, 'x'.repeat(200), []));
-
-  assert.match(textOf(beforeAsking('F', planFolderRun(long, FACTS), never)), /has 33 entries that could run/);
-});
-
 test('rows_with_no_line_ask_nothing_so_the_bound_does_not_reach_them', () => {
   const plan = planFolderRun(Array.from({ length: 40 }, (_, i) => term(`${'x'.repeat(200)}${i}`, '', [])), FACTS);
 
-  assert.match(textOf(beforeAsking('F', plan, never)), /^Typed 0 of 40 in "F"\. Not run: /);
+  assert.match(textOf(beforeAsking('F', plan)), /^Typed 0 of 40 in "F"\. Not run: /);
 });
 
 test('the_report_says_what_must_not_be_lost_first', () => {

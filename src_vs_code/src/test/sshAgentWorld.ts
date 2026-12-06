@@ -54,6 +54,15 @@ export interface World {
   dialogs: string[];
   /** The information messages shown, in order — what a person is TOLD (E2.3). */
   infos: string[];
+  /** The buttons each information message offered, in order (`[]` for a plain one) — #260's notice has one. */
+  infoButtons: string[][];
+  /**
+   * What an information message WITH buttons answers, consumed in order (a plain message consumes nothing): a label, or
+   * `undefined` (closed without a click); a pending promise is a notice the test "clicks" later (`unanswered()`).
+   */
+  infoAnswers: (string | undefined | Promise<string>)[];
+  /** The commands registered through the stub (`wireSshAgent` registers *Resume SSH Agent Prompts*, #260), by id. */
+  commands: Map<string, (...args: unknown[]) => unknown>;
   /** The buttons each dialog offered, in order — what the prompt really lets a person answer. */
   buttons: string[][];
   env: Record<string, string>;
@@ -73,8 +82,12 @@ export interface World {
   pickAnswers: PickAnswer[];
   /** Every `CancellationTokenSource` the manager made, so a test can see that it was disposed. */
   sources: StubCancellationTokenSource[];
+  /** What `vscode.workspace.name` reads — `undefined`, like a window with no folder open, until a test names it. */
+  windowName: string | undefined;
   /** The settings a `workspace.getConfiguration().get` reads, by bare key; unset reads the caller's fallback. */
   settings: Record<string, unknown>;
+  /** Set by a test to hold the stub socket's `listen()` open: called when it is reached, and the socket opens when it settles. */
+  listenHeld?: () => Promise<void>;
   /** Change a setting and tell every `onDidChangeConfiguration` listener, as VS Code does. */
   changeSetting(key: string, value: unknown): void;
 }
@@ -157,8 +170,11 @@ type ConfigListener = (event: { affectsConfiguration(section: string): boolean }
  * The `workspace` a real `VaultKeys` and the auto-lock reader see: `settings` is what `get` reads (unset: the caller's
  * fallback) and `onDidChangeConfiguration` registers a listener (the world's `changeSetting` is VS Code telling them).
  */
-function workspaceStub(w: { settings: Record<string, unknown> }, listeners: Set<ConfigListener>): Record<string, unknown> {
+function workspaceStub(w: { settings: Record<string, unknown>; windowName: string | undefined }, listeners: Set<ConfigListener>): Record<string, unknown> {
   return {
+    get name(): string | undefined {
+      return w.windowName;
+    },
     getConfiguration: () => ({ get: <T>(key: string, fallback: T): T => (key in w.settings ? (w.settings[key] as T) : fallback) }),
     onDidChangeConfiguration: (listener: ConfigListener) => {
       listeners.add(listener);
@@ -214,6 +230,9 @@ export function world(options: {
     answers: [...(options.answers ?? [])],
     dialogs: [],
     infos: [],
+    infoButtons: [],
+    infoAnswers: [],
+    commands: new Map(),
     buttons: [],
     env: {},
     envDescription: '',
@@ -224,6 +243,7 @@ export function world(options: {
     picks: [],
     pickAnswers: [],
     sources: [],
+    windowName: undefined,
     settings: {},
     changeSetting: (key, value) => {
       w.settings[key] = value;
@@ -259,8 +279,8 @@ export function world(options: {
     }
 
     listen(): Promise<void> {
-      this.listening = true;
-      return Promise.resolve();
+      const opened = (): void => void (this.listening = true);
+      return w.listenHeld === undefined ? Promise.resolve(opened()) : w.listenHeld().then(opened);
     }
 
     dispose(): void {
@@ -282,6 +302,12 @@ export function world(options: {
           w.sources.push(this);
         }
       },
+      commands: {
+        registerCommand: (id: string, handler: (...args: unknown[]) => unknown): { dispose(): void } => {
+          w.commands.set(id, handler);
+          return { dispose: () => void w.commands.delete(id) };
+        },
+      },
       window: {
         showQuickPick: (items: PickItem[], options: World['picks'][number]['options'], token: StubCancellationToken): Promise<PickItem | undefined> => {
           w.picks.push({ items, options });
@@ -289,9 +315,10 @@ export function world(options: {
         },
         showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
         showInputBox: (): Promise<string | undefined> => Promise.resolve(options.typed),
-        showInformationMessage: (m: string): Promise<undefined> => {
+        showInformationMessage: (m: string, ...buttons: string[]): Promise<string | undefined> => {
           w.infos.push(m);
-          return Promise.resolve(undefined);
+          w.infoButtons.push(buttons);
+          return Promise.resolve(buttons.length === 0 ? undefined : w.infoAnswers.shift());
         },
         showWarningMessage: (m: string, _options?: unknown, ...buttons: string[]): Promise<string | undefined> => {
           w.dialogs.push(m);
@@ -371,18 +398,38 @@ function hooked(
   }
 }
 
+/** A plain entry of the vault. */
+const entityFor = (id: string): TreeNode => ({ id, name: id, type: 'entity', parentId: null });
+
+/** The entry a test gave the vault under this id: the nodes it listed — or, when it listed none, a plain entity for each key it gave. NOTHING for any other id. */
+function listed(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }, id: string): TreeNode | undefined {
+  return options.nodes === undefined ? forGivenKey(options.keys, id) : options.nodes.find((one) => one.id === id);
+}
+
+function forGivenKey(keys: Record<string, string | undefined> | undefined, id: string): TreeNode | undefined {
+  return Object.hasOwn(keys ?? {}, id) ? entityFor(id) : undefined;
+}
+
 /** The vault side of the agent: the keys it may open, the one account, and the nodes that ask to be served. */
 export function agentStorage(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }): {
   getPrivateKey(accountId: string, id: string): Promise<string | undefined>;
   getAccounts(): unknown[];
+  getAccount(accountId: string): unknown;
   getNodes(): TreeNode[];
+  getNode(accountId: string, id: string): TreeNode | undefined;
+  onDidChangeProfile(listener: (change: object) => void): () => void;
 } {
   Object.values(options.keys ?? {}).forEach((pem) => pem !== undefined && watchSecret(pem));
   return {
     getPrivateKey: (_a: string, id: string): Promise<string | undefined> =>
       Promise.resolve(options.keys?.[id]),
     getAccounts: (): unknown[] => [{ accountId: 'a1', email: 'me@corp.com', provider: 'google' }],
+    getAccount: (accountId: string): unknown => (accountId === 'a1' ? { accountId, email: 'me@corp.com', provider: 'google' } : undefined),
     getNodes: (): TreeNode[] => options.nodes ?? [],
+    // `load` serves only what is still in the vault (#257), so an entry the test never listed is NOT there: each test gives
+    // its entries — `nodes`, or a plain entity for every id of `keys` (`entityFor`).
+    getNode: (_a: string, id: string): TreeNode | undefined => listed(options, id),
+    onDidChangeProfile: (): (() => void) => () => undefined,
   };
 }
 

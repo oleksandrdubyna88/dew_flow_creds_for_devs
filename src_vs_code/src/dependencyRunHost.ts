@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { TrustStore, isCommandTrusted, trustCommand } from './commandTrust';
+import { TrustStore, isCommandTrusted, trustCommands } from './commandTrust';
 import { RunPlan, RunStep, StepVerdict, changedStepRefusal, describeRunPlan, passwordStepRefusal, planDependencyRun, stepVerdict } from './dependencyRun';
 import { ShellContext, entryShell } from './hostShell';
 import { composedShellPath, pinnedShell, pinnedTerminal, shellContext } from './pinnedTerminal';
@@ -309,11 +309,9 @@ function chainShellName(pinned: boolean): string {
   return pinned ? pinnedShell().shellPath : 'your default terminal';
 }
 
-/** One at a time: `trustCommand` reads, then writes the whole list, so a parallel loop would lose writes. */
+/** One read and one write of the whole list for all the steps (`trustCommands`): a write per step would rewrite the list per line. */
 export async function trustAll(trust: TrustStore, steps: readonly { readonly id: string; readonly line: string }[]): Promise<true> {
-  for (const step of steps) {
-    await trustCommand(trust, step.id, step.line);
-  }
+  await trustCommands(trust, steps);
   return true;
 }
 

@@ -274,7 +274,7 @@ export function storageWrites(file: string, text: string, setters: readonly stri
 }
 
 /** The name of the function a node sits in — a declaration, a method, or an arrow bound to a name. */
-function enclosingName(node: ts.Node): string {
+export function enclosingName(node: ts.Node): string {
   const fn = ts.findAncestor(node.parent, (up) => ts.isFunctionDeclaration(up) || ts.isMethodDeclaration(up) || ts.isArrowFunction(up) || ts.isFunctionExpression(up));
   return fn === undefined ? '(top level)' : functionName(fn);
 }
