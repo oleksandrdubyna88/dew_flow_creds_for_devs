@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import { trustSafe } from './trustMarker';
 import { hasOs, osLabel } from './hostShell';
 
 /**
@@ -42,7 +43,8 @@ const KEY = 'credSshManager.trustedCommands';
  * line under another parser (security review 2026-12-06, finding 2). An entry with no system keeps the text it always had.
  */
 export function commandTrustText(line: string, terminalOs: string | undefined): string {
-  return hasOs(terminalOs) ? `${line}\n\n--- creds: runs on: ${osLabel(terminalOs)}` : line;
+  const text = trustSafe(line);
+  return hasOs(terminalOs) ? `${text}\n\n--- creds: runs on: ${osLabel(terminalOs)}` : text;
 }
 
 /**

@@ -5,11 +5,13 @@ import { AGENT_FORWARD_REFUSED, BRIDGE_USE_REFUSED, type BridgeWallSource, scope
 import { clampExecTimeout } from './brokerProtocol';
 import { type ResolvedCommand, resolveCommand } from './commandLine';
 import { type TrustStore, commandTrustText, isCommandTrusted } from './commandTrust';
-import { type HostShell, capturedRun, hostShell, osMismatch } from './hostShell';
+import { type HostShell, capturedRun, hostShell, osMismatch, shellFamily } from './hostShell';
 import { type SecretSource, maskEntriesFor } from './maskEntries';
 import { loginShellCommand, refusalSaid, sshLinkOf } from './remoteLaunch';
 import { BRIDGE_NOT_SERVED } from './bridgeAllowList';
-import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, referenceTextsOf, rewriteScriptRefs } from './runPlan';
+import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, rewriteScriptRefs, shimValueRefusal } from './runPlan';
+import { processProbe } from './programLookup';
+import { readPwshVersion } from './pwshVersion';
 import { type BridgedRunSite, decideRunSite } from './runSite';
 import { resolveScriptEnv, scriptTrustText } from './scriptRender';
 import { scriptRunPlan } from './scriptRun';
@@ -306,12 +308,20 @@ async function laptopCommand(deps: BridgedRunDeps, ctx: UseActionContext, bridge
     return untrusted(ctx.entityName, 'the line');
   }
   const plan = planRefs([resolved.parts.command, ...resolved.parts.args.map((arg) => arg.value)]);
+  const enabled = resolved.parts.args.filter((arg) => arg.disabled !== true && arg.value.trim().length > 0).map((arg) => arg.value.trim());
+  const unreadable = shellFamily(laptop.platform, laptop.shell.shellPath) === 'posix' ? posixReferenceRefusal(ctx.entityName, [resolved.parts.command.trim(), ...enabled], plan) : undefined;
+  if (unreadable !== undefined) {
+    return failed('not_supported', unreadable);
+  }
   const refs = await resolvedRefs(deps, ctx, bridge, plan);
   if (isRefused(refs)) {
     return refs;
   }
   // A value that the reading PowerShell would split into several arguments is refused before anything starts (review 2026-12-06).
-  const legacy = legacyNativeValueRefusal(ctx.entityName, Object.values(refs.env), laptop.shell);
+  const values = Object.values(refs.env);
+  const shim = laptop.platform === 'win32' && shellFamily(laptop.platform, laptop.shell.shellPath) === 'powershell' ? shimValueRefusal(ctx.entityName, resolved.parts.command, values, processProbe()) : undefined;
+  const shellWithVersion = laptop.shell.pwshVersion === undefined && laptop.platform === 'win32' ? { ...laptop.shell, pwshVersion: await readPwshVersion(laptop.shell.shellPath) } : laptop.shell;
+  const legacy = legacyNativeValueRefusal(ctx.entityName, values, shellWithVersion) ?? shim;
   return legacy === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', legacy);
 }
 
@@ -342,6 +352,10 @@ async function laptopScriptWithRefs(
   const language = languageOf(entity);
   const own = resolveScriptEnv(scriptOf(entity), entity.scriptVars, language);
   const refPlan = planRefs([own.body, ...variableValues(entity)]);
+  const unreadable = language === 'bash' ? posixReferenceRefusal(ctx.entityName, [own.body], refPlan) : undefined;
+  if (unreadable !== undefined) {
+    return failed('not_supported', unreadable);
+  }
   const refs = await resolvedRefs(deps, ctx, bridge, refPlan);
   if (isRefused(refs)) {
     return refs;

@@ -12,8 +12,8 @@ import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
 import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
-import { pwshVersionOfShell } from '../pwshVersion';
-import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, legacyNativeValueRefusal, planRefs, refField, rewriteScriptRefs } from '../runPlan';
+import { readPwshVersion } from '../pwshVersion';
+import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shimValueRefusal } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
 import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
@@ -25,7 +25,8 @@ import { commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
 import { DependencyRunRequest, dependencyRequest, runDependenciesFirst, withSshSteps } from '../dependencyRunHost';
 import { EntityMetadata } from '../types';
-import { entryShell, hasOs, osMismatch, quoteFor, windowKind } from '../hostShell';
+import { processProbe } from '../programLookup';
+import { entryShell, hasOs, osMismatch, quoteFor, shellFamily, windowKind } from '../hostShell';
 import { RemotePlan, SecretsLaunch, SshLink, maskedOverSshBanner, newSecretsNonce, planLaunch, secretsLaunch, secretsLocalOnly, secretsRemoteLine, secretsStdin, sshLinkOf, sshLinkRefusal, trustLineFor } from '../remoteLaunch';
 import { OwnedSessions, SpawnLaunch, SshRoad, ownedSessions, runOverSsh } from '../sshRoad';
 import type { ReadySsh } from '../sshSession';
@@ -393,10 +394,9 @@ function commandJob(entry: Entry): SecretsJob | undefined {
   return cmd === undefined ? { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell } : void warn(cmd);
 }
 
-/** The shell of a job as `nativeArgumentMode` reads it: its path and, for a `pwsh`, its version (the pinned one's, else asked of the program once). */
-function readerOf(job: SecretsJob): { shellPath: string | undefined; pwshVersion?: string } {
-  const pinned = pinnedShell();
-  const version = job.shell === pinned.shellPath && pinned.pwshVersion !== undefined ? pinned.pwshVersion : pwshVersionOfShell(job.shell);
+/** The shell of a job as `nativeArgumentMode` reads it: its path and, for a `pwsh`, its version (asked of the program, in the background: never waited on by the host). */
+async function readerOf(job: SecretsJob): Promise<{ shellPath: string | undefined; pwshVersion?: string }> {
+  const version = await readPwshVersion(job.shell);
   return version === undefined ? { shellPath: job.shell } : { shellPath: job.shell, pwshVersion: version };
 }
 
@@ -411,7 +411,21 @@ interface ResolvedRefs {
 async function resolvedRefs(host: RunCommandsHost, job: SecretsJob): Promise<ResolvedRefs | undefined> {
   const scriptEnv = scriptEnvOf(job);
   const plan = planRefs(searchedTexts(job, scriptEnv));
-  return plan.refs.length === 0 ? void warn(NO_REFERENCE(job.entry.name)) : resolvedValues(host, job, plan, scriptEnv);
+  if (plan.refs.length === 0) {
+    return void warn(NO_REFERENCE(job.entry.name));
+  }
+  // Where a reference stands is judged before anything is read or asked: a place no read serves safely is refused (findings H3, M7).
+  const unreadable = unreadablePlace(job, plan, scriptEnv);
+  return unreadable === undefined ? resolvedValues(host, job, plan, scriptEnv) : void warn(unreadable);
+}
+
+/** The texts the rewrite reads, when the shell that reads them is POSIX (a command's own shell, or a bash script), and what is wrong with them. */
+function unreadablePlace(job: SecretsJob, plan: RefPlan, scriptEnv: ScriptEnv): string | undefined {
+  if (job.script !== undefined) {
+    return job.script.language === 'bash' ? posixReferenceRefusal(job.entry.name, [scriptEnv.body], plan) : undefined;
+  }
+  const enabled = job.parts.args.filter((arg) => arg.disabled !== true && arg.value.trim().length > 0).map((arg) => arg.value.trim());
+  return shellFamily(process.platform, job.shell) === 'posix' ? posixReferenceRefusal(job.entry.name, [job.parts.command.trim(), ...enabled], plan) : undefined;
 }
 
 /** What a run with no reference says, before anything is prepared or asked (said by both roads). */
@@ -426,8 +440,25 @@ async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined
     return void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
   }
   // The values are known here, so a value the reader would split is refused before anything starts (a command's arguments only).
-  const legacy = job !== undefined && job.script === undefined ? legacyNativeValueRefusal(job.entry.name, Object.values(resolution.values), readerOf(job)) : undefined;
+  const values = Object.values(resolution.values);
+  const legacy = job === undefined ? undefined : await nativeValueRefusal(job, values);
   return legacy === undefined ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(legacy);
+}
+
+/**
+ * A command's values the reading shell would split or re-read (findings 6, H4, M10): the argument mode of PowerShell, and the `.cmd` shim. A
+ * PowerShell-language script passes its values on to programs by its own text, so it is held to the argument mode too.
+ */
+async function nativeValueRefusal(job: SecretsJob, values: readonly string[]): Promise<string | undefined> {
+  if (job.script !== undefined && job.script.language !== 'powershell') {
+    return undefined;
+  }
+  return legacyNativeValueRefusal(job.entry.name, values, await readerOf(job)) ?? (job.script === undefined ? shimRefusal(job, values) : undefined);
+}
+
+/** A value that the `.cmd`/`.bat` program of a PowerShell command would re-read (finding H4). */
+function shimRefusal(job: SecretsJob, values: readonly string[]): string | undefined {
+  return process.platform === 'win32' && shellFamily(process.platform, job.shell) === 'powershell' ? shimValueRefusal(job.entry.name, (job.parts?.command ?? ''), values, processProbe()) : undefined;
 }
 
 /** A script's own variables travel the way they always have; a command has none (empty, never absent). */
@@ -526,6 +557,11 @@ async function runSecretsOverSsh(host: RunCommandsHost, job: SecretsJob, link: S
   const refs = planRefs([plan.line]);
   if (refs.refs.length === 0) {
     warn(NO_REFERENCE(job.entry.name));
+    return;
+  }
+  const unreadable = posixReferenceRefusal(job.entry.name, [plan.line], refs); // the remote shell is POSIX
+  if (unreadable !== undefined) {
+    warn(unreadable);
     return;
   }
   await spawnOverSsh(host, job, plan, refs);

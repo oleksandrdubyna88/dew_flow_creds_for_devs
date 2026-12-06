@@ -326,6 +326,16 @@ test('S4-9: "Runs on" Windows runs here: the value in the child\'s environment o
   assert.ok(!w.notes.join('\n').includes(DB_PASSWORD), 'no journal line holds it');
 });
 
+test('T14 S4-9b: a reference inside single quotes is refused with its sentence and starts nothing, whatever the value', async () => {
+  const w = world([]);
+  const entry: EntityMetadata = { ...ON_LAPTOP, id: 'single', command: `sh -c 'echo ${REF}'` };
+  w.nodes.set(entry.id, node(entry));
+  w.trust(entry.id, trustOf(entry));
+  const result = await w.terminal.run(ctxOf(w.terminal, entry), {});
+  assert.match(JSON.stringify(result), /writes a creds:\/\/ reference inside single quotes.*Nothing was run and no secret was read/s);
+  assert.deepEqual(w.reads, [], 'no value was read');
+});
+
 test('S4-10: a reference the bridge\'s scope no longer serves launches nothing: the generic sentence to the agent, the real reason in the journal', async () => {
   const marker = (dir: string): string => path.join(dir, 'ran');
   const w = world([]);

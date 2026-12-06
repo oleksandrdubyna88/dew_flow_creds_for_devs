@@ -1,4 +1,5 @@
 import { escapeHtmlForHighlighting as escapeHtml } from './webviewHtml';
+import { trustSafe } from './trustMarker';
 import { CommandArg } from './types';
 import { isValidEnvName } from './envBinding';
 
@@ -202,7 +203,8 @@ export function scriptTrustText(body: string, vars: readonly CommandArg[] | unde
     ...(language === undefined || language === 'other' ? [] : [`language: ${language}`]),
     ...(names.length === 0 ? [] : [`variables read from the environment: ${names.join(', ')}`]),
   ];
-  return facts.length === 0 ? body : `${body}\n\n--- creds: ${facts.join('; ')}`;
+  const text = trustSafe(body);
+  return facts.length === 0 ? text : `${text}\n\n--- creds: ${facts.join('; ')}`;
 }
 
 // eslint-disable-next-line complexity

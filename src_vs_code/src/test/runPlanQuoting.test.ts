@@ -3,7 +3,7 @@ import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { cmdReaderRefusal, legacyNativeValueRefusal, planRefs, rewritePosixRefs, rewriteRefs, rewriteScriptRefs } from '../runPlan';
+import { cmdReaderRefusal, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, rewriteScriptRefs } from '../runPlan';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -52,19 +52,62 @@ test('T3 posix a_reference_inside_double_quotes_stays_inside_them', { skip: ON_L
   }
 });
 
-test('T3 posix a_reference_inside_single_quotes_is_read_too_and_an_escaped_quote_does_not_move_the_state', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
-  const dir = ownedDir(scope, 'refSingle');
-  assert.deepEqual(argsAfterRewrite(`'tok=${REF}'`, 'a b;c', dir), ['tok=a b;c']);
+test('T3 posix an_escaped_quote_and_an_escaped_space_do_not_move_the_state', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const dir = ownedDir(scope, 'refEscapes');
   assert.deepEqual(argsAfterRewrite(`"say \\"hi\\" ${REF}"`, 'a b', dir), ['say "hi" a b']);
   assert.deepEqual(argsAfterRewrite(`a\\ b ${REF}`, 'x y', dir), ['a b', 'x y']);
-  assert.deepEqual(argsAfterRewrite(`"${REF}" '${REF}' ${REF}`, 'v w', dir), ['v w', 'v w', 'v w']);
+});
+
+/** A whole script, rewritten and run in a real bash with the value in the environment: the standard output, one argument per NUL. */
+function runScript(script: string, value: string, dir: string): string[] {
+  const plan = planRefs([script]);
+  const ran = spawnSync('/bin/bash', ['-c', rewritePosixRefs(script, plan)], { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CREDS_REF_1: value }, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(ran.status, 0, `${script}: ${ran.stderr}`);
+  return ran.stdout.split('\0').filter((part) => part.length > 0).map((part) => part.slice(1, -1));
+}
+
+const SHOW = "printf '<%s>\\0'";
+
+test('T14 posix the_scan_keeps_its_place_across_comments_here_documents_ansi_quotes_and_substitutions', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const value = "a b;c*'d";
+  const dir = ownedDir(scope, 'refPlace');
+  const cases: readonly (readonly [string, string[]])[] = [
+    [`${SHOW} x # don't\n${SHOW} ${REF}`, ['x', value]],
+    [`cat <<'EOF' >/dev/null\nit's here\nEOF\n${SHOW} ${REF}`, [value]],
+    [`cat <<-EOF >/dev/null\n\tit's "here\n\tEOF\n${SHOW} "${REF}"`, [value]],
+    [`${SHOW} $'it\\'s' ${REF}`, ["it's", value]],
+    [`${SHOW} "$(printf '<%s>' ${REF})"`, [`<${value}>`]],
+    [`${SHOW} "a $(printf %s "${REF}") b"`, [`a ${value} b`]],
+    [`${SHOW} "a $(printf %s ${REF}) b" ${REF}`, [`a ${value} b`, value]],
+    [`${SHOW} "q\\"" ${REF}`, ['q"', value]],
+    [`echo $# >/dev/null; ${SHOW} ${REF}`, [value]],
+  ];
+  for (const [script, expected] of cases) {
+    assert.deepEqual(runScript(script, value, dir), expected, script);
+  }
+});
+
+test('T14 posix a_reference_where_no_read_is_safe_is_refused_and_one_where_a_read_is_safe_is_not', () => {
+  const plan = planRefs([REF]);
+  const refused: readonly string[] = [
+    `'${REF}'`, `sh -c 'curl -H "Authorization: ${REF}"'`, `python3 -c 'print("${REF}")'`, `$'x${REF}'`, `echo \`echo ${REF}\``, `"a \`echo ${REF}\`"`,
+    `cat <<EOF\n${REF}\nEOF`, `cat <<'EOF'\n${REF}\nEOF`, `echo $((${REF} + 1))`, `echo \\${REF}`, `echo "\\${REF}"`,
+  ];
+  for (const text of refused) {
+    assert.match(String(posixReferenceRefusal('deploy', [text], plan)), /Nothing was run and no secret was read/, JSON.stringify(text));
+  }
+  const fine: readonly string[] = [REF, `"Bearer ${REF}"`, `a=${REF}`, `echo x # '${REF} and don't`, `echo "$(echo ${REF})"`, `echo $'a' ${REF}`, `cat <<EOF >/dev/null\nplain\nEOF\necho ${REF}`];
+  for (const text of fine) {
+    assert.equal(posixReferenceRefusal('deploy', [text], plan), undefined, JSON.stringify(text));
+  }
+  // The refused text is returned with the reference as written: no value, no variable, and nothing the road may run.
+  assert.equal(rewritePosixRefs(`'${REF}'`, plan), `'${REF}'`);
 });
 
 test('T3 posix the_rewritten_text_names_the_variable_in_braces_and_never_holds_the_value', () => {
   const plan = planRefs([REF]);
   assert.equal(rewritePosixRefs(`"Bearer ${REF}"`, plan), '"Bearer ${CREDS_REF_1}"');
   assert.equal(rewritePosixRefs(REF, plan), '"${CREDS_REF_1}"');
-  assert.equal(rewritePosixRefs(`'${REF}'`, plan), `''"\${CREDS_REF_1}"''`);
   assert.equal(rewriteScriptRefs(`curl -H "Authorization: Bearer ${REF}"`, plan, 'bash'), 'curl -H "Authorization: Bearer ${CREDS_REF_1}"');
 });
 
