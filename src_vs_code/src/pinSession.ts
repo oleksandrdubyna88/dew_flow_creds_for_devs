@@ -1,5 +1,5 @@
 /**
- * The PIN a person has already typed for one entry, remembered for as long as this window lives.
+ * The PIN a person has already typed for one entry, remembered until the vault locks or this window closes.
  *
  * <p>Asking again for every field of the entry somebody just unlocked is how a prompt becomes a
  * reflex, and a prompt people type through without reading has stopped being a decision. So the
@@ -17,7 +17,8 @@
  *       at the end can be gone by then; callers ask here every time and treat a miss as a fresh
  *       question, never as a failure and never as corruption.</li>
  *   <li><b>No idle timer.</b> A timeout that re-asks mid-task trains people to type through the
- *       box. The vault's own lock is the timer that matters — `forgetAll` runs with it.</li>
+ *       box. The vault's own lock is the timer that matters — `forgetAllPins` runs with every lock and with a
+ *       sign-out, through `forgetPinsOnLockOrSignOut` in `lockNow.ts` (#446).</li>
  * </ul>
  *
  * <p>Pure of `vscode`, so the lifetime is a test rather than a claim.</p>
@@ -47,13 +48,58 @@ export function entryPinKey(accountId: string, entityId: string): string {
 
 const keyOf = entryPinKey;
 
-/** Remember what opened this entry. Called only after the PIN has actually opened something. */
-export function grantPin(accountId: string, entityId: string, pin: string): void {
-  granted.set(keyOf(accountId, entityId), pin);
+/**
+ * How many times every grant was forgotten at once (#446, coai plan gate). A question for a PIN can be open
+ * when the vault locks or an account is removed, and the person finishes typing afterwards: a grant stored then
+ * would outlive the event that was meant to end it. So a question takes the epoch when it starts, and its grant is
+ * stored only while the epoch is still that one. One counter for every account, because every such event forgets
+ * every account's grants (`forgetPinsOnLockOrSignOut`).
+ */
+let epoch = 0;
+
+/** The epoch a question for a PIN starts in — take it BEFORE the box opens and hand it to `grantPin`. */
+export function pinEpoch(): number {
+  return epoch;
 }
 
-/** The PIN for this entry, or nothing — and nothing means ASK, never "it failed". */
+/**
+ * Remember what opened this entry. Called only after the PIN has actually opened something.
+ *
+ * <p>`since` is the epoch the question started in (`pinEpoch`), and it is required, so the compiler holds every
+ * caller to it. When everything was forgotten after the question began, nothing is stored and the answer is
+ * `false`: the next opening asks again.</p>
+ */
+export function grantPin(accountId: string, entityId: string, pin: string, since: number): boolean {
+  if (since !== epoch) {
+    return false;
+  }
+  granted.set(keyOf(accountId, entityId), pin);
+  return true;
+}
+
+/**
+ * What reading a grant looks at first: whether another window removed this account (#446). Another window's removal
+ * changes only the shared memento, which has no change event, so this window hears of it when it LOOKS — and the
+ * moment a grant is about to be used is a moment to look, as the SSH agent looks before a listing. Installed by
+ * `forgetPinsOnLockOrSignOut`; until then nothing is looked at.
+ */
+let lookFirst: (accountId: string) => void = () => undefined;
+
+/** Install the look `grantedPin` takes first; the answer uninstalls it (only if it is still the one installed). */
+export function lookBeforeGrants(look: (accountId: string) => void): { dispose(): void } {
+  lookFirst = look;
+  return {
+    dispose: () => {
+      if (lookFirst === look) {
+        lookFirst = () => undefined;
+      }
+    },
+  };
+}
+
+/** The PIN for this entry, or nothing — and nothing means ASK, never "it failed". Looks at other windows first. */
 export function grantedPin(accountId: string, entityId: string): string | undefined {
+  lookFirst(accountId); // a removal found here forgets every grant before the read below
   return granted.get(keyOf(accountId, entityId));
 }
 
@@ -68,8 +114,9 @@ export function forgetPin(accountId: string, entityId: string): void {
   granted.delete(keyOf(accountId, entityId));
 }
 
-/** Everything, at once: what the vault's own lock calls, and what a sign-out calls. */
+/** Everything, at once: what every vault lock and every sign-out call (`forgetPinsOnLockOrSignOut`, #446). */
 export function forgetAllPins(): void {
+  epoch += 1; // a question still open now stores nothing when it is answered
   granted.clear();
 }
 

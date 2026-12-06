@@ -10,6 +10,15 @@
 > [PLAN_ssh_allow_longer_windows.md](PLAN_ssh_allow_longer_windows.md) §18 (#197, implemented 2026-10-22).
 > The coai plan gate passed on 2026-12-05 with two findings, both accepted and folded into §6 and §8.
 
+**Boundary with [PLAN_ssh_forwarded_agent_window.md](PLAN_ssh_forwarded_agent_window.md)** (#271, built 2026-12-06,
+merged with this plan's code on its branch): that plan added a reader for OpenSSH's `session-bind` message to
+`sshAgentProtocol.ts` and hands the request's origin to `longWindowClaim`; it does not change `describeSignRequest`.
+This plan changed which requests ARE logins and left the claim's inputs alone. Disjoint functions. With both built, a
+certificate login through a forwarded agent is a login whose origin is `forwarded`: the claim is `forwarded-login`, and
+no long window covers it, while the 10-minute window still does. `agentConsent.test.ts` holds that on what the real
+classifier says of the three `ssh-keygen` certificates of `sshCertificateFixtures.ts`, and
+`sshAgentManagerForwardedWire.test.ts` **W3** through the real server and the real manager.
+
 ## 1. The symptom
 
 A person logs in to a server with an OpenSSH **user certificate**, and the private key is in this extension's SSH

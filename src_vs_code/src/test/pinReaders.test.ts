@@ -7,7 +7,7 @@ import { callKeyName } from '../materializedKeys';
 import { EntityMetadata } from '../types';
 import { lockSecret } from '../secretEnvelope';
 import { automaticPinRefusal, openStored, pinFieldRefusal, pinPromptFor, silentPinGate } from '../pinGate';
-import { forgetAllPins, grantCount, grantPin, grantedPin } from '../pinSession';
+import { forgetAllPins, grantCount, grantPin, grantedPin, pinEpoch } from '../pinSession';
 
 /**
  * Every row of the reader survey, by name.
@@ -125,7 +125,7 @@ test('the silent gate opens a granted entry and answers cancelled for one with n
   const unopened = await openStored(stored(value), silentPinGate(ACCOUNT, 'e1', 'prod-db'));
   assert.deepEqual(unopened, { kind: 'cancelled' }, 'no grant, no prompt, no value');
 
-  grantPin(ACCOUNT, 'e1', PIN);
+  grantPin(ACCOUNT, 'e1', PIN, pinEpoch());
   const opened = await openStored(stored(value), silentPinGate(ACCOUNT, 'e1', 'prod-db'));
   assert.deepEqual(opened, { kind: 'value', value: 'hunter2' });
 });

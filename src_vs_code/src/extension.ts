@@ -52,7 +52,7 @@ import { AgentDoors, DoorSources, doorsOf } from './agentDoors';
 import { DepDecorationProvider } from './depDecorations';
 import { ExpansionMemory, expansionKey } from './treeExpansion';
 import { formPanels } from './formPanels';
-import { closeFormsOnLock, makeLockNow } from './lockNow';
+import { closeFormsOnLock, forgetPinsOnLockOrSignOut, makeLockNow } from './lockNow';
 import { ConfigRouteSources } from './brokerConfigRoute';
 import { EntityFlagsRefresher, entityFlagSource, entityKey } from './entityFlags';
 import { createDiagnosticLog } from './diagnosticLog';
@@ -268,10 +268,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerFileDecorationProvider(depDecorations),
   );
 
-  // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms, whichever road reached it (#258).
+  // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms (#258) and forgets the entry PINs, as a sign-out does (#446), before any command can grant one.
   const vaultKeys = new VaultKeys(context.secrets);
   context.subscriptions.push(vaultKeys); // disposes the lock event with the extension
-  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels));
+  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels), forgetPinsOnLockOrSignOut(vaultKeys, storage, log));
 
   // Transport per account (NAS folder or vault server) + sharing on top.
   const transports = new TransportFactory(storage, googleAuth);

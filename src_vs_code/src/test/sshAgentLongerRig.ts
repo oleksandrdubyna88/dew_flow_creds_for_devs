@@ -1,3 +1,4 @@
+import type { SignOrigin } from '../sshAgentProtocol';
 import { FakeServer, KEY_ID, KeyType, PickAnswer, keyEntity, manager, realPrivateKey, world } from './sshAgentWorld';
 
 /**
@@ -52,8 +53,17 @@ export interface Rig {
   w: ReturnType<typeof world>;
   instance: ReturnType<typeof manager>['instance'];
   gate: FakeServer;
-  /** One signing request: a login for `prod` unless the test says otherwise. */
-  ask(options?: { purpose?: unknown; signal?: AbortSignal; flags?: number; name?: string }): Promise<boolean>;
+  /** One signing request: a login for `prod`, on a connection with no mark, unless the test says otherwise. */
+  ask(options?: Request): Promise<boolean>;
+}
+
+interface Request {
+  purpose?: unknown;
+  signal?: AbortSignal;
+  flags?: number;
+  name?: string;
+  /** What the connection's marks said (#271); `unmarked` when the test names none. */
+  origin?: SignOrigin;
 }
 
 export async function loaded(options: {
@@ -93,7 +103,7 @@ function hooksFor(options: { wired?: boolean; autoLockMinutes?: number; locked?:
   return { ...(options.wired === false ? {} : WIRED), ...Object.fromEntries(given) };
 }
 
-function ask(gate: FakeServer, request: { purpose?: unknown; signal?: AbortSignal; flags?: number; name?: string }): Promise<boolean> {
+function ask(gate: FakeServer, request: Request): Promise<boolean> {
   const key = request.name === undefined ? KEY : { ...KEY, name: request.name };
-  return gate.confirm(key, request.purpose ?? LOGIN, undefined, request.signal, request.flags);
+  return gate.confirm(key, request.purpose ?? LOGIN, undefined, request.signal, request.flags, request.origin);
 }

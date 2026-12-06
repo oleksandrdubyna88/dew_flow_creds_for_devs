@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as path from 'node:path';
 import { after } from 'node:test';
 import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/leftovers.cjs';
+import type { SignOrigin } from '../sshAgentProtocol';
 import { EntityMetadata, TreeNode } from '../types';
 import { StubCancellationToken, StubCancellationTokenSource, StubEventEmitter, loadEachWithVscode } from './vscodeStub';
 
@@ -31,7 +32,8 @@ export interface FakeServer {
   listening: boolean;
   /**
    * `data`, `signal` and `flags` default inside the world (an empty buffer, a never-aborted signal, flags `0` — the
-   * flag-less request that RSA signs with SHA-1): no call site changes.
+   * flag-less request that RSA signs with SHA-1): no call site changes. `origin` defaults to `unmarked`, what a
+   * connection with no bind is (#271) — said here, in the rig, because the real server's parameter is required.
    */
   confirm(
     key: { entityId: string; name: string; fingerprint: string },
@@ -39,6 +41,7 @@ export interface FakeServer {
     data?: Buffer,
     signal?: AbortSignal,
     flags?: number,
+    origin?: SignOrigin,
   ): Promise<boolean>;
   keys(): unknown[];
   dispose(): void;
@@ -212,6 +215,19 @@ export function realPrivateKey(type: KeyType = 'ed25519'): string {
   return privateKey;
 }
 
+/** The gate as the manager hands it to its server: every argument given, the origin included (#271). */
+type GateConfirm = (
+  key: { entityId: string; name: string; fingerprint: string },
+  purpose: unknown,
+  data: Buffer,
+  signal: AbortSignal,
+  flags: number,
+  origin: SignOrigin,
+) => Promise<boolean>;
+
+/** A request a test gave no origin is one whose connection sent no bind. */
+const originOr = (origin: SignOrigin | undefined): SignOrigin => origin ?? 'unmarked';
+
 export function world(options: {
   keys?: Record<string, string | undefined>;
   nodes?: TreeNode[];
@@ -262,18 +278,12 @@ export function world(options: {
     constructor(o: {
       socketPath: string;
       keys: () => unknown[];
-      confirm: (
-        key: { entityId: string; name: string; fingerprint: string },
-        purpose: unknown,
-        data: Buffer,
-        signal: AbortSignal,
-        flags: number,
-      ) => Promise<boolean>;
+      confirm: GateConfirm;
       log: (m: string) => void;
     }) {
       this.socketPath = o.socketPath;
-      this.confirm = (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0) =>
-        o.confirm(key, purpose, data, signal, flags);
+      this.confirm = (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0, origin) =>
+        o.confirm(key, purpose, data, signal, flags, originOr(origin));
       this.keys = o.keys;
       server = this as unknown as FakeServer;
     }
