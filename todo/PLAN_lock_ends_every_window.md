@@ -63,9 +63,11 @@ stays unlocked in B (Q2). (3) *Ask for Every Use Again* stays per window (Q3).
 
 ## 3. What will be true when this is done
 
-- **C1.** Once `VaultKeys.lock()` has returned in any window, no other window of the same VS Code profile on this computer
-  allows a signature because of a window that was open before the lock, and no answer to a prompt shown before the lock
-  opens a window — unless the locking window said it could not tell the others (C4).
+- **C1.** In every other window of the same VS Code profile on this computer, a request that has not reached the
+  signature when the lock is published gets none from a window that was open before the lock: one that arrives
+  afterwards asks, and one that such a window had already covered is refused. Only a request already inside the
+  synchronous signature can finish (§4.3, §4.9). No answer to a prompt shown before the lock opens a window. All of
+  it unless the locking window said it could not tell the others (C4).
 - **C2.** The other window does exactly what a local lock does to the agent: every window of every scope ends, the lock
   epoch moves, the keys stay loaded, the next signature asks, and an answer given across the lock is *allowed once, no
   window* (`fenced-lock`). Nothing else in that window changes: its vault, forms and bridges stay as they are.
@@ -135,6 +137,16 @@ would be a site to forget. The manager's port is a field the wiring assigns, lik
 answers *no*, because the manager's own tests build it bare and open windows — the guarantee is pinned through
 `wireSshAgent` (X1, X16), the only way production builds a manager.
 
+**The second look, at the signature.** A request a window covers is answered *yes* by `confirm`, and the server signs
+after its `await` (`sshAgentServer.ts:236-246`). Between that read and the signature another window can publish its lock
+and return. So the server asks once more in the same synchronous step as the signature: a new option, *still allowed?*,
+called after the key check of `:243` and before `signed`. The holder remembers, per request, the lock epoch of the book
+that covered it, and answers *no* when a fresh read of the book — a second look at the stamp — shows another epoch: the
+request is refused (*REFUSED a signature with "name" — the vault was locked before the signature was made*). A request a
+person answered is not such a request: its one signature stays allowed (C2). After the second look only the synchronous
+signature itself is left. The same is true of a lock inside one window today: `lock()` cannot interrupt a signature that
+is being made.
+
 **The timer.** While the book holds a window the holder also looks every `LOCK_LOOK_MS` = 2 s (unref'd, armed and cleared
 by the same `arm()` as the expiry timer, `:94-97`; it reads no clock, so the gate's clock-read accounting is untouched).
 It exists for the row, the log and the notice only: no signature depends on it.
@@ -175,7 +187,8 @@ sequenceDiagram
 | What | Bound |
 |---|---|
 | A: `lock()` → the stamp on disk | inside the lock event, synchronous; before A's notice |
-| B: a signature a window would have covered | none: the look and the decision are one synchronous step |
+| B: a signature a window would have covered | none for a request that arrives after the publish: the look and the decision are one synchronous step |
+| B: a request already covered when the lock is published | refused at the second look, unless it is already inside the synchronous signature (well under a millisecond) |
 | B: an answer to a prompt that was open across the lock | none: the grant reads the book in the same step (`:732`) |
 | B: the row, the log line, the notice | `LOCK_LOOK_MS` (2 s) plus the timer's lateness, while a window is open; else at B's next prompt |
 
@@ -220,6 +233,9 @@ Unknown is not false: an unreadable stamp fails closed (§4.6).
 
 ### 4.9 Residuals, named
 
+- **Accepted:** a signature that is being made when the lock is published completes — the synchronous step from the
+  second look to the signature, well under a millisecond. No cross-process lock is built for it; a lock inside one
+  window has the same residue.
 - A process that runs as the person and writes the storage folder can put the old bytes back (§2).
 - A storage folder on a network or synced file system may not show a rename to the next read at once; the timer narrows
   that to 2 s, and the guarantee of §4.5 is stated for a local folder (the extension host is local: `extensionKind` is
@@ -304,6 +320,8 @@ signal. Both managers live in one process there, so the rig's fake server stays;
 | X13 | B is disposed, then A locks: nothing throws, B says nothing, no timer is left | the timer does not exist |
 | X14 | the race of §4.7, both orders, forced through a hook of the port: (a) rename before B's read → no window; (b) after → the window opens and the next request in B asks | (a) opens a window, (b) signs without asking |
 | X15 | nothing these suites logged carries key material (the existing guard) | — |
+| X17 | a request in B is covered; A's lock is completed right after B's first read (a hook of the port); the server's *still allowed?* says no and the log says why. A request answered *Allow once* across the same lock is still allowed | the option does not exist: the request signs |
+| V1 | `sshAgentServer.test.ts`, the real server over a socket: *still allowed?* is asked after `confirm` and the key check, and its *no* answers `FAILURE` with the refusal line and no signature | the server never asks |
 | X16 | `wireSshAgent` assigns the port and keeps the positions in `context.subscriptions`; with the assignment deleted X1 is red | the assignment does not exist |
 
 ### 6.4 The texts
@@ -324,6 +342,9 @@ signal. Both managers live in one process there, so the rig's fake server stays;
   wired the same way over the same storage folder (two managers in one process would share `keys/<pid>/agent.sock`).
   Sign with *Allow for 10 minutes*; sign again silently; the child locks; the third signature asks. Then a prompt left
   open across a second lock by the child, answered *Allow for 10 minutes*: the next signature asks.
+  **The controlled race (two processes):** B's port is wrapped so that a covered request, right after its first read,
+  runs the child to its end synchronously — the child locks and exits; the real `ssh-keygen` must then FAIL and B's
+  log must carry the refusal line of the second look.
 - **By hand, the owner** (two real windows of one profile; once on Windows, once on Linux or WSL): open a login window in
   B, *Lock Vaults* in A, see B's notice and B's row within a few seconds, `ssh` in B's terminal asks; the same with A
   locking by idle auto-lock (`autoLockMinutes` 1); the log of B. This is the only check of two real extension hosts.
@@ -355,6 +376,8 @@ rig); `PLAN_ssh_allow_longer_windows.md` §18. **CHANGELOG**, `[Unreleased]`, `#
 reload sentence, and the three limits of §4.9.
 
 ## 8. Open questions, each with the default the build uses
+
+The build keeps each default in ONE named place, so an answer that differs changes one place.
 
 | # | Question | Default |
 |---|---|---|
@@ -394,7 +417,12 @@ reload sentence, and the three limits of §4.9.
       from a default is one line in `## Changes`.
 - [ ] This plan and its stories document are promoted to `research/` with their deviations, and
       `node .agents/conventions/tools/plan-lifecycle.mjs` passes.
-- [ ] Nothing is released by this plan: the summary says which extension version would carry it.
+- [ ] **The release.** The change ships in the next extension release, cut by the session after the merge and batched
+      with the other fixes merged by then (`task-lifecycle.md` §3; the tag `extension-vX.Y.Z` through the release pull
+      request, `package.json` and `package-lock.json` both carrying the version). Its check: the new run of
+      `release.yml` for that tag is green, `git merge-base --is-ancestor <merge commit> extension-vX.Y.Z` says the
+      change is in it, the GitHub release `extension-vX.Y.Z` exists with its `.vsix`, and the Marketplace shows that
+      version. Until then the summary says "merged, not released".
 
 ## Changes
 
