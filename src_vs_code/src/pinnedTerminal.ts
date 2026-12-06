@@ -3,6 +3,8 @@ import * as vscode from 'vscode';
 import {
   EntryShell,
   HostShell,
+  WSL_COMPOSED_SHELL,
+  composedShellFor,
   ShellContext,
   ShellFamily,
   entryShell,
@@ -12,6 +14,7 @@ import {
   windowKind,
 } from './hostShell';
 import { onPath } from './installFlow';
+import { probePwshVersion } from './pwshVersion';
 import { EntryTerminalKey, entryTerminalTitle } from './terminalTitles';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
@@ -33,7 +36,11 @@ let cachedShell: HostShell | undefined;
 
 /** The shell a composed line is for on this machine — `pwsh` looked up once per session. */
 export function pinnedShell(): HostShell {
-  cachedShell ??= hostShell(process.platform, fs.existsSync, process.platform === 'win32' && onPath('pwsh.exe'));
+  if (cachedShell === undefined) {
+    const hasPwsh = process.platform === 'win32' && onPath('pwsh.exe');
+    // The version of a pwsh decides whether it passes a native argument's double quote intact (7.3 and later do): read once.
+    cachedShell = hostShell(process.platform, fs.existsSync, hasPwsh, hasPwsh ? probePwshVersion() : undefined);
+  }
   return cachedShell;
 }
 
@@ -49,12 +56,14 @@ export function pinnedRefusal(): string | undefined {
 
 /**
  * The shell to pin for a line composed for THIS platform in this window — or `undefined` for the
- * default profile. Local: the native shell. A WSL window composes for Linux (`terminalPlatform`), and
- * its default profile is that Linux shell, so nothing is pinned there. Used by SSH connect, whose
- * refusal of another computer's window is its own (`remoteRoute`).
+ * default profile. Local: the native shell. A WSL window composes for Linux (`terminalPlatform`) and pins
+ * `/bin/sh` (`hostShell.composedShellFor`): its default profile is the person's own choice (fish, nushell,
+ * csh), which reads a composed line its own way. Used by SSH connect, whose refusal of another computer's
+ * window is its own (`remoteRoute`).
  */
 export function composedShellPath(): string | undefined {
-  return windowKind(vscode.env.remoteName) === 'local' ? pinnedShell().shellPath : undefined;
+  const kind = windowKind(vscode.env.remoteName);
+  return composedShellFor(kind, kind === 'local' ? pinnedShell() : { shellPath: '', family: 'posix' });
 }
 
 /**
@@ -63,7 +72,11 @@ export function composedShellPath(): string | undefined {
  * PowerShell 5.1 check; the quoting of the line itself follows the platform of the prepared session.
  */
 export function sshReaderShell(): HostShell {
-  return composedShellPath() === undefined ? { shellPath: vscode.env.shell ?? '', family: 'posix' } : pinnedShell();
+  const kind = windowKind(vscode.env.remoteName);
+  if (kind === 'local') {
+    return pinnedShell();
+  }
+  return { shellPath: kind === 'wsl' ? WSL_COMPOSED_SHELL : (vscode.env.shell ?? ''), family: 'posix' };
 }
 
 export interface PinnedOptions {

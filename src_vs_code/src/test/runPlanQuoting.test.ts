@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { cmdReaderRefusal, legacyNativeValueRefusal, planRefs, rewritePosixRefs, rewriteRefs, rewriteScriptRefs } from '../runPlan';
+import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
+
+/**
+ * A resolved `creds://` value must stay inside the argument it was written in (security review 2026-12-06, finding 3).
+ *
+ * <p>The reference is rewritten into the shell's read of an environment variable and the VALUE goes to the child's environment,
+ * so the value is never parsed by the line. That promise failed in three places: the POSIX read was `"$X"` even when the person had
+ * written the reference INSIDE double quotes (`"Bearer creds://…"` became `"Bearer "$X""`, the value bare, so a space split it and
+ * a `;` or `*` reached the shell); cmd.exe expands `%X%` before it parses (`x&calc.exe&rem ` ran a program); and Windows PowerShell
+ * 5.1 passes a native argument with a `"` as several arguments. The POSIX case is run on a real bash here; the other two are
+ * refusals, tested on their decisions (the parsers are Windows').</p>
+ */
+
+const scope = cleanupScope();
+after(() => scope.close());
+
+const REF = 'creds://work@corp.com/prod-db/password';
+const HOSTILE: readonly string[] = ['a b', 'a;touch MARK', 'a$(touch MARK)b', 'a`touch MARK`b', 'a*b', 'a"b', "a'b", 'a\\b', '-n', '', 'a\nb', '$HOME', 'x --upload-file /etc/passwd'];
+const ON_LINUX = process.platform === 'linux' && fs.existsSync('/bin/bash');
+
+/** What the argv of `printf '<%s>' <rewritten word(s)>` was, read back from a real bash given the value in its environment. */
+function argsAfterRewrite(text: string, value: string, dir: string): string[] {
+  const plan = planRefs([text]);
+  const line = `printf '<%s>\\0' ${rewriteRefs(text, plan, 'linux', '/bin/bash')}`;
+  const ran = spawnSync('/bin/bash', ['-c', line], { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CREDS_REF_1: value }, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(ran.status, 0, `${line}: ${ran.stderr}`);
+  return ran.stdout.split('\0').filter((part) => part.length > 0).map((part) => part.slice(1, -1));
+}
+
+test('T3 posix a_reference_alone_in_a_word_is_one_argument_whatever_the_value', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  for (const [index, value] of HOSTILE.entries()) {
+    const dir = ownedDir(scope, `refAlone${index}`);
+    fs.writeFileSync(path.join(dir, 'a.txt'), '');
+    assert.deepEqual(argsAfterRewrite(REF, value, dir), [value], JSON.stringify(value));
+    assert.equal(fs.existsSync(path.join(dir, 'MARK')), false, `${JSON.stringify(value)} ran a command`);
+  }
+});
+
+test('T3 posix a_reference_inside_double_quotes_stays_inside_them', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  for (const [index, value] of HOSTILE.entries()) {
+    const dir = ownedDir(scope, `refQuoted${index}`);
+    fs.writeFileSync(path.join(dir, 'a.txt'), '');
+    assert.deepEqual(argsAfterRewrite(`"Bearer ${REF}"`, value, dir), [`Bearer ${value}`], JSON.stringify(value));
+    assert.deepEqual(argsAfterRewrite(`--token="${REF}"`, value, dir), [`--token=${value}`], JSON.stringify(value));
+    assert.equal(fs.existsSync(path.join(dir, 'MARK')), false, `${JSON.stringify(value)} ran a command`);
+  }
+});
+
+test('T3 posix a_reference_inside_single_quotes_is_read_too_and_an_escaped_quote_does_not_move_the_state', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const dir = ownedDir(scope, 'refSingle');
+  assert.deepEqual(argsAfterRewrite(`'tok=${REF}'`, 'a b;c', dir), ['tok=a b;c']);
+  assert.deepEqual(argsAfterRewrite(`"say \\"hi\\" ${REF}"`, 'a b', dir), ['say "hi" a b']);
+  assert.deepEqual(argsAfterRewrite(`a\\ b ${REF}`, 'x y', dir), ['a b', 'x y']);
+  assert.deepEqual(argsAfterRewrite(`"${REF}" '${REF}' ${REF}`, 'v w', dir), ['v w', 'v w', 'v w']);
+});
+
+test('T3 posix the_rewritten_text_names_the_variable_in_braces_and_never_holds_the_value', () => {
+  const plan = planRefs([REF]);
+  assert.equal(rewritePosixRefs(`"Bearer ${REF}"`, plan), '"Bearer ${CREDS_REF_1}"');
+  assert.equal(rewritePosixRefs(REF, plan), '"${CREDS_REF_1}"');
+  assert.equal(rewritePosixRefs(`'${REF}'`, plan), `''"\${CREDS_REF_1}"''`);
+  assert.equal(rewriteScriptRefs(`curl -H "Authorization: Bearer ${REF}"`, plan, 'bash'), 'curl -H "Authorization: Bearer ${CREDS_REF_1}"');
+});
+
+test('T3 cmd the_cmd_family_never_reads_a_reference', () => {
+  for (const shell of ['C:\\WINDOWS\\System32\\cmd.exe', 'cmd', 'C:\\Windows\\system32\\CMD.EXE']) {
+    const said = cmdReaderRefusal('deploy', 'win32', shell);
+    assert.match(String(said), /cmd\.exe/, shell);
+    assert.match(String(said), /Nothing was run/, shell);
+  }
+  for (const shell of ['C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'powershell.exe', '/bin/bash', 'C:\\Program Files\\Git\\bin\\bash.exe', undefined]) {
+    assert.equal(cmdReaderRefusal('deploy', 'win32', shell), undefined, String(shell));
+  }
+  assert.equal(cmdReaderRefusal('deploy', 'linux', '/bin/zsh'), undefined);
+});
+
+test('T3 powershell a_value_a_legacy_parse_would_split_is_refused_before_anything_starts', () => {
+  const ps51 = { shellPath: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' };
+  const bad = ['a b" --upload-file C:\\x "c', 'a"b', 'two words\\', 'C:\\my dir\\'];
+  for (const value of bad) {
+    assert.match(String(legacyNativeValueRefusal('deploy', ['fine', value], ps51)), /Nothing was run/, JSON.stringify(value));
+    assert.match(String(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe', pwshVersion: '7.2.19' })), /Nothing was run/, `pwsh 7.2 ${JSON.stringify(value)}`);
+    assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe', pwshVersion: '7.3.0' }), undefined, `pwsh 7.3 ${JSON.stringify(value)}`);
+    assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe', pwshVersion: '7.4.6' }), undefined, `pwsh 7.4 ${JSON.stringify(value)}`);
+    assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe' }), undefined, `pwsh of unknown version ${JSON.stringify(value)}: documented, not guessed`);
+  }
+  for (const value of ['plain', 'a b', 'C:\\dir\\file', 'C:\\dir\\', '', 'tab\there', "it's"]) {
+    assert.equal(legacyNativeValueRefusal('deploy', [value], ps51), undefined, JSON.stringify(value));
+  }
+});

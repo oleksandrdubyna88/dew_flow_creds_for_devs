@@ -21,11 +21,11 @@ import { StorageManager } from './storageManager';
 import { EntityMetadata, TreeNode } from './types';
 import { runBounded } from './sshExecRunner';
 import { notStarted } from './requestLife';
-import { resolveScriptEnv } from './scriptRender';
+import { resolveScriptEnv, scriptTrustText } from './scriptRender';
 import { scriptRunPlan } from './scriptRun';
 import { LaunchPlan, SshLink, planLaunch, refusalSaid, sshLinkOf, trustLineFor } from './remoteLaunch';
 import { capturedRun, hostShell, osMismatch, windowKind } from './hostShell';
-import { isCommandTrusted } from './commandTrust';
+import { commandTrustText, isCommandTrusted } from './commandTrust';
 import { type BridgedRunDeps, bridgedSiteOf, bridgedValidation, runBridged } from './bridgedRun';
 import { runScriptFile, untrusted } from './storedRun';
 import { buildDbQueryLaunch, isSafePostgresUri, refuseQuery, resolveDbCli } from './dbCliLauncher';
@@ -128,10 +128,10 @@ function scriptEntity(deps: AgentUseDeps, ctx: UseActionContext): EntityMetadata
 
 /** The local road of a stored script, unchanged off a bridge: trusted as saved, this platform's interpreter, its variables in the child's environment. */
 async function runScriptHere(deps: AgentUseDeps, ctx: UseActionContext, entity: EntityMetadata, script: string): Promise<UseActionResult> {
-  if (!isCommandTrusted(deps.trustStore, ctx.entityId, script)) {
+  const language = entity.scriptLanguage ?? 'other';
+  if (!isCommandTrusted(deps.trustStore, ctx.entityId, scriptTrustText(script, entity.scriptVars, language))) {
     return untrusted(ctx.entityName, 'what it does');
   }
-  const language = entity.scriptLanguage ?? 'other';
   const plan = scriptRunPlan(language, process.platform);
   return plan.kind === 'unsupported' ? fail('not_supported', plan.reason) : runScriptWithSlot(deps, ctx, entity, { script, language, plan });
 }
@@ -399,7 +399,7 @@ function localRefusal(deps: AgentUseDeps, ctx: UseActionContext, entity: EntityM
   if (mismatch !== undefined) {
     return fail('not_supported', mismatch);
   }
-  return isCommandTrusted(deps.trustStore, ctx.entityId, line) ? undefined : untrusted(ctx.entityName, 'the line');
+  return isCommandTrusted(deps.trustStore, ctx.entityId, commandTrustText(line, entity.terminalOs)) ? undefined : untrusted(ctx.entityName, 'the line');
 }
 
 function pwshAvailable(deps: { onPath?: (exe: string) => boolean }): boolean {

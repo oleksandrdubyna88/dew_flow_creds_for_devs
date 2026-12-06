@@ -4,14 +4,14 @@ import type { RunSite } from './bridgeConsentText';
 import { AGENT_FORWARD_REFUSED, BRIDGE_USE_REFUSED, type BridgeWallSource, scopedRefSource } from './bridgeScope';
 import { clampExecTimeout } from './brokerProtocol';
 import { type ResolvedCommand, resolveCommand } from './commandLine';
-import { type TrustStore, isCommandTrusted } from './commandTrust';
+import { type TrustStore, commandTrustText, isCommandTrusted } from './commandTrust';
 import { type HostShell, capturedRun, hostShell, osMismatch } from './hostShell';
 import { type SecretSource, maskEntriesFor } from './maskEntries';
 import { loginShellCommand, refusalSaid, sshLinkOf } from './remoteLaunch';
 import { BRIDGE_NOT_SERVED } from './bridgeAllowList';
-import { type RefPlan, buildCommandLineWithRefs, planRefs, referenceTextsOf, rewriteScriptRefs } from './runPlan';
+import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, referenceTextsOf, rewriteScriptRefs } from './runPlan';
 import { type BridgedRunSite, decideRunSite } from './runSite';
-import { resolveScriptEnv } from './scriptRender';
+import { resolveScriptEnv, scriptTrustText } from './scriptRender';
 import { scriptRunPlan } from './scriptRun';
 import { type RefSource, resolveSecretRefs } from './secretRef';
 import type { MaskEntry } from './secretMasker';
@@ -195,9 +195,12 @@ const scriptOf = (entity: EntityMetadata): string => entity.script ?? '';
 
 const languageOf = (entity: EntityMetadata): string => entity.scriptLanguage ?? 'other';
 
+/** The text a stored script's approval is keyed on: the body, the language and the names of the variables (`scriptTrustText`). */
+const scriptTrustOf = (entity: EntityMetadata): string => scriptTrustText(scriptOf(entity), entity.scriptVars, languageOf(entity));
+
 /** A stored script: trusted as saved, an interpreter the server has, a body within the bound; the body goes on standard input. */
 function serverScriptJob(deps: BridgedRunDeps, ctx: UseActionContext, entity: EntityMetadata): ServerJob | UseActionResult {
-  if (!isCommandTrusted(deps.trustStore, ctx.entityId, scriptOf(entity))) {
+  if (!isCommandTrusted(deps.trustStore, ctx.entityId, scriptTrustOf(entity))) {
     return untrusted(ctx.entityName, 'what it does');
   }
   const interpreter = serverInterpreter(languageOf(entity));
@@ -299,12 +302,17 @@ async function laptopCommand(deps: BridgedRunDeps, ctx: UseActionContext, bridge
   if (resolved.kind !== 'ready') {
     return notReady(entity, ctx.entityName, resolved);
   }
-  if (!isCommandTrusted(deps.trustStore, ctx.entityId, resolved.line)) {
+  if (!isCommandTrusted(deps.trustStore, ctx.entityId, commandTrustText(resolved.line, entity.terminalOs))) {
     return untrusted(ctx.entityName, 'the line');
   }
   const plan = planRefs([resolved.parts.command, ...resolved.parts.args.map((arg) => arg.value)]);
   const refs = await resolvedRefs(deps, ctx, bridge, plan);
-  return isRefused(refs) ? refs : spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs);
+  if (isRefused(refs)) {
+    return refs;
+  }
+  // A value that the reading PowerShell would split into several arguments is refused before anything starts (review 2026-12-06).
+  const legacy = legacyNativeValueRefusal(ctx.entityName, Object.values(refs.env), laptop.shell);
+  return legacy === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', legacy);
 }
 
 async function spawnLine(deps: BridgedRunDeps, ctx: UseActionContext, entity: EntityMetadata, line: string, shell: HostShell, refs: { env: Record<string, string>; masks: MaskEntry[] }): Promise<UseActionResult> {
@@ -319,7 +327,7 @@ async function laptopScript(deps: BridgedRunDeps, ctx: UseActionContext, bridge:
   if (plan.kind === 'unsupported') {
     return failed('not_supported', plan.reason);
   }
-  return isCommandTrusted(deps.trustStore, ctx.entityId, scriptOf(entity)) ? laptopScriptWithRefs(deps, ctx, bridge, entity, plan) : untrusted(ctx.entityName, 'what it does');
+  return isCommandTrusted(deps.trustStore, ctx.entityId, scriptTrustOf(entity)) ? laptopScriptWithRefs(deps, ctx, bridge, entity, plan) : untrusted(ctx.entityName, 'what it does');
 }
 
 const variableValues = (entity: EntityMetadata): string[] => (entity.scriptVars ?? []).map((row) => row.value);

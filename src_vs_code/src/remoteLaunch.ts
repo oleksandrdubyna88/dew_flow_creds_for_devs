@@ -3,7 +3,7 @@ import { EntityMetadata, TreeNode } from './types';
 import { commandRefusal, resolveCommand } from './commandLine';
 import { resolveKind } from './entityKind';
 import { CheckedPin, checkExistingPin } from './hostKeyPin';
-import { HostShell, asOsName, isWindowsPowerShell51, quoteFor } from './hostShell';
+import { HostShell, asOsName, isLegacyPowerShell, isWindowsPowerShell51, quoteFor } from './hostShell';
 import type { PinClient } from './pinClient';
 import { buildSshExecArgv } from './sshExecCommand';
 import { RefPlan, rewriteRefs } from './runPlan';
@@ -294,9 +294,12 @@ export type RemotePlan = Extract<LaunchPlan, { kind: 'remote' }>;
  * ends with `'` (`loginShellCommand`), so a line that ends in `\` is safe to type, and a check for it could never fire.
  */
 function powerShell51Refusal(plan: RemotePlan, localShell: HostShell): string | undefined {
-  return plan.remoteCommand.includes('"') && isWindowsPowerShell51(localShell.shellPath)
+  if (!plan.remoteCommand.includes('"') || !isLegacyPowerShell(localShell)) {
+    return undefined;
+  }
+  return isWindowsPowerShell51(localShell.shellPath)
     ? `This terminal is Windows PowerShell 5.1, which cannot pass a double quote to ssh correctly. Install PowerShell 7 (pwsh) and run "${plan.entryName}" again.`
-    : undefined;
+    : `This terminal is PowerShell ${localShell.pwshVersion ?? '7'}, older than 7.3, which cannot pass a double quote to ssh correctly. Install PowerShell 7.3 or newer (pwsh) and run "${plan.entryName}" again.`;
 }
 
 /**

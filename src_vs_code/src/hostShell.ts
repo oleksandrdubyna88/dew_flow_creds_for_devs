@@ -86,6 +86,33 @@ export function isWindowsPowerShell51(shellPath: string | undefined): boolean {
   return base === 'powershell.exe' || base === 'powershell';
 }
 
+/**
+ * Whether the shell reads a native program's arguments the way Windows PowerShell 5.1 does: it wraps an argument that holds a
+ * space in `"…"` and escapes NO inner `"`, and it does not double a trailing backslash before the closing quote. That is
+ * 5.1 itself, and PowerShell 7 BEFORE 7.3 (7.3 made `$PSNativeCommandArgumentPassing` `Windows`, which quotes correctly).
+ *
+ * <p>The version of a `pwsh` is a fact of the machine, so it travels on the `HostShell` (`pwshVersion`, read once by
+ * `pinnedShell`). A `pwsh` whose version is NOT known is taken as the new parse: asking would need a process, and the reader of
+ * a line that this file cannot see is the person's. Documented rather than guessed; the refusal that depends on this is for the
+ * 5.1 that ships with every Windows and the old 7.x that is knowable.</p>
+ */
+export function isLegacyPowerShell(shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string }): boolean {
+  if (isWindowsPowerShell51(shell.shellPath)) {
+    return true;
+  }
+  return basenameOf(shell.shellPath).startsWith('pwsh') && shell.pwshVersion !== undefined && versionBefore(shell.pwshVersion, 7, 3);
+}
+
+/** `text` is a dotted version older than major.minor; one that does not parse is not older (unknown is not legacy). */
+function versionBefore(text: string, major: number, minor: number): boolean {
+  const match = /^(\d+)\.(\d+)/.exec(text.trim());
+  if (match === null) {
+    return false;
+  }
+  const [found, foundMinor] = [Number(match[1]), Number(match[2])];
+  return found < major || (found === major && foundMinor < minor);
+}
+
 function basenameOf(shellPath: string | undefined): string {
   const normalized = (shellPath ?? '').toLowerCase().split('\\').join('/');
   return normalized.split('/').pop() ?? '';
@@ -98,6 +125,28 @@ export interface HostShell {
   /** Passed to `createTerminal({ shellPath })` — never the window's default profile. */
   readonly shellPath: string;
   readonly family: PinnedFamily;
+  /** The version of the `pwsh` that `shellPath` names, when it is one and the version was read (`isLegacyPowerShell`). */
+  readonly pwshVersion?: string;
+}
+
+/**
+ * The shell a composed line is typed into in a WSL window, which no probe from here can choose: the terminal runs on the Linux
+ * side, the extension on the Windows one. `/bin/sh` is the one POSIX shell every distribution has, and a composed line is words in
+ * single quotes and double quotes that it reads the same everywhere. Pinned, so the line is never typed into whatever the person's
+ * default profile is (fish, nushell, csh: each reads `$`, `!` and `'` its own way).
+ */
+export const WSL_COMPOSED_SHELL = '/bin/sh';
+
+/**
+ * The shell path to pin for a line composed for THIS window — or `undefined` for the window's default profile. A local window: the
+ * native shell. A WSL window: `WSL_COMPOSED_SHELL` (it used to be the default profile, so nothing was pinned there). Another
+ * computer's window (Remote-SSH, a container): the default profile, as SSH Connect refuses that window by itself.
+ */
+export function composedShellFor(kind: WindowKind, local: HostShell): string | undefined {
+  if (kind === 'local') {
+    return local.shellPath;
+  }
+  return kind === 'wsl' ? WSL_COMPOSED_SHELL : undefined;
 }
 
 /**
@@ -108,9 +157,11 @@ export interface HostShell {
  * RunAs`, the winget recipes) runs in both; a person's own line is likelier to work in 7 (`&&`
  * exists there and not in 5.1). On POSIX `/bin/bash` when it exists, else `/bin/sh`.</p>
  */
-export function hostShell(platform: NodeJS.Platform, exists: (path: string) => boolean, hasPwsh?: boolean): HostShell {
+export function hostShell(platform: NodeJS.Platform, exists: (path: string) => boolean, hasPwsh?: boolean, pwshVersion?: string): HostShell {
   if (platform === 'win32') {
-    return { shellPath: hasPwsh === true ? 'pwsh.exe' : 'powershell.exe', family: 'powershell' };
+    return hasPwsh === true
+      ? { shellPath: 'pwsh.exe', family: 'powershell', ...(pwshVersion === undefined ? {} : { pwshVersion }) }
+      : { shellPath: 'powershell.exe', family: 'powershell' };
   }
   return { shellPath: exists('/bin/bash') ? '/bin/bash' : '/bin/sh', family: 'posix' };
 }

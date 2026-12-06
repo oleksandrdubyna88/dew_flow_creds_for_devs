@@ -10,9 +10,9 @@ import { nodeAt } from '../entityViewerCommands';
 import { asElement } from '../commandTargets';
 import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
-import { detectSecretPrints, resolveScriptEnv } from '../scriptRender';
+import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
-import { RefPlan, buildCommandLineWithRefs, planRefs, refField, rewriteScriptRefs } from '../runPlan';
+import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, legacyNativeValueRefusal, planRefs, refField, rewriteScriptRefs } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
 import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
@@ -20,6 +20,7 @@ import { sendGuarded } from '../terminalGuard';
 import { EntryTerminalKey, entryTerminalKeyOf, entryTerminalTitle, maskedRunTitle } from '../terminalTitles';
 import { registerFolderRun } from './folderRunCommand';
 import { trackTerminalActivity } from '../terminalActivityTracker';
+import { commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
 import { DependencyRunRequest, dependencyRequest, runDependenciesFirst, withSshSteps } from '../dependencyRunHost';
 import { EntityMetadata } from '../types';
@@ -155,7 +156,7 @@ async function runEntryLine(host: RunCommandsHost, entry: Entry): Promise<void> 
 
 /** An entry with no link: today's road, unchanged — this window's terminal for its own *Runs on*. */
 async function runLocalLine(host: RunCommandsHost, entry: Entry, line: string): Promise<void> {
-  if (await passGates(host, entry, line, windowRefusal(entry))) {
+  if (await passGates(host, entry, commandTrustText(line, entry.details.terminalOs), windowRefusal(entry))) {
     await typeIntoEntryTerminal(entry, line);
   }
 }
@@ -238,7 +239,7 @@ async function passScriptGates(host: RunCommandsHost, ready: ReadyScript): Promi
   const trust = host.context.globalState;
   const { entry, script } = ready;
   return (
-    (await confirmTrusted(trust, entry.id, entry.name, script)) &&
+    (await confirmTrusted(trust, entry.id, entry.name, scriptTrustText(script, entry.details.scriptVars, ready.language))) &&
     (await printsConfirmed(host, ready)) &&
     (await runDependenciesFirst(chainRequest(host, entry))).ready
   );
@@ -376,7 +377,8 @@ function scriptJob(entry: Entry): SecretsJob | undefined {
   if (plan.kind === 'unsupported') {
     return void vscode.window.showInformationMessage(plan.reason);
   }
-  return { entry, body, script: { plan, language }, shell: pinnedShell().shellPath };
+  // `body` is the text the trust record covers: the script AND the language that reads it and the variables it is given (`scriptTrustText`).
+  return { entry, body: scriptTrustText(body, entry.details.scriptVars, language), script: { plan, language }, shell: pinnedShell().shellPath };
 }
 
 function commandJob(entry: Entry): SecretsJob | undefined {
@@ -384,7 +386,16 @@ function commandJob(entry: Entry): SecretsJob | undefined {
   if (resolved.kind !== 'ready') {
     return sayNotReady(entry, resolved, `"${entry.name}" has nothing to run yet — open Edit and fill in the command.`);
   }
-  return { entry, body: resolved.line, parts: resolved.parts, shell: hasOs(entry.details.terminalOs) ? pinnedShell().shellPath : vscode.env.shell };
+  const shell = hasOs(entry.details.terminalOs) ? pinnedShell().shellPath : vscode.env.shell;
+  // cmd.exe expands `%NAME%` before it parses the line, so a secret in it is syntax: the cmd family never reads a reference (review 2026-12-06).
+  const cmd = cmdReaderRefusal(entry.name, process.platform, shell);
+  return cmd === undefined ? { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell } : void warn(cmd);
+}
+
+/** The shell of a job as `isLegacyPowerShell` reads it: its path, and the `pwsh` version when it is the pinned shell (the one whose version is known). */
+function readerOf(job: SecretsJob): { shellPath: string | undefined; pwshVersion?: string } {
+  const pinned = pinnedShell();
+  return job.shell === pinned.shellPath && pinned.pwshVersion !== undefined ? { shellPath: job.shell, pwshVersion: pinned.pwshVersion } : { shellPath: job.shell };
 }
 
 interface ResolvedRefs {
@@ -398,7 +409,7 @@ interface ResolvedRefs {
 async function resolvedRefs(host: RunCommandsHost, job: SecretsJob): Promise<ResolvedRefs | undefined> {
   const scriptEnv = scriptEnvOf(job);
   const plan = planRefs(searchedTexts(job, scriptEnv));
-  return plan.refs.length === 0 ? void warn(NO_REFERENCE(job.entry.name)) : resolvedValues(host, plan, scriptEnv);
+  return plan.refs.length === 0 ? void warn(NO_REFERENCE(job.entry.name)) : resolvedValues(host, job, plan, scriptEnv);
 }
 
 /** What a run with no reference says, before anything is prepared or asked (said by both roads). */
@@ -407,9 +418,14 @@ export function NO_REFERENCE(name: string): string {
 }
 
 /** Every reference read from the vault, or `undefined` having said why. */
-async function resolvedValues(host: RunCommandsHost, plan: RefPlan, scriptEnv: ScriptEnv): Promise<ResolvedRefs | undefined> {
+async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined, plan: RefPlan, scriptEnv: ScriptEnv): Promise<ResolvedRefs | undefined> {
   const resolution = await resolveSecretRefs(plan.refs, host.refSource);
-  return resolution.ok ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
+  if (!resolution.ok) {
+    return void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
+  }
+  // The values are known here, so a value the reader would split is refused before anything starts (a command's arguments only).
+  const legacy = job !== undefined && job.script === undefined ? legacyNativeValueRefusal(job.entry.name, Object.values(resolution.values), readerOf(job)) : undefined;
+  return legacy === undefined ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(legacy);
 }
 
 /** A script's own variables travel the way they always have; a command has none (empty, never absent). */
@@ -558,7 +574,7 @@ async function trustedThenSpawned(run: SecretsOverSsh, sessions: OwnedSessions):
   if (launches === undefined || !(await trustedOnItsLine(run))) {
     return;
   }
-  const resolved = await resolvedValues(run.host, run.refs, { env: {}, body: '' });
+  const resolved = await resolvedValues(run.host, undefined, run.refs, { env: {}, body: '' });
   if (resolved !== undefined) {
     maskedOverSsh(sessions, run, launches, resolved);
   }

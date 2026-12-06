@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { asOsName, entryShell, hasPowerShellSingleQuote, hostShell, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily } from '../hostShell';
+import { WSL_COMPOSED_SHELL, asOsName, composedShellFor, entryShell, hasPowerShellSingleQuote, hostShell, isLegacyPowerShell, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily, windowKind } from '../hostShell';
 
 /**
  * Which shell parses a composed line (issue #103). The defect was a line for one shell typed into
@@ -181,4 +181,38 @@ test('a NEW entry starts on the OS of the window\'s terminal — none in another
 test('pwsh 7 is pinned when this Windows has it — a person\'s && works there, not in 5.1', () => {
   assert.equal(hostShell('win32', () => false, true).shellPath, 'pwsh.exe');
   assert.equal(hostShell('win32', () => false).shellPath, 'powershell.exe');
+});
+
+// ---- security review 2026-12-06: findings 5 and 6 ----------------------------------------------------------------------------
+
+test('T5 a composed line is pinned to /bin/sh in a WSL window, to the native shell in a local one, and to nothing in another computer\'s', () => {
+  const local = hostShell('win32', () => false);
+  assert.equal(composedShellFor('local', local), 'powershell.exe');
+  assert.equal(composedShellFor('wsl', local), WSL_COMPOSED_SHELL);
+  assert.equal(WSL_COMPOSED_SHELL, '/bin/sh');
+  assert.equal(composedShellFor('other', local), undefined);
+  assert.equal(composedShellFor(windowKind('wsl'), local), '/bin/sh');
+  assert.equal(composedShellFor(windowKind(undefined), local), 'powershell.exe');
+  assert.equal(composedShellFor(windowKind('ssh-remote+host'), local), undefined);
+});
+
+test('T6 Windows PowerShell 5.1 and a pwsh older than 7.3 read a native argument the legacy way; a newer or unknown pwsh does not', () => {
+  assert.equal(isLegacyPowerShell({ shellPath: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }), true);
+  assert.equal(isLegacyPowerShell({ shellPath: 'powershell' }), true);
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.2.24' }), true);
+  assert.equal(isLegacyPowerShell({ shellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', pwshVersion: '7.0.0' }), true);
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '6.2.4' }), true);
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.3.0' }), false);
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.4.6' }), false);
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '8.0.1' }), false);
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe' }), false, 'a version nobody read is not guessed');
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: 'garbage' }), false);
+  assert.equal(isLegacyPowerShell({ shellPath: '/bin/bash', pwshVersion: '7.0.0' }), false, 'only a pwsh has a pwsh version');
+  assert.equal(isLegacyPowerShell({ shellPath: undefined }), false);
+});
+
+test('T6 hostShell carries the version of the pwsh it names, and only of a pwsh', () => {
+  assert.deepEqual(hostShell('win32', () => false, true, '7.4.6'), { shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.4.6' });
+  assert.deepEqual(hostShell('win32', () => false, true), { shellPath: 'pwsh.exe', family: 'powershell' });
+  assert.deepEqual(hostShell('win32', () => false, false, '7.4.6'), { shellPath: 'powershell.exe', family: 'powershell' });
 });

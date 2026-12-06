@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { MAX_STREAM_BYTES } from './brokerProtocol';
 import { notStarted } from './requestLife';
+import { spawnProgram } from './programLookup';
 
 /**
  * Running one `ssh` for an agent. The part that cannot be unit tested honestly
@@ -129,9 +130,16 @@ export function runBounded(
       return;
     }
     const startedAt = Date.now();
+    // CWE-426: a bare program name started without a shell is looked for in the CURRENT folder first on Windows, so it becomes its
+    // absolute path out of PATH here, once, for every caller (`programLookup.spawnProgram`); never the bare name.
+    const program = spawnProgram(command, shell, options.env);
+    if ('missing' in program) {
+      reject(Object.assign(new Error(`spawn ${program.missing} ENOENT: it is not in a folder of PATH`), { code: 'ENOENT' }));
+      return;
+    }
     let child;
     try {
-      child = spawn(command, args, {
+      child = spawn(program.program, args, {
         shell,
         env: options.env,
         cwd: options.cwd,

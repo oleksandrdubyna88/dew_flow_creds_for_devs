@@ -7,7 +7,8 @@ import { scriptRunAction, terminalRunAction } from '../agentUseActions';
 import type { BridgeContext } from '../bridgeContext';
 import { MAX_SERVER_SCRIPT_BYTES, SITE_CHANGED, serverScriptCommand } from '../bridgedRun';
 import { BRIDGE_USE_REFUSED } from '../bridgeScope';
-import { commandFingerprint } from '../commandTrust';
+import { commandFingerprint, commandTrustText } from '../commandTrust';
+import { scriptTrustText } from '../scriptRender';
 import { resolveCommand } from '../commandLine';
 import { loginShellCommand } from '../remoteLaunch';
 import { REFERENCE_ON_SERVER, VARIABLES_ON_SERVER } from '../runSite';
@@ -140,6 +141,9 @@ const errorOf = (result: UseActionResult): { code: string; message: string } => 
 const outOf = (result: UseActionResult): { exitCode: number | null; stdout: string; stderr: string } => result.body as { exitCode: number | null; stdout: string; stderr: string };
 
 const lineOf = (entry: EntityMetadata): string => (resolveCommand(entry) as { line: string }).line;
+/** What the approval of an entry is keyed on: a script by its body, language and variable names; a line by itself and its recorded system. */
+const trustOf = (entry: EntityMetadata): string =>
+  entry.isScript === true ? scriptTrustText(entry.script as string, entry.scriptVars, entry.scriptLanguage) : commandTrustText(lineOf(entry), entry.terminalOs);
 
 // ---- the server -----------------------------------------------------------------------------------------------------------------
 
@@ -147,7 +151,7 @@ const VPN_UP: EntityMetadata = { id: 'vpn-up', name: 'vpn-up', isTerminal: true,
 
 test('S4-1: a trusted line with no reference runs on the server: the bridge\'s own entry, the line as its one remote command, no input, no value of the vault', async () => {
   const w = world([VPN_UP]);
-  w.trust(VPN_UP.id, lineOf(VPN_UP));
+  w.trust(VPN_UP.id, trustOf(VPN_UP));
   assert.deepEqual(w.terminal.validate({}, targetOf(VPN_UP)), { ok: true });
   assert.equal(w.terminal.bridgedSite?.(targetOf(VPN_UP)), 'server', 'the dialog says: It runs on that server.');
 
@@ -173,7 +177,7 @@ const PY_SCRIPT: EntityMetadata = { id: 'py', name: 'report', isScript: true, is
 
 test('S4-2: a script runs on the server with its body on standard input, the interpreter of Ubuntu (python3), and no word of the body on the command line', async () => {
   const w = world([PY_SCRIPT]);
-  w.trust(PY_SCRIPT.id, PY_SCRIPT.script as string);
+  w.trust(PY_SCRIPT.id, trustOf(PY_SCRIPT));
   assert.equal(w.script.bridgedSite?.(targetOf(PY_SCRIPT)), 'server');
 
   const result = await w.script.run(ctxOf(w.script, PY_SCRIPT), {});
@@ -207,7 +211,7 @@ test('S4-3b: the runner writes `input` to the child and closes it; without it th
 test('S4-4: a script longer than the bound is not sent, and nothing runs', async () => {
   const long: EntityMetadata = { ...PY_SCRIPT, id: 'long', script: `print(1)\n${'#'.repeat(MAX_SERVER_SCRIPT_BYTES)}` };
   const w = world([long]);
-  w.trust(long.id, long.script as string);
+  w.trust(long.id, trustOf(long));
   const result = await w.script.run(ctxOf(w.script, long), {});
   assert.equal(errorOf(result).code, 'not_supported');
   assert.equal(w.ssh.length, 0);
@@ -219,7 +223,7 @@ const WITH_REF: EntityMetadata = { id: 'deploy', name: 'deploy', isTerminal: tru
 
 test('S4-5: a line with a creds:// reference and "Runs on" not set is refused before any dialog, and at the run nothing reaches the server', async () => {
   const w = world([WITH_REF]);
-  w.trust(WITH_REF.id, lineOf(WITH_REF));
+  w.trust(WITH_REF.id, trustOf(WITH_REF));
   assert.deepEqual(w.terminal.validate({}, targetOf(WITH_REF)), { ok: false, code: 'denied', message: REFERENCE_ON_SERVER('deploy') });
   assert.equal(w.terminal.bridgedSite?.(targetOf(WITH_REF)), undefined, 'no site for a dialog that never opens');
 
@@ -231,7 +235,7 @@ test('S4-5: a line with a creds:// reference and "Runs on" not set is refused be
 test('S4-6: a script that injects a variable is refused on the server row, and the variable never travels', async () => {
   const withVar: EntityMetadata = { ...PY_SCRIPT, id: 'withvar', scriptLanguage: 'bash', script: 'echo "${TOKEN}"', scriptVars: [{ name: 'TOKEN', value: VAR_VALUE }] };
   const w = world([withVar]);
-  w.trust(withVar.id, withVar.script as string);
+  w.trust(withVar.id, trustOf(withVar));
   assert.deepEqual(w.script.validate({}, targetOf(withVar)), { ok: false, code: 'denied', message: VARIABLES_ON_SERVER('report') });
   const result = await w.script.run({ ...ctxOf(w.script, withVar), site: 'server' }, {});
   assert.equal(errorOf(result).message, VARIABLES_ON_SERVER('report'));
@@ -241,7 +245,7 @@ test('S4-6: a script that injects a variable is refused on the server row, and t
 test('S4-6b: a script whose body holds a creds:// reference is refused with the script\'s sentence (its form has no "Runs on" to set)', async () => {
   const withRef: EntityMetadata = { ...PY_SCRIPT, id: 'withref', scriptLanguage: 'bash', script: `echo ${REF}` };
   const w = world([withRef]);
-  w.trust(withRef.id, withRef.script as string);
+  w.trust(withRef.id, trustOf(withRef));
   assert.deepEqual(w.script.validate({}, targetOf(withRef)), { ok: false, code: 'denied', message: REFERENCE_ON_SERVER('report', 'script') });
   const result = await w.script.run({ ...ctxOf(w.script, withRef), site: 'server' }, {});
   assert.equal(errorOf(result).message, REFERENCE_ON_SERVER('report', 'script'));
@@ -250,7 +254,7 @@ test('S4-6b: a script whose body holds a creds:// reference is refused with the 
 
 test('S4-7: an entry whose "Runs on" changed while the dialog stood runs nowhere: the site the dialog said is checked again', async () => {
   const w = world([VPN_UP]);
-  w.trust(VPN_UP.id, lineOf(VPN_UP));
+  w.trust(VPN_UP.id, trustOf(VPN_UP));
   const ctx = ctxOf(w.terminal, VPN_UP);
   assert.equal(ctx.site, 'server');
   (w.nodes.get(VPN_UP.id) as TreeNode).details = { ...VPN_UP, terminalOs: 'windows' };
@@ -293,7 +297,7 @@ const ON_LAPTOP: EntityMetadata = { id: 'win', name: 'sign-in', isTerminal: true
 
 test('S4-9: "Runs on" Windows runs here: the value in the child\'s environment only, printed in two chunks and masked, never on its command line', async () => {
   const w = world([ON_LAPTOP]);
-  w.trust(ON_LAPTOP.id, lineOf(ON_LAPTOP));
+  w.trust(ON_LAPTOP.id, trustOf(ON_LAPTOP));
   assert.deepEqual(w.terminal.validate({}, targetOf(ON_LAPTOP)), { ok: true });
   assert.equal(w.terminal.bridgedSite?.(targetOf(ON_LAPTOP)), 'laptop');
 
@@ -314,7 +318,7 @@ test('S4-10: a reference the bridge\'s scope no longer serves launches nothing: 
   const w = world([]);
   const entry: EntityMetadata = { ...ON_LAPTOP, id: 'revoked', command: `touch ${marker(w.dir)}; echo ${REF}` };
   w.nodes.set(entry.id, node(entry));
-  w.trust(entry.id, lineOf(entry));
+  w.trust(entry.id, trustOf(entry));
   const ctx = ctxOf(w.terminal, entry);
   w.inScope.delete('db'); // the person narrowed the scope while the dialog stood
 
@@ -332,7 +336,7 @@ test('S4-11: a script on this computer: its variable and its reference in the ch
     script: `echo "var=\${TOKEN}"\necho "ref=${REF}"`, scriptVars: [{ name: 'TOKEN', value: VAR_VALUE }],
   };
   const w = world([entry]);
-  w.trust(entry.id, entry.script as string);
+  w.trust(entry.id, trustOf(entry));
   assert.equal(w.script.bridgedSite?.(targetOf(entry)), 'laptop');
 
   const result = await w.script.run(ctxOf(w.script, entry), {});
