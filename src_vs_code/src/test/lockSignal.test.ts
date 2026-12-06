@@ -247,7 +247,7 @@ test('G12b REAL files: a draft beside the stamp is never read — a half-written
 test('G12c REAL files: a stamp that cannot be read is "unreadable", and a missing folder is only "no stamp"', () => {
   const dir = ownedDir(scope, 'locksig-broken');
   const reasons: string[] = [];
-  const b = new LockSignal(nodeLockSignalFs(), lockStampFile(dir), (reason) => reasons.push(reason));
+  const b = new LockSignal(nodeLockSignalFs(() => undefined), lockStampFile(dir), (reason) => reasons.push(reason));
   assert.equal(b.look(), 'no', 'no folder and no stamp: nothing was ever locked here');
   assert.equal(reasons.length, 0);
 
@@ -263,11 +263,33 @@ test('G12c REAL files: a stamp that cannot be read is "unreadable", and a missin
 test('G12d REAL files: a publish into a place that cannot be written throws and leaves no draft', () => {
   const dir = ownedDir(scope, 'locksig-nowrite');
   fs.writeFileSync(path.join(dir, 'lock-signal'), 'a file where the folder should be');
-  const a = new LockSignal(nodeLockSignalFs(), lockStampFile(dir));
+  const left: string[] = [];
+  const a = new LockSignal(nodeLockSignalFs((problem) => left.push(problem)), lockStampFile(dir));
 
   assert.throws(() => a.publish());
 
   assert.deepEqual(fs.readdirSync(dir), ['lock-signal']);
+  assert.deepEqual(left, [], 'no draft was made, so none was left');
+});
+
+test('G12e REAL files: a draft the failed publish could not remove is said to the window, and the publish still throws its own error', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+  const dir = ownedDir(scope, 'locksig-stuck');
+  const left: string[] = [];
+  const a = lockSignalIn(dir, undefined, (problem) => left.push(problem));
+  const folder = path.dirname(lockStampFile(dir));
+  fs.mkdirSync(folder, { recursive: true });
+  const draft = path.join(folder, `stamp.${process.pid}.tmp`);
+  fs.writeFileSync(draft, 'an older draft');
+  fs.chmodSync(folder, 0o500);
+
+  try {
+    assert.throws(() => a.publish(), (error: NodeJS.ErrnoException) => error.syscall === 'rename');
+  } finally {
+    fs.chmodSync(folder, 0o700);
+  }
+
+  assert.equal(left.length, 1, JSON.stringify(left));
+  assert.ok(left[0].includes(draft), left[0]);
 });
 
 test('G13 a draft a killed window left is removed when it is older than a minute; a fresh one is left alone', () => {

@@ -23,11 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   windows of the VS Code window it was made in: after you locked one window, a window opened in another with *Allow for
   10 minutes* or *Allow longer…* (up to 12 hours) still signed without asking. Now every lock — *Lock Vaults*, idle
   auto-lock, an administrator's deactivation — ends them in every VS Code window of the same profile on this computer.
-  The next signature there asks again, and a signature a window had already allowed but not yet made is refused. The
+  The next signature there asks again, and a request a window had already allowed is refused when the lock comes before
+  its last check. The
   other window says so once, and an answer given across the lock is allowed once and opens no window. The other
   windows' vaults are not locked, and the keys stay in the agent. **After this update, reload every VS Code window:** a
-  window still running the older version neither tells the others nor hears them. Limits: a signature that is being
-  made at the instant of the lock still completes; the promise is for VS Code's storage folder on a local disk — on a
+  window still running the older version neither tells the others nor hears them. Limits: a request that has already
+  passed its last check when the lock is published may still complete; the promise is for VS Code's storage folder on a local disk — on a
   network or synced one another window may notice it late; *Ask for Every Use Again* still ends a key's windows only in
   the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. When a
   window cannot write or read the shared signal it says so — one that cannot read it keeps no signing window open (#270).

@@ -60,7 +60,7 @@ export class BridgeOptIns {
 
   private write(list: readonly OptIn[]): void {
     try {
-      replaceFileSync(this.file, JSON.stringify(list));
+      replaceFileSync(this.file, JSON.stringify(list), (problem) => this.warn(`the list of bridges to restore: ${problem}`));
     } catch (error) {
       this.warn(`the list of bridges to restore could not be written: ${(error as Error).message}`);
     }

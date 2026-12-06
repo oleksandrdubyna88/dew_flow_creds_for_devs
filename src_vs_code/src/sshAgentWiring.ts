@@ -75,11 +75,12 @@ export function connectAgentToLock(
  * The agent hears the other VS Code windows of the profile (#270): the holder of its signing windows asks the lock
  * signal before every read of its book. A signal that cannot be read is said once per episode; the holder keeps no
  * window meanwhile. A deleted assignment is a window that outlives a lock made elsewhere — `sshAgentLockElsewhere.test.ts`.
+ * A draft a failed publish could not take away is a line in the agent log, beside the warning `connectAgentToLock` gives.
  */
 export function connectAgentToOtherWindows(storageDir: string, sshAgent: Pick<SshAgentManager, 'lockedElsewhere' | 'warn'>): LockSignal {
-  const signal = lockSignalIn(storageDir, (reason) =>
-    sshAgent.warn(`whether the vault was locked in another VS Code window cannot be read: ${reason}`, lockSignalUnreadableWarning(reason)),
-  );
+  const unreadable = (reason: string): void =>
+    sshAgent.warn(`whether the vault was locked in another VS Code window cannot be read: ${reason}`, lockSignalUnreadableWarning(reason));
+  const signal = lockSignalIn(storageDir, unreadable, (problem) => sshAgent.warn(`the lock signal: ${problem}`));
   sshAgent.lockedElsewhere = () => signal.look();
   return signal;
 }

@@ -26,7 +26,8 @@ import { replaceFileSync } from './replaceFile';
  * <p>The atomic operation is `rename` within one folder: the stamp is replaced, never half-written, so a reader sees
  * the old id or the new one. This is a SIGNAL and not a lock: nothing is acquired, held or released, and no window
  * waits for another. What is left: (1) a read that started before the rename returned sees the old id — the caller
- * narrows that by looking again in the same step as the thing it guards; (2) a process that runs as the person can put
+ * narrows that by looking once more as the last thing before what it guards, and a lock published after that last
+ * look does not stop what follows it; (2) a process that runs as the person can put
  * the old bytes back; (3) on a network or synced folder a rename may not show to the next read at once.</p>
  *
  * <p>Pure of `vscode`; the file system is a port, so a failure can be planted in a test.</p>
@@ -39,7 +40,7 @@ export interface LockSignalFs {
    * failure is thrown — "cannot read" must never look like "no stamp".
    */
   read(file: string, max: number): string | undefined;
-  /** Replace the file as a whole, never leaving it half-written. Throws when it could not, leaving no draft behind. */
+  /** Replace the file as a whole, never leaving it half-written. Throws when it could not; a draft it could not take away again is said by the adapter. */
   replace(file: string, text: string): void;
 }
 
@@ -130,13 +131,16 @@ export class LockSignal {
   }
 }
 
-/** The real file system: a bounded read through one descriptor, and the shared draft-and-rename write. */
-export function nodeLockSignalFs(): LockSignalFs {
+/**
+ * The real file system: a bounded read through one descriptor, and the shared draft-and-rename write. `onDraftLeft` is
+ * told when a publish that failed could not take its draft away again — beside the failure itself, which is thrown.
+ */
+export function nodeLockSignalFs(onDraftLeft: (problem: string) => void): LockSignalFs {
   return {
     read: readBounded,
     replace: (file, text) => {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      replaceFileSync(file, text);
+      replaceFileSync(file, text, onDraftLeft);
     },
   };
 }
@@ -178,8 +182,12 @@ export function sweepDrafts(folder: string, now: number): void {
 }
 
 /** The signal of one window over the profile's storage folder, as production builds it: old drafts swept first. */
-export function lockSignalIn(storageDir: string, onUnreadable?: (reason: string) => void): LockSignal {
+export function lockSignalIn(
+  storageDir: string,
+  onUnreadable?: (reason: string) => void,
+  onDraftLeft: (problem: string) => void = () => undefined,
+): LockSignal {
   const file = lockStampFile(storageDir);
   sweepDrafts(path.dirname(file), Date.now());
-  return new LockSignal(nodeLockSignalFs(), file, onUnreadable);
+  return new LockSignal(nodeLockSignalFs(onDraftLeft), file, onUnreadable);
 }

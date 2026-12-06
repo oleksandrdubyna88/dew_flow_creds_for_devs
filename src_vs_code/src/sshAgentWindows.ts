@@ -23,7 +23,7 @@ const EXPIRY_LOOK_MS = 5 * 60_000;
 /**
  * How often a holder with a window open looks for a lock made in another VS Code window when nobody reads the book
  * (#270, Q8). It is for the row, the log and the notice only: no signature waits for it — every read of the book looks
- * first, in the same synchronous step as the decision.
+ * first, and the decision follows the look with nothing of this window in between.
  */
 export const LOCK_LOOK_MS = 2_000;
 
@@ -96,7 +96,8 @@ export class SigningWindows {
 
   /**
    * THE read of the book for anything that decides (#270): first, was the vault locked in another VS Code window?
-   * The look and the read are one synchronous step, so no decision is made on a book a lock elsewhere already ended —
+   * The read follows the look with nothing of this window in between, so no decision is made on a book that a lock
+   * published BEFORE the look had ended (a lock published after the look is found by the next one) —
    * and because the manager reaches the book only through this holder, every decision is covered by construction:
    * the cover at arrival and after a wait, a prompt's ticket, the grant, the row. `sshAgentWindows.test.ts` (K5)
    * scans this class for any other read.
@@ -143,13 +144,15 @@ export class SigningWindows {
   }
 
   /**
-   * THE SECOND LOOK (#270): may the signature of this request still be made? Asked in the same synchronous step as
-   * the signature. A request a window covered is refused when a lock — in another VS Code window or in this one —
-   * came after the cover: between the two the server awaited, and a lock is one rename away. A request no window
-   * covered was allowed by a person, for one signature, and is not held to the epoch (#197 O3).
+   * THE SECOND LOOK, the gate's last check (#270): may the signature of this request still be made? Asked as the last
+   * thing before the signature. A request a window covered is refused when a lock — in another VS Code window or in
+   * this one — was published after the cover and before this check: between the two the server awaited, and a lock is
+   * one rename away. A request no window covered was allowed by a person, for one signature, and is not held to the
+   * epoch (#197 O3).
    *
-   * <p>What is left after this is the synchronous signature itself: a lock published while it is being made does not
-   * stop it. That was always true of a lock in one window; no cross-process lock is built for it.</p>
+   * <p>What is left: a request that has already passed this check may still complete — another window is another
+   * process and can publish its lock after the check. No cross-process lock is built for it and no time is promised;
+   * a lock in one window never stopped a signature already being made either.</p>
    */
   uncrossed(request: object): boolean {
     const epoch = this.coveredIn.get(request);

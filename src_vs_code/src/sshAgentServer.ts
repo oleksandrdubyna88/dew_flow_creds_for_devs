@@ -66,10 +66,11 @@ export interface SshAgentServerOptions {
    */
   confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number): Promise<boolean>;
   /**
-   * The gate's last word (#270), asked SYNCHRONOUSLY in the same step as the signature, after `confirm` said yes and
-   * after every `await`: may this request — `data` is the very buffer `confirm` was handed — still be signed? `false`
-   * when a window had covered it and the vault was locked, in this VS Code window or another, before the signature.
-   * Optional: a server with no such gate signs what `confirm` allowed.
+   * The gate's LAST CHECK (#270), asked synchronously after `confirm` said yes and after every `await`, as the last
+   * thing before the signature: may this request — `data` is the very buffer `confirm` was handed — still be signed?
+   * `false` when a window had covered it and a lock, in this VS Code window or another, was published before this
+   * check. A request that has passed it may still complete. Optional: a server with no such gate signs what
+   * `confirm` allowed.
    */
   stillAllowed?(key: AgentKey, data: Buffer): boolean;
   /** One line per request, for the audit channel. */
@@ -254,9 +255,13 @@ export class SshAgentServer {
   }
 
   /**
-   * The gate's last word and the signature, as ONE synchronous step (#270): nothing — no timer, no other request, no
-   * message from another VS Code window — can run between the two. A lock published while `key.sign` is running does
-   * not stop that signature; that is the whole of what is left, and it was always true of a lock in one window.
+   * The gate's last check, then the signature (#270). A request that has NOT passed the last check when a lock is
+   * published is refused; one that has already passed it may still complete.
+   *
+   * <p>Nothing of THIS window runs between the two — no `await`, no timer, no other request. Another VS Code window is
+   * another process: it can publish its lock after the check and before or during `key.sign`, and that signature is
+   * still made. No lock across processes is built for it, and no time is promised for the gap. The same was always
+   * true of a lock in one window and a signature already being made.</p>
    */
   private signUnlessLocked(key: AgentKey, request: SignRequest): Buffer {
     if (this.options.stillAllowed?.(key, request.data) === false) {

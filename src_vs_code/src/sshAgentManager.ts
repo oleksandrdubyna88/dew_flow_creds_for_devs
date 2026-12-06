@@ -157,8 +157,8 @@ export class SshAgentManager implements vscode.Disposable {
     this.reconciler = new KeyReconciler(this, this.storage, (line) => this.voice.log(line), (text) => this.voice.tell(text));
   }
 
-  /** The wiring's warnings about the lock signal (#270), through the agent's one voice: a line in the log and a message. */
-  warn(line: string, text: string): void {
+  /** The wiring's warnings about the lock signal (#270), through the agent's one voice: a line in the log and, with a `text`, a message. */
+  warn(line: string, text?: string): void {
     this.voice.warn(line, text);
   }
 
@@ -418,7 +418,7 @@ export class SshAgentManager implements vscode.Disposable {
       keys: () => this.servedNow(),
       // The flags travel with the request: they decide which digest an RSA key signs with (`signsWithSha1`).
       confirm: (key, purpose, data, signal, flags) => this.confirm(key, purpose, data, signal, flags),
-      // The second look (#270): a request a window covered is refused when a lock, here or elsewhere, came before its signature.
+      // The last check (#270): a request a window covered is refused when a lock, here or elsewhere, was published before this check.
       stillAllowed: (_key, data) => this.windows.uncrossed(data),
       log: (message) => this.voice.log(message),
     });
@@ -501,7 +501,7 @@ export class SshAgentManager implements vscode.Disposable {
   /**
    * The window that covers this request at `now`, if any. The scopes are asked at EVERY check — arrival and after a
    * wait: a login window counts only for a `login` claim, and only while `loginLive()` and auto-lock is on. The holder
-   * remembers the request it covered, so the signature is refused when a lock comes before it is made (#270, `uncrossed`).
+   * remembers the request it covered, so the request is refused when a lock is published before its last check (#270, `uncrossed`).
    */
   private coveringAt(arrival: Arrival, now: number, nowMono: number): { scope: WindowScope; window: OpenWindow } | undefined {
     const scopes = this.scopes(arrival.claim === 'login' && this.loginLive());

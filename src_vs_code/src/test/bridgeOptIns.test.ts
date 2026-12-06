@@ -38,6 +38,25 @@ test('D8: a write that fails is told and stops nothing', () => {
   assert.deepEqual(optIns.list(), []);
 });
 
+test('D8: a draft the failed write could not remove is told too, before the write\'s own failure (#270)', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+  const dir = ownedDir(scope, 'optins-stuck');
+  const warned: string[] = [];
+  const optIns = new BridgeOptIns(dir, (message) => warned.push(message));
+  const draft = path.join(dir, `${OPT_INS_FILE}.${process.pid}.tmp`);
+  fs.writeFileSync(draft, 'an older draft');
+  fs.chmodSync(dir, 0o500);
+
+  try {
+    optIns.add({ accountId: 'a', serverId: 's1' });
+  } finally {
+    fs.chmodSync(dir, 0o700);
+  }
+
+  assert.equal(warned.length, 2, JSON.stringify(warned));
+  assert.ok(warned[0].includes(draft) && /could not be removed/.test(warned[0]), warned[0]);
+  assert.match(warned[1], /^the list of bridges to restore could not be written: .*EACCES/);
+});
+
 test('D8: the restore brings back each kept bridge in the background, leaves one this window keeps, and skips one whose entry is not readable yet', async () => {
   const restored: string[] = [];
   const logs: string[] = [];

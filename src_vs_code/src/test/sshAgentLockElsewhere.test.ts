@@ -280,6 +280,26 @@ test('X11 A cannot write the stamp: its own windows still end, it warns once wit
   assert.equal(B.w.dialogs.length, 1, 'B heard a lock that was never published');
 });
 
+test('X11b the same with a draft A cannot take away again: the agent log names the draft, and the person gets the one warning', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const { A } = await twoWindows(t, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, {});
+  await sign(A);
+  const folder = path.dirname(lockStampFile(A.storageRoot));
+  fs.mkdirSync(folder, { recursive: true });
+  const draft = path.join(folder, `stamp.${process.pid}.tmp`);
+  fs.writeFileSync(draft, 'an older draft'); // a draft that exists can be written where nothing can be renamed or removed
+  fs.chmodSync(folder, 0o500);
+  t.after(() => fs.chmodSync(folder, 0o700));
+
+  A.vaultKeys.lock();
+
+  assert.equal(A.w.warnings.length, 1, JSON.stringify(A.w.warnings));
+  assert.match(A.w.warnings[0], /could not be told \(.*EACCES.*rename/, 'the person is told the publish\'s own failure');
+  const said = A.w.logs.filter((line) => line.includes('could not be removed'));
+  assert.equal(said.length, 1, JSON.stringify(A.w.logs));
+  assert.match(said[0], /the lock signal: the draft .* could not be removed: .*EACCES/);
+  assert.ok(said[0].includes(draft), said[0]);
+});
+
 test('X12 B cannot read the stamp: it keeps no window, says so once per episode, and a repaint starts no second repaint', async (t) => {
   const { B } = await twoWindows(t, {}, { answers: [ALLOW_WINDOW, ALLOW_WINDOW, ALLOW_ONCE, ALLOW_WINDOW] });
   await sign(B);

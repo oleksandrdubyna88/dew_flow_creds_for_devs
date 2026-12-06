@@ -46,7 +46,7 @@
 // Leg 0 (E3.S2) shows that a master connection outlives the stop of its listener and carries one more command, and the section ends with the record of identities of what ran.
 //
 // Section 12 (every platform, no sshd; `itestLockElsewhere.cjs`) is #270 with two real PROCESSES over one storage folder: a lock in window A (a
-// child) ends window B's signing window, fences a prompt open across it, and refuses a covered request whose signature was not yet made.
+// child) ends window B's signing window, fences a prompt open across it, and refuses a covered request that had not passed its last check.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');

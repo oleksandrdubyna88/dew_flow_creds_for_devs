@@ -38,10 +38,13 @@ export class SshAgentVoice {
     }
   }
 
-  /** A warning with no button, and its line in the log (#270) — the message is not shown once the window is gone. */
-  warn(line: string, text: string): void {
+  /**
+   * A line in the log and, with a `text`, a warning with no button (#270) — the message is not shown once the window
+   * is gone. Without a `text` only the log is written: a second failure beside one the person is already told of.
+   */
+  warn(line: string, text?: string): void {
     this.log(line);
-    if (!this.closed) {
+    if (text !== undefined && !this.closed) {
       void vscode.window.showWarningMessage(text);
     }
   }

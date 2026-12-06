@@ -10,9 +10,10 @@
 //   1. B signs with "Allow for 10 minutes"; signs again silently; A locks; B's third signature ASKS.
 //   2. A prompt stays open in B across a second lock in A and is then answered "Allow for 10 minutes": signed once, and
 //      the next signature asks — no window opened.
-//   3. THE CONTROLLED RACE: a request in B is covered by a window; right after that first read — before the server makes
-//      the signature — A's lock is run to its END, synchronously. The real client must FAIL, with no prompt, and B's log
-//      must say the vault was locked before the signature was made (the second look, `SigningWindows.uncrossed`).
+//   3. THE CONTROLLED RACE: a request in B is covered by a window; right after that first read — before the server's
+//      last check — A's lock is run to its END, synchronously. The real client must FAIL, with no prompt, and B's log
+//      must say the vault was locked before the signature was made (the last check, `SigningWindows.uncrossed`). A lock
+//      published AFTER that last check is not part of this section: such a request may still complete.
 //
 // What this does not show: two real extension hosts of one VS Code profile. That is the owner's hand check.
 const fs = require('fs');

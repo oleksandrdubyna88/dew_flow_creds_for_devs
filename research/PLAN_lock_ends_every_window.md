@@ -1,6 +1,6 @@
 # PLAN — a vault lock in any VS Code window ends the SSH signing windows of every window (#270)
 
-> Status: **IMPLEMENTED, 2026-12-06.** On `feat/lock-ends-every-window`: not merged, not released. Deviations and the red-first record: `## Changes`. Owed: §10's open boxes (the code gate, the owner's hand check, the owner's answers to §8, the release).
+> Status: **IMPLEMENTED, 2026-12-06.** On `feat/lock-ends-every-window`: not merged, not released. Deviations: `## Changes`; the stories and what each proved: [PLAN_lock_ends_every_window_E1.md](PLAN_lock_ends_every_window_E1.md). Owed: §10's open boxes (the security review, the owner's hand check, the owner's answers to §8, the release).
 > Scope: the extension's SSH agent (`src_vs_code/src`): `lockSignal.ts` (new, no `vscode`), the holder of the window book, the server's second look, the wiring, the texts, the help in five languages, the README. No server, CLI or MCP change.
 
 Issue: [#270](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/270), the open tail of #197
@@ -51,7 +51,7 @@ commit signature, a request the agent cannot name. While B's login window is ope
 every server that accepts it.
 
 **For how long after the lock in A.** A 10-minute window: up to 10 minutes. A login window: until the earliest of its own
-end (1–12 h), B's own lock and B's idle auto-lock (`autoLockMinutes` after the person's last vault use IN B; default 60).
+end (1–12 h), B's own lock and B's idle auto-lock (`autoLockMinutes` after the person's last vault use IN B; default 720).
 The person read *"Vaults locked"* in A and left; nothing on screen says B still signs.
 
 **What it does not get.** The key itself, any other secret, or a new window: a new window still needs a click.
@@ -63,15 +63,16 @@ stays unlocked in B (Q2). (3) *Ask for Every Use Again* stays per window (Q3).
 
 ## 3. What will be true when this is done
 
-- **C1.** In every other window of the same VS Code profile on this computer, a request that has not reached the
-  signature when the lock is published gets none from a window that was open before the lock: one that arrives
-  afterwards asks, and one that such a window had already covered is refused. Only a request already inside the
-  synchronous signature can finish (§4.3, §4.9). No answer to a prompt shown before the lock opens a window. All of
+- **C1.** In every other window of the same VS Code profile on this computer, a request that has not passed the last
+  check when the lock is published is refused a signature from a window that was open before the lock: one that
+  arrives afterwards asks, and one that such a window had already covered is refused. One that has already passed
+  the last check may still complete (§4.3, §4.9). No answer to a prompt shown before the lock opens a window. All of
   it unless the locking window said it could not tell the others (C4).
 - **C2.** The other window does exactly what a local lock does to the agent: every window of every scope ends, the lock
   epoch moves, the keys stay loaded, the next signature asks, and an answer given across the lock is *allowed once, no
   window* (`fenced-lock`). Nothing else in that window changes: its vault, forms and bridges stay as they are.
-- **C3.** The other window's row, log and notice follow within `LOCK_LOOK_MS` (2 s) while it has a window open.
+- **C3.** The other window's row, log and notice follow at its next look: a timer set to `LOCK_LOOK_MS` (2 s) while it
+  has a window open — as late as that timer runs.
 - **C4.** A window that could not publish its lock says so, with the reason. Its own windows have ended all the same.
 - **C5.** A window never ends its windows for: its own lock seen again, the stamp it found at start, a stamp file touched
   with the same bytes, a draft file.
@@ -101,7 +102,8 @@ New module `lockSignal.ts`, no `vscode`, the file system as a port (like `LockFs
 - at construction it reads the stamp once and remembers it: whatever is there is *seen*, never a signal (C5);
 - **publish**: mint a new id, write it to a draft named for this pid, rename it over the stamp (the write of
   `bridgeOptIns.ts:60-64`; S1 extracts that into one shared helper instead of a second copy), remember the id as seen.
-  The folder is `0700`, the file `0600`. A failure is thrown to the caller, and *seen* does not move;
+  The folder is `0700`, the file `0600`. A failure is thrown to the caller as it is, and *seen* does not move; a draft
+  the failed write could not take away again is said beside it (only `ENOENT` is no failure of that cleanup);
 - **look**: read at most 128 bytes, synchronously. The same bytes: *no*. Other bytes, or a file that was seen and is
   gone: *locked*, and the new state is remembered. A file that was never there and is not there: *no*. Any other error:
   *unreadable* (§4.6).
@@ -137,15 +139,16 @@ would be a site to forget. The manager's port is a field the wiring assigns, lik
 answers *no*, because the manager's own tests build it bare and open windows — the guarantee is pinned through
 `wireSshAgent` (X1, X16), the only way production builds a manager.
 
-**The second look, at the signature.** A request a window covers is answered *yes* by `confirm`, and the server signs
+**The second look, the last check.** A request a window covers is answered *yes* by `confirm`, and the server signs
 after its `await` (`sshAgentServer.ts:236-246`). Between that read and the signature another window can publish its lock
-and return. So the server asks once more in the same synchronous step as the signature: a new option, *still allowed?*,
+and return. So the server asks once more as the last thing before the signature: a new option, *still allowed?*,
 called after the key check of `:243` and before `signed`. The holder remembers, per request, the lock epoch of the book
 that covered it, and answers *no* when a fresh read of the book — a second look at the stamp — shows another epoch: the
 request is refused (*REFUSED a signature with "name" — the vault was locked before the signature was made*). A request a
-person answered is not such a request: its one signature stays allowed (C2). After the second look only the synchronous
-signature itself is left. The same is true of a lock inside one window today: `lock()` cannot interrupt a signature that
-is being made.
+person answered is not such a request: its one signature stays allowed (C2). **A request that has not passed the last
+check when the lock is published is refused; one that has already passed it may still complete.** Nothing of B runs
+between the check and the signature, but A is another process and can publish in that gap; no time is promised for
+it. A lock inside one window never interrupted a signature already being made either.
 
 **The timer.** While the book holds a window the holder also looks every `LOCK_LOOK_MS` = 2 s (unref'd, armed and cleared
 by the same `arm()` as the expiry timer, `:94-97`; it reads no clock, so the gate's clock-read accounting is untouched).
@@ -157,8 +160,8 @@ The tests bound the COUNT through the port, never the time.
 
 ### 4.4 What the other window does and says
 
-`endAllWindows` (`sshAgentManager.ts:335-342`) with the reason *"the vaults were locked in another VS Code window"*: the
-same method, so the same meaning as a local lock (C2). The log line *every signing window ended: …* is written when a key
+The holder replaces its book by the rule a local lock uses (`allowWindows.endAllWindows`) and tells the manager's voice
+the reason, *"the vaults were locked in another VS Code window"*: the same rule, so the same meaning as a local lock (C2). The log line *every signing window ended: …* is written when a key
 is loaded, as today. When at least one live window was ended the person is told once, with no button: *"The vault was
 locked in another VS Code window, so the signing windows of {n} key(s) in this window were ended."* (Q6). A window with
 nothing open says nothing.
@@ -187,9 +190,9 @@ sequenceDiagram
 | What | Bound |
 |---|---|
 | A: `lock()` → the stamp on disk | inside the lock event, synchronous; before A's notice |
-| B: a signature a window would have covered | none for a request that arrives after the publish: the look and the decision are one synchronous step |
-| B: a request already covered when the lock is published | refused at the second look, unless it is already inside the synchronous signature (well under a millisecond) |
-| B: an answer to a prompt that was open across the lock | none: the grant reads the book in the same step (`:732`) |
+| B: a signature a window would have covered | a request whose look starts after the publish returned is not covered: B looks, then decides, with nothing of B in between |
+| B: a request already covered when the lock is published | refused at the last check; one that has already passed the last check may still complete |
+| B: an answer to a prompt that was open across the lock | the grant looks first (`:732`): a lock published before that look means no window |
 | B: the row, the log line, the notice | `LOCK_LOOK_MS` (2 s) plus the timer's lateness, while a window is open; else at B's next prompt |
 
 ### 4.6 B is busy, asleep, closed, crashed, older, or cannot read
@@ -233,9 +236,9 @@ Unknown is not false: an unreadable stamp fails closed (§4.6).
 
 ### 4.9 Residuals, named
 
-- **Accepted:** a signature that is being made when the lock is published completes — the synchronous step from the
-  second look to the signature, well under a millisecond. No cross-process lock is built for it; a lock inside one
-  window has the same residue.
+- **Accepted:** a request that has already passed the last check when the lock is published may still complete: A
+  can publish between B's last check and B's signer. No cross-process lock is built for it and no time bound is
+  claimed; a lock inside one window never stopped a signature already being made.
 - A process that runs as the person and writes the storage folder can put the old bytes back (§2).
 - A storage folder on a network or synced file system may not show a rename to the next read at once; the timer narrows
   that to 2 s, and the guarantee of §4.5 is stated for a local folder (the extension host is local: `extensionKind` is
@@ -247,7 +250,7 @@ Unknown is not false: an unreadable stamp fails closed (§4.6).
 | Thing | Size | Who retires it | Interrupted |
 |---|---|---|---|
 | `lock-signal/stamp` | 36 bytes, one file per profile, replaced by every lock | kept forever, 36 bytes | a killed writer leaves the old stamp: no signal was sent, and that window is gone with its lock |
-| `lock-signal/stamp.<pid>.tmp` | 36 bytes, at most one per live pid | the rename; on failure the writer removes it | a draft older than 60 s is removed when a window starts (one listing of a folder that holds two files) |
+| `lock-signal/stamp.<pid>.tmp` | 36 bytes, at most one per live pid | the rename; on failure the writer removes it, or says in the agent log that it could not | a draft older than 60 s is removed when a window starts (one listing of a folder that holds two files) |
 | the look timer | one per window, only while a signing window is open | cleared by `arm()` with the last window and by `dispose()` | dies with the process |
 
 ## 5. Build order
@@ -413,10 +416,11 @@ No answer had arrived when the build ended: every row below is built at its defa
       on the same branch, and R-c passes over all of them.
 - [ ] The owner's hand check of §6.5 is done on Windows and on Linux or WSL — **owed, both**.
 - [ ] The `coai` gate: `review_plan` advanced before S1 (one reviewer answered, codex; two findings, both accepted and
-      built). **Owed:** `review_code` on the finished branch and `/security-review` — neither ran in the build session.
+      built); `review_code` passed on 74215341 (four findings, all accepted: Changes 1, 10, 11 and the re-review).
+      **Open:** the security review (run by the coordinating session) and its findings.
 - [ ] The open questions of §8 were put to the owner by the coordinating session; **no answer yet** — the build stands at
       the defaults.
-- [x] This plan is promoted to `research/` with its deviations (no stories document, Changes 1), and
+- [x] This plan and its stories document are in `research/` with their deviations, and
       `node .agents/conventions/tools/plan-lifecycle.mjs` passes.
 - [ ] **The release.** The change ships in the next extension release, cut by the session after the merge and batched
       with the other fixes merged by then (`task-lifecycle.md` §3; the tag `extension-vX.Y.Z` through the release pull
@@ -430,7 +434,7 @@ No answer had arrived when the build ended: every row below is built at its defa
 Before approval (the coai plan gate on a92c336d, codex only): the second look of §4.3 and the release box of §10.
 The build's deviations, one line each; none changes §3 or a default of §8:
 
-1. **No stories document.** The one epic was built from §5 directly; `PLAN_lock_ends_every_window_E1.md` was never written.
+1. **The stories document was written after the build**, as its record, not before it: [PLAN_lock_ends_every_window_E1.md](PLAN_lock_ends_every_window_E1.md).
 2. **A window that could not read the stamp when it started treats the first stamp it can read as a lock** (G7c). §4.1 did not say; this is Q5's direction.
 3. **The rig is `src/test/vaultLockRig.ts`**, taken out of `vaultKeysLock.test.ts`; `unloadRig.ts` was not widened (§6.3). Two rigs are two module graphs (`world()` evicts the graph) over one real folder; the shared memento and keychain of §6.3 play no part and are not shared.
 4. **M is in `sshAgentWords.test.ts`**, beside R-c, not in `manifest.test.ts` (§6.4).
@@ -440,14 +444,15 @@ The build's deviations, one line each; none changes §3 or a default of §8:
 8. **Not built: a retry of the rename.** On Windows a rename over a file another process holds open can fail (`EPERM`, `EBUSY`); the failure is C4's warning. Not measured: no test ran on Windows.
 9. **Q4's row said the list uses the prompt's phrase**; §7 and the build use the shorter *any VS Code window* there. The row was corrected.
 
-**Watched red, per story.** S1: `TS2307 Cannot find module '../lockSignal'`. S2: compile errors (no `LOCK_LOOK_MS`, no fourth
-constructor argument, no `covering`/`uncrossed`); K1–K7 then passed at their first run, so each was broken on purpose:
-`live()` reading `this.book` → K2, K5, K6 red; `uncrossed` answering true → K7, X17, X18 red and three itest checks fail.
-S3: X1 *B signed without asking after the vault was locked in A*, X2–X5, X9, X11, X12, X14a, X14b, X17; afterwards, with
-the port's assignment deleted 12 tests are red again (X1–X5, X9, X12, X14a/b, X17), with `publish()` removed 13 (the same
-without X12, plus X8 and X11); V1 `14 !== 5` (signed, not FAILURE), V1b `0 !== 1`. S4: twelve text
-tests (H3, H3b, L18, T-l, T-n, R-c, M and the modal and list texts). S5: the itest section was written after the code; its
-red is the mutation above (*the covered request is REFUSED — the real client fails — exit 0*).
+10. **A draft a failed write could not remove is said** (the code gate): `replaceFileSync` reports it beside the write's own error, which stays the caller's; only `ENOENT` is ignored. §4.1 and §4.10 said "the writer removes it".
+11. **C1 is narrower** (the code gate): *a request that has not passed the last check when the lock is published is refused; one that has already passed it may still complete.* Every "one synchronous step" and "well under a millisecond" is gone from §3, §4.3, §4.5, §4.9, the code comments, the module document and the CHANGELOG. The help in five languages promised no timing and is unchanged.
+- re-reviewed 2026-12-06
+
+**The re-review** read every section against the code for lines 1–11. It found, and fixed here: §2 named the auto-lock
+default as 60 (it is 720, `autoLockSetting.ts:14`); §4.4 named the manager's `endAllWindows` where the holder applies
+the book's rule itself. **Did the plan get smaller?** In one place: C1's promise (line 11). Nothing of §3–§7 was cut.
+
+What each story proved, and each test watched red: the stories document.
 
 ## Epics
 
@@ -461,4 +466,4 @@ red is the mutation above (*the covered request is REFUSED — the real client f
 - **Cornerstones.** **S1** — what counts as a signal (§4.1, §4.8): a wrong rule here is a window that survives a lock or a
   window that ends for nothing, in every window at once. **S2** — the holder is the reader (§4.3): the claim "no window is
   honoured without a look" rests on it and on K5.
-- **Stories document.** None was written (Changes 1).
+- **Stories document.** [PLAN_lock_ends_every_window_E1.md](PLAN_lock_ends_every_window_E1.md), written after the build (Changes 1).
