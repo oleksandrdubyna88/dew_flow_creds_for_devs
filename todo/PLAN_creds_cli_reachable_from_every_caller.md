@@ -1,8 +1,8 @@
 # PLAN — `creds` can be found by every program that is told to run it: on PATH by consent, and inside WSL
 
 > Status: **plan only, nothing implemented yet, 2026-09-26; refreshed against `main` `45a9f882` and re-split into five epics,
-> WSL first, 2026-12-05; the owner's answers O5–O7, 2026-12-06. E1 code waits for the plan re-review (§Changes).**
-> Scope: `src_broker_client/src/WslInterop.cs` (one resolution rung), `src_cli` (messages, help), `src_vs_code/src` (the
+> WSL first, 2026-12-05; the owner's answers O5–O7 and the plan gate on E1, re-reviewed 2026-12-06 (§Changes).**
+> Scope: `src_broker_client/src` (one resolution rung), `src_cli` (messages, help), `src_vs_code/src` (the
 > install flow, `binaryInstaller.ts`, `credsInstall.ts`, `installCommand.ts`, the WSL install, the code-access panel, the
 > snippets, help, an uninstall hook), and `src_mcp` (the agent-facing instructions). Issues #159 and #196.
 >
@@ -10,8 +10,7 @@
 > this plan owns the contract that one relies on (§6, *the stable location*). Each names the other.
 >
 > Related docs: [module_extension.md](../research/module_extension.md), [module_tests.md](../research/module_tests.md),
-> [architecture.md](../research/architecture.md) §The MCP server inside WSL, [PLAN_mcp_wsl_bridge.md](../research/PLAN_mcp_wsl_bridge.md),
-> [PLAN_wsl_bridge_outlives_its_client.md](../research/PLAN_wsl_bridge_outlives_its_client.md) (boundary row, §6 there).
+> [architecture.md](../research/architecture.md) §The MCP server inside WSL, [PLAN_mcp_wsl_bridge.md](../research/PLAN_mcp_wsl_bridge.md).
 
 ## 1. The symptom
 
@@ -35,7 +34,7 @@ only; #196 stays open for the real fix, the pointer file of §5.5 — **this pla
 
 | Installer | Where it puts `creds` | PATH | Evidence |
 |---|---|---|---|
-| **Install… → Install `creds`** (the button) | `globalStorage/…/bin/creds[.exe]` | **never touched, on any OS — by design** | `binaryInstaller.ts:28-31`, `credsInstall.ts:9-12`, `binaryPath` `binaryInstaller.ts:64-66` (and `binaryIn` `:69-71`); after install `installFlow.ts:40-43` only copies the path to the clipboard |
+| **Install… → Install `creds`** (the button) | `globalStorage/…/bin/creds[.exe]` | **never touched, on any OS — by design** | `binaryInstaller.ts:28-31`, `credsInstall.ts:9-12`, `binaryPath` `binaryInstaller.ts:64-66`; after install `installFlow.ts:40-43` only copies the path to the clipboard |
 | **Copy install command for another machine…** (Windows) | `%LOCALAPPDATA%\Programs\creds` | **adds it to the user PATH** | `installCommand.ts:90-116`, the write at `:111-112` |
 | same (Linux / WSL) | `~/.local/bin` | relies on the directory already being on PATH | `installCommand.ts:62-82` |
 | `install.sh` (`curl \| sh` on a remote host) | `/usr/local/bin` or `$CREDS_PREFIX` | on PATH by convention | `install.sh`, README `## \`creds\` on another machine` (`README.md:150`) |
@@ -48,15 +47,18 @@ machine … nothing needs installing"* because the extension ships `agentCli.js`
 
 ### 2.2 The features that assume PATH without saying so
 
-- **All 22 snippet bodies** (`SNIPPET_BODIES`, `configSnippetBodies.ts:27`) start the CLI by bare name — e.g. C#
-  `new ProcessStartInfo("creds")` at `:34`. None says it needs `creds` on PATH.
+- **All 22 snippet bodies** (`SNIPPET_BODIES`, `configSnippetBodies.ts:27`) start the CLI by bare name. None says it needs `creds` on PATH.
 - The **same text goes to agents**: `configSnippetResult` (`mcpSnippetRoute.ts:79-88`) serves the one catalog, and the
   agent-facing texts — `ConfigSnippetDescription` (`src_mcp/src/Tools.cs:36`) and `Instructions`
   (`src_mcp/src/Program.cs:749`, wired at `:421`) — say nothing about finding the binary.
 - **Nothing warns in the UI**: `accessLine` (`configCodePanel.ts:53-58`) talks only about the key; the `config-entities`
   help (`helpEn.ts:151`) talks about losing the key and tracked paths.
-- **`coai`** now finds the button's copy itself (§2.6), so #159's own symptom is gone for `coai` on the machine the editor
-  runs on; every other caller — the person's app, another MCP server — still has only PATH.
+- **`coai` now probes the button's folder itself** (`dew_flow_connect_other_ais · src_mcp/src/Server/CredsCli.cs`,
+  2026-09-27): `KeyVault.ForThisMachine` tries PATH, then `globalStorage/remsoftdev.creds-for-devs/bin/creds[.exe]` under
+  `Code` and `Code - Insiders` on Windows, macOS and Linux, and `NotInstalled()` names where it looked. O5 keeps it, as
+  the last fallback (§6). So #159's own symptom is gone for `coai` on the machine the editor runs on; every other
+  caller — the person's app, another MCP server — still has only PATH. It does not reach WSL: a `coai-mcp` inside WSL
+  finds the Linux `creds`, which then fails as #196.
 
 ### 2.3 WSL
 
@@ -70,21 +72,17 @@ machine … nothing needs installing"* because the extension ships `agentCli.js`
     (`mcpInstallTarget.ts:50-56`): `chooseAgentHome` (`:62-86`), then `installIntoWsl` (`:104-126`) installs the Linux
     half, asks `wslpath` (`wslPathArgv`, `wslMcpInstall.ts:37-39`) and hands over a config block carrying
     `CREDS_MCP_WINDOWS_BINARY` (`wslServerBlock`, `wslMcpInstall.ts:80-82`).
-  - `installArgv` hard-codes `creds-mcp` (`wslMcpInstall.ts:42-44`).
-  - Since 2026-10-10 that flow **remembers** each distribution it set up (`RecordedWslInstall`, `handOver` `:134`) and
+  - That flow **remembers** each distribution it set up (`RecordedWslInstall`, `handOver` `:134`) and
     checks it for staleness (`staleVerdict`, `wslMcpInstall.ts:237`) — the record-and-check pattern §5.5 step 4 reuses.
 - **The SSH-agent relay** does reach the Windows `creds.exe`: it passes `env CREDS_WINDOWS_BINARY=` on its own command
   line (`relayArgv`, `wslRelay.ts:58-61`, the variable at `:78`), computed by `windowsCredsForWsl()`
   (`extension.ts:587-598`) from `binaryPath`. It only **checks** whether a Linux `creds` exists (`credsIsInside`,
-  `commands/wslRelayCommands.ts:131-143`; the rows go through `whatIsMissing`, `wslRelayReadiness.ts:39`), and its fix
+  `commands/wslRelayCommands.ts:131-143`), and its fix
   text (`commands/wslRelayCommands.ts:119`) is "copy the install command and run it there".
-- **`windowsCredsForWsl` composes the WSL path** (`toWslPath`, `wslRelay.ts:111`, used at `extension.ts:597`) where
-  `wslMcpInstall.ts:19-21` and `translateWindowsPath` (`wslProcess.ts:237`) state *"asked, never composed"*. Neighbour
-  defect F5.
 
 ### 2.4 Measured on the owner's machine, 2026-12-05 (from inside `Ubuntu`)
 
-The table is in the [E1 document](PLAN_creds_cli_reachable_from_every_caller_E1.md), §2. On Windows `where creds` finds nothing, and `HKCU\Environment\Path` is
+The table is in the E1 document, §2. On Windows `where creds` finds nothing, and `HKCU\Environment\Path` is
 `REG_EXPAND_SZ`. In `Ubuntu`, the only distribution, the Linux half is at `~/.local/bin/creds`, and `creds.exe`
 resolves only through a **root-owned symlink into `globalStorage`**, made by hand for #196. No pointer, no override.
 
@@ -93,15 +91,7 @@ resolves only through a **root-owned symlink into `globalStorage`**, made by han
 A process gets its environment when it starts and keeps it. A new user PATH written to the registry reaches programs
 started **afterwards** from Explorer. It does not reach a VS Code that is already running, and so not anything VS Code
 starts: its terminals, the Claude Code extension, or the MCP servers those spawn — `coai-mcp` included. **So "added to
-PATH" is only true after VS Code and every MCP client restart.** A plan that does not say this out loud reproduces #159
-on the first try. A file the callee reads at each launch (the WSL pointer) has no such lag.
-
-### 2.6 What `coai` does today
-
-**`coai` probes the button's folder** (`dew_flow_connect_other_ais · src_mcp/src/Server/CredsCli.cs`, 2026-09-27):
-`KeyVault.ForThisMachine` tries PATH, then `globalStorage/remsoftdev.creds-for-devs/bin/creds[.exe]` under `Code` and
-`Code - Insiders` on Windows, macOS and Linux, and `NotInstalled()` names where it looked. O5 keeps it, as the last
-fallback (§6). It does not reach WSL: a `coai-mcp` inside WSL finds the Linux `creds`, which then fails as #196.
+PATH" is only true after VS Code and every MCP client restart.** A file the callee reads at each launch (the WSL pointer) has no such lag.
 
 ## 3. Decisions
 
@@ -129,7 +119,7 @@ shell profile or writes `HKLM`.
 | F2 | The same line decides "already present" by **substring** (`-notlike "*$dest*"`), so `…\Programs\creds-old` counts as `…\Programs\creds` | `installCommand.ts:112` | the composer matches whole entries, case-insensitively, trailing separator ignored |
 | F3 | Updating a **running** `creds.exe` is expected to fail on Windows (`workspace.fs.copy` over a mapped image, M4); `creds relay` runs for hours, and at a location other programs use this becomes the common case | `binaryInstaller.ts:148` (`copy … overwrite: true`) | the update sequence in §5.1 |
 | F4 | The button and the one-liner would write the **same** file; neither can tell whose it is | O2 | an ownership marker, §5.1 |
-| F5 | `windowsCredsForWsl` composes `/mnt/c/…` itself | `extension.ts:587-598`, `wslRelay.ts:111` | O4, in E2 |
+| F5 | `windowsCredsForWsl` composes `/mnt/c/…` itself (`toWslPath`), where `wslMcpInstall.ts:19-21` and `translateWindowsPath` (`wslProcess.ts:237`) state *"asked, never composed"* | `extension.ts:587-598` (used at `:597`), `wslRelay.ts:111` | O4, in E2 |
 | F6 | `coai` called a present-but-unfindable binary "not installed" | `coai · KeyVault.cs` `NotInstalled()` | fixed in `coai` (2026-09-27); O5 settles what it looks at |
 | F7 | **Two editor builds share one file.** Stable and Insiders, or separate profiles, keep separate `globalState` (`binaryInstaller.ts:49-55`, `stateKey`) and would both target the one stable file — not the one-profile-many-windows case `crossWindowWrites.test.ts` covers | own review | install id + re-verify before acting, §5.1 |
 | F8 | `WindowsBinary()` is read up to three times per launch, deliberately uncached (the sites: E1 document §2); a file-reading rung there could start one binary and name another, and `creds config` could probe one binary and feed its key to another | `WslInterop.cs:395-398` and its callers | resolve once per launch, and once for `creds config`'s probe and launch, §5.5 |
@@ -224,23 +214,26 @@ guess is declined (§10.1).
 **The resolution ladder — a pure function with its I/O injected** (the exact rules: E1 document §4). **Each launch
 resolves once**, and `creds config` once for its probe and its launch (F8). The rungs:
 1. the override variable (unchanged); while it is set the pointer is not read;
-2. **new**: the pointer file `${XDG_CONFIG_HOME:-$HOME/.config}/creds/windows-binary`, one line holding the absolute
-   path as WSL sees it. Used only if it can be read **and** names a runnable file. An absent pointer is silent; any
-   other failure is **ignored with one stderr note naming the pointer file**, never its content, and resolution falls
-   through;
+2. **new**: the pointer file `<config home>/creds/windows-binary` (config home: an absolute `XDG_CONFIG_HOME`, else
+   `$HOME/.config`), one line holding the absolute path as WSL sees it. Used only if it is a **regular file** (opened
+   without blocking: a FIFO is refused at once) that can be read **and** names a file **this
+   process may execute**. An absent pointer is silent; any other failure is **ignored with one stderr note naming the
+   pointer file**, never its content, and resolution falls through;
 3. the bare name on the interop PATH (unchanged) — so the root symlink of §2.4 keeps working.
 
 The pointer is **per binary**: `CredsMcp` never reads one, and a test pins that. `CredsCouldNotStart` names the pointer
-file and the one line that writes it, and the help text carries the marker `creds/windows-binary`, the signal E2's
-stale check reads.
+file and the setup command that writes it: the reader's config home, and a temporary file moved into place only on
+success, so a working pointer is never truncated (E1 document, E1.3). The help text carries the marker
+`creds/windows-binary`, the signal E2's stale check reads.
 
 **The flow (E2).** After the Windows install on a machine with distributions:
 1. Ask **"Also make `creds` work inside WSL?"**, a multi-pick of `parseDistros` (`wslRelay.ts:178-184`), with *Not now*.
-   `chooseAgentHome` (`mcpInstallTarget.ts:62-86`) is widened with a product and its wording rather than copied.
-2. For each distribution: install the Linux half with `installArgv` widened with a target (`wslMcpInstall.ts:42-44`); read
+   `chooseAgentHome` (§2.3) is widened with a product and its wording rather than copied.
+2. For each distribution: install the Linux half with `installArgv`, which hard-codes `creds-mcp` today, widened with a target (`wslMcpInstall.ts:42-44`); read
    where it landed (`installedPathFrom`); ask **`wslpath -a`** for the Windows binary's path (`wslPathArgv`); `mkdir -p`
-   the directory, then write the pointer with the path on **stdin** (`runWsl(argv, stdin)`, `wslProcess.ts:45`), never
-   interpolated into a shell line. A failed write (a root-owned `~/.config`) is **named** — distribution, path, what the
+   the directory under the reader's config home, then write the pointer with the path on **stdin** (`runWsl(argv,
+   stdin)`, `wslProcess.ts:45`), never interpolated into a shell line, to a temporary file renamed into place, so a
+   failed write leaves a working pointer as it was. A failed write (a root-owned `~/.config`) is **named** — distribution, path, what the
    shell said — and that distribution is not recorded. Check the binary is new enough to read the pointer
    (`knowsTheBridge`'s pattern, `wslMcpInstall.ts:104-106`, applied to the marker in `creds --help`), and warn by name
    if not. The help is asked **with `CREDS_RELAYED_FROM_WSL` set**: without it the Linux half relays `--help`
@@ -280,8 +273,7 @@ stale check reads.
   path*.
 - **The agent route** (`mcpSnippetRoute.ts:79-88`) gains an **additive** `cli: { onPath: boolean, path: string }`,
   supplied by the caller so the route stays pure.
-- **And the agent is told to use it.** `ConfigSnippetDescription` (`Tools.cs:36`) and `Instructions` (`Program.cs:749`)
-  say: when the answer carries `cli` and `cli.onPath` is false, start the CLI by `cli.path`. Tests in the pattern of
+- **And the agent is told to use it.** `ConfigSnippetDescription` and `Instructions` (§2.2) say: when the answer carries `cli` and `cli.onPath` is false, start the CLI by `cli.path`. Tests in the pattern of
   `ConfigSnippetToolTests` (`ToolsTests.cs:134-149`) and `StartupTests.cs:90-101`; the `Instructions` sentence lands
   before the 2 KiB cut. An **mcp-v** release, after the extension release that carries the field.
 - **Help**: `cli` (`helpEn.ts:191`) gets the PATH choice and the restart sentence; `config-entities` (`:151`) the
@@ -291,7 +283,7 @@ stale check reads.
 ## 6. The contract this plan publishes, for the `coai` plan
 
 **The stable location is public.** `%LOCALAPPDATA%\Programs\creds\creds.exe` and `~/.local/bin/creds` are where `creds`
-lives when a person chose PATH or ran the one-liner, and `${XDG_CONFIG_HOME:-$HOME/.config}/creds/windows-binary` is where
+lives when a person chose PATH or ran the one-liner, and `<config home>/creds/windows-binary` (§5.5) is where
 a Linux `creds` inside WSL learns where the Windows one is. **The `globalStorage` path is private** — it depends on the
 editor build (Code, Insiders, VSCodium, Cursor), the profile and portable mode — so a probe of it is best-effort and may
 miss.
@@ -301,7 +293,8 @@ miss.
 - **It moves to the next candidate only when a candidate cannot start.** Once a CLI starts, any error ends the search,
   so a stale private copy never gets a second vault request.
 - **The probe keeps its two candidates**, `Code` and `Code - Insiders`. Cursor, VSCodium and portable mode are not added.
-- **The paired plan carries a precedence test** with both a stable copy and a private copy present.
+- **The paired plan carries a precedence test** with both a stable copy and a private copy present. It still says
+  *never `globalStorage`*: **a follow-up for the `coai` plan's owner**; nothing in `coai` is edited from here.
 - **Removal is revisited** when the ordinary **Install** button itself installs to the stable location.
 
 Written into `research/module_extension.md` §Install and README `## \`creds\` on another machine` in E3, so a change to it
@@ -317,7 +310,7 @@ is visibly a contract change; the pointer's path is written into `src_cli/README
 | M4 | Does `workspace.fs.copy(…, { overwrite: true })` over a running `creds.exe` fail, and does the §5.1 rename sequence work? | start `creds relay`, update | F3 | E3 |
 | M5 | Does a new `wsl.exe` started from a VS Code launched **before** a PATH change see the new entry through interop? | E1 document, E1.1 step 1 | confirms the pointer is needed, not merely nicer | E1 |
 | M6 | Which CLI verb proves a round trip to the window **without** raising a consent modal? | `src_cli/src/CommandLine.cs` verbs against a live window | the probe in §5.5 step 3 | E2 |
-| M7 | Does `vscode:uninstall` run on 1.93 (the `engines` floor, `package.json:10`) and on current stable, and with which cwd? | install, uninstall, restart | §5.6 — if it does not run, §5.6 becomes a documented manual step, rewritten rather than footnoted | E5 |
+| M7 | Does `vscode:uninstall` run on 1.93 (the `engines` floor, `package.json:10`) and on current stable, and with which cwd? | install, uninstall, restart | §5.6 — if it does not run, §5.6 becomes a documented manual step | E5 |
 
 ## 8. Growth budget
 
@@ -338,10 +331,10 @@ open sees a marker-matching file at the stable location and offers to finish the
 - **Trust is unchanged.** `creds` holds no secret; every action it asks for is performed by the window, behind the consent
   modal. Putting it on PATH lets more programs *ask*; it lets none of them *have*.
 - **The pointer file** is in the same trust domain as `~/.local/bin/creds` itself: anyone who can rewrite it can already
-  replace the binary. It is used only if it holds an absolute path and names a runnable file, never evaluated by a
-  shell, and resolved once per launch (F8).
+  replace the binary. It is read only as a regular file, without blocking; used only if it holds an absolute path to a
+  file the caller may execute; never evaluated by a shell; and resolved once per launch (F8).
 - **Nothing crosses a shell as text:** the PATH composer receives a directory this extension computed; `quoteFor` still
-  applies (`hostShell.ts:141`); WSL paths travel as argv (`wslpath`) or stdin (the pointer). The documented E1 line is
+  applies (`hostShell.ts:141`); WSL paths travel as argv (`wslpath`) or stdin (the pointer). E1's setup command is
   for a person to run; the extension never runs a composed line.
 - **Append, never prepend** (§5.2). **Remove never deletes what it cannot prove it wrote**: the binary by hash, the PATH
   entry by `pathEntryAdded`, nothing at all after a foreign change (F7). The copied remove line is the person's own
@@ -353,9 +346,9 @@ open sees a marker-matching file at the stable location and offers to finish the
 
 #196 proposed three fixes: try the extension's storage from WSL, have the extension install the Linux half and a link, and
 name the storage path in the message. The message shipped (cli 0.6.1). The other two become **one road**: the pointer
-file of §5.5 — read by the CLI in E1, written by the extension's WSL flow in E2. The storage probe from Linux is
-declined: it is the Linux-side guess `architecture.md` §The MCP server inside WSL rules out (E1 document §3). The link
-becomes the user-owned pointer. E1 ships alone, and the issue closes at E2 (O7).
+file of §5.5 — read by the CLI in E1, written by the extension's WSL flow in E2, where the issue closes (O7). The
+storage probe from Linux is declined: it is the Linux-side guess `architecture.md` §The MCP server inside WSL rules out
+(E1 document §3). The link becomes the user-owned pointer.
 
 ### 10.2 Ordering constraints
 
@@ -365,15 +358,14 @@ becomes the user-owned pointer. E1 ships alone, and the issue closes at E2 (O7).
 3. **E4 after E3**: its panel and route need E3's verifier and record-following `binaryPath()`; within E4 the extension
    release carrying `cli` ships before the mcp-v release whose instructions name it.
 4. **E5 after E3**: the hook reads the marker and the `pathEntryAdded` E3 writes.
-5. **Measurements gate code:** M5 before the rung, M6 before the third probe, M1/M2 before the composer, M4 before the
-   rename sequence, M3 before the button, M7 before the hook's help text is final.
+5. **Measurements gate code** (§7): each is taken before the code its *Decides* column names.
 6. **Across repositories:** `coai` puts the stable location before its `globalStorage` probe any time after E3's release (O5, §6).
 
 ### 10.3 Other plans
 
 | Plan | Their part | This plan's part |
 |---|---|---|
-| [PLAN_wsl_bridge_outlives_its_client.md](../research/PLAN_wsl_bridge_outlives_its_client.md) (implemented) | lifetimes, `--version`, the stale WSL MCP check | where binaries are installed and found; E2 reuses its record-and-check |
+| [PLAN_wsl_bridge_outlives_its_client.md](../research/PLAN_wsl_bridge_outlives_its_client.md) (implemented; its boundary row: §6 there) | lifetimes, `--version`, the stale WSL MCP check | where binaries are installed and found; E2 reuses its record-and-check |
 | [PLAN_remote_bridge_scoped.md](PLAN_remote_bridge_scoped.md) | a remote host | the editor's own machine and its WSL — disjoint |
 | [PLAN_agent_creates_what_the_folder_holds.md](../research/PLAN_agent_creates_what_the_folder_holds.md) | its `Instructions` sentence; shortening the block | E4's sentence; the second to land rebases, neither rewrites the other's |
 | [PLAN_windows_code_signing.md](PLAN_windows_code_signing.md) | signing `creds.exe` | none: moving the file (E3) does not change Smart App Control's verdict |
@@ -382,7 +374,7 @@ becomes the user-owned pointer. E1 ships alone, and the issue closes at E2 (O7).
 
 | Guarantee | Test | Red first? | Epic |
 |---|---|---|---|
-| The rung and its note; one resolution per launch and per `creds config`; the sentence and the help marker | E1 document §6, T1–T12 (`WslInteropTests`, `ConfigRelayTests`, the CLI's message tests) | each watched failing; T9–T12 fail on today's code or wiring | E1 |
+| The rung and its note; one resolution per launch and per `creds config`; the sentence and the help marker; the setup command, which the tests **run** | E1 document §6, T1–T14 | each watched failing | E1 |
 | The WSL flow asks `wslpath`, writes the pointer via stdin, names a failed write, warns on a stale binary, reports each probe line; **no probe argv or environment carries an override or a path (O7)** | `wslCliInstall.test.ts`, the shape of `wslMcpInstall.test.ts` | new | E2 |
 | No `/mnt/` literal is composed (F5) | a test over `windowsCredsForWsl`'s source of truth | **yes** | E2 |
 | A record with no `location` reads as storage; `binaryPath` follows the record; `binaryIn` is never asked for `CREDS_CLI` | `binaryInstaller` / `credsInstall` tests | new | E3 |
@@ -396,7 +388,7 @@ becomes the user-owned pointer. E1 ships alone, and the issue closes at E2 (O7).
 | The agent route carries `cli` and is additive; both agent-facing texts name `cli.path` | `mcpSnippetRoute` test; `ToolsTests` / `StartupTests` | **yes** (the texts) | E4 |
 | The uninstall hook: binary by hash, orphan marker, PATH entry only with `pathEntryAdded` | `node dist/uninstall.js` over a temp dir in `creds-install-itest.cjs` | new | E5 |
 | Help complete in five languages | `helpContent.test.ts` (Russian enforced at `:114`) | yes, until written | E2–E5 |
-| **End to end, the issues themselves** | on the owner's machine: in `Ubuntu` with the root symlink removed, `sh -c 'creds config …'` and `coai providers` read the vault by the documented line (E1). **#196's closing check (O7):** in a distribution with no pointer, no override and no symlink, E2's setup passes and a fresh MCP start there reads the vault. Then install → *Add to PATH* → restart → a fresh `cmd` resolves `creds` (E3) | recorded here at promotion | E1–E3 |
+| **End to end, the issues themselves** | on the owner's machine: in `Ubuntu` with the root symlink removed, `sh -c 'creds config …'` and `coai providers` read the vault by the setup command, after E1.4's vault-value checks before and after the release (E1). **#196's closing check (O7):** in a distribution with no pointer, no override and no symlink, E2's setup passes and a fresh MCP start there reads the vault. Then install → *Add to PATH* → restart → a fresh `cmd` resolves `creds` (E3) | recorded here at promotion | E1–E3 |
 
 ## 12. Not doing, and why
 
@@ -412,14 +404,15 @@ becomes the user-owned pointer. E1 ships alone, and the issue closes at E2 (O7).
 
 - [ ] M1–M7 measured and recorded here; a design line a measurement contradicted is rewritten, not footnoted.
 - [ ] Every red-first row of §11 was watched failing; the summary reports the failure message and the pass.
-- [ ] `dotnet build dew_flow_creds_for_devs.slnx -m:4 --disable-build-servers` 0 warnings; the broker-client, cli and mcp
+- [ ] The .NET build (`.agents/PROJECT.md` §Commands, `-m:4`) 0 warnings; the broker-client, cli and mcp
       test executables and `npm test` green, at lowered priority.
 - [ ] Windows, Linux and WSL each exercised by hand once (§11, last row); macOS stated as untested if no Mac was available.
 - [ ] `research/module_extension.md`, `research/module_tests.md`, `research/architecture.md` §The MCP server inside WSL,
       README, `src_cli/README.md`, the help files and `src_vs_code/CHANGELOG.md` updated; cli and mcp notes come from
       conventional commits through release-please.
 - [ ] The paired `coai` plan names this one, §6 matches in both, and it carries O5's precedence test.
-- [ ] Each epic: `review_plan` on its branch before its first story, `review_code` over its committed diff; every finding
+- [ ] Each epic: `review_plan` on its branch, over its section or stories document, before its first story;
+      `review_code` over its committed diff; every finding
       resolved; verdicts and reviewer counts reported.
 - [ ] `plan-lifecycle.mjs` and `pin-check.mjs` pass; promoted with deviations when E5 ships.
 
@@ -434,12 +427,14 @@ becomes the user-owned pointer. E1 ships alone, and the issue closes at E2 (O7).
 - 2026-12-06: O7 (the owner) — E1 ships alone; #196 closes at E2, on a probe that supplies no override (§5.5).
 - 2026-12-06: `creds config` resolves once for its probe and its launch (F8, E1 document §4).
 - 2026-12-06: E2's stale check asks the help with `CREDS_RELAYED_FROM_WSL` set: the Linux half relays `--help` (§5.5).
+- 2026-12-06: the plan gate's five findings on how the pointer is opened, what its target must allow, the setup
+  command, and E1's vault-value checks before and after the release (§5.5, §9, E1 document §4, E1.3, E1.4).
+- re-reviewed 2026-12-06 (coai plan gate on the E1 document; parent re-read)
 
 ## Epics
 
-Each epic has its own branch from the previous epic's final commit, its own `review_plan` over its section here, one
-`review_code` over its committed diff, and its stories document `todo/PLAN_creds_cli_reachable_from_every_caller_E<n>.md`
-written when it starts. The orders of the first plan gate (2026-09-26, session `04b3d21f`: `good_enough`, 3 of 3
+Each epic has its own branch from the previous epic's final commit, its two gates (§13), and its stories document
+`todo/PLAN_creds_cli_reachable_from_every_caller_E<n>.md` written when it starts. The orders of the first plan gate (2026-09-26, session `04b3d21f`: `good_enough`, 3 of 3
 reviewers) stand: epics split by Fable; security-sensitive stories (E3's PATH writes and deletes, E5) written on Fable;
 one consult per three epics.
 
@@ -453,8 +448,9 @@ Stories: [PLAN_creds_cli_reachable_from_every_caller_E1.md](PLAN_creds_cli_reach
 - **Scope:** §5.5's ladder and its sentence and help marker; `src_cli/README.md` and `architecture.md` §The MCP server
   inside WSL; M5 measured.
 - **Depends on:** nothing.
-- **Done when:** the cli-v tag is released with assets; on the owner's machine, with the root symlink set aside, the
-  documented line makes `sh -c 'creds config …'` and `coai providers` inside `Ubuntu` read the vault.
+- **Done when:** the built Linux CLI read a vault value before the release, and the published artefact after it
+  (E1.4); the cli-v tag is released with assets; on the owner's machine, with the root symlink set aside, the setup
+  command makes `sh -c 'creds config …'` and `coai providers` inside `Ubuntu` read the vault.
 - **Cornerstones:** `Resolve` (E1.1) and the single resolution per launch (E1.2) — every crossing (`Relay`,
   `RelayWithInput`, `CaptureAsync`, `StartPiped`) goes through them.
 
