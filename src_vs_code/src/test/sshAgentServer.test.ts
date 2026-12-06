@@ -18,11 +18,10 @@ import {
   keyFingerprintOf,
 } from '../sshAgentProtocol';
 import { AgentKey, MAX_PIPELINED_REPLIES, SshAgentServer, agentSocketPath } from '../sshAgentServer';
-import { parseSshPrivateKey } from '../sshKeyParse';
-import { signForAgent } from '../sshAgentSign';
 import { HOSTBOUND_METHOD, userauth } from './sshUserauth';
 import { askOnOneSocket, signRequestFor } from './sshAgentClient';
-import { keyMaterialLogged, watchLogs, watchSecret } from './sshAgentWorld';
+import { harness, newKey } from './sshAgentServerRig';
+import { keyMaterialLogged } from './sshAgentWorld';
 import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
@@ -34,92 +33,7 @@ after(() => scope.close());
  * what `ssh` does, without needing `ssh` on the machine running the suite.
  */
 
-function newKey(name: string): { key: AgentKey; publicKey: crypto.KeyObject } {
-  const pem = watchSecret(
-    crypto
-      .generateKeyPairSync('ed25519', {
-        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-        publicKeyEncoding: { type: 'spki', format: 'pem' },
-      })
-      .privateKey.toString(),
-  );
-  const parsed = parseSshPrivateKey(pem, name);
-  assert.equal(parsed.ok, true);
-  const inner = (parsed as { ok: true; key: { publicBlob: Buffer; fingerprint: string; key: crypto.KeyObject } }).key;
-  return {
-    publicKey: crypto.createPublicKey(inner.key),
-    key: {
-      entityId: `e-${name}`,
-      name,
-      fingerprint: inner.fingerprint,
-      identity: { publicBlob: inner.publicBlob, comment: name },
-      sign: (data, flags) => signForAgent(inner as never, data, flags),
-    },
-  };
-}
-
-interface Harness {
-  server: SshAgentServer;
-  request(payload: Buffer): Promise<Buffer>;
-  logs: string[];
-  dispose(): void;
-}
-
-async function harness(
-  keys: AgentKey[],
-  confirm: (key: AgentKey, purpose: SignPurpose, signal: AbortSignal, flags: number) => Promise<boolean> = () => Promise.resolve(true),
-  /** Runs before a line is kept — a sink that throws is how a test reaches the code around `log`. */
-  beforeLog: (message: string) => void = () => undefined,
-): Promise<Harness> {
-  const dir = ownedDir(scope, 'agent', { parent: shortSocketRoot() });
-  const socketPath =
-    process.platform === 'win32'
-      ? `\\\\.\\pipe\\creds-agent-test-${process.pid}-${Math.floor(process.hrtime()[1])}`
-      : path.join(dir, 'agent.sock');
-  const logs = watchLogs([]);
-  const server = new SshAgentServer({
-    socketPath,
-    keys: () => keys,
-    confirm: (key, purpose, _data, signal, flags) => confirm(key, purpose, signal, flags),
-    log: (message) => {
-      beforeLog(message);
-      logs.push(message);
-    },
-  });
-  await server.listen();
-
-  const request = (payload: Buffer): Promise<Buffer> =>
-    new Promise((resolve, reject) => {
-      const socket = net.createConnection(socketPath);
-      const reader = new FrameReader();
-      const timer = setTimeout(() => {
-        socket.destroy();
-        reject(new Error('the agent did not answer'));
-      }, 5_000);
-      socket.on('connect', () => socket.write(encodeFrame(payload)));
-      socket.on('data', (chunk: Buffer) => {
-        const frames = reader.push(chunk);
-        if (frames.length > 0) {
-          clearTimeout(timer);
-          socket.end();
-          resolve(frames[0]);
-        }
-      });
-      socket.on('error', (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
-
-  return {
-    server,
-    request,
-    logs,
-    dispose: () => {
-      server.dispose();
-    },
-  };
-}
+// The key and the server on a real socket are `sshAgentServerRig.ts` (shared with `sshAgentServerOrigin.test.ts`, #271).
 
 test('the agent lists the keys it holds, with their comments', async () => {
   const a = newKey('prod key');

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { SignPurpose, keyTypeOf } from './sshAgentProtocol';
+import { SignOrigin, SignPurpose, keyTypeOf } from './sshAgentProtocol';
 import { Closing, ConsentTurns, RefusalKind, TurnOutcome } from './consentTurns';
 import { CROSSING_NOTICE, crossedLine, durationText, keptLaterLine, keptLaterNotice, longerItems, loginWindowsEndedNotice, noListLine, orphanNotice, pickRefusedLine, pickRefusedNotice, queuedLine, refusalLine, staleNotice } from './sshAgentTexts';
 import { SshAgentVoice } from './sshAgentVoice';
@@ -57,13 +57,15 @@ import { EntityMetadata, TreeNode } from './types';
 /**
  * One request as it ARRIVED (#197, E3.1): the key, what is being signed, the time of the request (what the prompt
  * shows), the key's generation (what a window is granted to) and, since E3.3, the `claim` — whether a long window may
- * cover it, decided ONCE here from the manager's own loaded key and the request's flags. Built before the first `await`.
+ * cover it, decided ONCE here from the manager's own loaded key, the request's flags and, since #271, the `origin` its
+ * connection's marks gave it (a request marked as forwarded never rides a long window). Built before the first `await`.
  */
 interface Arrival {
   readonly key: AgentKey;
   readonly purpose: SignPurpose;
   readonly asked: Date;
   readonly arrived: KeyRef;
+  readonly origin: SignOrigin;
   readonly claim: LongWindowClaim;
 }
 
@@ -419,8 +421,8 @@ export class SshAgentManager implements vscode.Disposable {
     const server = new SshAgentServer({
       socketPath,
       keys: () => this.servedNow(),
-      // The flags travel with the request: they decide which digest an RSA key signs with (`signsWithSha1`).
-      confirm: (key, purpose, data, signal, flags) => this.confirm(key, purpose, data, signal, flags),
+      // The flags travel with the request: they decide which digest an RSA key signs with (`signsWithSha1`); so does the origin (#271).
+      confirm: (key, purpose, data, signal, flags, origin) => this.confirm(key, purpose, data, signal, flags, origin),
       log: (message) => this.voice.log(message),
     });
     await server.listen();
@@ -487,16 +489,16 @@ export class SshAgentManager implements vscode.Disposable {
   /**
    * The request as it arrived — `undefined` when the key is not loaded. The generation AND the key type come from the
    * manager's own map (the `AgentKey` argument is whatever the caller built; the manager tests pass plain objects),
-   * and the claim is made here, once, before any `await`: `longWindowClaim` turns the purpose and `signsWithSha1` into
-   * `login`, `sha1-login` or `not-login`. A type that cannot be read is treated as SHA-1 (fail closed).
+   * and the claim is made here, once, before any `await`: `longWindowClaim` turns the purpose, `signsWithSha1` and the origin
+   * into `login`, `sha1-login`, `forwarded-login` or `not-login`. A type that cannot be read is treated as SHA-1 (fail closed).
    */
-  private arrivalOf(key: AgentKey, purpose: SignPurpose, asked: Date, flags: number): Arrival | undefined {
+  private arrivalOf(key: AgentKey, purpose: SignPurpose, asked: Date, flags: number, origin: SignOrigin): Arrival | undefined {
     const loaded = this.keys.get(key.entityId);
     if (loaded === undefined) {
       return undefined;
     }
     const sha1 = signsWithSha1(keyTypeOf(loaded.identity.publicBlob), flags);
-    return { key, purpose, asked, arrived: { entityId: key.entityId, generation: loaded.generation }, claim: longWindowClaim(purpose, sha1) };
+    return { key, purpose, asked, arrived: { entityId: key.entityId, generation: loaded.generation }, origin, claim: longWindowClaim(purpose, sha1, origin) };
   }
 
   /**
@@ -518,16 +520,16 @@ export class SshAgentManager implements vscode.Disposable {
    * map, not from the `AgentKey` handed in. So is the key's TYPE, which with the request's `flags` decides whether the
    * signature would be SHA-1 RSA (`signsWithSha1`) and therefore whether any long window may ever cover it.</p>
    */
-  private async confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number): Promise<boolean> {
+  private async confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number, origin: SignOrigin): Promise<boolean> {
     // When the signature was asked for, taken as it enters — the time on the prompt is what says how
     // old the request is (#131), and the prompt refuses after CONSENT_TIMEOUT_MS unanswered.
     const asked = this.clock();
     this.checkAgainstVault(key.entityId);
-    const arrival = this.arrivalOf(key, purpose, asked, flags);
+    const arrival = this.arrivalOf(key, purpose, asked, flags, origin);
     const nowMono = this.monotonic();
     // The grant's ten minutes still start at the CLICK (`settle`), as agentConsent.ts documents — the
     // time on the prompt and the start of the window are two facts on purpose.
-    this.voice.noteUnknown(purpose, data);
+    this.voice.noteArrival(key.name, purpose, data, origin);
     if (arrival === undefined) {
       this.voice.log(`"${key.name}": the key is not loaded`);
       return false;
@@ -566,8 +568,8 @@ export class SshAgentManager implements vscode.Disposable {
     this.pauses.shown(arrival.key.entityId); // a modal is shown now: it counts, whatever its answer (#260)
     const ticket = askTicket(this.windows.current, arrival.arrived);
     const deadline = this.monotonic() + leftMs;
-    const { key, purpose, asked } = arrival;
-    const choice = await askSigning({ key, purpose, asked, leftMs, offer: this.offerFor(arrival) }, (message) => this.voice.log(message));
+    const { key, purpose, asked, origin } = arrival;
+    const choice = await askSigning({ key, purpose, asked, leftMs, origin, offer: this.offerFor(arrival) }, (message) => this.voice.log(message));
     const answer = answerFromModal(choice);
     if (answer === 'pick-longer') {
       return this.longer(arrival, ticket, turn, deadline, closing);

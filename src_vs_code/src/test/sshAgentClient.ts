@@ -20,13 +20,17 @@ export const signRequestFor = (publicBlob: Buffer, data: Buffer, flags = 0): Buf
   ]);
 };
 
-/** Send every payload on ONE connection, and read one reply per payload. */
-export function askOnOneSocket(socketPath: string, payloads: Buffer[]): Promise<Buffer[]> {
+/**
+ * Send every payload on ONE connection, and read one reply per payload. `oneWrite` hands the kernel all the frames
+ * as a single buffer, so the server meets them in one `data` chunk (#271: a bind and the request behind it).
+ */
+export function askOnOneSocket(socketPath: string, payloads: Buffer[], oneWrite = false): Promise<Buffer[]> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
     const reader = new FrameReader();
     const replies: Buffer[] = [];
-    socket.on('connect', () => payloads.forEach((payload) => socket.write(encodeFrame(payload))));
+    const frames = payloads.map(encodeFrame);
+    socket.on('connect', () => (oneWrite ? [Buffer.concat(frames)] : frames).forEach((bytes) => socket.write(bytes)));
     socket.on('data', (chunk: Buffer) => {
       replies.push(...reader.push(chunk));
       if (replies.length === payloads.length) {
