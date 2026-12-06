@@ -284,7 +284,8 @@ export function chosenOnce(choose: () => Promise<string | undefined>): () => Pro
 
 /** What to say about an open that did not produce a value — nothing for a decline. */
 export function refusalOf(opened: PinOpen): string {
-  return opened.kind === 'wrong' || opened.kind === 'cooling' || opened.kind === 'corrupt' ? opened.reason : '';
+  // Every kind that did not open and was not declined carries its reason — `wrong`, `cooling`, `interrupted`, `corrupt`.
+  return 'reason' in opened ? opened.reason : '';
 }
 
 /**

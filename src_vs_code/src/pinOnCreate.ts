@@ -6,7 +6,7 @@ import { protectHistory } from './historyPin';
 import { protectionDecision } from './syncPinRule';
 import { pinValidator } from './pinInput';
 import { newPin, refusedWhileCooling } from './pinPrompt';
-import { grantPin } from './pinSession';
+import { grantPin, pinEpoch } from './pinSession';
 import { entriesUnder } from './pinFolderPlan';
 import type { FolderQuestion } from './arrivalPin';
 
@@ -164,11 +164,12 @@ export async function firstPinFor(
   accountId: string,
   entry: { readonly id: string; readonly name: string; readonly parentId?: string | null },
 ): Promise<string | undefined> {
+  const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
   const settled = await pinCheckedAgainstFolder(storage, accountId, entry.parentId ?? null, `"${entry.name}"`, () => typedTwice(entry.name));
   if (settled.kind !== 'pin') {
     return undefined;
   }
-  grantPin(accountId, entry.id, settled.pin);
+  grantPin(accountId, entry.id, settled.pin, since);
   return settled.pin;
 }
 
