@@ -500,8 +500,8 @@ the distribution's own — its `~/.ssh/config`, its resolver, its network namesp
 
 **The Windows client**, otherwise. WSL launches `/mnt/c/Windows/System32/OpenSSH/ssh.exe` through
 interop, and that process reads the same key file under the Windows ACLs where its permissions are
-real — measured with an Ed25519 key in `openssh-key-v1`, the format the extension's own agent cannot
-parse at all. It needs no agent, no relay, no parser and not even the distribution's NAME, because
+real — measured with an Ed25519 key in `openssh-key-v1`, the format `ssh-keygen` writes (the
+extension's own agent reads it too since #440; this route uses no agent). It needs no agent, no relay, no parser and not even the distribution's NAME, because
 nothing on this route is translated: the `-i` path and the pinned `UserKnownHostsFile` stay spelled
 the Windows way. What it costs is said at the moment of the click and only where it applies — a `-L`
 forward binds on WINDOWS, and `-A` carries the Windows agent's keys, because `SSH_AUTH_SOCK` does not
