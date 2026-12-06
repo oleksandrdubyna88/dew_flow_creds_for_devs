@@ -42,6 +42,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   For an Ed25519 key that command ends without an error and leaves the file in the OpenSSH format (measured with
   OpenSSH 10.2p1 and with OpenSSH for Windows 9.5p2), so the step changed nothing. No conversion is needed now.
 
+### Changed
+
+- **A long login window no longer covers a login that comes through a forwarded agent.** With *Allow longer…* open for a key
+  (1 to 12 hours) and the agent forwarded to a remote host (`ssh -A`), anyone with root on that host could log in with the key,
+  wherever it is accepted, without a prompt for the whole window. The agent now reads the mark that `ssh` sends when it
+  passes on a request from a remote host: such a login asks again, its prompt says *Forwarded request* and offers no longer
+  window, and the log names it. A connection that sends such a mark in a form the agent cannot read is asked the same
+  way, and its prompt says *Unreadable session mark* instead. Answer it once, or with **Allow for 10 minutes**, which still covers forwarded requests
+  as before. **What this does not cover:** the mark is written by OpenSSH 8.9 or newer on this computer, and only for its own
+  agent forwarding. An older `ssh`, another client, and an agent socket passed on by other means (`ssh -R` of the socket,
+  a container mount, `socat`) send no mark, so a long window still covers a login that arrives that way. A login with an
+  OpenSSH certificate (below) follows the same rule: marked as forwarded, it asks. The hint under
+  *Forward the SSH agent* and the help say the same (#271).
+
 ### Fixed
 
 - **The SSH agent refuses a weak RSA key in every format, not only in the OpenSSH format.** A PEM key
@@ -50,6 +64,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads, whatever its format, is held to one check: 1024 to 16384 bits long, a public exponent that is odd, at least 3 and
   below 2^33, two primes of about half the length each, and numbers that belong together. A key that fails is not loaded,
   and the agent says why in one sentence that names the entry — also for a key your vault already holds (#443).
+- **Locking the vaults now forgets the PINs you typed for protected entries.** After a PIN opened an entry protected
+  with **Protect with a PIN…**, this window remembered it, and a lock did not forget it: after the next unlock the entry
+  opened again without asking. Now every lock forgets every such PIN — **Lock Vaults**, the idle lock and a lock by your
+  organization — and so does **Sign Out / Remove Account**, also when another window removed the account; the entry asks
+  for its PIN again. A PIN typed into a box that was still open when the vault locked or the account was removed opens
+  nothing, seals nothing and is not remembered: the copy, view, save or other action stops. A removal that fails
+  part-way forgets the PINs too, and this window checks for a removal made in another window before it uses a PIN
+  it remembers. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
+  (#446).
 - **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
   trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
   purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now
@@ -59,7 +82,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they cover a plain-key login. A host certificate is not a login. The agent does not check the certificate's authority,
   principals or dates; the server does. An RSA certificate login that asks for SHA-1 is still never covered by a long window
   (#279).
-
 - **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
   switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the
   vault for 0 profile(s)*. The change had been synced: with auto-sync on, a save is pushed a few seconds later without a message, and

@@ -18,6 +18,10 @@
  * <p>`foreign` is a tree write this window was not told of when it was made: another VS Code window wrote the profile's
  * tree, and a look found it later — *Refresh*, a sync cycle, the change token (#439; the memento has no change event).
  * Otherwise a tree change like any other.</p>
+ *
+ * <p>`removal: 'failed'` is an account removal that threw part-way, before its `whole` was told (#446): the profile
+ * may be half wiped. A subscriber that must fail closed on a removal acts on it as on `whole`; to every other one it
+ * is a tree change.</p>
  */
 
 /** What a write touched beyond the tree. */
@@ -26,6 +30,7 @@ export interface ProfileScope {
   readonly whole?: true;
   readonly apply?: 'begins' | 'ended';
   readonly foreign?: true;
+  readonly removal?: 'failed';
 }
 
 export interface ProfileChange extends ProfileScope {
@@ -41,6 +46,9 @@ export type FaultReporter = (error: unknown) => void;
 
 /** The scope of a change that names no slot — an account's removal. */
 export const WHOLE_PROFILE: ProfileScope = Object.freeze({ whole: true });
+
+/** The scope of an account removal that failed part-way, told before its error is thrown (#446). */
+export const REMOVAL_FAILED: ProfileScope = Object.freeze({ removal: 'failed' });
 
 /** The two edges of a bundle apply. */
 export const APPLY_BEGINS: ProfileScope = Object.freeze({ apply: 'begins' });

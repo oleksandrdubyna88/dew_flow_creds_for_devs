@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import { describeError } from './describeError';
 import { OpenWindow, WindowScope } from './allowWindows';
-import { SignPurpose, describePurposeForLog, describeUnknownShape, withoutControlChars } from './sshAgentProtocol';
-import { coveredLine } from './sshAgentTexts';
+import { SignOrigin, SignPurpose, describePurposeForLog, describeUnknownShape, withoutControlChars } from './sshAgentProtocol';
+import { arrivalLine, coveredLine } from './sshAgentTexts';
 
 /**
  * What the SSH agent SAYS — its log and its messages to the person — carved out of `sshAgentManager.ts` (#260), which
@@ -62,6 +62,20 @@ export class SshAgentVoice {
   noteUnknown(purpose: SignPurpose, data: Buffer): void {
     if (purpose.kind === 'unknown') {
       this.log(`unrecognised signing request: ${describeUnknownShape(data)}`);
+    }
+  }
+
+  /**
+   * What is written down about a request the moment it arrives: the shape nobody could describe, and (#271) that its
+   * connection was marked as forwarded, or sent a mark that could not be read — for every such request, whether a
+   * 10-minute window then covers it or a prompt asks, so the log can answer afterwards "what did the remote host use
+   * this key for".
+   */
+  noteArrival(name: string, purpose: SignPurpose, data: Buffer, origin: SignOrigin): void {
+    this.noteUnknown(purpose, data);
+    const line = arrivalLine(origin, name, describePurposeForLog(purpose));
+    if (line !== undefined) {
+      this.log(line);
     }
   }
 
