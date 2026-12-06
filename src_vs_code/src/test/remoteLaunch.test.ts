@@ -327,7 +327,7 @@ test('F1 a_disabled_or_invalid_forward_is_not_in_the_trust_line_and_the_text_sti
 });
 
 test('R19 the_trust_line_quotes_posix_on_win32_too', () => {
-  assert.equal(trustLineFor.length, 3, 'host, jump, line: no platform parameter');
+  assert.equal(trustLineFor.length, 4, 'host, jump, line, and the system the entry records: no platform parameter');
   assert.equal(trustLineFor(SSH, undefined, "echo it's"), `ssh -p 2222 -- deploy@host 'echo it'"'"'s'`);
 });
 
@@ -348,10 +348,21 @@ test('R20 typedLine_refuses_powershell_5_1_for_a_double_quote_and_types_a_traili
     // The login form ends with `'` (U8), so a line that ends in `\` is typed: only a `"` before the closing quote is a defect of 5.1.
     assert.equal(typedLine(slashed, prepared({ platform: 'win32' }), shell).kind, 'typed', `a line that ends in a backslash: ${shellPath}`);
   }
-  for (const shell of [{ shellPath: 'pwsh.exe', family: 'powershell' } as HostShell, POSIX]) {
+  for (const shell of [{ shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.4.1' } as HostShell, POSIX]) {
     assert.equal(typedLine(quoted, prepared(), shell).kind, 'typed', shell.shellPath);
     assert.equal(typedLine(slashed, prepared(), shell).kind, 'typed', shell.shellPath);
   }
+});
+
+test('T11 typedLine_refuses_a_double_quote_for_a_pwsh_older_than_7_3_and_for_a_pwsh_whose_version_is_unknown, and says which', () => {
+  const quoted = remotePlan(entry({ command: 'echo "x"' }));
+  const old = typedLine(quoted, prepared({ platform: 'win32' }), { shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.2.19' });
+  assert.equal(old.kind, 'refused');
+  assert.match(String((old as { reason: string }).reason), /PowerShell 7\.2\.19, older than 7\.3/);
+  const unknown = typedLine(quoted, prepared({ platform: 'win32' }), { shellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', family: 'powershell' });
+  assert.equal(unknown.kind, 'refused');
+  assert.match(String((unknown as { reason: string }).reason), /Could not read the PowerShell version of C:\\Program Files\\PowerShell\\7\\pwsh\.exe.*Nothing was run/s);
+  assert.equal(typedLine(remotePlan(), prepared({ platform: 'win32' }), { shellPath: 'pwsh.exe', family: 'powershell' }).kind, 'typed', 'a plain line does not depend on the mode');
 });
 
 test('R21 typedLine_is_prefix_then_the_builder_with_t_and_the_remote_word', () => {

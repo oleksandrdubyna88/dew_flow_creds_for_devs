@@ -88,9 +88,10 @@ test('T3 powershell a_value_a_legacy_parse_would_split_is_refused_before_anythin
     assert.match(String(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe', pwshVersion: '7.2.19' })), /Nothing was run/, `pwsh 7.2 ${JSON.stringify(value)}`);
     assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe', pwshVersion: '7.3.0' }), undefined, `pwsh 7.3 ${JSON.stringify(value)}`);
     assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe', pwshVersion: '7.4.6' }), undefined, `pwsh 7.4 ${JSON.stringify(value)}`);
-    assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe' }), undefined, `pwsh of unknown version ${JSON.stringify(value)}: documented, not guessed`);
+    assert.match(String(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe' })), /Could not read the PowerShell version of pwsh\.exe.*Nothing was run/s, `pwsh of unknown version ${JSON.stringify(value)}: refused, not guessed`);
   }
   for (const value of ['plain', 'a b', 'C:\\dir\\file', 'C:\\dir\\', '', 'tab\there', "it's"]) {
     assert.equal(legacyNativeValueRefusal('deploy', [value], ps51), undefined, JSON.stringify(value));
+    assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe' }), undefined, `${JSON.stringify(value)} does not depend on the argument mode, so an unknown pwsh may run it`);
   }
 });

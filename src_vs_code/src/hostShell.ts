@@ -87,30 +87,45 @@ export function isWindowsPowerShell51(shellPath: string | undefined): boolean {
 }
 
 /**
- * Whether the shell reads a native program's arguments the way Windows PowerShell 5.1 does: it wraps an argument that holds a
- * space in `"…"` and escapes NO inner `"`, and it does not double a trailing backslash before the closing quote. That is
- * 5.1 itself, and PowerShell 7 BEFORE 7.3 (7.3 made `$PSNativeCommandArgumentPassing` `Windows`, which quotes correctly).
+ * How a shell passes the arguments of a NATIVE program, as far as a line's meaning depends on it.
  *
- * <p>The version of a `pwsh` is a fact of the machine, so it travels on the `HostShell` (`pwshVersion`, read once by
- * `pinnedShell`). A `pwsh` whose version is NOT known is taken as the new parse: asking would need a process, and the reader of
- * a line that this file cannot see is the person's. Documented rather than guessed; the refusal that depends on this is for the
- * 5.1 that ships with every Windows and the old 7.x that is knowable.</p>
+ * <ul>
+ *   <li>`legacy`: Windows PowerShell 5.1, and PowerShell 7 BEFORE 7.3. An argument with a space is wrapped in `"…"`, no inner `"` is
+ *       escaped and a trailing backslash is not doubled (7.3 made `$PSNativeCommandArgumentPassing` `Windows`, which quotes correctly).</li>
+ *   <li>`unknown`: a `pwsh` whose version was not read (the probe failed, or its answer was not a version). Which of the two it is
+ *       cannot be said, so a line whose meaning depends on it is REFUSED with the sentence `unknownPowerShellSentence`, not assumed new.</li>
+ *   <li>`current`: anything else — a POSIX shell, cmd, PowerShell 7.3 or newer.</li>
+ * </ul>
+ *
+ * <p>The version of a `pwsh` is a fact of the machine, so it travels on the `HostShell` (`pwshVersion`, read once by `pinnedShell`;
+ * for another `pwsh` by `pwshVersion.pwshVersionOfShell`).</p>
  */
-export function isLegacyPowerShell(shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string }): boolean {
+export type NativeArgumentMode = 'legacy' | 'unknown' | 'current';
+
+export function nativeArgumentMode(shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string }): NativeArgumentMode {
   if (isWindowsPowerShell51(shell.shellPath)) {
-    return true;
+    return 'legacy';
   }
-  return basenameOf(shell.shellPath).startsWith('pwsh') && shell.pwshVersion !== undefined && versionBefore(shell.pwshVersion, 7, 3);
+  if (!basenameOf(shell.shellPath).startsWith('pwsh')) {
+    return 'current';
+  }
+  const parsed = shell.pwshVersion === undefined ? undefined : /^(\d+)\.(\d+)/.exec(shell.pwshVersion.trim());
+  if (parsed === null || parsed === undefined) {
+    return 'unknown';
+  }
+  const [major, minor] = [Number(parsed[1]), Number(parsed[2])];
+  return major < 7 || (major === 7 && minor < 3) ? 'legacy' : 'current';
 }
 
-/** `text` is a dotted version older than major.minor; one that does not parse is not older (unknown is not legacy). */
-function versionBefore(text: string, major: number, minor: number): boolean {
-  const match = /^(\d+)\.(\d+)/.exec(text.trim());
-  if (match === null) {
-    return false;
-  }
-  const [found, foundMinor] = [Number(match[1]), Number(match[2])];
-  return found < major || (found === major && foundMinor < minor);
+/** Whether the shell is KNOWN to read a native program's arguments the legacy way (`nativeArgumentMode` `legacy`). */
+export function isLegacyPowerShell(shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string }): boolean {
+  return nativeArgumentMode(shell) === 'legacy';
+}
+
+/** What is said when the version of a `pwsh` is not known and the line depends on how it passes an argument: nothing was run. */
+export function unknownPowerShellSentence(shellPath: string | undefined): string {
+  const named = shellPath === undefined || shellPath.length === 0 ? 'pwsh' : shellPath;
+  return `Could not read the PowerShell version of ${named}, and a double quote or a final backslash in an argument is passed differently by PowerShell before 7.3. Nothing was run. Set the terminal profile to PowerShell 7.3 or newer, or update pwsh, and run it again.`;
 }
 
 function basenameOf(shellPath: string | undefined): string {

@@ -1,7 +1,7 @@
 import { CommandParts } from './commandLine';
 import { EntityMetadata } from './types';
 import { SecretRefField, findSecretRefs, parseSecretRef } from './secretRef';
-import { isLegacyPowerShell, shellFamily } from './hostShell';
+import { nativeArgumentMode, shellFamily, unknownPowerShellSentence } from './hostShell';
 
 /**
  * Turning a stored command or script into something runnable with secrets, without putting a
@@ -60,7 +60,7 @@ export function cmdReaderRefusal(entryName: string, platform: NodeJS.Platform, s
  * PowerShell 7 before 7.3 wrap an argument that holds a space in `"…"` and escape no inner `"`: a value `a b" --upload-file C:\x "c`
  * becomes THREE arguments (measured in the review of 2026-12-06), and a value with a space that ends in a backslash eats its closing
  * quote. The values are known when this is asked, so the run is refused instead of started wrong. PowerShell 7.3 and later pass them
- * intact; a `pwsh` whose version is not known is taken as new (`isLegacyPowerShell`).
+ * intact; a `pwsh` whose version is not known is refused with its own sentence (`nativeArgumentMode` `unknown`), not taken as new.
  */
 export function legacyNativeValueRefusal(
   entryName: string,
@@ -68,7 +68,11 @@ export function legacyNativeValueRefusal(
   shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string },
 ): string | undefined {
   const bad = values.some((value) => value.includes('"') || (/\s/.test(value) && value.endsWith('\\')));
-  return bad && isLegacyPowerShell(shell)
+  const mode = bad ? nativeArgumentMode(shell) : 'current';
+  if (mode === 'unknown') {
+    return unknownPowerShellSentence(shell.shellPath);
+  }
+  return mode === 'legacy'
     ? `"${entryName}" would hand a secret that holds a double quote, or a space and a final backslash, to a program as an argument, and this PowerShell (Windows PowerShell 5.1, or PowerShell 7 before 7.3) splits such an argument into several. Nothing was run. Install PowerShell 7.3 or newer (pwsh) and run it again.`
     : undefined;
 }

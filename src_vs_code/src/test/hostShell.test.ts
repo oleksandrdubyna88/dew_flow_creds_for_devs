@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { WSL_COMPOSED_SHELL, asOsName, composedShellFor, entryShell, hasPowerShellSingleQuote, hostShell, isLegacyPowerShell, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily, windowKind } from '../hostShell';
+import { WSL_COMPOSED_SHELL, asOsName, composedShellFor, entryShell, hasPowerShellSingleQuote, hostShell, isLegacyPowerShell, nativeArgumentMode, unknownPowerShellSentence, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily, windowKind } from '../hostShell';
 
 /**
  * Which shell parses a composed line (issue #103). The defect was a line for one shell typed into
@@ -215,4 +215,15 @@ test('T6 hostShell carries the version of the pwsh it names, and only of a pwsh'
   assert.deepEqual(hostShell('win32', () => false, true, '7.4.6'), { shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.4.6' });
   assert.deepEqual(hostShell('win32', () => false, true), { shellPath: 'pwsh.exe', family: 'powershell' });
   assert.deepEqual(hostShell('win32', () => false, false, '7.4.6'), { shellPath: 'powershell.exe', family: 'powershell' });
+});
+
+test('T11 a pwsh whose version was not read is UNKNOWN, not new: the mode says so and the sentence names the program', () => {
+  assert.equal(nativeArgumentMode({ shellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' }), 'unknown');
+  assert.equal(nativeArgumentMode({ shellPath: 'pwsh.exe', pwshVersion: 'garbage' }), 'unknown');
+  assert.equal(nativeArgumentMode({ shellPath: 'pwsh.exe', pwshVersion: '7.2.1' }), 'legacy');
+  assert.equal(nativeArgumentMode({ shellPath: 'pwsh.exe', pwshVersion: '7.3.0' }), 'current');
+  assert.equal(nativeArgumentMode({ shellPath: 'powershell.exe' }), 'legacy');
+  assert.equal(nativeArgumentMode({ shellPath: '/bin/bash' }), 'current');
+  assert.equal(nativeArgumentMode({ shellPath: undefined }), 'current');
+  assert.match(unknownPowerShellSentence('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), /Could not read the PowerShell version of C:\\Program Files\\PowerShell\\7\\pwsh\.exe.*Nothing was run.*update pwsh/s);
 });
