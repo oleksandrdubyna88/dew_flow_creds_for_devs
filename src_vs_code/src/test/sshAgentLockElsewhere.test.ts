@@ -5,13 +5,13 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { evictAndLock } from '../corpBindingWiring';
-import { lockSignalIn, lockStampFile } from '../lockSignal';
+import { goneStampFile, lockSignalIn, lockStampFile, nodeLockSignalFs } from '../lockSignal';
 import { makeLockNow } from '../lockNow';
 import { LOCK_LOOK_MS } from '../sshAgentWindows';
 import { KEY_ID, SIGNED_BYTES, keyMaterialLogged, servedKey, storageDir, unanswered } from './sshAgentWorld';
 import { LONGER } from './sshAgentLongerRig';
 import { ACCOUNT } from './vaultKeysWorld';
-import { LockRig, lockRig } from './vaultLockRig';
+import { LockRig, afterTheCover, lockRig } from './vaultLockRig';
 
 /**
  * A vault lock in ONE VS Code window ends the SSH signing windows of EVERY window of the profile (#270).
@@ -334,7 +334,10 @@ test('X11c NO step works (no stamp to write over or remove): A\'s own windows en
 test('X11b a draft A cannot take away again: the agent log names each draft, beside the one message the person gets', async (t) => {
   const { A } = await twoWindows(t, { answers: [ALLOW_WINDOW] }, {});
   await sign(A);
-  fs.mkdirSync(path.join(lockStampFile(A.storageRoot), 'kept'), { recursive: true }); // no rename lands on a folder that is not empty
+  // No rename lands on a folder that is not empty: no new stamp on the stamp's place, and nothing on the place of a removed one.
+  for (const place of [lockStampFile(A.storageRoot), goneStampFile(lockStampFile(A.storageRoot))]) {
+    fs.mkdirSync(path.join(place, 'kept'), { recursive: true });
+  }
   const unlink = nodeFs.unlinkSync;
   t.mock.method(nodeFs, 'unlinkSync', (target: fs.PathLike) => {
     if (String(target).endsWith('.tmp')) {
@@ -373,6 +376,24 @@ test('X11d the stamp B saw is taken away — A\'s last step, or anyone\'s: B\'s 
   await sign(B);
   await sign(B);
   assert.equal(B.w.dialogs.length, 4, 'B\'s windows did not come back with the stamp');
+});
+
+test('X11e B never read a stamp: A\'s first lock makes one and a second can only take it away, both before B looks — B\'s window ends, and B says why', async (t) => {
+  const { A, B } = await twoWindows(t, {}, { answers: [ALLOW_WINDOW, ALLOW_WINDOW, ALLOW_ONCE] });
+  await sign(B);
+  const stamp = lockStampFile(B.storageRoot);
+  assert.equal(fs.existsSync(stamp), false, 'the fixture: B opened its window where no lock was ever made');
+
+  A.vaultKeys.lock(); // the first lock of the profile makes the stamp; B does not look
+  nodeLockSignalFs(() => undefined).remove(stamp, goneStampFile(stamp)); // the last step of a second lock that could not write
+
+  assert.equal(await sign(B), true);
+  assert.equal(B.w.dialogs.length, 2, 'B read nothing where it had read nothing, and signed without asking after two locks in A');
+  assert.deepEqual(B.w.infos, [NOTICE_ONE_KEY]);
+  assert.ok(B.w.logs.some((line) => line.endsWith(ENDED_ELSEWHERE)), JSON.stringify(B.w.logs));
+  // Still no stamp: a lock made now could not be told, so the window just granted does not stay.
+  await sign(B);
+  assert.equal(B.w.dialogs.length, 3, 'a window stayed open in B with no stamp to hear a lock by');
 });
 
 test('X12 B cannot read the stamp: it keeps no window, says so once per episode, and a repaint starts no second repaint', async (t) => {
@@ -417,7 +438,10 @@ test('X13 B is closed, then A locks: nothing throws, B says nothing and no look 
   assert.deepEqual(endedNotices(B), []);
 });
 
-/** Run `between` at B's next look — before the look reads the stamp, or after it did. */
+/**
+ * Run `between` at B's next look — before the look reads the stamp, or after it did. Only for a B with NO window open:
+ * with one open the 2 s look timer looks too, and could be "the next look" (then `afterTheCover` of the rig).
+ */
 function atNextLook(B: LockRig, when: 'before' | 'after', between: () => void): void {
   const look = B.agent.lockedElsewhere;
   let looks = 0;
@@ -478,9 +502,11 @@ test('X17 a request a window in B covered is refused its signature when A\'s loc
   const modal = unanswered();
   const { A, B } = await twoWindows(t, {}, { answers: [ALLOW_WINDOW, modal.answer] });
   await sign(B);
-  atNextLook(B, 'after', () => A.vaultKeys.lock());
+  const lock = afterTheCover(B, () => A.vaultKeys.lock());
+  B.agent.lockedElsewhere(); // the 2 s look timer, ticking between the hook and the request
 
   const covered = await approved(B, 'the fixture: the window covered it — its look came before the lock');
+  assert.equal(lock.ran(), true, 'the fixture: A locked right after B\'s window covered the request');
   assert.equal(B.w.dialogs.length, 1, 'and nobody was asked');
 
   assert.equal(B.gate.stillAllowed(key, covered), false, 'the vault was locked in A before the signature, and B would still sign');

@@ -33,8 +33,8 @@ that never failed proves nothing. Every run was under a 4 GB memory cap.
   then passed at their first run, so: `live()` reading `this.book` → K2, K5, K6 red; `uncrossed` answering true → K7,
   X17, X18 red. V1 `14 !== 5` (a signature where a FAILURE was expected), V1b `0 !== 1`.
 - **Proved.** A lock made elsewhere does to the book what a lock here does (C2): no window, the epoch moved once, also
-  with nothing open. No member of the holder reads the book for a decision without the look (K5). A request that has
-  not passed the last check when the lock is published is refused; one a person answered keeps its one signature.
+  with nothing open. No member of the holder reads the book for a decision without the look (K5). A covered request
+  whose last check sees the lock is refused (when a check sees it: S9); one a person answered keeps its one signature.
   A signal that cannot be read ends what is open and, with nothing open, replaces nothing (C6).
 
 ## S3 — the wiring and two windows
@@ -54,11 +54,16 @@ that never failed proves nothing. Every run was under a 4 GB memory cap.
 
 - **Built.** `sshAgentTexts.ts` (`LOCK_REACH`, the notices and warnings), the prompt and the list of lengths, the three
   help articles in five languages, `package.json`, the README.
-- **Tests.** `sshAgentWords.test.ts` R-c and M; `sshAgentHelp.test.ts` H3, H3b; `sshAgentTexts.test.ts` T-l, T-n;
-  L18 in `sshAgentManager.test.ts`.
+- **Tests.** `sshAgentWords.test.ts` R-c with its two companions (*R-c reads something*, *R-c's patterns see every
+  old sentence*) and M; `sshAgentHelp.test.ts` H3, H3b; `sshAgentTexts.test.ts` T-l, T-n; L18 in
+  `sshAgentManager.test.ts`.
 - **Red.** Twelve tests on the old sentences (H3, H3b, L18, T-l, T-n, R-c, M, the modal and the list texts).
-- **Proved.** Every user-facing sentence that says a lock ends the windows names the profile-wide reach, in five
-  languages; R-c's patterns reject each of the nine old sentences. No text promises a time.
+- **Proved.** Every ENGLISH user-facing sentence that says a lock ends the windows names the profile-wide reach
+  (R-c, whose patterns reject each of the nine old sentences). In each of the five languages each of the three help
+  articles holds a sentence that names the lock and the profile together (H3, H3c — sentence by sentence since S9).
+  No text promises a time.
+- **Not proved.** That a translation holds no OTHER sentence saying "this window only": the four translations are
+  not scanned sentence by sentence.
 
 ## S5 — two real processes, and the documents
 
@@ -66,8 +71,8 @@ that never failed proves nothing. Every run was under a 4 GB memory cap.
 - **Red.** The section was written after the code, so its red is a break on purpose: with `uncrossed` answering true,
   *the covered request is REFUSED — the real client fails — exit 0*, and two more checks fail.
 - **Proved.** With a real socket and a real `ssh-keygen -Y sign`: a lock in another PROCESS ends this one's window; a
-  prompt open across a lock signs once; a covered request is refused when the other process's lock completes before
-  its last check.
+  prompt open across a lock signs once; a covered request is refused when the other process's lock completed after
+  the cover and before its last check began (the race is placed there, right after `covering` answered).
 - **Not proved.** Two real extension hosts of one VS Code profile (the owner's hand check, the parent's §6.5), and
   anything on Windows: every run was on WSL2 Ubuntu, without `sshd`.
 
@@ -146,7 +151,7 @@ No High. Two Medium and four Low, all accepted and built; what stays open is the
 - **How the two compose, read in the code.** Both changed `confirm`: it now takes the origin (#271) and answers an
   approval (#270). The origin decides only the CLAIM (`longWindowClaim`), so which window may cover a request; the
   approval and the last check are the same for every origin, on the one road. A forwarded request a 10-minute window
-  covered is therefore refused like any other when a lock is published before its last check.
+  covered is therefore refused like any other when its last check sees the lock.
 - **Built.** The merged `confirm` in the server, the manager and the two test rigs (`sshAgentServerRig.ts`, which both
   branches had made, and the stub server of `sshAgentWorld.ts`); the lock link of `itestLoginWorld.cjs` is given the
   signal it publishes to; `sshAgentLockElsewhereWire.test.ts` X21 beside X20; R-c of `sshAgentWords.test.ts` reads the
@@ -158,3 +163,54 @@ No High. Two Medium and four Low, all accepted and built; what stays open is the
   in the other window — the covered one is answered with a failure and no dialog, the next ones ask.
 - **Not proved.** A real `ssh -A` across a lock in another window: the itest's section 13 has one window and needs
   `sshd`. Whether a forwarded request should ride even the 10-minute window is #271's question, not this plan's.
+
+## S9 — the review of the pull request (CodeRabbit, eight threads; the parent's Change 14)
+
+Each thread was read against the code first. All eight were real; one is fixed in code, one in what the documents
+promise, and the rest in tests and texts.
+
+- **1, a lock that left nothing behind.** B starts where no lock was ever made. A's first lock makes the stamp; a
+  later lock of A can only REMOVE it; B looks after both, reads nothing where it had read nothing, and answers *no*.
+  S6 had written this down as accepted ("a window that never saw a stamp cannot tell none yet from removed") — true
+  of a process that deletes the stamp, but here the product's own last step hid a lock. **Built:** the step no longer
+  unlinks the stamp, it renames it to `stamp.gone` beside it (`goneStampFile`; one rename, which replaces an older
+  one). A window that never knew of a stamp and finds no stamp reads that place: a removed stamp there is the lock
+  it missed — *locked* once, then *unreadable* until a lock writes a stamp again, as for a stamp once seen — and a
+  window that STARTS there knows a stamp was made. A read of that place that fails is *unreadable*, never *no*.
+  **Red:** G21 *nothing where nothing was read as "no lock was made": b keeps a window across two locks*
+  (`'no' !== 'locked'`), G21b, G21c (`'no' !== 'unreadable'`), G22 on real files (`[] !== ['stamp.gone']`), X11e *B
+  read nothing where it had read nothing, and signed without asking after two locks in A* (`1 !== 2`). **Fixtures that
+  moved with it:** a folder in the stamp's place is now moved aside by the last step, so G12e and X11b plant one in
+  both places; G8 counts the second read at start; G12f records the reads of the stamp only.
+- **2, a lock published while the last check reads.** B opens the stamp, A replaces it, B reads the file it opened
+  and signs. Not closed in code: a second look at the path after the read would move that instant, not remove it —
+  A can publish after the second look as well — and no cross-process lock is built (the code gate). **Changed:** what
+  is promised. A request is refused when its last check SEES the lock, and a check sees every lock published before
+  its read began; a check already begun, and a request past it, may still complete. The parent's C1, §4.3, §4.5 and
+  §4.9, the module document, `research/README.md`, the CHANGELOG and the holder's comment say that.
+- **3.** `module_tests.md`: the itest row and the rows of K7, X17, X20, X21 and the race say where the lock is placed —
+  after the cover, before the last check begins.
+- **4.** H3 only showed that the word *profile* stands somewhere in each article. It now needs ONE sentence that
+  names the lock and the profile, per article and language (H3c: two sentences are not that claim). R-c stays
+  English-only, and S4 and the module documents say exactly that.
+- **5.** The parent's §4.9 said the 2 s timer narrows a late rename on network storage to 2 s. It does not: every look
+  reads the same late folder. Said there, in the module document and in the CHANGELOG.
+- **6.** The README and the CHANGELOG say that the idle time is counted per window: an idle window's auto-lock ends the
+  signing windows of a window in use (the parent's Q1, at its default).
+- **7.** G17b waits out the file system's tick before the link as well as after it.
+- **8.** X20, X21 and X17 placed the lock at "B's next look", and the 2 s look timer looks too. **Red:** with that
+  tick made by the test between the hook and the request, X20 and X21 fail (`true !== false`: the request was asked,
+  not covered). **Built:** `afterTheCover` of `vaultLockRig.ts` hooks the holder's `covering`, as the itest does;
+  the three tests keep the tick. X14a and X14b keep the hook of the look: no window is open there, so no timer runs.
+- **Not proved.** A publish that falls to the removal by itself on real files (the fake port shows it, G16 and G21;
+  on real files the port's removal is called directly, G18, G22, X11e). Windows, as in S6: whether `rename` onto an
+  existing `stamp.gone` that another process has open fails there was not measured — it would be one more failed
+  step, said as the error of C4. A process that deletes both the stamp and `stamp.gone`.
+
+## The two re-reviews of the parent plan (its `- re-reviewed` lines)
+
+Before approval, the coai plan gate (codex only) added the second look of §4.3 and the release box of §10. The first
+re-review (Changes 1–11) read every section against the code and fixed: §2 named the auto-lock default as 60 (it is
+720, `autoLockSetting.ts`); §4.4 named the manager's `endAllWindows` where the holder applies the book's rule itself.
+Smaller? In one place: C1's promise (Change 11); nothing of §3–§7 was cut. The second (Changes 12–13) fixed: C5 and
+§4.8 still promised that a touched stamp is no signal. Smaller? No; C5 lost that one promise.

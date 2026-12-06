@@ -4,7 +4,7 @@ import nodeFs from 'node:fs';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { TestContext, after, test } from 'node:test';
-import { LockSignal, LockSignalFs, STAMP_READ_MAX, STAMP_REMOVED, lockSignalIn, lockStampFile, nodeLockSignalFs, sweepDrafts } from '../lockSignal';
+import { LockSignal, LockSignalFs, STAMP_READ_MAX, STAMP_REMOVED, goneStampFile, lockSignalIn, lockStampFile, nodeLockSignalFs, sweepDrafts } from '../lockSignal';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -91,9 +91,10 @@ function fakeFs(): FakeFs {
       mustExist(self.files, file);
       self.files.set(file, text);
     },
-    remove(file: string): void {
+    remove(file: string, gone: string): void {
       self.tried.push('remove');
       mustExist(self.files, file);
+      self.files.set(gone, String(self.files.get(file)));
       self.files.delete(file);
     },
   };
@@ -246,7 +247,7 @@ test('G8 a look asks for at most 128 bytes, whatever is in the file', () => {
   b.look();
 
   assert.equal(STAMP_READ_MAX, 128);
-  assert.deepEqual(port.asked, [128, 128], 'the read at the start and the look');
+  assert.deepEqual(port.asked, [128, 128, 128], 'the two reads at the start — the stamp, and what a removal leaves of one — and the look');
 });
 
 test('G9 a publish of which EVERY step fails throws with every reason, and the window still sees a later lock made elsewhere', () => {
@@ -338,6 +339,64 @@ test('G16 nor written over: the stamp is taken away, which every window that saw
   assert.equal(b.look(), 'locked', 'the next lock writes a stamp again');
   assert.equal(b.look(), 'no');
   assert.equal(a.look(), 'no');
+});
+
+/** From here on a publish through this port can only take the stamp away: no new one, and none written over. */
+function onlyRemovalWorks(port: FakeFs): void {
+  port.failReplace = new Error('ENOSPC');
+  port.failOverwrite = new Error('ENOSPC');
+}
+
+test('G21 a window that NEVER read a stamp: the first lock makes one, a second can only take it away, and then it looks — a lock, never "no lock was made"', () => {
+  const port = fakeFs();
+  const a = windowOver(port);
+  const reasons: string[] = [];
+  const b = windowOver(port, reasons); // no stamp when it starts, and it does not look until both locks are made
+  a.publish();
+  onlyRemovalWorks(port);
+
+  a.publish();
+
+  assert.equal(port.files.has(FILE), false, 'the fixture: the second lock took the stamp away');
+  assert.equal(b.look(), 'locked', 'nothing where nothing was read as "no lock was made": b keeps a window across two locks');
+  assert.equal(b.look(), 'unreadable', 'from then on b knows that a stamp was there: no stamp is never "no lock"');
+  assert.deepEqual(reasons, [STAMP_REMOVED]);
+
+  port.failReplace = undefined;
+  a.publish();
+  assert.equal(b.look(), 'locked', 'the next lock writes a stamp again');
+  assert.equal(b.look(), 'no');
+});
+
+test('G21b a window that STARTS where a stamp was taken away keeps no window until a lock writes one again', () => {
+  const port = fakeFs();
+  const a = windowOver(port);
+  a.publish();
+  onlyRemovalWorks(port);
+  a.publish();
+  const reasons: string[] = [];
+
+  const late = windowOver(port, reasons);
+
+  assert.equal(late.look(), 'unreadable', 'a lock made now could not be told to it: it must not read "no stamp" as "no lock"');
+  assert.deepEqual(reasons, [STAMP_REMOVED]);
+  port.failReplace = undefined;
+  a.publish();
+  assert.equal(late.look(), 'locked');
+  assert.equal(late.look(), 'no');
+});
+
+test('G21c what is left of a removed stamp cannot be read: a window that never read a stamp is "unreadable", not "no"', () => {
+  const port = fakeFs();
+  const never = windowOver(port);
+  port.read = (file) => {
+    if (file !== FILE) {
+      throw new Error('EACCES: planted');
+    }
+    return undefined;
+  };
+
+  assert.equal(never.look(), 'unreadable');
 });
 
 test('G16b a stamp that is empty or half-written is a change like any other: a lock, never "no stamp"', () => {
@@ -446,7 +505,10 @@ test('G12e REAL files: a draft the failed publish could not remove is said to th
   const left: string[] = [];
   const a = lockSignalIn(dir, undefined, (problem) => left.push(problem));
   const file = lockStampFile(dir);
-  fs.mkdirSync(path.join(file, 'kept'), { recursive: true }); // a folder that is not empty where the stamp should be: no rename lands on it
+  // A folder that is not empty where the stamp should be, and one where a removed stamp is left: no rename lands on either.
+  for (const place of [file, goneStampFile(file)]) {
+    fs.mkdirSync(path.join(place, 'kept'), { recursive: true });
+  }
   draftsCannotBeRemoved(t);
 
   assert.throws(() => a.publish(), /^Error: a new stamp: .*rename.*; a new stamp, tried again: .*rename.*; writing over the stamp in place: .*; removing the stamp: /);
@@ -462,8 +524,10 @@ test('G12f REAL files, TWO PROCESSES: while another process publishes 2000 locks
   lockSignalIn(dir).publish(); // a stamp is there before the reader starts: from here on "none" would be a failure too
   const marks: Array<string | undefined> = [];
   const real = nodeLockSignalFs(() => undefined);
-  const reading: LockSignalFs = { ...real, read: (file, max) => marks[marks.push(real.read(file, max)) - 1] };
-  const b = new LockSignal(reading, lockStampFile(dir));
+  const stamp = lockStampFile(dir);
+  // Every read of the STAMP is kept; the one other read, of what a removal leaves, is made once at the start.
+  const reading: LockSignalFs = { ...real, read: (file, max) => (file === stamp ? marks[marks.push(real.read(file, max)) - 1] : real.read(file, max)) };
+  const b = new LockSignal(reading, stamp);
   const done = path.join(dir, 'done');
   const script = `const a = require(${JSON.stringify(LOCK_SIGNAL_JS)}).lockSignalIn(${JSON.stringify(dir)}); for (let i = 0; i < 2000; i += 1) { a.publish(); } require('node:fs').writeFileSync(${JSON.stringify(done)}, '');`;
   const child = spawn(process.execPath, ['-e', script], { stdio: 'ignore' });
@@ -499,11 +563,35 @@ test('G18 REAL files: the write in place and the removal each change what a wind
   assert.equal(fs.readFileSync(file, 'latin1'), 'short', 'what was there before is cut off');
   assert.equal(b.look(), 'locked');
 
-  port.remove(file);
+  port.remove(file, goneStampFile(file));
   assert.equal(b.look(), 'locked');
   assert.equal(b.look(), 'unreadable');
-  assert.throws(() => port.remove(file), 'removing nothing changes nothing a reader could see: it must not count as told');
+  assert.throws(() => port.remove(file, goneStampFile(file)), 'removing nothing changes nothing a reader could see: it must not count as told');
   assert.equal(fs.existsSync(file), false);
+});
+
+test('G22 REAL files: a window that never read a stamp sees a lock whose stamp a second lock took away before it looked', () => {
+  const dir = ownedDir(scope, 'locksig-gone');
+  const file = lockStampFile(dir);
+  const a = lockSignalIn(dir);
+  const b = lockSignalIn(dir); // no stamp, and no folder, when it starts
+  assert.equal(b.look(), 'no', 'the fixture: nothing yet');
+  a.publish();
+  const made = fs.readFileSync(file, 'latin1');
+
+  nodeLockSignalFs(() => undefined).remove(file, goneStampFile(file)); // the last step of a second lock that could not write
+
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['stamp.gone'], 'the stamp was not taken away, or nothing says that it was there');
+  assert.equal(fs.readFileSync(goneStampFile(file), 'latin1'), made, 'what is left is the stamp itself, moved');
+  assert.equal(b.look(), 'locked', 'b read nothing where it had read nothing, and kept its window across two locks');
+  assert.equal(b.look(), 'unreadable');
+  assert.equal(lockSignalIn(dir).look(), 'unreadable', 'a window that starts now cannot be told of a lock either');
+
+  a.publish();
+  nodeLockSignalFs(() => undefined).remove(file, goneStampFile(file));
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['stamp.gone'], 'a second removal: the older one is replaced, nothing piles up');
+  sweepDrafts(path.dirname(file), Date.now() + 120_000);
+  assert.equal(fs.existsSync(goneStampFile(file)), true, 'the sweep of old drafts took the removed stamp for a draft');
 });
 
 test('G13 a draft a killed window left is removed when it is older than a minute; a fresh one is left alone', () => {
@@ -556,6 +644,7 @@ test('G17b REAL files: nor does moving the very file this window saw back into p
   a.publish();
   const b = lockSignalIn(dir);
   const kept = path.join(dir, 'kept-link');
+  pastTheTick(); // so the link's change of the file is in another tick than the publish b read it after
   fs.linkSync(file, kept); // the same inode, kept alive across the lock
   assert.equal(b.look(), 'locked', 'the fixture: a new link changed the file, and b has now seen that');
   pastTheTick();

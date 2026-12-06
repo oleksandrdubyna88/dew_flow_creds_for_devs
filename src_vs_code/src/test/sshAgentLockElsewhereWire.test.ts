@@ -9,7 +9,7 @@ import { keyMaterialLogged } from './sshAgentWorld';
 import { certTypeOf, certificate } from './sshCertificate';
 import { CAPTURED_FORWARDING_BIND, sessionBind } from './sshSessionBind';
 import { userauth } from './sshUserauth';
-import { LockRig, lockRig } from './vaultLockRig';
+import { LockRig, afterTheCover, lockRig } from './vaultLockRig';
 
 /**
  * A lock in another VS Code window (#270) and the requests that have something of their own — a login with an OpenSSH
@@ -69,20 +69,6 @@ function asksOf(B: LockRig): Asks {
   };
 }
 
-/** Run `between` right AFTER B's next look at the lock stamp: the lock lands behind the decision, before the signature. */
-function afterNextLook(B: LockRig, between: () => void): void {
-  const look = B.agent.lockedElsewhere;
-  let looks = 0;
-  B.agent.lockedElsewhere = () => {
-    looks += 1;
-    const found = look();
-    if (looks === 1) {
-      between();
-    }
-    return found;
-  };
-}
-
 const saysWhy = (B: LockRig): boolean => B.w.logs.some((line) => line.endsWith(ENDED_ELSEWHERE));
 
 test('X20 a certificate login (#279) after a lock in another window: the covered one is refused at the last check, the next one asks', async (t) => {
@@ -96,8 +82,10 @@ test('X20 a certificate login (#279) after a lock in another window: the covered
   assert.equal(B.w.dialogs.length, 1, 'and it is covered without a dialog');
 
   // The lock in A completes after B's window covered the third login and before B's server makes its signature.
-  afterNextLook(B, () => A.vaultKeys.lock());
+  const lock = afterTheCover(B, () => A.vaultKeys.lock());
+  B.agent.lockedElsewhere(); // the 2 s look timer, ticking at the worst moment: between the hook and the request
   assert.equal(await certificateLogin(), false, 'a covered certificate login was signed after the vault was locked in A');
+  assert.equal(lock.ran(), true, 'the fixture: the window covered it, and A locked right after that read');
   assert.equal(B.w.dialogs.length, 1, 'the fixture: it was covered, nobody was asked');
   assert.ok(saysWhy(B), `B's log does not say why: ${JSON.stringify(B.w.logs)}`);
 
@@ -130,8 +118,10 @@ test('X21 a forwarded request (#271) and a lock in another window: it never ride
   assert.equal(B.w.dialogs.length, 3, 'the control: the 10-minute window, the person\'s own answer, covers the next forwarded login');
 
   // The last check stands before the signature for this origin too: covered, then A's lock, then no signature.
-  afterNextLook(B, () => A.vaultKeys.lock());
+  const lock = afterTheCover(B, () => A.vaultKeys.lock());
+  B.agent.lockedElsewhere(); // the look timer again, between the hook and the request
   assert.equal(await login(forwarded), false, 'a covered forwarded login was signed after the vault was locked in A');
+  assert.equal(lock.ran(), true, 'the fixture: the window covered it, and A locked right after that read');
   assert.equal(B.w.dialogs.length, 3, 'the fixture: it was covered, nobody was asked');
   assert.ok(saysWhy(B), `B's log does not say why: ${JSON.stringify(B.w.logs)}`);
 

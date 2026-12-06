@@ -27,9 +27,10 @@ import { replaceFileSync } from './replaceFile';
  * <p>The atomic operation is `rename` within one folder: the stamp is replaced, never half-written, so a reader sees
  * the old id or the new one. This is a SIGNAL and not a lock: nothing is acquired, held or released, and no window
  * waits for another. What is left: (1) a read that started before the rename returned sees the old id — the caller
- * narrows that by looking once more as the last thing before what it guards, and a lock published after that last
- * look does not stop what follows it; (2) on a network or synced folder a rename may not show to the next read at
- * once; (3) a process that runs as the person — below.</p>
+ * narrows that by looking once more as the last thing before what it guards, and a lock published once that last
+ * look has BEGUN (it may have opened the old stamp) does not stop what follows it; (2) on a network or synced folder a
+ * rename may not show to the next read at once, and no timer of a reader bounds how late — every read is of the same
+ * late folder; (3) a process that runs as the person — below.</p>
  *
  * <h3>A process that runs as the person (the security review, 2026-12-06)</h3>
  *
@@ -37,7 +38,8 @@ import { replaceFileSync } from './replaceFile';
  * change on POSIX (another inode, or another change time); taking the stamp away is a lock, and from then on "no
  * stamp" is never read as "no lock" by a window that once saw one; a link or a FIFO in the stamp's place is not
  * followed and cannot block (`unreadable`, which keeps no window). What stays open, and is accepted: on Windows only
- * the bytes are compared; a window that never saw a stamp cannot tell "none yet" from "one was made and removed"; the
+ * the bytes are compared; a window that never knew of a stamp cannot tell "none yet" from "one was made, and such a
+ * process deleted it and what a removal leaves" (the publish's OWN removal it can tell: `goneStampFile`); the
  * folder above the stamp can be replaced; and such a process can reach the agent's socket and the person's files by
  * other roads anyway. The bounds that need no signal stay — a window's own end, this window's own lock and auto-lock.</p>
  *
@@ -56,8 +58,12 @@ export interface LockSignalFs {
   replace(file: string, text: string): void;
   /** Write over the stamp that is there, in place: not atomic, and any reader sees a change. Throws when there is none. */
   overwrite(file: string, text: string): void;
-  /** Take the stamp away. Throws when it could not — also when there was none: that changes nothing a reader could see. */
-  remove(file: string): void;
+  /**
+   * Take the stamp away and leave it at `gone`, in place of whatever was there: a window that never read the stamp
+   * reads there that one was made. Throws when it could not — also when there was none: that changes nothing a reader
+   * could see.
+   */
+  remove(file: string, gone: string): void;
 }
 
 /**
@@ -80,6 +86,14 @@ export function lockStampFile(storageDir: string): string {
   return path.join(storageDir, SIGNAL_DIR, 'stamp');
 }
 
+/**
+ * Where the last step of a publish leaves the stamp it took away. Beside the stamp, so the move is one `rename`; not a
+ * draft's name, so `sweepDrafts` leaves it.
+ */
+export function goneStampFile(stampFile: string): string {
+  return `${stampFile}.gone`;
+}
+
 /** What a window that could not read the stamp when it started remembers: nothing it could compare with. */
 const UNKNOWN = Symbol('a stamp that was never read');
 
@@ -91,20 +105,23 @@ export const STAMP_REMOVED = 'the lock stamp was removed; locking the vault in a
 /**
  * The ways a lock is told, tried in this order until one works (the security review: a publish that fails must not
  * leave the others signing when ANY change of the stamp would have told them). A new stamp by draft and rename; the
- * same once more; then the stamp written over in place; then the stamp taken away — a reader that saw one reads that
- * as a lock too.
+ * same once more; then the stamp written over in place; then the stamp taken away, by a `rename` to `goneStampFile` —
+ * a reader that knew of one reads its absence as a lock, and a reader that never did reads what was left of it.
  */
 const PUBLISH_STEPS: ReadonlyArray<{ name: string; run(files: LockSignalFs, file: string, stamp: string): void }> = [
   { name: 'a new stamp', run: (files, file, stamp) => files.replace(file, stamp) },
   { name: 'a new stamp, tried again', run: (files, file, stamp) => files.replace(file, stamp) },
   { name: 'writing over the stamp in place', run: (files, file, stamp) => files.overwrite(file, stamp) },
-  { name: 'removing the stamp', run: (files, file) => files.remove(file) },
+  { name: 'removing the stamp', run: (files, file) => files.remove(file, goneStampFile(file)) },
 ];
 
 export class LockSignal {
   /** The stamp this window last saw or wrote; `undefined` when there was none. */
   private seen: Seen;
-  /** A stamp was there at some time in this window's life: from then on "no stamp" is never "no lock". */
+  /**
+   * This window knows that a stamp was made: it read one, or it read what a removal left of one (`goneStampFile`).
+   * From then on "no stamp" is never "no lock".
+   */
   private had: boolean;
   /** Set while the stamp cannot be read, so one episode is said once. */
   private unreadable = false;
@@ -113,6 +130,7 @@ export class LockSignal {
    * Whatever stamp is there when a window starts is SEEN, never a signal: the window has no signing window that a
    * lock made before it started could have ended. A start that cannot read it says nothing (a person with no SSH key
    * in use is told nothing) and remembers that it knows nothing: the first stamp it can read then counts as a lock.
+   * A window that starts where a stamp was taken away knows that one was made, as if it had read it.
    */
   constructor(
     private readonly files: LockSignalFs,
@@ -122,8 +140,8 @@ export class LockSignal {
     /** Told what the person need not act on but the log must hold: a lock that was told by a later step, and why. */
     private readonly note: (line: string) => void = () => undefined,
   ) {
-    this.seen = this.readNow();
-    this.had = typeof this.seen === 'string';
+    this.seen = this.readNow(this.file);
+    this.had = [this.seen, this.readNow(goneStampFile(this.file))].some((mark) => typeof mark === 'string');
   }
 
   /**
@@ -140,7 +158,7 @@ export class LockSignal {
     if (how === undefined) {
       throw new Error(failed.join('; '));
     }
-    this.seen = this.readNow();
+    this.seen = this.readNow(this.file);
     this.had = true;
     if (failed.length > 0) {
       this.note(`the lock was told to the other VS Code windows by ${how.name}, after: ${failed.join('; ')}`);
@@ -157,26 +175,45 @@ export class LockSignal {
     }
   }
 
-  private readNow(): Seen {
+  private readNow(file: string): Seen {
     try {
-      return this.files.read(this.file, STAMP_READ_MAX);
+      return this.files.read(file, STAMP_READ_MAX);
     } catch {
       return UNKNOWN;
     }
   }
 
   /**
-   * Was a lock published by another window since this window last looked? One synchronous read. A stamp that was
-   * seen and is gone counts as a lock too: this window cannot know that none was made.
+   * Was a lock published by another window since this window last looked? One synchronous read; a second, of what a
+   * removal leaves, only where there is no stamp and this window never knew of one. A stamp that was seen and is gone
+   * counts as a lock too: this window cannot know that none was made.
    */
   look(): LockLook {
-    let found: string | undefined;
     try {
-      found = this.files.read(this.file, STAMP_READ_MAX);
+      const found = this.files.read(this.file, STAMP_READ_MAX);
+      return found === undefined ? this.noStamp() : this.compared(found);
     } catch (error) {
       return this.cannotRead(error);
     }
-    return found === undefined && this.had ? this.gone() : this.compared(found);
+  }
+
+  /**
+   * No stamp. A window that knows one was made: `gone`. A window that never knew of one asks whether one was made
+   * AND taken away since it started — a first lock, then a lock that could only remove the stamp, both before this
+   * window looked (CodeRabbit on #453). The removal leaves the stamp at `goneStampFile`, and finding it there is that
+   * lock; from then on this window knows too. A read of it that fails is thrown to `look`: unreadable, never "no".
+   */
+  private noStamp(): LockLook {
+    if (this.had) {
+      return this.gone();
+    }
+    if (this.files.read(goneStampFile(this.file), STAMP_READ_MAX) === undefined) {
+      return this.compared(undefined);
+    }
+    this.seen = undefined;
+    this.had = true;
+    this.unreadable = false;
+    return 'locked';
   }
 
   /** What was read against what was seen: the same is no lock, anything else is one — and is seen from now on. */
@@ -229,7 +266,7 @@ export function nodeLockSignalFs(note: (line: string) => void): LockSignalFs {
       replaceFileSync(file, text, note);
     },
     overwrite: overwriteInPlace,
-    remove: (file) => fs.unlinkSync(file),
+    remove: (file, gone) => fs.renameSync(file, gone),
   };
 }
 

@@ -286,7 +286,12 @@ test('H1 the help names the prompt budget — Resume Prompts and the number of p
 /**
  * H3 (#270): a vault lock in ANY VS Code window of the profile ends the SSH windows of every window. Each of the three
  * articles that says what a lock ends names the PROFILE, in every language — the word a reader needs to tell "this
- * window" from "every window of mine". One pattern per language; none of the three articles named a profile before.
+ * window" from "every window of mine" — and names it in a sentence that names the lock. One pattern per language; none
+ * of the three articles named a profile before.
+ *
+ * <p>What this proves, exactly: in each language each article HOLDS such a sentence. It does not prove that the
+ * article holds no other sentence that says "this window only": that scan is R-c of `sshAgentWords.test.ts`, and R-c
+ * reads the English texts alone.</p>
  */
 const PROFILE_WORD: Readonly<Record<HelpLanguage, RegExp>> = {
   en: /\bprofile\b/,
@@ -296,16 +301,46 @@ const PROFILE_WORD: Readonly<Record<HelpLanguage, RegExp>> = {
   uk: /профіл[юь]/,
 };
 
+/** The stem of "lock", "locking", "auto-lock" per language. */
+const LOCK_WORD: Readonly<Record<HelpLanguage, RegExp>> = {
+  en: /\block/i,
+  de: /sperr/i,
+  es: /bloque/i,
+  ru: /блокир/i,
+  uk: /блокув/i,
+};
+
+/** Does ONE sentence of the text name the lock and the profile together? Emphasis is removed, as a reader sees it. */
+function lockNamesTheProfile(text: string, language: HelpLanguage): boolean {
+  const sentences = text.replace(/\*/g, '').split(/(?<=[.;])\s+/);
+  return sentences.some((sentence) => PROFILE_WORD[language].test(sentence) && LOCK_WORD[language].test(sentence));
+}
+
 test('H3 the help says a lock reaches every VS Code window of the profile — protection, ssh-agent and wsl-relay, in every language', () => {
   const missing: string[] = [];
   for (const language of HELP_LANGUAGES) {
     for (const id of ['protection', SSH_AGENT, WSL_RELAY]) {
-      if (!PROFILE_WORD[language].test(articleText(id, language))) {
-        missing.push(`${id} (${language}) does not name the profile a lock reaches`);
+      if (!lockNamesTheProfile(articleText(id, language), language)) {
+        missing.push(`${id} (${language}) has no sentence that names the lock and the profile it reaches`);
       }
     }
   }
   assert.deepEqual(missing, []);
+});
+
+test('H3c the profile named in ANOTHER sentence than the lock is not the claim — in every language', () => {
+  // The word "profile" also stands where it has nothing to do with a lock (sync: "one file per profile").
+  const apart: Readonly<Record<HelpLanguage, string>> = {
+    en: 'A lock ends the windows. Sync merges one file per profile.',
+    de: 'Eine Sperre beendet die Fenster. Eine Datei pro Profil.',
+    es: 'Un bloqueo cierra las ventanas. Un archivo por perfil.',
+    ru: 'Блокировка закрывает окна. Один файл на профиль.',
+    uk: 'Блокування закриває вікна. Один файл на профіль.',
+  };
+  for (const language of HELP_LANGUAGES) {
+    assert.equal(lockNamesTheProfile(apart[language], language), false, `${language}: two sentences were read as one claim`);
+    assert.equal(lockNamesTheProfile(apart[language].replace('. ', ', '), language), true, `${language}: the patterns do not see the claim in one sentence`);
+  }
 });
 
 test('H3b the ssh-agent article says to reload every VS Code window after an update, in every language', () => {

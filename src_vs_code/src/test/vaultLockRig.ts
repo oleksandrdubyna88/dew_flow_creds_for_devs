@@ -27,6 +27,34 @@ export interface LockRig {
   storageRoot: string;
 }
 
+/** The holder of the window book, as far as the hook below needs it: the manager's private `windows`. */
+interface Holder {
+  covering(...args: unknown[]): unknown;
+}
+
+/**
+ * Run `between` once, right AFTER this window's holder answered "covered" for a request: a lock made in `between` lands
+ * behind the decision and before the signature. The seam is `covering` — the FIRST read of a request a window covers —
+ * and not the port `lockedElsewhere`: the 2 s look timer and a row's repaint ask the port too, and a tick between
+ * the hook and the request would spend a hook on "the next look" before the request came (CodeRabbit on #453; the
+ * itest's race uses the same seam). `ran()` says whether a request was covered at all — the fixture of the test. A
+ * renamed `windows` or `covering` is a TypeError here, never a hook that silently does nothing.
+ */
+export function afterTheCover(r: LockRig, between: () => void): { ran(): boolean } {
+  const holder = (r.agent as unknown as { windows: Holder }).windows;
+  const covering = holder.covering.bind(holder);
+  let ran = false;
+  holder.covering = (...args: unknown[]) => {
+    const found = covering(...args);
+    if (found !== undefined && !ran) {
+      ran = true;
+      between();
+    }
+    return found;
+  };
+  return { ran: () => ran };
+}
+
 /** A real `VaultKeys` and a real manager joined by `wireSshAgent`, with one key loaded and the gate in hand. */
 export async function lockRig(
   options: Parameters<typeof world>[0],

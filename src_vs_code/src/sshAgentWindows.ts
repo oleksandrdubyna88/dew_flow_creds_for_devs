@@ -107,7 +107,7 @@ export class SigningWindows {
   /**
    * THE read of the book for anything that decides (#270): first, was the vault locked in another VS Code window?
    * The read follows the look with nothing of this window in between, so no decision is made on a book that a lock
-   * published BEFORE the look had ended (a lock published after the look is found by the next one) —
+   * published BEFORE the look began had ended (a lock published once the look has begun is found by the next one) —
    * and because the manager reaches the book only through this holder, every decision is covered by construction:
    * the cover at arrival and after a wait, a prompt's ticket, the grant, the row. `sshAgentWindows.test.ts` (K5)
    * scans this class for any other read.
@@ -172,8 +172,10 @@ export class SigningWindows {
    * epoch (#197 O3). What is handed in must be an approval THIS holder made: anything else — a request's bytes, an
    * approval of another holder — stands for no request the gate allowed, and is refused.
    *
-   * <p>What is left: a request that has already passed this check may still complete — another window is another
-   * process and can publish its lock after the check. No cross-process lock is built for it and no time is promised;
+   * <p>What is promised, exactly: a request is refused when this check SEES the lock — which it does when the lock
+   * was published before the check's read of the stamp began. What is left: a check that had begun when the lock was
+   * published may read the stamp as it was, and a request that passed the check may still complete — another window
+   * is another process and can publish at any instant. No cross-process lock is built for it and no time is promised;
    * a lock in one window never stopped a signature already being made either.</p>
    */
   uncrossed(approval: object): boolean {
