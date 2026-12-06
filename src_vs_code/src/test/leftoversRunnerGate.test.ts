@@ -11,8 +11,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { ownedDir, processProbe, tempRoot, thisOwner } from '../../scripts/lib/leftovers.cjs';
+import type { AliveProbe } from './runnerWorld';
 import {
-  ENDED, NO_SURVIVORS, RECORD, WRAPPER, exists, isAlive, lines, me, nothingSwept, plant, privateRoot, processTree, runner, suite, tableOf, withEnv,
+  ENDED, NO_SURVIVORS, aliveBy, RECORD, WRAPPER, exists, isAlive, lines, me, nothingSwept, plant, privateRoot, processTree, runner, suite, tableOf, withEnv,
 } from './runnerWorld';
 
 const posixOnly = process.platform === 'win32' ? { skip: 'process groups and sessions are POSIX; Windows has the job-object supervisor' } : {};
@@ -81,6 +82,33 @@ test('a descendant that left the process group is ended before any removal, or t
   } finally {
     if (pid > 0 && isAlive(pid)) process.kill(pid, 'SIGKILL'); // the test's own cleanup of its own fixture
   }
+});
+
+/** The error a real read of `/proc/<pid>/stat` gives for a pid that is not there: what the probe meets when the process is reaped between two questions. */
+function goneStatError(): NodeJS.ErrnoException {
+  try {
+    fs.readFileSync(`/proc/${NO_SUCH_PID}/stat`, 'utf8');
+  } catch (error) {
+    return error as NodeJS.ErrnoException;
+  }
+  throw new Error(`/proc/${NO_SUCH_PID}/stat was readable: the fixture needs a pid that is not there`);
+}
+
+test('[#442] a zombie that answers the signal and is reaped before its stat is read is not alive: the probe never calls a vanished pid alive', linuxOnly, () => {
+  const gone = goneStatError();
+  assert.equal(gone.code, 'ENOENT', 'the real read of a vanished pid fails with ENOENT');
+
+  // The order of the CI failure: kill(pid, 0) succeeds on the zombie, init reaps it, then the stat read finds nothing.
+  const reapedBetween: AliveProbe = { platform: 'linux', answersSignal: () => true, readStat: () => { throw gone; } };
+
+  assert.equal(aliveBy(NO_SUCH_PID, reapedBetween), false);
+});
+
+test('a stat that cannot be read for any other reason still keeps "alive": only a pid that is gone ends the doubt', linuxOnly, () => {
+  const refused = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+  const unreadable: AliveProbe = { platform: 'linux', answersSignal: () => true, readStat: () => { throw refused; } };
+
+  assert.equal(aliveBy(NO_SUCH_PID, unreadable), true);
 });
 
 test('survivors that cannot be accounted for keep the audit at list-and-fail', async (t) => {

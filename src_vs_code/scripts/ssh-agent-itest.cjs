@@ -28,7 +28,7 @@
 // per login. *Allow longer…* -> 1 hour, and the next login raises no dialog; a Git signature still asks, without
 // *Allow longer…*; a lock ends the window and login 3 asks, without it. An RSA key adds the SHA-1 line: a login
 // that asks for `ssh-rsa` (SHA-1) is never covered by the long window and its prompt says why. The sshd helpers
-// live in `itestSshd.cjs`, shared with section 5.
+// live in `itestSshd.cjs`, shared with section 5. A third leg (`itestCertificateLogin.cjs`, #279) logs in with a certificate.
 //
 // Section 8 (POSIX only, `itestForwardAgent.cjs`) is the measurement behind `BRIDGED_SSH_OPTIONS` on a bridged call: a real
 // `ssh` with `Host * / ForwardAgent yes` in its config and a live agent reaches a real `sshd -d`, and the remote has an
@@ -56,6 +56,7 @@ const { liveNoAgentForward } = require('./itestForwardAgent.cjs');
 const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
+const { certificateLeg } = require('./itestCertificateLogin.cjs');
 const { openSshKeysServed } = require('./itestOpenSshKeys.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
@@ -647,7 +648,7 @@ async function liveLoginWindow(pem, dir) {
   const began = Date.now();
   try {
     await loginLegs(pem, dir, sshdDir, section);
-    console.log(`info  live login window: six sshd runs, ${Date.now() - began} ms`);
+    console.log(`info  live login window: eight sshd runs, ${Date.now() - began} ms`);
   } finally {
     await section.close();
   }
@@ -670,7 +671,7 @@ function loginWindowSkipped() {
   return true;
 }
 
-/** The two legs, sharing one throwaway host key: Ed25519 first, then RSA, whose sshd also accepts `ssh-rsa` (SHA-1). */
+/** The legs, sharing one throwaway host key: Ed25519, RSA (whose sshd also accepts `ssh-rsa`, SHA-1), an Ed25519 certificate (#279). */
 async function loginLegs(pem, dir, sshdDir, scope) {
   const hostKey = path.join(sshdDir, 'host_key');
   const generated = await run(tools.sshKeygen, ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
@@ -682,6 +683,7 @@ async function loginLegs(pem, dir, sshdDir, scope) {
   await windowLeg({ ...base, label: 'Ed25519', pem, folder: 'w2', extraConfig: [] }, edScenario);
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
   await windowLeg({ ...base, label: 'RSA', pem: rsa.privateKey.toString(), folder: 'w3', extraConfig: ['PubkeyAcceptedAlgorithms +ssh-rsa'] }, rsaScenario);
+  await certificateLeg({ ...base, check, run, sshKeygen: tools.sshKeygen }, { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow });
 }
 
 /** One leg: the key's public half and authorized_keys line written, a world built, the scenario run, the world closed. */
@@ -692,11 +694,9 @@ async function windowLeg(rig, scenario) {
     return;
   }
   rig.publicPath = path.join(rig.sshdDir, `${rig.folder}.pub`);
-  fs.writeFileSync(rig.publicPath, `${parsed.key.publicLine}
-`);
+  fs.writeFileSync(rig.publicPath, `${parsed.key.publicLine}\n`);
   rig.authorizedKeys = path.join(rig.sshdDir, `${rig.folder}.authorized_keys`);
-  fs.writeFileSync(rig.authorizedKeys, `${parsed.key.publicLine}
-`);
+  fs.writeFileSync(rig.authorizedKeys, rig.authorizedLine ?? `${parsed.key.publicLine}\n`); // the certificate leg (#279) authorises no plain key: ''
   const world = legWorld(rig);
   try {
     if (await legServes(rig, world)) {
