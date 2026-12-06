@@ -1,6 +1,6 @@
 # PLAN — `creds_open_terminal` attaches a named tmux session, and ssh is that terminal's own process
 
-> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S7 implemented on this branch (extension window, broker action, creds-mcp, the window that asked, the documents); S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
+> Status: **in progress, 2026-12-05: S0 measured (§3), S1 to S7 and the POSIX harness `itest:session-terminal` implemented on this branch (extension window, broker action, creds-mcp, the window that asked, the documents); S8 and O1 next.** Scope: the extension's SSH terminal for an agent's call
 > (`src_vs_code/src`: `terminalManager.ts`, `sshConnect.ts`, `sshCommand.ts`, `sshTerminalOwners.ts`, `terminalTitles.ts`,
 > `sshUseActions.ts`, `brokerProtocol.ts`), `creds-mcp` (`src_mcp/src`: `UseTools.cs`, `Program.cs`, `Windows.cs`),
 > `src_broker_client/src/Endpoints.cs`, the generated `contract/mcp-tools-v1.json`, the help in five languages and the
@@ -206,7 +206,7 @@ S0 → S1 → S2 → S3 → S4 → S5 → S6 → S7 → S8. S1 and S2 are pure a
 - **Scenario:** new rows in `src_vs_code/scripts/creds-mcp-itest.cjs` (pass-through, a bad name, the missing echo) and
   in `creds-mcp-wsl-itest.cjs` (`--window`). A new POSIX harness `itest:session-terminal`: a real `sshd`, a real `tmux`,
   the argv of S2 run in a pty; the process ends when tmux detaches, and attach-only on a missing name ends with a code
-  that is not 0. The rig of `bridged-ssh-itest.cjs` was not read; reuse it if it fits.
+  that is not 0. Built (2026-12-06) as `src_vs_code/scripts/session-terminal-itest.cjs`: it reuses `itestSshd.cjs` (`startSshd`, `launch`, `endChild`) and the key helpers of `itestBridgedRig.cjs`, runs the client in a pty with util-linux `script`, and runs in CI after the bridge note step. It also holds that a create-or-attach twice reaches one session and that a killed connection ends ssh with 255.
 - **Red first:** every new behaviour has a test that was seen to fail, and the summary reports the failure and the pass.
 - **Not automatic:** `createTerminal` itself. S0 and the owner's hand checks cover it: open, detach, the tab closes;
   kill the connection, the tab closes with 255 and the next call opens a new one; attach-only on a missing name; two
@@ -330,6 +330,7 @@ Decisions above stand. What the rounds after the build changed or added is writt
 - 2026-12-06 security review F5 (low): a live tab is reused only for the target it was opened with.
 - 2026-12-06 security review F6 (hardening): `sessionRemoteCommand` checks the name and the mode again and throws.
 - 2026-12-06 security review: the notice the person sees when the terminal opened names the session.
+- 2026-12-06 §8 harness: `itest:session-terminal` is built and wired into CI (`session-terminal-itest.cjs`; the CI job installs `tmux`). It runs the argv of S2 in a pty against a real `sshd -d` and a real `tmux` and holds four endings: a detach ends ssh with 0; attach-only on a missing name ends with a code that is not 0 (tmux's 1); create-or-attach twice reaches one session; a killed connection ends ssh with 255. Seen red once with a wrong remote command. The tmux server of the run is private (`SetEnv TMUX_TMPDIR` of the rig's `sshd`).
 
 ## Epics
 
