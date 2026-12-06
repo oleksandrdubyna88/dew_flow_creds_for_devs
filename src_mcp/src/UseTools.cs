@@ -103,8 +103,8 @@ internal static class UseTools
             when the next step needs a human at a prompt — and the person approves the opening whenever
             this entry's consent setting asks for one.
 
-            `session` (optional) names a tmux session on the host: 1 to 64 letters, digits, "_" or "-".
-            The terminal then runs `tmux new-session -A -s <session>`: it attaches the session, and
+            `session` (optional) names a tmux session on the host: 1 to 64 letters, digits, "_" or "-",
+            and it cannot begin with "-". The terminal then runs `tmux new-session -A -s <session>`: it attaches the session, and
             creates it when it is not there. With `sessionMode: "attach-only"` it only attaches, and the
             terminal ends at once when the host has no such session. With `session`, ssh is the
             terminal's own process: the tab closes when ssh ends, and a call after that opens a new one.
@@ -114,6 +114,9 @@ internal static class UseTools
             tab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window
             is one where CredsForDevs runs and holds the entry. It can be another window than yours, and
             it is never a window in Restricted Mode. Tell the person which window it is.
+
+            `opened` means the terminal process was started, not that ssh connected or that tmux attached.
+            A later failure is shown in VS Code, where the tab closes with ssh's exit code.
             """),
         new(
             "creds_vpn_up",

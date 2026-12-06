@@ -198,4 +198,20 @@ public sealed class SessionTerminalTests
         Tool.Description.Should().Contain("never a window in Restricted Mode");
         Tool.Description.Should().Contain("approves");
     }
+
+    [Fact]
+    public void The_tool_says_that_opened_is_a_started_process_and_where_a_later_failure_shows()
+    {
+        Tool.Description.Should().Contain("`opened` means the terminal process was started");
+        Tool.Description.Should().Contain("not that ssh connected or that tmux attached");
+        Tool.Description.Should().Contain("VS Code, where the tab closes with ssh's exit code");
+    }
+
+    [Fact]
+    public void The_tool_says_that_a_name_cannot_begin_with_a_dash_and_the_rule_agrees()
+    {
+        Tool.Description.Should().Contain("and it cannot begin with \"-\"");
+        SessionRule.Refusal("-work", null).Should().Be(SessionRule.BadName);
+        SessionRule.Refusal("work-", null).Should().BeNull();
+    }
 }

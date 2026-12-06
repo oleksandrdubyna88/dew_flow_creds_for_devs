@@ -16,7 +16,11 @@ const { HELP, PROBE_CONFIG, editorArgs, editorCommand, manifestFor, parseArgs } 
 
 const FILES = ['measure.cjs', 'driver.cjs'];
 const DEFAULT_WINDOWS_SSH = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+/** Waits `ms`, or less: when `signal` is aborted the wait ends at once and its timer is cleared. */
+const sleep = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+});
 
 /** The label of the run: the one given, `wsl-ui` for the route from Windows, `wsl-inside` for the route from a WSL shell, else by this system. */
 function labelOf(options) {
@@ -49,11 +53,11 @@ function prepare(options, here, stamp) {
   return { config, extDir, runDir };
 }
 
-/** Waits until the draft says it is finished, at most `minutes`. */
-async function waitForDraft(config, minutes) {
+/** Waits until the draft says it is finished, at most `minutes`; `false` at once when `signal` is aborted (the editor could not be started). */
+async function waitForDraft(config, minutes, signal) {
   const deadline = Date.now() + minutes * 60_000;
-  while (Date.now() < deadline) {
-    await sleep(2000);
+  while (Date.now() < deadline && signal?.aborted !== true) {
+    await sleep(2000, signal);
     try {
       if (JSON.parse(fs.readFileSync(`${config.outBase}.json`, 'utf8')).finishedAt !== undefined) { return true; }
     } catch { /* not written yet, or being written */ }
@@ -70,10 +74,12 @@ async function main() {
   if (options.prepareOnly === true) { return; }
   const { target, args } = editorCommand(options, editorArgs(options, extDir, path.join(runDir, 'workspace')), process.env, fs.existsSync, process.platform);
   const child = spawn(target, args, { stdio: 'ignore', shell: false, windowsHide: false, detached: true });
-  child.on('error', (reason) => { console.error(`Could not start the editor (${target}): ${reason.code ?? reason.message}. Give its path with --code.`); process.exitCode = 1; });
+  const stop = new AbortController();
+  child.on('error', (reason) => { console.error(`Could not start the editor (${target}): ${reason.code ?? reason.message}. Give its path with --code.`); process.exitCode = 1; stop.abort(); });
   child.unref();
   console.log('The editor window opens now. Follow the messages in that window (RUNBOOK.md). This command waits until the run is finished (at most 30 minutes).');
-  const finished = await waitForDraft(config, 30);
+  const finished = await waitForDraft(config, 30, stop.signal);
+  if (stop.signal.aborted) { return; }
   console.log(finished ? `Finished. Draft: ${config.outBase}.md` : `The run is not finished after 30 minutes. The draft so far: ${config.outBase}.md`);
 }
 

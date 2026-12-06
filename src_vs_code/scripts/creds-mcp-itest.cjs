@@ -905,6 +905,90 @@ async function windowOrderLeg() {
   check('the window-order level contributed every check it owns', checksRun - before === EXPECTED_WINDOW_CHECKS, `ran ${checksRun - before} of ${EXPECTED_WINDOW_CHECKS}`);
 }
 
+/** How many checks {@link sessionRuleParityLeg} owns before its own contribution assertion. */
+const EXPECTED_PARITY_CHECKS = 5;
+
+/**
+ * Every pair of (session, sessionMode) the parity level sends to both sides. Built by rule and not typed out as a list of verdicts: the
+ * edges of the length, a leading `-`, every ASCII character in the middle of a name, controls and a final newline, characters that look
+ * like letters or digits, and every shape of the mode. The verdict is never written here: it comes from running both implementations.
+ */
+function sessionRuleCases() {
+  const names = ['', 'a', '_', '-', '--', 'a-', '-a', '_-a', 'a'.repeat(63), 'a'.repeat(64), 'a'.repeat(65), `_${'-'.repeat(63)}`, `_${'-'.repeat(64)}`, `-${'a'.repeat(63)}`];
+  names.push('a\n', '\na', `${'a'.repeat(63)}\n`, `${'a'.repeat(64)}\n`, ' a', 'a ', 'a\tb', 'a\r', 'a\u0000b', 'a.b', 'a:b', 'a=b', 'a/b', 'a;b', '$a', '`a`', "a'b", 'a"b', 'a\\b');
+  names.push('é', 'é'.repeat(64), 'é', '名前', '😀', '😀'.repeat(32), '１２３', 'ａbc', 'İ', 'ı', 'a​b', 'a b', 'ǅ');
+  for (let code = 0; code < 128; code += 1) {
+    names.push(`a${String.fromCharCode(code)}b`);
+  }
+  const modes = [undefined, 'create-or-attach', 'attach-only', 'Attach-Only', 'ATTACH-ONLY', '', ' ', 'attach-only ', 'attach-only\n', 'attach', 'tmux', 'create_or_attach', 'create-or-attach\u0000'];
+  const cases = [];
+  for (const session of names) {
+    cases.push({ session, sessionMode: undefined });
+  }
+  for (const sessionMode of modes) {
+    for (const session of [undefined, 'work', 'a b', '']) {
+      cases.push({ session, sessionMode });
+    }
+  }
+  return cases;
+}
+
+/**
+ * Level 10 — the two checkers of a session name are the same checker (`PLAN_open_terminal_attaches_a_session.md` D3: the rule is written twice
+ * because the two binaries ship on their own clocks). The real `creds-mcp` binary (C# `SessionRule`, which refuses before it posts anything) and
+ * the window's own validator (`sshTerminalAction().validate`, from the compiled extension) are asked the SAME generated cases, and the level fails
+ * when their decisions or their refusal sentences differ for any one of them. A call the binary lets through reaches no window here (an empty
+ * endpoint folder), so its answer is the one "no window answered" sentence; that is how "accepted" is read, not from a list.
+ */
+async function sessionRuleParityLeg() {
+  const before = checksRun;
+  const { sshTerminalAction } = require(path.join(OUT, 'sshUseActions.js'));
+  const window = sshTerminalAction({});
+  const emptyFolder = brokerDir();
+  const env = { CREDS_ENDPOINT_DIR: path.join(emptyFolder, 'endpoints') };
+  const cases = sessionRuleCases();
+
+  const asked = (c) => {
+    const args = { entry: 'e-1' };
+    if (c.session !== undefined) args.session = c.session;
+    if (c.sessionMode !== undefined) args.sessionMode = c.sessionMode;
+    return args;
+  };
+  const requests = [...HANDSHAKE, ...cases.map((c, i) => ({ jsonrpc: '2.0', id: 1000 + i, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: asked(c) } })), { jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: { entry: 'e-1', session: 'ok' } } }];
+  const said = await speak(env, requests, 5000);
+
+  const noWindow = JSON.parse(replyText(said, 999) || '{}').error;
+  check('a good name reaches the "no window" answer, so that answer is how "accepted" is read', typeof noWindow === 'string' && noWindow.length > 0 && !noWindow.startsWith('session'), replyText(said, 999).slice(0, 200));
+
+  const decisionOfWindow = (c) => {
+    const checked = window.validate(asked(c));
+    return checked.ok ? null : checked.message;
+  };
+  const decisionOfBinary = (id) => {
+    const text = replyText(said, id);
+    if (text === '') return `(no answer)`;
+    const error = JSON.parse(text).error;
+    return error === undefined || error === noWindow ? null : error;
+  };
+
+  const differ = [];
+  let refused = 0;
+  let accepted = 0;
+  cases.forEach((c, i) => {
+    const mine = decisionOfWindow(c);
+    const theirs = decisionOfBinary(1000 + i);
+    if (mine === null) accepted += 1;
+    else refused += 1;
+    if (mine !== theirs) differ.push(`${JSON.stringify(c)}: window says ${JSON.stringify(mine)}, creds-mcp says ${JSON.stringify(theirs)}`);
+  });
+  check(`the window and creds-mcp decide the same for all ${cases.length} cases, with the same sentence`, differ.length === 0, `${differ.length} differ; first: ${differ[0] ?? ''}`.slice(0, 600));
+  check('the cases are not all one verdict: some pass and some are refused', accepted >= 20 && refused >= 100, `${accepted} accepted, ${refused} refused`);
+  const sentences = new Set(cases.map(decisionOfWindow).filter((s) => s !== null));
+  check('and all three refusal sentences were exercised', sentences.size === 3, [...sentences].join(' | ').slice(0, 300));
+  check('a name of exactly 64 passes and one of 65 is refused, on both sides', decisionOfWindow({ session: 'a'.repeat(64) }) === null && decisionOfWindow({ session: 'a'.repeat(65) }) !== null && decisionOfBinary(1000 + cases.findIndex((c) => c.session === 'a'.repeat(64) && c.sessionMode === undefined)) === null, '');
+  check('the session-rule parity level contributed every check it owns', checksRun - before === EXPECTED_PARITY_CHECKS, `ran ${checksRun - before} of ${EXPECTED_PARITY_CHECKS}`);
+}
+
 harnessScope.run(async (scope) => {
   // The SKIP comes before any folder: a machine without the binary leaves nothing.
   if (!fs.existsSync(EXE)) {
@@ -1698,6 +1782,7 @@ harnessScope.run(async (scope) => {
   await goneMidConsentLeg();
   await sessionTerminalLeg();
   await windowOrderLeg();
+  await sessionRuleParityLeg();
 
   folderServer.dispose();
   server.dispose();
