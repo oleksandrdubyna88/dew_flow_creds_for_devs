@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { rigOf, installShim, writeClientConfig, makeKeys, openLeg, startsOf, recordedStarts, finishes } = require('./itestPinnedRoads.cjs');
 const { ownedPattern } = require('./lib/leftovers.cjs');
+const { newNamesOfThisRun } = require('./lib/runTmp.cjs');
 
 /** The folder the product's install command writes its script to, on the host: a fixed word of the command (`remoteCliInstall.ts`). */
 const HOST_TMP = '/tmp';
@@ -157,7 +158,8 @@ function standInChecks(ctx, rig, standIn, nonce, acceptedAfterA, acceptedTotal) 
 function nothingWritten(ctx, ownedFolder, before, after, tmpBefore, tmpAfter) {
   ctx.info(`P1.6 the listing before, as taken: ${JSON.stringify(before)}`);
   ctx.check('P1.6 the listing of /usr/local/bin/creds and of every /tmp/creds-install.* is the same before and after: the same names, sizes, times and SHA-256', JSON.stringify(before) === JSON.stringify(after), JSON.stringify({ before, after }));
-  const fresh = tmpAfter.filter((name) => !tmpBefore.includes(name));
+  // A name that ANOTHER live run holds (its bridge socket, its owned folder) is not this install's: `lib/runTmp.cjs` (#451).
+  const fresh = newNamesOfThisRun(tmpBefore, tmpAfter, { folder: HOST_TMP });
   const gone = tmpBefore.filter((name) => !tmpAfter.includes(name));
   fresh.forEach((name) => ctx.info(`P1.7 a new name in /tmp: ${name}`));
   gone.forEach((name) => ctx.info(`P1.7 a name gone from /tmp: ${name}`));
@@ -206,4 +208,4 @@ async function probeInstallStandIn(ctx) {
   await ctx.recordWithListener(rig, real, probe);
 }
 
-module.exports = { probeInstallStandIn, installStandIn, listingOf, tmpNames, startsIn, exactly, curlArgv, shArgv };
+module.exports = { probeInstallStandIn, nothingWritten, installStandIn, listingOf, tmpNames, startsIn, exactly, curlArgv, shArgv };

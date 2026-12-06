@@ -10,6 +10,7 @@ const path = require('node:path');
 const rig = require('./itestRowRig.cjs');
 const rec = require('./lib/rowRecord.cjs');
 const off = require('./lib/offRigRecord.cjs');
+const { newNamesOfThisRun } = require('./lib/runTmp.cjs');
 
 const { sec, standIn, within, me } = rig;
 const LABEL = 'M1';
@@ -145,7 +146,7 @@ function standInChecks(ctx, label, roads, stand, nonce, k1log, listings) {
   const sh = standIn.startsIn(stand.records.sh);
   check(`${label}: condition (3): the stand-in curl recorded ONE start with -fsSL, INSTALLER_URL, -o, /tmp/creds-install.<n>.sh; the stand-in sh ONE start with that script (M1.17)`, standIn.exactly(curl, 1, standIn.curlArgv(product.INSTALLER_URL)) && standIn.exactly(sh, 1, standIn.shArgv) && curl[0].argv[3] === sh[0].argv[0], JSON.stringify({ curl, sh }));
   const ownSockets = roads.bridges.filter((one) => one.remote !== undefined).map((one) => path.basename(one.remote));
-  const fresh = standIn.tmpNames().filter((name) => !listings.tmp.includes(name) && !ownSockets.includes(name));
+  const fresh = newNamesOfThisRun(listings.tmp, standIn.tmpNames()).filter((name) => !ownSockets.includes(name));
   fresh.forEach((name) => ctx.info(`${label}: a new name in /tmp: ${name}`));
   const after = standIn.listingOf();
   check(`${label}: condition (4): the listing of /usr/local/bin/creds and of every /tmp/creds-install.* is the same before and after, and no new name in /tmp is creds-* or an owned name (the bridge's own socket is judged by its own check) (M1.18)`, JSON.stringify(listings.files) === JSON.stringify(after) && !fresh.some((name) => /^creds-/.test(name)), JSON.stringify({ before: listings.files, after, fresh }));
