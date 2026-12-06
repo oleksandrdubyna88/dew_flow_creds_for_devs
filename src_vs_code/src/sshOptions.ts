@@ -146,6 +146,16 @@ function refuseWalk(entity: EntityMetadata, current: string, seen: ReadonlySet<s
 }
 
 /**
+ * A hop's login holds `$` or `\`: `isSafeSshUser` admits both for the TARGET (a domain login `CORP\alice`, a machine account
+ * `HOST$`), and the -J value is a bare word on a typed POSIX line (`j$IFS-Fssh.cfg$IFS-lq` read as four words in bash, measured).
+ * A hop is a pointer that never needed either, and the -J text is also read by ssh's own ProxyJump parse, so a hop with one is
+ * refused rather than quoted (security review 2026-12-06, finding 4).
+ */
+function hopUserNeedsQuoting(hop: EntityMetadata): boolean {
+  return hop.user !== undefined && /[$\\]/.test(hop.user);
+}
+
+/**
  * Why this HOP cannot be used: it is gone (the sentence names the entry that was asked for), or its address is not one ssh may be given (the sentence
  * names the hop, and `second` says which entry that is, at any depth — rule B).
  */
@@ -156,9 +166,11 @@ function refuseHop(entity: EntityMetadata, hop: EntityMetadata | undefined): Ref
       reason: `The jump host referenced by "${entity.name}" no longer exists in this vault.`,
     };
   }
-  return isSafeSshTarget(hop)
-    ? undefined
-    : { ok: false, reason: `The jump host "${hop.name}" cannot be used: its address is not a valid host.`, second: { id: hop.id, relation: 'jump host' } };
+  if (isSafeSshTarget(hop) && !hopUserNeedsQuoting(hop)) {
+    return undefined;
+  }
+  const why = isSafeSshTarget(hop) ? 'its login holds "$" or a backslash' : 'its address is not a valid host';
+  return { ok: false, reason: `The jump host "${hop.name}" cannot be used: ${why}.`, second: { id: hop.id, relation: 'jump host' } };
 }
 
 /**
