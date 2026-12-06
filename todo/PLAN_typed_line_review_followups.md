@@ -58,6 +58,22 @@ The behaviour hunk was reverted with the tests kept (script `red2.sh`), the file
 - **4 (identifier-only binding names):** `T12 a name that is not plainly a secret is refused by default ...`, `T12 a connection-string name is allowed for the connection field only`, `a stored binding whose name is not a secret's ... is withheld and named`.
 - **5 (no start watch):** `T10 in a WSL window a terminal that closes at once ... Retry runs the caller again`, `T10 no Retry button ... nothing is said for another terminal ...`.
 
+## Independent re-check of 2026-12-06 (done on this branch unless noted)
+
+- **H1 done** (`controlCharacters.ts`; pty tests in bash -i and dash -i). **H3, M7 done** (`runPlan.scanPosixRefs`; counted in a real bash). **H4 done** (`shimValueRefusal`). **H5 done** (`shellProgram` in the masked run).
+  **M6 done** (`chainShell.ts`). **M8 done** (`exposeEnv`). **M9 done** (reserved list, allow rule, `envCollectionSweep`). **M10 done** (background version, scripts and the bridge covered). **L11 done** (`trustMarker`). **L12 done** for `where`, `taskkill`, `icacls`, `isAbsoluteWindows`, `pathOf`.
+- **H2 is covered by PR #445** (it refuses `"` in every win32 ssh word: `hasCommandLineQuote`, `whyNoLine`); not duplicated here. Follow-up note for #445: add a test that measures `ssh.exe -G` (through WSL interop) with a key path holding `"`, to show `proxycommand` can no longer be injected.
+- **Recorded, not fixed:** (a) a script variable's VALUE is read unquoted by bash when the body writes `$NAME` bare (the body's own text; the approval shows it); (b) `helpLookup.ts` runs the probe of a documentation lookup through `shell: true` on Windows (cmd.exe by `ComSpec`, the extension host's own folder, no vault data in it: its probe words pass `isProbeSafe`); (c) the sentence of a refused control-character word is the generic "no host" sentence of `typedLine` (`whyNoLine` in PR #445 should name it).
+- **Migration cost:** every approval keeps its text, except a line or body that itself contains `--- creds` (it is shown once more).
+
+### Red evidence of the re-check (script `red3.sh`, hunk reverted, tests kept)
+
+- **H1:** `T13 a word with a control character gives no line ...`, `T13 an agent that creates an ssh entry with a control character ...`, `T13 pty bash ...`, `T13 pty dash ...` (the pty companion shows Ctrl-U erasing the stub and the payload running in both shells).
+- **H3:** `T14 posix a_reference_where_no_read_is_safe_is_refused ...`. **M7:** `T14 posix the_scan_keeps_its_place_across_comments_here_documents ...` (comment, heredoc and `$( )` handling off).
+- **H4:** `H4 a secret holding cmd syntax is refused ...`, `H4 PATHEXT order decides ...`. **H5:** `T15 a shell named without a folder is started by its absolute path ...`.
+- **M6:** `M6 in_a_wsl_window_the_chain_of_ssh_steps_opens_its_terminal_with_the_linux_shell`, `M6 the shell of a chain ...`. **M8:** `M8 exposeEnv writes a name ...`. **M9:** `M9 the one list answers ...`, `M9 the sweep drops ...`.
+- **L11:** `L11 a line that reads like the facts of another line does not key the same`. **L12:** `T15 a Windows path is absolute only with a drive or a share`, `T15 the System32 tools of an argv are absolute`.
+
 ## Other remaining lines
 
 - The sentence of a refused win32 word (trailing backslash after a space) is the generic "no host" sentence of `typedLine`. When
