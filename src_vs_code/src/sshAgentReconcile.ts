@@ -74,6 +74,10 @@ export const READS = 3;
 /** How long one re-read of a key may take before the key is let go as if the read had failed. */
 export const READ_TIMEOUT_MS = 15_000;
 
+/** How many entries going in one event earn a notice: when this window made the change, several; when it was not told of it, one (#439). */
+const TOLD = 2;
+const UNTOLD = 1;
+
 /** Whether this change may have written some key slot: this entry's, a whole profile's, or one another window wrote. */
 function isSlotWrite(change: ProfileChange): boolean {
   return change.entityId !== undefined || change.whole === true || (change.secretKey !== undefined && isPrivateKeySlot(change.secretKey));
@@ -244,7 +248,7 @@ export class KeyReconciler {
     } catch (error) {
       this.letAllGo(change, error);
     } finally {
-      this.flushGone();
+      this.flushGone(change.foreign === true ? UNTOLD : TOLD);
     }
   }
 
@@ -345,7 +349,8 @@ export class KeyReconciler {
 
   /**
    * A signature was asked of this key: if its entry is gone or in the Trash the key goes NOW. A Trash move or a delete made
-   * by ANOTHER window sends this one no event (the memento has none), and a signature must not rest on one that never came.
+   * by ANOTHER window sends this one no event until this window looks (the memento has none), and a signature must not rest
+   * on one that never came. The key goes with the notice a look would have given: nobody here saw the entry go (#439).
    * Never throws: what cannot be checked is not served.
    */
   verify(accountId: string, id: string, name: string): void {
@@ -358,7 +363,7 @@ export class KeyReconciler {
       this.agent.unload(id);
       this.log(`could not check "${name}" against the vault, so it is not served: ${String(error)}`);
     } finally {
-      this.flushGone();
+      this.flushGone(UNTOLD);
     }
   }
 
@@ -402,15 +407,19 @@ export class KeyReconciler {
     }
   }
 
-  /** One notice per event: the keys an account's removal took, and several entries that went together — one entry goes without a word. */
-  private flushGone(): void {
+  /**
+   * One notice per event: the keys an account's removal took, and the entries that went — at least `least` of them. An entry
+   * deleted or trashed here goes without a word when it is the only one (the person just did it, {@link TOLD}); one this
+   * window was not told of — another window's write found by a look, or a signature refused for it — is said ({@link UNTOLD}).
+   */
+  private flushGone(least: number = TOLD): void {
     const gone = this.went.splice(0);
     const ofAccount = gone.filter((one) => one.why === 'account').map((one) => one.name);
     const ofEntries = gone.filter((one) => one.why !== 'account').map((one) => one.name);
     if (ofAccount.length > 0) {
       this.tell(accountGoneNotice(ofAccount));
     }
-    if (ofEntries.length > 1) {
+    if (ofEntries.length >= least) {
       this.tell(goneNotice(ofEntries));
     }
   }
