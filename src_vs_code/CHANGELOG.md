@@ -44,6 +44,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Locking the vault in one VS Code window ends the SSH signing windows of every window.** Until now a lock ended only the
+  windows of the VS Code window it was made in: after you locked one window, a window opened in another with *Allow for
+  10 minutes* or *Allow longer…* (up to 12 hours) still signed without asking. Now every lock — *Lock Vaults*, idle
+  auto-lock, an administrator's deactivation — ends them in every VS Code window of the same profile on this computer.
+  The next signature there asks again, and a request a window had already allowed is refused when its last check,
+  made just before the signature, sees the lock. The idle auto-lock counts in each window by itself, so a window you
+  left alone can end the signing windows of the one you are working in. The other window says so once, and an answer given across the lock is allowed once and opens no window. The other
+  windows' vaults are not locked, and the keys stay in the agent. **After this update, reload every VS Code window:** a
+  window still running the older version neither tells the others nor hears them. Limits: a request whose last check had
+  already begun when the lock was made may still complete; the promise is for VS Code's storage folder on a local
+  disk — on a network or synced one another window may notice a lock late, and nothing bounds how late; *Ask for Every Use Again* still ends a key's windows only in
+  the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. A window
+  that cannot tell the others in any way shows an error saying that they may still sign, and what to do; one that
+  cannot read the shared signal says so and keeps no signing window open. A program that runs as you and can write VS
+  Code's storage folder is not what this protects against (#270).
 - **A long login window no longer covers a login that comes through a forwarded agent.** With *Allow longer…* open for a key
   (1 to 12 hours) and the agent forwarded to a remote host (`ssh -A`), anyone with root on that host could log in with the key,
   wherever it is accepted, without a prompt for the whole window. The agent now reads the mark that `ssh` sends when it

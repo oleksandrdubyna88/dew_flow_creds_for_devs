@@ -50,13 +50,26 @@ export interface AgentKey {
   sign(data: Buffer, flags: number): Buffer | undefined;
 }
 
+/**
+ * A gate's yes to ONE request (#270): an object the gate made for it. The server understands nothing of it — it holds
+ * it across its own awaits and hands the very same object back at the last check.
+ */
+export type SignApproval = object;
+
+/** Only an object is an approval: a gate that answers `true`, a number or `null` named no request the last check could know again. */
+function isApproval(answer: unknown): answer is SignApproval {
+  return typeof answer === 'object' && answer !== null;
+}
+
 export interface SshAgentServerOptions {
   /** Unix socket path, or `\\.\pipe\…` on Windows. */
   socketPath: string;
   /** The keys to serve, re-read on every request so an unload takes effect immediately. */
   keys(): AgentKey[];
   /**
-   * Ask the human. `false` refuses this one signature; it is asked EVERY time it returns false. `signal` aborts when
+   * Ask the human. The yes is an APPROVAL — an object the gate made for this one request, handed back to it unchanged
+   * at the last check (`stillAllowed`); `undefined` refuses this one signature, and it is asked EVERY time. Anything
+   * that is not an object is a refusal too. `signal` aborts when
    * the connection the request came in on closes: a program that has gone away must not keep a prompt in the
    * queue, or be shown one (#197, E2.3).
    *
@@ -69,7 +82,15 @@ export interface SshAgentServerOptions {
    * `origin` is what the connection's marks said when the request arrived (#271, `SignOrigin`). REQUIRED on purpose: a
    * caller that left it out would read as "not forwarded", and a long window would cover the request.
    */
-  confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number, origin: SignOrigin): Promise<boolean>;
+  confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number, origin: SignOrigin): Promise<SignApproval | undefined>;
+  /**
+   * The gate's LAST CHECK (#270), asked synchronously after `confirm` said yes and after every `await`, as the last
+   * thing before the signature: may this request — `approval` is the very object `confirm` returned for it — still be
+   * signed? `false` when a window had covered it and a lock, in this VS Code window or another, was published before
+   * this check. A request that has passed it may still complete. Optional: a server with no such gate signs what
+   * `confirm` allowed.
+   */
+  stillAllowed?(key: AgentKey, approval: SignApproval): boolean;
   /** One line per request, for the audit channel. */
   log(message: string): void;
 }
@@ -287,8 +308,8 @@ export class SshAgentServer {
   }
 
   private async confirmAndSign(key: AgentKey, request: SignRequest, { signal, origin }: Arrival): Promise<Buffer> {
-    const allowed = await this.options.confirm(key, describeSignRequest(request.data, request.publicBlob), request.data, signal, request.flags, origin);
-    if (!allowed) {
+    const approval: unknown = await this.options.confirm(key, describeSignRequest(request.data, request.publicBlob), request.data, signal, request.flags, origin);
+    if (!isApproval(approval)) {
       return this.refused(`REFUSED a signature with "${key.name}"`);
     }
     // The prompt can stay open for minutes, and the key may have been removed or replaced meanwhile. An
@@ -296,6 +317,23 @@ export class SshAgentServer {
     // so a key re-loaded with identical bytes is refused too (#197, I1/I2).
     if (!this.options.keys().includes(key)) {
       return this.refused(`REFUSED a signature with "${key.name}" — the key was removed or replaced while its prompt was open`);
+    }
+    return this.signUnlessLocked(key, request, approval);
+  }
+
+  /**
+   * The gate's last check, then the signature (#270). A request that has NOT passed the last check when a lock is
+   * published is refused; one that has already passed it may still complete.
+   *
+   * <p>Nothing of THIS window runs between the two — no `await`, no timer, no other request. Another VS Code window is
+   * another process: it can publish its lock after the check and before or during `key.sign`, and that signature is
+   * still made. No lock across processes is built for it, and no time is promised for the gap. The same was always
+   * true of a lock in one window and a signature already being made. `sshAgentLastCheck.test.ts` scans the road from
+   * here to `crypto.sign` for anything that would let this window run something in between.</p>
+   */
+  private signUnlessLocked(key: AgentKey, request: SignRequest, approval: SignApproval): Buffer {
+    if (this.options.stillAllowed?.(key, approval) === false) {
+      return this.refused(`REFUSED a signature with "${key.name}" — the vault was locked before the signature was made`);
     }
     return this.signed(key, request.data, request.flags);
   }

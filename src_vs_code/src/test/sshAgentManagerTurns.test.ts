@@ -272,7 +272,7 @@ test('T13 an answer given across a lock: once, no window, and the message says t
   m1.clickLate(ALLOW_WINDOW);
 
   assert.equal(await r1, true, 'the one signature is allowed');
-  assert.match(w.infos[0], /vault locked while you were choosing/);
+  assert.match(w.infos[0], /vault was locked, here or in another VS Code window, while you were choosing/);
   assert.equal(await ask(), true);
   assert.equal(w.dialogs.length, 2, 'no window was opened');
 });

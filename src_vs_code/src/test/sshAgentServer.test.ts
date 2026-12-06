@@ -249,6 +249,110 @@ test('a key replaced inside the covered-window path is refused: the check is aft
   }
 });
 
+test('V1 the gate is asked once more in the step of the signature: its "no" answers FAILURE and nothing is signed (#270)', async () => {
+  // A window covered the request, and the vault was locked — in this VS Code window or another — before the signature
+  // was made. `confirm` already said yes; the last word is asked after it and after the key check, about the APPROVAL
+  // `confirm` gave — the very object, so the gate knows the request without comparing bytes.
+  const a = newKey('prod key');
+  const counted = countingCopy(a.key);
+  const order: string[] = [];
+  const approval = { of: 'this one request' };
+  const h = await harness(
+    [counted.key],
+    () => {
+      order.push('confirm');
+      return Promise.resolve(approval);
+    },
+    undefined,
+    (key, asked) => {
+      order.push(`stillAllowed:${key.name}:${asked === approval}`);
+      return false;
+    },
+  );
+  try {
+    const reply = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('bytes a covered request wants signed')));
+
+    assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_FAILURE);
+    assert.equal(counted.signed(), 0, 'the key signed');
+    assert.deepEqual(order, ['confirm', 'stillAllowed:prod key:true'], 'asked once, after the answer, about this request\'s own approval');
+    assert.match(h.logs.join('\n'), /REFUSED a signature with "prod key" — the vault was locked before the signature was made/);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V1b a last word of "yes" signs, and a refusal by the person never reaches it', async () => {
+  const a = newKey('prod key');
+  const answers = [true, false];
+  let asked = 0;
+  const h = await harness(
+    [a.key],
+    () => Promise.resolve(answers.shift() === true),
+    undefined,
+    () => {
+      asked += 1;
+      return true;
+    },
+  );
+  try {
+    const signed = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('one')));
+    const refused = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('two')));
+
+    assert.equal(new ByteReader(signed).readByte(), SSH_AGENT_SIGN_RESPONSE);
+    assert.equal(new ByteReader(refused).readByte(), SSH_AGENT_FAILURE);
+    assert.equal(asked, 1, 'only the allowed request is asked about again');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V1c a gate\'s answer that is not an approval — `true`, a number, a string, `null`, `false` — signs nothing', async () => {
+  // The gate's yes is an OBJECT, handed back at the last check. A gate that answers anything else has no request the
+  // last check could know again, so the server refuses instead of signing what it could not ask about.
+  const a = newKey('prod key');
+  const counted = countingCopy(a.key);
+  const answers: unknown[] = [1, 'yes', null, false, undefined];
+  const h = await harness([counted.key], () => Promise.resolve(answers.shift()));
+  try {
+    for (let i = 0; i < 5; i += 1) {
+      const reply = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from(`request ${i}`)));
+      assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_FAILURE);
+    }
+    assert.equal(counted.signed(), 0, 'the key signed');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V2 nothing of this process runs between the last check and the signature: no promise job, no tick', async () => {
+  // What the last check promises rests on it: a lock THIS window hears after the check cannot be acted on before the
+  // signature — and an `await` put between the two would make a gap in which this window's own lock is missed.
+  const a = newKey('prod key');
+  const order: string[] = [];
+  const key: AgentKey = {
+    ...a.key,
+    sign: (data, flags) => {
+      order.push('sign');
+      return a.key.sign(data, flags);
+    },
+  };
+  const h = await harness([key], undefined, undefined, () => {
+    queueMicrotask(() => order.push('a promise job'));
+    process.nextTick(() => order.push('a tick'));
+    order.push('the last check');
+    return true;
+  });
+  try {
+    const reply = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('data')));
+
+    assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_SIGN_RESPONSE);
+    assert.deepEqual(order.slice(0, 2), ['the last check', 'sign'], 'something ran between the last check and the signature');
+    assert.equal(order.length, 4, JSON.stringify(order));
+  } finally {
+    h.dispose();
+  }
+});
+
 test('every prompt open for a removed key is refused — two on one socket and one on another', async () => {
   const a = newKey('prod key');
   const held = countingCopy(a.key);
@@ -569,7 +673,7 @@ test('the keys are re-read per request, so unloading one takes effect at once', 
   const server = new SshAgentServer({
     socketPath,
     keys: () => keys,
-    confirm: () => Promise.resolve(true),
+    confirm: () => Promise.resolve({}),
     log: () => undefined,
   });
   await server.listen();

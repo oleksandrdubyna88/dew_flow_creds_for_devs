@@ -43,7 +43,11 @@ export interface FakeServer {
     flags?: number,
     origin?: SignOrigin,
   ): Promise<boolean>;
+  /** The same call with the gate's own answer: the APPROVAL it gives for a yes (#270), `undefined` for a no. `origin` as in `confirm`. */
+  approval(key: { entityId: string; name: string; fingerprint: string }, purpose: unknown, data?: Buffer, origin?: SignOrigin): Promise<object | undefined>;
   keys(): unknown[];
+  /** The gate's last word, as the real server asks it in the step of the signature (#270), about the approval `confirm` gave: `true` when the manager set none. */
+  stillAllowed(key: { entityId: string; name: string; fingerprint: string }, approval: object): boolean;
   dispose(): void;
 }
 
@@ -55,6 +59,10 @@ export interface World {
   /** Modal answers, consumed in order; undefined means dismissed, a pending promise means unanswered. */
   answers: (string | undefined | Promise<string>)[];
   dialogs: string[];
+  /** The warnings shown that are NOT a modal — no button, no answer (#270: the lock signal could not be written or read). */
+  warnings: string[];
+  /** The ERROR messages shown (#270: a lock that could not be told to the other VS Code windows by any step). */
+  errors: string[];
   /** The information messages shown, in order — what a person is TOLD (E2.3). */
   infos: string[];
   /** The buttons each information message offered, in order (`[]` for a plain one) — #260's notice has one. */
@@ -203,6 +211,29 @@ function outputChannelStub(w: World): unknown {
   };
 }
 
+/** What the manager hands the server it builds — the stub server's view of `SshAgentServerOptions`. */
+interface StubServerOptions {
+  socketPath: string;
+  keys: () => unknown[];
+  confirm: GateConfirm;
+  stillAllowed?: (key: { entityId: string; name: string; fingerprint: string }, approval: object) => boolean;
+  log: (m: string) => void;
+}
+
+/**
+ * `showWarningMessage` of the stub. A MODAL is a prompt: it is recorded with its buttons and takes the next answer. A
+ * plain warning (#270) is only recorded: nobody answers it, and it must not take the answer a prompt is waiting for.
+ */
+function warningShown(w: World, message: string, shown: { modal?: boolean } | undefined, buttons: string[]): Promise<string | undefined> {
+  if (shown?.modal !== true) {
+    w.warnings.push(message);
+    return Promise.resolve(undefined);
+  }
+  w.dialogs.push(message);
+  w.buttons.push(buttons);
+  return Promise.resolve(w.answers.shift());
+}
+
 export type KeyType = 'ed25519' | 'rsa';
 
 export function realPrivateKey(type: KeyType = 'ed25519'): string {
@@ -215,7 +246,7 @@ export function realPrivateKey(type: KeyType = 'ed25519'): string {
   return privateKey;
 }
 
-/** The gate as the manager hands it to its server: every argument given, the origin included (#271). */
+/** The gate as the manager hands it to its server: every argument given, the origin included (#271); its yes is an approval (#270). */
 type GateConfirm = (
   key: { entityId: string; name: string; fingerprint: string },
   purpose: unknown,
@@ -223,7 +254,7 @@ type GateConfirm = (
   signal: AbortSignal,
   flags: number,
   origin: SignOrigin,
-) => Promise<boolean>;
+) => Promise<object | undefined>;
 
 /** A request a test gave no origin is one whose connection sent no bind. */
 const originOr = (origin: SignOrigin | undefined): SignOrigin => origin ?? 'unmarked';
@@ -245,6 +276,8 @@ export function world(options: {
     server: (): FakeServer | undefined => server,
     answers: [...(options.answers ?? [])],
     dialogs: [],
+    warnings: [],
+    errors: [],
     infos: [],
     infoButtons: [],
     infoAnswers: [],
@@ -273,18 +306,18 @@ export function world(options: {
     readonly socketPath: string;
     listening = false;
     readonly confirm: FakeServer['confirm'];
+    readonly approval: FakeServer['approval'];
     readonly keys: () => unknown[];
+    readonly stillAllowed: FakeServer['stillAllowed'];
 
-    constructor(o: {
-      socketPath: string;
-      keys: () => unknown[];
-      confirm: GateConfirm;
-      log: (m: string) => void;
-    }) {
+    constructor(o: StubServerOptions) {
       this.socketPath = o.socketPath;
-      this.confirm = (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0, origin) =>
-        o.confirm(key, purpose, data, signal, flags, originOr(origin));
+      // The gate's yes is an approval (#270); the tests that only ask "was it allowed?" get the boolean they always had.
+      this.confirm = async (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0, origin) =>
+        (await o.confirm(key, purpose, data, signal, flags, originOr(origin))) !== undefined;
+      this.approval = (key, purpose, data = Buffer.alloc(0), origin) => o.confirm(key, purpose, data, new AbortController().signal, 0, originOr(origin));
       this.keys = o.keys;
+      this.stillAllowed = (key, approval) => o.stillAllowed?.(key, approval) ?? true;
       server = this as unknown as FakeServer;
     }
 
@@ -323,18 +356,14 @@ export function world(options: {
           w.picks.push({ items, options });
           return answerPick(items, w.pickAnswers.shift(), token);
         },
-        showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
+        showErrorMessage: (m: string): Promise<undefined> => Promise.resolve(void w.errors.push(m)),
         showInputBox: (): Promise<string | undefined> => Promise.resolve(options.typed),
         showInformationMessage: (m: string, ...buttons: string[]): Promise<string | undefined> => {
           w.infos.push(m);
           w.infoButtons.push(buttons);
           return Promise.resolve(buttons.length === 0 ? undefined : w.infoAnswers.shift());
         },
-        showWarningMessage: (m: string, _options?: unknown, ...buttons: string[]): Promise<string | undefined> => {
-          w.dialogs.push(m);
-          w.buttons.push(buttons);
-          return Promise.resolve(w.answers.shift());
-        },
+        showWarningMessage: (m: string, shown?: { modal?: boolean }, ...buttons: string[]) => warningShown(w, m, shown, buttons),
         createOutputChannel: (): unknown => outputChannelStub(w),
       },
     },

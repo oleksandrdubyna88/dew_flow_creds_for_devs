@@ -49,6 +49,8 @@
 // Section 13 (POSIX only, `itestForwardedWindow.cjs`) is #271 with a real `ssh -A`: with a 1-hour login window open, a login that comes
 // through the forwarded agent asks — its dialog has no *Allow longer…* and says why — while the local logins before it ride the window;
 // *Allow for 10 minutes* then covers the next forwarded login. The world of a login-window leg is `itestLoginWorld.cjs` (sections 7 and 13).
+// Section 14 (every platform, no sshd; `itestLockElsewhere.cjs`) is #270 with two real PROCESSES over one storage folder: a lock in window A (a
+// child) ends window B's signing window, fences a prompt open across it, and refuses a covered request that had not passed its last check.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -59,6 +61,7 @@ const { liveNoAgentForward } = require('./itestForwardAgent.cjs');
 const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
+const { lockElsewhereEndsWindows, mapSecretStorage } = require('./itestLockElsewhere.cjs');
 const { liveForwardedWindow } = require('./itestForwardedWindow.cjs');
 const { loginWorld, dialogCount, lastDialog } = require('./itestLoginWorld.cjs');
 const { certificateLeg } = require('./itestCertificateLogin.cjs');
@@ -145,7 +148,7 @@ async function main(scope) {
     keys: () => [key],
     confirm: () => {
       asked += 1;
-      return Promise.resolve(allow);
+      return Promise.resolve(allow ? {} : undefined); // the gate's yes is an approval object (#270); `true` would be refused
     },
     log: () => undefined,
   });
@@ -255,6 +258,9 @@ async function main(scope) {
     await openSshKeysServed({ check, run, sshKeygen: tools.sshKeygen, sshAdd: tools.sshAdd, OUT, dir, storageFor: itestStorage });
     // ---- 13. a long login window never covers a login through a forwarded agent: a real ssh -A (#271) ---------------------------------
     await liveForwardedWindow({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, pem, loginWindows });
+    // ---- 14. a lock in another PROCESS over the same storage folder ends this one's windows (#270) ----------------------------------
+    const twoWindows = { stubPath: path.join(dir, 'vscode-stub.cjs'), childEnv: () => harnessScope.tempEnv(childTemp), answers: { ALLOW_ONCE, ALLOW_WINDOW } };
+    await lockElsewhereEndsWindows({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem), ...twoWindows });
   });
 
   // --- what makes `-A` more than a flag (2026-08-26) --------------------------------------
@@ -366,6 +372,8 @@ async function withVscodeStub(dir, body) {
          if (Array.isArray(answer)) return Promise.resolve(answer.shift());
          return answer === NEVER ? new Promise(() => {}) : Promise.resolve(answer);
        },
+       // An error with no button (#270: a lock no step could tell the other windows) is filed with the dialogs, and answers nothing.
+       showErrorMessage: (message) => { global.__AGENT_DIALOGS__.push({ message, buttons: [] }); return Promise.resolve(undefined); },
        // A message with buttons (#260's notice) answers from global.__AGENT_INFO_ANSWER__ — a promise section 11 resolves to press it.
        showInformationMessage: (message, ...buttons) => { global.__AGENT_INFOS__.push(message); global.__AGENT_INFO_BUTTONS__.push(buttons); return buttons.length === 0 ? Promise.resolve(undefined) : Promise.resolve(global.__AGENT_INFO_ANSWER__); },
        createOutputChannel: () => ({ appendLine: (l) => global.__AGENT_LOG__.push(l), dispose() {} }),
@@ -434,18 +442,6 @@ async function driveUnansweredPrompt(pem, publicPath, dir) {
   manager.dispose();
 }
 
-/** A `vscode.SecretStorage` held in a Map — all a real `VaultKeys` needs to be built (it is never mocked). */
-function mapSecretStorage() {
-  const stored = new Map();
-  return {
-    get: (key) => Promise.resolve(stored.get(key)),
-    store: (key, value) => Promise.resolve(void stored.set(key, value)),
-    delete: (key) => Promise.resolve(void stored.delete(key)),
-    keys: () => Promise.resolve([...stored.keys()]),
-    onDidChange: () => ({ dispose() {} }),
-  };
-}
-
 /**
  * Every lock ends every window — proven end to end (#197, E2.1). A REAL `VaultKeys`, a real manager, and
  * the production `connectAgentToLock` between them; three real `ssh-keygen -Y sign`. The first is answered
@@ -455,7 +451,7 @@ function mapSecretStorage() {
  */
 async function lockEndsTheWindow(pem, publicPath, dir) {
   const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
-  const { connectAgentToLock } = require(path.join(OUT, 'sshAgentWiring.js'));
+  const { connectAgentToLock, connectAgentToOtherWindows } = require(path.join(OUT, 'sshAgentWiring.js'));
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
@@ -465,7 +461,7 @@ async function lockEndsTheWindow(pem, publicPath, dir) {
     () => undefined,
   );
   const vaultKeys = new VaultKeys(mapSecretStorage());
-  const link = connectAgentToLock(vaultKeys, manager);
+  const link = connectAgentToLock(vaultKeys, manager, connectAgentToOtherWindows(path.join(dir, 'w'), manager));
   try {
     const loaded = await manager.load('a1', { id: 'e-lock', name: 'itest key', isSshEnabled: false, isSshKey: true });
     check('the real manager loads and serves the key for the lock section', loaded.ok === true, loaded.reason);
