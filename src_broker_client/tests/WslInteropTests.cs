@@ -208,7 +208,9 @@ public class WslInteropTests
         var message = WslInterop.CredsCouldNotStart("No such file or directory");
 
         message.Should().Contain(WindowsPointer.Marker, "the pointer file is named");
-        message.Should().Contain(WindowsPointer.SetupCommand(WindowsPointer.WindowsPathPlaceholder), "the line that writes it is given whole");
+        message.Should().Contain(WindowsPointer.SetupCommand, "the line that writes it is given whole");
+        message.Should().Contain("it asks for the Windows path of creds.exe", "the path is typed at the line's prompt, as data");
+        message.Should().NotContain("in the quotes", "nobody is told to put a path inside the line: a path with an apostrophe would end the quotes");
         message.IndexOf(WindowsPointer.FileName, StringComparison.Ordinal).Should().BeLessThan(
             message.IndexOf(WslInterop.BinaryOverrideVariable, StringComparison.Ordinal),
             "the pointer comes before the variable");

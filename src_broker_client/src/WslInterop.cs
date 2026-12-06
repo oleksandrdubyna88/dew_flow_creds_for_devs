@@ -65,8 +65,8 @@ public static class WslInterop
     public static string CredsCouldNotStart(string reason) =>
         $"this looks like WSL, but the Windows binary could not be started ({reason}). "
             + $"Tell creds where creds.exe is by writing the pointer file ({WindowsPointer.Marker} below "
-            + $"{WindowsPointer.ConfigHomeVariable}, or below ~/.config) — run this line in this distribution, with the "
-            + $"Windows path of creds.exe in the quotes: {WindowsPointer.SetupCommand(WindowsPointer.WindowsPathPlaceholder)} "
+            + $"{WindowsPointer.ConfigHomeVariable}, or below ~/.config) — run this line in this distribution; "
+            + $"it asks for the Windows path of creds.exe: {WindowsPointer.SetupCommand} "
             + $"— The extension's \"{ExtensionInstallLabel}\" puts creds.exe in its own storage, not on the PATH: the file is "
             + $"{ExtensionStorageRelativePath} under %APPDATA%\\Code\\User "
             + "(Code - Insiders and VSCodium use their own folder in place of Code). "

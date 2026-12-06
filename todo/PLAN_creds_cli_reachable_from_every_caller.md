@@ -1,7 +1,7 @@
 # PLAN — `creds` can be found by every program that is told to run it: on PATH by consent, and inside WSL
 
 > Status: **E1 built on the branch `feat/creds-cli-reachable`, 2026-12-06, not released (its vault-value checks are open: E1
-> document §9); E2–E5 plan only. Re-split into five epics 2026-12-05; re-reviewed 2026-12-06 (§Changes).**
+> document §9); E2–E5 plan only. Re-reviewed 2026-12-06 (§Changes).**
 > Scope: `src_broker_client/src` (one resolution rung), `src_cli` (messages, help), `src_vs_code/src` (the
 > install flow, `binaryInstaller.ts`, `credsInstall.ts`, `installCommand.ts`, the WSL install, the code-access panel, the
 > snippets, help, an uninstall hook), and `src_mcp` (the agent-facing instructions). Issues #159 and #196.
@@ -211,20 +211,19 @@ shell profile or writes `HKLM`.
 **Why a pointer file** rather than the interop PATH, a path guessed from Linux or a variable: the E1 document, §3. The
 guess is declined (§10.1).
 
-**The resolution ladder — a pure function with its I/O injected** (the exact rules: E1 document §4). **Each launch
-resolves once**, and `creds config` once for its probe and its launch (F8). The rungs:
+**The resolution ladder — a pure function with its I/O injected** (the exact rules: E1 document §4 and
+[module_broker_client.md](../research/module_broker_client.md)). **Each launch resolves once**, and `creds config` once for its probe and its launch (F8). The rungs:
 1. the override variable (unchanged); while it is set the pointer is not read;
 2. **new**: the pointer file `<config home>/creds/windows-binary` (config home: an absolute `XDG_CONFIG_HOME`, else
    `$HOME/.config`), one line holding the absolute path as WSL sees it. Used only if it is a **regular file** (opened
-   without blocking: a FIFO is refused at once) that can be read **and** names a file **this
+   without blocking) that can be read **and** names a **regular file this
    process may execute**. An absent pointer is silent; any other failure is **ignored with one stderr note naming the
    pointer file**, never its content, and resolution falls through;
 3. the bare name on the interop PATH (unchanged) — so the root symlink of §2.4 keeps working.
 
-The pointer is **per binary**: `CredsMcp` never reads one, and a test pins that. `CredsCouldNotStart` names the pointer
-file and the setup command that writes it: the reader's config home, and a temporary file moved into place only on
-success, so a working pointer is never truncated (E1 document, E1.3). The help text carries the marker
-`creds/windows-binary`, the signal E2's stale check reads.
+The pointer is **per binary**: `CredsMcp` never reads one, and a test pins that. `CredsCouldNotStart` and the help show
+the setup command that writes it: the path is read as data and a working pointer is never truncated (E1 document,
+E1.3). The help also carries the marker `creds/windows-binary`, the signal E2's stale check reads.
 
 **The flow (E2).** After the Windows install on a machine with distributions:
 1. Ask **"Also make `creds` work inside WSL?"**, a multi-pick of `parseDistros` (`wslRelay.ts:178-184`), with *Not now*.
@@ -332,7 +331,7 @@ open sees a marker-matching file at the stable location and offers to finish the
   modal. Putting it on PATH lets more programs *ask*; it lets none of them *have*.
 - **The pointer file** is in the same trust domain as `~/.local/bin/creds` itself: anyone who can rewrite it can already
   replace the binary. It is read only as a regular file, without blocking; used only if it holds an absolute path to a
-  file the caller may execute; never evaluated by a shell; and resolved once per launch (F8).
+  regular file the caller may execute; never evaluated by a shell; and resolved once per launch (F8).
 - **Nothing crosses a shell as text:** the PATH composer receives a directory this extension computed; `quoteFor` still
   applies (`hostShell.ts:141`); WSL paths travel as argv (`wslpath`) or stdin (the pointer). E1's setup command is
   for a person to run; the extension never runs a composed line.
@@ -374,7 +373,7 @@ storage probe from Linux is declined: it is the Linux-side guess `architecture.m
 
 | Guarantee | Test | Red first? | Epic |
 |---|---|---|---|
-| The rung and its note; one resolution per launch and per `creds config`; the sentence and the help marker; the setup command, which the tests **run** | E1 document §6, T1–T14 | each watched failing | E1 |
+| The rung and its note; one resolution per launch and per `creds config`; the sentence and the help marker; the setup command, which the tests **run** | E1 document §6, T1–T16 | each watched failing | E1 |
 | The WSL flow asks `wslpath`, writes the pointer via stdin, names a failed write, warns on a stale binary, reports each probe line; **no probe argv or environment carries an override or a path (O7)** | `wslCliInstall.test.ts`, the shape of `wslMcpInstall.test.ts` | new | E2 |
 | No `/mnt/` literal is composed (F5) | a test over `windowsCredsForWsl`'s source of truth | **yes** | E2 |
 | A record with no `location` reads as storage; `binaryPath` follows the record; `binaryIn` is never asked for `CREDS_CLI` | `binaryInstaller` / `credsInstall` tests | new | E3 |
@@ -430,11 +429,13 @@ storage probe from Linux is declined: it is the Linux-side guess `architecture.m
 - 2026-12-06: the plan gate's five findings on how the pointer is opened, what its target must allow, the setup
   command, and E1's vault-value checks before and after the release (§5.5, §9, E1 document §4, E1.3, E1.4).
 - re-reviewed 2026-12-06 (coai plan gate on the E1 document; parent re-read)
+- 2026-12-06: the code gate's six findings on E1: the setup command reads the path as data and the help shows it; the
+  target must be a regular file; its tests run in a box; two module documents (E1 document §9).
 
 ## Epics
 
 Each epic has its own branch from the previous epic's final commit, its two gates (§13), and its stories document
-`todo/PLAN_creds_cli_reachable_from_every_caller_E<n>.md` written when it starts. The orders of the first plan gate (2026-09-26, session `04b3d21f`: `good_enough`, 3 of 3
+(this file's name with `_E<n>`) written when it starts. The orders of the first plan gate (2026-09-26, session `04b3d21f`: `good_enough`, 3 of 3
 reviewers) stand: epics split by Fable; security-sensitive stories (E3's PATH writes and deletes, E5) written on Fable;
 one consult per three epics.
 
@@ -445,14 +446,13 @@ Stories: [PLAN_creds_cli_reachable_from_every_caller_E1.md](PLAN_creds_cli_reach
 - **Goal:** a WSL caller — a terminal, `coai-mcp`, any MCP server — reaches the Windows `creds.exe` through one fixed,
   documented, user-owned file: no variable, no root symlink, nothing written on anyone's machine. **It ships alone as
   the first release; #196 stays open (O7).**
-- **Scope:** §5.5's ladder and its sentence and help marker; `src_cli/README.md` and `architecture.md` §The MCP server
-  inside WSL; M5 measured.
+- **Scope:** §5.5's ladder and its sentence and help; `src_cli/README.md`, `architecture.md` §The MCP server inside
+  WSL and the two module documents; M5 measured.
 - **Depends on:** nothing.
 - **Done when:** the built Linux CLI read a vault value before the release, and the published artefact after it
   (E1.4); the cli-v tag is released with assets; on the owner's machine, with the root symlink set aside, the setup
   command makes `sh -c 'creds config …'` and `coai providers` inside `Ubuntu` read the vault.
-- **Cornerstones:** `Resolve` (E1.1) and the single resolution per launch (E1.2) — every crossing (`Relay`,
-  `RelayWithInput`, `CaptureAsync`, `StartPiped`) goes through them.
+- **Cornerstones:** `Resolve` (E1.1) and the single resolution per launch (E1.2) — every crossing goes through them.
 
 ### E2 — the extension sets WSL up: the Linux half, the pointer, the probes (extension minor)
 

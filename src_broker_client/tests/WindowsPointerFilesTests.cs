@@ -196,17 +196,66 @@ public sealed class WindowsPointerFilesTests : IDisposable
     }
 
     [Fact]
-    public void Nothing_there_a_directory_and_a_dangling_link_are_missing()
+    public void Nothing_there_and_a_dangling_link_are_missing()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), LinuxOnly);
-        var folder = Path.Combine(Root, "folder.exe");
-        Directory.CreateDirectory(folder);
         var dangling = Path.Combine(Root, "dangling.exe");
         File.CreateSymbolicLink(dangling, Path.Combine(Root, "gone.exe"));
 
         WindowsPointerFiles.Inspect(Path.Combine(Root, "gone.exe")).Should().Be(PointerTarget.Missing);
-        WindowsPointerFiles.Inspect(folder).Should().Be(PointerTarget.Missing, "a directory has search bits that read as execute bits, and it is not a file");
         WindowsPointerFiles.Inspect(dangling).Should().Be(PointerTarget.Missing);
+    }
+
+    // ---- T7c: an execute bit on something that is not a regular file ----
+
+    [Fact]
+    public void A_fifo_with_the_execute_bit_set_is_not_a_file_to_run_and_neither_is_a_link_to_it()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Skip(LinuxOnly);
+            return;
+        }
+
+        // access(X_OK) answers yes for this FIFO: the bit is set and the kernel is not asked what the thing is.
+        var fifo = Path.Combine(Root, "creds.exe");
+        PosixFifo.Make(fifo);
+        File.SetUnixFileMode(fifo, Executable);
+        var link = Path.Combine(Root, "link.exe");
+        File.CreateSymbolicLink(link, fifo);
+
+        WindowsPointerFiles.Inspect(fifo).Should().Be(PointerTarget.NotAFile, "an execute bit does not make a FIFO a program");
+        WindowsPointerFiles.Inspect(link).Should().Be(PointerTarget.NotAFile, "links are followed: the kind is the target's");
+    }
+
+    [Fact]
+    public void A_directory_is_not_a_file_to_run()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), LinuxOnly);
+        var folder = Path.Combine(Root, "folder.exe");
+        Directory.CreateDirectory(folder);
+
+        WindowsPointerFiles.Inspect(folder).Should().Be(PointerTarget.NotAFile, "a directory's search bits read as execute bits, and it is not a file");
+    }
+
+    [Fact]
+    public void A_real_pointer_to_a_fifo_with_the_execute_bit_is_ignored_and_the_note_says_why()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Skip(LinuxOnly);
+            return;
+        }
+
+        var fifo = Path.Combine(Root, "creds.exe");
+        PosixFifo.Make(fifo);
+        File.SetUnixFileMode(fifo, Executable);
+        var pointer = FileHolding("windows-binary", fifo + "\n");
+
+        var resolved = WindowsBridge.Resolve(null, "creds.exe", pointer, WindowsPointerFiles.Read, WindowsPointerFiles.Inspect);
+
+        resolved.Binary.Should().Be("creds.exe", "the launch goes on to the PATH");
+        resolved.Note.Should().Contain(pointer).And.Contain("not a regular file");
     }
 
     // ---- the real rung, end to end over real files ----

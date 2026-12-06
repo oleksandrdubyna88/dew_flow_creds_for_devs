@@ -11,7 +11,8 @@ namespace CredsBroker;
 /// <c>creds</c> that hangs is worse than one that fails. So the pointer is opened with <c>O_NONBLOCK</c>, and then
 /// the OPEN DESCRIPTOR is asked what it is — never the path, so a file swapped between a check and the open cannot
 /// pass. (2) <i>May THIS process execute it.</i> An execute bit for somebody is not that: the owner's bits decide
-/// for the owner. <c>access(2)</c> with <c>X_OK</c> is the kernel's own answer.</para>
+/// for the owner. <c>access(2)</c> with <c>X_OK</c> is the kernel's own answer — about permission bits only, so
+/// it is asked after the target's KIND: a FIFO or a device with an execute bit is not a program.</para>
 /// <para><b>Linux, x64 and arm64.</b> The rung is read inside WSL. The flag values below are Linux's generic ones,
 /// which both processors the release builds for use; anywhere else there is no rung (<see cref="Supported"/>).
 /// <c>statx</c> is used for the descriptor's kind because its buffer has ONE layout on every processor, where
@@ -33,6 +34,9 @@ public static class WindowsPointerFiles
 
     /// <summary><c>AT_EMPTY_PATH</c>: the descriptor itself, not a name below it.</summary>
     private const int EmptyPath = 0x1000;
+
+    /// <summary><c>AT_FDCWD</c>: a name is read as an ordinary path (a pointer's target is always absolute).</summary>
+    private const int CurrentDirectory = -100;
 
     /// <summary><c>STATX_TYPE</c>: ask for, and check that the kernel answered, the file's kind.</summary>
     private const uint KindRequested = 0x1;
@@ -108,9 +112,15 @@ public static class WindowsPointerFiles
             return $"what kind of file it is could not be read ({Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())})";
         }
 
-        var kindAnswered = (BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(StatxMaskOffset)) & KindRequested) != 0;
-        var mode = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(StatxModeOffset));
-        return kindAnswered && (mode & KindMask) == RegularFile ? null : "it is not a regular file";
+        return HoldsARegularFile(buffer) ? null : "it is not a regular file";
+    }
+
+    /// <summary>Whether a filled <c>struct statx</c> answered the kind, and the kind is a regular file.</summary>
+    private static bool HoldsARegularFile(byte[] statx)
+    {
+        var kindAnswered = (BinaryPrimitives.ReadUInt32LittleEndian(statx.AsSpan(StatxMaskOffset)) & KindRequested) != 0;
+        var mode = BinaryPrimitives.ReadUInt16LittleEndian(statx.AsSpan(StatxModeOffset));
+        return kindAnswered && (mode & KindMask) == RegularFile;
     }
 
     /// <summary>The descriptor's bytes as text, or the reason: one byte past the cap and it is not a pointer.</summary>
@@ -156,31 +166,49 @@ public static class WindowsPointerFiles
     }
 
     /// <summary>
-    /// What the file at <paramref name="path"/> is to this process: an existing file it may execute, an existing
-    /// file it may not, or no existing file (nothing there, a dangling link, a directory).
+    /// What the thing at <paramref name="path"/> is to this process: a regular file it may execute, a regular file
+    /// it may not, something that is not a regular file (a directory, a FIFO, a device, a socket), or nothing
+    /// (no such name, a dangling link). Links are followed, as the launch would follow them.
     /// </summary>
+    /// <remarks>
+    /// The kind is asked first, because <c>access(X_OK)</c> answers only about permission bits: a directory's search
+    /// bits and a FIFO's or a device's execute bits all read as "may execute". Both questions go by the NAME, as the
+    /// launch does, so a file swapped after them is not ruled out here — the launch of what is then there fails or
+    /// runs by the kernel's own rules. This check chooses the binary and words the note; it is not a boundary.
+    /// </remarks>
     public static PointerTarget Inspect(string path)
     {
-        // Directory.Exists follows links, as the launch would: a directory's search bits read as execute bits.
-        if (!Supported || Directory.Exists(path))
+        if (!Supported)
         {
             return PointerTarget.Missing;
         }
 
+        var name = NullTerminated(path);
         try
         {
-            if (Access(NullTerminated(path), ExecuteAccess) == 0)
+            var buffer = new byte[StatxSize];
+            if (Statx(CurrentDirectory, name, 0, KindRequested, buffer) != 0)
             {
-                return PointerTarget.Runnable;
+                return WhenTheNameCannotBeReached(Marshal.GetLastPInvokeError());
             }
+
+            if (!HoldsARegularFile(buffer))
+            {
+                return PointerTarget.NotAFile;
+            }
+
+            return Access(name, ExecuteAccess) == 0 ? PointerTarget.Runnable : WhenTheNameCannotBeReached(Marshal.GetLastPInvokeError());
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
         {
+            // No libc by that name, or one older than statx: not started rather than started unchecked.
             return PointerTarget.NotExecutable;
         }
-
-        return Marshal.GetLastPInvokeError() is NoSuchFileOrDirectory or NotADirectory ? PointerTarget.Missing : PointerTarget.NotExecutable;
     }
+
+    /// <summary>Nothing by that name is "missing"; any other refusal (a folder on the way this process may not search) is "may not execute".</summary>
+    private static PointerTarget WhenTheNameCannotBeReached(int error) =>
+        error is NoSuchFileOrDirectory or NotADirectory ? PointerTarget.Missing : PointerTarget.NotExecutable;
 
     /// <summary>The path as libc reads it: UTF-8, ended by a zero byte.</summary>
     private static byte[] NullTerminated(string path)

@@ -142,6 +142,7 @@ public class WindowsPointerTests
     [Theory]
     [InlineData(PointerTarget.Missing, "no existing file")]
     [InlineData(PointerTarget.NotExecutable, "may not execute")]
+    [InlineData(PointerTarget.NotAFile, "not a regular file")]
     public void A_pointer_whose_target_cannot_run_is_ignored_with_a_note(PointerTarget target, string reason)
     {
         var resolved = WindowsBridge.Resolve(null, Default, Pointer, Holding(Target + "\n"), All(target));

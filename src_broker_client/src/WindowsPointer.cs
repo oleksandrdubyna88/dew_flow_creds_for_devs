@@ -23,11 +23,14 @@ public enum PointerTarget
     /// <summary>An existing file this process may execute.</summary>
     Runnable,
 
-    /// <summary>No existing file (nothing there, or a directory).</summary>
+    /// <summary>Nothing there (no such name, or a link to nothing).</summary>
     Missing,
 
     /// <summary>An existing file this process may not execute.</summary>
     NotExecutable,
+
+    /// <summary>Something that is there and is not a regular file: a directory, a FIFO, a device, a socket.</summary>
+    NotAFile,
 }
 
 /// <summary>The binary one resolution answered, and the note to write when a pointer was there and was ignored.</summary>
@@ -146,7 +149,8 @@ public static class WindowsPointer
         PointerTarget.Runnable => null,
         PointerTarget.Missing => "it names no existing file",
         PointerTarget.NotExecutable => "this process may not execute the file it names",
-        _ => throw new ArgumentOutOfRangeException(nameof(target), target, "known: Runnable, Missing, NotExecutable"),
+        PointerTarget.NotAFile => "what it names is not a regular file",
+        _ => throw new ArgumentOutOfRangeException(nameof(target), target, "known: Runnable, Missing, NotExecutable, NotAFile"),
     };
 
     /// <summary>The note for a pointer that is there and is ignored: the file, the reason, what it must hold — never its content.</summary>
@@ -155,11 +159,13 @@ public static class WindowsPointer
             + $"It must hold one line: the absolute path of {binary} as WSL sees it (`wslpath -u` converts the Windows path).";
 
     /// <summary>
-    /// The one line a person runs inside the distribution to write the pointer for <paramref name="windowsPath"/>.
+    /// The one line a person runs inside the distribution to write the pointer. It ASKS for the Windows path of
+    /// <c>creds.exe</c> and reads it from its input; the path is never part of the line.
     /// </summary>
     /// <remarks>
-    /// <para>POSIX <c>sh</c>, in a subshell, so it neither leaves variables behind nor closes the person's shell. Three
-    /// things it must get right, each pinned by a test that RUNS it:</para>
+    /// <para>POSIX <c>sh</c>, in a subshell, so it neither leaves variables behind nor closes the person's shell. One
+    /// constant: the sentence, the help and the README show the same text, and the tests run it. Three things it
+    /// must get right, each pinned by a test that RUNS it:</para>
     /// <para>(1) <b>The reader's config home.</b> <c>${XDG_CONFIG_HOME:-$HOME/.config}</c> would follow a RELATIVE
     /// <c>XDG_CONFIG_HOME</c> into the working directory, where <see cref="PointerPath"/> never looks. The two
     /// <c>case</c>s are <see cref="PointerPath"/>'s rule; with neither absolute it stops and writes nothing.</para>
@@ -168,19 +174,21 @@ public static class WindowsPointer
     /// and the text goes to a temporary file in the same directory that is renamed over the pointer only when it is
     /// complete. A failure removes the temporary file. A run killed between the two steps can leave one
     /// temporary file of a path's length beside the pointer; nothing reads it.</para>
-    /// <para>(3) <b>The Windows path is one word</b>, whatever it holds: single-quoted by <see cref="SingleQuoted"/>.</para>
+    /// <para>(3) <b>The Windows path is data.</b> A path a person pastes INTO a quoted place in a line ends the quotes
+    /// at its first apostrophe (a folder named <c>O'Brien</c>) and the rest is read as shell. So the line prompts on
+    /// stderr and takes one line of input with <c>IFS= read -r</c> — no word splitting, no backslash reading — and
+    /// hands it to <c>wslpath</c> as one quoted argument after <c>--</c>, so a leading dash is not an option. One
+    /// pair of double quotes around the whole is dropped: Explorer's "Copy as path" adds it, and no Windows path
+    /// holds a double quote. An empty answer stops the line before <c>wslpath</c> is asked.</para>
     /// </remarks>
-    public static string SetupCommand(string windowsPath) =>
+    public const string SetupCommand =
         "( case \"${XDG_CONFIG_HOME:-}\" in /*) d=$XDG_CONFIG_HOME ;; *) case \"${HOME:-}\" in /*) d=$HOME/.config ;; "
             + "*) echo 'creds: neither XDG_CONFIG_HOME nor HOME is an absolute path; nothing was written' >&2; exit 1 ;; esac ;; esac; "
-            + $"p=$(wslpath -u {SingleQuoted(windowsPath)}) || exit 1; "
+            + "printf '%s' 'Windows path of creds.exe: ' >&2; IFS= read -r w; "
+            + "case \"$w\" in \\\"*\\\") w=${w#\\\"}; w=${w%\\\"} ;; esac; "
+            + "[ -n \"$w\" ] || { echo 'creds: no path was given; nothing was written' >&2; exit 1; }; "
+            + "p=$(wslpath -u -- \"$w\") || exit 1; "
             + "case \"$p\" in /*) ;; *) echo 'creds: wslpath did not answer an absolute path; nothing was written' >&2; exit 1 ;; esac; "
-            + $"d=$d/{DirectoryName}; mkdir -p \"$d\" && t=$(mktemp \"$d/{FileName}.XXXXXX\") || exit 1; "
-            + $"if printf '%s\\n' \"$p\" > \"$t\" && mv -f \"$t\" \"$d/{FileName}\"; then :; else rm -f \"$t\"; exit 1; fi )";
-
-    /// <summary>What stands in the setup command where the person puts the Windows path of <c>creds.exe</c>.</summary>
-    public const string WindowsPathPlaceholder = "<Windows path of creds.exe>";
-
-    /// <summary>One POSIX shell word holding exactly <paramref name="text"/>: single quotes, with each inner one closed, escaped and reopened.</summary>
-    private static string SingleQuoted(string text) => "'" + text.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+            + "d=$d/" + DirectoryName + "; mkdir -p \"$d\" && t=$(mktemp \"$d/" + FileName + ".XXXXXX\") || exit 1; "
+            + "if printf '%s\\n' \"$p\" > \"$t\" && mv -f \"$t\" \"$d/" + FileName + "\"; then :; else rm -f \"$t\"; exit 1; fi )";
 }

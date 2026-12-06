@@ -1,5 +1,4 @@
 using CredsBroker;
-using CredsForDevs.ServiceDefaults.Tests.Support;
 using CredsForDevs.Tests.Leftovers;
 using FluentAssertions;
 using Xunit;
@@ -11,9 +10,13 @@ namespace CredsCli.Tests;
 /// read (todo/PLAN_creds_cli_reachable_from_every_caller_E1.md, E1.3, T13 and T14).
 /// </summary>
 /// <remarks>
-/// <para>A generated command that is only compared with a string proves the string. Each test starts <c>/bin/sh</c>
-/// on the exact text the could-not-start sentence prints, with a stand-in <c>wslpath</c> first on its PATH, an owned
-/// HOME and an owned working directory, and then looks at the files.</para>
+/// <para>A generated command that is only compared with a string proves the string. Each test runs the exact text
+/// the could-not-start sentence, the help and the README give, types the Windows path on its input as a person
+/// would at its prompt, and then looks at the files.</para>
+/// <para><b>Behind a boundary.</b> The run is in the box of <see cref="ShellSandbox"/>: no network, one writable
+/// folder (the owned one, which also holds the HOME and the working directory of the run), and no program but
+/// <c>sh</c>, the four tools the line names and a stand-in <c>wslpath</c>. Where the box cannot be made the test
+/// skips and says why; the line is never run unboxed.</para>
 /// <para>Here and not beside the reader's tests: the bounded child launcher (<c>HostProcess</c>) is linked into this
 /// test project.</para>
 /// </remarks>
@@ -22,12 +25,13 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
 {
     private const string Posix = "the setup command is a POSIX shell line, run inside a distribution";
 
-    /// <summary>Spaces, backslashes, a single quote, a dollar sign and angle brackets: what a Windows path can do to a shell word.</summary>
+    /// <summary>Spaces, backslashes, an apostrophe, a dollar sign and angle brackets: what a Windows path can do to a shell.</summary>
     private const string WindowsPath = @"C:\Users\<you>\It's $HOME here\Code\User\globalStorage\remsoftdev.creds-for-devs\bin\creds.exe";
 
     private const string OldPointer = "/mnt/c/old/creds.exe\n";
 
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+    /// <summary>Every program the line starts, beside the shell and <c>wslpath</c>.</summary>
+    private static readonly string[] Tools = ["mkdir", "mktemp", "mv", "rm"];
 
     private const UnixFileMode Executable =
         UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
@@ -47,11 +51,12 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
 
     private string Wslpath => Path.Combine(Root, "bin", "wslpath");
 
+    /// <summary>What the stand-in was started with, one argument a line; absent when it never ran.</summary>
+    private string WslpathArguments => Wslpath + ".args";
+
     public void Dispose() => _owned.Dispose();
 
-    private sealed record Ran(int Exit, string Stderr);
-
-    /// <summary>A stand-in <c>wslpath</c>: it records its arguments beside itself, then does <paramref name="body"/>.</summary>
+    /// <summary>A stand-in <c>wslpath</c>: it records its arguments beside itself, then does <paramref name="body"/>. Shell built-ins only.</summary>
     private void StandIn(string body)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Wslpath)!);
@@ -62,25 +67,27 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
     /// <summary>A stand-in that answers its own path: an absolute path to a file this process may execute.</summary>
     private void StandInThatAnswers() => StandIn($"printf '%s\\n' '{Wslpath}'");
 
-    private async Task<Ran> RunTheSetupCommandAsync(string xdg, string home)
+    /// <summary>Runs the line in the box, with <paramref name="typed"/> on its input: what the person types at its prompt.</summary>
+    private async Task<ShellSandbox.Ran> RunTheSetupCommandAsync(string xdg, string home, string typed = WindowsPath + "\n")
     {
         Directory.CreateDirectory(Home);
         Directory.CreateDirectory(Work);
         var cancel = TestContext.Current.CancellationToken;
-        var env = new Dictionary<string, string>
+        if (await ShellSandbox.UnavailableAsync(Root, Tools, cancel) is { } why)
         {
-            ["PATH"] = $"{Path.GetDirectoryName(Wslpath)}:/usr/bin:/bin",
+            Assert.Skip(why);
+        }
+
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = $"{Path.GetDirectoryName(Wslpath)}:/usr/bin",
             ["HOME"] = home,
             [WindowsPointer.ConfigHomeVariable] = xdg,
         };
-        // The command is the script; the working directory is set by one line before it and is the script's first argument.
-        using var child = HostProcess.StartFile("/bin/sh", ["-c", "cd \"$1\" || exit 97\n" + WindowsPointer.SetupCommand(WindowsPath), "sh", Work], env);
-        using var end = HostProcess.KillOnDispose(child);
-        child.StandardInput.Close();
-        var stderr = child.StandardError.ReadToEndAsync(cancel);
-        _ = child.StandardOutput.ReadToEndAsync(cancel);
-        (await HostProcess.ExitsWithinAsync(child, Bound, cancel)).Should().BeTrue("the setup command is a handful of file operations");
-        return new Ran(child.ExitCode, await stderr);
+        var ran = await ShellSandbox.RunAsync(WindowsPointer.SetupCommand, typed, Root, Work, environment, Tools, ShellSandbox.DefaultBound, cancel);
+        ran.TimedOut.Should().BeFalse("the setup command is a handful of file operations");
+        ran.OutputCut.Should().BeFalse("it prints a prompt and at most one line");
+        return ran;
     }
 
     /// <summary>Where the READER looks, for this environment: the one rule both sides must share.</summary>
@@ -98,7 +105,13 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
         // drifts; this is the check that it has not.
         var readme = File.ReadAllText(Path.Combine(CredsForDevs.Tests.RepositoryRoot.Path, "src_cli", "README.md"));
 
-        readme.Should().Contain(WindowsPointer.SetupCommand(WindowsPointer.WindowsPathPlaceholder));
+        readme.Should().Contain(WindowsPointer.SetupCommand);
+    }
+
+    [Fact]
+    public void The_help_gives_the_very_line_too()
+    {
+        CommandLine.HelpText.Should().Contain(WindowsPointer.SetupCommand, "`creds --help` shows how the pointer is written, not only where it is");
     }
 
     // ---- T13 ----
@@ -114,7 +127,7 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
         ran.Exit.Should().Be(0, ran.Stderr);
         var pointer = ReadersPointer(Xdg, Home);
         File.ReadAllText(pointer).Should().Be(Wslpath + "\n");
-        File.ReadAllText(Wslpath + ".args").Should().Be("-u\n" + WindowsPath + "\n", "the Windows path reaches wslpath as ONE argument, whatever it holds");
+        File.ReadAllText(WslpathArguments).Should().Be("-u\n--\n" + WindowsPath + "\n", "the Windows path reaches wslpath as ONE argument, whatever it holds");
         FilesIn(Home).Should().BeEmpty("with XDG_CONFIG_HOME set, nothing is written below HOME");
         FilesIn(Work).Should().BeEmpty();
         if (OperatingSystem.IsLinux())
@@ -154,6 +167,53 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
         ran.Stderr.Should().Contain("absolute");
         FilesIn(Work).Should().BeEmpty();
         FilesIn(Home).Should().BeEmpty();
+        File.Exists(WslpathArguments).Should().BeFalse("it stops before it asks for a path");
+    }
+
+    // ---- the Windows path is DATA: typed at the prompt, never part of the line ----
+
+    [Theory]
+    [InlineData(@"C:\Program Files\O'Brien's tools\creds.exe")]
+    [InlineData(@"C:\a 'b' c\''\creds.exe")]
+    [InlineData(@"C:\a\$(mkdir injected)\`mkdir injected`\creds.exe; mkdir injected")]
+    [InlineData(@"-a\creds.exe")]
+    [InlineData(@"  C:\spaces kept\creds.exe  ")]
+    public async Task Whatever_the_typed_path_holds_it_reaches_wslpath_as_one_argument_and_nothing_in_it_runs(string typed)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), Posix);
+        StandInThatAnswers();
+
+        var ran = await RunTheSetupCommandAsync(Xdg, Home, typed + "\n");
+
+        ran.Exit.Should().Be(0, ran.Stderr);
+        File.ReadAllText(WslpathArguments).Should().Be("-u\n--\n" + typed + "\n", "an apostrophe, a substitution or a leading dash is text in the path, not shell and not an option");
+        File.ReadAllText(ReadersPointer(Xdg, Home)).Should().Be(Wslpath + "\n");
+        FilesIn(Work).Should().BeEmpty("nothing the path holds was run");
+    }
+
+    [Fact]
+    public async Task A_path_typed_without_a_final_newline_is_taken_all_the_same()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), Posix);
+        StandInThatAnswers();
+
+        var ran = await RunTheSetupCommandAsync(Xdg, Home, WindowsPath);
+
+        ran.Exit.Should().Be(0, ran.Stderr);
+        File.ReadAllText(WslpathArguments).Should().Be("-u\n--\n" + WindowsPath + "\n");
+    }
+
+    [Fact]
+    public async Task A_path_pasted_inside_double_quotes_loses_them()
+    {
+        // Explorer's "Copy as path" gives the path inside double quotes, and no Windows path can hold one.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), Posix);
+        StandInThatAnswers();
+
+        var ran = await RunTheSetupCommandAsync(Xdg, Home, "\"" + WindowsPath + "\"\n");
+
+        ran.Exit.Should().Be(0, ran.Stderr);
+        File.ReadAllText(WslpathArguments).Should().Be("-u\n--\n" + WindowsPath + "\n");
     }
 
     // ---- T14 ----
@@ -164,6 +224,25 @@ public sealed class WindowsPointerSetupCommandTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(pointer)!);
         File.WriteAllText(pointer, OldPointer);
         return pointer;
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\n")]
+    [InlineData("\"\"\n")]
+    public async Task With_no_path_typed_it_fails_says_so_and_leaves_a_working_pointer_byte_for_byte(string typed)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), Posix);
+        StandInThatAnswers();
+        var pointer = AWorkingPointer();
+
+        var ran = await RunTheSetupCommandAsync(Xdg, Home, typed);
+
+        ran.Exit.Should().NotBe(0);
+        ran.Stderr.Should().Contain("no path was given");
+        File.Exists(WslpathArguments).Should().BeFalse("wslpath is not asked about nothing");
+        File.ReadAllText(pointer).Should().Be(OldPointer);
+        FilesIn(Path.GetDirectoryName(pointer)!).Should().Equal([WindowsPointer.FileName]);
     }
 
     [Theory]

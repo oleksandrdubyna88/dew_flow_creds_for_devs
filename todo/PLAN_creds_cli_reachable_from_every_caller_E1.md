@@ -92,9 +92,11 @@ is not a pointer. The path must be **absolute** (it starts with `/`). A relative
 caller's working directory, where any repository could plant the binary a credential CLI then starts; the same rule
 catches a Windows path written without `wslpath`.
 
-**When it is used.** Only if it was read **and** names a runnable file: an existing file, not a directory, that
-**this process may execute** (`access` with `X_OK`). An execute bit for somebody is not enough: a mode that denies the
-caller is not runnable. A file the caller may not execute cannot be started through interop either (a `metadata` mount
+**When it is used.** Only if it was read **and** names a runnable file: an existing **regular file** — links
+followed, as the launch follows them — that **this process may execute** (`access` with `X_OK`). The kind is asked
+first, by name (`statx`): `access` answers about permission bits only, and a directory's search bits and a FIFO's or a
+device's execute bits all pass it. An execute bit for somebody is not enough: a mode that denies the caller is not
+runnable. This check picks the binary and words the note; it is not a boundary (the launch goes by the name again). A file the caller may not execute cannot be started through interop either (a `metadata` mount
 with an `fmask`), so falling through is right and the note says why.
 
 **An absent pointer is silent.** No file, or no directory, is the state of everyone who never wrote one: resolution
@@ -102,7 +104,8 @@ falls through with no note.
 
 **Every other failure is ignored with one note, and resolution falls through.** The cases: the file cannot be opened
 or read (any error other than not-found); it is not a regular file; it holds no absolute path (empty, relative, too
-long); the file it names does not exist; this process may not execute the file it names. The note names the **pointer
+long); the file it names does not exist; what it names is not a regular file (a directory, a FIFO, a device); this
+process may not execute the file it names. The note names the **pointer
 file** and the reason and says what the file must hold. It never prints the file's **content**: an unreadable or
 mistaken file can hold anything.
 
@@ -142,7 +145,8 @@ evaluated by a shell, and the launch is exe + argv as before.
 3. The real readers, in a unit of their own beside `WslInterop.cs` (that file is at 641 lines). First the plain
    forms: a capped read, and "some execute bit is set". Then, each with its own red test: the non-blocking open with
    the descriptor's type check (red: a FIFO pointer hangs the plain read, and the test's bounded wait fails), and
-   `access` with `X_OK` (red: a file of mode `0001` owned by the caller counts as runnable). The native calls are
+   `access` with `X_OK` (red: a file of mode `0001` owned by the caller counts as runnable), and the target's kind
+   asked before `access` (red: a FIFO whose execute bit is set counts as runnable). The native calls are
    `DllImport`s of `libc`, the form `AgentRelay.cs:67-69` already uses, guarded for the systems where the rung does
    not exist but the code is compiled and analysed.
 4. The bridge instance carries its pointer and its note sink; the sink's default is the shared once-per-process stderr
@@ -162,12 +166,16 @@ evaluated by a shell, and the launch is exe + argv as before.
 ### E1.3 — the sentence, the help, the documents
 
 1. **The setup command**, one constant, printed as one line (shown wrapped here). POSIX `sh`, in a subshell, so it
-   neither leaves variables behind nor closes the person's shell:
+   neither leaves variables behind nor closes the person's shell. It is run as it stands and **asks** for the Windows
+   path:
 
    ```sh
    ( case "${XDG_CONFIG_HOME:-}" in /*) d=$XDG_CONFIG_HOME ;; *) case "${HOME:-}" in /*) d=$HOME/.config ;;
        *) echo 'creds: neither XDG_CONFIG_HOME nor HOME is an absolute path; nothing was written' >&2; exit 1 ;; esac ;; esac;
-     p=$(wslpath -u '<Windows path of creds.exe>') || exit 1;
+     printf '%s' 'Windows path of creds.exe: ' >&2; IFS= read -r w;
+     case "$w" in \"*\") w=${w#\"}; w=${w%\"} ;; esac;
+     [ -n "$w" ] || { echo 'creds: no path was given; nothing was written' >&2; exit 1; };
+     p=$(wslpath -u -- "$w") || exit 1;
      case "$p" in /*) ;; *) echo 'creds: wslpath did not answer an absolute path; nothing was written' >&2; exit 1 ;; esac;
      d=$d/creds; mkdir -p "$d" && t=$(mktemp "$d/windows-binary.XXXXXX") || exit 1;
      if printf '%s\n' "$p" > "$t" && mv -f "$t" "$d/windows-binary"; then :; else rm -f "$t"; exit 1; fi )
@@ -180,12 +188,18 @@ evaluated by a shell, and the launch is exe + argv as before.
      the pointer (a rename within one directory) only when it is complete; a failure removes the temporary file and
      leaves the pointer as it was. A run killed between the two steps can leave one temporary file of at most a
      path's length beside the pointer; nothing reads it, and the next successful run does not remove it.
-   - The Windows path is the command's one argument, in single quotes; a builder quotes it, and the tests run the
-     command it builds.
+   - **The Windows path is data, never part of the line.** A path pasted into a quoted place in the line ends the
+     quotes at its first apostrophe (a folder named `O'Brien`), and the rest is read as shell. So the line prompts on
+     stderr, takes one line of input with `IFS= read -r` (no word splitting, no backslash reading) and gives it to
+     `wslpath` as one quoted argument after `--`, so a leading dash is not an option. One pair of double quotes
+     around the whole is dropped: Explorer's *Copy as path* adds it, and no Windows path holds a double quote. An
+     empty answer stops the line before `wslpath` is asked. The README, the help and the sentence show this one
+     form, and the tests run it.
 2. `CredsCouldNotStart` leads with the pointer and that command, and keeps what it says today: the launcher's
    reason, the button's name, where the extension keeps the file, the override variable's **name** (never its value),
    the Windows PATH. It stays a sentence: it reads no file.
-3. `CommandLine.HelpText` (`src_cli/src/CommandLine.cs:183`) gains the WSL sentence with the three rungs. Its marker
+3. `CommandLine.HelpText` (`src_cli/src/CommandLine.cs:183`) gains the WSL sentence with the three rungs **and the
+   setup command itself**: where the pointer is, is half of what a person needs. Its marker
    is the pointer's path below the config home, `creds/windows-binary`, a constant whose **value** is a contract with
    E2's stale check, pinned the way `ConfigStdinMarker` is (`:181`, `ConfigCommandTests.cs:92-93`).
    **E2 must ask the Linux half with `CREDS_RELAYED_FROM_WSL` set** (§2): unmarked, the call is relayed and a new
@@ -195,6 +209,8 @@ evaluated by a shell, and the launch is exe + argv as before.
    its could-not-start sentence, and an older one does not. The extension writes the file in a later release (E2).
 5. `research/architecture.md`: the broker-client row (`:478`) and §The MCP server inside WSL, *The Windows half does
    the finding* (`:573`) — the pointer is told, not guessed. The remarks at `WslInterop.cs:58-62` and `:542-547`.
+   The two modules get their own documents, `research/module_cli.md` and `research/module_broker_client.md` (there
+   were none): the resolution, its callers, its rules, each with a diagram; `research/README.md` lists them.
 
 ### E1.4 — the checks on this machine, the release, and the published artefact
 
@@ -224,7 +240,7 @@ evaluated by a shell, and the launch is exe + argv as before.
 Every row is watched failing with an assertion message before its code: a new function starts as a stub that
 compiles. `BrokerClient.Tests` and `CredsCli.Tests` run on Linux, macOS and Windows (`ci-clients.yml:54`), so the pure
 tests name no host path. The real-reader tests run on Linux only (the rung is Linux-only, §4) and the command tests
-wherever `/bin/sh` is; each skip says why. They keep their files in an owned scope (the test leftovers guard). The
+wherever the box of T16 can be made; each skip says why. They keep their files in an owned scope (the test leftovers guard). The
 rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`, and the real readers' in
 `WindowsPointerFilesTests`.
 
@@ -239,13 +255,25 @@ rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`, and t
 | T7 | The real readers: a pointer in an owned folder is read; mode `000` is unreadable (skipped as root, with the reason); `0755` is runnable, `0644` and a directory are not | same, Linux | E1.1 |
 | T7a | **A FIFO pointer is refused at once, with the note, and never hangs**: the read answers inside a bounded wait; a directory and a link to a FIFO are refused the same way — **red on the plain read (the wait runs out)** | same, Linux | E1.1 |
 | T7b | **A target whose mode denies the caller is not runnable**: mode `0001`, owned by the caller (skipped as root, with the reason) — **red on "some execute bit"** | same, Linux | E1.1 |
+| T7c | **A target that is not a regular file is not runnable**: a FIFO whose execute bit is set, a link to it, a directory; a real pointer naming such a FIFO is ignored with the note "not a regular file" — **red on `access` alone (the FIFO reads as runnable)** | same, Linux | E1.1 |
 | T8 | The same note text is written once per process | same | E1.1 |
 | T9 | One resolution per launch: the piped start reads once and wraps the first read — **red on E1.1's wiring** | same | E1.2 |
 | T10 | `creds config` reads once across its probe and its launch, and feeds the binary it probed — **red before the pinned bridge** | `ConfigRelayOneBinaryTests` | E1.2 |
 | T11 | `CredsCouldNotStart` carries the setup command and `windows-binary`, keeps today's facts and never the override's value — **red today** | `WslInteropTests`, `WslRelayCannotStartTests` | E1.3 |
-| T12 | The help carries the marker; the marker's value is pinned and is the tail of `PointerPath` — **red today** | `ConfigCommandTests` or `CommandLineTests` | E1.3 |
-| T13 | **The setup command is run, not read**: under `/bin/sh` with a cleared environment, an owned `HOME` and a stub `wslpath`, it writes exactly the file `PointerPath` computes — with an absolute `XDG_CONFIG_HOME`, with a **relative** one (the file lands under `HOME`, nothing under the working directory), and with neither absolute it fails and writes nothing. The real reader then resolves the file it wrote. The README's copy of the line is pinned to the builder's | `WindowsPointerSetupCommandTests`, in `CredsCli.Tests` | E1.3 |
-| T14 | **A failed `wslpath` leaves a working pointer byte for byte and no temporary file**; an empty answer the same; a success replaces the pointer | same | E1.3 |
+| T12 | The help carries the marker; the marker's value is pinned and is the tail of `PointerPath` — **red today**. The help carries the setup command, the constant itself — **red before the help held it** | `ConfigCommandTests`, `WindowsPointerSetupCommandTests` | E1.3 |
+| T13 | **The setup command is run, not read**: in the box of T16, with an owned `HOME`, a stub `wslpath` and the Windows path typed on its input, it writes exactly the file `PointerPath` computes — with an absolute `XDG_CONFIG_HOME`, with a **relative** one (the file lands under `HOME`, nothing under the working directory), and with neither absolute it fails and writes nothing. The real reader then resolves the file it wrote. The README's copy of the line is pinned to the constant | `WindowsPointerSetupCommandTests`, in `CredsCli.Tests` | E1.3 |
+| T14 | **A failed `wslpath` leaves a working pointer byte for byte and no temporary file**; an answer that is no absolute path the same; **no path typed** (nothing, an empty line, empty quotes) the same, and `wslpath` is not asked; a success replaces the pointer | same | E1.3 |
+| T15 | **The typed path is data**: a path with apostrophes, with `$(…)`, backticks and `;`, with a leading dash, with outer spaces, reaches the stub `wslpath` as ONE argument after `-u --`, byte for byte, and nothing in it runs; double quotes around the whole are dropped; a path with no final newline is taken — **red on the quoted-place form (the stub was given the placeholder)** | same | E1.3 |
+| T16 | **The box denies what it says**: no file of the machine, no `/mnt/c`, `/etc/passwd` or `/proc`, none of the test process's environment; a write outside the owned folder fails; a tool that was not named is not found; an endless command is ended at the bound; output past the cap is cut and reported | `ShellSandboxTests`, in `CredsCli.Tests` | E1.3 |
+
+**The box (T13–T16).** The testing rule asks that a generated command is executed behind a boundary that denies by
+default. The repository had no harness for a generated shell command (its one other use of bubblewrap,
+`itestHiddenSsh.cjs`, shows a whole machine with one folder replaced), so `src_cli/tests/ShellSandbox.cs` is one:
+bubblewrap with an empty read-only root, the C library's folders read-only, `sh` and the named tools each bound as
+one file, one writable folder (the test's owned one), a given environment and nothing of the caller's, its own
+network and pid namespaces; a wall-time bound that kills the tree; CPU, address-space and file-size limits; a cap
+on kept output. Where bubblewrap is absent or cannot make a namespace the tests skip with that reason; the line is
+never run unboxed.
 
 **Commands** (`.agents/PROJECT.md` §Commands; every run under a memory cap, a cap hit or a timeout is a failure):
 `node $LP dotnet build dew_flow_creds_for_devs.slnx -c Debug -m:4 --disable-build-servers`, then the
@@ -263,14 +291,17 @@ rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`, and t
 ## 8. Definition of Done
 
 - [x] M5 measured before the rung's code and recorded in the parent's §7, with what was not checked.
-- [x] T1–T14 each watched failing first; the summary reports each failure message and the pass (two exceptions, §9).
+- [x] T1–T16 each watched failing first; the summary reports each failure message and the pass (the exceptions: §9).
 - [ ] The build is 0 warnings; the three client test executables are green under the memory cap, at lowered priority
       (the broker-client and CLI executables are; the MCP one has two failures that `main` has too on this machine, §9).
 - [x] E1.4's crossing check (a)–(c) run on this machine and its output recorded in the summary.
 - [ ] E1.4's config scenario read a vault value through the built Linux CLI **before** the release, and the published
       artefact read one **after** it; both records are in the pull request or the release summary.
-- [x] `src_cli/README.md`, `research/architecture.md` and the two remarks in `WslInterop.cs` say what the code does.
-- [ ] `review_code` over the committed diff; every finding resolved; verdict and reviewer count reported.
+- [x] `src_cli/README.md`, `research/architecture.md`, `research/module_cli.md`, `research/module_broker_client.md`,
+      `research/module_tests.md` and the two remarks in `WslInterop.cs` say what the code does. **Not done:** the two
+      new diagrams were not rendered by a machine (§9).
+- [ ] `review_code` over the committed diff; every finding resolved; verdict and reviewer count reported. (The gate
+      passed on `0faa0eda` with six findings, all accepted and built: §9. The session that ran the gate keeps its record.)
 - [ ] `plan-lifecycle.mjs` and `pin-check.mjs` pass. The parent's status says E1 is built; this document promotes with
       the parent.
 
@@ -287,7 +318,37 @@ rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`, and t
   content not printed. The AOT build also refused a FIFO pointer in 21 ms, a target of mode `0001` and a pointer of
   mode `000`, each with its note.
 
+**The code gate's six findings (on `0faa0eda`), built and seen the same day.**
+
+- **The path is data (findings 4 and 6).** The line of E1.3 as it stands above. Red first: on the quoted-place form
+  every row of T15 failed with the stub `wslpath` holding the placeholder, and the three no-path rows of T14 exited 0.
+  The crossing was repeated with the JIT build and a new AOT build: (a) exit 99, the sentence carries the new line
+  and no longer says "in the quotes"; (b) the line, cut from the sentence, with the real Windows path typed on its
+  input — bare, then inside double quotes — wrote the pointer both times, and `creds --help` then printed the Windows
+  half's help; (c) as before. **Seen on this machine's WSL only:** the real `wslpath` accepts `--` before the path.
+- **The target must be a regular file (finding 3).** Red first: a FIFO of mode `0755` answered "runnable", and a
+  real pointer naming it resolved to it. The AOT build ignored a pointer naming such a FIFO in 36 ms and one naming
+  a folder, each with the note "what it names is not a regular file".
+- **The help shows the setup command (finding 5).** Red first on the constant's absence; the AOT binary's own help
+  was read and holds the line.
+- **The box (finding 2).** No harness for a generated shell command existed, so one was written on bubblewrap
+  (§6). On this machine no boxed test skips. Its three boundary rows of T16 were watched failing against a box
+  changed to deny nothing (the machine's file seen, the other folder written, `ls` found); the bound and the cap
+  rows were not watched failing. **Not seen:** whether the Ubuntu leg of `ci-clients` can make the box;
+  the macOS and Windows legs cannot, and skip with the reason. Before this the command tests ran on macOS too.
+- **The module documents (finding 1).** `research/module_cli.md` and `research/module_broker_client.md` are new, and
+  `module_tests.md` has the box. **Not done:** their two Mermaid diagrams were not rendered or parsed by a machine —
+  there is no renderer here and installing one was refused. They were checked by eye against the diagram of
+  `module_mcp.md`: the same node and edge forms, no keyword as a node name.
+
 **Deviations from this document.**
+
+- **A directory as the pointer's target now reads "not a regular file"**; before finding 3 it read "no existing
+  file". It was never runnable.
+- **Not watched failing:** the "not a regular file" row of the pure note test (T4): the reason's text came with the
+  new kind, before the row ran.
+- **The double quotes around a typed path are dropped.** No finding asked for it: Explorer's *Copy as path* gives the
+  path that way, and without it `wslpath` answers a relative text that the line then refuses.
 
 - **T13 and T14 live in `CredsCli.Tests`**, not beside the reader's tests: the bounded child launcher is linked there.
 - **The setup command asks `wslpath` before it creates the temporary file** and refuses an answer that is not an
@@ -305,6 +366,8 @@ rung's tests live in a new `WindowsPointerTests` beside `WslInteropTests`, and t
   `CREDS_WINDOWS_BINARY` unset and a `PATH` without `/usr/local/bin` and without any `/mnt/` entry, write the key and a
   newline to the stdin of `creds config -`. Record the exit code, the byte count and a hash of stdout.
 - **The MCP test executable** fails two tests of `ParentWatchProcessTests` on this machine, at `af2a7d20` (the
-  code of `main`) as well: they start their host without the step that keeps it off the WSL pump. Not E1's, and not
-  fixed here; E1 changes no `src_mcp` file.
-- **`review_code`**, the pull request and the release.
+  code of `main`) as well: they start their host without the step that keeps it off the WSL pump. `main`'s tip of
+  2026-12-06 (`7dc70f04`) has the same client code, file for file; in CI its three legs ran the MCP executable with
+  0 failed of 179 and neither test skipped. A WSL-only failure. Not E1's, and not fixed here; E1 changes no
+  `src_mcp` file.
+- **The pull request and the release**, and a first CI run to read for the boxed tests' skips.
