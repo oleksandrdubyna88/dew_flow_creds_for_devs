@@ -1,4 +1,4 @@
-// Section 12 of `ssh-agent-itest.cjs` (#271), in a file of its own so that script stays under the 800-line limit.
+// Section 13 of `ssh-agent-itest.cjs` (#271), in a file of its own so that script stays under the 800-line limit.
 //
 // A long login window never covers a login that comes through a forwarded agent — shown with a real `ssh -A`. A unit test
 // hands the gate an origin, and the server test feeds it a bind frame; only a real client shows that OpenSSH really sends
@@ -168,7 +168,7 @@ async function liveForwardedWindow(rig) {
     if (failure !== undefined) {
       return;
     }
-    const given = { ...base, hostA, hostB, hostKey: hostA.file, label: 'forwarded', folder: 'w4', extraConfig: [] };
+    const given = { ...base, hostA, hostB, hostKey: hostA.file, label: 'forwarded', folder: 'w5', extraConfig: [] };
     // `leg` is what `windowLeg` hands back: `given` with the key files and the agent's socket. `given` itself is not written.
     await rig.loginWindows.windowLeg(given, async (leg) => {
       await rig.loginWindows.firstLoginPicksOneHour(leg);

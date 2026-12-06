@@ -21,7 +21,10 @@ import {
   withinAllowWindow,
 } from '../agentConsent';
 import { MAX_WINDOW_MS } from '../allowWindows';
-import { SIGN_ORIGINS, SignOrigin, SignPurpose } from '../sshAgentProtocol';
+import { SIGN_ORIGINS, SignOrigin, SignPurpose, describeSignRequest } from '../sshAgentProtocol';
+import { certTypeOf } from './sshCertificate';
+import { CertificateFixture, ECDSA_P256_CERTIFICATE, ED25519_CERTIFICATE, RSA_CERTIFICATE } from './sshCertificateFixtures';
+import { userauth } from './sshUserauth';
 
 const NOW = 1_800_000_000_000;
 
@@ -173,6 +176,30 @@ test('a login on a connection whose mark could not be read is refused like a for
 test('an origin nobody foresaw is refused a long window, and is not called forwarded: nothing is known about it', () => {
   for (const origin of ['', 'FORWARDED', 'local', undefined] as unknown as SignOrigin[]) {
     assert.equal(longWindowClaim(LOGIN, false, origin), 'unreadable-login', `origin ${JSON.stringify(origin)}`);
+  }
+});
+
+/** A real `ssh-keygen` certificate per key type the agent holds, with an algorithm OpenSSH sends for it (SHA-2 for RSA). */
+const REAL_CERTIFICATES: ReadonlyArray<readonly [CertificateFixture, string]> = [
+  [ED25519_CERTIFICATE, 'ssh-ed25519'],
+  [ECDSA_P256_CERTIFICATE, 'ecdsa-sha2-nistp256'],
+  [RSA_CERTIFICATE, 'rsa-sha2-512'],
+];
+
+test('a certificate login (#279) on a marked connection is refused a long window like a plain login; with no mark it is covered', () => {
+  for (const [fixture, algorithm] of REAL_CERTIFICATES) {
+    // The purpose is what the REAL classifier says of the request, never a literal: the claim must fit what #279 built.
+    const purpose = describeSignRequest(userauth({ blob: fixture.certificate, algorithm: certTypeOf(algorithm) }), fixture.key);
+    assert.deepEqual(purpose, { ...LOGIN, certificate: true }, `${algorithm}: not read as a certificate login — the lines below would prove nothing`);
+
+    assert.equal(longWindowClaim(purpose, false, 'forwarded'), 'forwarded-login', `${algorithm}: forwarded`);
+    assert.equal(longWindowClaim(purpose, true, 'forwarded'), 'forwarded-login', `${algorithm}: forwarded, whatever its digest`);
+    assert.equal(longWindowClaim(purpose, false, 'unreadable'), 'unreadable-login', `${algorithm}: a mark that could not be read`);
+    assert.deepEqual(
+      SIGN_ORIGINS.filter((origin) => longWindowClaim(purpose, false, origin) === 'login'),
+      ['bound', 'unmarked'],
+      `${algorithm}: the positive pair — with no mark, a certificate login is the login a long window covers`,
+    );
   }
 });
 

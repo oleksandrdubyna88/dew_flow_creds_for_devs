@@ -55,18 +55,23 @@ public static class WslInterop
     /// extension keeps the file and what to do — the ONE copy, shared by the general relay and <c>config</c>.
     /// </summary>
     /// <remarks>
-    /// The reason is the launcher's own (a path and an OS error), never an environment value: the override
-    /// variable's VALUE is not named here, only its name. Message only — it does not look for the file itself;
-    /// a path guessed from Linux (<c>/mnt/c/…</c>) is deliberately not tried, and the real fix is the pointer file
-    /// of todo/PLAN_creds_cli_reachable_from_every_caller.md §5.5.
+    /// <para>The reason is the launcher's own (a path and an OS error), never an environment value: the override
+    /// variable's VALUE is not named here, only its name. Message only — it reads no file and does not look for the
+    /// binary itself; a path guessed from Linux (<c>/mnt/c/…</c>) is deliberately not tried.</para>
+    /// <para>It leads with the pointer file (<see cref="WindowsPointer"/>): the road that needs no variable in
+    /// anybody's environment and no root, and that a process started by something else — an MCP server — reads
+    /// too. The line it gives is <see cref="WindowsPointer.SetupCommand"/> itself, the text the tests run.</para>
     /// </remarks>
     public static string CredsCouldNotStart(string reason) =>
         $"this looks like WSL, but the Windows binary could not be started ({reason}). "
-            + $"The extension's \"{ExtensionInstallLabel}\" puts creds.exe in its own storage, not on the PATH: "
-            + $"set {BinaryOverrideVariable} to that file as WSL sees it (`wslpath -u` converts the Windows path), "
-            + "or put creds.exe on the Windows PATH. The file is "
+            + $"Tell creds where creds.exe is by writing the pointer file ({WindowsPointer.Marker} below "
+            + $"{WindowsPointer.ConfigHomeVariable}, or below ~/.config) — run this line in this distribution; "
+            + $"it asks for the Windows path of creds.exe: {WindowsPointer.SetupCommand} "
+            + $"— The extension's \"{ExtensionInstallLabel}\" puts creds.exe in its own storage, not on the PATH: the file is "
             + $"{ExtensionStorageRelativePath} under %APPDATA%\\Code\\User "
-            + "(Code - Insiders and VSCodium use their own folder in place of Code).";
+            + "(Code - Insiders and VSCodium use their own folder in place of Code). "
+            + $"In place of the pointer file you can set {BinaryOverrideVariable} to that file as WSL sees it "
+            + "(`wslpath -u` converts the Windows path), or put creds.exe on the Windows PATH.";
 
     /// <summary>The extension's menu item that installs <c>creds.exe</c> (<c>package.json</c>, the install command's title).</summary>
     private const string ExtensionInstallLabel = "Install `creds` (terminal CLI)…";
@@ -78,7 +83,7 @@ public static class WslInterop
     private const string ExtensionStorageRelativePath = @"globalStorage\remsoftdev.creds-for-devs\bin\creds.exe";
 
     /// <summary>The CLI's side of the bridge — the original, and still the only caller here.</summary>
-    public static WindowsBridge Creds { get; } = new("creds.exe", BinaryOverrideVariable);
+    public static WindowsBridge Creds { get; } = new("creds.exe", BinaryOverrideVariable) { Pointer = WindowsPointerRung.ForThisMachine };
 
     /// <summary>The MCP server's side of the bridge: a different binary, a different variable.</summary>
     public static WindowsBridge CredsMcp { get; } = new("creds-mcp.exe", McpBinaryOverrideVariable);
@@ -391,17 +396,101 @@ internal static class GuardedLauncher
 /// </remarks>
 public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable)
 {
-    /// <summary>The Windows binary to run: the override when set, otherwise found on the PATH.</summary>
-    public string WindowsBinary() =>
-        Environment.GetEnvironmentVariable(OverrideVariable) is { Length: > 0 } custom
-            ? custom
-            : DefaultBinary;
+    /// <summary>This binary's pointer rung, or <c>null</c>: a binary without one never reads a pointer file.</summary>
+    public WindowsPointerRung? Pointer { get; init; }
 
-    /// <summary>The launch the one-shot forms share (never guarded): the binary, the arguments, and the loop guard.</summary>
-    private ProcessStartInfo StartInfo(IReadOnlyList<string> args) => StartInfo(args, setpriv: null);
+    /// <summary>Where the note about an ignored pointer goes: by default stderr, each text once per process.</summary>
+    public Action<string> Note { get; init; } = StderrNote.Once.Write;
 
     /// <summary>
-    /// The launch, wrapped in <paramref name="setpriv"/> (the parent-death guard, defect D) when it is non-null.
+    /// The Windows binary to run: the override when set, else what this binary's pointer file names, else the bare
+    /// name, found on the interop PATH. ONE resolution: it reads the environment and the pointer now.
+    /// </summary>
+    /// <remarks>
+    /// <b>One launch, one call</b> (F8 of the plan). A launch that asked twice could check one binary and start
+    /// another, because a pointer file can be rewritten between the two. So <see cref="Relay"/>,
+    /// <see cref="RelayWithInput"/>, <see cref="CaptureAsync"/> and <see cref="StartPiped"/> each call this once and
+    /// hand the answer to their start, their guard check and their "could not start" sentence. NOT cached across
+    /// launches: a pointer written or repaired while <c>creds relay</c> runs is seen by its next connection.
+    /// </remarks>
+    public string WindowsBinary()
+    {
+        if (Kept is { } kept)
+        {
+            return kept;
+        }
+
+        var rung = Pointer ?? WindowsPointerRung.None;
+        var resolved = Resolve(Environment.GetEnvironmentVariable(OverrideVariable), DefaultBinary, rung.Path(), rung.Read, rung.Inspect);
+        if (resolved.Note is { } note)
+        {
+            Note(note);
+        }
+
+        return resolved.Binary;
+    }
+
+    /// <summary>The binary of a bridge made by <see cref="ResolvedOnce"/>; <c>null</c> on an ordinary bridge.</summary>
+    private string? Kept { get; init; }
+
+    /// <summary>
+    /// This bridge with its binary resolved now and kept: every launch of the copy runs that one binary.
+    /// </summary>
+    /// <remarks>
+    /// For two launches that must meet the SAME binary — <c>creds config</c> probes a binary's help and then feeds
+    /// that binary the key. Short-lived by intent: the copy never sees a later change.
+    /// </remarks>
+    public WindowsBridge ResolvedOnce() => this with { Kept = WindowsBinary() };
+
+    /// <summary>
+    /// Pure: which Windows binary a launch runs — the override, else what the pointer file names, else the bare name
+    /// on the interop PATH — and the note to write when a pointer was there and was ignored.
+    /// </summary>
+    /// <remarks>
+    /// While the override is set the pointer is not read: a deliberate choice is not second-guessed, and a broken
+    /// pointer does not speak over it. An absent pointer is silent; every other failure falls through with a note,
+    /// because a file somebody wrote and nothing honours is the kind of state that costs an afternoon.
+    /// </remarks>
+    public static WindowsBinaryResolution Resolve(
+        string? overrideValue,
+        string defaultBinary,
+        string? pointerPath,
+        Func<string, PointerRead> readPointer,
+        Func<string, PointerTarget> inspectTarget)
+    {
+        if (overrideValue is { Length: > 0 })
+        {
+            return new(overrideValue, null);
+        }
+
+        if (pointerPath is null)
+        {
+            return new(defaultBinary, null);
+        }
+
+        var (target, reason) = readPointer(pointerPath) switch
+        {
+            PointerRead.Absent => (null, null),
+            PointerRead.Unusable unusable => (null, unusable.Reason),
+            PointerRead.Content content => WindowsPointer.Parse(content.Text),
+            var unknown => throw new InvalidOperationException($"an unknown pointer read: {unknown.GetType().Name}"),
+        };
+        if (target is not null)
+        {
+            reason = WindowsPointer.WhyNot(inspectTarget(target));
+        }
+
+        return reason is null
+            ? new(target ?? defaultBinary, null)
+            : new(defaultBinary, WindowsPointer.IgnoredNote(pointerPath, reason, defaultBinary));
+    }
+
+    /// <summary>The sentence for a launch that the runtime answered with no process: it names the binary THAT launch tried.</summary>
+    private static InvalidOperationException CouldNotStart(string binary) => new($"could not start {binary}");
+
+    /// <summary>
+    /// The launch of <paramref name="binary"/> — the one its caller resolved — with the arguments and the loop guard,
+    /// wrapped in <paramref name="setpriv"/> (the parent-death guard, defect D) when it is non-null.
     /// </summary>
     /// <param name="setpriv">
     /// The resolved <c>setpriv</c> path for the long-lived PIPED launch, or <c>null</c>. Only the pump and the relay's
@@ -409,9 +498,9 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     /// <see cref="RelayWithInput"/>, <see cref="CaptureAsync"/>) exit within their own call and cannot be left
     /// orphaned, so they never arm it.
     /// </param>
-    private ProcessStartInfo StartInfo(IReadOnlyList<string> args, string? setpriv)
+    private static ProcessStartInfo StartInfo(string binary, IReadOnlyList<string> args, string? setpriv = null)
     {
-        var (fileName, launch) = WithParentDeath(setpriv, WindowsBinary(), args);
+        var (fileName, launch) = WithParentDeath(setpriv, binary, args);
         var start = new ProcessStartInfo(fileName) { UseShellExecute = false };
         foreach (var arg in launch)
         {
@@ -452,8 +541,8 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     /// </remarks>
     public int Relay(IReadOnlyList<string> args)
     {
-        using var child = Process.Start(StartInfo(args))
-            ?? throw new InvalidOperationException($"could not start {WindowsBinary()}");
+        var binary = WindowsBinary();
+        using var child = Process.Start(StartInfo(binary, args)) ?? throw CouldNotStart(binary);
         child.WaitForExit();
         return child.ExitCode;
     }
@@ -473,8 +562,8 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     /// </remarks>
     public int RelayWithInput(IReadOnlyList<string> args, string input)
     {
-        using var child = Process.Start(StartInfoWithInput(args))
-            ?? throw new InvalidOperationException($"could not start {WindowsBinary()}");
+        var binary = WindowsBinary();
+        using var child = Process.Start(WithInput(StartInfo(binary, args))) ?? throw CouldNotStart(binary);
         try
         {
             child.StandardInput.Write(input);
@@ -490,9 +579,10 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     }
 
     /// <summary>The launch <see cref="RelayWithInput"/> makes: stdin redirected, nothing else.</summary>
-    internal ProcessStartInfo StartInfoWithInput(IReadOnlyList<string> args)
+    internal ProcessStartInfo StartInfoWithInput(IReadOnlyList<string> args) => WithInput(StartInfo(WindowsBinary(), args));
+
+    private static ProcessStartInfo WithInput(ProcessStartInfo start)
     {
-        var start = StartInfo(args);
         start.RedirectStandardInput = true;
         start.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         return start;
@@ -516,18 +606,33 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
         // (defect D of PLAN_wsl_bridge_outlives_its_client.md, §5.11) — but ONLY when the Windows binary resolves,
         // so a missing one still reaches Process.Start un-wrapped and throws the Win32Exception that produces the
         // "set CREDS_MCP_WINDOWS_BINARY" diagnosis rather than a silent setpriv exec failure.
-        var setpriv = WillArmParentDeath() ? WslInterop.ParentDeathArmer.Value : null;
-        var start = StartInfo(args, setpriv);
-        start.RedirectStandardInput = true;
-        start.RedirectStandardOutput = true;
+        var (start, guarded, binary) = PipedLaunch(args, WslInterop.ParentDeathArmer.Value, Environment.GetEnvironmentVariable("PATH"), File.Exists);
         // A guarded child is forked on the dedicated long-lived thread, so PR_SET_PDEATHSIG tracks a thread that
         // lives for the process and not a thread-pool worker that retires mid-session (code round, defect D).
-        return setpriv is not null
-            ? GuardedLauncher.Launch(start)
-            : Process.Start(start) ?? throw new InvalidOperationException($"could not start {WindowsBinary()}");
+        return guarded ? GuardedLauncher.Launch(start) : Process.Start(start) ?? throw CouldNotStart(binary);
+    }
+
+    /// <summary>
+    /// The piped launch as a value: its start information, whether it is guarded, and the binary it runs — resolved
+    /// ONCE here, so the guard's check, the start and the caller's sentence are about one binary.
+    /// </summary>
+    /// <param name="args">The Windows binary's arguments.</param>
+    /// <param name="armer">The resolved <c>setpriv</c>, or <c>null</c> where the guard cannot be armed.</param>
+    /// <param name="pathVar">The PATH a bare name is looked for on.</param>
+    /// <param name="exists">Whether a file exists.</param>
+    internal (ProcessStartInfo Start, bool Guarded, string Binary) PipedLaunch(
+        IReadOnlyList<string> args, string? armer, string? pathVar, Func<string, bool> exists)
+    {
+        var binary = WindowsBinary();
+        var setpriv = armer is not null && BinaryResolves(binary, pathVar, exists) ? armer : null;
+        var start = StartInfo(binary, args, setpriv);
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        return (start, setpriv is not null, binary);
     }
 
     /// <summary>Whether a piped launch of this binary arms the parent-death guard — <c>setpriv</c> present AND the binary resolves.</summary>
+    /// <remarks>A report, and one resolution of its own: the launch itself (<see cref="PipedLaunch"/>) asks about the binary IT resolved.</remarks>
     public bool WillArmParentDeath() => WslInterop.ParentDeathArmer.Value is not null && WindowsBinaryResolves();
 
     /// <summary>
@@ -539,9 +644,10 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     /// rather than throwing at launch — which would swallow the missing-Windows-half diagnosis
     /// (<see cref="StartPiped"/>). So the guard is armed only when the binary is seen to resolve; a binary that does
     /// not falls through to the un-wrapped launch, whose throw <c>Program</c> turns into the fix-naming message.
-    /// Evaluated per launch and NOT cached: the long-lived relay then sees an override path, or a binary on PATH,
-    /// created or removed after it started (code round, cache-staleness). The pump launches once per session, and the
-    /// shipped relay config is an absolute override path (one <see cref="File.Exists"/>), so the cost is negligible.
+    /// Evaluated per launch and NOT cached: the long-lived relay then sees an override path, a pointer file, or a
+    /// binary on PATH, created or removed after it started (code round, cache-staleness). The pump launches once per
+    /// session, and the shipped relay config is an absolute override path (one <see cref="File.Exists"/>); a path a
+    /// pointer file names is absolute too, at the cost of one small read. So the cost is negligible.
     /// <b>Deliberate gaps</b> (code round): this does not reproduce .NET's resolution of a bare name against the
     /// executable's own directory or the current directory, nor the execute bit; a bare name containing a backslash
     /// is treated as a path (legal in a Linux filename); and a literal Windows drive path (<c>C:\…</c>) resolves
@@ -573,12 +679,12 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     /// </remarks>
     public async Task<string?> CaptureAsync(IReadOnlyList<string> args, TimeSpan timeout)
     {
-        var start = StartInfo(args);
+        var binary = WindowsBinary();
+        var start = StartInfo(binary, args);
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
-        using var child = Process.Start(start)
-            ?? throw new InvalidOperationException($"could not start {WindowsBinary()}");
+        using var child = Process.Start(start) ?? throw CouldNotStart(binary);
         child.StandardInput.Close();
         // BOUNDED, not `ReadToEndAsync` (code round, 2026-09-12): a stale or broken binary that
         // writes continuously would otherwise be buffered whole, and this runs at the start of

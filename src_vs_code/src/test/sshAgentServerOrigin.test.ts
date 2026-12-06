@@ -23,7 +23,7 @@ import { userauth } from './sshUserauth';
  * a forwarding bind is `forwarded` from that frame on, and the gate hears it with every request of that connection.
  *
  * <p>Driven over a real socket with hand-built frames and one frame a real `ssh -A` sent. What the gate DOES with an
- * origin is `sshAgentManagerForwarded.test.ts`; what a real `ssh` sends is the integration test's section 12.</p>
+ * origin is `sshAgentManagerForwarded.test.ts`; what a real `ssh` sends is the integration test's section 13.</p>
  *
  * <p>What this does NOT prove: that any client sends the bind. A request with no bind is `unmarked`, and these tests
  * say so — the mark is the client's cooperation, not something this server can demand.</p>

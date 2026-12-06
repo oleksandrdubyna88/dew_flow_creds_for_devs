@@ -12,7 +12,7 @@ import { FOUR_BUTTONS, GIT, H, LONGER, MIN, THREE_BUTTONS, clocks, loaded, tick 
  *
  * <p>The origin is handed to the gate as the server hands it (`sshAgentLongerRig.ts`, `ask({ origin })`); that the
  * REAL server reads it off the wire is `sshAgentServerOrigin.test.ts`, and a real `ssh -A` is the integration test's
- * section 12. Every negative here has its positive beside it with the same rig: the same login with no mark is
+ * section 13. Every negative here has its positive beside it with the same rig: the same login with no mark is
  * covered.</p>
  */
 

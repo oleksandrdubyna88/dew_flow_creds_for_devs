@@ -28,7 +28,7 @@
 // per login. *Allow longer…* -> 1 hour, and the next login raises no dialog; a Git signature still asks, without
 // *Allow longer…*; a lock ends the window and login 3 asks, without it. An RSA key adds the SHA-1 line: a login
 // that asks for `ssh-rsa` (SHA-1) is never covered by the long window and its prompt says why. The sshd helpers
-// live in `itestSshd.cjs`, shared with section 5.
+// live in `itestSshd.cjs`, shared with section 5. A third leg (`itestCertificateLogin.cjs`, #279) logs in with a certificate.
 //
 // Section 8 (POSIX only, `itestForwardAgent.cjs`) is the measurement behind `BRIDGED_SSH_OPTIONS` on a bridged call: a real
 // `ssh` with `Host * / ForwardAgent yes` in its config and a live agent reaches a real `sshd -d`, and the remote has an
@@ -45,9 +45,10 @@
 // and the person is told so.
 // Leg 0 (E3.S2) shows that a master connection outlives the stop of its listener and carries one more command, and the section ends with the record of identities of what ran.
 //
-// Section 12 (POSIX only, `itestForwardedWindow.cjs`) is #271 with a real `ssh -A`: with a 1-hour login window open, a login that comes
+// Section 12 (every platform, no sshd, `itestOpenSshKeys.cjs`) is #440: keys as `ssh-keygen` writes them (the OpenSSH format) are served and sign; one under a passphrase is refused.
+// Section 13 (POSIX only, `itestForwardedWindow.cjs`) is #271 with a real `ssh -A`: with a 1-hour login window open, a login that comes
 // through the forwarded agent asks — its dialog has no *Allow longer…* and says why — while the local logins before it ride the window;
-// *Allow for 10 minutes* then covers the next forwarded login. The world of a login-window leg is `itestLoginWorld.cjs` (sections 7 and 12).
+// *Allow for 10 minutes* then covers the next forwarded login. The world of a login-window leg is `itestLoginWorld.cjs` (sections 7 and 13).
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -60,6 +61,8 @@ const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
 const { liveForwardedWindow } = require('./itestForwardedWindow.cjs');
 const { loginWorld, dialogCount, lastDialog } = require('./itestLoginWorld.cjs');
+const { certificateLeg } = require('./itestCertificateLogin.cjs');
+const { openSshKeysServed } = require('./itestOpenSshKeys.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
 
@@ -92,11 +95,13 @@ function check(name, ok, detail) {
 /** The owned folder every child gets as its `TMPDIR`, `TEMP` and `TMP`; set in `main`. */
 let childTemp;
 
-function run(exe, args, options = {}) {
+function run(exe, args, { input, ...options } = {}) {
   return new Promise((resolve) => {
-    execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
+    const child = execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
       resolve({ code: error ? (error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
     });
+    // `input`, when given, is written to the child's stdin, which is then closed. A child that ended before reading says so with its exit code.
+    if (input !== undefined) { child.stdin.on('error', () => undefined).end(input); }
   });
 }
 
@@ -242,7 +247,9 @@ async function main(scope) {
     await livePinnedRoads(check, OUT);
     // ---- 11. six prompts, then a pause; Resume Prompts brings the prompt back (#260) -----------------------------------------------
     await promptBudgetResumes({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem) });
-    // ---- 12. a long login window never covers a login through a forwarded agent: a real ssh -A (#271) ---------------------------------
+    // ---- 12. keys in the format ssh-keygen writes are served and sign; one under a passphrase is refused (#440) --------------------
+    await openSshKeysServed({ check, run, sshKeygen: tools.sshKeygen, sshAdd: tools.sshAdd, OUT, dir, storageFor: itestStorage });
+    // ---- 13. a long login window never covers a login through a forwarded agent: a real ssh -A (#271) ---------------------------------
     await liveForwardedWindow({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, pem, loginWindows });
   });
 
@@ -648,7 +655,7 @@ async function liveLoginWindow(pem, dir) {
   const began = Date.now();
   try {
     await loginLegs(pem, dir, sshdDir, section);
-    console.log(`info  live login window: six sshd runs, ${Date.now() - began} ms`);
+    console.log(`info  live login window: eight sshd runs, ${Date.now() - began} ms`);
   } finally {
     await section.close();
   }
@@ -671,7 +678,7 @@ function loginWindowSkipped() {
   return true;
 }
 
-/** The two legs, sharing one throwaway host key: Ed25519 first, then RSA, whose sshd also accepts `ssh-rsa` (SHA-1). */
+/** The legs, sharing one throwaway host key: Ed25519, RSA (whose sshd also accepts `ssh-rsa`, SHA-1), an Ed25519 certificate (#279). */
 async function loginLegs(pem, dir, sshdDir, scope) {
   const hostKey = path.join(sshdDir, 'host_key');
   const generated = await run(tools.sshKeygen, ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
@@ -683,9 +690,10 @@ async function loginLegs(pem, dir, sshdDir, scope) {
   await windowLeg({ ...base, label: 'Ed25519', pem, folder: 'w2', extraConfig: [] }, edScenario);
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
   await windowLeg({ ...base, label: 'RSA', pem: rsa.privateKey.toString(), folder: 'w3', extraConfig: ['PubkeyAcceptedAlgorithms +ssh-rsa'] }, rsaScenario);
+  await certificateLeg({ ...base, check, run, sshKeygen: tools.sshKeygen }, { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow });
 }
 
-// One leg's world and its first two logins are `itestLoginWorld.cjs`, shared with section 12 (#271).
+// One leg's world and its first two logins are `itestLoginWorld.cjs`, shared with section 13 (#271) and the certificate leg (#279).
 const loginWindows = loginWorld({ check, OUT, itestStorage, mapSecretStorage });
 const { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow } = loginWindows;
 

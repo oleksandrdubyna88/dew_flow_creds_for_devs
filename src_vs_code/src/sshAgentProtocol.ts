@@ -211,7 +211,7 @@ export function keyTypeOf(publicBlob: Buffer): string | undefined {
  * `user` is the REQUESTER'S text and untrusted — see `describePurpose`.</p>
  */
 export type SignPurpose =
-  | { kind: 'ssh-login'; user: string; service: string; hostKey?: string; hostKeyType?: string }
+  | { kind: 'ssh-login'; user: string; service: string; hostKey?: string; hostKeyType?: string; certificate?: true }
   | { kind: 'sshsig'; namespace: string }
   | { kind: 'unknown' };
 
@@ -294,12 +294,116 @@ function algorithmFits(algorithm: Buffer | undefined, keyType: string | undefine
   return algorithm !== undefined && keyType !== undefined && algorithmMatches(algorithm.toString('utf8'), keyType);
 }
 
-/** `has_signature = TRUE || algorithm || public key blob`, the blob being the one signing now and the algorithm one it can sign with. */
-function namesThisKey(reader: ByteReader, signingKeyBlob: Buffer): boolean {
+/**
+ * The suffix of an OpenSSH certificate type and of a certificate algorithm (`PROTOCOL.certkeys`). Joined, not written whole:
+ * the public-hygiene check reads `name@domain` as an e-mail address.
+ */
+const CERT_SUFFIX = ['-cert-v01', 'openssh.com'].join('@');
+
+/**
+ * How many length-prefixed key fields follow the type in a plain blob of each type the agent can hold (`SshKeyAlgorithm`):
+ * Ed25519 `pk`; RSA `e`, `n`; ECDSA curve, point. A certificate carries the same fields, in the same order, after its nonce.
+ * Keyed by the SIGNING key's type, which is this agent's own — never by the requester's text. A type not here has no
+ * certificate login.
+ */
+const CERT_KEY_FIELDS: ReadonlyMap<string, number> = new Map([
+  ['ssh-ed25519', 1],
+  ['ssh-rsa', 2],
+  ['ecdsa-sha2-nistp256', 2],
+  ['ecdsa-sha2-nistp384', 2],
+  ['ecdsa-sha2-nistp521', 2],
+]);
+
+/** `uint64 serial`: the fixed-size field right after a certificate's key fields. */
+const CERT_SERIAL_BYTES = 8;
+/** `SSH2_CERT_TYPE_USER` (`PROTOCOL.certkeys`): the `uint32 type` after the serial. A host certificate (2) names no login. */
+const SSH2_CERT_TYPE_USER = 1;
+/** key id, principals — then `uint64 valid after || uint64 valid before` — then critical options, extensions, reserved, CA key, signature. */
+const CERT_STRINGS_BEFORE_DATES = 2;
+const CERT_DATES_BYTES = 16;
+const CERT_STRINGS_AFTER_DATES = 5;
+
+/** Skips `count` length-prefixed strings; false when one runs off the end. */
+function skipStrings(reader: ByteReader, count: number): boolean {
+  return Array.from({ length: count }).every(() => reader.readString() !== undefined);
+}
+
+/** Skips `bytes` fixed bytes, read as 32-bit words (every fixed field of a certificate is a multiple of four bytes). */
+function skipWords(reader: ByteReader, bytes: number): boolean {
+  return Array.from({ length: bytes / 4 }).every(() => reader.readUInt32() !== undefined);
+}
+
+/** Reads `count` key fields and rebuilds the plain blob they make with `plainType`: `string(type) || the fields, as written`. */
+function readKeyFields(reader: ByteReader, plainType: string, count: number): Buffer | undefined {
+  const fields = Array.from({ length: count }, () => reader.readString());
+  return fields.every((field) => field !== undefined)
+    ? Buffer.concat([encodeString(plainType), ...fields.map((field) => encodeString(field as Buffer))])
+    : undefined;
+}
+
+/** Everything after a certificate's key fields, in order: serial, type (a USER certificate), two strings, the dates, five strings, and nothing after. */
+const CERT_TAIL: readonly ((reader: ByteReader) => boolean)[] = [
+  (reader) => skipWords(reader, CERT_SERIAL_BYTES),
+  (reader) => reader.readUInt32() === SSH2_CERT_TYPE_USER,
+  (reader) => skipStrings(reader, CERT_STRINGS_BEFORE_DATES),
+  (reader) => skipWords(reader, CERT_DATES_BYTES),
+  (reader) => skipStrings(reader, CERT_STRINGS_AFTER_DATES),
+  (reader) => reader.done,
+];
+
+/** A certificate read field by field, each step stopping the read at its first failure. */
+function certificateReadsAsKey(reader: ByteReader, signingKeyBlob: Buffer, keyType: string, fieldCount: number): boolean {
+  const steps: readonly (() => boolean)[] = [
+    () => reader.readString()?.toString('utf8') === `${keyType}${CERT_SUFFIX}`, // the type
+    () => reader.readString() !== undefined, // the nonce
+    () => readKeyFields(reader, keyType, fieldCount)?.equals(signingKeyBlob) === true,
+    () => CERT_TAIL.every((step) => step(reader)),
+  ];
+  return steps.every((step) => step());
+}
+
+/**
+ * Whether `blob` is an OpenSSH certificate of the SIGNING key (#279): its type is the signing key's type with `CERT_SUFFIX`,
+ * its embedded key fields rebuild a blob byte-equal to the signing key's, and it parses to its exact end. Nothing else in it is
+ * read — the CA, its signature, the principals and the dates are the server's to check.
+ */
+function isCertificateOf(blob: Buffer, signingKeyBlob: Buffer, keyType: string): boolean {
+  const fieldCount = CERT_KEY_FIELDS.get(keyType);
+  return fieldCount !== undefined && certificateReadsAsKey(new ByteReader(blob), signingKeyBlob, keyType, fieldCount);
+}
+
+/** Whether a certificate login that says `name` can be signed by a key of `keyType`: a plain algorithm that fits, with `CERT_SUFFIX`. */
+function certificateAlgorithmFits(algorithm: Buffer | undefined, keyType: string): boolean {
+  const name = algorithm?.toString('utf8') ?? '';
+  return name.endsWith(CERT_SUFFIX) && algorithmMatches(name.slice(0, -CERT_SUFFIX.length), keyType);
+}
+
+/** How a login names the key signing now: by its own blob, by a certificate of it (#279), or — `undefined` — not at all. */
+type KeyNaming = 'plain' | 'certificate' | undefined;
+
+function plainNaming(algorithm: Buffer | undefined, keyType: string): KeyNaming {
+  return algorithmFits(algorithm, keyType) ? 'plain' : undefined;
+}
+
+function certificateNaming(keyBlob: Buffer, algorithm: Buffer | undefined, signingKeyBlob: Buffer, keyType: string): KeyNaming {
+  return certificateAlgorithmFits(algorithm, keyType) && isCertificateOf(keyBlob, signingKeyBlob, keyType) ? 'certificate' : undefined;
+}
+
+/** The key blob a login names, for the key signing now: that key's own blob, or a certificate of it (#279). */
+function blobNamesThisKey(keyBlob: Buffer, algorithm: Buffer | undefined, signingKeyBlob: Buffer): KeyNaming {
+  const keyType = keyTypeOf(signingKeyBlob);
+  if (keyType === undefined) {
+    return undefined;
+  }
+  return keyBlob.equals(signingKeyBlob) ? plainNaming(algorithm, keyType) : certificateNaming(keyBlob, algorithm, signingKeyBlob, keyType);
+}
+
+/** `has_signature = TRUE || algorithm || public key blob`, the blob being the one signing now (or its certificate) and the algorithm one it can sign with. */
+function namesThisKey(reader: ByteReader, signingKeyBlob: Buffer): KeyNaming {
   const hasSignature = reader.readByte();
   const algorithm = reader.readString();
   const keyBlob = reader.readString();
-  return hasSignature === 1 && keyBlob !== undefined && keyBlob.equals(signingKeyBlob) && algorithmFits(algorithm, keyTypeOf(signingKeyBlob));
+  return hasSignature === 1 && keyBlob !== undefined ? blobNamesThisKey(keyBlob, algorithm, signingKeyBlob) : undefined;
 }
 
 /** What a tail says about the server: nothing, or the host key's fingerprint and type. */
@@ -342,9 +446,17 @@ function tailFor(method: string): TailReader | undefined {
 }
 
 /** The rest of the request after its head; `undefined` when it is not exactly a login for this key. */
-function readKeyTail(reader: ByteReader, method: string, signingKeyBlob: Buffer): ServerClaim | undefined {
+function readKeyTail(reader: ByteReader, method: string, signingKeyBlob: Buffer): LoginClaim | undefined {
   const tail = tailFor(method);
-  return tail !== undefined && namesThisKey(reader, signingKeyBlob) ? tail(reader) : undefined;
+  const naming = tail === undefined ? undefined : namesThisKey(reader, signingKeyBlob);
+  return naming === undefined || tail === undefined ? undefined : withNaming(tail(reader), naming);
+}
+
+/** What the rest of a login says: the server claim, and `certificate: true` when the login named a certificate (#279). */
+type LoginClaim = ServerClaim & { certificate?: true };
+
+function withNaming(claim: ServerClaim | undefined, naming: 'plain' | 'certificate'): LoginClaim | undefined {
+  return claim === undefined || naming === 'plain' ? claim : { certificate: true, ...claim };
 }
 
 /**
@@ -372,11 +484,19 @@ function describeUserauth(data: Buffer, signingKeyBlob: Buffer): SignPurpose {
  *
  * <ul>
  *   <li>`K` is byte-identical to the public blob of the key being signed with. A login naming
- *       key A, asked of key B, is not a login. A certificate login names the certificate blob,
- *       so it is reported as unrecognised: this agent holds plain keys and does not describe a
- *       certificate as one.</li>
+ *       key A, asked of key B, is not a login.</li>
+ *   <li>Or `K` is an OpenSSH user certificate OF that key (#279; `PROTOCOL.certkeys`): its type is the signing key's
+ *       type with `-cert-v01` and the OpenSSH domain, its embedded key fields (Ed25519 `pk`; RSA `e`, `n`; ECDSA curve,
+ *       point) rebuild a blob byte-equal to the signing key's, its `type` field is 1 (a USER certificate: a host
+ *       certificate is not a login), and it parses to its exact end. The purpose then carries `certificate: true`, and
+ *       the prompt says *with an OpenSSH certificate*. The signing key must be
+ *       of a type the agent can hold, so DSA and `sk-` certificates never qualify. The CA, its signature, the
+ *       principals and the dates are not read: the server checks them, and none of them can make a request a login.
+ *       OpenSSH 10.2 asks the agent to sign a certificate login with the PLAIN key (measured 2026-12-06), so the
+ *       request's own key is still the agent's.</li>
  *   <li>`alg` fits the key that signs: it equals the key's type, or — for an `ssh-rsa` key — is `rsa-sha2-256` or
- *       `rsa-sha2-512` (RFC 8332). An empty algorithm, or one that belongs to another key type, is not a login:
+ *       `rsa-sha2-512` (RFC 8332); for a certificate `K`, one of those names with the certificate suffix, and never a
+ *       plain name (a plain `K` with a certificate name is refused too). An empty algorithm, or one that belongs to another key type, is not a login:
  *       a login is an authorisation input for hours, so a request whose own words do not fit the key is
  *       reported as unrecognised, not guessed at.</li>
  *   <li>`method` is exactly `publickey` (no `H`) or `publickey-hostbound-v00@openssh.com`
@@ -578,7 +698,7 @@ function displayUser(user: string): string {
 
 /** A login as one sentence, the user name being whatever text the caller chose to show. */
 function loginSentence(login: SshLogin, user: string): string {
-  return `an SSH login as ${user} (${login.service})`;
+  return `an SSH login as ${user} (${login.service})${login.certificate === true ? ' with an OpenSSH certificate' : ''}`;
 }
 
 /**

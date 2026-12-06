@@ -270,7 +270,7 @@ and from WSL through the relay, then a login from that host: the prompt appears 
 
 ## 10. Boundaries
 
-| Item | This plan | [PLAN_ssh_certificate_logins.md](../todo/PLAN_ssh_certificate_logins.md) (#279) |
+| Item | This plan | [PLAN_ssh_certificate_logins.md](PLAN_ssh_certificate_logins.md) (#279) |
 |---|---|---|
 | Which requests ARE logins (`describeSignRequest`) | untouched | changes it |
 | Which logins a long window may cover (`longWindowClaim`'s inputs) | adds the origin | untouched |
@@ -278,7 +278,7 @@ and from WSL through the relay, then a login from that host: the prompt appears 
 | The SSH agent itest | a section file of its own | a section file of its own |
 
 Either may go first; the second rebases. With both built, a certificate login through a forwarded agent is
-`forwarded-login`.
+`forwarded-login`. (#279 went first; this branch merged it on 2026-12-06 — deviation 15.)
 
 [PLAN_ssh_exec_own_agent_forwarding.md](../todo/PLAN_ssh_exec_own_agent_forwarding.md) decides WHICH agent `ssh:exec` forwards
 (argv and environment). It touches no file of this plan; disjoint.
@@ -294,7 +294,7 @@ section's scope and removed by it. Nothing is stored.
 - [x] Step 0 measured and recorded here, before any parser code; each assumption of §3 is then verified or stated as open. *(Linux only — see As built.)*
 - [x] Every RED of §8 observed on unfixed code and quoted beside its GREEN. *(In the commit message of e54a7585 and in `research/module_tests.md`; there is no pull request yet.)*
 - [x] `npm run typecheck`, `npm test`, `npm run lint` and `npm run ratchet` green in `src_vs_code`; no file over 800 lines.
-- [ ] Section 12 RUNS in CI (not skipped). *(Open: nothing is pushed. It ran locally, and `research/module_tests.md` names its flows.)*
+- [ ] The live section (13 since the merge with main) RUNS in CI (not skipped). *(Open: nothing is pushed. It ran locally, and `research/module_tests.md` names its flows.)*
 - [x] Help changed in all five languages; README, CHANGELOG and `research/module_extension.md` say what the code does, the 8.9 limit included.
 - [x] Fable's security judgement on the mark and the claim; coai `review_plan` → `proceed` before code and `review_code` after; every finding resolved. *(The plan round passed, one reviewer; the code round passed on 483ff1d0, two findings, both fixed; the security review found two Low items, both fixed — As built, The gates.)*
 - [ ] The owner's hand checks of §8 on Windows and through the WSL relay. *(Open.)*
@@ -384,6 +384,19 @@ window covers it, exactly as before this change.
 14. **One more suite, `sshAgentManagerForwardedWire.test.ts`** (the security review's Low 2): the captured frame through
     the real server into the real manager, on every OS of the unit suite; §8 had the two halves and the POSIX-only
     live section.
+15. **Merged with main on 2026-12-06 (#440, #439, #279, #442, #159 E1), and what that renamed.** The live section is
+    **section 13** of `ssh-agent-itest.cjs` (#440's keys took 12) and its manager's folder is `w5` (#279's certificate
+    leg took `w4`); the help tests are **H7–H10 and H8b** (#440's tests of that file took H3). #279's certificate leg
+    runs on `itestLoginWorld.cjs` — its `authorizedLine` went into `withKeyFiles`, and its scenario is handed the new rig
+    value as every scenario is. In the help of the five languages #279's certificate sentence stands before the
+    forwarded sentences, so the exclusion is read last and of every login. **A certificate login through a forwarded
+    agent is `forwarded-login`** (§10 said so): `longWindowClaim` reads the purpose's kind and nothing of
+    `certificate`. Two tests hold it — `agentConsent.test.ts`, on what the real classifier says of three real
+    `ssh-keygen` certificates, and `sshAgentManagerForwardedWire.test.ts` **W3**, through the real server and manager,
+    each with its positive beside it (with no mark the certificate login is covered). Both passed when written; with
+    `'forwarded'` added to the covered set they fail on their behaviour (`login` where `forwarded-login`; `1 !== 2`
+    dialogs). The live section has no certificate leg of its own: a forwarded certificate login needs the certificate
+    file on the forwarding host, which the rig does not place there.
 
 **The gates.** The coai code round on 483ff1d0 passed; its two findings are in 655e910b (the offer's contract in
 `research/module_extension.md` lists `forwarded-login`; `itestLoginWorld.cjs` hands the scenario a new rig value and
@@ -392,7 +405,7 @@ a long window by no path it traced — and two Low items, deviations 13 and 14.
 
 **Observed.** Seam RED: the touched suites, 198 tests, 159 pass, 39 fail, each on its behaviour. GREEN: 212 of 212.
 `npm test` once, under a 4 GB memory cap: 9287 tests, 9242 pass, 0 fail, 45 skipped. Typecheck, lint, ratchet,
-public-hygiene and plan-lifecycle clean. Section 12: 19 checks pass; reverted (`'forwarded'` added to the covered set),
+public-hygiene and plan-lifecycle clean. The live section (then numbered 12): 19 checks pass; reverted (`'forwarded'` added to the covered set),
 six fail — *the login to B raised exactly ONE dialog* `0 dialogs`, and the log shows the login window covering the
 forwarded login. The words of each RED are in `research/module_tests.md`.
 
@@ -420,7 +433,7 @@ the run on 483ff1d0, which had no other beside it — every check passed (1768 `
 wanted, belongs to the harness (one run at a time under a lock, or a guard that knows the sockets of its own run
 only); it is not in this plan.
 
-**Still open.** The owner's hand checks on Windows (`ssh.exe` over the named pipe; WSL through the relay); section 12's
+**Still open.** The owner's hand checks on Windows (`ssh.exe` over the named pipe; WSL through the relay); the live section's
 first run in CI; the answers to Q1 and Q4, which the coordinator takes to the owner; the Mermaid diagram of §5 was not
 rendered, and shows two of the four origins. (The coai code round and the security review were run by the
 coordinator after e54a7585: *The gates* above.)

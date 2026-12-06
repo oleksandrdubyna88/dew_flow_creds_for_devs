@@ -1,5 +1,5 @@
 // The world of one login-window leg of `ssh-agent-itest.cjs` — a key, a real `VaultKeys`, a real manager with its lock and
-// settings links — and the two logins every such leg starts with. Moved out of the main script (#271) when section 12
+// settings links — and the two logins every such leg starts with. Moved out of the main script (#271) when section 13
 // (`itestForwardedWindow.cjs`) needed the same world as section 7: one world, so the two sections cannot drift into two
 // ideas of what a login window is, and the main script stays under the 800-line limit. POSIX only, like its callers.
 //
@@ -40,12 +40,15 @@ function loginWorld({ check, OUT, itestStorage, mapSecretStorage }) {
     }
   }
 
-  /** The rig with the leg's two key files, written: the public half `ssh` is pointed at, and sshd's authorized_keys. */
+  /**
+   * The rig with the leg's two key files, written: the public half `ssh` is pointed at, and sshd's authorized_keys — the
+   * key's own line, or `rig.authorizedLine` when the leg names one (the certificate leg, #279, authorises no plain key: '').
+   */
   function withKeyFiles(rig, publicLine) {
     const publicPath = path.join(rig.sshdDir, `${rig.folder}.pub`);
     fs.writeFileSync(publicPath, `${publicLine}\n`);
     const authorizedKeys = path.join(rig.sshdDir, `${rig.folder}.authorized_keys`);
-    fs.writeFileSync(authorizedKeys, `${publicLine}\n`);
+    fs.writeFileSync(authorizedKeys, rig.authorizedLine ?? `${publicLine}\n`);
     return { ...rig, publicPath, authorizedKeys };
   }
 
