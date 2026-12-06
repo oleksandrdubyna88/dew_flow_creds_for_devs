@@ -378,7 +378,9 @@ test('M12a the one accepted change outside the comment: its length raised by one
 
 test('M13 text past 64 KiB is refused before it is decoded; text of exactly 64 KiB is read', () => {
   const file = rigFile(ED).trimEnd();
-  const padded = (length: number): string => file.replace('\n', `\n${' '.repeat(length - file.length)}`);
+  const afterHeader = file.indexOf('\n') + 1; // the spaces go after the BEGIN line, inside the armour only
+  const padded = (length: number): string =>
+    `${file.slice(0, afterHeader)}${' '.repeat(length - file.length)}${file.slice(afterHeader)}`;
   assert.equal(padded(65536).length, 65536);
   accepted(padded(65536), 'a key in 65536 characters');
   refused(padded(65537), LARGE, 'a key in 65537 characters');
