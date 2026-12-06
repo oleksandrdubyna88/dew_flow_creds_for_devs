@@ -1,25 +1,24 @@
 # PLAN — follow-ups of the security review of 2026-12-06 (typed lines and environments)
 
-> Status: **open, 2026-12-06.** The six findings of the review are fixed on `fix/typed-line-injection` (see the CHANGELOG
+> Status: **follow-ups 1-5 done 2026-12-06 (red evidence below); two lines remain at the end.** The six findings of the review are fixed on `fix/typed-line-injection` (see the CHANGELOG
 > entry and `research/module_extension.md`, section "Typed lines and environments"). What is left is recorded here so it
 > is not lost; each line is small.
 
-1. **The approval of the other roads still names the line alone.** `scriptTrustText` / `commandTrustText` (body, language, the
-   exported variable names, the recorded system) are used by *Run Script*, *Run with Secrets*, the agent's `creds_run` and the
-   laptop road of the bridge. These roads still approve `line` only: `dependencyRunHost.ts` (chain steps), `commands/folderRunCommand.ts`
-   (*Run All in Folder*), `vpnLauncherRun.ts`, `bridgedRun.ts` server terminal job, and the `trustLineFor` of the ssh road. A synced
-   change of *Runs on* alone does not ask again there. Decide per road whether the recorded system changes what the line does
-   (it picks the pinned shell), then pass the same text.
-2. **A `pwsh` whose version cannot be read is taken as 7.3 or newer** (`hostShell.isLegacyPowerShell`). The probe runs once for the
-   pinned shell only; a line typed into a `pwsh` the person chose in their own profile is not covered. Document in the help, or
-   probe the profile's shell.
-3. **WSL window: `/bin/sh` is pinned but not probed.** The extension host runs on the Windows side, so it cannot ask whether
-   `/bin/sh` exists in the distribution; every distribution ships it.
-4. **The reserved-name list is a deny list.** A new interpreter hook variable needs a row in `reservedEnvNames.ts`; the list is
-   tested against the review's payloads only. An allow list (names the person typed in the form) would need a migration of
-   stored scripts and bindings.
-5. **CWE-426 beyond `runBounded`:** `execFile('tar'|'chmod')` in `binaryInstaller.ts` and `execFileSync('creds', …)` in
-   `configSnippetBodies.ts` (inside generated snippet text, not run by the extension) are not behind `spawnProgram`.
+1. **DONE 2026-12-06. The approval of the other roads named the line alone.** Folder run, chain steps, the VPN launcher, the bridged
+   server terminal job and the ssh trustLine now approve the line with the recorded system (`commandTrust.trustTextOf`,
+   `commandTrustText`, `trustLineFor(…, terminalOs)`); an entry with no system keeps its old approval. Tests: `trustSystemRoads.test.ts`
+   (T9) and one in `bridgedRun.test.ts`.
+2. **DONE 2026-12-06. A `pwsh` whose version cannot be read.** `hostShell.nativeArgumentMode` is `legacy` | `current` | `unknown`; unknown
+   refuses a line that depends on the mode (`unknownPowerShellSentence`) on the Run-with-Secrets and ssh roads. The version of a bare `pwsh`
+   of the profile is probed (`pwshVersion.pwshVersionOfShell`). Tests T11.
+3. **DONE 2026-12-06. WSL window: `/bin/sh` not probed.** A terminal that ends with a failure code soon after it opens says which
+   distribution and which shell, with *Retry* (`composedStartWatch.ts`, `wslShellStart.ts`). Tests T10.
+4. **DONE 2026-12-06. The reserved-name list was a deny list.** Env bindings: allow rule `envBinding.isBindableEnvName` (default `ENV_…`
+   name or a secret-like ending; connection endings for the connection field only; no hook-like word or prefix). A stored binding that is
+   refused is reported by name, never dropped. Scripts: identifier + enabled + read as `${NAME}` + not reserved. Tests T12.
+5. **DONE 2026-12-06 (the part in the extension).** `binaryInstaller` unpacks with `archiveExtract.unpackArchive` (the system's own `tar`
+   by absolute path; `chmod` is `fs.chmod`). Tests T8. `execFileSync('creds', …)` in `configSnippetBodies.ts` stays: it is text of a
+   snippet the person pastes, not run by the extension.
 
 ## Red evidence (2026-12-06)
 
@@ -48,6 +47,16 @@ test files run; the failing test names are listed. The tree was restored and the
 - **F6 (backslash and pwsh version), the refusal and the version check removed:** `T6 win32 a_word_with_a_space_that_ends_in_a_backslash_is_refused_...`,
   `T6 Windows PowerShell 5.1 and a pwsh older than 7.3 read a native argument the legacy way; ...`, and `C4`.
 - **CWE-426, `spawnProgram` hands the name over unchanged:** `T7 on Windows a bare program is never handed over bare: its absolute path, or missing`.
+
+### Red evidence of the follow-ups (2026-12-06)
+
+The behaviour hunk was reverted with the tests kept (script `red2.sh`), the files compiled and run, then restored byte for byte.
+
+- **1 (tar by name):** `T8 a fake tar in an earlier PATH folder is not run; the real archive is unpacked`, `T8 a system without tar says so and starts nothing`.
+- **2 (trust text, the line alone on the roads):** `T9 the key of an approval ...`, `T9 ssh the trust line ...`, `T9 folder run the line approved under another system is new again ...`, `T9 chain a dependency step ...`, `T9 server: ...` (5 fail). The VPN launcher and arrow tests pass in this run because their hunk was not reverted in it; they were red before the change (the launcher confirmed the line alone).
+- **3 (unknown pwsh taken as new):** `T11 a pwsh whose version was not read is UNKNOWN ...`, `T11 typedLine_refuses_a_double_quote_for_a_pwsh_older_than_7_3 ...`, `T3 powershell a_value_a_legacy_parse_would_split_is_refused_before_anything_starts`.
+- **4 (identifier-only binding names):** `T12 a name that is not plainly a secret is refused by default ...`, `T12 a connection-string name is allowed for the connection field only`, `a stored binding whose name is not a secret's ... is withheld and named`.
+- **5 (no start watch):** `T10 in a WSL window a terminal that closes at once ... Retry runs the caller again`, `T10 no Retry button ... nothing is said for another terminal ...`.
 
 ## Other remaining lines
 

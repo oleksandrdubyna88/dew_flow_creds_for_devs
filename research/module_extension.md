@@ -2568,19 +2568,27 @@ Six holes measured in the released build, each closed at its one road in (tests 
 - **Script variables** reach a child only through `scriptRender.exportedVars`: the row is enabled, its name is an identifier
   (`envBinding.isValidEnvName`), it is not in `reservedEnvNames.ts` (ONE list: shells, search paths, the loader, interpreter
   options, program-launching hooks of git/ssh/pagers, tool roots; matched without case) and the body reads it as `${NAME}`. Env
-  bindings use the same list (`envApply.planBinding` withholds with its own reason). What a person approves is
+  bindings are WINDOW-wide and are held to an ALLOW rule on top of the list (`envBinding.isBindableEnvName`): the default `ENV_…` name
+  or a name ending like a secret's (`SECRET_ENDINGS`; `CONNECTION_ENDINGS` for the connection field only), and no hook-like word or
+  prefix (`reservedEnvNames.isHookLikeBindingName`). `envApply.planBinding` withholds the rest with its own reason, by name, and writes
+  nothing; a stored binding refused now is reported, never dropped. A script row stays identifier + enabled + read as `${NAME}` + not reserved. What a person approves is
   `scriptTrustText` (body, language, exported NAMES — never values) or, for a terminal entry that records a system,
-  `commandTrustText`; a script with no variable and the default language keeps its old text, so older approvals hold.
+  `commandTrustText`; a script with no variable and the default language keeps its old text, so older approvals hold. Every road
+  that runs a recorded line takes its approval text from `commandTrust.trustTextOf` / `commandTrustText` (folder run, chain steps, VPN
+  launcher, the bridged server terminal job) or `remoteLaunch.trustLineFor(…, terminalOs)` (ssh-linked rows), so the system alone changes it.
 - **Run with Secrets**: a POSIX reference is `"${NAME}"` standing alone and `${NAME}` inside the person's own double quotes
   (`runPlan.rewritePosixRefs` follows the quote state), so a value never leaves its argument. The cmd family is refused
   (`cmdReaderRefusal`: `%X%` expands before parsing). Where the values are known, `legacyNativeValueRefusal` refuses a value with `"`
   (or a space and a final backslash) for Windows PowerShell 5.1 and for a `pwsh` older than 7.3 (`hostShell.isLegacyPowerShell`; the
-  pinned `pwsh` is asked its version once, `pwshVersion.probePwshVersion`; a `pwsh` of unknown version is taken as new — documented).
+  pinned `pwsh` is asked its version once, `pwshVersion.probePwshVersion`, and a bare `pwsh` of a profile on Windows is found on `PATH` and asked too). `hostShell.nativeArgumentMode` is three-valued: `legacy`, `current`, `unknown`. A `pwsh` whose version could not be read is `unknown`, and a line that depends on the mode is refused with `unknownPowerShellSentence`, never assumed to be new.
 - **A WSL window pins `/bin/sh`** for composed lines (`hostShell.composedShellFor`, `pinnedTerminal`); another computer's window keeps
-  its default and stays refused.
+  its default and stays refused. The extension host runs on the Windows side and cannot probe the distribution, so `composedStartWatch.watchComposedStart`
+  watches the terminal: one that ends with a failure code within a few seconds (`wslShellStart.failedToStart`) gets an error naming the
+  distribution (`remoteWindow.windowSide`) and `/bin/sh`, with *Retry* where the caller can run again (the password road).
 - **A win32 word with a space that ends in a backslash** is refused by `buildSshCommand` (`endsInBackslashAfterSpace`).
 - **CWE-426**: `sshExecRunner.runBounded` starts every shell-less child through `programLookup.spawnProgram`: on Windows a bare
-  name becomes its absolute path out of the absolute folders of `PATH` (never the current folder), or the start fails as missing.
+  name becomes its absolute path out of the absolute folders of `PATH` (never the current folder), or the start fails as missing. The one other child, the unpacking of a downloaded archive, goes through `archiveExtract.unpackArchive`, which runs
+  the system's own `tar` by `programLookup.systemProgram` (system folders only, never `PATH`).
 ### VPN start and stop
 
 `vpnCommand.ts` (pure, `vscode`-free) composes the line; `runVpn` in `vpnRun.ts` writes the config
