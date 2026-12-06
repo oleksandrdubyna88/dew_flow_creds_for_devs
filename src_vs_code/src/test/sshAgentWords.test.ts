@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { ALLOW_LONGER, ALLOW_WINDOW } from '../agentConsent';
 import { HELP_ARTICLES, HELP_LANGUAGES, HelpArticle, HelpBody, HelpLanguage, bodyFor } from '../helpContent';
+import { SIGN_ORIGINS } from '../sshAgentProtocol';
 import {
   AGENT_SERVED_NOTE,
   CROSSING_NOTICE,
@@ -256,9 +257,10 @@ const SAMPLE_PROMPT: SigningPrompt = {
   asked: new Date(Date.UTC(2026, 9, 21, 9, 0, 0)),
   leftMs: 300_000,
   offer: { offer: true },
+  origin: 'unmarked',
 };
 
-/** What the agent says at run time about a lock and a window: the prompt, the list of lengths and every notice. */
+/** What the agent says at run time about a lock and a window: the prompt (of every origin, #271), the list of lengths and every notice. */
 function lockTextUnits(): Unit[] {
   return [
     { where: 'the signing prompt', text: signingText(SAMPLE_PROMPT, 'billing-api') },
@@ -268,6 +270,7 @@ function lockTextUnits(): Unit[] {
     { where: 'lockedElsewhereNotice', text: lockedElsewhereNotice(1) },
     { where: 'othersNotToldError', text: othersNotToldError('EACCES') },
     { where: 'lockSignalUnreadableWarning', text: lockSignalUnreadableWarning('EACCES') },
+    ...SIGN_ORIGINS.map((origin) => ({ where: `the signing prompt of a request that is ${origin}`, text: signingText({ ...SAMPLE_PROMPT, origin }, 'billing-api') })),
   ];
 }
 

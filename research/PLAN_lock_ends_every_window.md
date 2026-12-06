@@ -418,7 +418,7 @@ No answer had arrived when the build ended: every row below is built at its defa
 - [x] Every test of §6 was watched failing first or broken on purpose afterwards (`## Changes`, the last paragraph), and
       passes. X6, X7, X8, X10 and X13 were green before the code, as §6.3 says.
 - [x] `npm run typecheck`, `npm run lint` and `npm test` in `src_vs_code` are green (2026-12-06, WSL2: 9330 tests, 9285
-      pass, 45 skipped, 0 fail, under a 4 GB memory cap); `npm run itest:ssh-agent` passed with section 13 on Linux, the
+      pass, 45 skipped, 0 fail, under a 4 GB memory cap); `npm run itest:ssh-agent` passed with section 14 on Linux, the
       `sshd` sections skipped (no `sshd` here). **Not run on Windows.**
 - [x] K5's scan lists every direct touch of the book (nine sites) and its companion finds planted ones.
 - [x] The five help languages, the README, `package.json`, the CHANGELOG and the `research/` documents of §7 are changed

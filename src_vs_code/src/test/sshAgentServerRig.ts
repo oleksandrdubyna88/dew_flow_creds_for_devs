@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import * as net from 'node:net';
 import * as path from 'node:path';
 import { after } from 'node:test';
-import { FrameReader, SignPurpose, encodeFrame } from '../sshAgentProtocol';
+import { FrameReader, SignOrigin, SignPurpose, encodeFrame } from '../sshAgentProtocol';
 import { AgentKey, SshAgentServer } from '../sshAgentServer';
 import { parseSshPrivateKey } from '../sshKeyParse';
 import { signForAgent } from '../sshAgentSign';
@@ -11,14 +11,14 @@ import { watchLogs, watchSecret } from './sshAgentWorld';
 import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/leftovers.cjs';
 
 /**
- * The agent over a REAL socket, driven with hand-built frames — the closest a unit test gets to
- * what `ssh` does, without needing `ssh` on the machine running the suite.
- *
- * <p>The rig of `sshAgentServer.test.ts`, moved here when that file reached its size limit (#270). Not named
- * `*.test.ts`, so the runner never treats it as a suite.</p>
+ * The real `SshAgentServer` on a real socket, with a real key, for the suites that drive it with hand-built frames
+ * (`sshAgentServer.test.ts`, and `sshAgentServerOrigin.test.ts` since #271) — the closest a unit test gets to what
+ * `ssh` does, without needing `ssh` on the machine running the suite. Moved out of the first when it reached its size
+ * limit (#270) and the second needed the same key and the same server (#271): one harness, so the two cannot drift
+ * into two ideas of the agent. Not named `*.test.ts`: the runner never treats it as a suite.
  */
 
-/** Every folder this rig makes is owned and claimed, and removed when the file's tests end. */
+/** Every folder this rig makes is owned and claimed, and removed when the importing file's tests end. */
 const scope = cleanupScope();
 after(() => scope.close());
 
@@ -58,9 +58,15 @@ function answerOf(answer: unknown): object | undefined {
   return answer === true ? {} : (answer as object | undefined);
 }
 
+/**
+ * What a test's gate is handed: the server's `confirm` without the signed bytes. `origin` is last (#271). Its answer is
+ * `unknown` because the server must refuse whatever is not an approval object (#270), and a test hands it such things.
+ */
+export type Confirm = (key: AgentKey, purpose: SignPurpose, signal: AbortSignal, flags: number, origin: SignOrigin) => Promise<unknown>;
+
 export async function harness(
   keys: AgentKey[],
-  confirm: (key: AgentKey, purpose: SignPurpose, signal: AbortSignal, flags: number) => Promise<unknown> = () => Promise.resolve(true),
+  confirm: Confirm = () => Promise.resolve(true),
   /** Runs before a line is kept — a sink that throws is how a test reaches the code around `log`. */
   beforeLog: (message: string) => void = () => undefined,
   /** The gate's last word, asked in the same step as the signature (#270); left out, the server has none to ask. */
@@ -75,7 +81,7 @@ export async function harness(
   const server = new SshAgentServer({
     socketPath,
     keys: () => keys,
-    confirm: async (key, purpose, _data, signal, flags) => answerOf(await confirm(key, purpose, signal, flags)),
+    confirm: async (key, purpose, _data, signal, flags, origin) => answerOf(await confirm(key, purpose, signal, flags, origin)),
     stillAllowed,
     log: (message) => {
       beforeLog(message);

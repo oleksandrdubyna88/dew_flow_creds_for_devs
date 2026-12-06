@@ -28,7 +28,12 @@ import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/lefto
 const scope = cleanupScope();
 after(() => scope.close());
 
-/** The agent over a REAL socket, driven with hand-built frames: the rig is `sshAgentServerRig.ts`. */
+/**
+ * The agent over a REAL socket, driven with hand-built frames — the closest a unit test gets to
+ * what `ssh` does, without needing `ssh` on the machine running the suite.
+ */
+
+// The key and the server on a real socket are `sshAgentServerRig.ts` (shared with `sshAgentServerOrigin.test.ts`, #271).
 
 test('the agent lists the keys it holds, with their comments', async () => {
   const a = newKey('prod key');

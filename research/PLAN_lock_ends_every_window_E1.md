@@ -127,7 +127,7 @@ No High. Two Medium and four Low, all accepted and built; what stays open is the
 - **Read, not assumed.** A certificate login changes only what the request is CALLED: the purpose carries
   `certificate: true`. The client still asks for a signature of the plain key, and the server takes it down the one
   road — `confirm`, the approval, `signUnlessLocked`, `stillAllowed`, `crypto.sign`. No code of #279 signs.
-- **Built.** `sshAgentLockElsewhereCertificate.test.ts` X20, through the real server and the real classifier on a real
+- **Built.** `sshAgentLockElsewhereWire.test.ts` (its name since S8) X20, through the real server and the real classifier on a real
   socket, two windows over one folder. S3 of `sshAgentLastCheck.test.ts` now reads every SSH source (`ssh*.ts`) and
   what each `crypto.sign` signs: the one site off the road is the reader's self-test, which signs its own constant.
 - **Red, by a break on purpose.** With the server's last check taken out, X20 fails: *a covered certificate login was
@@ -136,3 +136,25 @@ No High. Two Medium and four Low, all accepted and built; what stays open is the
   after A's lock is answered with a failure and no dialog, and the one after that asks again and signs.
 - **Not proved.** A real `ssh` with a real certificate across a lock in another window: the certificate leg of the
   itest's section 7 has one window, and needs `sshd`, which this machine does not have.
+
+## S8 — the merge of main: a long window never covers a request marked as forwarded (#271)
+
+- **What main brought.** The server reads OpenSSH's `session-bind` and hands every request's ORIGIN to the gate
+  (`confirm(…, origin)`, required); a login whose origin is `forwarded` or `unreadable` is never covered by a login
+  window. The itest got a section 13 of its own, so #270's became 14, and its login-window world moved to
+  `itestLoginWorld.cjs`.
+- **How the two compose, read in the code.** Both changed `confirm`: it now takes the origin (#271) and answers an
+  approval (#270). The origin decides only the CLAIM (`longWindowClaim`), so which window may cover a request; the
+  approval and the last check are the same for every origin, on the one road. A forwarded request a 10-minute window
+  covered is therefore refused like any other when a lock is published before its last check.
+- **Built.** The merged `confirm` in the server, the manager and the two test rigs (`sshAgentServerRig.ts`, which both
+  branches had made, and the stub server of `sshAgentWorld.ts`); the lock link of `itestLoginWorld.cjs` is given the
+  signal it publishes to; `sshAgentLockElsewhereWire.test.ts` X21 beside X20; R-c of `sshAgentWords.test.ts` reads the
+  prompt of every origin.
+- **Red, by a break on purpose.** With the server's last check taken out, X21 fails: *a covered forwarded login was
+  signed after the vault was locked in A* (`true !== false`), and X20 as in S7.
+- **Proved.** Through the real server, with the frame a real `ssh -A` sent: inside a login window a forwarded login
+  and one behind an unreadable mark each ask; the 10-minute window that then covers a forwarded login ends at a lock
+  in the other window — the covered one is answered with a failure and no dialog, the next ones ask.
+- **Not proved.** A real `ssh -A` across a lock in another window: the itest's section 13 has one window and needs
+  `sshd`. Whether a forwarded request should ride even the 10-minute window is #271's question, not this plan's.

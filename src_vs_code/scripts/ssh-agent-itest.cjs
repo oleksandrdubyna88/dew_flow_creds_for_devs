@@ -46,7 +46,10 @@
 // Leg 0 (E3.S2) shows that a master connection outlives the stop of its listener and carries one more command, and the section ends with the record of identities of what ran.
 //
 // Section 12 (every platform, no sshd, `itestOpenSshKeys.cjs`) is #440: keys as `ssh-keygen` writes them (the OpenSSH format) are served and sign; one under a passphrase is refused.
-// Section 13 (every platform, no sshd; `itestLockElsewhere.cjs`) is #270 with two real PROCESSES over one storage folder: a lock in window A (a
+// Section 13 (POSIX only, `itestForwardedWindow.cjs`) is #271 with a real `ssh -A`: with a 1-hour login window open, a login that comes
+// through the forwarded agent asks — its dialog has no *Allow longer…* and says why — while the local logins before it ride the window;
+// *Allow for 10 minutes* then covers the next forwarded login. The world of a login-window leg is `itestLoginWorld.cjs` (sections 7 and 13).
+// Section 14 (every platform, no sshd; `itestLockElsewhere.cjs`) is #270 with two real PROCESSES over one storage folder: a lock in window A (a
 // child) ends window B's signing window, fences a prompt open across it, and refuses a covered request that had not passed its last check.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -59,6 +62,8 @@ const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
 const { lockElsewhereEndsWindows, mapSecretStorage } = require('./itestLockElsewhere.cjs');
+const { liveForwardedWindow } = require('./itestForwardedWindow.cjs');
+const { loginWorld, dialogCount, lastDialog } = require('./itestLoginWorld.cjs');
 const { certificateLeg } = require('./itestCertificateLogin.cjs');
 const { openSshKeysServed } = require('./itestOpenSshKeys.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
@@ -247,7 +252,9 @@ async function main(scope) {
     await promptBudgetResumes({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem) });
     // ---- 12. keys in the format ssh-keygen writes are served and sign; one under a passphrase is refused (#440) --------------------
     await openSshKeysServed({ check, run, sshKeygen: tools.sshKeygen, sshAdd: tools.sshAdd, OUT, dir, storageFor: itestStorage });
-    // ---- 13. a lock in another PROCESS over the same storage folder ends this one's windows (#270) ----------------------------------
+    // ---- 13. a long login window never covers a login through a forwarded agent: a real ssh -A (#271) ---------------------------------
+    await liveForwardedWindow({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, pem, loginWindows });
+    // ---- 14. a lock in another PROCESS over the same storage folder ends this one's windows (#270) ----------------------------------
     const twoWindows = { stubPath: path.join(dir, 'vscode-stub.cjs'), childEnv: () => harnessScope.tempEnv(childTemp), answers: { ALLOW_ONCE, ALLOW_WINDOW } };
     await lockElsewhereEndsWindows({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem), ...twoWindows });
   });
@@ -682,84 +689,9 @@ async function loginLegs(pem, dir, sshdDir, scope) {
   await certificateLeg({ ...base, check, run, sshKeygen: tools.sshKeygen }, { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow });
 }
 
-/** One leg: the key's public half and authorized_keys line written, a world built, the scenario run, the world closed. */
-async function windowLeg(rig, scenario) {
-  const parsed = parseSshPrivateKey(rig.pem, `itest ${rig.label} key`);
-  check(`the ${rig.label} login-window key parses`, parsed.ok === true, parsed.reason);
-  if (parsed.ok !== true) {
-    return;
-  }
-  rig.publicPath = path.join(rig.sshdDir, `${rig.folder}.pub`);
-  fs.writeFileSync(rig.publicPath, `${parsed.key.publicLine}\n`);
-  rig.authorizedKeys = path.join(rig.sshdDir, `${rig.folder}.authorized_keys`);
-  fs.writeFileSync(rig.authorizedKeys, rig.authorizedLine ?? `${parsed.key.publicLine}\n`); // the certificate leg (#279) authorises no plain key: ''
-  const world = legWorld(rig);
-  try {
-    if (await legServes(rig, world)) {
-      [global.__AGENT_DIALOGS__, global.__AGENT_LISTS__, global.__AGENT_LOG__].forEach((list) => { list.length = 0; });
-      await scenario(rig, world.vaultKeys);
-    }
-  } finally {
-    world.close();
-  }
-}
-
-/** A real `VaultKeys`, the lock link and the settings link (auto-lock at its default, 720) and a manager of its own. */
-function legWorld(rig) {
-  const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
-  const { connectAgentToLock, connectAgentToOtherWindows, connectAgentToSettings } = require(path.join(OUT, 'sshAgentWiring.js'));
-  const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
-  const published = {};
-  const vaultKeys = new VaultKeys(mapSecretStorage());
-  const manager = new SshAgentManager(
-    itestStorage(rig.pem),
-    path.join(rig.dir, rig.folder),
-    { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
-    () => vaultKeys.noteUserActivity(),
-  );
-  const heard = connectAgentToOtherWindows(path.join(rig.dir, rig.folder), manager);
-  const links = [connectAgentToLock(vaultKeys, manager, heard), connectAgentToSettings(vaultKeys, manager)];
-  const close = () => {
-    links.forEach((link) => link.dispose());
-    manager.dispose();
-  };
-  return { vaultKeys, manager, published, close };
-}
-
-/** Loads the leg's key and checks the socket path fits a unix socket; true when the scenario may run. */
-async function legServes(rig, world) {
-  const loaded = await world.manager.load('a1', { id: `e-window-${rig.folder}`, name: `itest ${rig.label} key`, isSshEnabled: false, isSshKey: true });
-  check(`the real manager loads and serves the ${rig.label} key for the login window`, loaded.ok === true, loaded.reason);
-  rig.socket = world.published.SSH_AUTH_SOCK;
-  const fits = typeof rig.socket === 'string' && rig.socket.length < 104;
-  check(`the ${rig.label} login-window agent socket path fits a unix socket`, fits, String(rig.socket));
-  return loaded.ok === true && fits;
-}
-
-const dialogCount = () => `${global.__AGENT_DIALOGS__.length} dialogs`;
-const lastDialog = () => global.__AGENT_DIALOGS__[global.__AGENT_DIALOGS__.length - 1] ?? { message: '', buttons: [] };
-
-/** Login 1 of a leg: the prompt offers four buttons, the list offers four lengths, `1 hour` is picked and the login succeeds. */
-async function firstLoginPicksOneHour(rig) {
-  const first = await login(rig, { answers: [ALLOW_LONGER], picks: ['1 hour'] });
-  check(`${rig.label}: login 1, answered "${ALLOW_LONGER}" and "1 hour", logs in`, first.code === 0, first.detail);
-  check(`${rig.label}: login 1 raised one dialog`, global.__AGENT_DIALOGS__.length === 1, dialogCount());
-  check(`${rig.label}: and it offered four buttons`, lastDialog().buttons.length === 4 && lastDialog().buttons.includes(ALLOW_LONGER), JSON.stringify(lastDialog().buttons));
-  const lengths = global.__AGENT_LISTS__.map((list) => list.items.map((item) => item.label).join(', '));
-  check(`${rig.label}: and one list of 1, 4, 8 and 12 hours`, lengths.length === 1 && lengths[0] === '1 hour, 4 hours, 8 hours, 12 hours', JSON.stringify(lengths));
-}
-
-/** Login 2 of a leg: no answers on offer — a dialog would be refused — so the window covered it or the login fails. */
-async function secondLoginRidesTheWindow(rig) {
-  const second = await login(rig, {});
-  check(`${rig.label}: login 2 rides the window and logs in`, second.code === 0, second.detail);
-  check(`${rig.label}: login 2 raised no dialog`, global.__AGENT_DIALOGS__.length === 1, dialogCount());
-  check(
-    `${rig.label}: the agent log names the login window`,
-    global.__AGENT_LOG__.some((line) => line.includes(`login window of "itest ${rig.label} key"`)),
-    global.__AGENT_LOG__.join(' | '),
-  );
-}
+// One leg's world and its first two logins are `itestLoginWorld.cjs`, shared with section 13 (#271) and the certificate leg (#279).
+const loginWindows = loginWorld({ check, OUT, itestStorage, mapSecretStorage });
+const { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow } = loginWindows;
 
 /** Ed25519: login, login (window), a Git signature (asks, without the list), a lock, login 3 (asks, without the list). */
 async function edScenario(rig, vaultKeys) {
