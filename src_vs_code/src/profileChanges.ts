@@ -14,6 +14,10 @@
  * <p>`apply` brackets a bundle apply (sync, restore, import): `begins` before its first write and `ended` after its last,
  * also when it failed. Both are tree changes otherwise. Between them the tree and the slots of the account are half
  * written: an entry's details (its PIN mark) can still be the old ones while its slot already holds the new value.</p>
+ *
+ * <p>`foreign` is a tree write this window was not told of when it was made: another VS Code window wrote the profile's
+ * tree, and a look found it later — *Refresh*, a sync cycle, the change token (#439; the memento has no change event).
+ * Otherwise a tree change like any other.</p>
  */
 
 /** What a write touched beyond the tree. */
@@ -21,6 +25,7 @@ export interface ProfileScope {
   readonly entityId?: string;
   readonly whole?: true;
   readonly apply?: 'begins' | 'ended';
+  readonly foreign?: true;
 }
 
 export interface ProfileChange extends ProfileScope {
@@ -40,6 +45,9 @@ export const WHOLE_PROFILE: ProfileScope = Object.freeze({ whole: true });
 /** The two edges of a bundle apply. */
 export const APPLY_BEGINS: ProfileScope = Object.freeze({ apply: 'begins' });
 export const APPLY_ENDED: ProfileScope = Object.freeze({ apply: 'ended' });
+
+/** The scope of a tree write another window made, found by a look (#439). */
+export const FOREIGN_WRITE: ProfileScope = Object.freeze({ foreign: true });
 
 export class ProfileChanges {
   private readonly listeners = new Map<ProfileListener, FaultReporter>();

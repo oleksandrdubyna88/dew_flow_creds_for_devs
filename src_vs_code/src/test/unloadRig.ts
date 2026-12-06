@@ -109,6 +109,7 @@ export interface RigStorage {
   getSnapshot(accountId: string): Promise<{ nodes: TreeNode[] }>;
   exportBundle(accountId: string): Promise<{ nodes: TreeNode[]; privateKeys?: Record<string, string> }>;
   changeToken(accountId: string): string;
+  catchUpWithOtherWindows(accountIds?: string[]): void;
   onDidChangeProfile(listener: ProfileListener, onFault: (error: unknown) => void): () => void;
 }
 

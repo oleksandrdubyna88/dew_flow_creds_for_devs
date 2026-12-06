@@ -6,7 +6,8 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
-import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { APPLY_BEGINS, APPLY_ENDED, FOREIGN_WRITE, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, WHOLE_PROFILE } from './profileChanges';
+import { ForeignTreeWrites } from './foreignTreeWrites';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
 import { EscrowShareWrap } from './orgEscrowShareWrap';
@@ -113,8 +114,8 @@ export class StorageManager implements vscode.Disposable {
   private readonly mutations = new Map<string, number>();
   /** Bumped on every SecretStorage change event — including another window's writes. */
   private secretsEpoch = 0;
-  /** The memento values `changeToken` last saw for each profile, to notice a foreign write. */
-  private readonly seenRefs = new Map<string, readonly unknown[]>();
+  /** The tree writes of other windows, found by `catchUpWithOtherWindows` (and so by `changeToken`). */
+  private readonly foreign = new ForeignTreeWrites((key) => this.globalState.get<unknown>(key));
   private readonly secretsListener: vscode.Disposable;
 
   constructor(
@@ -231,15 +232,13 @@ export class StorageManager implements vscode.Disposable {
    * the snapshot.</p>
    */
   changeToken(accountId: string): string {
-    const refs = [nodesKey, tombstonesKey, horizonKey].map((key) =>
-      this.globalState.get<unknown>(key(accountId)),
-    );
-    const seen = this.seenRefs.get(accountId);
-    if (seen === undefined || refs.some((ref, i) => ref !== seen[i])) {
-      this.seenRefs.set(accountId, refs);
-      this.touch(accountId);
-    }
+    this.catchUpWithOtherWindows([accountId]);
     return `${this.mutations.get(accountId) ?? 0}.${this.secretsEpoch}`;
+  }
+
+  /** What other windows wrote to these profiles' trees (all by default), told now as a `foreign` change: *Refresh*, each sync cycle (#439). */
+  catchUpWithOtherWindows(accountIds = this.getAccounts().map((account) => account.accountId)): void {
+    accountIds.filter((id) => this.foreign.found(id)).forEach((id) => this.touch(id, FOREIGN_WRITE));
   }
 
   /** THE one road every local write of a profile ends in: it moves the change token and tells the subscribers. */

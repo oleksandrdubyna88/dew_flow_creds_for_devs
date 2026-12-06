@@ -399,8 +399,8 @@ test('U19 an event that cannot be decided also ends the keys waiting to be read 
 });
 
 test('F2 a Trash move in ANOTHER window is a known gap with no channel of its own: it is heard at the next sync poll, and never re-served at the next start', async () => {
-  // There is no cross-window refresh of the tree today (the memento has no change event; #270 is the recorded channel for
-  // the locks). What exists is `changeToken`, which the sync cycle polls and which notices a foreign write of the tree.
+  // There is no cross-window event for the tree (the memento has none; #270 is the recorded channel for the locks). What
+  // exists is a look: `changeToken` here, and *Refresh* and the start of every sync cycle (#439, `sshAgentOtherWindow.test.ts`).
   const r = await rig();
   await r.serve('k');
   const elsewhere = r.otherWindow();

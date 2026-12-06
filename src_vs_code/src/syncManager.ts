@@ -370,6 +370,9 @@ export class SyncManager implements vscode.Disposable {
 
   // eslint-disable-next-line complexity
   private async syncAllOnce(verbose: boolean, onlyAccountId?: string): Promise<void> {
+    // First, before a locked vault or a missing location ends an account's cycle: what other windows wrote to the trees is
+    // told to the storage's subscribers — the SSH agent lets go of a key another window deleted or trashed (#439).
+    this.storage.catchUpWithOtherWindows();
     const all = this.storage.getAccounts();
     const accounts =
       onlyAccountId === undefined ? all : all.filter((a) => a.accountId === onlyAccountId);

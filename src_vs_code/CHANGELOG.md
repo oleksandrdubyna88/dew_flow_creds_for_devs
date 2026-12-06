@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
   refused, so *Allow for 10 minutes* and a login window work as before (#260).
 
+### Fixed
+
+- **A key moved to the Trash or deleted in another VS Code window leaves this window's SSH agent when this window looks
+  again.** *Refresh* showed the entry in the Trash, but the agent kept listing the key (`ssh-add -l`). Only a signature
+  request let the key go, and it did so without a word. Now *Refresh*, and the start of every sync cycle (also one that
+  stops at a locked vault), tell the agent what other windows wrote, and the key goes then, with a notice. An unrelated
+  change made in another window unloads nothing. A signature refused for such an entry now gives the same notice. With
+  auto-sync off and no *Refresh*, the signature check is still what lets the key go (#439).
+
 ## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
 
 ### Added

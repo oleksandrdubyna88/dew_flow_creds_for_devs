@@ -23,6 +23,7 @@ import { ENTITY_KIND_LABELS } from '../types';
 import { askForEntryId } from '../mcpHooks';
 import { findById } from '../entityLookup';
 import { pinSearch } from '../searchPin';
+import { refreshView } from '../viewRefresh';
 export interface ViewCommandsHost {
   readonly announceArrival: (accountId: string, entityId: string) => Promise<void>;
   readonly clicks: ViewerClicks;
@@ -41,10 +42,7 @@ export interface ViewCommandsHost {
 export function registerViewCommands(host: ViewCommandsHost): void {
   const { announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys } = host;
 
-  register('credSshManager.refresh', () => {
-    provider.refresh();
-    void sharing.reload();
-  });
+  register('credSshManager.refresh', () => refreshView({ storage, provider, sharing })); // #439: other windows' writes are told first
 
   /**
    * Show the diagnostics, and say where the file is (audit A6).
