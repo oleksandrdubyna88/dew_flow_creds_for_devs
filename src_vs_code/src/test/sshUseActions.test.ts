@@ -51,6 +51,8 @@ interface Log {
   runs: { argv: string[]; program?: string; env: NodeJS.ProcessEnv; timeoutMs: number }[];
   notes: string[];
   warnings: string[];
+  /** The information notices the person was shown. */
+  infos: string[];
   /** Counters live in one object, so the stubs and the world share them by reference. */
   tally: { slotsHeld: number; connected: number };
   /** The options every `connectEntity` call was handed, in order: a session call carries `session` and `onSessionTerminal`. */
@@ -104,14 +106,17 @@ const ENTITY = {
 
 async function world(parts: Parts): Promise<World> {
   const storageDir = ownedDir(scope, 'use');
-  const log: Log = { materialised: [], runs: [], notes: [], warnings: [], tally: { slotsHeld: 0, connected: 0 }, connects: [] };
+  const log: Log = { materialised: [], runs: [], notes: [], warnings: [], infos: [], tally: { slotsHeld: 0, connected: 0 }, connects: [] };
   const stub = {
     window: {
       showWarningMessage: (m: string): Promise<undefined> => {
         log.warnings.push(m);
         return Promise.resolve(undefined);
       },
-      showInformationMessage: (): Promise<undefined> => Promise.resolve(undefined),
+      showInformationMessage: (m: string): Promise<undefined> => {
+        log.infos.push(m);
+        return Promise.resolve(undefined);
+      },
     },
   };
   const mod = loadWithVscode<Actions>('../sshUseActions', stub, mocks(parts, storageDir, log));
@@ -767,4 +772,20 @@ test('a session call that opened but could not say which terminal is not reporte
 
   assert.notEqual(result.status, 200);
   assert.equal((result.body.error as { code: string }).code, 'internal');
+});
+
+test('the notice that the person sees names the session of a session call, and says nothing more than before for a plain call', async () => {
+  const parts: Parts = { source: KEY_SOURCE, landed: { reused: false, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction({ ...deps(w, parts), windowInfo: () => ({ pid: 1, remote: '' }) });
+
+  await action.run(CTX, { session: 'work', sessionMode: 'attach-only' });
+  assert.equal(w.infos.length, 1);
+  assert.match(w.infos[0], /tmux session "work"/u, w.infos[0]);
+  assert.match(w.infos[0], /only if it exists|attach-only/u, w.infos[0]);
+
+  const plain = await world(parts);
+  await plain.mod.sshTerminalAction(deps(plain, parts)).run(CTX, {});
+  assert.equal(plain.infos.length, 1);
+  assert.doesNotMatch(plain.infos[0], /tmux/u, plain.infos[0]);
 });

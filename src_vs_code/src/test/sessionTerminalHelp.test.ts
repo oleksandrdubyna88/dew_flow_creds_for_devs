@@ -18,7 +18,7 @@ function section(language: HelpLanguage, part: 'usage' | 'whatCanGoWrong'): stri
 }
 
 /** What the usage bullet must carry, as written: the tool, the two arguments' words, the answer's three fields and the variable. */
-const USAGE_TOKENS = ['creds_open_terminal', '`session`', 'tmux', 'create-or-attach', 'attach-only', '`terminal`', '`reused`', '`window`', 'CREDS_WINDOW'];
+const USAGE_TOKENS = ['creds_open_terminal', '`session`', 'tmux', 'create-or-attach', 'attach-only', '`terminal`', '`reused`', '`window`', '`opened`', 'CREDS_WINDOW'];
 
 /** What the can-go-wrong bullet must carry: the exit codes the person will see, and the variable. */
 const TROUBLE_TOKENS = ['127', '255', 'tmux', 'CREDS_WINDOW'];
@@ -48,5 +48,15 @@ test('S7: each language says it once, as one bullet of its own', () => {
 
     assert.equal(usageBullets.length, 1, `${language}: the usage bullet`);
     assert.equal(troubleBullets.length, 1, `${language}: the trouble bullet`);
+  }
+});
+
+test('S7 code gate: the help says that opened means a started process, not a connected ssh or an attached tmux, and a leading dash is not allowed', () => {
+  const english = section('en', 'usage');
+  assert.ok(english.includes('`opened` means that the terminal process was started, not that ssh connected or that tmux attached'), 'the English sentence');
+  assert.ok(english.includes('VS Code, where the tab closes with the exit code of ssh'), 'where a later failure shows');
+  assert.ok(english.includes('cannot begin with "-"'), 'the leading dash');
+  for (const language of HELP_LANGUAGES) {
+    assert.ok((section(language, 'usage').match(/"-"/gu) ?? []).length >= 2, `${language}: the dash is named in the alphabet and again as a first character`);
   }
 });

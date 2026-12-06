@@ -22,9 +22,23 @@ const ownerOf = new WeakMap<object, string>();
 /** One string per identity. A JSON array is unambiguous whatever the three texts hold, so two identities never collide. */
 const ownerKey = (accountId: string, entryId: string, session: string | undefined): string => JSON.stringify([accountId, entryId, session ?? null]);
 
-/** Remembers that `terminal` was opened for the entry `entryId` of the account `accountId`, and for `session` when it is a session call's. */
-export function claimSshTerminal(terminal: object, accountId: string, entryId: string, session?: string): void {
+/** The target (`describeSshTarget`: login, host, port) each terminal was opened with. An entry may be edited while its tab is open. */
+const targetOf = new WeakMap<object, string>();
+
+/**
+ * Remembers that `terminal` was opened for the entry `entryId` of the account `accountId`, and for `session` when it is a session call's,
+ * and with `target` when the caller names it (a reuse then asks `openedForTarget`).
+ */
+export function claimSshTerminal(terminal: object, accountId: string, entryId: string, session?: string, target?: string): void {
   ownerOf.set(terminal, ownerKey(accountId, entryId, session));
+  if (target !== undefined) {
+    targetOf.set(terminal, target);
+  }
+}
+
+/** True only for a terminal that was opened with exactly this target: after an edit of the host, the login or the port its tab is not the entry's any more. */
+export function openedForTarget(terminal: object, target: string): boolean {
+  return targetOf.get(terminal) === target;
 }
 
 /** True only for a terminal this window opened for that entry of that account, and for that session (none: a plain Connect's). */

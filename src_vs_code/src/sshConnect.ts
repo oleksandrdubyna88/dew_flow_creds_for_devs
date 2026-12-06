@@ -268,6 +268,8 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     // Composed for `platform` — pinned in a local window, as `openSshTerminal` is (issue #103).
     shellPath: composedShellPath(),
     env: ready.env,
+    // Not saved by VS Code: a saved terminal keeps its environment, the password, in the workspace storage, and runs again at the next start.
+    isTransient: true,
     ...folderColorOption(place.color),
   });
   claimSshTerminal(passTerminal, place.accountId, ready.entity.id);

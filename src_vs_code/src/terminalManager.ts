@@ -1,11 +1,12 @@
+import * as os from 'node:os';
 import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
-import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, noHostSentence } from './sshCommand';
+import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, whyNoLine } from './sshCommand';
 import { SessionRequest, sessionRemoteCommand } from './sshSessionCommand';
 import { composedShellPath } from './pinnedTerminal';
-import { claimSshTerminal, isSshTerminalOf } from './sshTerminalOwners';
+import { claimSshTerminal, isSshTerminalOf, openedForTarget } from './sshTerminalOwners';
 import { entryTerminalKey, sshTerminalTitle } from './terminalTitles';
 
 // Re-exported so existing callers keep one import site.
@@ -45,12 +46,12 @@ export function openSshTerminal(
   const command = buildSshCommand(entity, platform, options);
   const target = describeSshTarget(entity);
   if (command === undefined || target === undefined) {
-    void vscode.window.showWarningMessage(noHostSentence(entity.name));
+    void vscode.window.showWarningMessage(whyNoLine(entity, platform, options));
     return undefined;
   }
 
   const existing = vscode.window.terminals.find(
-    (t) => t.exitStatus === undefined && isSshTerminalOf(t, place.accountId, entity.id),
+    (t) => t.exitStatus === undefined && isSshTerminalOf(t, place.accountId, entity.id) && openedForTarget(t, target),
   );
   // A reused terminal gets NO line: `openKeyTerminal` (sshConnect.ts) forgets the key file of such a call at once.
   if (existing) {
@@ -61,7 +62,7 @@ export function openSshTerminal(
   // The line is composed for `platform`; in a local window that is this machine, so its shell is
   // pinned — a Windows ssh line typed into a WSL-bash default profile is issue #103 again.
   const terminal = vscode.window.createTerminal({ name: place.title, shellPath: composedShellPath(), ...folderColorOption(place.color) });
-  claimSshTerminal(terminal, place.accountId, entity.id);
+  claimSshTerminal(terminal, place.accountId, entity.id, undefined, target);
   terminal.show();
   terminal.sendText(`${prefix}${command}`, true);
   return terminal;
@@ -77,6 +78,26 @@ export interface SshSessionParts {
   readonly options: SshArgvOptions;
   /** The environment of the terminal's own process: the askpass variables of a password, or `SSH_AUTH_SOCK` of the WSL relay. */
   readonly env?: Record<string, string>;
+}
+
+/**
+ * The folder ssh starts in. A bare `ssh` that has no folder is looked up by VS Code in the workspace folder first (findExecutable), and a
+ * workspace is somebody else's text; so the folder is the person's home, and `/` for a WSL terminal of a Windows host (a Windows home is
+ * no folder there). `hostPlatform` and `home` are the process's own, and are parameters so that a test can name others.
+ */
+export function sessionTerminalCwd(platform: NodeJS.Platform, hostPlatform: NodeJS.Platform, home: string): string {
+  return platform !== 'win32' && hostPlatform === 'win32' ? '/' : home;
+}
+
+/** The target a tab is opened with and found by: `describeSshTarget`, or empty for an entry with no host (a call that opens nothing). */
+function targetOf(entity: EntityMetadata): string {
+  return describeSshTarget(entity) ?? '';
+}
+
+/** The live terminal of this account, entry, session and target, or nothing: an ended terminal and a tab of another target are never it. */
+function liveSessionTerminal(entity: EntityMetadata, place: SshTerminalPlace, session: string): vscode.Terminal | undefined {
+  const target = targetOf(entity);
+  return vscode.window.terminals.find((t) => t.exitStatus === undefined && isSshTerminalOf(t, place.accountId, entity.id, session) && openedForTarget(t, target));
 }
 
 /** The terminal a session call got, and whether it was already open (then nothing new was made). */
@@ -100,7 +121,7 @@ export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSession
     return undefined;
   }
   const { session } = parts.request;
-  const existing = vscode.window.terminals.find((t) => t.exitStatus === undefined && isSshTerminalOf(t, place.accountId, entity.id, session));
+  const existing = liveSessionTerminal(entity, place, session);
   if (existing) {
     existing.show();
     return { terminal: existing, reused: true };
@@ -109,10 +130,14 @@ export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSession
     name: place.title,
     shellPath: argv.program,
     shellArgs: [...argv.args],
+    cwd: sessionTerminalCwd(parts.platform, process.platform, os.homedir()),
+    // Not saved by VS Code: a saved terminal keeps its launch config and environment in the workspace storage (a password of the
+    // askpass environment in plain text) and runs ssh again at the next start, which nobody asked for (F2 of the review of 2026-12-06).
+    isTransient: true,
     ...(parts.env === undefined ? {} : { env: parts.env }),
     ...folderColorOption(place.color),
   });
-  claimSshTerminal(terminal, place.accountId, entity.id, session);
+  claimSshTerminal(terminal, place.accountId, entity.id, session, targetOf(entity));
   terminal.show();
   return { terminal, reused: false };
 }

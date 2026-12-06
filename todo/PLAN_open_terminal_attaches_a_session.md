@@ -315,6 +315,22 @@ The owner confirmed every answer on 2026-12-05 ("Approve all drafts").
       was resolved, and the summary says how many reviewers answered. A security review ran.
 - [ ] `plan-lifecycle.mjs` and `pin-check.mjs` pass. The owner's hand checks of §8 are recorded.
 
+## 15. Decision and deviation log
+
+Decisions above stand. What the rounds after the build changed or added is written here, with its date.
+
+- 2026-12-06 code gate: a session name cannot begin with '-' (narrower than §12's alphabet; a leading '-' can be read as an option). Owner to note.
+- 2026-12-06 code gate: a live check holds the two copies of the name rule together: `sessionRuleParityLeg` of `creds-mcp-itest.cjs` sends one generated set of names and modes to the real `creds-mcp` and to the window's validator and fails when a decision or a sentence differs.
+- 2026-12-06 code gate: the tool description, the answer docs and the help (five languages) say that `opened` means the terminal process was started, not that ssh connected or that tmux attached; a later failure is shown in VS Code, where the tab closes with ssh's exit code.
+- 2026-12-06 code gate: `session-terminal-measure/start.cjs` stops at once, with the message and a non-zero exit, when the editor cannot be started.
+- 2026-12-06 security review F1 (high): a double quote in a word is refused for a Windows ssh client (win32, an `.exe`, or a program under `/mnt/`), in `buildSshArgv` and `buildSshCommand`; a key path can be free text (sync, share, import, an agent's create) and a command line splits it. The M3 samples of the measuring tool gain the word.
+- 2026-12-06 security review F2 (high): the session terminal and every other `createTerminal` that carries an environment (including `openPasswordTerminal`, which shipped in a release) are `isTransient`, so VS Code does not save a password or re-run ssh at the next start.
+- 2026-12-06 security review F3 (low): `attach-session -t '=<name>'` stands in single quotes (zsh expands a word that starts with `=`). §6.1's text `-t =<session>` is read with the quotes.
+- 2026-12-06 security review F4 (low): the session terminal has a folder of its own (home; `/` for WSL of a Windows host), so a bare `ssh` is not looked up in the workspace folder.
+- 2026-12-06 security review F5 (low): a live tab is reused only for the target it was opened with.
+- 2026-12-06 security review F6 (hardening): `sessionRemoteCommand` checks the name and the mode again and throws.
+- 2026-12-06 security review: the notice the person sees when the terminal opened names the session.
+
 ## Epics
 
 One epic. Its stories are here, not in a document of their own, as for a plan of this size.

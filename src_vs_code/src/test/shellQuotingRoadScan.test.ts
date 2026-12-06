@@ -370,6 +370,8 @@ test('road: every string field the win32 line reads, given a hostile value, is r
     assert.equal(road.problem, undefined, `${field} = ${road.problem}`);
     // The fields nothing validates must have been fed for real, or the test proves nothing about them.
     const open = ['sshKeyPath', 'options.jump', 'options.knownHostsFile'].includes(field);
-    assert.ok(!open || road.reached === HOSTILE.length, `${field}: every hostile value must have reached a line (${road.reached})`);
+    // A value with a double quote is refused for a Windows client now (F1 of the review of 2026-12-06), so it reaches no line; every other one must.
+    const quoted = HOSTILE.filter((value) => value.includes('"')).length;
+    assert.ok(!open || road.reached === HOSTILE.length - quoted, `${field}: every hostile value without a double quote must have reached a line (${road.reached})`);
   }
 });

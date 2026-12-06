@@ -7,7 +7,12 @@
  * session name, and `-t a.b` names a pane), no `=` (it would meet the `=` that makes `attach-session` match the whole
  * name), no quote, no space, no `$` and no leading `-` (ssh or tmux would read it as an option). A name of this alphabet
  * needs no quoting in any shell, which is why the command is one word for ssh's remote shell and is not put through
- * `quoteFor` here.</p>
+ * `quoteFor` here. The one word that IS quoted is `'=<name>'` of `attach-session`: a shell such as zsh expands a word that
+ * starts with `=` (`=work` means "the path of the program work"), so the single quotes keep the `=` for tmux. The alphabet has no
+ * quote, so nothing in the name can end them.</p>
+ *
+ * <p>`sessionRemoteCommand` checks the name and the mode again and throws: a request that did not come from `parseSessionRequest`
+ * (built by hand, or changed after it was checked) must not reach a remote shell.</p>
  */
 
 /** `create-or-attach` is the default: tmux creates the session when it is not there. `attach-only` fails when it is not. */
@@ -37,13 +42,18 @@ export type SessionParse =
   | { readonly ok: true; readonly request: SessionRequest | undefined }
   | { readonly ok: false; readonly error: string };
 
+/** True for a text of the alphabet and the length: the one test of a name, used by the parse and again by the remote command. */
+export function isSessionName(value: unknown): value is string {
+  return typeof value === 'string' && SESSION_NAME.test(value);
+}
+
 function isSessionMode(value: unknown): value is SessionMode {
   return typeof value === 'string' && (SESSION_MODES as readonly string[]).includes(value);
 }
 
 /** The name was sent and is not text of the alphabet and the length. `undefined` is "not sent". */
 function nameRefusal(session: unknown): string | undefined {
-  return session !== undefined && !(typeof session === 'string' && SESSION_NAME.test(session)) ? SESSION_BAD_NAME_SENTENCE : undefined;
+  return session !== undefined && !isSessionName(session) ? SESSION_BAD_NAME_SENTENCE : undefined;
 }
 
 /** The mode was sent and is not one of the two words. */
@@ -73,10 +83,14 @@ export function parseSessionRequest(session: unknown, sessionMode: unknown): Ses
 
 /**
  * The remote command: fixed text and the checked name. `=` before the name of `attach-session` makes tmux match the whole
- * name and not a prefix of one.
+ * name and not a prefix of one; it stands inside single quotes so that no shell expands it (zsh does). Throws for a name or a mode
+ * that is not the checked kind: no hand-built request reaches a remote shell.
  */
 export function sessionRemoteCommand(request: SessionRequest): string {
-  return request.mode === 'attach-only' ? `tmux attach-session -t =${request.session}` : `tmux new-session -A -s ${request.session}`;
+  if (!isSessionName(request.session) || !isSessionMode(request.mode)) {
+    throw new Error('A session command is built only from a checked session name and mode.');
+  }
+  return request.mode === 'attach-only' ? `tmux attach-session -t '=${request.session}'` : `tmux new-session -A -s ${request.session}`;
 }
 
 /** The one notice of a session terminal whose ssh ended with a code that is not 0 (PLAN_open_terminal_attaches_a_session.md §6.2). */

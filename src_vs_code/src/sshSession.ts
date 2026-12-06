@@ -5,7 +5,7 @@ import { describeError } from './describeError';
 import { EntityMetadata } from './types';
 import { StorageManager } from './storageManager';
 import { askpassEnv } from './sshAskpass';
-import { noHostSentence } from './sshCommand';
+import { whyNoLine } from './sshCommand';
 import { buildSshCommand, describeSshTarget } from './terminalManager';
 import { sshClientPresent } from './sshProgram';
 import { offerToInstall } from './toolEnsure';
@@ -497,7 +497,7 @@ function passwordBranch(s: Staged, password: string): PreparedSsh {
   // the defect the whole change is about, and leaving one copy of it behind is how it comes back.
   const command = buildSshCommand(s.ssh, s.platform, s.options);
   if (command === undefined || describeSshTarget(s.ssh) === undefined) {
-    void vscode.window.showWarningMessage(noHostSentence(s.ssh.name));
+    void vscode.window.showWarningMessage(whyNoLine(s.ssh, s.platform, s.options));
     giveBack(s);
     return stopped('no-host');
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import { recordRestored, runMeasure } from '../../scripts/session-terminal-measure/driver.cjs';
@@ -63,7 +64,8 @@ test('M3 the space rows use a folder with a space, a script of node and a harmle
   assert.ok(ssh.shellArgs?.includes('-G'), 'only prints the settings: no connection is made');
   assert.ok(SPACE_DIR.includes(' '), 'the folder of the rows has a space in its name');
   assert.ok(ARG_SAMPLES.some(([, value]) => value === 'tmux new-session -A -s work'), 'the remote tmux command is one of the words');
-  assert.equal(ARG_SAMPLES.length, 11);
+  assert.equal(ARG_SAMPLES.length, 12);
+  assert.ok(ARG_SAMPLES.some(([, value]) => value === '"a" -oUser=x -i "'), 'the word of the review: it starts and ends with a quote, and a command line would split it into options');
 });
 
 test('M4 in a WSL window the rows are ssh -V and the unresolvable host for the bare word and the Windows client under /mnt/c, and no Windows path is used', () => {
@@ -199,7 +201,7 @@ test('argMismatches names the words that did not arrive and every word when ther
   const sent = ARG_SAMPLES.map(([, value]) => value);
   assert.deepEqual(argMismatches(ARG_SAMPLES, sent), []);
   assert.deepEqual(argMismatches(ARG_SAMPLES, sent.map((word, at) => (at === 4 || at === 7 ? `${word}X` : word))), ['double quote', 'trailing backslash']);
-  assert.deepEqual(argMismatches(ARG_SAMPLES, sent.slice(0, 9)), ['semicolon', 'empty']);
+  assert.deepEqual(argMismatches(ARG_SAMPLES, sent.slice(0, 9)), ['semicolon', 'empty', 'quote at both ends']);
   assert.equal(argMismatches(ARG_SAMPLES, 'nope').length, ARG_SAMPLES.length);
 });
 
@@ -231,6 +233,21 @@ test('the label and the ssh program follow the options, and a bare ssh is never 
   assert.equal(labelOf({ remoteWsl: 'Ubuntu' }), 'wsl-ui');
   assert.equal(sshProgramOf({ ssh: SSH_EXE }, () => false), SSH_EXE);
   assert.notEqual(sshProgramOf({}, () => true), 'ssh');
+});
+
+test('an editor that cannot be started stops the command at once, with the message and a non-zero exit (it did wait 30 minutes)', () => {
+  const out = ownedDir(scope, 'measure-start');
+  const missing = path.join(out, 'no-such-editor');
+  const started = Date.now();
+  // The wait is 30 minutes, so a command that does not stop is cut off here and the test fails on the missing status.
+  const result = spawnSync(process.execPath, [path.join(__dirname, '..', '..', 'scripts', 'session-terminal-measure', 'start.cjs'), '--code', missing, '--out', out], { encoding: 'utf8', timeout: 20_000, windowsHide: true });
+
+  assert.equal(result.error, undefined, `the command did not stop by itself: ${result.error?.message ?? ''}`);
+  assert.equal(result.status, 1, `exit status ${String(result.status)}, stderr: ${result.stderr}`);
+  assert.match(result.stderr, /Could not start the editor/u);
+  assert.ok(result.stderr.includes('ENOENT'), result.stderr);
+  assert.ok(!result.stdout.includes('Finished.') && !result.stdout.includes('not finished'), result.stdout);
+  assert.ok(Date.now() - started < 15_000, 'it stopped at once');
 });
 
 // ---- the driver against a fake editor and a virtual clock --------------------------------------------------------------------

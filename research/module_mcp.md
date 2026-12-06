@@ -81,7 +81,8 @@ flowchart TB
   with the plan's sentences before anything is posted, composes the body field by field (the entry, then `session` and `sessionMode`
   only when they were sent, then the caller), and turns a 200 whose body does not echo the session into the old-window failure
   (`SessionRule.OldWindowError`), because an older window opens a plain shell and still answers 200. A call without `session` is the old
-  call, byte for byte. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`.
+  call, byte for byte. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`; it says that a name cannot begin with `-`, and that
+  `opened` means the terminal process was started, not that ssh connected or tmux attached (a later failure shows in VS Code, where the tab closes with ssh's exit code).
 - **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a call with `session` only
   (`UseTools.WindowFor`), `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps
   the others in their order; `creds_list` and every other call walk as before. A missing, dead or malformed value (`Endpoints.WindowFrom`

@@ -210,6 +210,48 @@ export function describeSshTarget(entity: EntityMetadata): string | undefined {
 }
 
 /**
+ * Whether the program is a Windows client: on win32 always, and from another platform a program that is an .exe or lives under `/mnt`
+ * (the Windows client reached through WSL interop). A Windows client is started with ONE command-line text that the platform builds from the
+ * words, and that text is split again by the client; a word with a double quote in it does not survive the round trip (F1 of the review of
+ * 2026-12-06). The argv form is built in `terminalManager.openSshSessionTerminal`, which hands the words to `createTerminal({ shellPath, shellArgs })`.
+ */
+function startsWindowsClient(entity: EntityMetadata, platform: NodeJS.Platform, options: SshCommandOptions): boolean {
+  if (platform === 'win32') {
+    return true;
+  }
+  const named = options.program ?? openSshProgram('ssh', entity.agentForward === true, platform, undefined, undefined);
+  return /\.exe$/iu.test(named) || /^\/mnt\/[A-Za-z]\//u.test(named);
+}
+
+/** The words of an entry that stand in the command line of every kind: the key path, the options (jump, forwards), the pin file and the destination. */
+function entryWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
+  return [entity.sshKeyPath ?? '', ...sshOptionArgv(entity, options.jump), options.knownHostsFile ?? '', sshDestination(entity)];
+}
+
+/**
+ * True when a Windows client would be given a double quote that is part of a word of the entry (or, with `withRemote`, of the remote
+ * command). The ssh client splits the command line at its quotes: a key path of `"a" -oProxyCommand=x -i "` becomes extra options, and
+ * ProxyCommand runs a local file. A path of Windows cannot hold a quote, so a refusal costs nothing real.
+ */
+function hasCommandLineQuote(entity: EntityMetadata, platform: NodeJS.Platform, options: SshCommandOptions, withRemote: boolean): boolean {
+  if (!startsWindowsClient(entity, platform, options)) {
+    return false;
+  }
+  const words = withRemote && options.remote !== undefined ? [...entryWords(entity, options), options.remote.command] : entryWords(entity, options);
+  return words.some((word) => word.includes('"'));
+}
+
+/** The sentence for a double quote in a word that a Windows client would split. */
+export function commandLineQuoteSentence(name: string): string {
+  return `"${name}" has a double quote in its key path, jump host, known-hosts file or remote command, and a Windows ssh client would split it into more options — cannot start SSH.`;
+}
+
+/** Why `buildSshCommand` gave no line: a double quote that a Windows client would split, else no host (or a host that must not be given). */
+export function whyNoLine(entity: EntityMetadata, platform: NodeJS.Platform, options: SshCommandOptions): string {
+  return hasCommandLineQuote(entity, platform, options, false) ? commandLineQuoteSentence(entity.name) : noHostSentence(entity.name);
+}
+
+/**
  * Build the ssh command line for an entity:
  * `ssh -i "<sshKeyPath>" -p <port> <user>@<host>`
  * `-i` is omitted when no key path is set, `-p` when the port is empty or 22.
@@ -221,7 +263,7 @@ export function buildSshCommand(
   platform: NodeJS.Platform = process.platform,
   options: SshCommandOptions = {},
 ): string | undefined {
-  if (!isSafeSshTarget(entity) || options.remote?.command === '') {
+  if (!isSafeSshTarget(entity) || options.remote?.command === '' || hasCommandLineQuote(entity, platform, options, false)) {
     return undefined;
   }
   // Not always the bare word: a connection that forwards the agent needs a client that can
@@ -382,9 +424,14 @@ function argvProgram(entity: EntityMetadata, platform: NodeJS.Platform, options:
 const EMPTY_REMOTE_SENTENCE = 'The remote command is empty, so ssh would open a login shell and not the command that was meant.';
 
 /** Why no argv: the target is not one ssh may be given, or a remote command was passed and is empty (a login shell is not what the caller meant). */
-function argvRefusal(entity: EntityMetadata, options: SshArgvOptions): string | undefined {
-  if (!isSafeSshTarget(entity)) {
-    return badTargetSentence(entity);
+function argvRefusal(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): string | undefined {
+  return isSafeSshTarget(entity) ? wordRefusal(entity, platform, options) : badTargetSentence(entity);
+}
+
+/** The refusals of the words themselves: a double quote that a Windows client would split, and an empty remote command. */
+function wordRefusal(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): string | undefined {
+  if (hasCommandLineQuote(entity, platform, options, true)) {
+    return commandLineQuoteSentence(entity.name);
   }
   return options.remote?.command === '' ? EMPTY_REMOTE_SENTENCE : undefined;
 }
@@ -427,7 +474,7 @@ function destinationWords(destination: string, remote: SshCommandOptions['remote
  * the answer is a refusal, never a bare name.</p>
  */
 export function buildSshArgv(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): SshArgv {
-  const refusal = argvRefusal(entity, options);
+  const refusal = argvRefusal(entity, platform, options);
   if (refusal !== undefined) {
     return refusedArgv(refusal);
   }

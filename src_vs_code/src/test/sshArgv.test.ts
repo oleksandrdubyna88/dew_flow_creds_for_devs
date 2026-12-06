@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, withAcceptNew } from '../sshCommand';
+import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, whyNoLine, withAcceptNew } from '../sshCommand';
 import { NO_SSH_TO_SPAWN, builtInOpenSsh } from '../sshProgram';
 import { EntityMetadata } from '../types';
 import { lineWords } from './lineWords';
@@ -21,7 +21,7 @@ const nothingExists = (): boolean => false;
 
 /** Values that hold what a shell or ssh would read as something else, for each family. */
 const HOSTILE_POSIX_KEY = '/k/a"b$c`d\\e f';
-const HOSTILE_WIN_KEY = 'C:\\k\\$(calc) a`b"c\u201Cd';
+const HOSTILE_WIN_KEY = 'C:\\k\\$(calc) a`bc\u201Cd';
 
 const ENTITIES: readonly (readonly [string, EntityMetadata, 'posix' | 'win32' | 'both'])[] = [
   ['plain', entity(), 'both'],
@@ -100,7 +100,28 @@ function expectedProgram(platform: NodeJS.Platform, lineProgram: string): string
   return platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(lineProgram) ? GIT_SSH_EXE : lineProgram;
 }
 
+/** A Windows client builds a command line of the words: on win32, and a program that is an .exe or lives under /mnt (reached through interop from WSL). */
+const isWindowsProgram = (program: string): boolean => /\.exe$/iu.test(program) || /^\/mnt\/[a-z]\//u.test(program);
+const isWindowsClient = (combo: Combo): boolean => combo.platform === 'win32' || isWindowsProgram(combo.options.program ?? '');
+const quoteIn = (words: readonly (string | undefined)[]): boolean => words.some((word) => word?.includes('"') === true);
+
+/** Which of the two builders refuses a combo for a double quote (F1): both for the key path, the jump and the pin file; the argv alone for the remote command (the line has its own PowerShell 5.1 check, `remoteLaunch.typedLine`). */
+function quoteRefusal(combo: Combo): 'both' | 'argv' | undefined {
+  if (!isWindowsClient(combo)) {
+    return undefined;
+  }
+  return quoteIn([combo.one.sshKeyPath, combo.options.jump, combo.options.knownHostsFile]) ? 'both' : argvOnlyQuote(combo);
+}
+
+const argvOnlyQuote = (combo: Combo): 'argv' | undefined => (quoteIn([combo.options.remote?.command]) ? 'argv' : undefined);
+
 function holdsEqual(combo: Combo): void {
+  const refusal = quoteRefusal(combo);
+  if (refusal !== undefined) {
+    assert.equal(buildSshCommand(combo.one, combo.platform, combo.options) === undefined, refusal === 'both', combo.label);
+    assert.equal(buildSshArgv(combo.one, combo.platform, { ...combo.options, ...seams }).ok, false, combo.label);
+    return;
+  }
   const line = buildSshCommand(combo.one, combo.platform, combo.options);
   assert.notEqual(line, undefined, combo.label);
   const words = lineWords(combo.options.acceptNew === true ? withAcceptNew(line as string, true) : (line as string), shellOf(combo.platform));
@@ -217,4 +238,62 @@ test('A10 the line reader of the test reads back what the composer writes, so th
   assert.throws(() => lineWords('ssh "unterminated', 'posix'));
   assert.throws(() => lineWords("ssh 'unterminated", 'powershell'));
   assert.throws(() => lineWords('ssh a\\b', 'posix'), 'a bare backslash is never written by the composer');
+});
+
+// ---- F1: a double quote in a word, for a client that builds a command line --------------------------------------------------
+
+/** The key path of the review: it starts and ends with a quote, so the command line of a terminal shows it as a word, splits it, and ssh gets -oProxyCommand. */
+const PROXY_KEY = '"a" -oProxyCommand=C:\\repo\\x.cmd -i "';
+const WINDOWS_CLIENTS: readonly (readonly [string, NodeJS.Platform, string | undefined])[] = [
+  ['win32 with the built-in client', 'win32', 'C:/Windows/System32/OpenSSH/ssh.exe'],
+  ['win32 with a bare word', 'win32', 'ssh'],
+  ['win32 with no program named', 'win32', undefined],
+  ['the Windows client from a WSL window', 'linux', '/mnt/c/Windows/System32/OpenSSH/ssh.exe'],
+  ['an .exe named from a Linux window', 'linux', 'ssh.exe'],
+];
+
+test('F1 a key path that holds a double quote is refused for a Windows client, in the argv and in the line, with a sentence that says why', () => {
+  for (const [label, platform, program] of WINDOWS_CLIENTS) {
+    const options = { ...seams, ...(program === undefined ? {} : { program }) };
+    const argv = buildSshArgv(entity({ sshKeyPath: PROXY_KEY }), platform, options);
+
+    assert.equal(argv.ok, false, label);
+    assert.match(argv.ok ? '' : argv.reason, /double quote/u, label);
+    assert.equal(buildSshCommand(entity({ sshKeyPath: PROXY_KEY }), platform, options), undefined, label);
+    assert.match(whyNoLine(entity({ name: 'prod', sshKeyPath: PROXY_KEY }), platform, options), /double quote/u, label);
+  }
+});
+
+test('F1 the jump, the pin file and the remote command are held to the same rule in the argv', () => {
+  const win = { ...seams, program: 'C:/Windows/System32/OpenSSH/ssh.exe' };
+  for (const [what, options] of [
+    ['a pin file', { ...win, knownHostsFile: 'C:\\k"h\\known_hosts' }],
+    ['a remote command', { ...win, remote: { command: 'tmux "x"', tty: true } }],
+  ] as const) {
+    const argv = buildSshArgv(entity(), 'win32', options);
+    assert.equal(argv.ok, false, what);
+    assert.match(argv.ok ? '' : argv.reason, /double quote/u, what);
+  }
+});
+
+test('F1 off Windows, with a client that is not an .exe and not under /mnt, a double quote is still one word of the argv: the POSIX argv has no command line', () => {
+  for (const program of [undefined, 'ssh', '/usr/bin/ssh']) {
+    const argv = buildSshArgv(entity({ sshKeyPath: PROXY_KEY }), 'linux', { ...seams, ...(program === undefined ? {} : { program }) });
+
+    assert.equal(argv.ok, true, String(program));
+    assert.deepEqual(argv.ok ? argv.args.slice(0, 2) : [], ['-i', PROXY_KEY], 'one word, whole');
+  }
+});
+
+test('F1 a path with no double quote is accepted for every client, and a typographic quote is not the quote of a command line', () => {
+  for (const [label, platform, program] of WINDOWS_CLIENTS) {
+    const options = { ...seams, ...(program === undefined ? {} : { program }) };
+    assert.equal(buildSshArgv(entity({ sshKeyPath: 'C:\\Users\\me\\my keys\\e1.key' }), platform, options).ok, true, label);
+    assert.equal(buildSshArgv(entity({ sshKeyPath: 'C:\\k\\\u201Cq\u201D' }), platform, options).ok, true, label);
+  }
+});
+
+test('F1 without a double quote anywhere the sentence of no host stays what it was', () => {
+  assert.match(whyNoLine(entity({ host: undefined, name: 'prod' }), 'linux', {}), /no host|host/iu);
+  assert.doesNotMatch(whyNoLine(entity({ host: undefined, name: 'prod' }), 'linux', {}), /double quote/u);
 });

@@ -44,6 +44,10 @@ const ARG_SAMPLES = Object.freeze([
   ['trailing backslash and space', 'C:\\dir with space\\'],
   ['semicolon', 'x;y'],
   ['empty', ''],
+  // The word of the security review (F1), with a harmless option name in place of the dangerous one: it starts and ends with a quote, so a command line
+  // that is built without escaping shows it as one word, and the program that reads the command line splits it into three, one of them an option.
+  // The row says whether the editor's terminal does that. It goes to the node script of the row, never to ssh.
+  ['quote at both ends', '"a" -oUser=x -i "'],
 ]);
 
 /** The exit reasons of `vscode.TerminalExitReason`, by number. */
@@ -165,7 +169,7 @@ function buildCases(context) {
   withHostCases(cases, 'M2', target, sshProgram, null);
   if (nodeProgram !== undefined && spaceDir !== undefined) {
     const sep = isAbsolutePath(spaceDir, 'win32') ? '\\' : '/';
-    cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script in a folder with a space: do eleven awkward words arrive as they are', shellPath: nodeProgram, shellArgs: [`${spaceDir}${sep}args-check.cjs`, ...ARG_SAMPLES.map(([, value]) => value)], expectCode: 0, ask: false });
+    cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script in a folder with a space: do twelve awkward words arrive as they are', shellPath: nodeProgram, shellArgs: [`${spaceDir}${sep}args-check.cjs`, ...ARG_SAMPLES.map(([, value]) => value)], expectCode: 0, ask: false });
     cases.push({ id: 'm3-ssh-F', row: 'M3', title: 'ssh -F with a config file in a folder with a space (ssh -G reads it and prints; exit 0 only when the whole path arrived)', shellPath: sshProgram, shellArgs: ['-F', `${spaceDir}${sep}ssh config`, '-G', 'probe'], expectCode: 0, ask: false });
   } else {
     cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script', skip: 'no node program or no folder with a space' });
@@ -226,7 +230,7 @@ function render(results, who) {
   for (const one of results.cases) { lines.push(row(one.row, one.id, one.title, outcomeText(one), codeMatch(one), one.seen ?? '')); }
   const argCase = results.cases.find((one) => one.id === 'm3-node-args');
   if (argCase?.argCheck !== undefined) {
-    lines.push('', '### M3: the words that did not arrive as they were sent', '', argCase.argCheck.length === 0 ? 'None: all eleven arrived intact.' : argCase.argCheck.map((label) => `- ${cell(label)}`).join('\n'));
+    lines.push('', '### M3: the words that did not arrive as they were sent', '', argCase.argCheck.length === 0 ? 'None: all twelve arrived intact.' : argCase.argCheck.map((label) => `- ${cell(label)}`).join('\n'));
   }
   lines.push('', '## M5: a variable of the environment collection', '', row('Question', 'Answer'), row('---', '---'));
   for (const [key, value] of Object.entries(results.m5)) { lines.push(row(key, value)); }

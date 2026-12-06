@@ -506,7 +506,7 @@ export function sshTerminalAction(deps: SshUseDeps): UseAction {
       if (!opened) {
         return notOpened(ctx);
       }
-      void vscode.window.showInformationMessage(openedMessage(ctx.entityName, entity));
+      void vscode.window.showInformationMessage(openedMessage(ctx.entityName, entity, request));
       return request === undefined ? { status: 200, body: { opened: true } satisfies TerminalResponseBody } : sessionAnswer(deps, request, landing.landed);
     },
   };
@@ -587,9 +587,15 @@ function notOpened(ctx: UseActionContext): UseActionResult {
 }
 
 /** The target named where it can be — an entity with no host still opened something. */
-function openedMessage(entityName: string, entity: EntityMetadata): string {
+function openedMessage(entityName: string, entity: EntityMetadata, request: SessionRequest | undefined): string {
   const target = describeSshTarget(entity);
-  return `Claude Code opened an SSH terminal for "${entityName}"${target === undefined ? '' : ` (${target})`}.`;
+  const where = target === undefined ? '' : ` (${target})`;
+  return request === undefined ? `Claude Code opened an SSH terminal for "${entityName}"${where}.` : `Claude Code opened an SSH terminal for "${entityName}"${where} that ${sessionSentence(request)}.`;
+}
+
+/** What the terminal does with the session, in the words of the consent text: attach it, creating it, or only attach. */
+function sessionSentence(request: SessionRequest): string {
+  return request.mode === 'attach-only' ? `attaches the tmux session "${request.session}" (only if it exists)` : `attaches the tmux session "${request.session}" (created if it is not there)`;
 }
 
 /**

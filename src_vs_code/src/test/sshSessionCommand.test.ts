@@ -34,11 +34,11 @@ test('a good name gives create-or-attach by default and the remote command of th
   assert.equal(sessionRemoteCommand({ session: 'work', mode: 'create-or-attach' }), 'tmux new-session -A -s work');
 });
 
-test('attach-only gives tmux attach-session with a = so that tmux matches the whole name', () => {
+test('attach-only gives tmux attach-session with a = so that tmux matches the whole name, and the = stands in single quotes for zsh', () => {
   const parsed = parseSessionRequest('work', 'attach-only');
 
   assert.deepEqual(parsed, { ok: true, request: { session: 'work', mode: 'attach-only' } });
-  assert.equal(sessionRemoteCommand({ session: 'work', mode: 'attach-only' }), 'tmux attach-session -t =work');
+  assert.equal(sessionRemoteCommand({ session: 'work', mode: 'attach-only' }), "tmux attach-session -t '=work'");
   assert.equal(parseSessionRequest('work', 'create-or-attach').ok, true, 'the default mode may be named');
 });
 
@@ -111,7 +111,25 @@ test('when the name and the mode are both wrong, the name is said first', () => 
 test('the remote command for any accepted name holds nothing but fixed text and that name', () => {
   for (const name of ['a', 'work', '_x-1', 'Z'.repeat(64)]) {
     assert.equal(sessionRemoteCommand({ session: name, mode: 'create-or-attach' }), `tmux new-session -A -s ${name}`);
-    assert.equal(sessionRemoteCommand({ session: name, mode: 'attach-only' }), `tmux attach-session -t =${name}`);
-    assert.match(sessionRemoteCommand({ session: name, mode: 'attach-only' }), /^[A-Za-z0-9_ =-]+$/);
+    assert.equal(sessionRemoteCommand({ session: name, mode: 'attach-only' }), `tmux attach-session -t '=${name}'`);
+    assert.match(sessionRemoteCommand({ session: name, mode: 'attach-only' }), /^[A-Za-z0-9_ ='-]+$/);
   }
+});
+
+test('F3 a word that starts with = is quoted: zsh would expand =work to the path of a program', () => {
+  const command = sessionRemoteCommand({ session: 'work', mode: 'attach-only' });
+
+  assert.ok(command.endsWith("-t '=work'"), command);
+  assert.ok(!/(^|\s)=/.test(command), 'no word of the command starts with an unquoted =');
+});
+
+test('F6 a request that was built by hand never becomes a remote command: the name and the mode are checked again', () => {
+  const bad = ['', 'a b', "a'b", '-a', 'a;b', 'a\n', 'a'.repeat(65), 'x$(id)', '\u00e9'];
+  for (const session of bad) {
+    assert.throws(() => sessionRemoteCommand({ session, mode: 'create-or-attach' }), /checked session name/, JSON.stringify(session));
+    assert.throws(() => sessionRemoteCommand({ session, mode: 'attach-only' }), /checked session name/, JSON.stringify(session));
+  }
+  assert.throws(() => sessionRemoteCommand({ session: 'work', mode: 'detach' as unknown as 'attach-only' }), /checked session name/);
+  assert.throws(() => sessionRemoteCommand({ session: 7 as unknown as string, mode: 'attach-only' }), /checked session name/);
+  assert.equal(sessionRemoteCommand({ session: 'a'.repeat(64), mode: 'create-or-attach' }), `tmux new-session -A -s ${'a'.repeat(64)}`, 'a good name still passes');
 });

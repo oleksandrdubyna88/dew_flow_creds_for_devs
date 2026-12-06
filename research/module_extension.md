@@ -5872,7 +5872,7 @@ flowchart LR
 
 - **The name is the only text of the caller's that reaches the remote command**, so it is checked against an alphabet and never escaped:
   `sshSessionCommand.ts` (`parseSessionRequest`: 1 to 64 of letters, digits, `_` and `-`, no leading `-`; three fixed sentences) and
-  `sessionRemoteCommand` (`tmux new-session -A -s <name>`, or `tmux attach-session -t =<name>`, where `=` makes the match exact). The
+  `sessionRemoteCommand` (`tmux new-session -A -s <name>`, or `tmux attach-session -t '=<name>'`, where `=` makes the match exact and the single quotes keep zsh from expanding a word that starts with `=`; it checks the name and the mode again and throws, so no hand-built request reaches the remote shell). The
   argv is `buildSshArgv` (`sshCommand.ts`) with `remote = { command, tty: true }` and no quote added, and its program comes from
   `spawnableSshProgram` (`sshProgram.ts`), so a program is absolute or refused: a spawn on Windows never searches the current folder.
   `creds-mcp` writes the same rule a second time (`SessionRule.cs`), because the two binaries ship on their own clocks; the window
@@ -5893,6 +5893,21 @@ flowchart LR
   `opened`. No gate changed: the entry's switches, the consent memory (keyed by account, entry and rungs, **not by session**, so inside a
   "once every 12 hours" window a second session name on the same entry is not asked again) and the refusal of `terminal` on a Remote Bridge by
   route path (`bridgeAllowList.ts`) stand.
+- **What VS Code may do with the terminal, and where it starts** (security review of 2026-12-06, F2, F4, F5). The terminal is created with
+  `isTransient: true`: without it VS Code saves the launch config and the environment in the workspace storage when it closes (the askpass
+  password of a password entry in plain text) and runs ssh again at the next start, without a dialog. The same flag is on every other
+  `createTerminal` that carries an `env` (`openPasswordTerminal`, `openSshEntryTerminal`, `pinnedTerminal`); `terminalSecretEnvScan.test.ts`
+  reads every source file as a syntax tree and fails on a new one without it. The terminal starts in a folder the workspace does not control
+  (`sessionTerminalCwd`: home, and `/` for a WSL terminal of a Windows host), because a bare `ssh` with no folder is looked up in the workspace folder first.
+  A live tab is reused only for the target it was opened with (`openedForTarget`: login, host and port), so an edited entry gets a new tab.
+- **A double quote and a Windows ssh client** (F1). A terminal whose own process is a Windows ssh client gets one command-line text that the platform builds
+  from the words (node-pty's `argsToCommandLine`, or WSL interop), and the client splits it again at its quotes: a key path of `"a" -oProxyCommand=x -i "`
+  would become options, and ProxyCommand runs a local file. `buildSshArgv` refuses a double quote in any word on win32, for an `.exe` and for a program under
+  `/mnt/`; `buildSshCommand` refuses it in the key path, the jump, the pin file and the destination for the same clients (the remote command of a typed
+  line has its own PowerShell 5.1 check in `remoteLaunch.typedLine`). `whyNoLine` gives the person the true sentence. The roads that were read for it:
+  every `createTerminal` (the argv road and the typed-line roads), every `sendText` of a composed line, every `spawn` or `execFile` of ssh and of a helper
+  (`sshExecRunner` and `bridgeSpawner` hand an argv to node, whose Windows quoting escapes inner quotes; `wslProcess` and `wslRelayManager` pass no entry field),
+  and every use of `sshKeyPath` (the form, the import, the agent's create, the sync). The method was a grep of the call sites and of the field, then a read of each.
 - **The window that asked** (S6, `windowVariable.ts`, called from `wireSshAgent`): the extension puts `CREDS_WINDOW=<its pid>` into the
   environment collection it already holds, so its window's terminals, and an agent started in one, carry the number of the window's
   announcement (measured in a local and in a Remote-WSL window, M5). `creds-mcp` asks that window first for a session call only. The value
