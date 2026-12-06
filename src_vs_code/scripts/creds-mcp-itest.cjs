@@ -773,19 +773,11 @@ async function oldWindowLeg() {
 
 /** How many checks {@link sessionTerminalLeg} owns before its own contribution assertion. */
 const EXPECTED_SESSION_CHECKS = 8;
+/** The same for {@link windowOrderLeg}. */
+const EXPECTED_WINDOW_CHECKS = 5;
 
-/**
- * Level 9 — `creds_open_terminal` with a tmux session (`PLAN_open_terminal_attaches_a_session.md` S5), through the REAL binary and the REAL broker.
- *
- * <p>The window's own checker (`parseSessionRequest`, from the compiled extension) stands behind a stub action that records every body it
- * runs with, so what is observed is the wire: which keys the binary posts, that a bad name is refused by the binary and posts nothing, that a
- * 200 with no echo of the session is named as an older window's plain shell (D5), and that a call without `session` is the old call. The
- * terminal itself (`createTerminal`) is not in this process; the unit tests of the extension cover it, and the owner's hand checks.</p>
- *
- * <p>Its own window, for the reason `quietLeg` gives: the prompt budget the levels above have spent.</p>
- */
-async function sessionTerminalLeg() {
-  const before = checksRun;
+/** A fresh window for a session-terminal level: its own broker and storage folder, and a stub `terminal` action that records every body it runs with. */
+function sessionWindow() {
   const { parseSessionRequest } = require(path.join(OUT, 'sshSessionCommand.js'));
   const storageDir = brokerDir();
   const seen = [];
@@ -815,6 +807,22 @@ async function sessionTerminalLeg() {
   });
   const env = { CREDS_ENDPOINT_DIR: path.join(storageDir, 'endpoints') };
   const call = (id, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: args } });
+  return { storageDir, seen, state, server, env, call };
+}
+
+/**
+ * Level 9 — `creds_open_terminal` with a tmux session (`PLAN_open_terminal_attaches_a_session.md` S5), through the REAL binary and the REAL broker.
+ *
+ * <p>The window's own checker (`parseSessionRequest`, from the compiled extension) stands behind a stub action that records every body it
+ * runs with, so what is observed is the wire: which keys the binary posts, that a bad name is refused by the binary and posts nothing, that a
+ * 200 with no echo of the session is named as an older window's plain shell (D5), and that a call without `session` is the old call. The
+ * terminal itself (`createTerminal`) is not in this process; the unit tests of the extension cover it, and the owner's hand checks.</p>
+ *
+ * <p>Its own window, for the reason `quietLeg` gives: the prompt budget the levels above have spent.</p>
+ */
+async function sessionTerminalLeg() {
+  const before = checksRun;
+  const { storageDir, seen, state, server, env, call } = sessionWindow();
   try {
     await server.share('a-1', 'e-1', 'vm-1', 'ssh');
     consent.answers = ['Allow', 'Allow', 'Allow'];
@@ -845,6 +853,56 @@ async function sessionTerminalLeg() {
     checksRun - before === EXPECTED_SESSION_CHECKS,
     `ran ${checksRun - before} of ${EXPECTED_SESSION_CHECKS}`,
   );
+}
+
+/**
+ * S6, the window that asked: a second window that is NEWER than the real one, announced under another pid, and answers every
+ * post with `not_found` while it counts the posts. The real binary then shows which window it asked first. Without a number the
+ * newest is asked first, as always; with `CREDS_WINDOW` set to the real window's pid a session call asks the real window and the
+ * newer one is never reached; a call without a session, an empty value, a malformed one and a dead pid all keep today's order.
+ */
+async function windowOrderLeg() {
+  const before = checksRun;
+  const { storageDir, server, env, call } = sessionWindow();
+  await server.share('a-1', 'e-1', 'vm-1', 'ssh');
+  const posts = [];
+  const stub = require('node:http').createServer((req, res) => {
+    const healthy = req.method === 'GET' && req.url === '/v1/health';
+    if (req.method === 'POST') posts.push(req.url);
+    res.writeHead(healthy ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(healthy ? JSON.stringify({ ok: true, service: SERVICE_NAME }) : '{"error":{"code":"not_found","message":"not mine"}}');
+  });
+  await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
+  const livePid = process.platform === 'win32' ? 4 : 1;
+  fs.writeFileSync(
+    path.join(storageDir, 'endpoints', `window-${livePid}.json`),
+    JSON.stringify({ pid: livePid, port: stub.address().port, socket: null, startedAt: '2999-01-01T00:00:00.000Z' }),
+  );
+  const askedBefore = () => posts.length;
+  const run = async (id, args, windowValue) => {
+    consent.answers = ['Allow'];
+    const before = askedBefore();
+    const said = await speak({ ...env, CREDS_WINDOW: windowValue }, [...HANDSHAKE, call(id, args)]);
+    return { text: replyText(said, id), newerAsked: askedBefore() - before };
+  };
+  const session = { entry: 'e-1', session: 'work' };
+  try {
+    const none = await run(110, session, '');
+    check('with no window number the newest window is asked first, as it always was, and the real one still answers', none.newerAsked === 1 && none.text.includes('"session":"work"'), `newer asked ${none.newerAsked}: ${none.text.slice(0, 200)}`);
+    const mine = await run(111, session, String(process.pid));
+    check('a session call from the real window asks it first: the newer window is never reached', mine.newerAsked === 0 && mine.text.includes('"session":"work"'), `newer asked ${mine.newerAsked}: ${mine.text.slice(0, 200)}`);
+    const plain = await run(112, { entry: 'e-1' }, String(process.pid));
+    check('a call without a session keeps today\'s order even with the number set', plain.newerAsked === 1 && plain.text === '{"opened":true}', `newer asked ${plain.newerAsked}: ${plain.text.slice(0, 200)}`);
+    const garbage = await run(113, session, 'abc; rm -rf');
+    check('a malformed number gives today\'s order and a working call', garbage.newerAsked === 1 && garbage.text.includes('"session":"work"'), `newer asked ${garbage.newerAsked}: ${garbage.text.slice(0, 200)}`);
+    const dead = await run(114, session, '2147483646');
+    check('a number no live window announced gives today\'s order and a working call', dead.newerAsked === 1 && dead.text.includes('"session":"work"'), `newer asked ${dead.newerAsked}: ${dead.text.slice(0, 200)}`);
+  } finally {
+    stub.close();
+    fs.rmSync(path.join(storageDir, 'endpoints', `window-${livePid}.json`), { force: true });
+    server.dispose();
+  }
+  check('the window-order level contributed every check it owns', checksRun - before === EXPECTED_WINDOW_CHECKS, `ran ${checksRun - before} of ${EXPECTED_WINDOW_CHECKS}`);
 }
 
 harnessScope.run(async (scope) => {
@@ -1639,6 +1697,7 @@ harnessScope.run(async (scope) => {
   await oldWindowLeg();
   await goneMidConsentLeg();
   await sessionTerminalLeg();
+  await windowOrderLeg();
 
   folderServer.dispose();
   server.dispose();

@@ -294,6 +294,12 @@ internal static class UseTools
         return reply is null ? NoWindowFailure() : reply.Status == 200 ? reply.Body : Refused(reply);
     }
 
+    /// <summary>
+    /// The window to ask first: the window that asked, for a call with a session, and nobody for any other call, so every other
+    /// call and every other tool keeps the order of today (PLAN_open_terminal_attaches_a_session.md section 5).
+    /// </summary>
+    internal static int? WindowFor(string? session, int? window) => session is null ? null : window;
+
     /// <summary>Nobody answered for that entry: no window at all, or none that holds it.</summary>
     private static string NoWindowFailure() =>
         Failure(
@@ -321,7 +327,8 @@ internal static class UseTools
         string entryId,
         string? session,
         string? sessionMode,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? window = null)
     {
         if (string.IsNullOrWhiteSpace(entryId))
         {
@@ -333,7 +340,7 @@ internal static class UseTools
             return Failure(refusal, HintFor("invalid_request"));
         }
 
-        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode), ct);
+        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode), ct, WindowFor(session, window));
         return reply is null ? NoWindowFailure() : TerminalAnswer(reply, session);
     }
 

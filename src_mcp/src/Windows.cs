@@ -139,10 +139,10 @@ internal static class Windows
     /// other refusal is a real answer from the window that owns the entry, and asking the next
     /// window after one would raise a second consent modal for a call already decided.</para>
     /// </remarks>
-    internal static Task<BrokerReply?> PostAsync(BrokerContract contract, string route, string json, CancellationToken ct = default) =>
+    internal static Task<BrokerReply?> PostAsync(BrokerContract contract, string route, string json, CancellationToken ct = default, int? preferredWindow = null) =>
         BrokerClient.BridgedEndpoint() is { } bridged
             ? PostBridgedAsync(contract, bridged, route, json, ct)
-            : PostInAsync(contract, Endpoints.DirectoryHere(), route, json, ct);
+            : PostInAsync(contract, Endpoints.DirectoryHere(), route, json, ct, preferredWindow);
 
     /// <summary>The post of a bridged host: the one window is the bridge (see <see cref="ReadBridgedAsync"/>).</summary>
     private static async Task<BrokerReply?> PostBridgedAsync(BrokerContract contract, Endpoint bridged, string route, string json, CancellationToken ct)
@@ -151,10 +151,17 @@ internal static class Windows
         return await PostToAsync(client, [bridged], route, json, ct);
     }
 
-    /// <summary><see cref="PostAsync"/> over a named announcement folder, through <see cref="Endpoints.ReadLive"/> like the read.</summary>
-    internal static async Task<BrokerReply?> PostInAsync(BrokerContract contract, string? directory, string route, string json, CancellationToken ct)
+    /// <summary>
+    /// <see cref="PostAsync"/> over a named announcement folder, through <see cref="Endpoints.ReadLive"/> like the read.
+    /// <paramref name="preferredWindow"/> is the window that asked (PLAN_open_terminal_attaches_a_session.md S6): when a live
+    /// announced window has that pid it is asked first and the rest follow in their order, otherwise the order is today's.
+    /// Only a call that opens a session terminal passes one (<see cref="UseTools.WindowFor"/>). It is no permission: the window
+    /// asked first still answers <c>not_found</c> for an entry it does not hold, and the walk goes on.
+    /// </summary>
+    internal static async Task<BrokerReply?> PostInAsync(
+        BrokerContract contract, string? directory, string route, string json, CancellationToken ct, int? preferredWindow = null)
     {
-        var endpoints = Endpoints.ReadLive(directory);
+        var endpoints = Endpoints.Preferred(Endpoints.ReadLive(directory), preferredWindow);
         if (endpoints.Count == 0)
         {
             return null;
