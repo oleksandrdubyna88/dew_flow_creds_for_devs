@@ -179,12 +179,33 @@ export const exists = (target: string): boolean => fs.existsSync(target);
 /** Windows' own folder when `SystemRoot` is not in the environment (Windows sets it; this is only the documented default). */
 const DEFAULT_SYSTEM_ROOT = 'C:\\Windows';
 
+/** How `aliveBy` asks: the platform, the signal-0 probe and the `/proc/<pid>/stat` read. `isAlive` uses the real ones; a test can order them. */
+export interface AliveProbe {
+  platform: string;
+  answersSignal: (pid: number) => boolean;
+  readStat: (pid: number) => string;
+}
+
+const REAL_PROBE: AliveProbe = {
+  platform: process.platform,
+  answersSignal,
+  readStat: (pid) => fs.readFileSync(`/proc/${pid}/stat`, 'utf8'),
+};
+
 /**
  * Is `pid` a live process right now? `process.kill(pid, 0)` on POSIX; `tasklist` on Windows, where signal 0 is not a probe everywhere. On Linux a
- * zombie answers the signal but has ended, the same answer the runner's poll gives ([E2.1 review 8]); a `stat` that cannot be read keeps "alive".
+ * zombie answers the signal but has ended, the same answer the runner's poll gives ([E2.1 review 8]). The two questions are not one: a zombie that
+ * answers the signal can be reaped before its `stat` is read, and a `stat` that is no longer there (`ENOENT`, `ESRCH`) means the process has gone, never
+ * "alive" (#442: a test read a vanished grandchild as alive). A `stat` that cannot be read for any other reason keeps "alive".
+ * One argument only: callers pass it to `map` and `some`, which would hand an index to a second parameter.
  */
 export function isAlive(pid: number): boolean {
-  return process.platform === 'win32' ? isListedOnWindows(pid) : answersSignal(pid) && !isZombieOnLinux(pid);
+  return aliveBy(pid, REAL_PROBE);
+}
+
+/** `isAlive` with its probes given. */
+export function aliveBy(pid: number, probe: AliveProbe): boolean {
+  return probe.platform === 'win32' ? isListedOnWindows(pid) : probe.answersSignal(pid) && !endedAfterSignal(pid, probe);
 }
 
 function isListedOnWindows(pid: number): boolean {
@@ -202,15 +223,20 @@ function answersSignal(pid: number): boolean {
   }
 }
 
-function isZombieOnLinux(pid: number): boolean {
-  if (process.platform !== 'linux') return false;
+/** Has `pid` ended although it answered the signal: a zombie, or a process reaped between the signal and this read (Linux only). */
+function endedAfterSignal(pid: number, probe: AliveProbe): boolean {
+  if (probe.platform !== 'linux') return false;
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const stat = probe.readStat(pid);
     return /^[ZXx]/.test(stat.slice(stat.lastIndexOf(')') + 2));
-  } catch {
-    return false;
+  } catch (error) {
+    return isGoneError(error);
   }
 }
+
+/** The errors a `/proc/<pid>` read gives for a process that is no longer there. */
+const GONE_CODES: ReadonlySet<string> = new Set(['ENOENT', 'ESRCH']);
+const isGoneError = (error: unknown): boolean => GONE_CODES.has(String((error as NodeJS.ErrnoException | undefined)?.code));
 
 /**
  * Run `body` with extra variables in this process's environment (and no NODE_TEST_CONTEXT): the runner copies its own
