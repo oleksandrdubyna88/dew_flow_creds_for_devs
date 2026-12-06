@@ -2542,7 +2542,7 @@ one: which OS the line is for, and which shell will read it.
   `EntryTerminalKey`): VPN start/stop, the OpenVPN Connect import (both words single-quoted now),
   the install offer (`toolEnsure.ts`, which refuses before offering), *Run Script*, the dependency chain
   (`sendPinned` / `pinnedTerminal`), and SSH connect in a local window (`composedShellPath` — a WSL
-  window composes for Linux and keeps its Linux default profile). It passes `shellPath`, reuses a
+  window composes for Linux and is pinned to `/bin/sh`). It passes `shellPath`, reuses a
   terminal only when its shell matches, and refuses in a remote window that is not WSL
   (`pinnedShellRefusal`) — Remote-SSH and containers have their terminals on another computer. A WSL
   window is allowed: interop resolves `powershell.exe` there (measured 2026-09-23:
@@ -2554,6 +2554,33 @@ one: which OS the line is for, and which shell will read it.
 - The environment probe after an env write deliberately still reads `vscode.env.shell`: it asks what
   the person's OWN next terminal will see.
 
+### Typed lines and environments: the rules of the review of 2026-12-06
+
+Six holes measured in the released build, each closed at its one road in (tests in `sshLineInteractiveBash`, `runPlanQuoting`,
+`programLookup`, and the T-numbered cases of `sshCommand`, `hostShell`, `scriptRender`, `agentUseActions`, `envApply`).
+
+- **One word rule per POSIX line** (`sshCommand.posixWord`, over `hostShell.quoteFor('posix', …)`). A typed line is read by an
+  INTERACTIVE shell, where `!` is history expansion even inside double quotes (`bash -c` never shows it; the pty test types the line
+  into `bash -i` through `script -qec`, and its companion proves the old spelling does run there). A word is bare only when it holds
+  letters, digits and `. _ : @ / = + , % -`, double-quoted only when it also holds a space or `~` (a key path), and otherwise ONE
+  single-quoted word. The key path, pin file, jump value, forwards and destination all go through it. A jump host whose login holds
+  `$` or a backslash is refused (`sshOptions.refuseHop`).
+- **Script variables** reach a child only through `scriptRender.exportedVars`: the row is enabled, its name is an identifier
+  (`envBinding.isValidEnvName`), it is not in `reservedEnvNames.ts` (ONE list: shells, search paths, the loader, interpreter
+  options, program-launching hooks of git/ssh/pagers, tool roots; matched without case) and the body reads it as `${NAME}`. Env
+  bindings use the same list (`envApply.planBinding` withholds with its own reason). What a person approves is
+  `scriptTrustText` (body, language, exported NAMES — never values) or, for a terminal entry that records a system,
+  `commandTrustText`; a script with no variable and the default language keeps its old text, so older approvals hold.
+- **Run with Secrets**: a POSIX reference is `"${NAME}"` standing alone and `${NAME}` inside the person's own double quotes
+  (`runPlan.rewritePosixRefs` follows the quote state), so a value never leaves its argument. The cmd family is refused
+  (`cmdReaderRefusal`: `%X%` expands before parsing). Where the values are known, `legacyNativeValueRefusal` refuses a value with `"`
+  (or a space and a final backslash) for Windows PowerShell 5.1 and for a `pwsh` older than 7.3 (`hostShell.isLegacyPowerShell`; the
+  pinned `pwsh` is asked its version once, `pwshVersion.probePwshVersion`; a `pwsh` of unknown version is taken as new — documented).
+- **A WSL window pins `/bin/sh`** for composed lines (`hostShell.composedShellFor`, `pinnedTerminal`); another computer's window keeps
+  its default and stays refused.
+- **A win32 word with a space that ends in a backslash** is refused by `buildSshCommand` (`endsInBackslashAfterSpace`).
+- **CWE-426**: `sshExecRunner.runBounded` starts every shell-less child through `programLookup.spawnProgram`: on Windows a bare
+  name becomes its absolute path out of the absolute folders of `PATH` (never the current folder), or the start fails as missing.
 ### VPN start and stop
 
 `vpnCommand.ts` (pure, `vscode`-free) composes the line; `runVpn` in `vpnRun.ts` writes the config
