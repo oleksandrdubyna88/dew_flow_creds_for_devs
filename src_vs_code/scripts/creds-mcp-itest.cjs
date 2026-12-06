@@ -822,14 +822,14 @@ function sessionWindow() {
  */
 async function sessionTerminalLeg() {
   const before = checksRun;
-  const { storageDir, seen, state, server, env, call } = sessionWindow();
+  const { seen, state, server, env, call } = sessionWindow();
   try {
     await server.share('a-1', 'e-1', 'vm-1', 'ssh');
     consent.answers = ['Allow', 'Allow', 'Allow'];
     const firstModal = consent.messages.length;
     const said = await speak(env, [...HANDSHAKE, call(101, { entry: 'e-1', session: 'work', sessionMode: 'attach-only' })]);
     const good = replyText(said, 101);
-    check('a session call reaches the window with the entry, the session, its mode and the caller, and nothing else', JSON.stringify(Object.keys(seen[0] ?? {}).sort()) === JSON.stringify(['caller', 'entry', 'session', 'sessionMode']), JSON.stringify(seen[0] ?? null).slice(0, 240));
+    check('a session call reaches the window with the entry, the session, its mode and the caller, and nothing else', JSON.stringify(Object.keys(seen[0] ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry', 'session', 'sessionMode']), JSON.stringify(seen[0] ?? null).slice(0, 240));
     check('and the window\'s echo reaches the agent whole', good.includes('"session":"work"') && good.includes('"terminal":"vm-1 [work]"') && !good.includes('"error"'), good.slice(0, 300));
     check('the person is shown the session in the dialog', consent.messages.slice(firstModal).some((m) => m.includes('attach the tmux session "work"')), consent.messages.slice(firstModal).join(' | ').slice(0, 300));
 
@@ -844,7 +844,7 @@ async function sessionTerminalLeg() {
     check('a 200 with no echo of the session is named as an older window\'s plain shell', replyText(old, 104).includes('plain shell and not the tmux session') && replyText(old, 104).includes('update the CredsForDevs'), replyText(old, 104).slice(0, 300));
 
     const plain = await speak(env, [...HANDSHAKE, call(105, { entry: 'e-1' })]);
-    check('a call without a session is the old call: the entry and the caller, and the answer { opened: true }', JSON.stringify(Object.keys(seen[seen.length - 1] ?? {}).sort()) === JSON.stringify(['caller', 'entry']) && replyText(plain, 105) === '{"opened":true}', `${JSON.stringify(seen[seen.length - 1] ?? null).slice(0, 200)} -> ${replyText(plain, 105).slice(0, 200)}`);
+    check('a call without a session is the old call: the entry and the caller, and the answer { opened: true }', JSON.stringify(Object.keys(seen.at(-1) ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry']) && replyText(plain, 105) === '{"opened":true}', `${JSON.stringify(seen.at(-1) ?? null).slice(0, 200)} -> ${replyText(plain, 105).slice(0, 200)}`);
   } finally {
     server.dispose();
   }
@@ -915,10 +915,9 @@ const EXPECTED_PARITY_CHECKS = 7;
  */
 function sessionRuleCases() {
   const names = ['', 'a', '_', '-', '--', 'a-', '-a', '_-a', 'a'.repeat(63), 'a'.repeat(64), 'a'.repeat(65), `_${'-'.repeat(63)}`, `_${'-'.repeat(64)}`, `-${'a'.repeat(63)}`];
-  names.push('a\n', '\na', `${'a'.repeat(63)}\n`, `${'a'.repeat(64)}\n`, ' a', 'a ', 'a\tb', 'a\r', 'a\u0000b', 'a.b', 'a:b', 'a=b', 'a/b', 'a;b', '$a', '`a`', "a'b", 'a"b', 'a\\b');
-  names.push('é', 'é'.repeat(64), 'é', '名前', '😀', '😀'.repeat(32), '１２３', 'ａbc', 'İ', 'ı', 'a​b', 'a b', 'ǅ');
+  names.push('a\n', '\na', `${'a'.repeat(63)}\n`, `${'a'.repeat(64)}\n`, ' a', 'a ', 'a\tb', 'a\r', 'a\u0000b', 'a.b', 'a:b', 'a=b', 'a/b', 'a;b', '$a', '`a`', "a'b", 'a"b', String.raw`a\b`, 'é', 'é'.repeat(64), 'é', '名前', '😀', '😀'.repeat(32), '１２３', 'ａbc', 'İ', 'ı', 'a​b', 'a b', 'ǅ');
   for (let code = 0; code < 128; code += 1) {
-    names.push(`a${String.fromCharCode(code)}b`);
+    names.push(`a${String.fromCodePoint(code)}b`);
   }
   const modes = [undefined, 'create-or-attach', 'attach-only', 'Attach-Only', 'ATTACH-ONLY', '', ' ', 'attach-only ', 'attach-only\n', 'attach', 'tmux', 'create_or_attach', 'create-or-attach\u0000'];
   const cases = [];
@@ -952,16 +951,16 @@ function startCases(modes) {
   for (const program of ['claude', 'Claude', 'CLAUDE', 'claude ', ' claude', 'claude\n', 'claude\u0000', 'bash', 'sh', 'codex', '', 'claude;id', 'claude --x', null, 1, true, ['claude'], { program: 'claude' }]) {
     cases.push({ session: 'work', start: { program } });
   }
-  const ids = [id, id.toUpperCase(), '', id.slice(1), `${id}0`, `${id}\n`, ` ${id}`, id.replace(/-/g, ''), id.replace('e', 'g'), 'ｅ23e4567-e89b-12d3-a456-426614174000', `${id.slice(0, -1)}\u0660`, `${id};id`, '$(id)', null, 7, true, {}, [id]];
+  const ids = [id, id.toUpperCase(), '', id.slice(1), `${id}0`, `${id}\n`, ` ${id}`, id.replaceAll('-', ''), id.replace('e', 'g'), 'ｅ23e4567-e89b-12d3-a456-426614174000', `${id.slice(0, -1)}\u0660`, `${id};id`, '$(id)', null, 7, true, {}, [id]];
   for (let at = 0; at < id.length; at += 1) {
     ids.push(`${id.slice(0, at)}-${id.slice(at + 1)}`, `${id.slice(0, at)}G${id.slice(at + 1)}`);
   }
   for (const resume of ids) {
     cases.push({ session: 'work', start: { program: 'claude', resume } });
   }
-  const folders = ['/', '/a', '/srv/my app', '/opt/a-b_c.d+e@f', `/${'a'.repeat(1023)}`, `/${'a'.repeat(1024)}`, '', ' ', 'a', '-x', 'a#{pane_id}', './a', '~/a', 'C:\\Users\\me', '/tmp/a\n', '/tmp/café', '/tmp/работа', '/tmp/😀', '//', '/a/../b', null, 7, true, {}, ['/a']];
+  const folders = ['/', '/a', '/srv/my app', '/opt/a-b_c.d+e@f', `/${'a'.repeat(1023)}`, `/${'a'.repeat(1024)}`, '', ' ', 'a', '-x', 'a#{pane_id}', './a', '~/a', String.raw`C:\Users\me`, '/srv/a\n', '/srv/café', '/srv/работа', '/srv/😀', '//', '/a/../b', null, 7, true, {}, ['/a']];
   for (let code = 0; code < 128; code += 1) {
-    folders.push(`/a${String.fromCharCode(code)}b`, `${String.fromCharCode(code)}/a`);
+    folders.push(`/a${String.fromCodePoint(code)}b`, `${String.fromCodePoint(code)}/a`);
   }
   for (const folder of folders) {
     cases.push({ session: 'work', start: { program: 'claude', folder } });

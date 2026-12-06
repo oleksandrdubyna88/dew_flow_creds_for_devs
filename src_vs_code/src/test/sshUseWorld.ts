@@ -61,7 +61,7 @@ export interface World extends Log {
 
 export interface Parts {
   source: Record<string, unknown>;
-  entity?: EntityMetadata | undefined;
+  entity?: EntityMetadata;
   noSlot?: boolean;
   runFails?: boolean;
   /** The window refuses the connection — a remote one can, and the action must not claim success. */

@@ -62,7 +62,9 @@ function onPath(name) {
   return (process.env.PATH ?? '').split(path.delimiter).some((folder) => folder !== '' && fs.existsSync(path.join(folder, name)));
 }
 
-const shq = (word) => `'${word.replaceAll("'", String.raw`'\''`)}'`;
+/** A single quote inside a single-quoted shell word: close, escape, reopen. */
+const ESCAPED_QUOTE = String.raw`'\''`;
+const shq = (word) => `'${word.replaceAll("'", ESCAPED_QUOTE)}'`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Resolves true when `pattern` is in the client's output, false after `ms`, or when the client has ended without it. */
@@ -85,6 +87,8 @@ async function makeRig(scope) {
   const dir = ownedDir(scope, 'sessterm', { parent: shortSocketRoot() });
   const tmuxDir = path.join(dir, 'tmux');
   fs.mkdirSync(tmuxDir, { recursive: true, mode: 0o700 });
+  // The fake `claude` folder is the FIRST entry of the host's PATH on purpose: it stands in for the real program. It is safe here because it is made
+  // inside this run's own folder (mode 0700, owned by this user, removed with the rig), so no other user can write a program into it.
   const fakeBin = path.join(dir, 'fakebin');
   fs.mkdirSync(fakeBin, { mode: 0o700 });
   const startLog = path.join(dir, 'claude-starts.log');
@@ -115,13 +119,16 @@ function tmux(rig, args, quiet = false) {
   }
 }
 
+/** `ps` by its absolute path, so that no PATH lookup decides which program lists the children (Sonar S4036). */
+const PS = ['/usr/bin/ps', '/bin/ps'].find((candidate) => fs.existsSync(candidate)) ?? '/usr/bin/ps';
+
 /**
  * Kills the connection of a one-connection `sshd -d` the hard way. Since OpenSSH 10 the listener starts `sshd-session` for the login and
  * the connection is the CHILD's, so the children of the listener die first (`ps` names them), then the listener itself; an older `sshd -d`
  * serves in its own process and has no child. Answers how many children it killed (a record line).
  */
 function killConnection(sshd) {
-  const children = execFileSync('ps', ['-o', 'pid=', '--ppid', String(sshd.child.pid)], { encoding: 'utf8' }).split('\n').map((line) => Number(line.trim())).filter((pid) => pid > 0);
+  const children = execFileSync(PS, ['-o', 'pid=', '--ppid', String(sshd.child.pid)], { encoding: 'utf8' }).split('\n').map((line) => Number(line.trim())).filter((pid) => pid > 0);
   for (const pid of children) {
     process.kill(pid, 'SIGKILL');
   }

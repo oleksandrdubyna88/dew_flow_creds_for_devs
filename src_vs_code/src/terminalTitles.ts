@@ -60,7 +60,8 @@ export function entryTerminalTitle(key: EntryTerminalKey): string {
  * ends with ` [<session>]`, so two sessions of one entry have two tabs.
  */
 export function sshTerminalTitle(key: EntryTerminalKey, session?: string): string {
-  return `${titleUnder('Creds SSH', key)}${session === undefined ? '' : ` [${session}]`}`;
+  const tail = session === undefined ? '' : ` [${session}]`;
+  return `${titleUnder('Creds SSH', key)}${tail}`;
 }
 
 /**

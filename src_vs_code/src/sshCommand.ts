@@ -219,7 +219,7 @@ function startsWindowsClient(entity: EntityMetadata, platform: NodeJS.Platform, 
   if (platform === 'win32') {
     return true;
   }
-  const named = options.program ?? openSshProgram('ssh', entity.agentForward === true, platform, undefined, undefined);
+  const named = options.program ?? openSshProgram('ssh', entity.agentForward === true, platform);
   return /\.exe$/iu.test(named) || /^\/mnt\/[A-Za-z]\//u.test(named);
 }
 

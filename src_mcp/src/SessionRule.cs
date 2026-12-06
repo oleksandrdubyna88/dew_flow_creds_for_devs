@@ -42,6 +42,14 @@ internal static class SessionRule
 
     internal const int FolderMax = 1024;
 
+    private const string ProgramKey = "program";
+
+    private const string ResumeKey = "resume";
+
+    private const string FolderKey = "folder";
+
+    private const string ClaudeProgram = "claude";
+
     internal const string OldWindowHint = "Ask the person to update the CredsForDevs extension and to close that terminal, then call again.";
 
     /// <summary>
@@ -84,22 +92,22 @@ internal static class SessionRule
             return StartAttachOnly;
         }
 
-        return start is JsonObject fields && fields.All(pair => pair.Key is "program" or "resume" or "folder") ? FieldsRefusal(fields) : StartBadShape;
+        return start is JsonObject fields && fields.All(pair => pair.Key is ProgramKey or ResumeKey or FolderKey) ? FieldsRefusal(fields) : StartBadShape;
     }
 
     private static string? FieldsRefusal(JsonObject fields)
     {
-        if (TextOf(fields, "program") != "claude")
+        if (TextOf(fields, ProgramKey) != ClaudeProgram)
         {
             return StartBadProgram;
         }
 
-        if (fields.ContainsKey("resume") && !IsResumeId(TextOf(fields, "resume")))
+        if (fields.ContainsKey(ResumeKey) && !IsResumeId(TextOf(fields, ResumeKey)))
         {
             return StartBadResume;
         }
 
-        return fields.ContainsKey("folder") && !IsFolder(TextOf(fields, "folder")) ? StartBadFolder : null;
+        return fields.ContainsKey(FolderKey) && !IsFolder(TextOf(fields, FolderKey)) ? StartBadFolder : null;
     }
 
     /// <summary>The text of a field, or null when it is missing, null, or not text.</summary>
@@ -126,15 +134,15 @@ internal static class SessionRule
             return null;
         }
 
-        var wire = new JsonObject { ["program"] = "claude" };
-        if (TextOf(fields, "resume") is { } resume)
+        var wire = new JsonObject { [ProgramKey] = ClaudeProgram };
+        if (TextOf(fields, ResumeKey) is { } resume)
         {
-            wire["resume"] = resume.ToLowerInvariant();
+            wire[ResumeKey] = resume.ToLowerInvariant();
         }
 
-        if (TextOf(fields, "folder") is { } folder)
+        if (TextOf(fields, FolderKey) is { } folder)
         {
-            wire["folder"] = folder;
+            wire[FolderKey] = folder;
         }
 
         return wire;

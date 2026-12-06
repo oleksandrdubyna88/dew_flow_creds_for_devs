@@ -31,7 +31,7 @@ export const SESSION_START_BAD_RESUME_SENTENCE = 'start.resume must be a session
 export const SESSION_START_BAD_FOLDER_SENTENCE =
   `start.folder must be an absolute path on the host: it starts with "/", has 1 to ${SESSION_FOLDER_MAX} characters, and uses only letters, digits, spaces and these characters: / . _ - + @`;
 
-const FIELDS: readonly string[] = ['program', 'resume', 'folder'];
+const FIELDS: ReadonlySet<string> = new Set(['program', 'resume', 'folder']);
 const RESUME_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FOLDER = /^\/[A-Za-z0-9 ._+@/-]{0,1023}$/;
 const LOWER_RESUME_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -54,7 +54,7 @@ function placeRefusal(session: unknown, sessionMode: unknown): string | undefine
 
 /** `start` is not an object, or has a field that is not one of the three. */
 function shapeRefusal(start: unknown): string | undefined {
-  return isObject(start) && Object.keys(start).every((key) => FIELDS.includes(key)) ? undefined : SESSION_START_BAD_SHAPE_SENTENCE;
+  return isObject(start) && Object.keys(start).every((key) => FIELDS.has(key)) ? undefined : SESSION_START_BAD_SHAPE_SENTENCE;
 }
 
 function programRefusal(fields: Fields): string | undefined {

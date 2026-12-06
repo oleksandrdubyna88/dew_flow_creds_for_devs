@@ -533,7 +533,7 @@ function connectOptionsOf(deps: SshUseDeps, ctx: UseActionContext, entity: Entit
     remote: brokerWindow(deps),
     // The request's end refuses the OPEN; a terminal already open belongs to the person and stays.
     startGate: ctx.signal,
-    ...(request === undefined ? {} : { session: request, onSessionTerminal: (landed: SessionLanded): void => void (landing.landed = landed) }),
+    ...(request === undefined ? {} : { session: request, onSessionTerminal: (landed: SessionLanded): void => { landing.landed = landed; } }),
   };
 }
 

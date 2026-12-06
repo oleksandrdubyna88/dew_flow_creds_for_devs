@@ -11,7 +11,7 @@ const path = require('node:path');
 const LABEL = /^[a-z0-9-]{1,20}$/u;
 
 /** A host or ssh-config alias that is safe as ONE ssh argument: no leading `-`, no space, no control character. */
-const TARGET = /^[A-Za-z0-9_][A-Za-z0-9._@:-]{0,254}$/u;
+const TARGET = /^\w[A-Za-z0-9._@:-]{0,254}$/u;
 
 /** The Linux distribution name as `code --remote wsl+<name>` takes it. */
 const DISTRO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
@@ -36,7 +36,7 @@ const ARG_SAMPLES = Object.freeze([
   ['space', 'a b'],
   ['remote tmux command', 'tmux new-session -A -s work'],
   ['plain', 'plain'],
-  ['path with space', 'C:\\Program Files\\k z'],
+  ['path with space', String.raw`C:\Program Files\k z`],
   ['double quote', 'say "hi"'],
   ['apostrophe', "it's"],
   ['dollar', 'dollar $HOME'],
@@ -91,13 +91,13 @@ function parseArgs(argv) {
   return options;
 }
 
-const HELP = `Usage: node start.cjs [options]
+const HELP = String.raw`Usage: node start.cjs [options]
   --target NAME        your own ssh host or ssh-config alias that needs NO key from the vault (your own ssh-agent or key is fine); adds the exit 0 and exit 1 rows.
                        Without it those two rows say "needs a host".
   --remote-wsl NAME    open a Remote-WSL window of the distribution NAME (for example Ubuntu) from Windows. The tool then runs on the Windows side, like CredsForDevs.
   --wsl-folder PATH    the folder to open in that WSL window (default /tmp)
   --label NAME         names the results file (default: windows, wsl-ui, wsl-inside or the system name)
-  --ssh PATH           the ssh program for the Windows rows, a full path (default C:\\Windows\\System32\\OpenSSH\\ssh.exe)
+  --ssh PATH           the ssh program for the Windows rows, a full path (default C:\Windows\System32\OpenSSH\ssh.exe)
   --code PATH          the editor program, a full path (default: found by the system)
   --out FOLDER         where the run folder goes (default ./out next to this file)
   --prepare-only       make the run folder, do not open the editor`;
@@ -125,7 +125,9 @@ const cell = (value) => String(value ?? '').replaceAll(/[\\|<>[\]`]/gu, (one) =>
 const row = (...cells) => `| ${cells.map(cell).join(' | ')} |`;
 
 /** Colour and cursor sequences (CSI) and title or shell-integration sequences (OSC) of a terminal's output. */
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
+const ESC = String.fromCodePoint(27);
+const BEL = String.fromCodePoint(7);
+const ANSI = new RegExp(String.raw`${ESC}\[[0-9;?]*[ -/]*[@-~]|${ESC}\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)`, 'gu');
 
 /**
  * Whether the read-back of the marker line holds the window's number: some `[<digits>]` or `[<digits>:CREDS_WINDOW]` equals the pid, after the escape
@@ -157,8 +159,7 @@ function buildCases(context) {
   const cases = [];
   if (remote === 'wsl') {
     for (const [tag, program] of [['bare', 'ssh'], ['exe', WSL_WINDOWS_SSH]]) {
-      cases.push({ id: `m4-${tag}-version`, row: 'M4', title: `WSL window, shellPath ${program === 'ssh' ? '"ssh"' : 'the Windows ssh.exe under /mnt/c'}, ssh -V`, shellPath: program, shellArgs: ['-V'], expectCode: 0, ask: false });
-      cases.push({ id: `m4-${tag}-255`, row: 'M4', title: `WSL window, shellPath ${program === 'ssh' ? '"ssh"' : 'the Windows ssh.exe under /mnt/c'}, an unresolvable host`, shellPath: program, shellArgs: [...SAFE_OPTIONS, UNRESOLVABLE_HOST], expectCode: 255, ask: tag === 'bare' });
+      cases.push({ id: `m4-${tag}-version`, row: 'M4', title: `WSL window, shellPath ${program === 'ssh' ? '"ssh"' : 'the Windows ssh.exe under /mnt/c'}, ssh -V`, shellPath: program, shellArgs: ['-V'], expectCode: 0, ask: false }, { id: `m4-${tag}-255`, row: 'M4', title: `WSL window, shellPath ${program === 'ssh' ? '"ssh"' : 'the Windows ssh.exe under /mnt/c'}, an unresolvable host`, shellPath: program, shellArgs: [...SAFE_OPTIONS, UNRESOLVABLE_HOST], expectCode: 255, ask: tag === 'bare' });
     }
     return withHostCases(cases, 'M4', target, 'ssh', null);
   }
@@ -169,8 +170,7 @@ function buildCases(context) {
   withHostCases(cases, 'M2', target, sshProgram, null);
   if (nodeProgram !== undefined && spaceDir !== undefined) {
     const sep = isAbsolutePath(spaceDir, 'win32') ? '\\' : '/';
-    cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script in a folder with a space: do twelve awkward words arrive as they are', shellPath: nodeProgram, shellArgs: [`${spaceDir}${sep}args-check.cjs`, ...ARG_SAMPLES.map(([, value]) => value)], expectCode: 0, ask: false });
-    cases.push({ id: 'm3-ssh-F', row: 'M3', title: 'ssh -F with a config file in a folder with a space (ssh -G reads it and prints; exit 0 only when the whole path arrived)', shellPath: sshProgram, shellArgs: ['-F', `${spaceDir}${sep}ssh config`, '-G', 'probe'], expectCode: 0, ask: false });
+    cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script in a folder with a space: do twelve awkward words arrive as they are', shellPath: nodeProgram, shellArgs: [`${spaceDir}${sep}args-check.cjs`, ...ARG_SAMPLES.map(([, value]) => value)], expectCode: 0, ask: false }, { id: 'm3-ssh-F', row: 'M3', title: 'ssh -F with a config file in a folder with a space (ssh -G reads it and prints; exit 0 only when the whole path arrived)', shellPath: sshProgram, shellArgs: ['-F', `${spaceDir}${sep}ssh config`, '-G', 'probe'], expectCode: 0, ask: false });
   } else {
     cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script', skip: 'no node program or no folder with a space' });
   }
@@ -208,7 +208,7 @@ function outcomeText(one) {
   if (one.skip !== undefined) { return `not run: ${one.skip}`; }
   if (one.createError !== undefined) { return `createTerminal threw: ${one.createError}`; }
   if (one.closed === true) { return `the tab closed after ${one.ms} ms, exitStatus.code ${one.code === undefined ? 'undefined' : one.code}, reason ${one.reason}`; }
-  if (one.closed === false) { return `the tab did NOT close within ${one.waitedMs} ms; exitStatus ${one.exitStatusSeen === undefined ? 'undefined (the process may be alive or the tab stayed)' : `code ${one.exitStatusSeen.code === undefined ? 'undefined' : one.exitStatusSeen.code}, reason ${one.exitStatusSeen.reason}`}`; }
+  if (one.closed === false) { return `the tab did NOT close within ${one.waitedMs} ms; exitStatus ${one.exitStatusSeen === undefined ? 'undefined (the process may be alive or the tab stayed)' : `code ${String(one.exitStatusSeen.code)}, reason ${one.exitStatusSeen.reason}`}`; }
   return 'not started';
 }
 
@@ -221,9 +221,14 @@ function codeMatch(one) {
 }
 
 /** The markdown of the draft. `who` is the redaction input: { home, user, hostname }. */
+/** The part of the draft's first line that says whether the run is over. */
+function finishedNote(results) {
+  return results.finishedAt === undefined ? ' (the run is not finished)' : `, finished ${results.finishedAt}`;
+}
+
 function render(results, who) {
   const row = (...cells) => `| ${cells.map((one) => cell(redact(one, who))).join(' | ')} |`;
-  const lines = [`# Session-terminal measuring draft (${results.label})`, '', `Started ${results.startedAt}${results.finishedAt === undefined ? ' (the run is not finished)' : `, finished ${results.finishedAt}`}. A draft written by the tool; the lead copies it into section 3 of the plan.`, ''];
+  const lines = [`# Session-terminal measuring draft (${results.label})`, '', `Started ${results.startedAt}${finishedNote(results)}. A draft written by the tool; the lead copies it into section 3 of the plan.`, ''];
   lines.push('## The host', '', row('Fact', 'Value'), row('---', '---'));
   for (const [key, value] of Object.entries(results.host)) { lines.push(row(key, value)); }
   lines.push('', '## Cases (M2, M3, M4)', '', row('Row', 'Case', 'What it did', 'Outcome', 'Code as expected', 'The person saw'), row('---', '---', '---', '---', '---', '---'));
@@ -249,7 +254,7 @@ function editorCommand(options, args, env, exists, platform) {
     const usual = [path.win32.join(env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe'), path.win32.join(env.ProgramFiles ?? '', 'Microsoft VS Code', 'Code.exe'), install];
     const found = usual.find((one) => path.win32.isAbsolute(one) && exists(one));
     if (found === undefined) {
-      throw new Error('No Code.exe found. Give its full path with --code, for example --code "C:\\Users\\<you>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe".');
+      throw new Error(String.raw`No Code.exe found. Give its full path with --code, for example --code "C:\Users\<you>\AppData\Local\Programs\Microsoft VS Code\Code.exe".`);
     }
     return { target: found, args };
   }

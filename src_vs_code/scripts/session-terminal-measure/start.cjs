@@ -15,7 +15,7 @@ const path = require('node:path');
 const { HELP, PROBE_CONFIG, editorArgs, editorCommand, manifestFor, parseArgs } = require('./measure.cjs');
 
 const FILES = ['measure.cjs', 'driver.cjs'];
-const DEFAULT_WINDOWS_SSH = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
+const DEFAULT_WINDOWS_SSH = String.raw`C:\Windows\System32\OpenSSH\ssh.exe`;
 /** Waits `ms`, or less: when `signal` is aborted the wait ends at once and its timer is cleared. */
 const sleep = (ms, signal) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);

@@ -306,7 +306,12 @@ internal static class UseTools
 
         var route = RouteFor(contract, tool);
         var reply = await Windows.PostAsync(contract, route, Body(contract, caller, entryId, extraName, extraValue), ct);
-        return reply is null ? NoWindowFailure() : reply.Status == 200 ? reply.Body : Refused(reply);
+        if (reply is null)
+        {
+            return NoWindowFailure();
+        }
+
+        return reply.Status == 200 ? reply.Body : Refused(reply);
     }
 
     /// <summary>

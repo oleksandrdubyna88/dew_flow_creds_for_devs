@@ -45,7 +45,7 @@ export interface SessionRequest {
 
 /** The longest name, and the one pattern: 1 to 64 characters, the first not a `-`. */
 export const SESSION_NAME_MAX = 64;
-const SESSION_NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
+const SESSION_NAME = /^\w[\w-]{0,63}$/;
 
 export const SESSION_BAD_NAME_SENTENCE =
   `session must be 1 to ${SESSION_NAME_MAX} characters: letters, digits, "_" and "-", and it must not start with "-".`;
