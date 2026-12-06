@@ -3,7 +3,7 @@ import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
-import { after, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { cleanupScope, formatOwner, ownedDir, shortSocketRoot, thisOwner } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -31,7 +31,68 @@ const skip = linux ? false : 'reads /proc: Linux only';
 
 const scope = cleanupScope();
 after(() => scope.close());
-const folder = linux ? ownedDir(scope, 'otmp', { parent: shortSocketRoot() }) : '';
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The private folder of the helper's tests; made once the lock below is held. */
+let folder = '';
+
+/**
+ * Two copies of this file at once (two worktrees' suites; a repeat under load) read each other's owned folders and sockets in the shared root
+ * as new names, so OT7 went red now and then (seen in a 5-round run of 4 copies, #451). The copies take turns: one lock folder with the holder's
+ * pid, taken before any folder or socket is made and released after the last one is removed. The wait ends on the lock being free or its
+ * holder being gone, and fails at a deadline; a fixed sleep decides nothing.
+ */
+const LOCK = path.join(shortSocketRoot(), 'itest451-unit-lock');
+const LOCK_DEADLINE_MS = 180_000;
+const LOCK_UNWRITTEN_MS = 5_000;
+
+/** Whether the process of the lock's pid file has gone, or the file never came (the taker died between the two steps). */
+function lockIsStale(): boolean {
+  try {
+    process.kill(Number(fs.readFileSync(path.join(LOCK, 'pid'), 'utf8')), 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH' || Date.now() - fs.statSync(LOCK).mtimeMs > LOCK_UNWRITTEN_MS;
+  }
+}
+
+/** Takes the lock, waiting for a holder that is alive. */
+async function takeLock(): Promise<void> {
+  const deadline = Date.now() + LOCK_DEADLINE_MS;
+  for (;;) {
+    try {
+      fs.mkdirSync(LOCK);
+      fs.writeFileSync(path.join(LOCK, 'pid'), String(process.pid));
+      return;
+    } catch (error) {
+      assert.equal((error as NodeJS.ErrnoException).code, 'EEXIST', 'the lock folder could be made');
+    }
+    if (lockIsStale()) {
+      fs.rmSync(LOCK, { recursive: true, force: true });
+    } else {
+      assert.ok(Date.now() < deadline, `another copy of this file held ${LOCK} for ${LOCK_DEADLINE_MS} ms`);
+      await sleep(50);
+    }
+  }
+}
+
+before(async () => {
+  if (linux) {
+    await takeLock();
+    folder = ownedDir(scope, 'otmp', { parent: shortSocketRoot() });
+  }
+});
+/** Gives the lock back, only when it is this process's: a copy that gave up waiting never took it. */
+function releaseLock(): void {
+  try {
+    if (fs.readFileSync(path.join(LOCK, 'pid'), 'utf8') === String(process.pid)) {
+      fs.rmSync(LOCK, { recursive: true, force: true });
+    }
+  } catch {
+    // not there: nothing to give back
+  }
+}
+after(releaseLock);
 
 /** Holds a unix socket at `argv[1]` until it is ended. */
 const HOLDER = "require('node:net').createServer().listen(process.argv[1], () => console.log('bound')); setInterval(() => undefined, 1000);";
@@ -49,7 +110,6 @@ after(() => {
   }
 });
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** Waits (at most 5 s) until `socket` exists; its holder has bound it by then. */
 async function bound(socket: string): Promise<void> {
   for (let waited = 0; waited < 5_000 && !fs.existsSync(socket); waited += 25) {
@@ -169,13 +229,16 @@ function claimed(pid: number): string {
   return name;
 }
 
-test('[OT5] an owned folder and its claim are another run\'s only while the claim names a live process of that run', { skip }, async () => {
+test('[OT5] an owned folder and its claim are another run\'s while the claim names a live process that is not this run\'s; this run\'s own and a dead one\'s stay findings', { skip }, async () => {
   const other = await orphan(undefined, { env: withRoot(OTHER_ROOT) });
-  const foreign = claimed(other);
-  const mine = claimed(ME);
+  const unmarked = await orphan(undefined, { env: withRoot(undefined) });
+  const ownOrphan = await orphan(undefined, { env: withRoot(ME) });
+  const foreign = [claimed(other), claimed(unmarked)];
+  const mine = [claimed(ME), claimed(ownOrphan)];
   const dead = claimed(2_147_000_000);
-  const names = [foreign, `${foreign}.owner`, mine, `${mine}.owner`, dead, `${dead}.owner`];
-  assert.deepEqual(runTmp.newNamesOfThisRun([], names, { folder, runRoot: ME }), [mine, `${mine}.owner`, dead, `${dead}.owner`]);
+  const keep = [...mine, dead].flatMap((name) => [name, `${name}.owner`]);
+  const names = [...foreign.flatMap((name) => [name, `${name}.owner`]), ...keep];
+  assert.deepEqual(runTmp.newNamesOfThisRun([], names, { folder, runRoot: ME }), keep);
 });
 
 test('[OT6] a name that was there before the run is never new, and an ordinary file is never another run\'s', { skip }, () => {
@@ -202,13 +265,20 @@ interface Ctx {
   info(text: string): void;
 }
 /** A `ctx` that records each check's verdict. */
-function recorder(): { ctx: Ctx; verdicts: boolean[] } {
+function recorder(): { ctx: Ctx; verdicts: boolean[]; failed: string[] } {
   const verdicts: boolean[] = [];
-  return { ctx: { check: (_name, ok) => void verdicts.push(ok), info: () => undefined }, verdicts };
+  const failed: string[] = [];
+  const check = (name: string, ok: boolean, detail?: string): void => {
+    verdicts.push(ok);
+    if (!ok) {
+      failed.push(`${name.slice(0, 40)}: ${detail ?? ''}`);
+    }
+  };
+  return { ctx: { check, info: () => undefined }, verdicts, failed };
 }
 
 /** Runs the real guard P1.7 and the stand-in guard of the rows around `act`, with this process as the run's root. */
-async function guards(act: () => Promise<void>): Promise<{ p17: boolean; standIn: boolean }> {
+async function guards(act: () => Promise<void>): Promise<{ p17: boolean; standIn: boolean; why: string }> {
   assert.ok(PROBE !== undefined && OTHERKEY !== undefined);
   const saved = process.env[runTmp.RUN_ROOT_ENV];
   process.env[runTmp.RUN_ROOT_ENV] = String(ME);
@@ -220,7 +290,7 @@ async function guards(act: () => Promise<void>): Promise<{ p17: boolean; standIn
     PROBE.nothingWritten(p17.ctx, path.join(ROOT, 'not-the-folder-of-this-run'), files, PROBE.listingOf(), tmp, PROBE.tmpNames());
     const rows = recorder();
     OTHERKEY.standInGuard(rows.ctx, 'M2', { before: { files, tmp }, stand: { marker: path.join(folder, 'no-marker') } }, { bridges: [] }, 'M2.5');
-    return { p17: p17.verdicts.at(-1) === true, standIn: rows.verdicts.at(-1) === true };
+    return { p17: p17.verdicts.at(-1) === true, standIn: rows.verdicts.at(-1) === true, why: [...p17.failed, ...rows.failed].join(' | ') };
   } finally {
     if (saved === undefined) {
       delete process.env[runTmp.RUN_ROOT_ENV];
@@ -242,7 +312,8 @@ test('[OT7] a live socket another run holds in the shared root leaves P1.7 and t
   const verdict = await guards(async () => {
     await orphan(socket, { env: withRoot(OTHER_ROOT) });
   });
-  assert.deepEqual(verdict, { p17: true, standIn: true });
+  const { why, ...judged } = verdict;
+  assert.deepEqual(judged, { p17: true, standIn: true }, why);
 });
 
 test('[OT8] the same socket held by a process of THIS run turns P1.7 and the stand-in guard red: the guards keep their teeth', { skip }, async () => {
@@ -250,7 +321,8 @@ test('[OT8] the same socket held by a process of THIS run turns P1.7 and the sta
   const verdict = await guards(async () => {
     await ownHolder(socket);
   });
-  assert.deepEqual(verdict, { p17: false, standIn: false });
+  const { why, ...judged } = verdict;
+  assert.deepEqual(judged, { p17: false, standIn: false }, why);
 });
 
 test('[OT9] a socket nobody holds in the shared root (a product leak, or a killed run\'s) turns both guards red', { skip }, async () => {
@@ -260,5 +332,6 @@ test('[OT9] a socket nobody holds in the shared root (a product leak, or a kille
     holder.kill('SIGKILL');
     await new Promise((resolve) => holder.once('exit', resolve));
   });
-  assert.deepEqual(verdict, { p17: false, standIn: false });
+  const { why, ...judged } = verdict;
+  assert.deepEqual(judged, { p17: false, standIn: false }, why);
 });

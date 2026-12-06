@@ -142,7 +142,7 @@ const claimTarget = (full) => (full.endsWith('.owner') ? full.slice(0, -'.owner'
 
 /**
  * Is `full` (a path in the shared root) held, right now, by ANOTHER run? A socket: it has holders and every one is `other`. An owned
- * folder or its claim file: the claim names a process that is alive and `other`. Anything else, and every doubt, is `false`.
+ * folder or its claim file: the claim names a process that is alive and not this run's. Anything else, and every doubt, is `false`.
  */
 function heldByAnotherRun(full, root = runRootOf(), proc = '/proc') {
   if (root === undefined || process.platform !== 'linux') {
@@ -162,7 +162,9 @@ function heldByAnotherRun(full, root = runRootOf(), proc = '/proc') {
   if (claim === null || claim === undefined || claim.unreadable === true || processProbe(claim.pid).state !== 'live') {
     return false;
   }
-  return whoseProcess(claim.pid, root, proc) === 'other';
+  // A claim is a statement of ownership by a live process: any live process that is not this run's holds it. (Another test suite of the same user,
+  // with no mark of a harness, makes owned folders in the shared root too.) A claim of this run, or of a dead process, stays a finding.
+  return whoseProcess(claim.pid, root, proc) !== 'own';
 }
 
 /**
