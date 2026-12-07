@@ -228,6 +228,14 @@ export function executableLine(node: EntityMetadata): string | undefined {
   return line.length > 0 ? line : undefined;
 }
 
+/**
+ * Whether the chain would run `node` as a step: a boolean, so no line leaves here. The folder run picker asks it of a dependency
+ * that lies in a `skip` folder (#463, the security review's M2).
+ */
+export function isExecutableStep(node: EntityMetadata): boolean {
+  return executableLine(node) !== undefined;
+}
+
 /** A step whose SSH connection signs in with a password is refused: the chain's one terminal has one environment. */
 export function passwordStepRefusal(stepName: string, sshName: string): string {
   return `"${stepName}" runs over the SSH connection "${sshName}", which signs in with a password. A dependency step cannot, because the chain's one terminal has one environment. Use a key for "${sshName}", or run "${stepName}" with its own arrow.`;

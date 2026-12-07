@@ -1,4 +1,4 @@
-import { executableLine } from './dependencyRun';
+import { isExecutableStep } from './dependencyRun';
 import { CHANGED_IN_PICKER, FolderFacts, FolderRow, NO_LONGER_UNDER, NotRunRow, SHARED_TITLE, planFolderRun } from './folderRun';
 import { escapeControl } from './transitSecretReport';
 import { isTrashFolder } from './trash';
@@ -103,7 +103,7 @@ function firstForbidden(from: EntityMetadata, source: ScopeSource, path: Readonl
 }
 
 /** Whether the chain would run this dependency: an entry with a line. Anything else is not a step and runs nothing. */
-const isStep = (details: EntityMetadata | undefined): details is EntityMetadata => details !== undefined && executableLine(details) !== undefined;
+const isStep = (details: EntityMetadata | undefined): details is EntityMetadata => details !== undefined && isExecutableStep(details);
 
 function dependencyReason(node: TreeNode | undefined, source: ScopeSource, path: ReadonlySet<string>): string | undefined {
   if (node === undefined || !isStep(node.details)) {
