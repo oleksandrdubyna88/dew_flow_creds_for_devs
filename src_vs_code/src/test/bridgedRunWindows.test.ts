@@ -9,7 +9,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { terminalRunAction } from '../agentUseActions';
 import type { BridgeContext } from '../bridgeContext';
-import { commandFingerprint } from '../commandTrust';
+import { commandFingerprint, commandTrustText } from '../commandTrust';
 import { resolveCommand } from '../commandLine';
 import { placeholderFor } from '../secretMasker';
 import type { RefSource } from '../secretRef';
@@ -49,7 +49,7 @@ test('S4-W1: the Windows row runs here in PowerShell, the value in its environme
     signal: new AbortController().signal,
     acquireExecSlot: () => () => undefined,
     note: () => undefined,
-    trustStore: { get: () => [commandFingerprint(ENTRY.id, (resolveCommand(ENTRY) as { line: string }).line)], update: async () => undefined },
+    trustStore: { get: () => [commandFingerprint(ENTRY.id, commandTrustText((resolveCommand(ENTRY) as { line: string }).line, ENTRY.terminalOs))], update: async () => undefined },
     applyEnv: async () => ({ written: [] as string[], withheld: [] }),
     onPath: () => false,
     overSsh: () => Promise.reject(new Error('the Windows row never goes to the server')),
