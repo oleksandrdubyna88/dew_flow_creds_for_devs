@@ -79,16 +79,19 @@ function isRows(value: unknown): value is Record<string, 0 | 1> {
   return isRecord(value) && Object.values(value).every((tick) => tick === 0 || tick === 1);
 }
 
+const KEY_FIELDS: readonly (keyof PairKey)[] = ['a', 'f', 's'];
+
 function isPair(value: unknown): value is StoredPair {
-  return isRecord(value) && typeof value.a === 'string' && typeof value.f === 'string' && typeof value.s === 'string' && isRows(value.rows);
+  return isRecord(value) && KEY_FIELDS.every((field) => typeof value[field] === 'string') && isRows(value.rows);
+}
+
+function isPicks(raw: unknown): raw is { readonly v: 1; readonly pairs: readonly StoredPair[] } {
+  return isRecord(raw) && raw.v === 1 && Array.isArray(raw.pairs) && raw.pairs.every(isPair);
 }
 
 /** The stored value checked field by field; anything else is the empty memory. */
 export function parsePicks(raw: unknown): Picks {
-  if (!isRecord(raw) || raw.v !== 1 || !Array.isArray(raw.pairs) || !raw.pairs.every(isPair)) {
-    return EMPTY_PICKS;
-  }
-  return { v: 1, pairs: raw.pairs.map((pair: StoredPair) => ({ a: pair.a, f: pair.f, s: pair.s, rows: { ...pair.rows } })) };
+  return isPicks(raw) ? { v: 1, pairs: raw.pairs.map((pair) => ({ a: pair.a, f: pair.f, s: pair.s, rows: { ...pair.rows } })) } : EMPTY_PICKS;
 }
 
 const samePair = (key: PairKey) => (pair: PairKey): boolean => pair.a === key.a && pair.f === key.f && pair.s === key.s;

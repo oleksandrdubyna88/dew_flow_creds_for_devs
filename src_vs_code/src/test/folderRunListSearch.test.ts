@@ -94,15 +94,15 @@ function provider(query: string): Provider {
 /** Terminal entry ids the tree draws under `node`, through `getChildren`, minus `skip` folders and the Trash. */
 function drawnUnder(p: Provider, node: TreeNode): string[] {
   const children = p.getChildren({ kind: 'node', accountId: 'a1', node } as TreeElement);
-  return children.flatMap((child) => {
-    if (child.kind !== 'node') {
-      return [];
-    }
-    if (child.node.type === 'folder') {
-      return child.node.name === 'skip' || isTrashFolder(child.node) ? [] : drawnUnder(p, child.node);
-    }
-    return child.node.details?.isTerminal === true ? [child.node.id] : [];
-  });
+  return children.flatMap((child) => (child.kind === 'node' ? drawnAt(p, child.node) : []));
+}
+
+function drawnAt(p: Provider, node: TreeNode): string[] {
+  return node.type === 'folder' ? drawnInFolder(p, node) : [node.id].filter(() => node.details?.isTerminal === true);
+}
+
+function drawnInFolder(p: Provider, node: TreeNode): string[] {
+  return node.name === 'skip' || isTrashFolder(node) ? [] : drawnUnder(p, node);
 }
 
 function listed(query: string): string[] {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FolderFacts, SHARED_TITLE } from '../folderRun';
+import { FolderFacts, NotRunRow, SHARED_TITLE } from '../folderRun';
 import {
   FolderScope,
   MAX_PICKER_CHARACTERS,
   MAX_PICKER_ROWS,
   PickerList,
   ScopeSource,
+  ScopedRow,
   folderRunScope,
   listedRows,
 } from '../folderRunList';
@@ -67,9 +68,19 @@ function ids(list: PickerList): string[] {
   return list.kind === 'list' ? list.rows.map((r) => r.row.id) : [];
 }
 
-function reasonOf(scope: FolderScope, id: string): string | undefined {
-  const row = scope.rows.find((r) => r.row.id === id)?.row;
-  return row?.kind === 'notRun' ? row.reason : undefined;
+/** The reason a row does not run, or `''` when it runs or is not there. */
+function reasonIn(rows: readonly ScopedRow[], id: string): string {
+  const reasons = rows.map((r) => r.row).filter((row): row is NotRunRow => row.id === id && row.kind === 'notRun');
+  return reasons.length === 0 ? '' : reasons[0].reason;
+}
+
+const reasonOf = (scope: FolderScope, id: string): string => reasonIn(scope.rows, id);
+
+/** The scoped row of `id`; a test that names a row the scope does not hold fails here. */
+function rowOf(scope: FolderScope, id: string): ScopedRow {
+  const found = scope.rows.find((r) => r.row.id === id);
+  assert.ok(found !== undefined, id);
+  return found;
 }
 
 test('the_folder_and_three_levels_of_subfolders_are_listed_in_the_order_of_the_expanded_tree', () => {
@@ -88,10 +99,10 @@ test('the_folder_and_three_levels_of_subfolders_are_listed_in_the_order_of_the_e
   ];
   const scope = scopeOf({ nodes });
   assert.deepEqual(ids(listedRows(TOP, scope)), ['e1', 'd1', 'a1', 'b1', 'a', 'z']);
-  assert.deepEqual(scope.rows.find((r) => r.row.id === 'e1')?.path, ['alpha', 'deep', 'deeper']);
-  assert.equal(scope.rows.find((r) => r.row.id === 'e1')?.row.label, 'alpha / deep / deeper / e1');
-  assert.equal(scope.rows.find((r) => r.row.id === 'a')?.row.label, undefined, 'a direct entry is named by its name alone');
-  assert.equal(scope.rows.find((r) => r.row.id === 'e1')?.parent.id, 's000');
+  assert.deepEqual(rowOf(scope, 'e1').path, ['alpha', 'deep', 'deeper']);
+  assert.equal(rowOf(scope, 'e1').row.label, 'alpha / deep / deeper / e1');
+  assert.equal(rowOf(scope, 'a').row.label, undefined, 'a direct entry is named by its name alone');
+  assert.equal(rowOf(scope, 'e1').parent.id, 's000');
 });
 
 test('a_folder_named_skip_is_left_out_with_everything_under_it_at_any_depth', () => {
@@ -175,13 +186,13 @@ test('a_terminal_entry_that_cannot_run_is_listed_with_its_reason', () => {
   const scope = scopeOf({ nodes, shellRefusal: (_name, os) => (os === 'plan9' ? 'it runs on plan9' : undefined) });
   assert.deepEqual(ids(listedRows(TOP, scope)).sort(), ['badname', 'cfg', 'ctl', 'dup1', 'dup2', 'nocmd', 'os', 'ssh']);
   assert.equal(reasonOf(scope, 'nocmd'), 'no command');
-  assert.match(reasonOf(scope, 'badname') ?? '', /cannot stand in for \{name\}/);
-  assert.match(reasonOf(scope, 'ctl') ?? '', /control character/);
-  assert.match(reasonOf(scope, 'cfg') ?? '', /config/);
+  assert.match(reasonOf(scope, 'badname'), /cannot stand in for \{name\}/);
+  assert.match(reasonOf(scope, 'ctl'), /control character/);
+  assert.match(reasonOf(scope, 'cfg'), /config/);
   assert.equal(reasonOf(scope, 'os'), 'it runs on plan9');
-  assert.match(reasonOf(scope, 'dup1') ?? '', /same name/);
-  assert.match(reasonOf(scope, 'dup2') ?? '', /same name/);
-  assert.ok((reasonOf(scope, 'ssh') ?? '').length > 0, 'a link to a missing SSH entry has its reason');
+  assert.match(reasonOf(scope, 'dup1'), /same name/);
+  assert.match(reasonOf(scope, 'dup2'), /same name/);
+  assert.ok(reasonOf(scope, 'ssh').length > 0, 'a link to a missing SSH entry has its reason');
 });
 
 test('two_rows_that_could_run_under_one_terminal_title_in_different_folders_both_stop', () => {
@@ -220,7 +231,7 @@ test('whether_a_row_can_run_does_not_depend_on_the_search', () => {
   const scope = scopeOf({ nodes });
   const list = listedRows(TOP, scope, () => [nodes[1]]);
   assert.deepEqual(ids(list), ['a']);
-  assert.match(list.kind === 'list' && list.rows[0].row.kind === 'notRun' ? list.rows[0].row.reason : '', /same name/);
+  assert.match(reasonIn(list.kind === 'list' ? list.rows : [], 'a'), /same name/);
 });
 
 test('a_skip_folder_that_the_search_finds_is_still_left_out', () => {

@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { FolderRow } from '../folderRun';
+import { ScopedRow } from '../folderRunList';
+import {
+  PICKER_DOM,
+  PickerPageState,
+  PickerRowView,
+  pickerPageScript,
+  readPickerMessage,
+  renderPickerPage,
+  rowView,
+} from '../folderRunPickerPage';
+import { TreeNode } from '../types';
+import { MiniDocument, MiniElement, MiniWindow, runFragment } from './miniDom';
+
+/**
+ * The folder run picker's page and its messages (#463, S3: D3, D4, D11). The page is the person's consent for the typed lines,
+ * so what it shows is escaped once, whole, and the page holds no entry id; what it sends back is read as untrusted input.
+ */
+
+const view = (over: Partial<PickerRowView> = {}): PickerRowView => ({
+  path: [],
+  name: 'a',
+  text: 'tmux attach -t a',
+  kind: 'run',
+  ticked: false,
+  isNew: false,
+  approved: true,
+  ssh: false,
+  ...over,
+});
+
+const state = (rows: readonly PickerRowView[], over: Partial<PickerPageState> = {}): PickerPageState => ({
+  folderName: 'sessions',
+  search: '',
+  skipped: 0,
+  uiScale: 0,
+  rows,
+  ...over,
+});
+
+const tags = (html: string): string[] => [...html.matchAll(/<\/?[a-zA-Z][^\s>/]*/g)].map((m) => m[0]);
+const between = (html: string, open: string, close: string): string => html.slice(html.indexOf(open), html.indexOf(close, html.indexOf(open)));
+
+const POLICY = /<meta http-equiv="Content-Security-Policy"\s+content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-([A-Za-z0-9_-]+)';">/;
+
+/** The page's nonce, read from the policy of the other pages; a page without that policy fails here. */
+function nonceOf(html: string): string {
+  const found = POLICY.exec(html);
+  assert.ok(found !== null, 'the policy of the other pages');
+  return found[1];
+}
+
+test('the_page_allows_only_its_own_nonced_script_and_loads_nothing', () => {
+  const one = renderPickerPage(state([view()]));
+  const n1 = nonceOf(one);
+  assert.notEqual(n1, nonceOf(renderPickerPage(state([view()]))), 'a fresh nonce per page');
+  assert.ok(one.includes(`<script nonce="${n1}">`));
+  assert.equal([...one.matchAll(/<script/g)].length, 1, 'one script, the nonced one');
+  for (const absent of ['src=', 'href=', '<link', '<img', '<iframe']) {
+    assert.ok(!one.includes(absent), absent);
+  }
+});
+
+const HOSTILE = ['<img src=x onerror=alert(1)>', '</script><script>alert(1)</script>', '</pre><b>x</b>', `"'`, '&lt;'];
+
+test('a_hostile_folder_name_entry_name_line_or_reason_adds_no_tag_to_the_page', () => {
+  const plain = renderPickerPage(state([view({ path: ['p'] }), view({ kind: 'notRun', text: 'no command' })], { folderName: 'f', search: 'q' }));
+  for (const bad of HOSTILE) {
+    const page = renderPickerPage(state([view({ name: bad, text: bad, path: [bad] }), view({ kind: 'notRun', name: bad, text: bad })], { folderName: bad, search: bad }));
+    assert.deepEqual(tags(page), tags(plain), bad);
+  }
+  assert.ok(tags(plain).includes('<details') && tags(plain).includes('<pre'), 'the plain page is a page: the comparison has something to compare');
+  assert.ok(renderPickerPage(state([view({ text: HOSTILE[0] })])).includes('&lt;img src=x onerror=alert(1)&gt;'), 'the hostile text is on the page, as text');
+});
+
+test('a_line_break_or_a_bidi_control_in_a_name_or_a_line_is_drawn_as_a_visible_escape', () => {
+  const page = renderPickerPage(state([view({ name: 'a\nb', text: 'echo hi\r\nrm -rf ~ ‮' })]));
+  assert.ok(page.includes('a\\u000ab'), 'the name');
+  assert.ok(page.includes('echo hi\\u000d\\u000arm -rf ~ \\u202e'), 'the line');
+  assert.ok(!page.includes('‮'));
+});
+
+test('a_line_of_five_thousand_characters_is_on_the_page_whole', () => {
+  const line = `run ${'x'.repeat(5000)} end`;
+  assert.ok(renderPickerPage(state([view({ text: line })])).includes(line));
+});
+
+const scoped = (id: string, name: string, row: Partial<FolderRow> = {}): ScopedRow => ({
+  row: { kind: 'run', id, name, line: `tmux attach -t ${name}`, details: { id, name, isSshEnabled: false }, ...row } as FolderRow,
+  parent: { id: 'f', name: 'sessions', type: 'folder', parentId: null } as TreeNode,
+  path: [],
+});
+
+test('two_different_lists_give_the_same_script_and_the_page_holds_no_entry_id', () => {
+  const script = (html: string): string => between(html, '<script', '</script>').replace(/nonce="[^"]+"/, '');
+  const a = renderPickerPage(state([rowView(scoped('ENTRY-ID-SENTINEL-1', 'one'), { ticked: true, isNew: false }, true)]));
+  const b = renderPickerPage(state([rowView(scoped('ENTRY-ID-SENTINEL-2', 'two'), { ticked: false, isNew: true }, false), view({ name: 'three' })]));
+  assert.equal(script(a), script(b));
+  assert.ok(a.includes('tmux attach -t one'), 'the row did reach the page');
+  assert.ok(!a.includes('ENTRY-ID-SENTINEL') && !b.includes('ENTRY-ID-SENTINEL'));
+});
+
+test('every_row_is_collapsed_at_first_and_a_row_that_cannot_run_has_no_checkbox_and_shows_its_reason', () => {
+  const page = renderPickerPage(state([view({ ticked: true, approved: false }), view({ kind: 'notRun', name: 'b', text: 'no command' })]));
+  assert.ok(page.includes('<details '), 'the rows are details blocks');
+  assert.ok(!/<details[^>]*\sopen[\s>=]/.test(page), 'no row is open when the page is made');
+  assert.equal(page.match(/type="checkbox"/g)?.length, 1);
+  assert.ok(page.includes('no command'));
+});
+
+test('a_new_row_carries_the_word_new_and_the_arrival_colour', () => {
+  const page = renderPickerPage(state([view({ isNew: true }), view({ name: 'b' })]));
+  assert.ok(page.includes('var(--vscode-credSshManager-newArrival'));
+  assert.equal(page.match(/class="row isNew"/g)?.length, 1);
+  assert.equal(page.match(/>new</g)?.length, 1);
+});
+
+test('the_closing_button_is_on_the_page_only_when_a_listed_row_has_a_terminal_open', () => {
+  assert.ok(!renderPickerPage(state([view()])).includes(`id="${PICKER_DOM.closeRun}"`));
+  assert.ok(renderPickerPage(state([view(), view({ kind: 'open', name: 'b' })])).includes(`id="${PICKER_DOM.closeRun}"`));
+});
+
+test('the_rendered_page_holds_every_id_and_class_the_script_asks_for', () => {
+  const page = renderPickerPage(state([view(), view({ kind: 'open', name: 'b' })]));
+  const script = pickerPageScript();
+  for (const [key, value] of Object.entries(PICKER_DOM)) {
+    assert.ok(script.includes(value), `the script reads ${key}`);
+    const held = key.endsWith('Class') ? new RegExp(`class="[^"]*\\b${value}\\b`) : new RegExp(`id="${value}"`);
+    assert.match(page, held, key);
+  }
+});
+
+// ---- the script, RUN over a document built from PICKER_DOM ------------------------------------------------------------
+
+interface Page {
+  readonly document: MiniDocument;
+  readonly window: MiniWindow;
+  readonly posted: unknown[];
+  readonly ticks: MiniElement[];
+  readonly items: MiniElement[];
+  readonly heads: MiniElement[];
+  readonly button: (id: string) => MiniElement;
+}
+
+/** `rows`: one per row, `undefined` for a row that cannot run (no checkbox, no details). */
+function scriptPage(rows: readonly ({ approved: boolean; open?: boolean; ticked?: boolean } | undefined)[], withClosing = true): Page {
+  const document = new MiniDocument();
+  Object.assign(document, { body: document.root });
+  const root = document.place(PICKER_DOM.root, 'main');
+  const ticks: MiniElement[] = [];
+  const items: MiniElement[] = [];
+  const heads: MiniElement[] = [];
+  rows.forEach((row, i) => {
+    if (row === undefined) {
+      return;
+    }
+    const tick = document.place('', 'input', root);
+    tick.className = PICKER_DOM.tickClass;
+    tick.dataset.row = String(i);
+    tick.checked = row.ticked === true;
+    const item = document.place('', 'details', root);
+    item.className = PICKER_DOM.itemClass;
+    item.dataset.row = String(i);
+    item.dataset.approved = row.approved ? '1' : '0';
+    item.dataset.open = row.open === true ? '1' : '0';
+    const head = document.place('', 'summary', item);
+    head.className = PICKER_DOM.headClass;
+    head.dataset.row = String(i);
+    ticks.push(tick);
+    items.push(item);
+    heads.push(head);
+  });
+  const ids = [PICKER_DOM.run, PICKER_DOM.cancel, PICKER_DOM.checkAll, PICKER_DOM.uncheckAll, PICKER_DOM.expandAll, PICKER_DOM.collapseAll];
+  ids.forEach((id) => document.place(id, 'button', root));
+  if (withClosing) {
+    document.place(PICKER_DOM.closeRun, 'button', root);
+  }
+  document.place(PICKER_DOM.count, 'span', root);
+  const posted: unknown[] = [];
+  const window = new MiniWindow();
+  runFragment(pickerPageScript(), document, [], posted, window);
+  const button = (id: string): MiniElement => document.getElementById(id) as MiniElement;
+  return { document, window, posted, ticks, items, heads, button };
+}
+
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const key = (name: string, extra: object = {}) => ({ key: name, preventDefault: () => undefined, ...extra });
+
+test('run_posts_the_indices_of_the_ticked_rows_in_order_and_which_button_was_pressed', () => {
+  const page = scriptPage([{ approved: true }, undefined, { approved: true, ticked: true }, { approved: true, open: true }]);
+  // `ticks` holds the rows that have a checkbox: rows 0, 2 (ticked by the page) and 3.
+  page.ticks[0].checked = true;
+  page.ticks[0].fire('change');
+  page.button(PICKER_DOM.run).fire('click');
+  assert.deepEqual(plain(page.posted), [{ type: 'run', rows: [0, 2], closing: false }]);
+  const closing = scriptPage([{ approved: true, open: true, ticked: true }]);
+  closing.button(PICKER_DOM.closeRun).fire('click');
+  assert.deepEqual(plain(closing.posted), [{ type: 'run', rows: [0], closing: true }]);
+});
+
+test('ticking_a_row_whose_line_is_not_approved_opens_it_and_it_cannot_be_closed_while_it_is_ticked', () => {
+  const page = scriptPage([{ approved: false }, { approved: true }]);
+  page.ticks[0].checked = true;
+  page.ticks[0].fire('change');
+  assert.equal(page.items[0].open, true, 'a line not approved opens when its row is ticked');
+  page.items[0].open = false;
+  page.items[0].fire('toggle');
+  assert.equal(page.items[0].open, true, 'and it reopens while ticked');
+  page.ticks[1].checked = true;
+  page.ticks[1].fire('change');
+  assert.equal(page.items[1].open, false, 'an approved line stays collapsed');
+  page.ticks[0].checked = false;
+  page.ticks[0].fire('change');
+  page.items[0].open = false;
+  page.items[0].fire('toggle');
+  assert.equal(page.items[0].open, false, 'unticked, it may close');
+  page.ticks[0].checked = true;
+  page.ticks[0].fire('change');
+  page.button(PICKER_DOM.collapseAll).fire('click');
+  assert.equal(page.items[0].open, true, 'Collapse all keeps it open');
+});
+
+test('check_all_ticks_every_row_that_has_a_checkbox_and_opens_the_ones_not_approved', () => {
+  const page = scriptPage([{ approved: true }, undefined, { approved: false }]);
+  page.button(PICKER_DOM.checkAll).fire('click');
+  assert.deepEqual(page.ticks.map((t) => t.checked), [true, true]);
+  assert.deepEqual(page.items.map((i) => i.open), [false, true]);
+  page.button(PICKER_DOM.uncheckAll).fire('click');
+  assert.deepEqual(page.ticks.map((t) => t.checked), [false, false]);
+  page.button(PICKER_DOM.expandAll).fire('click');
+  assert.deepEqual(page.items.map((i) => i.open), [true, true]);
+});
+
+test('run_is_off_with_nothing_ticked_and_the_closing_button_is_off_without_a_ticked_open_row', () => {
+  const page = scriptPage([{ approved: true }, { approved: true, open: true }]);
+  assert.equal(page.button(PICKER_DOM.run).disabled, true);
+  assert.equal(page.button(PICKER_DOM.closeRun).disabled, true);
+  page.ticks[0].checked = true;
+  page.ticks[0].fire('change');
+  assert.equal(page.button(PICKER_DOM.run).disabled, false);
+  assert.equal(page.button(PICKER_DOM.closeRun).disabled, true);
+  page.ticks[1].checked = true;
+  page.ticks[1].fire('change');
+  assert.equal(page.button(PICKER_DOM.closeRun).disabled, false);
+  assert.match(page.button(PICKER_DOM.count).textContent, /2 of 2/);
+  page.button(PICKER_DOM.run).fire('click');
+  page.button(PICKER_DOM.run).fire('click');
+  assert.equal(page.posted.length, 1, 'a second press sends nothing');
+  assert.equal(page.button(PICKER_DOM.run).disabled, true);
+});
+
+test('escape_posts_cancel_and_ctrl_enter_does_what_run_does', () => {
+  const page = scriptPage([{ approved: true, ticked: true }]);
+  page.document.getElementById(PICKER_DOM.root)?.fire('keydown', key('Enter', { ctrlKey: true }));
+  assert.deepEqual(plain(page.posted), [{ type: 'run', rows: [0], closing: false }]);
+  const other = scriptPage([{ approved: true, ticked: true }]);
+  other.document.getElementById(PICKER_DOM.root)?.fire('keydown', key('Escape'));
+  assert.deepEqual(plain(other.posted), [{ type: 'cancel' }]);
+  other.button(PICKER_DOM.cancel).fire('click');
+  assert.equal(other.posted.length, 1);
+});
+
+test('the_arrow_keys_move_between_rows_and_open_and_close_one', () => {
+  const page = scriptPage([{ approved: true }, { approved: true }]);
+  const root = page.document.getElementById(PICKER_DOM.root) as MiniElement;
+  root.fire('keydown', key('ArrowDown', { target: page.heads[0] }));
+  assert.equal(page.heads[1].focused, true);
+  root.fire('keydown', key('ArrowUp', { target: page.heads[1] }));
+  assert.equal(page.heads[0].focused, true);
+  root.fire('keydown', key('ArrowRight', { target: page.heads[0] }));
+  assert.equal(page.items[0].open, true);
+  root.fire('keydown', key('ArrowLeft', { target: page.heads[0] }));
+  assert.equal(page.items[0].open, false);
+});
+
+test('the_only_message_listener_takes_a_finite_ui_scale_and_ignores_every_other_message', () => {
+  const page = scriptPage([{ approved: true }]);
+  const body = page.document.root;
+  page.window.deliver({ type: 'run', rows: [0], closing: false });
+  page.window.deliver({ type: 'uiScale', px: Number.NaN, label: 'x' });
+  page.window.deliver('text');
+  assert.equal(body.style.fontSize, undefined);
+  assert.equal(page.posted.length, 0, 'a message from outside starts nothing');
+  assert.equal(page.ticks[0].checked, false);
+  page.window.deliver({ type: 'uiScale', px: 15, label: '+2' });
+  assert.equal(body.style.fontSize, '15px');
+});
+
+// ---- the message reader -------------------------------------------------------------------------------------------
+
+const CAN_RUN = [true, false, true];
+
+test('a_run_message_is_read_only_with_exactly_its_keys_and_valid_indices', () => {
+  assert.deepEqual(readPickerMessage({ type: 'run', rows: [2, 0], closing: true }, CAN_RUN), { type: 'run', rows: [0, 2], closing: true });
+  const refused: readonly unknown[] = [
+    { type: 'run', rows: [0], closing: false, line: 'x' },
+    { type: 'run', rows: [], closing: false },
+    { type: 'run', rows: [-1], closing: false },
+    { type: 'run', rows: [3], closing: false },
+    { type: 'run', rows: [0, 0], closing: false },
+    { type: 'run', rows: [0.5], closing: false },
+    { type: 'run', rows: ['0'], closing: false },
+    { type: 'run', rows: [1], closing: false },
+    { type: 'run', rows: [0, 2, 0, 2], closing: false },
+    { type: 'run', rows: [0], closing: 'yes' },
+    { type: 'run', rows: [0] },
+    { type: 'run', rows: '0', closing: false },
+  ];
+  for (const message of refused) {
+    assert.equal(readPickerMessage(message, CAN_RUN), undefined, JSON.stringify(message));
+  }
+});
+
+test('cancel_and_zoom_are_read_and_any_other_type_null_or_a_string_is_refused', () => {
+  assert.deepEqual(readPickerMessage({ type: 'cancel' }, CAN_RUN), { type: 'cancel' });
+  assert.deepEqual(readPickerMessage({ type: 'zoom', delta: 1, field: '' }, CAN_RUN), { type: 'zoom', delta: 1 });
+  assert.deepEqual(readPickerMessage({ type: 'zoom', delta: -1 }, CAN_RUN), { type: 'zoom', delta: -1 });
+  for (const message of [null, undefined, 'run', [], { type: 'cancel', rows: [0] }, { type: 'zoom', delta: 1, field: '', x: 1 }, { type: 'zoom', delta: 1, field: 2 }, { type: 'open' }, {}]) {
+    assert.equal(readPickerMessage(message, CAN_RUN), undefined, JSON.stringify(message) ?? 'undefined');
+  }
+});
