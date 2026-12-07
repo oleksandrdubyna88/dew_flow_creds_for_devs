@@ -10,7 +10,9 @@
    (T9) and one in `bridgedRun.test.ts`.
 2. **DONE 2026-12-06. A `pwsh` whose version cannot be read.** `hostShell.nativeArgumentMode` is `legacy` | `current` | `unknown`; unknown
    refuses a line that depends on the mode (`unknownPowerShellSentence`) on the Run-with-Secrets and ssh roads. The version of a bare `pwsh`
-   of the profile is probed (`pwshVersion.pwshVersionOfShell`). Tests T11.
+   of the profile is probed (`pwshVersion.pwshVersionOfShell`). Tests T11. **Superseded 2026-12-07** (code gate item 4): every PowerShell is
+   `legacy` for this question, because a profile can set `$PSNativeCommandArgumentPassing` back to `Legacy`; `pwshVersion.ts` and the unknown
+   mode are removed; T19 replaces T6/T11.
 3. **DONE 2026-12-06. WSL window: `/bin/sh` not probed.** A terminal that ends with a failure code soon after it opens says which
    distribution and which shell, with *Retry* (`composedStartWatch.ts`, `wslShellStart.ts`). Tests T10.
 4. **DONE 2026-12-06. The reserved-name list was a deny list.** Env bindings: allow rule `envBinding.isBindableEnvName` (default `ENV_…`
@@ -80,3 +82,20 @@ The behaviour hunk was reverted with the tests kept (script `red2.sh`), the file
   PR #445 lands, `whyNoLine` in `sshCommand.ts` should name this case too.
 - A window on another computer keeps its default profile as the reader of a typed line, and `typedLine`'s PowerShell 5.1 check
   reads it (`sshRoadFolder.test.ts` `a_typed_line_refusal_cleans_the_row...` now uses such a window).
+
+## Code gate of 2026-12-07 (five findings, all verified by reading, done on this branch)
+
+1. **tar and pwsh through the one launcher** (019c017d): `unpackArchive` uses `runBounded` (timeout, tree kill via `childKill`); the pwsh probe is removed by item 4. Tests T16.
+2. **chmod failure surfaced** (019c017d): `makeExecutable` throws "could not make <file> executable (<reason>); the install did not finish". Test T17.
+3. **BLOCKING, cmd.exe on the bridged laptop road** (082834a7): `commandReaderRefusal` is the one check of both reference-resolving roads, asked before `resolvedRefs` and before any spawn. Sweep: references are resolved in exactly two places, `runCommands.resolvedRefs` and `bridgedRun.resolvedRefs` (both call `resolveSecretRefs`); the agent's `creds_run` for a script and the remote (`runSecretsOverSsh`) roads read a POSIX shell by construction (`posixReferenceRefusal`). Test T18.
+4. **pwsh Legacy mode** (082834a7): chosen, "every PowerShell is legacy", because forcing the mode would have to be done in every terminal a typed line reaches and a profile or a later line can undo it; the cost is that a secret with a `"` is refused for PowerShell 7.3+ too, with a sentence that says what to change. Tests T19, T11, T3.
+5. **Refused stored bindings kept on save** (3fb98b09): see the CHANGELOG. Tests T20.
+
+Also found: `npm run lint` (a CI gate) failed on 34 functions added by earlier commits of this branch; fixed with explicit disables (772bb047). Earlier batches ran the test suite but not lint.
+
+### Red evidence of the code gate (script `red4.sh`, hunk reverted, tests kept)
+
+- **1+2:** `T17 a chmod that fails is reported ...` fails with the swallowing version; with the old `execFile` tar, `T16 a tar that does not finish ...` never returns (a fifo as the archive blocked past a 120 s outer timeout; the bounded version stops at 400 ms).
+- **3:** `T18 S4-9c: a line the laptop would run in cmd.exe is refused before any reference is read ...`.
+- **4:** `T19 every PowerShell reads a native argument as the legacy one ...`, `T11 typedLine_refuses_a_double_quote_for_every_PowerShell ...`, `T3 powershell a_value_a_legacy_parse_would_split ...`.
+- **5:** `T20 an old entry with refused stored bindings ...`, `T20 a refused name typed NOW ...`.
