@@ -289,6 +289,20 @@ distribution (5) — the Linux `creds` reads only the pointer at its current con
 a cross-editor lock (8) — the gap is two bounded `wsl.exe` steps on a person's own click, and a lock file inside the
 distribution would be a second contract the reader does not know.
 
+**Whole-plan re-review (2026-12-07, after the PR #465 review's `~/.config` copy — the second change after approval):
+`proceed`, 1 of 2 reviewers** (the other was rate-limited). The first session had reached Done, so each document
+got its own fresh session, opened on a local alias branch at the same commit. This document (session `692d1bd3`),
+three findings, all rejected: a cross-editor lock (a re-raise of code finding 8, same reason); keeping every pointer
+location after the config home changes (an old pointer still names the extension's real `creds.exe`, and once that
+moves the reader reports it missing instead of running anything; keeping them would need per-pointer contents);
+a live writer-reader check (deferred by Q3). The parent plan (session `0b8f5e68`), five findings, all rejected: four
+belong to epics not built here and are **carried to E3's stories**, which must answer them — recovery when the
+update is killed between its two renames (§5.1); a recorded distribution that is unreachable while the binary moves,
+across a restart (§5.5); an earlier `creds.exe` on PATH reading as shadowed, not on PATH (§5.3); two profiles
+verifying and replacing the shared install at once (§5.1). The fifth — recording what a distribution held before
+setup — is out of proportion: the Linux half is the published one-liner's own file, and Remove names the exact
+paths in a modal and keeps both files when a pointer names another binary.
+
 ## 9. Not in E2
 
 - No profile edit, no `sudo`, no root-owned file, no change to the person's MCP client config.
