@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 import {
   CredsAction,
@@ -14,7 +13,7 @@ import {
   entryPathIn,
   ridFor,
 } from './credsInstall';
-import { unpackArchive } from './archiveExtract';
+import { makeExecutable, unpackArchive } from './archiveExtract';
 import { latestRelease } from './githubReleases';
 
 /**
@@ -146,7 +145,7 @@ async function download(
     const target = binaryPath(host, product, rid);
     await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(host.storage, 'bin'));
     await vscode.workspace.fs.copy(extracted, target, { overwrite: true });
-    await makeExecutable(target);
+    await makeExecutable(target.fsPath);
     return target;
   } finally {
     await vscode.workspace.fs.delete(scratch, { recursive: true, useTrash: false });
@@ -189,21 +188,6 @@ async function publishedSum(sumUrl: string): Promise<string | undefined> {
 /** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for; the system's own, by absolute path (`archiveExtract`). */
 function extract(archive: vscode.Uri, into: vscode.Uri): Promise<void> {
   return unpackArchive(archive.fsPath, into.fsPath);
-}
-
-/**
- * The executable bit, which the archive carries and the copy does not.
- *
- * <p>`workspace.fs.copy` writes the bytes and not the mode, so a Linux install that skipped this
- * would land a file the person cannot run — and the error a shell gives for that names the file
- * rather than the reason.</p>
- */
-async function makeExecutable(target: vscode.Uri): Promise<void> {
-  if (process.platform === 'win32') {
-    return;
-  }
-  // No process at all: the mode is set by the runtime, so no `chmod` of a `PATH` entry can answer (CWE-426).
-  await fs.promises.chmod(target.fsPath, 0o755).catch(() => undefined);
 }
 
 /** What the menu should say and offer, for this product on this machine. */

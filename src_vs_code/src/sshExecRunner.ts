@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { MAX_STREAM_BYTES } from './brokerProtocol';
 import { notStarted } from './requestLife';
 import { spawnProgram } from './programLookup';
+import { killChild } from './childKill';
 
 /**
  * Running one `ssh` for an agent. The part that cannot be unit tested honestly
@@ -20,8 +21,6 @@ import { spawnProgram } from './programLookup';
  * `shell` on Windows for `.cmd` shims. `ssh` is a native binary; it needs no
  * shell, and adding one would reopen local injection.</p>
  */
-
-const KILL_GRACE_MS = 2_000;
 
 export interface SshExecOptions {
   env: NodeJS.ProcessEnv;
@@ -157,11 +156,8 @@ export function runBounded(
     let timedOut = false;
     let settled = false;
 
-    const kill = (): void => {
-      child.kill('SIGTERM');
-      const escalate = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
-      (escalate as unknown as { unref?: () => void }).unref?.();
-    };
+    // The whole tree, then SIGTERM, then SIGKILL (`childKill`): a child started through a shell has the real program as a grandchild.
+    const kill = (): void => killChild(child, { tree: shell });
 
     const timer = setTimeout(() => {
       timedOut = true;
