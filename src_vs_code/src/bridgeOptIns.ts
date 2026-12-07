@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { replaceFileSync } from './replaceFile';
 
 /**
  * The bridges the person opened and did not Close (change 11.1, the 72-hour slice, S2, D8): after a window reload or a reboot they come
@@ -58,17 +59,10 @@ export class BridgeOptIns {
   }
 
   private write(list: readonly OptIn[]): void {
-    const temp = `${this.file}.${process.pid}.tmp`;
     try {
-      fs.writeFileSync(temp, JSON.stringify(list), { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      replaceFileSync(this.file, JSON.stringify(list), (problem) => this.warn(`the list of bridges to restore: ${problem}`));
     } catch (error) {
       this.warn(`the list of bridges to restore could not be written: ${(error as Error).message}`);
-      try {
-        fs.rmSync(temp, { force: true });
-      } catch {
-        // the folder itself is not there or not a folder: there is no temp file to remove
-      }
     }
   }
 }

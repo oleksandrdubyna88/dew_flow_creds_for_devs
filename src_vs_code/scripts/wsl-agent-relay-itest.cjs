@@ -143,7 +143,7 @@ function startAgent(parsed, socketPath, onAsk) {
     ],
     confirm: () => {
       onAsk();
-      return Promise.resolve(true);
+      return Promise.resolve({}); // the gate's yes is an approval object (#270); `true` would be refused
     },
     log: () => undefined,
   });

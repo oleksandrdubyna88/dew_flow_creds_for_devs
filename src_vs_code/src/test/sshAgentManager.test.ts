@@ -397,8 +397,8 @@ test('L18 the prompt says any process running as you signs without asking while 
   assert.match(w.dialogs[0], /any process running as you that reaches this agent/, 'who signs without asking while a window is open');
   assert.match(
     w.dialogs[0],
-    /Locking the vault in this VS Code window ends every window, and so does "Ask for Every Use Again" on the key's row\./,
-    'what ends it, and in which window',
+    /Locking the vault in any VS Code window of this profile ends every window; "Ask for Every Use Again" on the key's row ends this key's windows in this VS Code window\./,
+    'what ends it, and how far each reaches (#270)',
   );
 });
 

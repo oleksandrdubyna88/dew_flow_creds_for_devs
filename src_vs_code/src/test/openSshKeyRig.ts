@@ -192,6 +192,42 @@ export function rsaKeyWithNumbers(numbers: RsaNumbers): RigKey {
   return { type: 'rsa', sshName: FACTS.rsa.sshName, pem: '', jwk, publicBlob: publicBlobOf('rsa', jwk) };
 }
 
+const bitLength = (value: bigint): number => value.toString(2).length;
+
+/** A prime of `bits` bits, generated now. */
+export const primeOf = (bits: number): bigint => crypto.generatePrimeSync(bits, { bigint: true });
+
+/** The numbers of an RSA key Node generates now. */
+export const generatedNumbers = (options: { modulusLength: number; publicExponent?: number }): RsaNumbers =>
+  rsaNumbersOf(crypto.generateKeyPairSync('rsa', options).privateKey.export({ format: 'jwk' }) as PrivateJwk);
+
+/** The numbers of the nearest odd exponent, from `from` in steps of `step`, that has an inverse for these primes. */
+export function numbersNear(p: bigint, q: bigint, from: bigint, step: bigint): RsaNumbers {
+  for (let e = from; ; e += step) {
+    const numbers = rsaNumbersFor(p, q, e);
+    if (numbers !== undefined) {
+      return numbers;
+    }
+  }
+}
+
+/**
+ * A generated key with another private exponent of its own: the first one past the modulus, `d + k·lcm(p−1, q−1)`.
+ * Only a key where that exponent is no longer than the modulus is taken — OpenSSL signs with such a one, and refuses a
+ * longer one by itself, so only this case shows the reader's rule.
+ */
+export function exponentPastModulus(): RsaNumbers {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const key = generatedNumbers({ modulusLength: 1024 });
+    const lambda = rsaLambda(key.p, key.q);
+    const beyond = key.d + ((key.n - key.d) / lambda + 1n) * lambda;
+    if (bitLength(beyond) === bitLength(key.n)) {
+      return { ...key, d: beyond };
+    }
+  }
+  throw new Error('no generated key in 40 had a further private exponent as long as its modulus');
+}
+
 /** The private fields of one key as the format orders them, each replaceable by `over`. */
 export function privateFields(key: RigKey, over: Record<string, Buffer> = {}): Buffer {
   const j = key.jwk;
@@ -314,9 +350,9 @@ export function rigFile(key: RigKey, parts: ContainerParts = {}): string {
   return armour(container(key, parts));
 }
 
-/** The base64 body of an armoured text, without its whitespace. */
+/** The base64 body of an armoured text — OpenSSH or PEM — without its armour lines and whitespace. */
 export function bodyOf(text: string): string {
-  return text.replace(BEGIN, '').replace(END, '').replace(/\s+/g, '');
+  return text.replace(/-----(?:BEGIN|END) [A-Z ]+-----/g, '').replace(/\s+/g, '');
 }
 
 // The PATH lookup is on purpose: the PATH's ssh-keygen is the tool a person's key came from. `more` is added to the environment.

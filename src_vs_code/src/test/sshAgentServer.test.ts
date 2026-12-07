@@ -18,11 +18,10 @@ import {
   keyFingerprintOf,
 } from '../sshAgentProtocol';
 import { AgentKey, MAX_PIPELINED_REPLIES, SshAgentServer, agentSocketPath } from '../sshAgentServer';
-import { parseSshPrivateKey } from '../sshKeyParse';
-import { signForAgent } from '../sshAgentSign';
 import { HOSTBOUND_METHOD, userauth } from './sshUserauth';
 import { askOnOneSocket, signRequestFor } from './sshAgentClient';
-import { keyMaterialLogged, watchLogs, watchSecret } from './sshAgentWorld';
+import { harness, newKey } from './sshAgentServerRig';
+import { keyMaterialLogged } from './sshAgentWorld';
 import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
@@ -34,92 +33,7 @@ after(() => scope.close());
  * what `ssh` does, without needing `ssh` on the machine running the suite.
  */
 
-function newKey(name: string): { key: AgentKey; publicKey: crypto.KeyObject } {
-  const pem = watchSecret(
-    crypto
-      .generateKeyPairSync('ed25519', {
-        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-        publicKeyEncoding: { type: 'spki', format: 'pem' },
-      })
-      .privateKey.toString(),
-  );
-  const parsed = parseSshPrivateKey(pem, name);
-  assert.equal(parsed.ok, true);
-  const inner = (parsed as { ok: true; key: { publicBlob: Buffer; fingerprint: string; key: crypto.KeyObject } }).key;
-  return {
-    publicKey: crypto.createPublicKey(inner.key),
-    key: {
-      entityId: `e-${name}`,
-      name,
-      fingerprint: inner.fingerprint,
-      identity: { publicBlob: inner.publicBlob, comment: name },
-      sign: (data, flags) => signForAgent(inner as never, data, flags),
-    },
-  };
-}
-
-interface Harness {
-  server: SshAgentServer;
-  request(payload: Buffer): Promise<Buffer>;
-  logs: string[];
-  dispose(): void;
-}
-
-async function harness(
-  keys: AgentKey[],
-  confirm: (key: AgentKey, purpose: SignPurpose, signal: AbortSignal, flags: number) => Promise<boolean> = () => Promise.resolve(true),
-  /** Runs before a line is kept — a sink that throws is how a test reaches the code around `log`. */
-  beforeLog: (message: string) => void = () => undefined,
-): Promise<Harness> {
-  const dir = ownedDir(scope, 'agent', { parent: shortSocketRoot() });
-  const socketPath =
-    process.platform === 'win32'
-      ? `\\\\.\\pipe\\creds-agent-test-${process.pid}-${Math.floor(process.hrtime()[1])}`
-      : path.join(dir, 'agent.sock');
-  const logs = watchLogs([]);
-  const server = new SshAgentServer({
-    socketPath,
-    keys: () => keys,
-    confirm: (key, purpose, _data, signal, flags) => confirm(key, purpose, signal, flags),
-    log: (message) => {
-      beforeLog(message);
-      logs.push(message);
-    },
-  });
-  await server.listen();
-
-  const request = (payload: Buffer): Promise<Buffer> =>
-    new Promise((resolve, reject) => {
-      const socket = net.createConnection(socketPath);
-      const reader = new FrameReader();
-      const timer = setTimeout(() => {
-        socket.destroy();
-        reject(new Error('the agent did not answer'));
-      }, 5_000);
-      socket.on('connect', () => socket.write(encodeFrame(payload)));
-      socket.on('data', (chunk: Buffer) => {
-        const frames = reader.push(chunk);
-        if (frames.length > 0) {
-          clearTimeout(timer);
-          socket.end();
-          resolve(frames[0]);
-        }
-      });
-      socket.on('error', (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
-
-  return {
-    server,
-    request,
-    logs,
-    dispose: () => {
-      server.dispose();
-    },
-  };
-}
+// The key and the server on a real socket are `sshAgentServerRig.ts` (shared with `sshAgentServerOrigin.test.ts`, #271).
 
 test('the agent lists the keys it holds, with their comments', async () => {
   const a = newKey('prod key');
@@ -330,6 +244,110 @@ test('a key replaced inside the covered-window path is refused: the check is aft
 
     assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_FAILURE);
     assert.equal(old.signed() + reloaded.signed(), 0, 'neither object signed');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V1 the gate is asked once more in the step of the signature: its "no" answers FAILURE and nothing is signed (#270)', async () => {
+  // A window covered the request, and the vault was locked — in this VS Code window or another — before the signature
+  // was made. `confirm` already said yes; the last word is asked after it and after the key check, about the APPROVAL
+  // `confirm` gave — the very object, so the gate knows the request without comparing bytes.
+  const a = newKey('prod key');
+  const counted = countingCopy(a.key);
+  const order: string[] = [];
+  const approval = { of: 'this one request' };
+  const h = await harness(
+    [counted.key],
+    () => {
+      order.push('confirm');
+      return Promise.resolve(approval);
+    },
+    undefined,
+    (key, asked) => {
+      order.push(`stillAllowed:${key.name}:${asked === approval}`);
+      return false;
+    },
+  );
+  try {
+    const reply = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('bytes a covered request wants signed')));
+
+    assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_FAILURE);
+    assert.equal(counted.signed(), 0, 'the key signed');
+    assert.deepEqual(order, ['confirm', 'stillAllowed:prod key:true'], 'asked once, after the answer, about this request\'s own approval');
+    assert.match(h.logs.join('\n'), /REFUSED a signature with "prod key" — the vault was locked before the signature was made/);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V1b a last word of "yes" signs, and a refusal by the person never reaches it', async () => {
+  const a = newKey('prod key');
+  const answers = [true, false];
+  let asked = 0;
+  const h = await harness(
+    [a.key],
+    () => Promise.resolve(answers.shift() === true),
+    undefined,
+    () => {
+      asked += 1;
+      return true;
+    },
+  );
+  try {
+    const signed = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('one')));
+    const refused = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('two')));
+
+    assert.equal(new ByteReader(signed).readByte(), SSH_AGENT_SIGN_RESPONSE);
+    assert.equal(new ByteReader(refused).readByte(), SSH_AGENT_FAILURE);
+    assert.equal(asked, 1, 'only the allowed request is asked about again');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V1c a gate\'s answer that is not an approval — `true`, a number, a string, `null`, `false` — signs nothing', async () => {
+  // The gate's yes is an OBJECT, handed back at the last check. A gate that answers anything else has no request the
+  // last check could know again, so the server refuses instead of signing what it could not ask about.
+  const a = newKey('prod key');
+  const counted = countingCopy(a.key);
+  const answers: unknown[] = [1, 'yes', null, false, undefined];
+  const h = await harness([counted.key], () => Promise.resolve(answers.shift()));
+  try {
+    for (let i = 0; i < 5; i += 1) {
+      const reply = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from(`request ${i}`)));
+      assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_FAILURE);
+    }
+    assert.equal(counted.signed(), 0, 'the key signed');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('V2 nothing of this process runs between the last check and the signature: no promise job, no tick', async () => {
+  // What the last check promises rests on it: a lock THIS window hears after the check cannot be acted on before the
+  // signature — and an `await` put between the two would make a gap in which this window's own lock is missed.
+  const a = newKey('prod key');
+  const order: string[] = [];
+  const key: AgentKey = {
+    ...a.key,
+    sign: (data, flags) => {
+      order.push('sign');
+      return a.key.sign(data, flags);
+    },
+  };
+  const h = await harness([key], undefined, undefined, () => {
+    queueMicrotask(() => order.push('a promise job'));
+    process.nextTick(() => order.push('a tick'));
+    order.push('the last check');
+    return true;
+  });
+  try {
+    const reply = await h.request(signRequestFor(a.key.identity.publicBlob, Buffer.from('data')));
+
+    assert.equal(new ByteReader(reply).readByte(), SSH_AGENT_SIGN_RESPONSE);
+    assert.deepEqual(order.slice(0, 2), ['the last check', 'sign'], 'something ran between the last check and the signature');
+    assert.equal(order.length, 4, JSON.stringify(order));
   } finally {
     h.dispose();
   }
@@ -655,7 +673,7 @@ test('the keys are re-read per request, so unloading one takes effect at once', 
   const server = new SshAgentServer({
     socketPath,
     keys: () => keys,
-    confirm: () => Promise.resolve(true),
+    confirm: () => Promise.resolve({}),
     log: () => undefined,
   });
   await server.listen();

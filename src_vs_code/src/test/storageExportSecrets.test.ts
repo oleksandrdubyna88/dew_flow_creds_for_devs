@@ -112,7 +112,8 @@ async function protectedVault(): Promise<import('../storageManager').StorageMana
 
 test('a protected entry exports its OPENED values and its login and URL once the door has let it in', async () => {
   const storage = await protectedVault();
-  (require('../pinSession') as typeof import('../pinSession')).grantPin(world.ACCOUNT, 'c1', world.PIN);
+  const pins = require('../pinSession') as typeof import('../pinSession');
+  pins.grantPin(world.ACCOUNT, 'c1', world.PIN, pins.pinEpoch());
 
   const out = await storage.exportSecretsFor(world.ACCOUNT, ['c1']);
 

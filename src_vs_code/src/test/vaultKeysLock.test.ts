@@ -3,23 +3,11 @@ import { test } from 'node:test';
 import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { evictAndLock } from '../corpBindingWiring';
 import { makeLockNow } from '../lockNow';
-import {
-  FakeServer,
-  KEY_ID,
-  SIGNED_BYTES,
-  agentEnv,
-  agentStorage,
-  keyEntity,
-  keyMaterialLogged,
-  realPrivateKey,
-  servedKey,
-  storageDir,
-  unanswered,
-  world,
-} from './sshAgentWorld';
+import { KEY_ID, SIGNED_BYTES, keyMaterialLogged, servedKey, unanswered } from './sshAgentWorld';
 import { LONGER } from './sshAgentLongerRig';
 import { StubEventEmitter } from './vscodeStub';
-import { ACCOUNT, PIN, VaultKeysModule, secretStorage, vaultWithTwoWraps } from './vaultKeysWorld';
+import { ACCOUNT, PIN, vaultWithTwoWraps } from './vaultKeysWorld';
+import { lockRig } from './vaultLockRig';
 
 /**
  * Every lock of the vault ends every SSH signing window (#197, E2.1).
@@ -34,62 +22,11 @@ import { ACCOUNT, PIN, VaultKeysModule, secretStorage, vaultWithTwoWraps } from 
  * What is only true here is that the lock reaches the agent, ends the windows and nothing else.</p>
  */
 
-type Wiring = typeof import('../sshAgentWiring');
-
 const key = { entityId: KEY_ID, name: 'prod', fingerprint: 'SHA256:abc' };
 const login = { kind: 'ssh-login', user: 'me', service: 'ssh-connection' };
 
-/** A real `VaultKeys` and a real manager joined by `wireSshAgent`, with one key loaded and the gate in hand. */
-async function rig(
-  options: Parameters<typeof world>[0],
-  /** Subscribed to the lock BEFORE `wireSshAgent` subscribes the agent — the order a second subsystem could have. */
-  subscribeFirst: (onDidLock: InstanceType<VaultKeysModule['VaultKeys']>['onDidLock']) => void = () => undefined,
-): Promise<{
-  w: ReturnType<typeof world>;
-  vaultKeys: InstanceType<VaultKeysModule['VaultKeys']>;
-  agent: ReturnType<Wiring['wireSshAgent']>;
-  context: { subscriptions: { dispose(): unknown }[] };
-  gate: FakeServer;
-  /** The tree, as `wireSshAgent` is handed it: counts the repaints and holds the row-text hook the wiring assigns. */
-  provider: { refreshes: number; refresh(): void; signWindowLabel(accountId: string, nodeId: string): string; promptsPaused(accountId: string, nodeId: string): boolean };
-}> {
-  const w = world({ ...options, also: ['../vaultKeys', '../sshAgentWiring'] });
-  const [keysModule, wiring] = w.modules as [VaultKeysModule, Wiring];
-  const vaultKeys = new keysModule.VaultKeys(secretStorage(new Map()));
-  subscribeFirst(vaultKeys.onDidLock);
-  const context = { subscriptions: [] as { dispose(): unknown }[] };
-  const provider = {
-    refreshes: 0,
-    refresh(): void {
-      provider.refreshes += 1;
-    },
-    signWindowLabel: (_accountId: string, _nodeId: string): string => '',
-    promptsPaused: (_accountId: string, _nodeId: string): boolean => false,
-  };
-  // The real `VaultKeys`, with its presence signal counted on the world: `wireSshAgent` hands the manager
-  // `vaultKeys.noteUserActivity` as the moment a human answered. The lock state and the auto-lock rule are the real
-  // ones too — they are what `connectAgentToSettings` reads (#197, E3.3).
-  const wiredKeys = {
-    onDidLock: vaultKeys.onDidLock,
-    isLocked: () => vaultKeys.isLocked(),
-    dueForAutoLock: (nowMs: number, idleMinutes: number) => vaultKeys.dueForAutoLock(nowMs, idleMinutes),
-    noteUserActivity: () => {
-      w.presence += 1;
-      vaultKeys.noteUserActivity();
-    },
-  };
-  const agent = wiring.wireSshAgent({
-    context,
-    storage: agentStorage({ keys: { [KEY_ID]: realPrivateKey() } }) as never,
-    storageDir: storageDir(),
-    envCollection: agentEnv(w) as never,
-    vaultKeys: wiredKeys,
-    provider,
-    onAddress: () => undefined,
-  });
-  await agent.load('a1', keyEntity(KEY_ID, 'prod'));
-  return { w, vaultKeys, agent, context, gate: w.server() as FakeServer, provider };
-}
+/** A real `VaultKeys` and a real manager joined by `wireSshAgent`, with one key loaded and the gate in hand (`vaultLockRig.ts`). */
+const rig = lockRig;
 
 test('every lock ends the SSH windows: Lock Vaults and the idle timer, through VaultKeys.lock()', async () => {
   const { w, vaultKeys, gate } = await rig({ answers: [ALLOW_WINDOW, ALLOW_ONCE] });
@@ -355,7 +292,7 @@ test('W1 setting idle auto-lock to 0 ends every login window, keeps the 10-minut
   w.changeSetting('autoLockMinutes', 0);
 
   assert.deepEqual(Object.keys(agent.windowsFor('a1', KEY_ID)), ['all'], 'only the 10-minute window is left');
-  assert.deepEqual(w.infos, ['Idle auto-lock is off, so the login windows of 1 key were ended — a long window needs a lock in this VS Code window to end it.']);
+  assert.deepEqual(w.infos, ['Idle auto-lock is off, so the login windows of 1 key were ended — a long window needs idle auto-lock to end it.']);
   assert.ok(provider.refreshes > repaints, 'the row was repainted');
   w.changeSetting('autoLockMinutes', 60);
   assert.deepEqual(Object.keys(agent.windowsFor('a1', KEY_ID)), ['all'], 'the login window was ENDED, not hidden: turning auto-lock back on does not bring it back');
