@@ -130,6 +130,21 @@ if [[ -n "${offered/uptime/}" ]]; then
   verdict "g. with no /proc/uptime the clock falls back to $used and counts" "$ok"
 fi
 
+# i. An uptime file that is empty or malformed is never the clock (bash 3.2 read the empty case as 0, #472's macOS leg),
+#    and a fraction of one or three digits is read as milliseconds.
+for bad in "" "garbage here" "12 34"; do
+  printf '%s\n' "$bad" > "$work/uptime-bad"
+  used="$(CLOCK_UPTIME_FILE="$work/uptime-bad" in_clock 'echo "$CLOCK_SOURCE_IN_USE"' 2> /dev/null)"
+  ok=no; [[ "$used" != uptime ]] && ok=yes
+  verdict "i. an uptime line '$bad' is not taken as the clock (took: ${used:-nothing})" "$ok"
+done
+for pair in "7.5 0.00|7500" "12.345 0|12345" "0.05 0|50"; do
+  printf '%s\n' "${pair%%|*}" > "$work/uptime-good"
+  got="$(CLOCK_SOURCE=uptime CLOCK_UPTIME_FILE="$work/uptime-good" in_clock 'now_ms')"
+  ok=no; [[ "$got" == "${pair##*|}" ]] && ok=yes
+  verdict "i. the uptime line '${pair%%|*}' reads as ${pair##*|} ms (got $got)" "$ok"
+done
+
 # h. The scan: elapsed time never comes from the wall clock outside the helper. Comment lines are skipped (the helper's own
 # header and the scripts' notes name the pattern they replaced); wall-clock STAMPS (`date -u +%Y…`) do not match.
 wall_clock='date( -u)? \+%s|Time::HiRes=time|\$SECONDS|[^_A-Za-z]SECONDS='

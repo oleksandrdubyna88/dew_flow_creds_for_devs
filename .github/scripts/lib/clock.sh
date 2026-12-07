@@ -32,9 +32,15 @@
 
 _clock_uptime_ms() {
   local up _
-  read -r up _ < "$CLOCK_UPTIME_FILE"
-  # "12345.67" seconds -> centiseconds -> milliseconds; 10# keeps a leading zero ("0.05" -> "005") from being octal.
-  echo $((10#${up/./} * 10))
+  # A missing file or an empty or malformed line is a failure, never a 0: bash 3.2 (macOS) reads `$((10# * 10))` as 0,
+  # and a clock stuck at 0 would let every deadline pass (#472, the macOS leg).
+  [[ -r "$CLOCK_UPTIME_FILE" ]] || return 1
+  read -r up _ < "$CLOCK_UPTIME_FILE" || return 1
+  [[ "$up" =~ ^([0-9]+)\.([0-9]+)$ ]] || return 1
+  # "12345.67" seconds -> whole seconds and the fraction padded or cut to milliseconds ("67" -> "670");
+  # 10# keeps a leading zero ("05") from being read as octal.
+  local whole="${BASH_REMATCH[1]}" frac="${BASH_REMATCH[2]}000"
+  echo $((10#$whole * 1000 + 10#${frac:0:3}))
 }
 
 _clock_python_ms() {
