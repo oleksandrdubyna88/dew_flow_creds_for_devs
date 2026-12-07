@@ -8,6 +8,7 @@ import { CLOSE_AND_RUN, NO_FOLDER_TARGET, RUN } from '../folderRun';
 import type { TreeNode } from '../types';
 import { FOLDER, FolderWorld, L, T, choose, clickAndWait, everyText, folderModals, folderWorld, held, modalNumber, named, needing, session, step } from './folderWorld';
 import { LiveTerminal, hostOs, until } from './vpnWorld';
+import { pageText } from './fakePicker';
 
 /**
  * The folder run, end to end under the `vscode` stub: the real handler of `registerRunCommands`, over a real display
@@ -66,7 +67,11 @@ test('approving_trusts_each_typed_line_and_new_marks_the_untrusted', async () =>
 
   await w.click();
 
-  assert.ok(folderModals(w)[0].includes(`1. (new) a: ${L('a')}\n2. b: ${L('b')}`), folderModals(w)[0]);
+  // The question's "(new)" is the picker's "not approved" (#463, D10): it marks the row whose exact line is not trusted here.
+  const page = w.panels[0].html;
+  assert.match(page, /data-row="0" data-approved="0"/, 'a is not approved');
+  assert.match(page, /data-row="1" data-approved="1"/, 'b is');
+  assert.equal([...page.matchAll(/>not approved</g)].length, 1, page);
   assert.equal(isCommandTrusted(w.trust, 'a', L('a')), true);
 });
 
@@ -81,7 +86,8 @@ test('all_lines_are_trusted_though_the_store_rewrites_its_whole_list', async () 
   }
 });
 
-test('the_line_typed_is_the_approved_string_even_if_the_entry_changed_meanwhile', async () => {
+test('a_line_that_changed_while_the_picker_sat_is_typed_neither_old_nor_new', async () => {
+  // Before #463 the approved string was typed though the entry changed; the picker types only a row that is as shown (D12).
   const w = held([session('a')]);
   const { done, modal } = await clickAndWait(w);
 
@@ -91,15 +97,17 @@ test('the_line_typed_is_the_approved_string_even_if_the_entry_changed_meanwhile'
   choose(modal, 'first');
   await done;
 
-  assert.deepEqual(named(w, 'a')[0].sent, [L('a')]);
+  assert.equal(named(w, 'a').length, 0);
+  assert.equal(isCommandTrusted(w.trust, 'a', L('a')), false);
+  assert.deepEqual(w.warnings.slice(1), [`Typed 0 of 1 in "${FOLDER}". Not run: a — it changed while the picker was open: open the picker again.`]);
 });
 
-test('thirty_three_lines_are_asked_in_two_parts_and_all_run', async () => {
+test('thirty_three_lines_are_one_picker_and_all_run', async () => {
   const w = folderWorld(Array.from({ length: 33 }, (_, i) => session(`e${i}`)));
 
   await w.click();
 
-  assert.equal(folderModals(w).length, 2);
+  assert.equal(folderModals(w).length, 1);
   assert.equal(w.terminals.length, 33);
 });
 
@@ -189,7 +197,7 @@ test('an_open_row_whose_terminal_closed_under_run_is_not_run_saying_so', async (
 
   assert.deepEqual(named(w, 'o').map((t) => t.sent), [[]], 'Run approved no line for it');
   assert.equal(isCommandTrusted(w.trust, 'o', L('o')), false);
-  assert.deepEqual(w.infos, [`Typed 1 of 2 in "${FOLDER}". Not run: o — its terminal closed while the question was open, and Run approved no line for it. Typed: a.`]);
+  assert.deepEqual(w.infos, [`Typed 1 of 2 in "${FOLDER}". Not run: o — its terminal closed while the picker was open, and Run approved no line for it. Typed: a.`]);
   assert.doesNotMatch(w.infos[0], /already open/);
 });
 
@@ -348,21 +356,6 @@ test('the_handler_refuses_in_code', async () => {
   assert.match(entry.warnings[0], /"a" is not a folder/);
 });
 
-test('a_second_click_while_the_modal_is_open_does_nothing', async () => {
-  const w = held([session('a')]);
-  const { done, modal } = await clickAndWait(w);
-
-  const second = w.click(); // not awaited: without the mark it would sit in a second modal and hang the suite
-  await until(() => w.infos.length === 1 || w.held.length === 2, 'the second click to answer');
-  w.held.slice(1).forEach((extra) => extra.answer(undefined)); // only a broken mark gets here; it must fail the test, not hang it
-  choose(modal, 'first');
-  await Promise.all([done, second]);
-
-  assert.equal(folderModals(w).length, 1);
-  assert.equal(w.infos[0], `A run of "${FOLDER}" is already waiting for you or for its dependencies, so this click did nothing.`);
-  assert.deepEqual(named(w, 'a').map((t) => t.sent), [[L('a')]]);
-});
-
 test('two_folders_whose_account_and_folder_ids_join_to_the_same_text_do_not_block_each_other', async () => {
   const w = held([session('a')]);
   const terminalFolder = (id: string, name: string): TreeNode => ({ id, name, type: 'folder', folderType: 'terminal', parentId: null });
@@ -383,18 +376,18 @@ test('two_folders_whose_account_and_folder_ids_join_to_the_same_text_do_not_bloc
 });
 
 test('a_second_click_while_the_chain_runs_does_nothing', async () => {
-  let again: Promise<void> | undefined;
-  const w: FolderWorld = folderWorld([needing('a', 'dep')], {
-    outside: [step('dep')],
-    onExecute: () => {
-      again ??= w.click();
-    },
-  });
+  // Since #463 the guard covers the run, not the picker: the second click opens a picker, and its Run does nothing.
+  const w: FolderWorld = folderWorld([needing('a', 'dep')], { outside: [step('dep')], holdExecutions: true });
 
+  const first = w.click();
+  await until(() => w.executions.length === 1, 'the chain step to start');
   await w.click();
-  await again;
+  const { terminal, execution } = w.executions[0];
+  w.shell.end(terminal, execution, 0);
+  await first;
 
-  assert.equal(folderModals(w).length, 1);
+  assert.equal(folderModals(w).length, 2);
+  assert.equal(w.infos[0], `A run of "${FOLDER}" is already waiting for you or for its dependencies, so this click did nothing.`);
   assert.equal(named(w, 'a').length, 1);
 });
 
@@ -415,7 +408,7 @@ test('another_folder_is_not_held_up', async () => {
   modal.answer(undefined);
   await done;
 
-  assert.ok(w.infos[0].startsWith('"s" has no entries of its own to run. '), w.infos[0]);
+  assert.ok(w.infos[0].startsWith('"s" holds no Terminal entry to run, '), w.infos[0]);
   assert.ok(!w.infos.some((text) => /already waiting/.test(text)));
 });
 
@@ -514,7 +507,9 @@ test('a_refused_sibling_named_in_depends_on_does_not_refuse_the_chain', async ()
   await w.click();
 
   assert.deepEqual(named(w, 'a')[0].sent, [L('a')]);
-  assert.ok(w.infos[0].includes('Not run: c d — '), w.infos[0]);
+  // The picker shows the refused row with its reason; the report counts the ticked rows (#463).
+  assert.match(pageText(w.panels[0].html), /c d cannot run .+/);
+  assert.equal(w.infos[0], `Typed 1 of 1 in "${FOLDER}". Typed: a.`);
 });
 
 test('a_sibling_passes_on_its_own_dependencies_when_a_typed_line_names_it', async () => {

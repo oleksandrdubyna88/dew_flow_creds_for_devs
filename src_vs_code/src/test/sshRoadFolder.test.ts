@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { isCommandTrusted } from '../commandTrust';
-import { CHANGED_ROW, FolderFacts, planFolderRun, refusedRowReason, sshStopped } from '../folderRun';
+import { CHANGED_IN_PICKER, FolderFacts, planFolderRun, refusedRowReason, sshStopped } from '../folderRun';
+import { escapeHtml } from '../webviewHtml';
 import { RemotePlan, planLaunch, shownTrustLine, sshLinkOf, sshLinkRefusal, trustLineFor, typedLine } from '../remoteLaunch';
 import { USES_CONFIG } from '../vpnLauncher';
 import type { EntityMetadata, TreeNode } from '../types';
@@ -115,9 +116,12 @@ test('the_modal_shows_each_linked_rows_trust_line', async () => {
   const s = setup([session('a'), b]);
   await s.w.click();
   const modal = folderModals(s.w)[0];
-  assert.ok(modal.includes(`b: ${s.shown(b)}`), modal);
-  assert.ok(modal.includes(`a: ${L('a')}`), modal);
-  assert.ok(!modal.includes('Not run:'), modal);
+  // The picker shows each row's line in its own block (#463): b's is its trust line, a's its own.
+  const page = s.w.panels[0].html;
+  assert.ok(page.includes(`<pre class="line">${escapeHtml(s.shown(b))}</pre>`), page);
+  assert.ok(page.includes(`<pre class="line">${L('a')}</pre>`), page);
+  assert.ok(page.includes('>over SSH<'), 'the linked row says it runs over SSH');
+  assert.ok(!modal.includes('cannot run'), modal);
 });
 
 // F2
@@ -212,8 +216,9 @@ test('snapshot_a_jump_host_changed_while_the_modal_was_open_is_not_typed', async
   choose(modal, 'first');
   await done;
   assert.deepEqual(sentOf(s.w, 'b'), []);
-  assert.ok(everyText(s.w).includes(CHANGED_ROW), everyText(s.w));
-  assert.ok(s.road.cleaned.includes('s1#1'), 'the changed row is cleaned');
+  // Since #463 Run derives the row again and holds it against the page (D12): the change is caught before any preparation.
+  assert.ok(everyText(s.w).includes(CHANGED_IN_PICKER), everyText(s.w));
+  assert.deepEqual(s.road.calls, [], 'the changed row is never prepared');
   assert.deepEqual(sentOf(s.w, 'a'), [L('a')]);
 });
 
@@ -225,8 +230,8 @@ test('snapshot_a_host_changed_while_the_modal_was_open_is_not_typed', async () =
   choose(modal, 'first');
   await done;
   assert.deepEqual(sentOf(s.w, 'b'), []);
-  assert.ok(everyText(s.w).includes(CHANGED_ROW), everyText(s.w));
-  assert.ok(s.road.cleaned.includes('s1#1'), 'the changed row is cleaned');
+  assert.ok(everyText(s.w).includes(CHANGED_IN_PICKER), everyText(s.w));
+  assert.deepEqual(s.road.calls, [], 'the changed row is never prepared');
   assert.deepEqual(sentOf(s.w, 'a'), [L('a')]);
 });
 
@@ -242,7 +247,7 @@ test('snapshot_a_row_unlinked_while_the_modal_was_open_is_not_prepared_and_not_t
   await done;
   assert.deepEqual(s.road.calls, [], 'a row that is no longer linked is never prepared');
   assert.deepEqual(sentOf(s.w, 'b'), []);
-  assert.ok(everyText(s.w).includes(CHANGED_ROW), everyText(s.w));
+  assert.ok(everyText(s.w).includes(CHANGED_IN_PICKER), everyText(s.w));
   assert.deepEqual(sentOf(s.w, 'a'), [L('a')]);
 });
 

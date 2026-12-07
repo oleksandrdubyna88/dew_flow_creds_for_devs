@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FolderRow } from '../folderRun';
 import { ScopedRow } from '../folderRunList';
+import { READ_EACH_LINE } from '../dependencyRun';
 import {
   PICKER_DOM,
+  PICKER_NOT_AWAITED,
   PickerPageState,
   PickerRowView,
   pickerPageScript,
@@ -115,6 +117,22 @@ test('a_new_row_carries_the_word_new_and_the_arrival_colour', () => {
   assert.ok(page.includes('var(--vscode-credSshManager-newArrival'));
   assert.equal(page.match(/class="row isNew"/g)?.length, 1);
   assert.equal(page.match(/>new</g)?.length, 1);
+});
+
+test('the_page_says_what_the_folder_question_said_and_drops_what_does_not_apply', () => {
+  // The native question's sentences that still hold moved here (D15): reading each line, what is not awaited, what closing does.
+  const plain = renderPickerPage(state([view({ approved: true })]));
+  const open = renderPickerPage(state([view({ kind: 'open', approved: false }), view({ path: ['sub'], name: 'x' })], { search: 'cl', skipped: 2 }));
+
+  for (const sentence of [READ_EACH_LINE, PICKER_NOT_AWAITED, 'No search: every Terminal entry']) {
+    assert.ok(plain.includes(sentence), `missing: ${sentence}`);
+  }
+  for (const absent of ['Close Open Terminals and Run closes', 'not approved', 'named skip']) {
+    assert.ok(!plain.includes(absent), `"${absent}" on a page it does not apply to`);
+  }
+  for (const sentence of ['Close Open Terminals and Run closes the terminals that were open for the TICKED entries', 'the terminal of an unticked entry stays open', 'a tmux client only detaches', 'A line marked "not approved"', '2 folders named skip are left out', 'match the search <b>cl</b>', '<span class="path">sub / </span>']) {
+    assert.ok(open.includes(sentence), `missing: ${sentence}`);
+  }
 });
 
 test('the_closing_button_is_on_the_page_only_when_a_listed_row_has_a_terminal_open', () => {

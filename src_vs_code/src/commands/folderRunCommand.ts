@@ -6,53 +6,66 @@ import { describeError } from '../describeError';
 import { ensureFolderColor, noteColourFailure } from '../folderColors';
 import {
   CHANGED_ROW,
-  CLOSE_AND_RUN,
   FolderFacts,
   FolderNotice,
   FolderOutcome,
   FolderPlan,
+  FolderRow,
   LineRow,
   NO_FOLDER_TARGET,
+  PICKER_UNREADABLE,
+  TICKS_NOT_SAVED,
   alreadyRunning,
-  beforeAsking,
   chainStopped,
   failedAfterClosing,
   folderTarget,
-  lineRows,
   linesToType,
-  planFolderRun,
+  nothingToPick,
+  overBound,
   refusedRowReason,
   reportNotice,
+  rowLabel,
   settleRow,
   sshStopped,
 } from '../folderRun';
-import { FolderPage, fitRows, folderPages, partsRefusal } from '../folderRunPages';
+import { MAX_PICKER_CHARACTERS, MAX_PICKER_ROWS, PickerList, ScopeSource, ScopedRow, folderRunScope, listedRows, pickedRows } from '../folderRunList';
+import { ListedFact, PICKS_KEY, PairKey, Picks, afterRun, afterShown, openState, pairOf, parsePicks, pruned, searchKeyOf, writePicks } from '../folderRunMemory';
+import { PickerWindow, pickerWindow, showPicker } from '../folderRunPicker';
+import { PickerPageState, rowView } from '../folderRunPickerPage';
+import { closeFormsOnLock } from '../lockNow';
 import { entryOpenRefusal, liveTerminalsOfEntry } from '../pinnedTerminal';
 import type { RemotePlan } from '../remoteLaunch';
 import { OwnedSessions, linkedNow, ownedSessions, recheckedLine } from '../sshRoad';
 import type { ReadySsh } from '../sshSession';
 import { NewTerminalSend, typeIntoNew } from '../terminalGuard';
-import { EntryTerminalKey, entryTerminalKey, entryTerminalKeyOf } from '../terminalTitles';
+import { EntryTerminalKey, entryTerminalKey, entryTerminalKeyOf, entryTerminalTitle } from '../terminalTitles';
+import { searchTerms } from '../treeSearch';
 import type { TreeNode } from '../types';
+import { currentUiScale } from '../uiScaleHost';
 import type { RunCommandsHost } from './runCommands';
 
 /**
- * `credSshManager.runFolder`: the `vscode` half of the folder run (parent `PLAN_terminal_folder_run.md` §3); every decision
- * and every sentence is `folderRun.ts`.
+ * `credSshManager.runFolder`: the `vscode` half of the folder run (parent `PLAN_terminal_folder_run.md` §3, and since #463
+ * `todo/PLAN_folder_run_picker.md`); every decision and every sentence is `folderRun.ts`, `folderRunList.ts`,
+ * `folderRunMemory.ts` or `folderRunPickerPage.ts`.
  *
- * <p>Closing is authorised per terminal OBJECT, in a snapshot taken when the modal is built, and never by name afterwards.
- * From the last preparation (`prepareLinked`) to the last send nothing is awaited, so the one re-check is as fresh as one per
- * line, and nothing reads the terminal list after a `dispose` (a disposed terminal may still be listed).</p>
+ * <p><b>The picker (#463).</b> The arrow lists the Terminal entries of the folder and of its subfolders (`folderRunScope`, the
+ * search's rows by the tree's own rule), pre-ticks what the memory and D10 allow, and shows the page (`showPicker`). The host
+ * keeps the rows by index; the page answers with indices only. At Run the folder is read again, the scope is built again,
+ * and each chosen row is held against the fresh row of the same entry (`pickedRows`): only an unchanged row is typed.</p>
+ *
+ * <p>Closing is authorised per terminal OBJECT, in a snapshot taken when the page is made, and never by name afterwards. From
+ * the last preparation (`prepareLinked`) to the last send nothing is awaited, so the one re-check is as fresh as one per line,
+ * and nothing reads the terminal list after a `dispose` (a disposed terminal may still be listed).</p>
  *
  * <p>A row's key is read at two points, and nothing in between is a key (`PLAN_terminal_titles_folder.md` §Design, the timing
- * contract). BEFORE the modal, synchronously from `folderAt` to the snapshot: the classification and the modal's snapshot use
- * `keyOf(folder, row.name)` over the folder node `folderAt` re-read; nothing is awaited since, and every row is a DIRECT child
- * of that node, so it is every row's parent. AFTER the last await, in the synchronous step that types: the re-check
- * (`appeared`) and the creation use `entryTerminalKeyOf(storage, account, row.id, row.name)`, the arrow's own function, so a
- * folder renamed, an entry moved or a node removed during the wait is keyed as storage holds it then. The captured node is
- * NEVER read after the wait. What the person approved stays by object: the snapshot's terminals, closed under `Close Open
- * Terminals and Run` only. Under `Run` the snapshot is read, never acted on: a terminal it listed that is still live counts
- * as `appeared` (its row is left alone, not "closed meanwhile"), whatever title it carries now.</p>
+ * contract). BEFORE the page, synchronously from `folderAt` to the snapshot: the classification and the snapshot use
+ * `entryTerminalKey(row.name, parent)` over the row's own parent as the walk read it; nothing is awaited in between. AFTER
+ * the last await, in the synchronous step that types: the re-check (`appeared`) and the creation use
+ * `entryTerminalKeyOf(storage, account, row.id, row.name)`, the arrow's own function, so a folder renamed, an entry moved or a
+ * node removed during the wait is keyed as storage holds it then. What the person approved stays by object: the snapshot's
+ * terminals of the chosen rows, closed under `Close Open Terminals and Run` only. Under `Run` the snapshot is read, never acted
+ * on: a terminal it listed that is still live counts as `appeared` (its row is left alone, not "closed meanwhile").</p>
  *
  * <p><b>Linked rows (E2.S2).</b> A row that runs over SSH is shown in the modal by its trust line. After the modal, the
  * trust and the chain, each linked row is prepared in ROW ORDER (`prepareLinked`), one after another, before the
@@ -89,30 +102,39 @@ interface Prepared {
 /** The terminals the modal listed, by row id: what `Close Open Terminals and Run` authorises, and nothing else. */
 type Authorised = ReadonlyMap<string, readonly vscode.Terminal[]>;
 
-function keyOf(folder: Folder, name: string): EntryTerminalKey {
-  return entryTerminalKey(name, folder.node);
-}
-
-function factsOf(host: RunCommandsHost, folder: Folder): FolderFacts {
+/** A walked folder's facts: its rows' terminals are keyed under THAT folder, the row's own parent. */
+function factsOf(host: RunCommandsHost, accountId: string, parent: TreeNode): FolderFacts {
   return {
     shellRefusal: entryOpenRefusal,
-    isOpen: (name) => liveTerminalsOfEntry(keyOf(folder, name)).length > 0,
-    lookup: (id) => host.storage.getNode(folder.accountId, id),
+    isOpen: (name) => liveTerminalsOfEntry(entryTerminalKey(name, parent)).length > 0,
+    lookup: (id) => host.storage.getNode(accountId, id),
   };
 }
 
-/** Folders with a run pending, in a modal or a chain, as the guard's `asking`. Each key leaves in a `finally`, so it cannot grow. */
+function scopeSource(host: RunCommandsHost, accountId: string): ScopeSource {
+  return {
+    childrenOf: (folderId) => host.storage.getChildren(accountId, folderId),
+    factsOf: (parent) => factsOf(host, accountId, parent),
+    titleOf: (name, parent) => entryTerminalTitle(entryTerminalKey(name, parent)),
+  };
+}
+
+/** Folders with a run pending, in its chain or its preparation, as the guard's `asking`. Each key leaves in a `finally`, so it cannot grow. */
 const inFlight = new Set<string>();
 
 export function registerFolderRun(host: RunCommandsHost): void {
-  host.register('credSshManager.runFolder', (target) => runFolder(host, target));
+  const win = pickerWindow();
+  // The picker's own registry, closed by a lock as the forms are; never `formPanels` (D13).
+  host.context.subscriptions.push(closeFormsOnLock(host.vaultKeys, win.registry));
+  host.register('credSshManager.runFolder', (target) => runFolder(host, win, target));
 }
 
-async function runFolder(host: RunCommandsHost, target: unknown): Promise<void> {
+/** Resolves when the picker is gone and the run it started, if any, is over. */
+async function runFolder(host: RunCommandsHost, win: PickerWindow, target: unknown): Promise<void> {
   host.vaultKeys.noteUserActivity(); // the user is here: postpone auto-lock
   const folder = folderAt(host, target);
   if (folder !== undefined) {
-    await oneAtATime(folder, () => planAndAsk(host, folder));
+    await offer(host, win, folder);
   }
 }
 
@@ -146,45 +168,118 @@ async function oneAtATime(folder: Folder, run: () => Promise<void>): Promise<voi
   }
 }
 
-async function planAndAsk(host: RunCommandsHost, folder: Folder): Promise<void> {
-  const isNew = (row: LineRow): boolean => !isCommandTrusted(host.context.globalState, row.id, row.line);
-  const plan = fitRows(folder.name, planFolderRun(host.storage.getChildren(folder.accountId, folder.id), factsOf(host, folder)), isNew);
-  const stop = beforeAsking(folder.name, plan) ?? partsRefusal(folder.name, plan, isNew);
-  if (stop === undefined) {
-    await ask(host, folder, plan, isNew);
-  } else {
-    say(stop);
-  }
+/** What the page was made from, kept by the host: the rows by index, their memory facts, the pair, and the open terminals. */
+interface Offer {
+  readonly folder: Folder;
+  readonly rows: readonly ScopedRow[];
+  readonly facts: readonly ListedFact[];
+  readonly key: PairKey;
+  /** The search the list was made for, as typed: shown on the page, never stored. */
+  readonly search: string;
+  readonly skipped: number;
+  readonly snapshot: Authorised;
 }
 
 /**
- * The question, ALWAYS (decision C), in as many parts as both caps need (#430). The snapshot and every part's text are made in
- * the same tick, before the first part is shown; nothing is typed, trusted or closed until the LAST part is answered with one of
- * its run buttons, and a dismissal of any part ends the click. The earlier parts offer `Next` only.
+ * The list, then the page; or a notice and no page (nothing to pick, or a list over a bound). From `folderAt` to the
+ * snapshot nothing is awaited, so the rows' `open` kinds and the snapshot see the same terminals.
  */
-async function ask(host: RunCommandsHost, folder: Folder, plan: FolderPlan, isNew: (row: LineRow) => boolean): Promise<void> {
-  const snapshot = openTerminals(plan, folder);
-  const choice = await askParts(folderPages(folder.name, plan, isNew));
-  if (choice !== undefined) {
-    await runChosen(host, folder, plan, { snapshot, closing: choice === CLOSE_AND_RUN });
+async function offer(host: RunCommandsHost, win: PickerWindow, folder: Folder): Promise<void> {
+  const scope = folderRunScope(folder.node, scopeSource(host, folder.accountId));
+  const search = host.shownTree.query();
+  const terms = searchTerms(search);
+  const shownOf = (node: TreeNode): readonly TreeNode[] => host.shownTree.childrenOf(folder.accountId, node);
+  const found = pickable(folder.name, listedRows(folder.node, scope, terms.length === 0 ? undefined : shownOf), scope.rows.length);
+  if ('notice' in found) {
+    say(found.notice);
+    return;
   }
+  const facts = found.rows.map(({ row }) => factOf(host, row));
+  const key: PairKey = { a: folder.accountId, f: folder.id, s: searchKeyOf(terms) };
+  await pick(host, win, { folder, rows: found.rows, facts, key, search, skipped: scope.skipped, snapshot: openTerminals(found.rows) });
 }
 
-/** Each part in turn; the answer to the last, or `undefined` when a part is dismissed or answered with something that is not its button. */
-async function askParts(pages: readonly FolderPage[]): Promise<string | undefined> {
-  let choice: string | undefined;
-  for (const page of pages) {
-    choice = await vscode.window.showWarningMessage(page.text, { modal: true }, ...page.buttons);
-    if (choice === undefined || !page.buttons.includes(choice)) {
-      return undefined;
+/** The rows to pick from, or the notice that opens no picker: a list over a bound (a warning), or nothing to pick. */
+function pickable(folderName: string, list: PickerList, inScope: number): { readonly notice: FolderNotice } | { readonly rows: readonly ScopedRow[] } {
+  if (list.kind === 'over') {
+    return { notice: { text: overBound(folderName, list.bound, list.counted, list.bound === 'rows' ? MAX_PICKER_ROWS : MAX_PICKER_CHARACTERS), warning: true } };
+  }
+  const notice = nothingToPick(folderName, list.rows.map((scoped) => scoped.row), inScope);
+  return notice === undefined ? { rows: list.rows } : { notice };
+}
+
+/** A listed row as the memory judges it; `approved` is D10's: this exact line was approved for this entry on this machine. */
+function factOf(host: RunCommandsHost, row: FolderRow): ListedFact {
+  const approved = row.kind !== 'notRun' && isCommandTrusted(host.context.globalState, row.id, row.line);
+  return { id: row.id, canRun: row.kind !== 'notRun', approved };
+}
+
+/** Every live terminal of each open row's title under its own parent, any shell. */
+function openTerminals(rows: readonly ScopedRow[]): Authorised {
+  const open = rows.filter((scoped) => scoped.row.kind === 'open');
+  return new Map(open.map((scoped) => [scoped.row.id, liveTerminalsOfEntry(entryTerminalKey(scoped.row.name, scoped.parent))]));
+}
+
+/** The page with the memory's ticks; the memory written once it is on screen; a Run under the one-run-per-folder guard. */
+function pick(host: RunCommandsHost, win: PickerWindow, made: Offer): Promise<void> {
+  const open = openState(pairOf(readPicks(host), made.key), made.facts);
+  const failed = { said: false };
+  const save = (change: (picks: Picks) => Picks): Promise<void> => savePicks(host, made.key, change, failed);
+  const state: PickerPageState = {
+    folderName: made.folder.name,
+    search: made.search,
+    skipped: made.skipped,
+    uiScale: currentUiScale(),
+    rows: made.rows.map((scoped, i) => rowView(scoped, open[i], made.facts[i].approved)),
+  };
+  return showPicker(win, made.folder.name, state, {
+    canRun: made.facts.map((fact) => fact.canRun),
+    shown: () => void save((picks) => afterShown(picks, made.key, made.rows.map((scoped) => scoped.row.id))),
+    run: (rows, closing) => oneAtATime(made.folder, () => runPicked(host, made, rows, closing, save)),
+    unreadable: () => {
+      host.log.warn('folderRun', 'the folder run picker sent a message it never sends; the picker was closed and nothing was typed');
+      warned(PICKER_UNREADABLE);
+    },
+  });
+}
+
+function readPicks(host: RunCommandsHost): Picks {
+  return parsePicks(host.context.globalState.get(PICKS_KEY));
+}
+
+/** One memory write, pruned by the growth budget. A failed write is logged; the person is told once per picker; the run goes on. */
+async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Picks) => Picks, failed: { said: boolean }): Promise<void> {
+  const before = readPicks(host);
+  const live = {
+    accounts: new Set(host.storage.getAccounts().map((account) => account.accountId)),
+    folderExists: (id: string) => host.storage.getNode(key.a, id)?.type === 'folder',
+  };
+  await writePicks(host.context.globalState, before, pruned(change(before), key, live)).catch((error: unknown) => {
+    host.log.warn('folderRun', `the folder run picker's ticks were not saved: ${describeError(error)}`);
+    if (!failed.said) {
+      failed.said = true;
+      warned(TICKS_NOT_SAVED);
     }
-  }
-  return choice;
+  });
 }
 
-/** Every live terminal of each open row's name, any shell. */
-function openTerminals(plan: FolderPlan, folder: Folder): Authorised {
-  return new Map(lineRows(plan).filter((row) => row.kind === 'open').map((row) => [row.id, liveTerminalsOfEntry(keyOf(folder, row.name))]));
+/**
+ * Run (the parent plan §5): the folder read again, the scope built again, each chosen row held against its fresh row, the
+ * memory written, then today's launcher with the chosen rows, the terminals recorded for them, and the whole scope as the
+ * chain's exclusion.
+ */
+async function runPicked(host: RunCommandsHost, made: Offer, chosen: readonly number[], closing: boolean, save: (change: (picks: Picks) => Picks) => Promise<void>): Promise<void> {
+  const now = folderAt(host, { kind: 'node', accountId: made.folder.accountId, node: made.folder.node });
+  if (now === undefined) {
+    return;
+  }
+  // The folder as storage holds it now, named as the page named it: the report and the chain speak of what was approved.
+  const folder: Folder = { ...now, name: made.folder.name };
+  const fresh = folderRunScope(folder.node, scopeSource(host, folder.accountId));
+  const ticked = new Set(chosen.map((index) => made.rows[index].row.id));
+  await save((picks) => afterRun(picks, made.key, made.facts, ticked));
+  const plan: FolderPlan = { rows: pickedRows(made.rows, fresh, chosen), subfolders: [], directIds: fresh.scopeIds };
+  await runChosen(host, folder, plan, { snapshot: made.snapshot, closing });
 }
 
 /** What the modal listed, and whether the button chosen authorises closing it: the snapshot is read under both, acted on under one. */
@@ -347,14 +442,14 @@ function typeLine(row: LineRow, toClose: readonly vscode.Terminal[], send: () =>
   try {
     live.forEach((terminal) => terminal.dispose());
     const sent = send();
-    return sent.kind === 'typed' ? { kind: 'typed', name: row.name } : failed(row, failedAfterClosing(sent.reason, live.length));
+    return sent.kind === 'typed' ? { kind: 'typed', name: rowLabel(row) } : failed(row, failedAfterClosing(sent.reason, live.length));
   } catch (error) {
     return failed(row, failedAfterClosing(describeError(error), live.length));
   }
 }
 
 function failed(row: LineRow, reason: string): FolderOutcome {
-  return { kind: 'failed', name: row.name, reason };
+  return { kind: 'failed', name: rowLabel(row), reason };
 }
 
 function say(notice: FolderNotice): void {

@@ -1,4 +1,4 @@
-import { FolderFacts, FolderRow, SHARED_TITLE, planFolderRun } from './folderRun';
+import { CHANGED_IN_PICKER, FolderFacts, FolderRow, NO_LONGER_UNDER, NotRunRow, SHARED_TITLE, planFolderRun } from './folderRun';
 import { escapeControl } from './transitSecretReport';
 import { isTrashFolder } from './trash';
 import { TreeNode } from './types';
@@ -136,6 +136,49 @@ function bounded(rows: readonly ScopedRow[]): PickerList {
   }
   return { kind: 'list', rows };
 }
+
+/**
+ * Run, after the picker (D12, the parent plan §5 step 3): each chosen row of the page (`shown`, by index, in list order) held
+ * against the row the FRESH scope gives for the same entry id. A row the scope no longer holds, a row that cannot run now and a
+ * row whose name, line, folder or SSH link is not what the page was sent are not typed, each with its reason; any other is the
+ * fresh row, with the `run` or `open` kind the page showed. Whether it still matches the search is not asked: the consent was
+ * for the line.
+ */
+export function pickedRows(shown: readonly ScopedRow[], fresh: FolderScope, chosen: readonly number[]): readonly FolderRow[] {
+  const now = new Map(fresh.rows.map((scoped) => [scoped.row.id, scoped]));
+  return chosen.map((index) => picked(shown[index], now.get(shown[index].row.id)));
+}
+
+function picked(was: ScopedRow, now: ScopedRow | undefined): FolderRow {
+  return now === undefined ? notTyped(was.row, NO_LONGER_UNDER) : pickedNow(was, now);
+}
+
+function pickedNow(was: ScopedRow, now: ScopedRow): FolderRow {
+  if (now.row.kind === 'notRun') {
+    return notTyped(was.row, now.row.reason);
+  }
+  return was.row.kind !== 'notRun' && sameAsShown(was, now) ? { ...now.row, kind: was.row.kind } : notTyped(was.row, CHANGED_IN_PICKER);
+}
+
+function notTyped(row: FolderRow, reason: string): NotRunRow {
+  return { kind: 'notRun', id: row.id, name: row.name, reason, ...(row.label === undefined ? {} : { label: row.label }) };
+}
+
+/** What the page showed of a row, and what a run of it depends on: name, line, label, folder (by id and by path), SSH link. */
+function fingerprint(scoped: ScopedRow): string {
+  const row = scoped.row;
+  return JSON.stringify([row.name, lineOf(row), row.label ?? null, scoped.parent.id, scoped.path, linkOf(row)]);
+}
+
+const lineOf = (row: FolderRow): string => (row.kind === 'notRun' ? '' : row.line);
+
+/** The SSH link a row runs over: the SSH entry, its name, the person's line and the one remote argument; `null` for none. */
+function linkOf(row: FolderRow): readonly string[] | null {
+  const remote = row.kind === 'notRun' ? undefined : row.remote;
+  return remote === undefined ? null : [remote.ssh.id, remote.sshName, remote.line, remote.remoteCommand];
+}
+
+const sameAsShown = (was: ScopedRow, now: ScopedRow): boolean => fingerprint(was) === fingerprint(now);
 
 /** The characters a row puts on the page: its label and its line or reason, as shown. */
 function shownLength(row: FolderRow): number {

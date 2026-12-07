@@ -1,31 +1,21 @@
 import { NodeLookup, RemotePlan, planLaunch, shownTrustLine, sshLinkOf } from './remoteLaunch';
-import { READ_EACH_LINE } from './dependencyRun';
 import { isInTrash } from './trash';
 import { escapeControl } from './transitSecretReport';
 import { EntityMetadata, TreeNode } from './types';
 import { USES_CONFIG, usesConfig } from './vpnLauncher';
 
 /**
- * Running a terminal folder's direct entries: the pure half (parent `PLAN_terminal_folder_run.md` §3). WHAT runs, why a
- * row does not, what the modal says and what the report says are here; `commands/folderRunCommand.ts` opens the terminals.
+ * Running a terminal folder's entries: the pure half (parent `PLAN_terminal_folder_run.md` §3). WHAT runs, why a row does not
+ * and what the report says are here; which rows the picker lists is `folderRunList.ts` (#463), its page
+ * `folderRunPickerPage.ts`, and `commands/folderRunCommand.ts` opens the terminals.
  *
  * <p>A row's `line` is resolved once, here, and it is the string that is trusted and typed. What is SHOWN of a name, a line
  * or a folder is `escapeControl` of it (`shown`): a vault that sync and Accept Share fill can hold a newline in a name, and
- * the last click of the run vouches for every line (a question holds up to {@link MAX_FOLDER_LINES}; a bigger folder is asked in
- * parts, `folderRunPages.ts`), so a name must not be able to draw a row of its own. Values are immutable.</p>
+ * the picker vouches for every line it shows, so a name must not be able to draw a row of its own. Values are immutable.</p>
  */
 
 /** A name, a line or a reason as the person sees it: control characters become visible escapes. Never what is typed. */
 const shown = escapeControl;
-
-/**
- * The most lines ONE question shows: it must show every line it vouches for, and from memory a native dialog does not scroll
- * (the parent's hand check 8). A folder with more is asked in parts (`folderRunPages.ts`), each within this cap.
- */
-export const MAX_FOLDER_LINES = 32;
-
-/** The longest ONE question the folder run asks: chosen, not measured, for the same reason as {@link MAX_FOLDER_LINES}. */
-export const MAX_QUESTION_CHARACTERS = 4000;
 
 export const RUN = 'Run';
 export const CLOSE_AND_RUN = 'Close Open Terminals and Run';
@@ -36,7 +26,7 @@ const CONTROL_NAME = 'its name holds a control character: rename it to run it he
 const SHARED_NAME = 'another direct entry has the same name, and they would share one terminal';
 /** Two rows of the picker's scope in different folders of one name, with one entry name: one terminal title (#463, D6). */
 export const SHARED_TITLE = 'an entry of the same name in another folder of the same name would share its terminal';
-const CLOSED_MEANWHILE = 'its terminal closed while the question was open, and Run approved no line for it';
+const CLOSED_MEANWHILE = 'its terminal closed while the picker was open, and Run approved no line for it';
 
 /** A row that has a line: `run` found no live terminal of its name, `open` found at least one. */
 export interface LineRow {
@@ -213,131 +203,43 @@ export interface FolderNotice {
 }
 
 /**
- * What stops the run before the modal: an empty folder, or nothing with a line (the rows named, with their reasons). `undefined`
- * means ask. A folder with many or long lines is asked in parts (`folderRunPages.ts`), never refused for its size.
+ * Why the picker does not open (#463, the parent plan §2 "Nothing to pick" and "Bounds"): no Terminal entry in the scope,
+ * nothing that matches the search, or no listed row that can run (the rows named, with their reasons, as the report says
+ * them). `undefined`: open it. `listed` are the listed rows, `inScope` how many Terminal entries the scope holds.
  */
-export function beforeAsking(folderName: string, plan: FolderPlan): FolderNotice | undefined {
-  return lineRows(plan).length === 0 ? nothingToType(folderName, plan) : undefined;
-}
-
-function nothingToType(folderName: string, plan: FolderPlan): FolderNotice {
-  return plan.rows.length === 0 ? { text: emptyFolderNote(folderName), warning: false } : reportNotice(folderName, notRunRows(plan));
-}
-
-/** `Run` when a line has no terminal open, the closing button when any has; with only open rows, the closing button alone. */
-export function folderButtons(plan: FolderPlan): readonly string[] {
-  const rows = lineRows(plan);
-  return [...(rows.some((r) => r.kind === 'run') ? [RUN] : []), ...(rows.some((r) => r.kind === 'open') ? [CLOSE_AND_RUN] : [])];
-}
-
-export const NOT_AWAITED =
-  'The lines do not wait for each other, and a sibling named under Depends on is not awaited. Any other dependency an entry asks to run first runs before any line, each waited for.';
-
-const CLOSING =
-  'Close Open Terminals and Run closes every terminal open under these names, once the dependencies are ready, and types their lines too. Closing ends whatever runs there; a tmux client only detaches, and its session goes on. A terminal of one of these names opened after this question appeared stays open, and its line is not typed.';
-
-/** The modal: every line in full and in order, every row that will not run, and what each button does. */
-export function folderQuestion(folderName: string, plan: FolderPlan, isNew: (row: LineRow) => boolean): string {
-  const rows = lineRows(plan);
-  const run = rows.filter((row) => row.kind === 'run');
-  const open = rows.filter((row) => row.kind === 'open');
-  return [
-    `Run the entries of "${shown(folderName)}"?`,
-    lineSection(RUN_TITLE, run, isNew),
-    lineSection(OPEN_TITLE, open, isNew),
-    notRunSection(plan),
-    subfolderSentence(plan.subfolders),
-    ...disclosureTexts(disclosures({ run, open }, rows, isNew), true),
-  ]
-    .filter((section) => section.length > 0)
-    .join('\n\n');
-}
-
-/** Where a disclosure goes when a folder is asked in parts: on every part (it is about the lines of that part), or on the last only. */
-export type Placement = 'everyPage' | 'lastPage';
-
-export interface Disclosure {
-  readonly text: string;
-  readonly placement: Placement;
-}
-
-/** What a part of a longer question adds to the disclosures: the whole folder name, when the title cut it. */
-export interface PagedDisclosures {
-  readonly fullName: string;
-}
-
-const last = (text: string): Disclosure => ({ text, placement: 'lastPage' });
-const every = (text: string): Disclosure => ({ text, placement: 'everyPage' });
-
-const OPEN_SHOWN = `The entries with a terminal already open are listed under "Terminal already open" in the parts of this question.`;
-
-/**
- * ONE list of what the person is told besides the lines and the rows that do not run, with where each goes. The single question
- * (`folderQuestion`) and every part of a longer one (`folderRunPages.ts`) are written from it, so a sentence added here reaches
- * both. `shape` is the whole run's rows, `shownRows` the rows of the question being written, `paged` is set for a part.
- */
-export function disclosures(
-  shape: { readonly run: readonly LineRow[]; readonly open: readonly LineRow[] },
-  shownRows: readonly LineRow[],
-  isNew: (row: LineRow) => boolean,
-  paged?: PagedDisclosures,
-): readonly Disclosure[] {
-  return [
-    last(NOT_AWAITED),
-    last(openShown(paged, shape.open)),
-    last(closingParagraph(shape.run, shape.open)),
-    last(paged?.fullName ?? ''),
-    every(shownRows.some(isNew) ? NEW_NOTE : ''),
-    every(READ_EACH_LINE),
-  ];
-}
-
-function openShown(paged: PagedDisclosures | undefined, open: readonly LineRow[]): string {
-  return paged !== undefined && open.length > 0 ? OPEN_SHOWN : '';
-}
-
-/** The texts to write, in order: all of them for the last (or only) question, the every-part ones for any other. */
-export function disclosureTexts(list: readonly Disclosure[], lastPart: boolean): readonly string[] {
-  return list.filter((item) => item.text.length > 0 && (lastPart || item.placement === 'everyPage')).map((item) => item.text);
-}
-
-export const RUN_TITLE = 'Typed, each into a new terminal:';
-export const OPEN_TITLE = 'Terminal already open:';
-export const NEW_NOTE = '(new) marks a line that has not been run on this machine.';
-
-/** The section's rows, numbered from `from` (a part of a longer question goes on from where the part before it ended). */
-export function lineSection(title: string, rows: readonly LineRow[], isNew: (row: LineRow) => boolean, from = 1): string {
-  const lines = rows.map((row, i) => `${from + i}. ${isNew(row) ? '(new) ' : ''}${shown(row.name)}: ${shown(row.line)}`);
-  return rows.length === 0 ? '' : [title, ...lines].join('\n');
-}
-
-export function notRunRows(plan: FolderPlan): readonly NotRunRow[] {
-  return plan.rows.filter((row): row is NotRunRow => row.kind === 'notRun');
-}
-
-function notRunSection(plan: FolderPlan): string {
-  return notRunText(notRunRows(plan));
-}
-
-/** `Not run:` and one line per distinct reason; empty when no row is named. */
-export function notRunText(rows: readonly { name: string; reason: string }[]): string {
-  const groups = reasonGroups(rows);
-  return groups.length === 0 ? '' : ['Not run:', ...groups].join('\n');
-}
-
-export function subfolderSentence(names: readonly string[]): string {
-  if (names.length === 0) {
-    return '';
+export function nothingToPick(folderName: string, listed: readonly FolderRow[], inScope: number): FolderNotice | undefined {
+  if (listed.length === 0) {
+    return { text: inScope === 0 ? noTerminalEntry(folderName) : nothingMatches(folderName), warning: false };
   }
-  return names.length === 1 ? `1 subfolder is not run: ${shown(names[0])}.` : `${names.length} subfolders are not run: ${names.map(shown).join(', ')}.`;
+  const notRun = listed.filter((row): row is NotRunRow => row.kind === 'notRun');
+  return notRun.length === listed.length ? reportNotice(folderName, notRun.map((row) => ({ kind: 'notRun', name: rowLabel(row), reason: row.reason }))) : undefined;
 }
 
-export function closingParagraph(run: readonly LineRow[], open: readonly LineRow[]): string {
-  if (open.length === 0) {
-    return '';
-  }
-  return run.length === 0 ? CLOSING : `Run leaves the open terminals alone. ${CLOSING}`;
+function noTerminalEntry(folderName: string): string {
+  return `"${shown(folderName)}" holds no Terminal entry to run, in itself or in its subfolders (a folder named skip is left out).`;
 }
+
+function nothingMatches(folderName: string): string {
+  return `No Terminal entry of "${shown(folderName)}" or of its subfolders matches the search, so there is nothing to pick. Clear the search to see them all.`;
+}
+
+/** A list over a bound: no picker, the count, and what to do (the parent plan §2 "Bounds"). */
+export function overBound(folderName: string, bound: 'rows' | 'characters', counted: number, limit: number): string {
+  const what = bound === 'rows' ? `more than ${limit.toLocaleString('en-US')} entries (the count stopped at ${counted.toLocaleString('en-US')})` : `more than ${limit.toLocaleString('en-US')} characters of names and lines within its first ${counted.toLocaleString('en-US')} entries`;
+  return `"${shown(folderName)}" lists ${what}, too many for one picker, so none was opened. Narrow the search, or run a subfolder.`;
+}
+
+/** A chosen row whose entry the fresh scope no longer holds: deleted, in the Trash, moved out, or under a folder named skip. */
+export const NO_LONGER_UNDER = 'it is no longer under this folder';
+
+/** A chosen row whose name, line, folder or SSH link is not what the page was sent. */
+export const CHANGED_IN_PICKER = 'it changed while the picker was open: open the picker again';
+
+/** A message the page cannot send (D4): the picker closes and nothing is typed. */
+export const PICKER_UNREADABLE = 'The folder run picker sent a message it never sends, so it was closed and nothing was typed or approved.';
+
+/** A memory write that did not land: said once, and the run goes on (the parent plan §3). */
+export const TICKS_NOT_SAVED = 'The ticks of the folder run picker were not saved, so it will not remember them next time. The run goes on.';
 
 /** `a, b — reason` per distinct reason, first seen first. A reason's own closing full stop is left to the sentence around it. */
 function reasonGroups(rows: readonly { name: string; reason: string }[]): readonly string[] {
@@ -437,10 +339,6 @@ function refusalOf(node: TreeNode, byId: (id: string) => TreeNode | undefined): 
     return `"${shown(node.name)}" is not a Terminal folder, so Run All in Folder does not run it.`;
   }
   return isInTrash(node, byId) ? `"${shown(node.name)}" is in the Trash, so nothing in it runs. Restore it first.` : undefined;
-}
-
-function emptyFolderNote(folderName: string): string {
-  return `"${shown(folderName)}" has no entries of its own to run. A folder run covers only its direct entries, and subfolders are not run.`;
 }
 
 export function alreadyRunning(folderName: string): string {

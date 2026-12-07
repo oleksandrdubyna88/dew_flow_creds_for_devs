@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FolderFacts, NotRunRow, SHARED_TITLE } from '../folderRun';
+import { entryTerminalKey, entryTerminalTitle } from '../terminalTitles';
 import {
   FolderScope,
   MAX_PICKER_CHARACTERS,
@@ -36,7 +37,7 @@ const entry = (id: string, parentId: string, details: Partial<EntityMetadata> = 
   details: { id, name: id, isSshEnabled: false, isTerminal: true, command: 'tmux attach', commandArgs: [{ value: '-t {name}' }], ...details },
 });
 
-const title = (name: string, parent: TreeNode): string => `Creds: ${parent.name} / ${name}`;
+const title = (name: string, parent: TreeNode): string => entryTerminalTitle(entryTerminalKey(name, parent));
 
 interface Fixture {
   readonly nodes: readonly TreeNode[];
