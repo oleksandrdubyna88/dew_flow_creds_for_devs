@@ -1,6 +1,6 @@
 # PLAN — Run in Folder opens a picker: check the sessions to start, remembered per folder and search
 
-> Status: **plan only, nothing implemented yet, 2026-12-07.** Scope: the VS Code extension only (`src_vs_code`): the folder run's road,
+> Status: **E1 built on `feat/folder-run-picker`, 2026-12-07; not merged, the eight hand checks are open.** Scope: the VS Code extension only (`src_vs_code`): the folder run's road,
 > a new webview page, a local memory in `globalState`, the help in five languages, README, CHANGELOG, `research/`. Issue #463.
 
 Stories: [PLAN_folder_run_picker_E1.md](PLAN_folder_run_picker_E1.md). Every `file:line` below was read on `origin/main` at
@@ -388,3 +388,19 @@ lists what the tree shows. 8. Run with all ticked from memory: only one press.
   security judgements.
 - **Done when.** The Definition of Done above holds.
 - **Stories.** [PLAN_folder_run_picker_E1.md](PLAN_folder_run_picker_E1.md).
+
+## Delivery and deviations (so far)
+
+E1 was built on `feat/folder-run-picker` on 2026-12-07, one commit per story. It is not pushed and not released. Deviations:
+
+- **The review of the stories.** The plan gate ran `review_plan` on this parent document only. The E1 document was not sent to the
+  reviewers on its own.
+- **Who wrote the cornerstones.** One build agent wrote S1-S5, the cornerstones included. No judge wrote a separate spec before a
+  coder's brief.
+- **S4's road tests came after the code.** The 25 tests of `folderRunPicker.test.ts` were written next to the road, not seen red
+  first. In their place, the five break-its of E1 § S4 were run against the compiled code. Four of them turned their tests red.
+  The fifth, closing by title instead of by object, turned red only rename and close tests in the migrated suites
+  (`research/module_tests.md`).
+- **The old suites answer through a fake panel.** They were migrated to `fakePicker.ts`, a fake panel that answers as the old
+  question did, rather than rewritten one by one. Tests whose guarantee the picker changed were rewritten and renamed.
+- **`miniDom`** gained `focus()` and `focused` for the page's keyboard tests.

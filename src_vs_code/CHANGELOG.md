@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The green arrow on a Terminal folder opens a picker: *Run in Folder…*** (#463). It was *Run All in Folder*, which
+  typed every entry directly in the folder after one native question, asked in parts of 32 lines when the folder was
+  bigger. Now a page lists every Terminal entry of the folder and of its subfolders, at any depth, in the order of the
+  fully expanded tree; a subfolder named exactly `skip` is left out with everything in it. While the tree's search box
+  holds a search, only the entries the tree shows for it are listed. Tick the sessions to start and press **Run**. The
+  ticks are remembered on this computer, per folder and search, and are not synced; a row new since the last time is
+  marked green and *new*, once. Rows are collapsed until opened (*Expand all* opens them all); a line not approved for
+  its entry on this machine comes back unticked, marked *not approved*, and opens itself when ticked. At **Run** each
+  ticked entry is read again, and one changed, moved, deleted or trashed while the page was open is not typed and is
+  named in the report. **Close Open Terminals and Run** closes only the terminals of the ticked entries. The page has a
+  strict content policy and a nonce; it sends back only row numbers, and locking the vaults closes it. The question in
+  parts, its *Next* and its 99-part limit are gone; a list of more than 2000 entries opens no page.
+
 ## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any VS Code window of this profile ends the signing windows of its other windows on this computer; a long login window never covers a login marked as forwarded (ssh -A, OpenSSH 8.9+); Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
 
 ### Added

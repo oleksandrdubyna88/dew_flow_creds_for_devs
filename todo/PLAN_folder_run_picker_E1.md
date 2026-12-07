@@ -1,6 +1,6 @@
 # PLAN — Run in Folder picker, epic E1: the stories
 
-> Status: **plan only, nothing implemented yet, 2026-12-07.** Scope: the five stories of epic E1 of
+> Status: **S1-S5 built on `feat/folder-run-picker`, 2026-12-07; not merged, the hand checks are open.** Scope: the five stories of epic E1 of
 > [PLAN_folder_run_picker.md](PLAN_folder_run_picker.md) (issue #463), each with its acceptance checks.
 
 D-numbers and section numbers are the parent's. References were read on `origin/main` at `a8ebda79`; paths are under
@@ -49,25 +49,25 @@ D-numbers and section numbers are the parent's. References were read on `origin/
 
 **Acceptance checks.**
 
-- [ ] `the_folder_and_three_levels_of_subfolders_are_listed_in_the_order_of_the_expanded_tree`
-- [ ] `a_folder_named_skip_is_left_out_with_everything_under_it_at_any_depth`
-- [ ] `only_the_exact_name_skip_is_left_out_not_Skip_and_not_skip_with_a_space`
-- [ ] `the_picked_folder_is_listed_even_when_it_is_named_skip` (open question 2's default)
-- [ ] `a_nested_folder_marked_as_trash_is_never_listed`
-- [ ] `a_parent_cycle_ends_the_walk` (the fake source throws after a fixed number of calls, so a loop fails and does not hang)
-- [ ] `an_entry_that_is_not_a_terminal_entry_is_not_listed_and_is_in_the_scope_ids`
-- [ ] `a_terminal_entry_that_cannot_run_is_listed_with_its_reason`, once per reason that `planFolderRun` gives
-- [ ] `two_rows_that_could_run_under_one_terminal_title_in_different_folders_both_stop`
-- [ ] `a_terminal_open_for_a_row_does_not_mark_a_same_named_row_of_another_folder_as_open`
-- [ ] `a_list_over_the_row_bound_or_the_character_bound_is_refused_and_the_walk_stops_one_row_past_it`
-- [ ] `for_every_query_the_list_is_what_the_filtered_tree_shows_under_the_folder`: the REAL `CredTreeDataProvider` under the
+- [x] `the_folder_and_three_levels_of_subfolders_are_listed_in_the_order_of_the_expanded_tree`
+- [x] `a_folder_named_skip_is_left_out_with_everything_under_it_at_any_depth`
+- [x] `only_the_exact_name_skip_is_left_out_not_Skip_and_not_skip_with_a_space`
+- [x] `the_picked_folder_is_listed_even_when_it_is_named_skip` (open question 2's default)
+- [x] `a_nested_folder_marked_as_trash_is_never_listed`
+- [x] `a_parent_cycle_ends_the_walk` (the fake source throws after a fixed number of calls, so a loop fails and does not hang)
+- [x] `an_entry_that_is_not_a_terminal_entry_is_not_listed_and_is_in_the_scope_ids`
+- [x] `a_terminal_entry_that_cannot_run_is_listed_with_its_reason`, once per reason that `planFolderRun` gives
+- [x] `two_rows_that_could_run_under_one_terminal_title_in_different_folders_both_stop`
+- [x] `a_terminal_open_for_a_row_does_not_mark_a_same_named_row_of_another_folder_as_open`
+- [x] `a_list_over_the_row_bound_or_the_character_bound_is_refused_and_the_walk_stops_one_row_past_it`
+- [x] `for_every_query_the_list_is_what_the_filtered_tree_shows_under_the_folder`: the REAL `CredTreeDataProvider` under the
       `vscode` stub (as `treeProviderSearch.test.ts` loads it); the expected ids are collected by walking its `getChildren`.
       Queries: one term that is a substring; two terms; a term that matches a subfolder's name; a term that matches the picked
       folder's name; `has:deps`; an unknown `has:x`; white space only; a term that matches nothing.
-- [ ] `a_skip_folder_that_the_search_finds_is_still_left_out`
-- [ ] `whether_a_row_can_run_does_not_depend_on_the_search` (a same-named sibling that the search hides still stops the row)
-- [ ] `the_list_builder_imports_no_search_module`, with `the_scan_finds_the_provider_importing_tree_search`
-- [ ] `treeProviderSearch.test.ts`, `treeSearch.test.ts` and `treeSearchMemo.test.ts` pass unchanged
+- [x] `a_skip_folder_that_the_search_finds_is_still_left_out`
+- [x] `whether_a_row_can_run_does_not_depend_on_the_search` (a same-named sibling that the search hides still stops the row)
+- [x] `the_list_builder_imports_no_search_module`, with `the_scan_finds_the_provider_importing_tree_search`
+- [x] `treeProviderSearch.test.ts`, `treeSearch.test.ts` and `treeSearchMemo.test.ts` pass unchanged
 
 **Break-its.** Remove the `skip` test from the walk: the two `skip` tests go red. Hand `childrenOf` in as `shownChildrenOf`:
 the query test goes red. Remove the visited set: the cycle test goes red.
@@ -92,21 +92,21 @@ the query test goes red. Remove the visited set: the cycle test goes red.
 
 **Acceptance checks.**
 
-- [ ] `the_first_open_of_a_pair_ticks_nothing_and_marks_nothing_new` (open question 1's default)
-- [ ] `a_kept_row_keeps_its_tick_a_new_row_is_green_and_unticked_and_a_gone_row_drops`
-- [ ] `a_new_row_is_green_once_and_plain_at_the_next_open`
-- [ ] `a_remembered_tick_is_not_restored_while_the_line_is_not_approved_and_is_restored_once_it_is`
-- [ ] `a_listed_row_that_cannot_run_keeps_its_remembered_tick_through_a_run`
-- [ ] `showing_the_page_keeps_every_remembered_tick_of_a_listed_row`
-- [ ] `no_search_and_a_search_are_two_pairs_and_case_or_spacing_alone_is_one_pair`
-- [ ] `one_folder_id_in_two_accounts_is_two_pairs`
-- [ ] `the_stored_value_holds_ids_and_one_hash_and_no_search_text` (a sentinel query is not in the JSON)
-- [ ] `past_two_hundred_pairs_or_five_thousand_rows_the_oldest_pairs_go_and_the_written_pair_stays`
-- [ ] `pairs_of_an_account_that_is_no_longer_listed_go_at_the_next_write`
-- [ ] `pairs_of_a_folder_that_no_longer_exists_go_at_the_next_write_of_that_account`
-- [ ] `a_stored_value_of_a_wrong_shape_is_an_empty_memory`, over a table: `null`, a string, an array, another `v`, a pair
+- [x] `the_first_open_of_a_pair_ticks_nothing_and_marks_nothing_new` (open question 1's default)
+- [x] `a_kept_row_keeps_its_tick_a_new_row_is_green_and_unticked_and_a_gone_row_drops`
+- [x] `a_new_row_is_green_once_and_plain_at_the_next_open`
+- [x] `a_remembered_tick_is_not_restored_while_the_line_is_not_approved_and_is_restored_once_it_is`
+- [x] `a_listed_row_that_cannot_run_keeps_its_remembered_tick_through_a_run`
+- [x] `showing_the_page_keeps_every_remembered_tick_of_a_listed_row`
+- [x] `no_search_and_a_search_are_two_pairs_and_case_or_spacing_alone_is_one_pair`
+- [x] `one_folder_id_in_two_accounts_is_two_pairs`
+- [x] `the_stored_value_holds_ids_and_one_hash_and_no_search_text` (a sentinel query is not in the JSON)
+- [x] `past_two_hundred_pairs_or_five_thousand_rows_the_oldest_pairs_go_and_the_written_pair_stays`
+- [x] `pairs_of_an_account_that_is_no_longer_listed_go_at_the_next_write`
+- [x] `pairs_of_a_folder_that_no_longer_exists_go_at_the_next_write_of_that_account`
+- [x] `a_stored_value_of_a_wrong_shape_is_an_empty_memory`, over a table: `null`, a string, an array, another `v`, a pair
       with a missing field, a row value that is not 0 or 1
-- [ ] `nothing_is_written_when_nothing_changed`
+- [x] `nothing_is_written_when_nothing_changed`
 
 ## S3 — The page and its messages (CORNERSTONE)
 
@@ -128,29 +128,29 @@ properties `open` and `disabled` on an element), `src/test/miniDom.test.ts`.
 
 **Acceptance checks.**
 
-- [ ] `the_page_allows_only_its_own_nonced_script_and_loads_nothing`: the policy is the other pages' string; two pages have two
+- [x] `the_page_allows_only_its_own_nonced_script_and_loads_nothing`: the policy is the other pages' string; two pages have two
       nonces; a page of plain rows has no `src=`, `href=`, `<link`, `<img` and `<iframe`
-- [ ] `a_hostile_folder_name_entry_name_line_or_reason_adds_no_tag_to_the_page`: the page's sequence of tags equals that of a
+- [x] `a_hostile_folder_name_entry_name_line_or_reason_adds_no_tag_to_the_page`: the page's sequence of tags equals that of a
       page with plain values. Values: `<img src=x onerror=alert(1)>`, `</script><script>`, `</pre>`, `"` and `'`, `&lt;`
-- [ ] `a_line_break_or_a_bidi_control_in_a_name_or_a_line_is_drawn_as_a_visible_escape`
-- [ ] `a_line_of_five_thousand_characters_is_on_the_page_whole`
-- [ ] `two_different_lists_give_the_same_script_and_the_page_holds_no_entry_id`
-- [ ] `every_row_is_collapsed_at_first_and_a_row_that_cannot_run_has_no_checkbox_and_shows_its_reason`
-- [ ] `a_new_row_carries_the_word_new_and_the_arrival_colour`
-- [ ] `the_closing_button_is_on_the_page_only_when_a_listed_row_has_a_terminal_open`
-- [ ] `the_rendered_page_holds_every_id_and_class_the_script_asks_for`
-- [ ] The script, run by `runFragment` over a document built from `PICKER_DOM`:
-  - [ ] `run_posts_the_indices_of_the_ticked_rows_in_order_and_which_button_was_pressed`
-  - [ ] `ticking_a_row_whose_line_is_not_approved_opens_it_and_it_cannot_be_closed_while_it_is_ticked`
-  - [ ] `check_all_ticks_every_row_that_has_a_checkbox_and_opens_the_ones_not_approved`
-  - [ ] `run_is_off_with_nothing_ticked_and_the_closing_button_is_off_without_a_ticked_open_row`
-  - [ ] `escape_posts_cancel_and_ctrl_enter_does_what_run_does`
-  - [ ] `the_only_message_listener_takes_a_finite_ui_scale_and_ignores_every_other_message`
-- [ ] `a_run_message_is_read_only_with_exactly_its_keys_and_valid_indices`, over a table: a good one; an extra key; `rows`
+- [x] `a_line_break_or_a_bidi_control_in_a_name_or_a_line_is_drawn_as_a_visible_escape`
+- [x] `a_line_of_five_thousand_characters_is_on_the_page_whole`
+- [x] `two_different_lists_give_the_same_script_and_the_page_holds_no_entry_id`
+- [x] `every_row_is_collapsed_at_first_and_a_row_that_cannot_run_has_no_checkbox_and_shows_its_reason`
+- [x] `a_new_row_carries_the_word_new_and_the_arrival_colour`
+- [x] `the_closing_button_is_on_the_page_only_when_a_listed_row_has_a_terminal_open`
+- [x] `the_rendered_page_holds_every_id_and_class_the_script_asks_for`
+- [x] The script, run by `runFragment` over a document built from `PICKER_DOM`:
+  - [x] `run_posts_the_indices_of_the_ticked_rows_in_order_and_which_button_was_pressed`
+  - [x] `ticking_a_row_whose_line_is_not_approved_opens_it_and_it_cannot_be_closed_while_it_is_ticked`
+  - [x] `check_all_ticks_every_row_that_has_a_checkbox_and_opens_the_ones_not_approved`
+  - [x] `run_is_off_with_nothing_ticked_and_the_closing_button_is_off_without_a_ticked_open_row`
+  - [x] `escape_posts_cancel_and_ctrl_enter_does_what_run_does`
+  - [x] `the_only_message_listener_takes_a_finite_ui_scale_and_ignores_every_other_message`
+- [x] `a_run_message_is_read_only_with_exactly_its_keys_and_valid_indices`, over a table: a good one; an extra key; `rows`
       empty; an index below 0, at N, twice, a float, a string, of a row with no checkbox; more than N members; `closing`
       that is not a boolean; `rows` that is not an array
-- [ ] `cancel_and_zoom_are_read_and_any_other_type_null_or_a_string_is_refused`
-- [ ] `miniDom`'s two new properties have their own tests
+- [x] `cancel_and_zoom_are_read_and_any_other_type_null_or_a_string_is_refused`
+- [x] `miniDom`'s two new properties have their own tests
 
 **Break-its.** Drop `escapeHtml` on the line: the hostile test goes red. Let the reader pass an index of a row with no
 checkbox: its test goes red. Let it pass an extra key: its test goes red. Remove the re-open in the script: the not-approved
@@ -188,33 +188,33 @@ button), `src/test/promptSiteLedger.ts`. Removed: `src/folderRunPages.ts`, `src/
 
 **Acceptance checks.**
 
-- [ ] `the_arrow_opens_a_picker_and_types_nothing_trusts_nothing_and_closes_nothing`
-- [ ] `the_panel_runs_scripts_loads_no_local_resource_and_keeps_its_page_while_hidden`
-- [ ] `the_page_is_written_once_per_panel`
-- [ ] `run_types_exactly_the_lines_the_page_was_sent_for_the_ticked_rows_in_tree_order` (the lines are read back from the page)
-- [ ] `an_unticked_row_is_never_typed_and_never_trusted`
-- [ ] `an_entry_whose_line_name_folder_or_ssh_link_changed_while_the_picker_was_open_is_not_typed_and_is_named`, one case each
-- [ ] `an_entry_trashed_deleted_or_moved_under_a_skip_folder_while_the_picker_was_open_is_not_typed`
-- [ ] `an_entry_that_stopped_matching_the_search_and_is_otherwise_as_shown_is_typed`
-- [ ] `a_folder_trashed_or_retyped_while_the_picker_was_open_runs_nothing`
-- [ ] `a_message_that_carries_text_types_nothing_and_closes_the_picker` (`{ type: 'run', rows: [0], closing: false, line: 'x' }`)
-- [ ] `a_second_run_message_does_nothing`
-- [ ] `a_lock_closes_the_picker_and_a_message_after_it_types_nothing`
-- [ ] `the_lock_notice_does_not_count_the_picker_as_a_form`
-- [ ] `a_click_on_another_arrow_replaces_the_open_picker`
-- [ ] `close_open_terminals_and_run_closes_only_the_terminals_recorded_when_the_page_was_made`
-- [ ] `close_open_terminals_and_run_leaves_the_terminal_of_an_unticked_open_row_open`
-- [ ] `run_leaves_a_ticked_row_alone_when_its_terminal_is_open`
-- [ ] `an_entry_of_the_scope_named_under_depends_on_is_not_run_by_the_chain_and_one_outside_the_scope_is`
-- [ ] `a_row_below_a_subfolder_runs_under_its_own_folders_title_and_the_report_names_it_with_its_path`
-- [ ] `the_report_counts_the_ticked_rows`
-- [ ] `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`
-- [ ] `the_second_open_comes_back_with_the_same_ticks_and_one_run_message_starts_them`
-- [ ] `a_memory_write_that_fails_is_logged_and_warned_and_the_run_goes_on`
-- [ ] `nothing_to_pick_opens_no_picker_and_writes_no_memory`: no Terminal entry; nothing matches; no row can run
-- [ ] `a_list_over_a_bound_opens_no_picker_and_says_how_many`
-- [ ] `promptSites.test.ts` and `launchRoadScan.test.ts` pass, the ledger changed in both directions
-- [ ] No source file names `folderRunPages`, `askParts`, `MAX_FOLDER_LINES` or `MAX_QUESTION_CHARACTERS` (a grep, once).
+- [x] `the_arrow_opens_a_picker_and_types_nothing_trusts_nothing_and_closes_nothing`
+- [x] `the_panel_runs_scripts_loads_no_local_resource_and_keeps_its_page_while_hidden`
+- [x] `the_page_is_written_once_per_panel`
+- [x] `run_types_exactly_the_lines_the_page_was_sent_for_the_ticked_rows_in_tree_order` (the lines are read back from the page)
+- [x] `an_unticked_row_is_never_typed_and_never_trusted`
+- [x] `an_entry_whose_line_name_folder_or_ssh_link_changed_while_the_picker_was_open_is_not_typed_and_is_named`, one case each
+- [x] `an_entry_trashed_deleted_or_moved_under_a_skip_folder_while_the_picker_was_open_is_not_typed`
+- [x] `an_entry_that_stopped_matching_the_search_and_is_otherwise_as_shown_is_typed`
+- [x] `a_folder_trashed_or_retyped_while_the_picker_was_open_runs_nothing`
+- [x] `a_message_that_carries_text_types_nothing_and_closes_the_picker` (`{ type: 'run', rows: [0], closing: false, line: 'x' }`)
+- [x] `a_second_run_message_does_nothing`
+- [x] `a_lock_closes_the_picker_and_a_message_after_it_types_nothing`
+- [x] `the_lock_notice_does_not_count_the_picker_as_a_form`
+- [x] `a_click_on_another_arrow_replaces_the_open_picker`
+- [x] `close_open_terminals_and_run_closes_only_the_terminals_recorded_when_the_page_was_made`
+- [x] `close_open_terminals_and_run_leaves_the_terminal_of_an_unticked_open_row_open`
+- [x] `run_leaves_a_ticked_row_alone_when_its_terminal_is_open`
+- [x] `an_entry_of_the_scope_named_under_depends_on_is_not_run_by_the_chain_and_one_outside_the_scope_is`
+- [x] `a_row_below_a_subfolder_runs_under_its_own_folders_title_and_the_report_names_it_with_its_path`
+- [x] `the_report_counts_the_ticked_rows`
+- [x] `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`
+- [x] `the_second_open_comes_back_with_the_same_ticks_and_one_run_message_starts_them`
+- [x] `a_memory_write_that_fails_is_logged_and_warned_and_the_run_goes_on`
+- [x] `nothing_to_pick_opens_no_picker_and_writes_no_memory`: no Terminal entry; nothing matches; no row can run
+- [x] `a_list_over_a_bound_opens_no_picker_and_says_how_many`
+- [x] `promptSites.test.ts` and `launchRoadScan.test.ts` pass, the ledger changed in both directions
+- [x] No source file names `folderRunPages`, `askParts`, `MAX_FOLDER_LINES` or `MAX_QUESTION_CHARACTERS` (a grep, once).
       `folderQuestion` of `pinOnCreate.ts` is another function and stays
 
 **Break-its.** Type the row the page was made from, without the fresh comparison: the changed-entry tests go red. Skip
@@ -236,15 +236,15 @@ English in every language (`PROJECT.md` rule 7).
 
 **Acceptance checks.**
 
-- [ ] `folderRunHelp.test.ts`, changed first and seen red: its verbatim list holds the new labels (`Run in Folder…`, `Run`,
+- [x] `folderRunHelp.test.ts`, changed first and seen red: its verbatim list holds the new labels (`Run in Folder…`, `Run`,
       `Close Open Terminals and Run`, `Check all`, `skip`) and no longer `32`, `4000`, `part 1 of 4`, `Next`; each language
       has its own sentence for: the subfolders are listed; `skip`; only the search's matches; remembered on this computer;
       green once; a line that is not approved opens when ticked
-- [ ] `helpCoverage.test.ts` and `folderMenu.test.ts` pass (the menu's clauses are unchanged)
-- [ ] The README paragraph and the CHANGELOG entry say: a picker, subfolders, `skip`, the search, the memory, green, collapsed
+- [x] `helpCoverage.test.ts` and `folderMenu.test.ts` pass (the menu's clauses are unchanged)
+- [x] The README paragraph and the CHANGELOG entry say: a picker, subfolders, `skip`, the search, the memory, green, collapsed
       lines, and that the question in parts is gone
-- [ ] `research/module_extension.md` and `research/module_tests.md` describe the picker and name every new test file; no
+- [x] `research/module_extension.md` and `research/module_tests.md` describe the picker and name every new test file; no
       sentence there describes the paged question as running
-- [ ] `node .agents/conventions/tools/plan-lifecycle.mjs` and `node .agents/conventions/tools/pin-check.mjs` pass
+- [x] `node .agents/conventions/tools/plan-lifecycle.mjs` and `node .agents/conventions/tools/pin-check.mjs` pass
 - [ ] The eight hand checks of the parent are handed to the owner with the build to try, and their results are recorded in
       the parent

@@ -245,10 +245,10 @@ test('the_target_is_refused_in_code', () => {
 
   assert.deepEqual(folderTarget(folder, byId), { ok: true, node: folder });
   assert.deepEqual(folderTarget(undefined, byId), { ok: false, reason: 'That folder no longer exists, so nothing was run.' });
-  assert.deepEqual(folderTarget({ ...folder, type: 'entity' }, byId), { ok: false, reason: '"F" is not a folder, so Run All in Folder has nothing to run.' });
-  assert.deepEqual(folderTarget({ ...folder, folderType: 'any' }, byId), { ok: false, reason: '"F" is not a Terminal folder, so Run All in Folder does not run it.' });
+  assert.deepEqual(folderTarget({ ...folder, type: 'entity' }, byId), { ok: false, reason: '"F" is not a folder, so Run in Folder has nothing to run.' });
+  assert.deepEqual(folderTarget({ ...folder, folderType: 'any' }, byId), { ok: false, reason: '"F" is not a Terminal folder, so Run in Folder does not run it.' });
   assert.deepEqual(folderTarget(inTrash, byId), { ok: false, reason: '"G" is in the Trash, so nothing in it runs. Restore it first.' });
-  assert.ok(NO_FOLDER_TARGET.length > 0);
+  assert.equal(NO_FOLDER_TARGET, 'Run in Folder needs a folder. Use the green arrow on a Terminal folder in the tree.');
 });
 
 test('a_name_or_a_line_with_a_control_character_is_escaped_in_the_report_and_the_notices', () => {

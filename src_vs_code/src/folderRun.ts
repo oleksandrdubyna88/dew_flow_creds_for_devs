@@ -320,7 +320,7 @@ function reportIsWarning(outcomes: readonly FolderOutcome[]): boolean {
 
 export type FolderTarget = { readonly ok: true; readonly node: TreeNode } | { readonly ok: false; readonly reason: string };
 
-export const NO_FOLDER_TARGET = 'Run All in Folder needs a folder. Use the green arrow on a Terminal folder in the tree.';
+export const NO_FOLDER_TARGET = 'Run in Folder needs a folder. Use the green arrow on a Terminal folder in the tree.';
 
 /** Whether the re-read `node` may be run: a folder, of type terminal, not in the Trash. F2 and the palette reach a handler with no menu. */
 export function folderTarget(node: TreeNode | undefined, byId: (id: string) => TreeNode | undefined): FolderTarget {
@@ -333,10 +333,10 @@ export function folderTarget(node: TreeNode | undefined, byId: (id: string) => T
 
 function refusalOf(node: TreeNode, byId: (id: string) => TreeNode | undefined): string | undefined {
   if (node.type !== 'folder') {
-    return `"${shown(node.name)}" is not a folder, so Run All in Folder has nothing to run.`;
+    return `"${shown(node.name)}" is not a folder, so Run in Folder has nothing to run.`;
   }
   if (node.folderType !== 'terminal') {
-    return `"${shown(node.name)}" is not a Terminal folder, so Run All in Folder does not run it.`;
+    return `"${shown(node.name)}" is not a Terminal folder, so Run in Folder does not run it.`;
   }
   return isInTrash(node, byId) ? `"${shown(node.name)}" is in the Trash, so nothing in it runs. Restore it first.` : undefined;
 }

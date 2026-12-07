@@ -574,7 +574,7 @@ test('the_manifest_hides_the_command_from_the_palette', () => {
   };
 
   const command = manifest.contributes.commands.find((c) => c.command === 'credSshManager.runFolder');
-  assert.equal(command?.title, 'Run All in Folder');
+  assert.equal(command?.title, 'Run in Folder…');
   assert.equal(command?.category, 'CredsForDevs');
   assert.deepEqual(manifest.contributes.menus.commandPalette.find((m) => m.command === 'credSshManager.runFolder'), {
     command: 'credSshManager.runFolder',

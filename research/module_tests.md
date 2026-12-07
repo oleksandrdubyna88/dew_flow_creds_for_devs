@@ -1543,6 +1543,9 @@ checks); `pwsh` and `zsh` skip where absent (neither is on the machine this was 
 
 ## The folder run (2026-11-05, S3 of PLAN_terminal_folder_run.md)
 
+*Since #463 (2026-12-07) the native modal is a picker.* The rows below about the modal and its caps describe what these tests held
+then. The migrated suites now reach the picker through `fakePicker.ts`; see "The folder run picker" below.
+
 The pure half, `folderRun.ts`, is tested by importing it with no `vscode` stub (`folderRun.test.ts`: importing it directly is the
 proof that it holds none). The command, `credSshManager.runFolder`, is the real handler of the real `registerRunCommands`,
 reached through `src/test/folderWorld.ts`: a fake host with a tree, a real display order (`siblingOrder`), the real trust store,
@@ -1674,6 +1677,10 @@ through a reload is not observed, which is why such a name is not run.
 
 ## The folder run in parts (2026-12-05, #430, `PLAN_folder_run_pages.md`)
 
+**Retired by #463 (2026-12-07).** The question in parts is gone with the native question (D15 of `PLAN_folder_run_picker.md`):
+`folderRunPages.ts`, `folderRunPages.test.ts` and `folderRunPagesCommand.test.ts` were deleted. This section records what they held;
+the one-write trust tests at the end of `commandTrust.test.ts` stay and still run. The picker's tests are in the section after this one.
+
 A folder over either per-question cap (32 lines, 4,000 characters as shown) is asked in parts instead of refused. The pure half,
 `folderRunPages.ts`, is tested with no `vscode` (`folderRunPages.test.ts`); the command over the stub world of `folderWorld.ts` is
 `folderRunPagesCommand.test.ts`. Run: `npm run compile`, then
@@ -1697,6 +1704,69 @@ The mutations M17-M21 of S5 are retired with `capRefusal` and `sizeRefusal`; the
 **Teeth.** Written first against a stub of `folderRunPages.ts` that returned today's single question (14 of 16 pure tests and 12 of 12 command tests red; the two pure tests that stayed green are the "unchanged when it fits" ones). Mutations run after: `withinCaps` with `<` for `<=` (red: `long_lines_split_by_characters_and_a_page_of_the_exact_bound_is_kept`, `a_tail_that_does_not_fit_gets_a_page_of_its_own`); `runChosen` reached from the FIRST part (5 command tests red, among them `forty_entries_are_asked_in_two_parts_and_all_forty_are_typed` and `cancel_on_the_last_part_after_two_nexts_types_nothing_and_trusts_nothing`).
 
 **Not covered, and why.** How a native dialog draws 32 lines or 4,000 characters, and how it feels to answer many parts, is the owner's hand check (the plan's list), not observed here.
+
+## The folder run picker (2026-12-07, #463, `PLAN_folder_run_picker.md`)
+
+The arrow opens a webview picker over the folder and its subfolders. The pure halves are tested with no `vscode`:
+
+- `folderRunList.test.ts`: 13 tests.
+- `folderRunListSearch.test.ts`: 4 tests, over the real `treeSearch.ts`.
+- `folderRunMemory.test.ts`: 14 tests.
+- `folderRunPickerPage.test.ts`: 19 tests. The page's own script runs in `miniDom.ts`, which gained `focus()` and `focused`.
+
+The panel and the road at Run are `folderRunPicker.test.ts` (25 tests). It uses the real `registerRunCommands` in the world of
+`folderWorld.ts`, which gained these options:
+
+- `more` (extra nodes);
+- `search` (the tree's query, with a fake filter);
+- `picker: 'manual'`;
+- `failPicks` (the memory's write rejects).
+
+The world also gained `panels`, `lock()` and a keyed `memoryTrust` in `vpnWorld.ts`. Before that change, the memory's key would
+have overwritten the trust list in the fake store.
+
+The older folder-run suites (`folderRunCommand`, `folderRunEdges`, `folderRunTitlesDuringTheWait`, `sshRoadFolder`,
+`terminalTitleRoads`) now run through `fakePicker.ts`. It is a panel that answers as the old question did: a modal with the page's
+text and its buttons, and Run sends every checkbox index. A test whose guarantee the picker changed was rewritten and renamed:
+
+- a line changed, moved or deleted while the picker sat is now not typed;
+- the report counts ticked rows.
+
+Run: `npm run compile`, then
+`node --import ./scripts/lower-priority.mjs --test out/test/folderRunList.test.js out/test/folderRunListSearch.test.js out/test/folderRunMemory.test.js out/test/folderRunPickerPage.test.js out/test/folderRunPicker.test.js out/test/folderRunHelp.test.js`.
+
+| Flow | Test | What it holds down |
+|---|---|---|
+| The list | `folderRunList.test.ts` | three levels in the expanded tree's order; `skip` (exact name only) left out at any depth, the picked folder listed even when named `skip`; a nested Trash folder and a parent cycle end the walk; a refused row is listed with its reason; two rows that would share one terminal title in different folders both stop; an open terminal marks only its own folder's row; the row and character bounds stop the walk one row past them |
+| The search | `folderRunListSearch.test.ts`, `folderRunList.test.ts` | for every query the list is what the filtered tree draws under the folder; a `skip` folder the search finds is still out; whether a row can run does not depend on the search; the list builder imports no search module |
+| The memory | `folderRunMemory.test.ts` | the first open ticks nothing; a kept row keeps its tick, a new row is green once and unticked, a gone row drops; a remembered tick waits for an approved line (D10); no search and a search are two pairs, case and spacing one; one folder id in two accounts is two pairs; only ids and one hash are stored; 200 pairs and 5,000 rows bound it, oldest first; gone accounts and folders are pruned; a wrong shape is an empty memory; no change, no write |
+| The page | `folderRunPickerPage.test.ts` | CSP with `default-src 'none'` and one nonced script; a hostile name, line or reason adds no tag; controls are drawn escaped; a 5,000-character line is whole; the script holds no entry id; rows collapsed, no checkbox on a row that cannot run; the question's sentences moved to the page; the closing button only with an open row |
+| The page's script | `folderRunPickerPage.test.ts` | Run posts ticked indices in order and the button; ticking a row not approved opens it and it stays open (D11); *Check all*; Run off with nothing ticked; Escape cancels, Ctrl+Enter runs; the arrow keys move and open; the one listener takes only a finite UI scale |
+| The reader | `folderRunPickerPage.test.ts` | a run message is read only with exactly its keys and valid, unique, runnable indices; cancel and zoom are read; any other type, `null` or a string is refused |
+| The panel | `folderRunPicker.test.ts` | the arrow types, trusts and closes nothing; `FORM_WEBVIEW_OPTIONS`; the page written once; a message with text types nothing and closes; a second Run does nothing; a lock closes it and a later message types nothing; the lock notice does not count it as a form; another arrow replaces it |
+| The road at Run | `folderRunPicker.test.ts` | exactly the ticked rows' shown lines in tree order; an unticked row is never typed or trusted; a row whose line, name, folder or SSH link changed, or that was trashed, deleted or moved under `skip`, is not typed and is named (D12); a row that only stopped matching the search is typed; a folder trashed or retyped meanwhile runs nothing |
+| Closing, the chain, the report | `folderRunPicker.test.ts` | the closing button closes only terminals recorded when the page was made, never an unticked row's; Run leaves an open row alone; a scope entry named under *Depends on* is not run by the chain; a row below a subfolder runs under its own folder's title and is named with its path; the report counts ticked rows |
+| The memory on the road | `folderRunPicker.test.ts` | written when shown and at Run, never at Cancel; the second open restores the ticks; a failed write is logged and warned once and the run goes on; nothing to pick or a list over a bound opens no page and writes nothing |
+| The words | `folderRunHelp.test.ts`, `sshRoadHelp.test.ts`, `folderRunCommand.test.ts` | every language holds the new labels and its own sentence for subfolders, `skip`, the search, the memory, green once and the not-approved line; no language still says 32 lines, 4000, *part 1 of 4*, *Next* or 99; the manifest title is `Run in Folder…` |
+
+**Teeth.** S1-S3 were written red first. The road's tests in `folderRunPicker.test.ts` were written next to the code. Each of these
+break-its, made in the compiled code, turned its tests red:
+
+- comparing chosen rows to the shown ones instead of the fresh ones;
+- skipping `readPickerMessage`;
+- registering the panel in `formPanels`;
+- writing the memory at Cancel (`the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`);
+- closing the terminals of the row's title instead of the recorded objects. This one turned no test of `folderRunPicker.test.ts`
+  red: a newcomer of the same title is already left alone by the re-check. It did turn red
+  `an_old_title_terminal_the_modal_listed_is_closed_by_object_after_a_rename`,
+  `a_terminal_the_arrow_opened_under_the_new_name_during_the_wait_is_left_alone_under_close` and
+  `nothing_reads_the_terminal_list_after_a_close`.
+
+**Not covered, and why.** Nothing here drives VS Code's real webview, so these stay the owner's hand checks (the plan's eight):
+
+- how the page looks in the light and dark themes and with a screen reader;
+- the focus order;
+- whether a 2,000-row page stays usable.
 
 ## The arrow on the folder row, and the words (2026-11-05, S4 of PLAN_terminal_folder_run.md)
 

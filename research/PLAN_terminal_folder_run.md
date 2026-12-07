@@ -4,6 +4,8 @@
 > extension (`src_vs_code`): the terminal-entry run roads, the folder row's menu, the viewer and form, help in five
 > languages. No server, no contract, no change to stored data. The rest of the work is in
 > [PLAN_terminal_runs_followups.md](../todo/PLAN_terminal_runs_followups.md).
+>
+> Superseded on the folder road by [PLAN_folder_run_picker.md](../todo/PLAN_folder_run_picker.md) (#463): the arrow opens a picker over the folder and its subfolders; the native modal below is gone.
 
 ## Plan changes
 

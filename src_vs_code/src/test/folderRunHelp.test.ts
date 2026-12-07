@@ -24,8 +24,14 @@ function whole(language: HelpLanguage): string {
 }
 
 const VERBATIM: readonly string[] = [
-  'Run All in Folder',
+  'Run in Folder…',
+  '**Run**',
   'Close Open Terminals and Run',
+  'Check all',
+  'Uncheck all',
+  'Expand all',
+  '`skip`',
+  'not approved',
   'Type It Anyway',
   'Depends on',
   'Execute what is executable first',
@@ -44,20 +50,31 @@ const VERBATIM: readonly string[] = [
   'PowerShell 7',
   'Windows PowerShell 5.1',
   'Creds: before <folder>',
-  '32',
-  '4000',
-  'part 1 of 4',
-  'Next',
 ];
 
-/** Subfolders · a control character · the lines do not wait · our own line seen to finish · without integration every time · a dependency never exits · tmux only detaches · a big folder is asked in parts · a run takes at most 99 parts. (The by-hand `ssh -t <host> …` paragraph and its "local window on Windows" pins left with E2.S1, which replaced that advice with the *Runs over SSH* field.) */
+/** What the native question said and the picker does not (#463, D15): no language may still say it. */
+const GONE: readonly string[] = ['32 lines', '4000', 'part 1 of 4', '*Next*', '99'];
+
+/**
+ * A control character · the lines do not wait · our own line seen to finish · without integration every time · a dependency never
+ * exits · tmux only detaches; and since #463: the subfolders are listed · `skip` · only the search's matches · remembered on
+ * this computer · green once · a line not approved opens when ticked. (The by-hand `ssh -t <host> …` paragraph and its "local
+ * window on Windows" pins left with E2.S1, which replaced that advice with the *Runs over SSH* field.)
+ */
 const OWN_WORDS: Readonly<Record<HelpLanguage, readonly RegExp[]>> = {
-  en: [/Subfolders are not run/, /control character/, /do not wait for each other/, /typed a line there and saw that command finish/, /without shell integration it asks every time/, /never exits/, /only detaches/, /is asked in parts/, /at most 99 parts/],
-  de: [/Unterordner laufen nicht mit/, /Steuerzeichen/, /warten nicht aufeinander/, /Zeile getippt und diesen Befehl hat enden sehen/, /ohne Shell-Integration jedes Mal/, /nie endet/, /trennt sich nur/, /in Teilen gefragt/, /höchstens 99 Teile/],
-  es: [/subcarpetas no se ejecutan/, /carácter de control/, /no se esperan entre sí/, /escribió allí una línea y vio terminar ese comando/, /sin integración de shell, cada vez/, /nunca termina/, /solo se desconecta/, /se pregunta en partes/, /como máximo 99 partes/],
-  ru: [/Подпапки не запускаются/, /управляющим символом/, /не ждут друг друга/, /ввело там строку и увидело завершение этой команды/, /без интеграции с оболочкой — каждый раз/, /никогда не завершается/, /только отсоединяется/, /задаётся по частям/, /не больше 99 частей/],
-  uk: [/Підпапки не запускаються/, /керувальним символом/, /не чекають один на одного/, /ввело там рядок і побачило завершення цієї команди/, /без інтеграції з оболонкою — щоразу/, /ніколи не завершується/, /лише від'єднується/, /ставиться частинами/, /не більше 99 частин/],
+  en: [/control character/, /do not wait for each other/, /typed a line there and saw that command finish/, /without shell integration it asks every time/, /never exits/, /only detaches/, /and of its subfolders, at any depth/, /named exactly `skip` is left out/, /only the entries the tree shows for it are listed/, /remembered on this computer/, /marked green and \*new\*, once/, /opens itself when you tick it/],
+  de: [/Steuerzeichen/, /warten nicht aufeinander/, /Zeile getippt und diesen Befehl hat enden sehen/, /ohne Shell-Integration jedes Mal/, /nie endet/, /trennt sich nur/, /und seiner Unterordner, in jeder Tiefe/, /genau `skip` heißt, bleibt mit allem darin weg/, /nur die Einträge aufgeführt, die der Baum dafür zeigt/, /auf diesem Computer gemerkt/, /grün und \*new\* markiert, einmal/, /öffnet sich selbst, wenn Sie sie ankreuzen/],
+  es: [/carácter de control/, /no se esperan entre sí/, /escribió allí una línea y vio terminar ese comando/, /sin integración de shell, cada vez/, /nunca termina/, /solo se desconecta/, /y de sus subcarpetas, a cualquier profundidad/, /se llama exactamente `skip` queda fuera/, /solo se listan las entradas que el árbol muestra para ella/, /se recuerdan en este equipo/, /se marca en verde y \*new\*, una vez/, /se abre sola cuando la marca/],
+  ru: [/управляющим символом/, /не ждут друг друга/, /ввело там строку и увидело завершение этой команды/, /без интеграции с оболочкой — каждый раз/, /никогда не завершается/, /только отсоединяется/, /и всех её подпапок, на любой глубине/, /называется ровно `skip`, пропускается/, /перечислены только записи, которые дерево показывает для него/, /запоминаются на этом компьютере/, /отмечается зелёным и \*new\*, один раз/, /раскрывается сама, когда вы её отмечаете/],
+  uk: [/керувальним символом/, /не чекають один на одного/, /ввело там рядок і побачило завершення цієї команди/, /без інтеграції з оболонкою — щоразу/, /ніколи не завершується/, /лише від'єднується/, /і всіх її підпапок, на будь-якій глибині/, /називається саме `skip`, пропускається/, /перелічено лише записи, які дерево показує для нього/, /запам'ятовуються на цьому комп'ютері/, /позначається зеленим і \*new\*, один раз/, /розгортається сам, коли ви його позначаєте/],
 };
+
+test('no_language_still_describes_the_question_in_parts', () => {
+  for (const language of HELP_LANGUAGES) {
+    const text = whole(language);
+    assert.deepEqual(GONE.filter((words) => text.includes(words)), [], language);
+  }
+});
 
 test('every_language_holds_the_labels_and_the_commands_byte_for_byte', () => {
   assert.ok(HELP_LANGUAGES.length >= 5, 'the catalog lost a language');
@@ -77,13 +94,13 @@ test('every_language_says_it_in_its_own_words', () => {
 test('every_language_renders_the_two_headings_as_emphasis', () => {
   for (const language of HELP_LANGUAGES) {
     const html = articleHtml(ID, language);
-    assert.ok(html.includes('<strong>Run All in Folder.</strong>'), language);
+    assert.ok(html.includes('<strong>Run in Folder…</strong>'), language);
     assert.ok(html.includes('<strong>tmux.</strong>'), language);
   }
 });
 
 test('the_title_is_covered_by_the_article_and_no_excuse_is_left', () => {
-  assert.ok(whole('en').toLowerCase().includes('run all in folder'), 'the words helpCoverage looks for');
+  assert.ok(whole('en').toLowerCase().includes('run in folder'), 'the words helpCoverage looks for');
   const coverage = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'test', 'helpCoverage.test.ts'), 'utf8');
   assert.equal(coverage.includes('credSshManager.runFolder'), false, 'so an entry here would excuse the title');
 });
