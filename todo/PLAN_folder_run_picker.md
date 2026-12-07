@@ -216,7 +216,7 @@ already holds in the clear. The value is read as untrusted input: a shape that d
 | **Run** | The pair is written again: a row with a checkbox takes the tick it had on the page; a listed row without one keeps its remembered tick. |
 | **Cancel**, a closed tab, a lock | Nothing more is written: the ticks of the last Run stay (open question 5). |
 
-A failed write is logged and does not stop the run. Two windows that write at the same moment can lose one pair's update; the
+A failed write is logged, shown in one warning ("the ticks were not saved"), and does not stop the run. Two windows that write at the same moment can lose one pair's update; the
 cost is ticks to set again, never a run, because the memory only pre-ticks boxes and D10 guards what a pre-tick may do.
 
 ### 4. Consent and security
@@ -260,8 +260,9 @@ When a valid `run` message arrives:
 
    An entry that no longer matches the search but is otherwise as shown is typed: the consent was for the line.
 4. The memory is written (section 3).
-5. The launcher runs as it is: `runChosen` with a plan of the chosen rows, the terminals recorded when the page was made
-   (`Close Open Terminals and Run` closes those objects and no others), and, as the chain's `exclude`, every entry of the scope,
+5. The launcher runs as it is: `runChosen` with a plan of the chosen rows, the terminals recorded when the page was made for
+   the chosen `open` rows only (`Close Open Terminals and Run` closes those objects and no others: an unticked row's terminal
+   stays open), and, as the chain's `exclude`, every entry of the scope,
    listed or not. Today's rule ("a direct entry named under *Depends on* is not awaited") thus covers the subfolders too, and
    the sentence on the page says so.
 

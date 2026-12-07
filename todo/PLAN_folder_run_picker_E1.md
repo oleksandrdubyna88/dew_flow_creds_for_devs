@@ -203,13 +203,14 @@ button), `src/test/promptSiteLedger.ts`. Removed: `src/folderRunPages.ts`, `src/
 - [ ] `the_lock_notice_does_not_count_the_picker_as_a_form`
 - [ ] `a_click_on_another_arrow_replaces_the_open_picker`
 - [ ] `close_open_terminals_and_run_closes_only_the_terminals_recorded_when_the_page_was_made`
+- [ ] `close_open_terminals_and_run_leaves_the_terminal_of_an_unticked_open_row_open`
 - [ ] `run_leaves_a_ticked_row_alone_when_its_terminal_is_open`
 - [ ] `an_entry_of_the_scope_named_under_depends_on_is_not_run_by_the_chain_and_one_outside_the_scope_is`
 - [ ] `a_row_below_a_subfolder_runs_under_its_own_folders_title_and_the_report_names_it_with_its_path`
 - [ ] `the_report_counts_the_ticked_rows`
 - [ ] `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`
 - [ ] `the_second_open_comes_back_with_the_same_ticks_and_one_run_message_starts_them`
-- [ ] `a_memory_write_that_fails_is_logged_and_the_run_goes_on`
+- [ ] `a_memory_write_that_fails_is_logged_and_warned_and_the_run_goes_on`
 - [ ] `nothing_to_pick_opens_no_picker_and_writes_no_memory`: no Terminal entry; nothing matches; no row can run
 - [ ] `a_list_over_a_bound_opens_no_picker_and_says_how_many`
 - [ ] `promptSites.test.ts` and `launchRoadScan.test.ts` pass, the ledger changed in both directions
