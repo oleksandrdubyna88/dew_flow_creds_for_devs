@@ -823,7 +823,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
 
-  registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps) });
+  registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
 
   registerPinCommands({ register, storage, refresh: () => mutated() });
 

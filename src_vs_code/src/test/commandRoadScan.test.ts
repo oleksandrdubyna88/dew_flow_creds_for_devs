@@ -110,7 +110,8 @@ test('executableLine_has_only_its_three_readers', () => {
   const readers = sites(LINE_CALLER).map((s) => `${s.file}:${s.within}`);
   assert.deepEqual(
     readers.sort(),
-    ['commandTargets.ts:hasCommand', 'dependencyRun.ts:executableLine', 'dependencyRun.ts:visitNode', 'vpnLauncherRun.ts:launcherLine'],
+    // `isExecutableStep` answers a boolean only (#463, the security review's M2): no line leaves it.
+    ['commandTargets.ts:hasCommand', 'dependencyRun.ts:executableLine', 'dependencyRun.ts:isExecutableStep', 'dependencyRun.ts:visitNode', 'vpnLauncherRun.ts:launcherLine'],
     'a fourth reader could type the template a refused name answers',
   );
 });
