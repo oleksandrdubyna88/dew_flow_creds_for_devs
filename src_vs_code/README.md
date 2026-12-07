@@ -293,8 +293,9 @@ character, `{config}`, a *Runs on* this window cannot serve, two terminals shari
 without a checkbox, with the reason. A line set to run over SSH is shown as the
 `ssh … -- user@host '<line>'` it runs. At **Run** each ticked entry is read again: one changed, moved,
 deleted or trashed while the picker was open is not typed, and the report names it. A lock after **Run**,
-even one undone at once, a sign-out, or the folder trashed meanwhile types none of the ticked lines; when it
-comes before the dependencies start, they do not run either. **Run** leaves alone
+even one undone at once, a sign-out, or the folder trashed meanwhile types none of the ticked lines, and no
+dependency step starts after it (a step already typed is not taken back). A dependency moved into a `skip`
+folder or the Trash after **Run** stops its entry before the dependencies start. **Run** leaves alone
 an entry whose terminal is already open; **Close Open Terminals and Run**, offered when a listed entry has
 one open, closes the terminals of the ticked entries and types their lines too. Closing ends whatever runs
 there; a tmux client only detaches, and its session goes on. The lines do not wait for each other:

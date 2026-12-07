@@ -80,11 +80,11 @@ const SKIP_RULE: Readonly<Record<HelpLanguage, readonly RegExp[]>> = {
 
 /** The CodeRabbit review of #469: a new row stays green until a Run (Cancel saves nothing); a lock or a sign-out after Run types nothing. */
 const RUN_ONLY: Readonly<Record<HelpLanguage, readonly RegExp[]>> = {
-  en: [/marked green and \*new\* until you press \*\*Run\*\* again; \*Cancel\* saves nothing/, /even one undone before the lines are typed, and a sign-out type none of the ticked lines/],
-  de: [/grün und \*new\* markiert, bis Sie wieder \*\*Run\*\* drücken; \*Cancel\* speichert nichts/, /auch eine, die vor dem Tippen wieder aufgehoben wurde, und eine Abmeldung tippen keine der angekreuzten Zeilen/],
-  es: [/se marca en verde y \*new\* hasta que vuelva a pulsar \*\*Run\*\*; \*Cancel\* no guarda nada/, /aunque se deshaga antes de escribir las líneas, y un cierre de sesión no escriben ninguna de las líneas marcadas/],
-  ru: [/отмечается зелёным и \*new\*, пока вы снова не нажмёте \*\*Run\*\*; \*Cancel\* ничего не сохраняет/, /даже снятая до ввода строк, и выход из аккаунта не вводят ни одной отмеченной строки/],
-  uk: [/позначається зеленим і \*new\*, доки ви знову не натиснете \*\*Run\*\*; \*Cancel\* нічого не зберігає/, /навіть зняте до введення рядків, і вихід з облікового запису не вводять жодного позначеного рядка/],
+  en: [/marked green and \*new\* until you press \*\*Run\*\* again; \*Cancel\* saves nothing/, /even one undone before the lines are typed, and a sign-out type none of the ticked lines/, /no dependency step starts after it; a step already typed is not taken back/],
+  de: [/grün und \*new\* markiert, bis Sie wieder \*\*Run\*\* drücken; \*Cancel\* speichert nichts/, /auch eine, die vor dem Tippen wieder aufgehoben wurde, und eine Abmeldung tippen keine der angekreuzten Zeilen/, /danach startet kein Schritt der Abhängigkeiten mehr/],
+  es: [/se marca en verde y \*new\* hasta que vuelva a pulsar \*\*Run\*\*; \*Cancel\* no guarda nada/, /aunque se deshaga antes de escribir las líneas, y un cierre de sesión no escriben ninguna de las líneas marcadas/, /después no empieza ningún paso de las dependencias/],
+  ru: [/отмечается зелёным и \*new\*, пока вы снова не нажмёте \*\*Run\*\*; \*Cancel\* ничего не сохраняет/, /даже снятая до ввода строк, и выход из аккаунта не вводят ни одной отмеченной строки/, /после этого не начинается ни один шаг зависимостей/],
+  uk: [/позначається зеленим і \*new\*, доки ви знову не натиснете \*\*Run\*\*; \*Cancel\* нічого не зберігає/, /навіть зняте до введення рядків, і вихід з облікового запису не вводять жодного позначеного рядка/, /після цього не починається жоден крок залежностей/],
 };
 
 test('every_language_says_that_only_run_saves_the_ticks_and_that_a_lock_or_sign_out_after_run_types_nothing', () => {

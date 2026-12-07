@@ -436,7 +436,9 @@ E1 was built on `feat/folder-run-picker` on 2026-12-07, one commit per story. It
   - **The character bound** counts what the page shows (`pickerVisible`).
   - **A lock undone by an unlock, a sign-out, or the folder gone after Run** types none of the picked lines. A `RunGate` taken
     at Run hears `onDidLock` and checks the account and the folder after every await up to the lines, before the chain too.
-    A chain already running is not stopped (it has no gate for a person's run); the claim is narrowed to the picked lines.
+    A second CodeRabbit round added `personStop` to the chain's request: the gate is read after the chain's approval and
+    before each step, so no step starts after a lock; a step already typed is not taken back. The same round re-checks each
+    picked row's chain for `skip` and the Trash after the trust write (`chainsCheckedAgain`).
   - **A remembered tick of an unapproved runnable row** survives a Run of other rows.
   - **The page's skip sentence** says a `skip` folder below the picked one is left out and the picked folder is listed.
 - **The whole-plan re-review (2026-12-07)**, after the second change line: the coai plan gate on this document and on the E1

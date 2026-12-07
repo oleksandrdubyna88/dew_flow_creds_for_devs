@@ -5,7 +5,7 @@ import { CHANGED_IN_PICKER, NO_LONGER_UNDER, PICKER_UNREADABLE, TICKS_NOT_SAVED 
 import { PICKS_KEY, parsePicks } from '../folderRunMemory';
 import { chainTerminalTitle } from '../terminalTitles';
 import type { TreeNode } from '../types';
-import { FOLDER, FolderWorld, FolderWorldOptions, L, T, folderWorld, named, needing, session, step } from './folderWorld';
+import { FOLDER, FolderWorld, FolderWorldOptions, L, T, choose, folderWorld, modalNumber, named, needing, session, step } from './folderWorld';
 import { titleIn, until } from './vpnWorld';
 
 /**
@@ -475,6 +475,64 @@ test('a_dependency_moved_into_a_skip_folder_while_the_picker_was_open_stops_its_
   assert.deepEqual(named(w, 'a'), []);
   assert.deepEqual(named(w, 'b').map((t) => t.sent), [[L('b')]]);
   assert.ok([...w.warnings, ...w.infos].some((text) => text.includes(`Not run: a — ${DEP_IN_SKIP}.`)), [...w.warnings, ...w.infos].join('\n'));
+});
+
+// The second CodeRabbit round on #469: the scope is built before the trust write, so a move during it must be seen again.
+test('a_dependency_moved_into_a_skip_folder_while_the_trust_is_written_stops_its_row_and_never_runs', async () => {
+  for (const into of ['k', 'trash']) {
+    const state: { w?: FolderWorld; armed: boolean } = { armed: false };
+    const w = folderWorld([needing('a', 'dep'), session('b')], {
+      ...MANUAL,
+      trash: true,
+      more: [ELSEWHERE, { ...SKIP, parentId: 'o' }, placed('dep', 'o')],
+      duringTrustWrite: () => (state.armed && state.w !== undefined ? replace(state.w, 'dep', { parentId: into }) : undefined),
+    });
+    state.w = w;
+    const { done } = await open(w);
+    await settled();
+    state.armed = true;
+
+    await run(w, done, [0, 1]);
+
+    assert.ok(w.terminals.every((t) => !t.sent.includes(L('dep')) && !t.executed.includes(L('dep'))), `${into}: the dependency never runs`);
+    assert.deepEqual(w.terminals.filter((t) => t.name === chainTerminalTitle(FOLDER)), [], into);
+    assert.deepEqual(named(w, 'a'), [], into);
+    assert.deepEqual(named(w, 'b').map((t) => t.sent), [[L('b')]], into);
+    const said = into === 'k' ? DEP_IN_SKIP : 'it depends on "dep", which is in the Trash';
+    assert.ok([...w.warnings, ...w.infos].some((text) => text.includes(`Not run: a — ${said}.`)), [...w.warnings, ...w.infos].join('\n'));
+  }
+});
+
+// The second CodeRabbit round on #469: the chain's own approval is an await too; a lock and an unlock during it runs nothing.
+test('a_lock_and_an_unlock_while_the_chain_asks_for_approval_runs_no_dependency_and_types_nothing', async () => {
+  const w = folderWorld([needing('a', 'dep'), session('b')], { ...MANUAL, outside: [step('dep')], holdDialogs: /^Before / });
+  const { done } = await open(w);
+  w.panels[0].send({ type: 'run', rows: [0, 1], closing: false });
+  const approval = await modalNumber(w, 1);
+  w.lock();
+  w.unlock();
+  choose(approval, 'first');
+  await done;
+
+  assert.deepEqual(w.terminals, [], 'no chain step and no line');
+  assert.match(last(w.warnings), /Nothing was typed in ".*": the vaults were locked\./);
+});
+
+test('a_lock_and_an_unlock_while_a_dependency_step_waits_runs_no_further_step_and_types_nothing', async () => {
+  // The first step exits with 1, so the chain asks whether to go on; the vaults lock and unlock while it asks; Continue.
+  const w = folderWorld([needing('a', 'd1', 'd2')], { ...MANUAL, outside: [step('d1'), step('d2')], exitCodes: { 'do-d1': 1 }, holdDialogs: /exited with code 1/ });
+  const { done } = await open(w);
+  w.panels[0].send({ type: 'run', rows: [0], closing: false });
+  const question = await modalNumber(w, 1);
+  w.lock();
+  w.unlock();
+  choose(question, 'first');
+  await done;
+
+  const chain = w.terminals.filter((t) => t.name === chainTerminalTitle(FOLDER));
+  assert.deepEqual(chain.map((t) => t.executed), [['do-d1']], 'the step already typed is the shell\'s; the next one never starts');
+  assert.deepEqual(named(w, 'a'), []);
+  assert.match(last(w.warnings), /Nothing was typed in ".*": the vaults were locked\./);
 });
 
 test('a_lock_while_the_memory_is_written_at_run_types_nothing', async () => {

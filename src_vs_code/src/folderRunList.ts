@@ -85,8 +85,25 @@ export function folderRunScope(folder: TreeNode, source: ScopeSource): FolderSco
  */
 function skippedDependenciesStopped(rows: readonly ScopedRow[], source: ScopeSource): readonly ScopedRow[] {
   return rows.map((scoped) => {
-    const reason = scoped.row.kind === 'notRun' ? undefined : forbiddenDependency(scoped.row.details, { source, checked: new Set() }, []);
+    const reason = scoped.row.kind === 'notRun' ? undefined : forbiddenChainOf(scoped.row.details, source.nodeOf);
     return reason === undefined ? scoped : stopped(scoped, reason);
+  });
+}
+
+/** The reason `details`' chain would run something in `skip` or the Trash, or go deeper than the chain does; `undefined` for none. */
+function forbiddenChainOf(details: EntityMetadata, nodeOf: ScopeSource['nodeOf']): string | undefined {
+  return forbiddenDependency(details, { source: { nodeOf }, checked: new Set() }, []);
+}
+
+/**
+ * The same check once more, right before the chain starts (the second CodeRabbit round on #469): the scope was judged before
+ * Run's trust write, and a dependency moved into `skip` or the Trash during it would still run. `nodeOf` reads storage NOW; a
+ * row whose chain reaches one is not typed, with the reason, and its dependencies are not asked for.
+ */
+export function chainsCheckedAgain(rows: readonly FolderRow[], nodeOf: ScopeSource['nodeOf']): readonly FolderRow[] {
+  return rows.map((row) => {
+    const reason = row.kind === 'notRun' ? undefined : forbiddenChainOf(row.details, nodeOf);
+    return reason === undefined ? row : notTyped(row, reason);
   });
 }
 
@@ -96,7 +113,7 @@ function skippedDependenciesStopped(rows: readonly ScopedRow[], source: ScopeSou
  * dependency, once looked at, was either followed to the end (nothing forbidden below it) or ended the check with a reason.
  */
 interface Check {
-  readonly source: ScopeSource;
+  readonly source: Pick<ScopeSource, 'nodeOf'>;
   readonly checked: Set<string>;
 }
 
@@ -135,10 +152,10 @@ function stepReason(node: TreeNode | undefined, check: Check, path: readonly str
   return where === undefined ? forbiddenDependency(node.details, check, path) : `it depends on "${node.name}", which is ${where}`;
 }
 
-const parentOf = (node: TreeNode, source: ScopeSource): TreeNode | undefined => (node.parentId == null ? undefined : source.nodeOf(node.parentId));
+const parentOf = (node: TreeNode, source: Pick<ScopeSource, 'nodeOf'>): TreeNode | undefined => (node.parentId == null ? undefined : source.nodeOf(node.parentId));
 
 /** `in a skip folder` or `in the Trash` when a folder above `node` is one; `undefined` otherwise. A cycle of parents ends it. */
-function forbiddenPlace(node: TreeNode, source: ScopeSource, above: ReadonlySet<string>): string | undefined {
+function forbiddenPlace(node: TreeNode, source: Pick<ScopeSource, 'nodeOf'>, above: ReadonlySet<string>): string | undefined {
   const parent = parentOf(node, source);
   if (parent === undefined || above.has(parent.id)) {
     return undefined;

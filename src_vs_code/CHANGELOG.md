@@ -41,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named in the report. **Close Open Terminals and Run** closes only the terminals of the ticked entries. The page has a
   strict content policy and a nonce; it sends back only row numbers, and locking the vaults or signing out closes it. A
   lock after **Run**, even one undone before the first line, a sign-out or the folder trashed meanwhile types none of the
-  ticked lines; when it comes before the dependencies start, they do not run either (a chain already running is not
-  stopped). A subfolder named `skip` is left out (the picked folder itself is listed even when named so), and no
+  ticked lines, and no dependency step starts after it, also while the chain asks for approval (a step already typed is
+  not taken back). Each ticked entry's chain is checked again right before the dependencies start, so one moved into a
+  `skip` folder or the Trash after **Run** stops its entry. A subfolder named `skip` is left out (the picked folder itself is listed even when named so), and no
   dependency in a `skip` folder or the Trash runs: an entry whose *Depends on* chain would run one, or whose chain is
   deeper than the chain's own bound, cannot be ticked. A
   zero-width or other invisible character, or a space that is not a plain space, is written out as a code on the page,

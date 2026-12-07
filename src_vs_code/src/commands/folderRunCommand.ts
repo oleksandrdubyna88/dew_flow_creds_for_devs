@@ -30,7 +30,7 @@ import {
   settleRow,
   sshStopped,
 } from '../folderRun';
-import { MAX_PICKER_CHARACTERS, MAX_PICKER_ROWS, PickerList, ScopeSource, ScopedRow, folderRunScope, listedRows, pickedRows } from '../folderRunList';
+import { MAX_PICKER_CHARACTERS, MAX_PICKER_ROWS, PickerList, ScopeSource, ScopedRow, chainsCheckedAgain, folderRunScope, listedRows, pickedRows } from '../folderRunList';
 import { ListedFact, PICKS_KEY, PairKey, Picks, afterRun, openState, pairOf, parsePicks, pruned, searchKeyOf, writePicks } from '../folderRunMemory';
 import { PickerWindow, pickerWindow, showPicker } from '../folderRunPicker';
 import { PickerPageState, rowView } from '../folderRunPickerPage';
@@ -324,7 +324,8 @@ async function runWatched(host: RunCommandsHost, made: Offer, input: RunInput): 
  * What ends a run between Run and the first line (the CodeRabbit review of #469). A lock since Run, seen by `onDidLock`, so a
  * lock undone by an unlock while the run waited still counts; and the account signed out, or the folder no longer a Terminal
  * folder out of the Trash. `stopReason` is read after every await of the run up to the lines: before the dependencies start,
- * after them, and last right before the first line is typed. A chain already running is not stopped by it.
+ * inside the chain (`personStop`: after its approval and before each step is handed to the shell), after it, and last right
+ * before the first line is typed. A step already typed is the shell's and is not taken back.
  */
 interface RunGate {
   readonly locked: () => boolean;
@@ -371,19 +372,24 @@ interface Chosen {
 type KeyOfRow = (row: LineRow) => EntryTerminalKey;
 
 async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
-  const trust = host.context.globalState;
-  const { closing } = chosen;
-  const lines = linesToType(plan, closing);
-  await trustAll(trust, lines);
+  await trustAll(host.context.globalState, linesToType(plan, chosen.closing));
   if (stoppedAt(chosen.gate)) {
     return;
   }
-  const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, trust, plan.directIds), host.sshRoad, folder.accountId, host.storage);
-  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true });
+  // Read after the trust write's await: a dependency moved into `skip` or the Trash during it stops its row here.
+  const checked: FolderPlan = { ...plan, rows: chainsCheckedAgain(plan.rows, scopeSource(host, folder.accountId).nodeOf) };
+  await chainThenType(host, folder, checked, chosen);
+}
+
+/** The chain of the lines still to type, gated by the run (a lock since Run stops it, as it stops the lines), then the lines. */
+async function chainThenType(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
+  const lines = linesToType(plan, chosen.closing);
+  const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, host.context.globalState, plan.directIds), host.sshRoad, folder.accountId, host.storage);
+  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, personStop: () => chosen.gate.stopReason() !== undefined });
   if (chain.ready) {
     await prepareAndType(host, folder, plan, chosen);
   } else {
-    warned(chainStopped(folder.name));
+    warned(chosen.gate.stopReason() ?? chainStopped(folder.name));
   }
 }
 

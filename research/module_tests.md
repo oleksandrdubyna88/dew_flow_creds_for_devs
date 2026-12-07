@@ -1805,6 +1805,13 @@ The tests stayed. Against that build all 26 tests of `folderRunPicker.test.ts` f
 | An unapproved tick through a Run | `folderRunMemory.test.ts` | a remembered tick of a runnable row not approved here survives a Run of other rows and comes back once approved; ticked on the page it is 1; an approved row unticked by the person is 0 |
 | The dependency in neither channel | `folderRunPicker.test.ts` | a dependency moved into `skip` is in no terminal's `sent` nor `executed`, and no chain terminal opens |
 
+The second CodeRabbit round on #469, each seen red first:
+
+| Thread | Test | What it holds down |
+|---|---|---|
+| A move during the trust write | `folderRunPicker.test.ts` | a dependency moved into `skip` or the Trash while Run's trust write waits never runs (no chain terminal, in neither channel); its row is not typed and is named with the reason; the other row is typed |
+| The chain hears the gate | `folderRunPicker.test.ts` | a lock and an unlock while the chain's approval is open runs no step and types nothing; while a failed step's *Continue* question is open, the next step never starts and nothing is typed. A break-it that dropped `personStop` from `goOn` in the compiled `dependencyRunHost.js` turned both red |
+
 **Not covered, and why.** Nothing here drives VS Code's real webview, so these stay the owner's hand checks (the plan's eight):
 
 - how the page looks in the light and dark themes and with a screen reader;

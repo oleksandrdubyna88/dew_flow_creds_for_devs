@@ -2361,8 +2361,11 @@ The chain's modal (`describeRunPlan`) takes the same escaper on every road, for 
   an unlock undid while the run waited still counts, and it checks that the account is signed in and the folder is still a
   Terminal folder out of the Trash. It is read after the memory's await, after the trust write (before the chain starts), after
   the chain, and last right before `typeAll`; a stop warns `lockedBeforeTyping` or `goneBeforeTyping` and types none of the
-  picked lines. A chain already running is not stopped by it: a lock while the dependencies run lets them finish, and the
-  picked lines are still not typed.
+  picked lines. The chain hears it too, as `personStop` on `DependencyRunRequest` (`dependencyRunHost.ts`): read where an
+  agent's `startGate` is, after the approval and before each step is handed to the shell, it stops the chain quietly, changes no
+  question's kind and never throws; a step already typed is the shell's. After the trust write, `chainsCheckedAgain`
+  (`folderRunList.ts`) runs the `skip` check once more on what storage holds then: a row whose chain now reaches `skip` or the
+  Trash is not typed, with its reason, and its dependencies are not asked for.
   - A row gone from the scope is not typed (`it is no longer under this folder`), and the report names it.
   - So is one refused now (its reason) and one whose fingerprint changed (`it changed while the picker was open`).
   - The rest go to `runChosen`, today's launcher: trust, chain, re-check, the SSH preparation and the send are unchanged.
@@ -2383,7 +2386,9 @@ flowchart TD
   P -->|gone, refused or changed| NR[Not typed, named in the report]
   P -->|same as shown| T[trust write]
   T -->|gate: locked, signed out, folder gone| S[Nothing typed, warned]
-  T --> L[chain, then gate, SSH, gate, send]
+  T --> K[chainsCheckedAgain: skip and Trash on live storage]
+  K -->|reaches skip or the Trash| NR
+  K --> L[chain with personStop, then gate, SSH, gate, send]
 ```
 
 **The composer for a Terminal entry that runs over SSH (`remoteLaunch.ts`, E1.S2 of `PLAN_terminal_command_over_ssh.md`).** One
