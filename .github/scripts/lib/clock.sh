@@ -55,7 +55,9 @@ _clock_pick() {
     CLOCK_SOURCE_IN_USE="$name"
     return 0
   done
-  echo "clock.sh: no monotonic clock is readable${want:+ (asked for '$want')}: tried /proc/uptime, python3 and perl Time::HiRes" >&2
+  local asked=""
+  [[ -z "$want" ]] || asked=" (asked for '$want')"
+  echo "clock.sh: no monotonic clock is readable$asked: tried /proc/uptime, python3 and perl Time::HiRes" >&2
   return 1
 }
 

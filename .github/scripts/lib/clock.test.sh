@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SC2016: the child scripts and the patterns are in single quotes on purpose (they expand in the child, or never).
+# shellcheck disable=SC2016
 # The self-test of clock.sh, the monotonic millisecond clock behind every elapsed-time measure of .github/scripts
 # (issue #471). It runs on Linux, on macOS with /bin/bash (3.2) and on Git for Windows' bash, from ci-clients.yml
 # (the step "Self-test the shell helper"), and by hand:
@@ -28,7 +30,7 @@ failures=0
 # The scratch folder is an owned folder (lib/owned.sh): claimed first, removed by the helper's exit trap on every way
 # the test ends. The test sets no trap of its own.
 # shellcheck source-path=SCRIPTDIR
-# shellcheck source=lib/owned.sh
+# shellcheck source=owned.sh
 source "$here/owned.sh"
 work="" # set by owned_dir through printf -v, which ShellCheck cannot see (SC2154)
 owned_dir work clock-test || exit 1
