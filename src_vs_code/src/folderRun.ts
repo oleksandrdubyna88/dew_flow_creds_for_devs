@@ -34,6 +34,8 @@ const NOT_TERMINAL = 'not a Terminal entry';
 const NO_COMMAND = 'no command';
 const CONTROL_NAME = 'its name holds a control character: rename it to run it here';
 const SHARED_NAME = 'another direct entry has the same name, and they would share one terminal';
+/** Two rows of the picker's scope in different folders of one name, with one entry name: one terminal title (#463, D6). */
+export const SHARED_TITLE = 'an entry of the same name in another folder of the same name would share its terminal';
 const CLOSED_MEANWHILE = 'its terminal closed while the question was open, and Run approved no line for it';
 
 /** A row that has a line: `run` found no live terminal of its name, `open` found at least one. */
@@ -48,6 +50,8 @@ export interface LineRow {
    * records, the key the arrow uses too), and `remote.line` is the person's own line.
    */
   readonly remote?: RemotePlan;
+  /** How the report names the row when it is not the name alone: `sub / name` for a row below a subfolder (#463). */
+  readonly label?: string;
 }
 
 export interface NotRunRow {
@@ -55,6 +59,12 @@ export interface NotRunRow {
   readonly id: string;
   readonly name: string;
   readonly reason: string;
+  readonly label?: string;
+}
+
+/** The name an outcome carries: the row's label when it has one. */
+export function rowLabel(row: { readonly name: string; readonly label?: string }): string {
+  return row.label ?? row.name;
 }
 
 export type FolderRow = LineRow | NotRunRow;
@@ -351,13 +361,13 @@ export type SettledRow = FolderOutcome | { readonly kind: 'type'; readonly row: 
  */
 export function settleRow(row: FolderRow, closing: boolean, appeared: (row: LineRow) => boolean): SettledRow {
   if (row.kind === 'notRun') {
-    return row;
+    return { kind: 'notRun', name: rowLabel(row), reason: row.reason };
   }
-  return appeared(row) ? { kind: 'open', name: row.name } : settleFree(row, closing);
+  return appeared(row) ? { kind: 'open', name: rowLabel(row) } : settleFree(row, closing);
 }
 
 function settleFree(row: LineRow, closing: boolean): SettledRow {
-  return row.kind === 'open' && !closing ? notRun(row.id, row.name, CLOSED_MEANWHILE) : { kind: 'type', row };
+  return row.kind === 'open' && !closing ? notRun(row.id, rowLabel(row), CLOSED_MEANWHILE) : { kind: 'type', row };
 }
 
 /**
