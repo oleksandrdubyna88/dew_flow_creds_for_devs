@@ -101,7 +101,8 @@ export function rowView(scoped: ScopedRow, open: OpenRow, approved: boolean): Pi
  * combining grapheme joiner and the variation selectors. A name `skip` plus one of these is an ordinary folder; on the page it
  * must look different from `skip`.
  */
-const UNSEEN = /[\p{Cf}\p{Zs}\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
+// The selectors and the joiner sit outside the class: inside one, a selector after a filler reads as one combined character.
+const UNSEEN = /[\p{Cf}\p{Zs}\u115f\u1160\u2800\u3164\uffa0]|\p{Variation_Selector}|\u034f/u;
 
 const visibleEscape = (character: string): string => `\\u${(character.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`;
 
