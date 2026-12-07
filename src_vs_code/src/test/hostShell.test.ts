@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { WSL_COMPOSED_SHELL, asOsName, composedShellFor, entryShell, hasPowerShellSingleQuote, hostShell, isLegacyPowerShell, nativeArgumentMode, unknownPowerShellSentence, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily, windowKind } from '../hostShell';
+import { WSL_COMPOSED_SHELL, asOsName, composedShellFor, entryShell, hasPowerShellSingleQuote, hostShell, isLegacyPowerShell, nativeArgumentMode, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily, windowKind } from '../hostShell';
 
 /**
  * Which shell parses a composed line (issue #103). The defect was a line for one shell typed into
@@ -196,34 +196,20 @@ test('T5 a composed line is pinned to /bin/sh in a WSL window, to the native she
   assert.equal(composedShellFor(windowKind('ssh-remote+host'), local), undefined);
 });
 
-test('T6 Windows PowerShell 5.1 and a pwsh older than 7.3 read a native argument the legacy way; a newer or unknown pwsh does not', () => {
-  assert.equal(isLegacyPowerShell({ shellPath: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }), true);
-  assert.equal(isLegacyPowerShell({ shellPath: 'powershell' }), true);
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.2.24' }), true);
-  assert.equal(isLegacyPowerShell({ shellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', pwshVersion: '7.0.0' }), true);
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '6.2.4' }), true);
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.3.0' }), false);
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.4.6' }), false);
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '8.0.1' }), false);
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe' }), false, 'a version nobody read is not guessed');
-  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: 'garbage' }), false);
-  assert.equal(isLegacyPowerShell({ shellPath: '/bin/bash', pwshVersion: '7.0.0' }), false, 'only a pwsh has a pwsh version');
-  assert.equal(isLegacyPowerShell({ shellPath: undefined }), false);
+test('T19 every PowerShell reads a native argument as the legacy one: no version is trusted, because a profile can set the old mode back (code gate 2026-12-07)', () => {
+  for (const shellPath of ['C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'powershell', 'pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'pwsh']) {
+    assert.equal(isLegacyPowerShell({ shellPath }), true, shellPath);
+    assert.equal(nativeArgumentMode({ shellPath }), 'legacy', shellPath);
+  }
+  // Even one that SAYS it is new: the version never decides (it is not an input any more).
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.4.6' } as never), true);
+  for (const shellPath of ['/bin/bash', 'C:\\Windows\\System32\\cmd.exe', undefined]) {
+    assert.equal(isLegacyPowerShell({ shellPath }), false, String(shellPath));
+  }
 });
 
-test('T6 hostShell carries the version of the pwsh it names, and only of a pwsh', () => {
-  assert.deepEqual(hostShell('win32', () => false, true, '7.4.6'), { shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.4.6' });
+test('T6 hostShell names pwsh.exe when it is installed, powershell.exe otherwise, and carries no version', () => {
   assert.deepEqual(hostShell('win32', () => false, true), { shellPath: 'pwsh.exe', family: 'powershell' });
-  assert.deepEqual(hostShell('win32', () => false, false, '7.4.6'), { shellPath: 'powershell.exe', family: 'powershell' });
+  assert.deepEqual(hostShell('win32', () => false, false), { shellPath: 'powershell.exe', family: 'powershell' });
 });
 
-test('T11 a pwsh whose version was not read is UNKNOWN, not new: the mode says so and the sentence names the program', () => {
-  assert.equal(nativeArgumentMode({ shellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' }), 'unknown');
-  assert.equal(nativeArgumentMode({ shellPath: 'pwsh.exe', pwshVersion: 'garbage' }), 'unknown');
-  assert.equal(nativeArgumentMode({ shellPath: 'pwsh.exe', pwshVersion: '7.2.1' }), 'legacy');
-  assert.equal(nativeArgumentMode({ shellPath: 'pwsh.exe', pwshVersion: '7.3.0' }), 'current');
-  assert.equal(nativeArgumentMode({ shellPath: 'powershell.exe' }), 'legacy');
-  assert.equal(nativeArgumentMode({ shellPath: '/bin/bash' }), 'current');
-  assert.equal(nativeArgumentMode({ shellPath: undefined }), 'current');
-  assert.match(unknownPowerShellSentence('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), /Could not read the PowerShell version of C:\\Program Files\\PowerShell\\7\\pwsh\.exe.*Nothing was run.*update pwsh/s);
-});

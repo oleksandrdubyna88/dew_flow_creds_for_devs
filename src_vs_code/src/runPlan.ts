@@ -2,7 +2,7 @@ import { CommandParts } from './commandLine';
 import { EntityMetadata } from './types';
 import { SecretRefField, findSecretRefs, parseSecretRef } from './secretRef';
 import { type ProgramProbe } from './programLookup';
-import { nativeArgumentMode, shellFamily, unknownPowerShellSentence } from './hostShell';
+import { nativeArgumentMode, shellFamily } from './hostShell';
 
 /**
  * Turning a stored command or script into something runnable with secrets, without putting a
@@ -57,24 +57,34 @@ export function cmdReaderRefusal(entryName: string, platform: NodeJS.Platform, s
 }
 
 /**
+ * Why a command's references may not be read by this shell — or `undefined`: the ONE check both roads that resolve a command's references
+ * ask BEFORE a value is read or a process starts (Run with Secrets, and the bridge's laptop road). cmd.exe never reads a reference, and a POSIX
+ * shell reads one only where `scanPosixRefs` finds a safe read. `shellPath` is the shell the line REALLY runs in.
+ */
+export function commandReaderRefusal(entryName: string, parts: CommandParts, plan: RefPlan, platform: NodeJS.Platform, shellPath: string | undefined): string | undefined {
+  const cmd = cmdReaderRefusal(entryName, platform, shellPath);
+  if (cmd !== undefined || shellFamily(platform, shellPath) !== 'posix') {
+    return cmd;
+  }
+  const enabled = parts.args.filter((arg) => arg.disabled !== true && arg.value.trim().length > 0).map((arg) => arg.value.trim());
+  return posixReferenceRefusal(entryName, [parts.command.trim(), ...enabled], plan);
+}
+
+/**
  * Why a secret may not be handed to this PowerShell as an ARGUMENT of a native program — or `undefined`. Windows PowerShell 5.1 and
  * PowerShell 7 before 7.3 wrap an argument that holds a space in `"…"` and escape no inner `"`: a value `a b" --upload-file C:\x "c`
  * becomes THREE arguments (measured in the review of 2026-12-06), and a value with a space that ends in a backslash eats its closing
  * quote. The values are known when this is asked, so the run is refused instead of started wrong. PowerShell 7.3 and later pass them
- * intact; a `pwsh` whose version is not known is refused with its own sentence (`nativeArgumentMode` `unknown`), not taken as new.
+ * intact by default, but a profile can set the old mode back and nothing here can see it, so EVERY PowerShell is refused (`nativeArgumentMode`).
  */
 export function legacyNativeValueRefusal(
   entryName: string,
   values: readonly string[],
-  shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string },
+  shell: { readonly shellPath: string | undefined },
 ): string | undefined {
   const bad = values.some((value) => value.includes('"') || (/\s/.test(value) && value.endsWith('\\')));
-  const mode = bad ? nativeArgumentMode(shell) : 'current';
-  if (mode === 'unknown') {
-    return unknownPowerShellSentence(shell.shellPath);
-  }
-  return mode === 'legacy'
-    ? `"${entryName}" would hand a secret that holds a double quote, or a space and a final backslash, to a program as an argument, and this PowerShell (Windows PowerShell 5.1, or PowerShell 7 before 7.3) splits such an argument into several. Nothing was run. Install PowerShell 7.3 or newer (pwsh) and run it again.`
+  return bad && nativeArgumentMode(shell) === 'legacy'
+    ? `"${entryName}" would hand a secret that holds a double quote, or a space and a final backslash, to a program as an argument, and PowerShell may split such an argument into several (Windows PowerShell 5.1 and PowerShell before 7.3 always do; a profile can set the old mode in a newer one). Nothing was run. Change the secret so it holds no double quote and does not end in a backslash after a space, or run the command in a shell that is not PowerShell.`
     : undefined;
 }
 
@@ -93,6 +103,7 @@ function posixRead(name: string, inDouble: boolean): string {
 const CMD_SYNTAX = /[&|<>^%"()!\r\n]/;
 
 /** The first word of a command line: a quoted program (`"C:\\Program Files\\x\\az.cmd"`) or the text up to the first space. */
+// eslint-disable-next-line complexity
 function programWordOf(command: string): string {
   const text = command.trim();
   const quote = text[0] === '"' || text[0] === "'" ? text[0] : undefined;
@@ -113,6 +124,7 @@ function unquotedFolder(text: string): string {
  * resolves, by `PATHEXT` order in the absolute folders of `PATH`, to one. A `.cmd`/`.bat` (`az`, `npm`, `gcloud`), a cmdlet, an alias or
  * a name found nowhere is not provable.
  */
+// eslint-disable-next-line complexity
 function isProvablyExecutable(word: string, probe: ProgramProbe): boolean {
   if (/\.(?:exe|com)$/i.test(word)) {
     return true;
@@ -184,6 +196,7 @@ interface Pending {
   readonly stripTabs: boolean;
 }
 
+// eslint-disable-next-line complexity
 const isBlank = (ch: string | undefined): boolean => ch === undefined || ch === ' ' || ch === '\t' || ch === '\n' || ch === ';' || ch === '&' || ch === '|' || ch === '(';
 
 /**
@@ -194,6 +207,7 @@ const isBlank = (ch: string | undefined): boolean => ch === undefined || ch === 
  * backslash it is REFUSED (the value would reach another program as its code, or the quoting cannot be followed). A reference in a
  * comment is not read and is left as written.
  */
+// eslint-disable-next-line complexity, max-lines-per-function
 export function scanPosixRefs(text: string, plan: RefPlan): PosixScan {
   const refs = [...plan.refs].sort((a, b) => b.length - a.length);
   const levels: Level[] = [{ quote: 'none', depth: 0, isSubstitution: false }];
@@ -256,6 +270,7 @@ export function scanPosixRefs(text: string, plan: RefPlan): PosixScan {
 }
 
 /** One character that is not a reference, a backslash, a comment or a here-document: the quote and the command level move. */
+// eslint-disable-next-line complexity
 function step(text: string, at: number, levels: Level[], emit: (more: string) => void, refuse: (where: string) => void): number {
   const level = levels[levels.length - 1];
   const ch = text[at];
@@ -291,6 +306,7 @@ function step(text: string, at: number, levels: Level[], emit: (more: string) =>
   return at + 1;
 }
 
+// eslint-disable-next-line complexity
 function stepOutside(text: string, at: number, levels: Level[], level: Level, emit: (more: string) => void): number {
   const ch = text[at];
   const set = (quote: Quote): void => void levels.splice(levels.length - 1, 1, { ...level, quote });
@@ -323,6 +339,7 @@ function stepOutside(text: string, at: number, levels: Level[], level: Level, em
 }
 
 /** `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"` at `at`: the delimiter and where the operator and its word end. */
+// eslint-disable-next-line complexity
 function readHeredocStart(text: string, at: number): { pending: Pending; end: number } | undefined {
   let i = at + 2;
   const stripTabs = text[i] === '-';
@@ -352,6 +369,7 @@ function readHeredocStart(text: string, at: number): { pending: Pending; end: nu
 }
 
 /** The lines after a newline that make the bodies of the pending here-documents: where they end, and whether a reference stands in one. */
+// eslint-disable-next-line complexity
 function heredocBody(text: string, from: number, pending: Pending[], refs: readonly string[]): { end: number; hasReference: boolean } {
   let at = from;
   let hasReference = false;

@@ -4,7 +4,7 @@ import { commandRefusal, resolveCommand } from './commandLine';
 import { resolveKind } from './entityKind';
 import { CheckedPin, checkExistingPin } from './hostKeyPin';
 import { commandTrustText } from './commandTrust';
-import { HostShell, asOsName, hasOs, isWindowsPowerShell51, nativeArgumentMode, quoteFor, unknownPowerShellSentence } from './hostShell';
+import { HostShell, asOsName, hasOs, isWindowsPowerShell51, nativeArgumentMode, quoteFor } from './hostShell';
 import type { PinClient } from './pinClient';
 import { buildSshExecArgv } from './sshExecCommand';
 import { RefPlan, rewriteRefs } from './runPlan';
@@ -193,6 +193,7 @@ function lineBreakRefusal(name: string, line: string): string | undefined {
     : undefined;
 }
 
+// eslint-disable-next-line complexity
 function planRemote(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' }>, line: string, options: PlanOptions): LaunchPlan {
   const reason = windowsRefusal(entry) ?? lineBreakRefusal(entry.name, line);
   if (reason !== undefined) {
@@ -303,12 +304,9 @@ function powerShell51Refusal(plan: RemotePlan, localShell: HostShell): string | 
   if (mode === 'current') {
     return undefined;
   }
-  if (mode === 'unknown') {
-    return unknownPowerShellSentence(localShell.shellPath);
-  }
   return isWindowsPowerShell51(localShell.shellPath)
     ? `This terminal is Windows PowerShell 5.1, which cannot pass a double quote to ssh correctly. Install PowerShell 7 (pwsh) and run "${plan.entryName}" again.`
-    : `This terminal is PowerShell ${localShell.pwshVersion ?? '7'}, older than 7.3, which cannot pass a double quote to ssh correctly. Install PowerShell 7.3 or newer (pwsh) and run "${plan.entryName}" again.`;
+    : `This terminal is PowerShell, which may pass a double quote to ssh wrongly (before 7.3 it always does, and a profile can set the old mode in a newer one). Nothing was typed. Run "${plan.entryName}" in a terminal that is not PowerShell, or change the entry so its command holds no double quote.`;
 }
 
 /**

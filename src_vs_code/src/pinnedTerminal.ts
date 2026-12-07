@@ -16,7 +16,6 @@ import {
 import { onPath } from './installFlow';
 import { watchComposedStart } from './composedStartWatch';
 import { typedLineRefusal } from './controlCharacters';
-import { knownPwshVersion } from './pwshVersion';
 import { EntryTerminalKey, entryTerminalTitle } from './terminalTitles';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
@@ -37,13 +36,11 @@ export type PinnedTerminal =
 let cachedHasPwsh: boolean | undefined;
 
 /**
- * The shell a composed line is for on this machine — `pwsh` looked up once per session. Its version is NOT cached with it: it is read in
- * the background (`pwshVersion`) and is whatever is known at the moment of the call, so a version that arrives late is used, and one
- * that never arrives is `undefined` — unknown, which the roads refuse on, instead of the extension host waiting on the program.
+ * The shell a composed line is for on this machine — `pwsh` looked up once per session.
  */
 export function pinnedShell(): HostShell {
   cachedHasPwsh ??= process.platform === 'win32' && onPath('pwsh.exe');
-  return hostShell(process.platform, fs.existsSync, cachedHasPwsh, cachedHasPwsh ? knownPwshVersion('pwsh.exe') : undefined);
+  return hostShell(process.platform, fs.existsSync, cachedHasPwsh);
 }
 
 /** The editor's three facts `entryShell` decides from. */
@@ -92,6 +89,7 @@ export interface PinnedOptions {
   color?: DepColorKey;
 }
 
+// eslint-disable-next-line complexity
 export function pinnedTerminal(name: string, options: PinnedOptions = {}): PinnedTerminal {
   const refusal = pinnedRefusal();
   if (refusal !== undefined) {

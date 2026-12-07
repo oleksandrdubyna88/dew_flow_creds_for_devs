@@ -348,21 +348,19 @@ test('R20 typedLine_refuses_powershell_5_1_for_a_double_quote_and_types_a_traili
     // The login form ends with `'` (U8), so a line that ends in `\` is typed: only a `"` before the closing quote is a defect of 5.1.
     assert.equal(typedLine(slashed, prepared({ platform: 'win32' }), shell).kind, 'typed', `a line that ends in a backslash: ${shellPath}`);
   }
-  for (const shell of [{ shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.4.1' } as HostShell, POSIX]) {
+  for (const shell of [POSIX]) {
     assert.equal(typedLine(quoted, prepared(), shell).kind, 'typed', shell.shellPath);
     assert.equal(typedLine(slashed, prepared(), shell).kind, 'typed', shell.shellPath);
   }
 });
 
-test('T11 typedLine_refuses_a_double_quote_for_a_pwsh_older_than_7_3_and_for_a_pwsh_whose_version_is_unknown, and says which', () => {
+test('T11 typedLine_refuses_a_double_quote_for_every_PowerShell_whatever_its_version, and says so', () => {
   const quoted = remotePlan(entry({ command: 'echo "x"' }));
-  const old = typedLine(quoted, prepared({ platform: 'win32' }), { shellPath: 'pwsh.exe', family: 'powershell', pwshVersion: '7.2.19' });
-  assert.equal(old.kind, 'refused');
-  assert.match(String((old as { reason: string }).reason), /PowerShell 7\.2\.19, older than 7\.3/);
-  const unknown = typedLine(quoted, prepared({ platform: 'win32' }), { shellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', family: 'powershell' });
-  assert.equal(unknown.kind, 'refused');
-  assert.match(String((unknown as { reason: string }).reason), /Could not read the PowerShell version of C:\\Program Files\\PowerShell\\7\\pwsh\.exe.*Nothing was run/s);
-  assert.equal(typedLine(remotePlan(), prepared({ platform: 'win32' }), { shellPath: 'pwsh.exe', family: 'powershell' }).kind, 'typed', 'a plain line does not depend on the mode');
+  for (const shellPath of ['pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'powershell.exe']) {
+    const refused = typedLine(quoted, prepared({ platform: 'win32' }), { shellPath, family: 'powershell' });
+    assert.equal(refused.kind, 'refused', shellPath);
+    assert.match(String((refused as { reason: string }).reason), /PowerShell.*double quote/s, shellPath);
+  }
 });
 
 test('R21 typedLine_is_prefix_then_the_builder_with_t_and_the_remote_word', () => {

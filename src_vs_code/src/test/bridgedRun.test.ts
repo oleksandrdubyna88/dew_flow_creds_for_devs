@@ -92,7 +92,7 @@ interface World {
 /** What `overSsh` answers in a world: the output a server could print, its login password among it. */
 const SERVER_ANSWER = { exitCode: 0, stdout: `connected; the login was ${SERVER_PASSWORD}\n`, stderr: '', stdoutTruncated: false, stderrTruncated: false, timedOut: false, durationMs: 3 };
 
-function world(entries: EntityMetadata[]): World {
+function world(entries: EntityMetadata[], laptop: { platform: NodeJS.Platform; shell: { shellPath: string; family: 'posix' | 'powershell' | 'cmd' } } = { platform: 'win32', shell: { shellPath: '/bin/sh', family: 'posix' } }): World {
   const nodes = new Map<string, TreeNode>([SERVER, DB, ...entries].map((details) => [details.id, node(details)]));
   const trusted: string[] = [];
   const ssh: World['ssh'] = [];
@@ -114,7 +114,7 @@ function world(entries: EntityMetadata[]): World {
       return { status: 200, body: SERVER_ANSWER };
     },
     bridgeRefs: bridgeRefsOf(inScope, reads),
-    laptop: { platform: 'win32' as const, shell: { shellPath: '/bin/sh', family: 'posix' as const } },
+    laptop,
   };
   return {
     terminal: terminalRunAction(deps as never),
@@ -334,6 +334,18 @@ test('T14 S4-9b: a reference inside single quotes is refused with its sentence a
   const result = await w.terminal.run(ctxOf(w.terminal, entry), {});
   assert.match(JSON.stringify(result), /writes a creds:\/\/ reference inside single quotes.*Nothing was run and no secret was read/s);
   assert.deepEqual(w.reads, [], 'no value was read');
+});
+
+test('T18 S4-9c: a line the laptop would run in cmd.exe is refused before any reference is read and before any process starts', async () => {
+  const marker = (dir: string): string => path.join(dir, 'ran');
+  const w = world([], { platform: 'win32', shell: { shellPath: 'C:\\Windows\\System32\\cmd.exe', family: 'cmd' } });
+  const entry: EntityMetadata = { ...ON_LAPTOP, id: 'cmdline', command: `touch ${marker(w.dir)}; echo ${REF}` };
+  w.nodes.set(entry.id, node(entry));
+  w.trust(entry.id, trustOf(entry));
+  const result = await w.terminal.run(ctxOf(w.terminal, entry), {});
+  assert.match(JSON.stringify(result), /would be read by cmd\.exe.*Nothing was run and no secret was read/s);
+  assert.deepEqual(w.reads, [], 'no reference was read');
+  assert.equal(fs.existsSync(marker(w.dir)), false, 'no process started');
 });
 
 test('S4-10: a reference the bridge\'s scope no longer serves launches nothing: the generic sentence to the agent, the real reason in the journal', async () => {

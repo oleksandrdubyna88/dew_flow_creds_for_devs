@@ -90,42 +90,23 @@ export function isWindowsPowerShell51(shellPath: string | undefined): boolean {
  * How a shell passes the arguments of a NATIVE program, as far as a line's meaning depends on it.
  *
  * <ul>
- *   <li>`legacy`: Windows PowerShell 5.1, and PowerShell 7 BEFORE 7.3. An argument with a space is wrapped in `"…"`, no inner `"` is
- *       escaped and a trailing backslash is not doubled (7.3 made `$PSNativeCommandArgumentPassing` `Windows`, which quotes correctly).</li>
- *   <li>`unknown`: a `pwsh` whose version was not read (the probe failed, or its answer was not a version). Which of the two it is
- *       cannot be said, so a line whose meaning depends on it is REFUSED with the sentence `unknownPowerShellSentence`, not assumed new.</li>
- *   <li>`current`: anything else — a POSIX shell, cmd, PowerShell 7.3 or newer.</li>
+ *   <li>`legacy`: EVERY PowerShell — Windows PowerShell 5.1, and PowerShell 7 of any version. Before 7.3 an argument with a space is wrapped in
+ *       `"…"`, no inner `"` is escaped and a trailing backslash is not doubled. From 7.3 the default (`$PSNativeCommandArgumentPassing`) quotes
+ *       correctly, but a PROFILE can set it back to `Legacy`, and neither the version nor any run of ours can see what a profile or a later line
+ *       sets in the terminal that will read the line. So no version is trusted: a PowerShell is treated as the old one, and the refusal says how to
+ *       get a line that does not depend on it (code gate of 2026-12-07).</li>
+ *   <li>`current`: anything else — a POSIX shell, cmd.</li>
  * </ul>
- *
- * <p>The version of a `pwsh` is a fact of the machine, so it travels on the `HostShell` (`pwshVersion`, read once by `pinnedShell`;
- * for another `pwsh` by `pwshVersion.pwshVersionOfShell`).</p>
  */
-export type NativeArgumentMode = 'legacy' | 'unknown' | 'current';
+export type NativeArgumentMode = 'legacy' | 'current';
 
-export function nativeArgumentMode(shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string }): NativeArgumentMode {
-  if (isWindowsPowerShell51(shell.shellPath)) {
-    return 'legacy';
-  }
-  if (!basenameOf(shell.shellPath).startsWith('pwsh')) {
-    return 'current';
-  }
-  const parsed = shell.pwshVersion === undefined ? undefined : /^(\d+)\.(\d+)/.exec(shell.pwshVersion.trim());
-  if (parsed === null || parsed === undefined) {
-    return 'unknown';
-  }
-  const [major, minor] = [Number(parsed[1]), Number(parsed[2])];
-  return major < 7 || (major === 7 && minor < 3) ? 'legacy' : 'current';
+export function nativeArgumentMode(shell: { readonly shellPath: string | undefined }): NativeArgumentMode {
+  return isWindowsPowerShell51(shell.shellPath) || basenameOf(shell.shellPath).startsWith('pwsh') ? 'legacy' : 'current';
 }
 
-/** Whether the shell is KNOWN to read a native program's arguments the legacy way (`nativeArgumentMode` `legacy`). */
-export function isLegacyPowerShell(shell: { readonly shellPath: string | undefined; readonly pwshVersion?: string }): boolean {
+/** Whether the shell is a PowerShell, whose reading of a native program's arguments is taken as the legacy one (`nativeArgumentMode`). */
+export function isLegacyPowerShell(shell: { readonly shellPath: string | undefined }): boolean {
   return nativeArgumentMode(shell) === 'legacy';
-}
-
-/** What is said when the version of a `pwsh` is not known and the line depends on how it passes an argument: nothing was run. */
-export function unknownPowerShellSentence(shellPath: string | undefined): string {
-  const named = shellPath === undefined || shellPath.length === 0 ? 'pwsh' : shellPath;
-  return `Could not read the PowerShell version of ${named}, and a double quote or a final backslash in an argument is passed differently by PowerShell before 7.3. Nothing was run. Set the terminal profile to PowerShell 7.3 or newer, or update pwsh, and run it again.`;
 }
 
 function basenameOf(shellPath: string | undefined): string {
@@ -140,8 +121,6 @@ export interface HostShell {
   /** Passed to `createTerminal({ shellPath })` — never the window's default profile. */
   readonly shellPath: string;
   readonly family: PinnedFamily;
-  /** The version of the `pwsh` that `shellPath` names, when it is one and the version was read (`isLegacyPowerShell`). */
-  readonly pwshVersion?: string;
 }
 
 /**
@@ -172,10 +151,10 @@ export function composedShellFor(kind: WindowKind, local: HostShell): string | u
  * RunAs`, the winget recipes) runs in both; a person's own line is likelier to work in 7 (`&&`
  * exists there and not in 5.1). On POSIX `/bin/bash` when it exists, else `/bin/sh`.</p>
  */
-export function hostShell(platform: NodeJS.Platform, exists: (path: string) => boolean, hasPwsh?: boolean, pwshVersion?: string): HostShell {
+export function hostShell(platform: NodeJS.Platform, exists: (path: string) => boolean, hasPwsh?: boolean): HostShell {
   if (platform === 'win32') {
     return hasPwsh === true
-      ? { shellPath: 'pwsh.exe', family: 'powershell', ...(pwshVersion === undefined ? {} : { pwshVersion }) }
+      ? { shellPath: 'pwsh.exe', family: 'powershell' }
       : { shellPath: 'powershell.exe', family: 'powershell' };
   }
   return { shellPath: exists('/bin/bash') ? '/bin/bash' : '/bin/sh', family: 'posix' };
