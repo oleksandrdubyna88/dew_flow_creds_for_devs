@@ -2,7 +2,7 @@
    (roadmap A1 stage 2, 2026-08-28): one function that registers a family of closures, each the size it
    was. The ceilings are a boundary for NEW code here; a handler meets them when it is next touched. */
 import { SshAgentManager } from '../sshAgentManager';
-import { WslRelayManager } from '../wslRelayManager';
+import { RelayStartRefusal, WslRelayManager } from '../wslRelayManager';
 import * as vscode from 'vscode';
 import { parseDistros } from '../wslRelay';
 import { runWslRaw } from '../wslProcess';
@@ -19,11 +19,13 @@ export interface WslRelayCommandsHost {
   readonly relaySettings: () => { enabled: boolean; command: string; distros: string[] };
   readonly sshAgent: SshAgentManager;
   readonly windowsCredsForWsl: () => string;
+  /** The one start road: each distribution's path to `creds.exe` asked of it (F5); `superseded` when a later call won. */
+  readonly startRelay: (command: string, distros: readonly string[]) => Promise<{ ok: true } | RelayStartRefusal | 'superseded'>;
   readonly wslRelay: WslRelayManager;
 }
 
 export function registerWslRelayCommands(host: WslRelayCommandsHost): void {
-  const { register, relaySettings, sshAgent, windowsCredsForWsl, wslRelay } = host;
+  const { register, relaySettings, sshAgent, startRelay, windowsCredsForWsl, wslRelay } = host;
 
   /**
    * Set the relay up, and ANSWER whether it is now set up.
@@ -55,7 +57,10 @@ export function registerWslRelayCommands(host: WslRelayCommandsHost): void {
     await config.update('wslAgentRelay', true, vscode.ConfigurationTarget.Global);
 
     const { command } = relaySettings();
-    const started = wslRelay.start(command, chosen, windowsCredsForWsl());
+    const started = await startRelay(command, chosen);
+    if (started === 'superseded') {
+      return false;
+    }
     if (!started.ok) {
       void vscode.window.showErrorMessage(`CredsForDevs: ${started.reason}`);
       return false;
@@ -111,7 +116,7 @@ export function registerWslRelayCommands(host: WslRelayCommandsHost): void {
         {
           label: 'the Windows half (`creds.exe`) is installed',
           ok: windowsBinary.length > 0,
-          fix: 'run "Install `creds` (terminal CLI)" from the Install... menu',
+          fix: 'run "Install `creds` (terminal CLI)" from the Install... menu — or, if installed, its Set Up in WSL… — and pick this distribution',
         },
         {
           label: '`creds` is installed inside the distribution',
