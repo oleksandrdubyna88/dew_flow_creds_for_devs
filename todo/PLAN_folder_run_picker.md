@@ -397,7 +397,7 @@ E1 was built on `feat/folder-run-picker` on 2026-12-07, one commit per story. It
   reviewers on its own.
 - **Who wrote the cornerstones.** One build agent wrote S1-S5, the cornerstones included. No judge wrote a separate spec before a
   coder's brief.
-- **S4's road tests came after the code.** The 25 tests of `folderRunPicker.test.ts` were written next to the road, not seen red
+- **S4's road tests came after the code.** The first 25 tests of `folderRunPicker.test.ts` were written next to the road, not seen red
   first. In their place, the five break-its of E1 § S4 were run against the compiled code. Four of them turned their tests red.
   The fifth, closing by title instead of by object, turned red only rename and close tests in the migrated suites
   (`research/module_tests.md`).

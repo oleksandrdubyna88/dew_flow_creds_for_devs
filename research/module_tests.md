@@ -1714,7 +1714,7 @@ The arrow opens a webview picker over the folder and its subfolders. The pure ha
 - `folderRunMemory.test.ts`: 14 tests.
 - `folderRunPickerPage.test.ts`: 19 tests. The page's own script runs in `miniDom.ts`, which gained `focus()` and `focused`.
 
-The panel and the road at Run are `folderRunPicker.test.ts` (25 tests). It uses the real `registerRunCommands` in the world of
+The panel and the road at Run are `folderRunPicker.test.ts` (26 tests; the 26th, `an_entry_trashed_while_the_memory_is_being_written_at_run_is_not_typed`, came from the code review and was seen red, with the world's `duringPicksWrite`). It uses the real `registerRunCommands` in the world of
 `folderWorld.ts`, which gained these options:
 
 - `more` (extra nodes);

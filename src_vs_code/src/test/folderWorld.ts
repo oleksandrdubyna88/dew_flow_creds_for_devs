@@ -52,6 +52,8 @@ export interface FolderWorldOptions extends WorldOptions {
   failTrust?: boolean;
   /** Every write of the folder run picker's memory rejects; the trust list still saves (#463). */
   failPicks?: boolean;
+  /** Runs while each write of the picker's memory is pending, before it settles (#463, the code review). */
+  duringPicksWrite?: () => void;
   /** Modules to stand in for, by the request string their importer writes. */
   mocks?: Record<string, unknown>;
   /** The person's road host (`SshRoad`), as `registerRunCommands` receives it (E2.S2). */
@@ -99,6 +101,15 @@ function trustStore(o: FolderWorldOptions): ReturnType<typeof memoryTrust> {
   if (o.failPicks === true) {
     return { get: store.get, update: (k, v) => (k === PICKS_KEY ? Promise.reject(new Error('the memory is full')) : store.update(k, v)) };
   }
+  return o.duringPicksWrite === undefined ? slowOrNot(o, store) : pendingPicks(store, o.duringPicksWrite);
+}
+
+/** The picker's memory write settles a turn later, and `during` changes the world while it is pending. */
+function pendingPicks(store: ReturnType<typeof memoryTrust>, during: () => void): ReturnType<typeof memoryTrust> {
+  return { get: store.get, update: (k, v) => (k === PICKS_KEY ? new Promise<void>((resolve) => setImmediate(() => (during(), void store.update(k, v).then(resolve)))) : store.update(k, v)) };
+}
+
+function slowOrNot(o: FolderWorldOptions, store: ReturnType<typeof memoryTrust>): ReturnType<typeof memoryTrust> {
   return o.slowTrust === true
     ? { get: store.get, update: (k, v) => new Promise<void>((resolve) => setImmediate(() => void store.update(k, v).then(resolve))) }
     : store;

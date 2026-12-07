@@ -74,9 +74,12 @@ export function folderRunScope(folder: TreeNode, source: ScopeSource): FolderSco
   return { rows: sharedTitlesStopped(walked.rows, source), scopeIds: new Set(walked.ids), skipped: walked.skipped };
 }
 
-/** In each folder its subfolders first, each whole, then its own entries (`siblingOrder`, as storage hands them over). */
-function walk(folder: TreeNode, path: readonly string[], source: ScopeSource, visited: Set<string>): Walked {
-  visited.add(folder.id);
+/**
+ * In each folder its subfolders first, each whole, then its own entries (`siblingOrder`, as storage hands them over).
+ * `ancestors` is a new set per level: a node has one parent, so a cycle can only run through the folders above it.
+ */
+function walk(folder: TreeNode, path: readonly string[], source: ScopeSource, ancestors: ReadonlySet<string>): Walked {
+  const visited: ReadonlySet<string> = new Set([...ancestors, folder.id]);
   const children = source.childrenOf(folder.id);
   const below = children.filter((child) => enters(child, visited)).map((child) => walk(child, [...path, child.name], source, visited));
   const plan = planFolderRun(children, source.factsOf(folder));
@@ -96,8 +99,9 @@ function labelled(row: FolderRow, path: readonly string[]): FolderRow {
 /** Two rows that could run with one terminal title, in different folders, would share a terminal: neither runs. */
 function sharedTitlesStopped(rows: readonly ScopedRow[], source: ScopeSource): readonly ScopedRow[] {
   const titleOf = (scoped: ScopedRow): string => source.titleOf(scoped.row.name, scoped.parent);
-  const titles = rows.filter((scoped) => scoped.row.kind !== 'notRun').map(titleOf);
-  const shared = new Set(titles.filter((title, i) => titles.indexOf(title) !== i));
+  // Sorted, a repeated title sits next to itself: n log n, where indexOf per title was n² (20,000 rows, 200 million compares).
+  const sorted = rows.filter((scoped) => scoped.row.kind !== 'notRun').map(titleOf).sort();
+  const shared = new Set(sorted.filter((title, i) => i > 0 && sorted[i - 1] === title));
   return rows.map((scoped) => (scoped.row.kind !== 'notRun' && shared.has(titleOf(scoped)) ? stopped(scoped) : scoped));
 }
 

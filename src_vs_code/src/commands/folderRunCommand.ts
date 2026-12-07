@@ -269,6 +269,9 @@ async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Pi
  * chain's exclusion.
  */
 async function runPicked(host: RunCommandsHost, made: Offer, chosen: readonly number[], closing: boolean, save: (change: (picks: Picks) => Picks) => Promise<void>): Promise<void> {
+  const ticked = new Set(chosen.map((index) => made.rows[index].row.id));
+  await save((picks) => afterRun(picks, made.key, made.facts, ticked));
+  // Read after the memory's await: nothing awaited sits between this read and the comparison.
   const now = folderAt(host, { kind: 'node', accountId: made.folder.accountId, node: made.folder.node });
   if (now === undefined) {
     return;
@@ -276,8 +279,6 @@ async function runPicked(host: RunCommandsHost, made: Offer, chosen: readonly nu
   // The folder as storage holds it now, named as the page named it: the report and the chain speak of what was approved.
   const folder: Folder = { ...now, name: made.folder.name };
   const fresh = folderRunScope(folder.node, scopeSource(host, folder.accountId));
-  const ticked = new Set(chosen.map((index) => made.rows[index].row.id));
-  await save((picks) => afterRun(picks, made.key, made.facts, ticked));
   const plan: FolderPlan = { rows: pickedRows(made.rows, fresh, chosen), subfolders: [], directIds: fresh.scopeIds };
   await runChosen(host, folder, plan, { snapshot: made.snapshot, closing });
 }

@@ -156,6 +156,20 @@ test('an_entry_trashed_deleted_or_moved_under_a_skip_folder_while_the_picker_was
   }
 });
 
+test('an_entry_trashed_while_the_memory_is_being_written_at_run_is_not_typed', async () => {
+  // The comparison reads the folder after the memory's await, not before it (the code review of #463).
+  const state: { w?: FolderWorld; armed: boolean } = { armed: false };
+  const w = folderWorld([session('a')], { ...MANUAL, trash: true, duringPicksWrite: () => state.armed && state.w !== undefined && replace(state.w, 'a', { parentId: 'trash' }) });
+  state.w = w;
+  const { done } = await open(w);
+  state.armed = true;
+
+  await run(w, done, [0]);
+
+  assert.deepEqual(w.terminals, []);
+  assert.equal(last(w.warnings), `Typed 0 of 1 in "${FOLDER}". Not run: a — ${NO_LONGER_UNDER}.`);
+});
+
 test('an_entry_that_stopped_matching_the_search_and_is_otherwise_as_shown_is_typed', async () => {
   const w = folderWorld([session('alpha'), session('beta')], { ...MANUAL, search: 'alp' });
   const { done } = await open(w);
