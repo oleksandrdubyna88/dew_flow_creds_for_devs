@@ -22,13 +22,14 @@
 #      server never exited then, on either build). A reply that never comes is a failure, not a closed stdin
 #      and a pass;
 #   2. the binary exits within 10 s of the client's end-of-stream, with code 0 — measured with a sub-second
-#      clock (bash's SECONDS is whole seconds, which let a server ending 10.2 s after end-of-stream pass a 10 s
-#      bound — E5 code round, finding 2);
+#      MONOTONIC clock (lib/clock.sh; bash's SECONDS is whole seconds, which let a server ending 10.2 s after
+#      end-of-stream pass a 10 s bound — E5 code round, finding 2 — and a wall clock can step, issue #471);
 #   3. its log carries the start line, a real parent pid and `exited: code 0, reason clientClosed` (E1's smoke);
 #   4. with SMOKE_VERSION set, the start line names exactly that version (release.yml passes the tag's).
 #
 # Portable across the release runners: coreutils `timeout` where it exists, `gtimeout` or perl's alarm on
-# macOS (which ships neither), perl's Time::HiRes for the clock everywhere, `pwd -W` on Windows so .NET and
+# macOS (which ships neither), lib/clock.sh for the clock (python3 or perl's Time::HiRes where /proc/uptime is missing:
+# macOS and Windows), `pwd -W` on Windows so .NET and
 # `find` read the same path. The client is a subshell writing into the binary's stdin: it sends the four
 # requests, waits for the reply to show up in the captured stdout, records what it saw and when, and exits —
 # which is the end-of-stream.
@@ -60,7 +61,10 @@ stamp="$dir/stdin-closed"
 [[ -x "$binary" ]] || { echo "not an executable: $binary"; exit 1; }
 [[ -f "$fixture" ]] || { echo "no fixture at $fixture"; exit 1; }
 
-now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
+# The clock: monotonic whole milliseconds, read the same way by the client subshell and by this script. `now_ms` is the helper's.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/clock.sh
+source "$here/lib/clock.sh"
 # The tools/list RESULT and nothing else: the one line carrying id 1 must hold a `result` member with its `tools`
 # and no `error` member — an error reply whose message merely mentions tools does not count (CodeRabbit and the
 # gate on #218; the self-test's fourth case). One `grep -m1`, never two greps in a pipe, where a `-q` that closes
@@ -91,9 +95,9 @@ code=0
     fi
     sleep 0.1
   done
-  printf '%s %s\n' "$verdict" "$(now)" > "$stamp"
+  printf '%s %s\n' "$verdict" "$(now_ms)" > "$stamp"
 ) | CREDS_LOG_DIR="$dir" "${guard[@]}" "$binary" > "$out" || code=$?
-exited="$(now)"
+exited="$(now_ms)"
 
 read -r verdict closed < "$stamp" || { echo "the client left no record of its end-of-stream"; exit 1; }
 if [[ "$verdict" != answered ]]; then
@@ -101,10 +105,11 @@ if [[ "$verdict" != answered ]]; then
   cat "$out"
   exit 1
 fi
-elapsed="$(perl -e 'printf "%.3f", $ARGV[1] - $ARGV[0]' "$closed" "$exited")"
+elapsed_ms=$((exited - closed))
+elapsed="$((elapsed_ms / 1000)).$(printf '%03d' "$((elapsed_ms % 1000))")"
 echo "tools/list answered while stdin was open; the server exited with code $code ${elapsed} s after the client's end-of-stream"
 [[ "$code" -eq 0 ]] || { echo "expected exit code 0 after the client's end-of-stream"; exit 1; }
-perl -e 'exit(($ARGV[0] <= 10) ? 0 : 1)' "$elapsed" || { echo "the server took more than 10 s (${elapsed} s) to exit after end-of-stream"; exit 1; }
+((elapsed_ms <= 10000)) || { echo "the server took more than 10 s (${elapsed} s) to exit after end-of-stream"; exit 1; }
 
 log="$(find "$dir" -name 'creds-mcp-*.log' | head -1)"
 [[ -n "$log" ]] || { echo "no log file under $dir"; exit 1; }
