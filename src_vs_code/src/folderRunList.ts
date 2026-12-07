@@ -154,10 +154,13 @@ function labelled(row: FolderRow, path: readonly string[]): FolderRow {
 }
 
 /** Two rows that could run with one terminal title, in different folders, would share a terminal: neither runs. */
+/** Plain code-unit order: equal titles sit together. localeCompare can call two different titles equal and split a pair. */
+const byCodeUnit = (a: string, b: string): number => Number(a > b) - Number(a < b);
+
 function sharedTitlesStopped(rows: readonly ScopedRow[], source: ScopeSource): readonly ScopedRow[] {
   const titleOf = (scoped: ScopedRow): string => source.titleOf(scoped.row.name, scoped.parent);
   // Sorted, a repeated title sits next to itself: n log n, where indexOf per title was n² (20,000 rows, 200 million compares).
-  const sorted = rows.filter((scoped) => scoped.row.kind !== 'notRun').map(titleOf).sort();
+  const sorted = rows.filter((scoped) => scoped.row.kind !== 'notRun').map(titleOf).sort(byCodeUnit);
   const shared = new Set(sorted.filter((title, i) => i > 0 && sorted[i - 1] === title));
   return rows.map((scoped) => (scoped.row.kind !== 'notRun' && shared.has(titleOf(scoped)) ? stopped(scoped, SHARED_TITLE) : scoped));
 }

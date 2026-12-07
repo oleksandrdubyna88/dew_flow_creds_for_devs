@@ -126,10 +126,10 @@ test('a_hostile_folder_name_entry_name_line_or_reason_adds_no_tag_to_the_page', 
 });
 
 test('a_line_break_or_a_bidi_control_in_a_name_or_a_line_is_drawn_as_a_visible_escape', () => {
-  const page = renderPickerPage(state([view({ name: 'a\nb', text: 'echo hi\r\nrm -rf ~ ‮' })]));
+  const page = renderPickerPage(state([view({ name: 'a\nb', text: 'echo hi\r\nrm -rf ~ \u202e' })]));
   assert.ok(page.includes('a\\u000ab'), 'the name');
   assert.ok(page.includes('echo hi\\u000d\\u000arm -rf ~ \\u202e'), 'the line');
-  assert.ok(!page.includes('‮'));
+  assert.ok(!page.includes('\u202e'));
 });
 
 test('a_line_of_five_thousand_characters_is_on_the_page_whole', () => {
