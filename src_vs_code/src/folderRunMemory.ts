@@ -127,17 +127,21 @@ function withPair(picks: Picks, key: PairKey, rows: Readonly<Record<string, 0 | 
   return { v: 1, pairs: [...picks.pairs.filter((pair) => !samePair(key)(pair)), { a: key.a, f: key.f, s: key.s, rows }] };
 }
 
-/** Right after the page is shown: the pair's rows become exactly the listed ids, each with its remembered tick, new ones 0. */
-export function afterShown(picks: Picks, key: PairKey, listedIds: readonly string[]): Picks {
-  const remembered = pairOf(picks, key)?.rows ?? {};
-  return withPair(picks, key, Object.fromEntries(listedIds.map((id) => [id, tickIn(remembered, id) ?? 0])));
-}
-
-/** At Run: a row with a checkbox takes the tick it had on the page; a listed row without one keeps its remembered tick. */
+/**
+ * At Run, the one write of a picker (Cancel writes nothing, so a new row stays green until a Run): the pair's rows become exactly
+ * the listed ids. A row ticked on the page is 1. A row the page showed ticked (it can run and its line is approved) and that is
+ * not ticked now was unticked by the person: 0. Any other row was shown unticked whatever the memory said, because it cannot run
+ * or its line is not approved here, and was not ticked: it keeps its remembered tick (0 for none), which waits for the approval.
+ */
 export function afterRun(picks: Picks, key: PairKey, shown: readonly ListedFact[], tickedIds: ReadonlySet<string>): Picks {
   const remembered = pairOf(picks, key)?.rows ?? {};
-  const tickOf = (fact: ListedFact): 0 | 1 => (fact.canRun ? (tickedIds.has(fact.id) ? 1 : 0) : (tickIn(remembered, fact.id) ?? 0));
+  const tickOf = (fact: ListedFact): 0 | 1 => (tickedIds.has(fact.id) ? 1 : untickedAtRun(fact, remembered));
   return withPair(picks, key, Object.fromEntries(shown.map((fact) => [fact.id, tickOf(fact)])));
+}
+
+/** A row not ticked at Run: 0 when the page showed it tickable and approved; else its remembered tick, 0 for none. */
+function untickedAtRun(fact: ListedFact, remembered: Readonly<Record<string, 0 | 1>>): 0 | 1 {
+  return fact.canRun && fact.approved ? 0 : (tickIn(remembered, fact.id) ?? 0);
 }
 
 const rowCount = (pairs: readonly StoredPair[]): number => pairs.reduce((sum, pair) => sum + Object.keys(pair.rows).length, 0);

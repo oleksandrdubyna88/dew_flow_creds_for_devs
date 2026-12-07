@@ -183,8 +183,9 @@ of a folder matched by its name. Where the count and the tree differ, the picker
 the list was made for. A query of white space only is no search.
 
 **Bounds.** At most 2,000 listed rows and 1,000,000 characters of names and lines as shown. Both are chosen, not measured. A
-list over either opens no picker: one sentence gives the count and says to narrow the search or to run a subfolder. The walk
-stops one row past the bound.
+list over either opens no picker: one sentence gives the count and says to narrow the search or to run a subfolder. The count
+stops one row past the bound. The bounds limit the page, not the work before it: the whole scope is walked and every row judged
+(titles, the `skip` dependency check) before the count starts (a deviation, below).
 
 **Nothing to pick.** No Terminal entry in the scope, nothing that matches, or no row that can run: a notice (the last with the
 reasons, as today), no picker, and the memory is not written.
@@ -212,8 +213,8 @@ already holds in the clear. The value is read as untrusted input: a shape that d
 |---|---|
 | The picker opens, the pair has no memory | No row is green, no row is ticked (open question 1). |
 | The picker opens, the pair has a memory | A listed row that the memory holds is **kept**: ticked when the memory says so and D10 allows it. A listed row that the memory does not hold is **new**: green, unticked. A remembered row that is not listed is **gone**. |
-| Right after the page is shown | The pair is written: `rows` becomes exactly the listed ids, each with its remembered tick, new ones with 0. Gone ids drop here. So green is shown once. No write when nothing changed. |
-| **Run** | The pair is written again: a row with a checkbox takes the tick it had on the page; a listed row without one keeps its remembered tick. |
+| Right after the page is shown | Nothing is written (changed 2026-12-07, `## Changes`): a new row stays green on every open until a Run. |
+| **Run** | The one write: `rows` becomes exactly the listed ids; gone ids drop here. A ticked row is 1; a row shown ticked and unticked by the person is 0; a row shown unticked because it cannot run or its line is not approved keeps its remembered tick. No write when nothing changed. |
 | **Cancel**, a closed tab, a lock | Nothing more is written: the ticks of the last Run stay (open question 5). |
 
 A failed write is logged, shown in one warning ("the ticks were not saved"), and does not stop the run. Two windows that write at the same moment can lose one pair's update; the
@@ -378,6 +379,10 @@ lists what the tree shows. 8. Run with all ticked from memory: only one press.
   something below a folder named `skip`, or in the Trash, is listed without a checkbox and with its reason
   (`it depends on "<name>", which is in a skip folder`), Run refuses it if it is forged, and the page and the help say so. The
   review's other items (M1, L1-L7) change no decision and are recorded under Delivery and deviations.
+- 2026-12-07: the CodeRabbit review of #469 found that the memory written when the page is shown was not rolled back by Cancel.
+  The owner's rule is that Cancel saves nothing and a new entry is green on its first show; the coordinator chose the reading
+  "Cancel saves nothing": the show-time write is gone, Run is the only write, and a new row is green on every open until a Run
+  (§3's table). The review's other threads change no decision and are recorded under Delivery and deviations.
 
 ## Epics
 
@@ -421,3 +426,16 @@ E1 was built on `feat/folder-run-picker` on 2026-12-07, one commit per story. It
   - **L5:** a sign-out closes the picker.
   - **L6:** remembered ticks are read as own properties.
   - **L7:** the host-level D10 test passed when written and was turned red by a break-it.
+- **The CodeRabbit review of #469 (2026-12-07).** Each fix was seen red first (`research/module_tests.md`):
+  - **The bounds do not bound the walk.** §2 said the walk stops one row past the bound; only the count does. `folderRunScope`
+    walks and judges the whole folder first. Kept: the walk is linear in the folder's size, and the one superlinear part, the
+    dependency check, is now bounded (next item).
+  - **The dependency check** looks at each dependency once per row (a set per row) and stops at `MAX_CHAIN_DEPTH`, where the
+    chain itself refuses; a deeper chain makes the row unable to run, with that reason.
+  - **The character bound** counts what the page shows (`pickerVisible`).
+  - **A lock undone by an unlock, a sign-out, or the folder gone after Run** types none of the picked lines. A `RunGate` taken
+    at Run hears `onDidLock` and checks the account and the folder after every await up to the lines, before the chain too.
+    A chain already running is not stopped (it has no gate for a person's run); the claim is narrowed to the picked lines.
+  - **A remembered tick of an unapproved runnable row** survives a Run of other rows.
+  - **The page's skip sentence** says a `skip` folder below the picked one is left out and the picked folder is listed.
+

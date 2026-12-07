@@ -46,7 +46,7 @@ export const CANCEL = 'Cancel';
 
 /** The not-awaited sentence of the picker: the chain's exclusion covers the whole scope, subfolders included. */
 export const PICKER_NOT_AWAITED =
-  'The lines do not wait for each other, and an entry of this folder or of its subfolders named under Depends on is not awaited. Any other dependency an entry asks to run first runs before any line, each waited for. Nothing in a folder named skip runs, not even as a dependency: an entry whose dependencies reach one, or the Trash, cannot be ticked.';
+  'The lines do not wait for each other, and an entry of this folder or of its subfolders named under Depends on is not awaited. Any other dependency an entry asks to run first runs before any line, each waited for. A folder named skip below this one is left out with everything in it; this folder itself is listed even when it is named skip. No dependency in a folder named skip, or in the Trash, runs from here: an entry whose dependencies reach one cannot be ticked.';
 
 const PICKER_CLOSING =
   'Close Open Terminals and Run closes the terminals that were open for the TICKED entries when this page was made, once the dependencies are ready, and types their lines too; the terminal of an unticked entry stays open. Closing ends whatever runs there; a tmux client only detaches, and its session goes on. Run leaves every open terminal alone.';

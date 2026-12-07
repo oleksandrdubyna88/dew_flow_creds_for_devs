@@ -97,9 +97,13 @@ test('an_invisible_or_space_like_character_in_a_name_a_path_a_line_or_the_folder
   assert.ok(renderPickerPage(state([view({ text: 'a b' })])).includes('a b'), 'an ordinary space stays a space');
 });
 
-test('the_not_awaited_sentence_says_that_nothing_in_skip_runs', () => {
-  assert.match(PICKER_NOT_AWAITED, /Nothing in a folder named skip runs/);
-  assert.match(PICKER_NOT_AWAITED, /cannot be ticked/);
+// The CodeRabbit review of #469: the picked folder is listed even when it is named skip, so the page may not say that nothing in
+// a folder named skip runs; it says which skip folders are left out, and that no dependency in one, or in the Trash, runs.
+test('the_not_awaited_sentence_says_which_skip_folders_are_left_out_and_that_no_dependency_there_runs', () => {
+  assert.match(PICKER_NOT_AWAITED, /A folder named skip below this one is left out with everything in it/);
+  assert.match(PICKER_NOT_AWAITED, /this folder itself is listed even when it is named skip/);
+  assert.match(PICKER_NOT_AWAITED, /No dependency in a folder named skip, or in the Trash, runs from here: an entry whose dependencies reach one cannot be ticked/);
+  assert.doesNotMatch(PICKER_NOT_AWAITED, /Nothing in a folder named skip runs/);
 });
 
 test('the_page_allows_only_its_own_nonced_script_and_loads_nothing', () => {

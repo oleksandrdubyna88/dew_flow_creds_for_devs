@@ -10,7 +10,6 @@ import {
   Picks,
   PicksStore,
   afterRun,
-  afterShown,
   openState,
   pairOf,
   parsePicks,
@@ -27,9 +26,9 @@ import { searchTerms } from '../treeSearch';
 const key = (query = '', f = 'f1', a = 'a1'): PairKey => ({ a, f, s: searchKeyOf(searchTerms(query)) });
 const row = (id: string, approved = true, canRun = true): ListedFact => ({ id, canRun, approved });
 
-/** The picks after one open (shown) and one Run with `ticked`. */
+/** The picks after one open and one Run with `ticked`: showing the page writes nothing, Run is the one write. */
 function ranWith(listed: readonly ListedFact[], ticked: readonly string[], k = key(), picks: Picks = EMPTY_PICKS): Picks {
-  return afterRun(afterShown(picks, k, listed.map((r) => r.id)), k, listed, new Set(ticked));
+  return afterRun(picks, k, listed, new Set(ticked));
 }
 
 test('the_first_open_of_a_pair_ticks_nothing_and_marks_nothing_new', () => {
@@ -47,21 +46,39 @@ test('a_kept_row_keeps_its_tick_a_new_row_is_green_and_unticked_and_a_gone_row_d
     { ticked: false, isNew: false },
     { ticked: false, isNew: true },
   ]);
-  const shown = afterShown(picks, key(), ['a', 'b', 'new']);
-  assert.deepEqual(pairOf(shown, key())?.rows, { a: 1, b: 0, new: 0 }, 'the gone row drops when the page is shown');
+  const ran = afterRun(picks, key(), [row('a'), row('b'), row('new')], new Set(['a']));
+  assert.deepEqual(pairOf(ran, key())?.rows, { a: 1, b: 0, new: 0 }, 'the gone row drops at the next Run');
 });
 
-test('a_new_row_is_green_once_and_plain_at_the_next_open', () => {
+test('a_new_row_is_green_until_a_run_and_plain_after_it', () => {
   const picks = ranWith([row('a')], ['a']);
+  // Opening and cancelling writes nothing: the memory is still `picks`, and `n` is still new.
   assert.equal(openState(pairOf(picks, key()), [row('a'), row('n')])[1].isNew, true);
-  const shown = afterShown(picks, key(), ['a', 'n']);
-  assert.equal(openState(pairOf(shown, key()), [row('a'), row('n')])[1].isNew, false);
+  const ran = afterRun(picks, key(), [row('a'), row('n')], new Set(['a']));
+  assert.equal(openState(pairOf(ran, key()), [row('a'), row('n')])[1].isNew, false);
 });
 
 test('a_remembered_tick_is_not_restored_while_the_line_is_not_approved_and_is_restored_once_it_is', () => {
   const picks = ranWith([row('a')], ['a']);
   assert.equal(openState(pairOf(picks, key()), [row('a', false)])[0].ticked, false);
   assert.equal(openState(pairOf(picks, key()), [row('a', true)])[0].ticked, true);
+});
+
+/** The default pair's rows. */
+const rowsOf = (picks: Picks): Readonly<Record<string, 0 | 1>> | undefined => pairOf(picks, key())?.rows;
+
+// The CodeRabbit review of #469: an unapproved line is shown unticked; a Run of other rows must not forget its tick.
+test('a_runnable_row_shown_unticked_because_its_line_is_not_approved_keeps_its_tick_through_a_run_unless_ticked_on_the_page', () => {
+  const picks = ranWith([row('a'), row('b')], ['a', 'b'], key());
+  const others = afterRun(picks, key(), [row('a'), row('b', false)], new Set(['a']));
+  assert.deepEqual(rowsOf(others), { a: 1, b: 1 }, 'b was not touched: its tick waits for the approval');
+  assert.equal(openState(pairOf(others, key()), [row('a'), row('b', true)])[1].ticked, true, 'and comes back once b is approved');
+  const forgotten = afterRun(EMPTY_PICKS, key(), [row('b', false)], new Set());
+  assert.deepEqual(rowsOf(forgotten), { b: 0 }, 'with no remembered tick it starts unticked');
+  const ticked = afterRun(picks, key(), [row('a'), row('b', false)], new Set(['a', 'b']));
+  assert.deepEqual(rowsOf(ticked), { a: 1, b: 1 }, 'ticked on the page');
+  const approvedUnticked = afterRun(picks, key(), [row('a'), row('b')], new Set(['a']));
+  assert.deepEqual(rowsOf(approvedUnticked), { a: 1, b: 0 }, 'an approved row shown ticked and unticked by the person is 0');
 });
 
 test('a_listed_row_that_cannot_run_keeps_its_remembered_tick_through_a_run', () => {
@@ -71,11 +88,6 @@ test('a_listed_row_that_cannot_run_keeps_its_remembered_tick_through_a_run', () 
   assert.equal(openState(pairOf(again, key()), [row('a'), row('b', true, false)])[1].ticked, false, 'a row that cannot run is never shown ticked');
 });
 
-test('showing_the_page_keeps_every_remembered_tick_of_a_listed_row', () => {
-  const picks = ranWith([row('a'), row('b')], ['a', 'b']);
-  // `b` is not approved now, so it is shown unticked: the page being shown must not forget the tick.
-  assert.deepEqual(pairOf(afterShown(picks, key(), ['a', 'b']), key())?.rows, { a: 1, b: 1 });
-});
 
 test('no_search_and_a_search_are_two_pairs_and_case_or_spacing_alone_is_one_pair', () => {
   assert.notDeepEqual(key(''), key('prod'));
@@ -174,11 +186,12 @@ function memoryStore(initial?: unknown): PicksStore & { writes: unknown[] } {
 test('nothing_is_written_when_nothing_changed', async () => {
   const picks = ranWith([row('a')], ['a']);
   const store = memoryStore(picks);
-  assert.equal(await writePicks(store, picks, afterShown(picks, key(), ['a'])), false);
+  assert.equal(await writePicks(store, picks, afterRun(picks, key(), [row('a')], new Set(['a']))), false);
   assert.equal(store.writes.length, 0);
-  assert.equal(await writePicks(store, picks, afterShown(picks, key(), ['a', 'b'])), true);
+  const more = afterRun(picks, key(), [row('a'), row('b')], new Set(['a']));
+  assert.equal(await writePicks(store, picks, more), true);
   assert.equal(store.writes.length, 1);
-  assert.deepEqual(parsePicks(store.get(PICKS_KEY)), afterShown(picks, key(), ['a', 'b']));
+  assert.deepEqual(parsePicks(store.get(PICKS_KEY)), more);
 });
 
 /** The ticks of the default pair, in stored order. */
@@ -188,8 +201,9 @@ test('an_id_that_names_an_object_property_is_read_as_an_id_only', () => {
   // L6 of the security review: ids arrive by sync; `rows[id]` on a plain object finds `constructor` on its prototype.
   const ids = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
   const k = key();
-  const shown = afterShown(ranWith([row('a')], ['a'], k), k, ids);
-  assert.deepEqual(ticksOf(shown), [0, 0, 0, 0], 'a new id starts unticked, never as a function');
+  // Not approved, so the remembered tick is read: a new id starts unticked, never as a function.
+  const listed = afterRun(ranWith([row('a')], ['a'], k), k, ids.map((id) => row(id, false)), new Set());
+  assert.deepEqual(ticksOf(listed), [0, 0, 0, 0], 'a new id starts unticked, never as a function');
   assert.deepEqual(openState(pairOf(ranWith([row('a')], ['a'], k), k), ids.map((id) => row(id))), ids.map(() => ({ ticked: false, isNew: true })));
   const ran = afterRun(EMPTY_PICKS, k, ids.map((id) => row(id, true, false)), new Set());
   assert.deepEqual(ticksOf(ran), [0, 0, 0, 0], 'a row with no checkbox keeps 0, not a prototype member');

@@ -285,14 +285,16 @@ it, and nothing in it runs, not even as a dependency: an entry whose *Depends on
 there, or in the Trash, cannot be ticked. A name that only looks like `skip` (an invisible character, another
 kind of space) is an ordinary folder, and the picker writes that character out as a code. While the tree's search box holds a search, only the entries the tree shows for it are listed. Tick
 the sessions to start (*Check all*, *Uncheck all*) and press **Run**. The ticks are remembered on this
-computer, per folder and search, and are not synced; a row that was not there last time is marked green
-and *new*, once. Every row is collapsed until you open it or press *Expand all*; a line not approved for its
+computer, per folder and search, at **Run** only, and are not synced; a row that was not there at the last
+**Run** is marked green and *new* until the next **Run** (*Cancel* saves nothing). Every row is collapsed until you open it or press *Expand all*; a line not approved for its
 entry on this machine comes back unticked, marked *not approved*, and opens itself when ticked, so you
 read it before it runs. An entry that cannot run (no command, a refused name, a name holding a control
 character, `{config}`, a *Runs on* this window cannot serve, two terminals sharing one name) is listed
 without a checkbox, with the reason. A line set to run over SSH is shown as the
 `ssh … -- user@host '<line>'` it runs. At **Run** each ticked entry is read again: one changed, moved,
-deleted or trashed while the picker was open is not typed, and the report names it. **Run** leaves alone
+deleted or trashed while the picker was open is not typed, and the report names it. A lock after **Run**,
+even one undone at once, a sign-out, or the folder trashed meanwhile types none of the ticked lines; when it
+comes before the dependencies start, they do not run either. **Run** leaves alone
 an entry whose terminal is already open; **Close Open Terminals and Run**, offered when a listed entry has
 one open, closes the terminals of the ticked entries and types their lines too. Closing ends whatever runs
 there; a tmux client only detaches, and its session goes on. The lines do not wait for each other:

@@ -26,8 +26,6 @@ export function pickerWindow(): PickerWindow {
 export interface PickerAnswers {
   /** One entry per listed row: whether it had a checkbox. */
   readonly canRun: readonly boolean[];
-  /** The page is on screen (the memory's first write). */
-  shown(): void;
   /** Run was pressed: the panel is already closed. */
   run(rows: readonly number[], closing: boolean): Promise<void>;
   /** A message the page never sends: the panel is already closed. */
@@ -71,7 +69,6 @@ export function showPicker(win: PickerWindow, folderName: string, state: PickerP
       }
     });
     panel.webview.html = renderPickerPage(state);
-    answers.shown();
   });
 }
 

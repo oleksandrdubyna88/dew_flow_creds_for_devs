@@ -1,6 +1,6 @@
-import { isExecutableStep } from './dependencyRun';
+import { MAX_CHAIN_DEPTH, isExecutableStep } from './dependencyRun';
 import { CHANGED_IN_PICKER, FolderFacts, FolderRow, NO_LONGER_UNDER, NotRunRow, SHARED_TITLE, planFolderRun } from './folderRun';
-import { escapeControl } from './transitSecretReport';
+import { pickerVisible } from './folderRunPickerPage';
 import { isTrashFolder } from './trash';
 import { EntityMetadata, TreeNode } from './types';
 
@@ -85,32 +85,54 @@ export function folderRunScope(folder: TreeNode, source: ScopeSource): FolderSco
  */
 function skippedDependenciesStopped(rows: readonly ScopedRow[], source: ScopeSource): readonly ScopedRow[] {
   return rows.map((scoped) => {
-    const reason = scoped.row.kind === 'notRun' ? undefined : forbiddenDependency(scoped.row.details, source, new Set());
+    const reason = scoped.row.kind === 'notRun' ? undefined : forbiddenDependency(scoped.row.details, { source, checked: new Set() }, []);
     return reason === undefined ? scoped : stopped(scoped, reason);
   });
 }
 
+/**
+ * One row's check. `checked` holds every dependency already looked at for this row: a shared one is looked at once, not once per
+ * path that reaches it (the CodeRabbit review of #469: 25 levels of two would be 67 million visits). That is sound because a
+ * dependency, once looked at, was either followed to the end (nothing forbidden below it) or ended the check with a reason.
+ */
+interface Check {
+  readonly source: ScopeSource;
+  readonly checked: Set<string>;
+}
+
 /** The reason the first dependency of `from` that the chain would run lies in `skip` or the Trash; `undefined` for none. */
-function forbiddenDependency(from: EntityMetadata, source: ScopeSource, seen: ReadonlySet<string>): string | undefined {
-  return from.runDependencies === true ? firstForbidden(from, source, new Set([...seen, from.id])) : undefined;
+function forbiddenDependency(from: EntityMetadata, check: Check, path: readonly string[]): string | undefined {
+  return from.runDependencies === true ? firstForbidden(from, check, [...path, from.id]) : undefined;
 }
 
 /** The first of `from`'s dependencies, in its order, that is forbidden or leads to one; a dependency already on `path` ends there. */
-function firstForbidden(from: EntityMetadata, source: ScopeSource, path: ReadonlySet<string>): string | undefined {
+function firstForbidden(from: EntityMetadata, check: Check, path: readonly string[]): string | undefined {
   return (from.dependsOn ?? [])
-    .filter((id) => !path.has(id))
-    .reduce<string | undefined>((found, id) => found ?? dependencyReason(source.nodeOf(id), source, path), undefined);
+    .filter((id) => !path.includes(id))
+    .reduce<string | undefined>((found, id) => found ?? dependencyReason(id, check, path), undefined);
 }
 
 /** Whether the chain would run this dependency: an entry with a line. Anything else is not a step and runs nothing. */
 const isStep = (details: EntityMetadata | undefined): details is EntityMetadata => details !== undefined && isExecutableStep(details);
 
-function dependencyReason(node: TreeNode | undefined, source: ScopeSource, path: ReadonlySet<string>): string | undefined {
+/** The chain's own depth bound (`planDependencyRun`): it refuses a step deeper than that, and so does this check. */
+function dependencyReason(id: string, check: Check, path: readonly string[]): string | undefined {
+  if (check.checked.has(id)) {
+    return undefined;
+  }
+  if (path.length > MAX_CHAIN_DEPTH) {
+    return `its chain of dependencies is deeper than ${MAX_CHAIN_DEPTH} steps`;
+  }
+  check.checked.add(id);
+  return stepReason(check.source.nodeOf(id), check, path);
+}
+
+function stepReason(node: TreeNode | undefined, check: Check, path: readonly string[]): string | undefined {
   if (node === undefined || !isStep(node.details)) {
     return undefined;
   }
-  const where = forbiddenPlace(node, source, new Set());
-  return where === undefined ? forbiddenDependency(node.details, source, path) : `it depends on "${node.name}", which is ${where}`;
+  const where = forbiddenPlace(node, check.source, new Set());
+  return where === undefined ? forbiddenDependency(node.details, check, path) : `it depends on "${node.name}", which is ${where}`;
 }
 
 const parentOf = (node: TreeNode, source: ScopeSource): TreeNode | undefined => (node.parentId == null ? undefined : source.nodeOf(node.parentId));
@@ -251,8 +273,8 @@ function linkOf(row: FolderRow): readonly string[] | null {
 
 const sameAsShown = (was: ScopedRow, now: ScopedRow): boolean => fingerprint(was) === fingerprint(now);
 
-/** The characters a row puts on the page: its label and its line or reason, as shown. */
+/** The characters a row puts on the page: its label and its line or reason, as the page shows them (`pickerVisible`). */
 function shownLength(row: FolderRow): number {
   const text = row.kind === 'notRun' ? row.reason : row.line;
-  return escapeControl(row.label ?? row.name).length + escapeControl(text).length;
+  return pickerVisible(row.label ?? row.name).length + pickerVisible(text).length;
 }

@@ -1744,15 +1744,15 @@ Run: `npm run compile`, then
 |---|---|---|
 | The list | `folderRunList.test.ts` | three levels in the expanded tree's order; `skip` (exact name only) left out at any depth, the picked folder listed even when named `skip`; a nested Trash folder and a parent cycle end the walk; a refused row is listed with its reason; two rows that would share one terminal title in different folders both stop; an open terminal marks only its own folder's row; the row and character bounds stop the walk one row past them |
 | The search | `folderRunListSearch.test.ts`, `folderRunList.test.ts` | for every query the list is what the filtered tree draws under the folder; a `skip` folder the search finds is still out; whether a row can run does not depend on the search; the list builder imports no search module |
-| The memory | `folderRunMemory.test.ts` | the first open ticks nothing; a kept row keeps its tick, a new row is green once and unticked, a gone row drops; a remembered tick waits for an approved line (D10); no search and a search are two pairs, case and spacing one; one folder id in two accounts is two pairs; only ids and one hash are stored; 200 pairs and 5,000 rows bound it, oldest first; gone accounts and folders are pruned; a wrong shape is an empty memory; no change, no write |
+| The memory | `folderRunMemory.test.ts` | the first open ticks nothing; a kept row keeps its tick, a new row is green and unticked until a Run, a gone row drops at the next Run; a remembered tick waits for an approved line (D10); no search and a search are two pairs, case and spacing one; one folder id in two accounts is two pairs; only ids and one hash are stored; 200 pairs and 5,000 rows bound it, oldest first; gone accounts and folders are pruned; a wrong shape is an empty memory; no change, no write |
 | The page | `folderRunPickerPage.test.ts` | CSP with `default-src 'none'` and one nonced script; a hostile name, line or reason adds no tag; controls are drawn escaped; a 5,000-character line is whole; the script holds no entry id; rows collapsed, no checkbox on a row that cannot run; the question's sentences moved to the page; the closing button only with an open row |
 | The page's script | `folderRunPickerPage.test.ts` | Run posts ticked indices in order and the button; ticking a row not approved opens it and it stays open (D11); *Check all*; Run off with nothing ticked; Escape cancels, Ctrl+Enter runs; the arrow keys move and open; the one listener takes only a finite UI scale |
 | The reader | `folderRunPickerPage.test.ts` | a run message is read only with exactly its keys and valid, unique, runnable indices; cancel and zoom are read; any other type, `null` or a string is refused |
 | The panel | `folderRunPicker.test.ts` | the arrow types, trusts and closes nothing; `FORM_WEBVIEW_OPTIONS`; the page written once; a message with text types nothing and closes; a second Run does nothing; a lock closes it and a later message types nothing; the lock notice does not count it as a form; another arrow replaces it |
 | The road at Run | `folderRunPicker.test.ts` | exactly the ticked rows' shown lines in tree order; an unticked row is never typed or trusted; a row whose line, name, folder or SSH link changed, or that was trashed, deleted or moved under `skip`, is not typed and is named (D12); a row that only stopped matching the search is typed; a folder trashed or retyped meanwhile runs nothing |
 | Closing, the chain, the report | `folderRunPicker.test.ts` | the closing button closes only terminals recorded when the page was made, never an unticked row's; Run leaves an open row alone; a scope entry named under *Depends on* is not run by the chain; a row below a subfolder runs under its own folder's title and is named with its path; the report counts ticked rows |
-| The memory on the road | `folderRunPicker.test.ts` | written when shown and at Run, never at Cancel; the second open restores the ticks; a failed write is logged and warned once and the run goes on; nothing to pick or a list over a bound opens no page and writes nothing |
-| The words | `folderRunHelp.test.ts`, `sshRoadHelp.test.ts`, `folderRunCommand.test.ts` | every language holds the new labels and its own sentence for subfolders, `skip`, the search, the memory, green once and the not-approved line; no language still says 32 lines, 4000, *part 1 of 4*, *Next* or 99; the manifest title is `Run in Folder…` |
+| The memory on the road | `folderRunPicker.test.ts` | written at Run only, never when shown or at Cancel, so a new row is green on every open until a Run; the second open restores the ticks; a failed write is logged and warned once and the run goes on; nothing to pick or a list over a bound opens no page and writes nothing |
+| The words | `folderRunHelp.test.ts`, `sshRoadHelp.test.ts`, `folderRunCommand.test.ts` | every language holds the new labels and its own sentence for subfolders, `skip`, the search, the memory, green until a Run (*Cancel* saves nothing), a lock or sign-out after Run, and the not-approved line; no language still says 32 lines, 4000, *part 1 of 4*, *Next* or 99; the manifest title is `Run in Folder…` |
 
 **Teeth.** S1-S3 were written red first. The road's tests in `folderRunPicker.test.ts` were written next to the code. Each of these
 break-its, made in the compiled code, turned its tests red:
@@ -1760,7 +1760,8 @@ break-its, made in the compiled code, turned its tests red:
 - comparing chosen rows to the shown ones instead of the fresh ones;
 - skipping `readPickerMessage`;
 - registering the panel in `formPanels`;
-- writing the memory at Cancel (`the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`);
+- writing the memory at Cancel (then `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`, since the
+  CodeRabbit review of #469 `the_memory_is_written_at_run_only_so_cancel_saves_nothing_and_a_new_row_stays_green_until_a_run`);
 - closing the terminals of the row's title instead of the recorded objects. This one turned no test of `folderRunPicker.test.ts`
   red: a newcomer of the same title is already left alone by the re-check. It did turn red
   `an_old_title_terminal_the_modal_listed_is_closed_by_object_after_a_rename`,
@@ -1789,6 +1790,20 @@ The tests stayed. Against that build all 26 tests of `folderRunPicker.test.ts` f
 | L5 | `folderRunPicker.test.ts` | a sign-out closes the picker and a later message types nothing; `busyTerminalGuard` counts the two hooks |
 | L6 | `folderRunMemory.test.ts` | ids `constructor`, `toString`, `__proto__`, `hasOwnProperty` are read as ids only |
 | L7 | `folderRunPicker.test.ts` | after a Run, a changed line comes back unticked and marked `not approved` while the memory still holds its tick. It passed when written (D10 already held); removing the approval from `openState` and `rowView` in the compiled code turned it red |
+
+**The CodeRabbit review of #469 (2026-12-07).** Each was written red first and seen red against the code before it, except the
+`executed` assertion, which strengthens a test that passed:
+
+| Thread | Test | What it holds down |
+|---|---|---|
+| Shared dependencies | `folderRunList.test.ts` | a 12-level, 3-wide diamond is checked with at most 1,080 node reads (per path it is 3^12; the counting source fails fast past the cap); a chain of `MAX_CHAIN_DEPTH - 1` steps still finds `skip` at its end, one of `MAX_CHAIN_DEPTH` cannot run with `its chain of dependencies is deeper than 16 steps` |
+| Shown length | `folderRunList.test.ts` | four lines of U+200B, each a sixth of the bound raw, are over the character bound at the third row, as the page shows them |
+| The page sentence | `folderRunPickerPage.test.ts` | it says a `skip` folder BELOW this one is left out, the picked folder is listed even when named `skip`, and no dependency in `skip` or the Trash runs; it no longer says nothing in a `skip` folder runs |
+| Lock and unlock | `folderRunPicker.test.ts` | a lock undone by an unlock during the memory's write or the trust write at Run types nothing and runs no dependency, with the lock warning; the world's `unlock` |
+| Sign-out after Run | `folderRunPicker.test.ts` | a sign-out (the world's account leaves storage) or the folder trashed during the trust write types nothing and warns `goneBeforeTyping` |
+| Cancel saves nothing | `folderRunPicker.test.ts` | showing the page writes nothing; two opens cancelled leave the store as it was and the new row green; a Run records it and the next open shows it plain |
+| An unapproved tick through a Run | `folderRunMemory.test.ts` | a remembered tick of a runnable row not approved here survives a Run of other rows and comes back once approved; ticked on the page it is 1; an approved row unticked by the person is 0 |
+| The dependency in neither channel | `folderRunPicker.test.ts` | a dependency moved into `skip` is in no terminal's `sent` nor `executed`, and no chain terminal opens |
 
 **Not covered, and why.** Nothing here drives VS Code's real webview, so these stay the owner's hand checks (the plan's eight):
 

@@ -91,7 +91,9 @@ export interface FolderWorld extends World {
   panels: FakePanel[];
   /** Lock the vault, as the idle timer does: `isLocked` turns true, then every `onDidLock` listener fires. */
   lock(): void;
-  /** *Sign Out / Remove Account*: storage's profile changes as a whole (`{ whole: true }`) to every listener. */
+  /** Unlock the vault: `isLocked` turns false; nothing fires. */
+  unlock(): void;
+  /** *Sign Out / Remove Account*: the account leaves storage, whose profile then changes as a whole (`{ whole: true }`). */
   signOut(): void;
   /** The tree's search box, which a test may change while a picker is open. */
   search: { query: string };
@@ -186,6 +188,7 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
   const lockListeners: (() => void)[] = [];
   const profileListeners: ((change: { readonly whole?: true }) => void)[] = [];
   const vault = { locked: false };
+  const account = { signedIn: true };
   const search = { query: searchOf(o) };
   const handlers = registerRunWorld(w, {
     lockListeners,
@@ -198,10 +201,10 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
     },
     store,
     storage: {
-      getNode: (_account: string, id: string) => nodes.find((n) => n.id === id),
+      getNode: (_account: string, id: string) => (account.signedIn ? nodes.find((n) => n.id === id) : undefined),
       getChildren: (_account: string, parent: string | null) => nodes.filter((n) => (n.parentId ?? null) === parent).sort(siblingOrder),
       getHistory: () => Promise.resolve([]),
-      getAccounts: () => [{ accountId: 'a1' }],
+      getAccounts: () => (account.signedIn ? [{ accountId: 'a1' }] : []),
       getNodes: colouring.getNodes,
       updateNodeFields: colouring.updateNodeFields,
     },
@@ -228,7 +231,13 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
       vault.locked = true;
       [...lockListeners].forEach((listener) => listener());
     },
-    signOut: () => [...profileListeners].forEach((listener) => listener({ whole: true })),
+    unlock: () => {
+      vault.locked = false;
+    },
+    signOut: () => {
+      account.signedIn = false;
+      [...profileListeners].forEach((listener) => listener({ whole: true }));
+    },
     search,
   };
 }

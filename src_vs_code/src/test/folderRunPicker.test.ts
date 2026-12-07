@@ -338,21 +338,37 @@ test('the_report_counts_the_ticked_rows', async () => {
 
 // ---- The memory ------------------------------------------------------------------------------------------------
 
-test('the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel', async () => {
+/** Whether row `index` of a page is marked new (green). */
+const isNewRow = (html: string, index: number): boolean => between(html, `data-row="${index}"`, '</li>').includes('markNew');
+
+// The CodeRabbit review of #469 and the owner's rule: Cancel saves nothing, so a new row stays green until a Run.
+test('the_memory_is_written_at_run_only_so_cancel_saves_nothing_and_a_new_row_stays_green_until_a_run', async () => {
   const w = folderWorld([session('a'), session('b')], MANUAL);
   const first = await open(w);
-  await until(() => pairRows(w) !== undefined, 'the write after the page is shown');
-  assert.deepEqual(pairRows(w), { a: 0, b: 0 });
+  await settled();
+  assert.equal(w.trust.get(PICKS_KEY), undefined, 'showing the page writes nothing');
 
   await run(w, first.done, [0]);
   assert.deepEqual(pairRows(w), { a: 1, b: 0 });
-
   w.exit(w.live[T('a')]);
-  const second = await open(w, 2);
+  w.nodes.push(placed('n', 'f'));
+
   const before = JSON.stringify(w.trust.get(PICKS_KEY));
-  w.panels[1].send({ type: 'cancel' });
-  await second.done;
-  assert.equal(JSON.stringify(w.trust.get(PICKS_KEY)), before, 'Cancel writes nothing');
+  for (const n of [2, 3]) {
+    const opened = await open(w, n);
+    await settled();
+    assert.ok(isNewRow(w.panels[n - 1].html, 2), `open ${n}: n is green`);
+    w.panels[n - 1].send({ type: 'cancel' });
+    await opened.done;
+    assert.equal(JSON.stringify(w.trust.get(PICKS_KEY)), before, `open ${n}: Cancel writes nothing`);
+  }
+
+  const fourth = await open(w, 4);
+  await run(w, fourth.done, [0], false, 3);
+  assert.deepEqual(pairRows(w), { a: 1, b: 0, n: 0 }, 'Run records the list it showed');
+  w.exit(w.live[T('a')]);
+  await open(w, 5);
+  assert.equal(isNewRow(w.panels[4].html, 2), false, 'after a Run, n is an ordinary row');
 });
 
 test('the_second_open_comes_back_with_the_same_ticks_and_one_run_message_starts_them', async () => {
@@ -379,8 +395,8 @@ test('a_memory_write_that_fails_is_logged_and_warned_and_the_run_goes_on', async
   await run(w, done, [0]);
 
   assert.deepEqual(named(w, 'a').map((t) => t.sent), [[L('a')]]);
-  assert.deepEqual(w.warnings, [TICKS_NOT_SAVED], 'said once, for both writes');
-  assert.equal(w.logged.filter((line) => line.message.includes('ticks were not saved')).length, 2);
+  assert.deepEqual(w.warnings, [TICKS_NOT_SAVED], 'said once');
+  assert.equal(w.logged.filter((line) => line.message.includes('ticks were not saved')).length, 1, 'Run is the one write');
   assert.equal(isCommandTrusted(w.trust, 'a', L('a')), true);
 });
 
@@ -453,7 +469,9 @@ test('a_dependency_moved_into_a_skip_folder_while_the_picker_was_open_stops_its_
 
   await run(w, done, [0, 1]);
 
-  assert.ok(w.terminals.every((t) => !t.sent.includes(L('dep'))), 'the dependency never runs');
+  // The chain types a step with `executed`, a picked line with `sent`: the dependency is in neither, and has no chain terminal.
+  assert.ok(w.terminals.every((t) => !t.sent.includes(L('dep')) && !t.executed.includes(L('dep'))), 'the dependency never runs');
+  assert.deepEqual(w.terminals.filter((t) => t.name === chainTerminalTitle(FOLDER)), []);
   assert.deepEqual(named(w, 'a'), []);
   assert.deepEqual(named(w, 'b').map((t) => t.sent), [[L('b')]]);
   assert.ok([...w.warnings, ...w.infos].some((text) => text.includes(`Not run: a — ${DEP_IN_SKIP}.`)), [...w.warnings, ...w.infos].join('\n'));
@@ -487,6 +505,49 @@ test('a_lock_after_run_and_before_the_lines_are_typed_types_nothing', async () =
 
   assert.deepEqual(w.terminals, []);
   assert.match(last(w.warnings), /Nothing was typed in ".*": the vaults were locked\./);
+});
+
+// The CodeRabbit review of #469: a lock and an unlock while Run waits still ends the run, before the dependencies start too.
+test('a_lock_and_an_unlock_while_run_waits_runs_no_dependency_and_types_nothing', async () => {
+  for (const during of ['duringPicksWrite', 'duringTrustWrite'] as const) {
+    const state: { w?: FolderWorld; armed: boolean } = { armed: false };
+    const flicker = (): void => {
+      if (state.armed) {
+        state.w?.lock();
+        state.w?.unlock();
+      }
+    };
+    const w = folderWorld([needing('a', 'dep'), session('b')], { ...MANUAL, outside: [step('dep')], [during]: flicker });
+    state.w = w;
+    const { done } = await open(w);
+    await settled();
+    state.armed = true;
+
+    await run(w, done, [0, 1]);
+
+    assert.deepEqual(w.terminals, [], `${during}: no chain step and no line`);
+    assert.match(last(w.warnings), /Nothing was typed in ".*": the vaults were locked\./, during);
+  }
+});
+
+test('a_sign_out_or_a_trashed_folder_after_run_and_before_typing_types_nothing_and_says_why', async () => {
+  const cases: [string, (w: FolderWorld) => void][] = [
+    ['sign out', (w) => w.signOut()],
+    ['folder to the Trash', (w) => replace(w, 'f', { parentId: 'trash' })],
+  ];
+  for (const [what, change] of cases) {
+    const state: { w?: FolderWorld; armed: boolean } = { armed: false };
+    const w = folderWorld([session('a')], { ...MANUAL, trash: true, duringTrustWrite: () => (state.armed && state.w !== undefined ? change(state.w) : undefined) });
+    state.w = w;
+    const { done } = await open(w);
+    await settled();
+    state.armed = true;
+
+    await run(w, done, [0]);
+
+    assert.deepEqual(w.terminals, [], what);
+    assert.match(last(w.warnings), /Nothing was typed in ".*": since Run, its account was signed out or the folder was deleted, put in the Trash or changed\./, what);
+  }
 });
 
 test('a_sign_out_closes_the_picker_and_a_message_after_it_types_nothing', async () => {

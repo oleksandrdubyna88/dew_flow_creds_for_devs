@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MAX_CHAIN_DEPTH } from '../dependencyRun';
 import { CHANGED_IN_PICKER, FolderFacts, NotRunRow, SHARED_TITLE } from '../folderRun';
 import { entryTerminalKey, entryTerminalTitle } from '../terminalTitles';
 import {
@@ -231,6 +232,53 @@ test('dependencies_that_point_at_each_other_end_the_check', () => {
   assert.equal(reasonOf(scopeOf({ nodes }), 'x'), '');
 });
 
+/** `levels` levels of `width` entries outside the scope, each running its own dependencies, each depending on every entry below. */
+function diamond(levels: number, width: number): TreeNode[] {
+  const idOf = (level: number, i: number): string => `d${level}-${i}`;
+  const below = (level: number): string[] => (level + 1 < levels ? Array.from({ length: width }, (_v, i) => idOf(level + 1, i)) : []);
+  return Array.from({ length: levels * width }, (_v, n) => {
+    const level = Math.floor(n / width);
+    return entry(idOf(level, n % width), 'o', { dependsOn: below(level), runDependencies: true });
+  });
+}
+
+/** The source of `nodes`, refusing past `cap` reads of a node: a check that revisits shared dependencies stops here, fast. */
+function cappedSource(nodes: readonly TreeNode[], cap: number): ScopeSource {
+  const plain = sourceOf({ nodes });
+  let reads = 0;
+  return {
+    ...plain,
+    nodeOf: (id) => {
+      reads += 1;
+      assert.ok(reads <= cap, `more than ${cap} node reads: shared dependencies are visited again for every path`);
+      return plain.nodeOf(id);
+    },
+  };
+}
+
+// The CodeRabbit review of #469: a shared dependency is checked once per row, not once per path that reaches it.
+test('a_wide_diamond_of_shared_dependencies_is_checked_once_per_entry_not_once_per_path', () => {
+  const levels = 12;
+  const width = 3;
+  const nodes = [TOP, folder('o', 'elsewhere', null), ...diamond(levels, width), entry('a', 'f', { dependsOn: ['d0-0', 'd0-1', 'd0-2'], runDependencies: true })];
+  // Per path it is 3^12 visits (over half a million); per entry, every entry and the folders above it, a few times over.
+  const scope = folderRunScope(TOP, cappedSource(nodes, 10 * levels * width * 3));
+  assert.equal(reasonOf(scope, 'a'), '');
+});
+
+/** A row `a` whose chain is `length` steps outside the scope and then `dep` in a `skip` folder. */
+function chainOf(length: number): TreeNode[] {
+  const steps = Array.from({ length }, (_v, i) => entry(`c${i}`, 'o', { dependsOn: [i + 1 < length ? `c${i + 1}` : 'dep'], runDependencies: true }));
+  return [TOP, folder('o', 'elsewhere', null), folder('k', 'skip', 'o'), ...steps, entry('dep', 'k'), entry('a', 'f', { dependsOn: ['c0'], runDependencies: true })];
+}
+
+test('the_check_follows_the_chain_as_deep_as_the_chain_goes_and_a_deeper_chain_cannot_run', () => {
+  // The chain refuses rather than follows a dependency deeper than MAX_CHAIN_DEPTH; the check stops at the same step and says so,
+  // so a row is never ticked on a check that did not reach the end of its chain.
+  assert.equal(reasonOf(scopeOf({ nodes: chainOf(MAX_CHAIN_DEPTH - 1) }), 'a'), IN_SKIP, 'the last step the chain follows is checked');
+  assert.equal(reasonOf(scopeOf({ nodes: chainOf(MAX_CHAIN_DEPTH) }), 'a'), `its chain of dependencies is deeper than ${MAX_CHAIN_DEPTH} steps`);
+});
+
 // L2: what the person read includes the system a line is written for and what it runs first.
 test('a_row_whose_system_or_dependencies_changed_is_not_what_was_shown', () => {
   const was = scopeOf({ nodes: [TOP, entry('a', 'f')] });
@@ -307,6 +355,14 @@ test('a_list_over_the_row_bound_or_the_character_bound_is_refused_and_the_walk_s
   assert.equal(tooWide.kind, 'over');
   assert.equal(tooWide.kind === 'over' ? tooWide.bound : '', 'characters');
   assert.equal(tooWide.kind === 'over' ? tooWide.counted : 0, 3, 'the walk stopped at the row that crossed the bound');
+});
+
+// The CodeRabbit review of #469: the page shows a zero width space as `​`, six characters, and the bound counts it so.
+test('the_character_bound_counts_a_character_the_page_shows_as_an_escape_at_its_shown_length', () => {
+  const unseen = '​'.repeat(Math.ceil(MAX_PICKER_CHARACTERS / 18));
+  const wide = [TOP, ...['a', 'b', 'c', 'd'].map((id) => entry(id, 'f', { command: unseen, commandArgs: [] }))];
+  const list = listedRows(TOP, scopeOf({ nodes: wide }));
+  assert.deepEqual(list, { kind: 'over', bound: 'characters', counted: 3 });
 });
 
 test('whether_a_row_can_run_does_not_depend_on_the_search', () => {

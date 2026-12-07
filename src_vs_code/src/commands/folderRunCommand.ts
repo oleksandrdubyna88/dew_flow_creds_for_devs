@@ -19,6 +19,7 @@ import {
   chainStopped,
   failedAfterClosing,
   folderTarget,
+  goneBeforeTyping,
   linesToType,
   lockedBeforeTyping,
   nothingToPick,
@@ -30,7 +31,7 @@ import {
   sshStopped,
 } from '../folderRun';
 import { MAX_PICKER_CHARACTERS, MAX_PICKER_ROWS, PickerList, ScopeSource, ScopedRow, folderRunScope, listedRows, pickedRows } from '../folderRunList';
-import { ListedFact, PICKS_KEY, PairKey, Picks, afterRun, afterShown, openState, pairOf, parsePicks, pruned, searchKeyOf, writePicks } from '../folderRunMemory';
+import { ListedFact, PICKS_KEY, PairKey, Picks, afterRun, openState, pairOf, parsePicks, pruned, searchKeyOf, writePicks } from '../folderRunMemory';
 import { PickerWindow, pickerWindow, showPicker } from '../folderRunPicker';
 import { PickerPageState, rowView } from '../folderRunPickerPage';
 import { closeFormsOnLock } from '../lockNow';
@@ -236,7 +237,7 @@ function openTerminals(rows: readonly ScopedRow[]): Authorised {
   return new Map(open.map((scoped) => [scoped.row.id, liveTerminalsOfEntry(entryTerminalKey(scoped.row.name, scoped.parent))]));
 }
 
-/** The page with the memory's ticks; the memory written once it is on screen; a Run under the one-run-per-folder guard. */
+/** The page with the memory's ticks; a Run under the one-run-per-folder guard. Only Run writes the memory: Cancel saves nothing. */
 function pick(host: RunCommandsHost, win: PickerWindow, made: Offer): Promise<void> {
   const open = openState(pairOf(readPicks(host), made.key), made.facts);
   const failed = { said: false };
@@ -250,7 +251,6 @@ function pick(host: RunCommandsHost, win: PickerWindow, made: Offer): Promise<vo
   };
   return showPicker(win, made.folder.name, state, {
     canRun: made.facts.map((fact) => fact.canRun),
-    shown: () => void save((picks) => afterShown(picks, made.key, made.rows.map((scoped) => scoped.row.id))),
     run: (rows, closing) => oneAtATime(made.folder, () => runPicked(host, made, rows, closing, save)),
     unreadable: () => {
       host.log.warn('folderRun', 'the folder run picker sent a message it never sends; the picker was closed and nothing was typed');
@@ -285,24 +285,86 @@ async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Pi
  * chain's exclusion.
  */
 async function runPicked(host: RunCommandsHost, made: Offer, chosen: readonly number[], closing: boolean, save: (change: (picks: Picks) => Picks) => Promise<void>): Promise<void> {
-  const ticked = new Set(chosen.map((index) => made.rows[index].row.id));
-  await save((picks) => afterRun(picks, made.key, made.facts, ticked));
-  // Read after the memory's await: nothing awaited sits between this read and the comparison. A lock during it ends the run.
+  // Watched from the press of Run, before the first await: a lock and an unlock while the run waits still ends it.
+  const gate = runGate(host, made.folder);
+  try {
+    await runWatched(host, made, { chosen, closing, save, gate });
+  } finally {
+    gate.dispose();
+  }
+}
+
+interface RunInput {
+  readonly chosen: readonly number[];
+  readonly closing: boolean;
+  readonly save: (change: (picks: Picks) => Picks) => Promise<void>;
+  readonly gate: RunGate;
+}
+
+async function runWatched(host: RunCommandsHost, made: Offer, input: RunInput): Promise<void> {
+  const ticked = new Set(input.chosen.map((index) => made.rows[index].row.id));
+  await input.save((picks) => afterRun(picks, made.key, made.facts, ticked));
+  if (input.gate.locked()) {
+    warned(lockedBeforeTyping(made.folder.name));
+    return;
+  }
+  // Read after the memory's await: nothing awaited sits between this read and the comparison.
   const now = folderAt(host, { kind: 'node', accountId: made.folder.accountId, node: made.folder.node });
-  if (now === undefined || host.vaultKeys.isLocked()) {
+  if (now === undefined) {
     return;
   }
   // The folder as storage holds it now, named as the page named it: the report and the chain speak of what was approved.
   const folder: Folder = { ...now, name: made.folder.name };
   const fresh = folderRunScope(folder.node, scopeSource(host, folder.accountId));
-  const plan: FolderPlan = { rows: pickedRows(made.rows, fresh, chosen), subfolders: [], directIds: fresh.scopeIds };
-  await runChosen(host, folder, plan, { snapshot: made.snapshot, closing });
+  const plan: FolderPlan = { rows: pickedRows(made.rows, fresh, input.chosen), subfolders: [], directIds: fresh.scopeIds };
+  await runChosen(host, folder, plan, { snapshot: made.snapshot, closing: input.closing, gate: input.gate });
+}
+
+/**
+ * What ends a run between Run and the first line (the CodeRabbit review of #469). A lock since Run, seen by `onDidLock`, so a
+ * lock undone by an unlock while the run waited still counts; and the account signed out, or the folder no longer a Terminal
+ * folder out of the Trash. `stopReason` is read after every await of the run up to the lines: before the dependencies start,
+ * after them, and last right before the first line is typed. A chain already running is not stopped by it.
+ */
+interface RunGate {
+  readonly locked: () => boolean;
+  readonly stopReason: () => string | undefined;
+}
+
+function runGate(host: RunCommandsHost, folder: Folder): RunGate & { readonly dispose: () => void } {
+  const lock = { seen: host.vaultKeys.isLocked() };
+  const watch = host.vaultKeys.onDidLock(() => {
+    lock.seen = true;
+  });
+  const locked = (): boolean => lock.seen || host.vaultKeys.isLocked();
+  return {
+    locked,
+    stopReason: () => (locked() ? lockedBeforeTyping(folder.name) : goneReason(host, folder)),
+    dispose: () => watch.dispose(),
+  };
+}
+
+/** `goneBeforeTyping` when the account is no longer signed in or the folder is no longer one Run in Folder runs; else none. */
+function goneReason(host: RunCommandsHost, folder: Folder): string | undefined {
+  const signedIn = host.storage.getAccounts().some((account) => account.accountId === folder.accountId);
+  const byId = (id: string): TreeNode | undefined => host.storage.getNode(folder.accountId, id);
+  return signedIn && folderTarget(byId(folder.id), byId).ok ? undefined : goneBeforeTyping(folder.name);
+}
+
+/** Warns the gate's reason and answers `true` when the run must end here. */
+function stoppedAt(gate: RunGate): boolean {
+  const reason = gate.stopReason();
+  if (reason !== undefined) {
+    warned(reason);
+  }
+  return reason !== undefined;
 }
 
 /** What the modal listed, and whether the button chosen authorises closing it: the snapshot is read under both, acted on under one. */
 interface Chosen {
   readonly snapshot: Authorised;
   readonly closing: boolean;
+  readonly gate: RunGate;
 }
 
 /** A row's key as storage holds it NOW: read only after the last await. */
@@ -313,6 +375,9 @@ async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan
   const { closing } = chosen;
   const lines = linesToType(plan, closing);
   await trustAll(trust, lines);
+  if (stoppedAt(chosen.gate)) {
+    return;
+  }
   const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, trust, plan.directIds), host.sshRoad, folder.accountId, host.storage);
   const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true });
   if (chain.ready) {
@@ -324,6 +389,9 @@ async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan
 
 /** The run's one owner of the prepared sessions: prepare inside the `try`, type, and clean whatever was not handed over. */
 async function prepareAndType(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
+  if (stoppedAt(chosen.gate)) {
+    return;
+  }
   await colourRows(host, folder, linesToType(plan, chosen.closing));
   const keyOfRow: KeyOfRow = (row) => entryTerminalKeyOf(host.storage, folder.accountId, row.id, row.name);
   const prepared: Prepared = { rows: new Map(), sessions: ownedSessions(), stopped: false };
@@ -333,9 +401,9 @@ async function prepareAndType(host: RunCommandsHost, folder: Folder, plan: Folde
       warned(sshStopped(folder.name));
       return;
     }
-    // The last await is behind us: a lock since Run (during the trust write, the chain or a preparation) types nothing.
-    if (host.vaultKeys.isLocked()) {
-      warned(lockedBeforeTyping(folder.name));
+    // The last await is behind us: a lock since Run, or the account or folder gone (during the chain, the colour or a
+    // preparation), types nothing; from here to the last line nothing is awaited.
+    if (stoppedAt(chosen.gate)) {
       return;
     }
     say(reportNotice(folder.name, typeAll(plan, chosen, keyOfRow, prepared)));

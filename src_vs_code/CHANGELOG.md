@@ -33,14 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bigger. Now a page lists every Terminal entry of the folder and of its subfolders, at any depth, in the order of the
   fully expanded tree; a subfolder named exactly `skip` is left out with everything in it. While the tree's search box
   holds a search, only the entries the tree shows for it are listed. Tick the sessions to start and press **Run**. The
-  ticks are remembered on this computer, per folder and search, and are not synced; a row new since the last time is
-  marked green and *new*, once. Rows are collapsed until opened (*Expand all* opens them all); a line not approved for
+  ticks are remembered on this computer, per folder and search, at **Run** only (*Cancel* saves nothing), and are not
+  synced; a row new since the last **Run** is marked green and *new* until the next **Run**. A remembered tick of a line
+  not approved here waits through a **Run** of other rows for its approval. Rows are collapsed until opened (*Expand all* opens them all); a line not approved for
   its entry on this machine comes back unticked, marked *not approved*, and opens itself when ticked. At **Run** each
   ticked entry is read again, and one changed, moved, deleted or trashed while the page was open is not typed and is
   named in the report. **Close Open Terminals and Run** closes only the terminals of the ticked entries. The page has a
   strict content policy and a nonce; it sends back only row numbers, and locking the vaults or signing out closes it. A
-  lock after **Run** and before the first line is typed types nothing. Nothing in a `skip` folder runs, not even as a
-  dependency: an entry whose *Depends on* chain would run something in a `skip` folder or the Trash cannot be ticked. A
+  lock after **Run**, even one undone before the first line, a sign-out or the folder trashed meanwhile types none of the
+  ticked lines; when it comes before the dependencies start, they do not run either (a chain already running is not
+  stopped). A subfolder named `skip` is left out (the picked folder itself is listed even when named so), and no
+  dependency in a `skip` folder or the Trash runs: an entry whose *Depends on* chain would run one, or whose chain is
+  deeper than the chain's own bound, cannot be ticked. A
   zero-width or other invisible character, or a space that is not a plain space, is written out as a code on the page,
   so a folder that only looks like `skip` is seen to be another one. The question in parts, its *Next* and its 99-part
   limit are gone; a list of more than 2000 entries opens no page.

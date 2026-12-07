@@ -358,9 +358,14 @@ export function sshStopped(folderName: string): string {
   return `Nothing was typed in "${shown(folderName)}" and no entry's terminal was closed: an SSH connection could not be prepared (a question was cancelled, or SSH Connect said why).`;
 }
 
-/** A lock after Run was pressed and before the first line was typed (the security review's L1). */
+/** A lock after Run was pressed and before the first line was typed (the security review's L1), even one undone since. */
 export function lockedBeforeTyping(folderName: string): string {
   return `Nothing was typed in "${shown(folderName)}": the vaults were locked.`;
+}
+
+/** The account signed out, or the folder gone, put in the Trash or retyped, after Run and before the first line (#469). */
+export function goneBeforeTyping(folderName: string): string {
+  return `Nothing was typed in "${shown(folderName)}": since Run, its account was signed out or the folder was deleted, put in the Trash or changed.`;
 }
 
 export function chainStopped(folderName: string): string {

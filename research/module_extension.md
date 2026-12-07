@@ -2309,14 +2309,21 @@ The chain's modal (`describeRunPlan`) takes the same escaper on every road, for 
 
   `listedRows` keeps, while the tree's search box holds a search, only the rows the tree itself draws for it: the provider's
   `shownChildrenOf` is passed in as `shownTree` on `RunCommandsHost`, so the picker and the tree cannot disagree. A list over
-  `MAX_PICKER_ROWS` (2,000) or `MAX_PICKER_CHARACTERS` (1,000,000) opens no page, and `overBound` says which. The whole scope is
-  the chain's exclusion, not only the listed rows.
+  `MAX_PICKER_ROWS` (2,000) or `MAX_PICKER_CHARACTERS` (1,000,000) opens no page, and `overBound` says which. The characters are
+  counted as the page shows them (`pickerVisible`, so a zero width counts as its six-character `​`). The bounds limit the
+  page, not the work before it: `folderRunScope` walks the whole folder, and judges every row, before `listedRows` counts. The
+  whole scope is the chain's exclusion, not only the listed rows.
 
   Nothing in a `skip` folder runs, not even as a dependency (the owner's rule, the security review's M2). For each row that runs
   its dependencies first, `skippedDependenciesStopped` follows the chain as `planDependencyRun` does: a step with a line, and
   further only through a step that runs its own. When a step lies below a folder named `skip` or in the Trash, the row cannot run:
   `it depends on "<name>", which is in a skip folder` (or `in the Trash`). The folders above a step are read through the new
-  `ScopeSource.nodeOf`. Because the check is part of the scope, Run's fresh scope refuses such a row too.
+  `ScopeSource.nodeOf`. Because the check is part of the scope, Run's fresh scope refuses such a row too. Each row's check keeps
+  one set of the dependencies it has looked at, so a shared one is looked at once, not once per path (a diamond of 25 levels of
+  two was 67 million visits); the current path still ends a cycle. It stops where the chain does: a step deeper than
+  `MAX_CHAIN_DEPTH` makes the row unable to run (`its chain of dependencies is deeper than 16 steps`), since the chain would
+  refuse it at Run. The picked folder itself is listed even when it is named `skip`; its entries' dependencies inside it count
+  as in a skip folder.
 - **The memory** (`folderRunMemory.ts`, pure). One `globalState` key, `credSshManager.folderRunPicks`, on this computer only:
   - It is never synced and never in the vault.
   - It holds a pair per (account, folder, search), with the search kept as a SHA-256 of its split terms, and the ids listed with
@@ -2325,8 +2332,11 @@ The chain's modal (`describeRunPlan`) takes the same escaper on every road, for 
   - `openState` restores a remembered tick only for a line approved on this machine (D10) and marks an id not listed last time as
     new; `rowView` applies D10 once more. A row whose line is not approved comes back unticked and opens when ticked (D11).
   - A remembered tick is read as an own property only (`tickIn`), since an id such as `constructor` arrives by sync.
-  - The memory is written once the page is shown (`afterShown`) and at Run (`afterRun`), never at Cancel. A failed write is
-    logged, warned once per picker, and never stops a run.
+  - The memory is written at Run only (`afterRun`), never when the page is shown and never at Cancel, so a new row stays green
+    until a Run (the owner's rule; the CodeRabbit review of #469). `afterRun` sets the pair to exactly the listed ids: a ticked
+    row 1; a row shown ticked and now unticked 0; any other row (it cannot run, or its line is not approved here, so it was
+    shown unticked) keeps its remembered tick for the approval. A failed write is logged, warned once per picker, and never
+    stops a run.
 - **The page** (`folderRunPickerPage.ts`, pure). It is one HTML string:
   - a CSP of `default-src 'none'; base-uri 'none'; form-action 'none'`, with the one `<style>` and the one script by nonce
     only. There is no inline style: the zoom is the body's rule inside the nonced style;
@@ -2347,8 +2357,12 @@ The chain's modal (`describeRunPlan`) takes the same escaper on every road, for 
 - **The road at Run** (`commands/folderRunCommand.ts`). `runPicked` reads the folder again, builds the scope again, and
   `pickedRows` holds each chosen index against its fresh row by a fingerprint (D12). The fingerprint is the name, line, label,
   parent id and path; the SSH link's entry id, name, line and remote argument; and `terminalOs`, `runDependencies` and
-  `dependsOn`. `vaultKeys.isLocked()` is read after the memory's await and again after the last await before `typeAll`: a lock
-  since Run types nothing (`lockedBeforeTyping`).
+  `dependsOn`. A `RunGate` is taken at the press of Run, before the first await: it hears `vaultKeys.onDidLock`, so a lock that
+  an unlock undid while the run waited still counts, and it checks that the account is signed in and the folder is still a
+  Terminal folder out of the Trash. It is read after the memory's await, after the trust write (before the chain starts), after
+  the chain, and last right before `typeAll`; a stop warns `lockedBeforeTyping` or `goneBeforeTyping` and types none of the
+  picked lines. A chain already running is not stopped by it: a lock while the dependencies run lets them finish, and the
+  picked lines are still not typed.
   - A row gone from the scope is not typed (`it is no longer under this folder`), and the report names it.
   - So is one refused now (its reason) and one whose fingerprint changed (`it changed while the picker was open`).
   - The rest go to `runChosen`, today's launcher: trust, chain, re-check, the SSH preparation and the send are unchanged.
@@ -2360,14 +2374,16 @@ flowchart TD
   B -->|over a bound or nothing to pick| N[Warning or notice, no page]
   B --> C[openState: memory + D10 approval]
   C --> D[showPicker: CSP + nonce page<br/>own lock registry]
-  D -->|shown| M1[afterShown write]
-  D -->|cancel, close, lock| X[Nothing typed, memory kept]
+  D -->|cancel, close, lock| X[Nothing typed, nothing written]
   D -->|run: indices only| R[readPickerMessage]
-  R --> F[runPicked: folder and scope read again]
+  R --> G[RunGate: lock watch from Run]
+  G --> M2[afterRun write, the only one]
+  M2 --> F[runPicked: folder and scope read again]
   F --> P[pickedRows: fingerprint per chosen row]
   P -->|gone, refused or changed| NR[Not typed, named in the report]
-  P -->|same as shown| L[runChosen: trust, chain, SSH, send]
-  F --> M2[afterRun write]
+  P -->|same as shown| T[trust write]
+  T -->|gate: locked, signed out, folder gone| S[Nothing typed, warned]
+  T --> L[chain, then gate, SSH, gate, send]
 ```
 
 **The composer for a Terminal entry that runs over SSH (`remoteLaunch.ts`, E1.S2 of `PLAN_terminal_command_over_ssh.md`).** One

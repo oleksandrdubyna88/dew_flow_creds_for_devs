@@ -87,6 +87,7 @@ the query test goes red. Remove the visited set: the cycle test goes red.
   memory.
 - `openState(pair, listed)`: per listed row (`id`, `canRun`, `approved`) its `ticked` and `isNew`, by the table of D9 and by D10.
 - `afterShown(picks, key, listedIds)` and `afterRun(picks, key, shown, tickedIds)`: new values; the written pair moves to the end.
+  (`afterShown` was removed after the CodeRabbit review of #469: Run is the only write; the parent's `## Changes`.)
 - `pruned(picks, key, live)`: the three prunings of the growth budget, in its order.
 - The store is passed in (`get`, `update`), as `treeExpansion.ts:22-26` does.
 
@@ -94,7 +95,7 @@ the query test goes red. Remove the visited set: the cycle test goes red.
 
 - [x] `the_first_open_of_a_pair_ticks_nothing_and_marks_nothing_new` (open question 1's default)
 - [x] `a_kept_row_keeps_its_tick_a_new_row_is_green_and_unticked_and_a_gone_row_drops`
-- [x] `a_new_row_is_green_once_and_plain_at_the_next_open`
+- [x] `a_new_row_is_green_once_and_plain_at_the_next_open` (now `a_new_row_is_green_until_a_run_and_plain_after_it`)
 - [x] `a_remembered_tick_is_not_restored_while_the_line_is_not_approved_and_is_restored_once_it_is`
 - [x] `a_listed_row_that_cannot_run_keeps_its_remembered_tick_through_a_run`
 - [x] `showing_the_page_keeps_every_remembered_tick_of_a_listed_row`
@@ -174,7 +175,7 @@ button), `src/test/promptSiteLedger.ts`. Removed: `src/folderRunPages.ts`, `src/
 
 1. The handler: activity, `folderAt`, the scope and the list (S1), the nothing-to-pick notices and the bound's refusal, the
    memory's `openState` (S2) with `isCommandTrusted` as `approved`, the terminals recorded per open row with the row's own
-   parent, the page (S3), then `afterShown`.
+   parent, the page (S3), then `afterShown` (removed after the CodeRabbit review of #469: nothing is written on show).
 2. `folderRunPicker.ts`: the panel with `FORM_WEBVIEW_OPTIONS`; the page assigned once; `pushUiScaleTo`; a registry made by
    `createFormPanelRegistry()` and hooked with `closeFormsOnLock(host.vaultKeys, registry)`; a new picker disposes the old one.
 3. A message: `readPickerMessage`. Not readable: close, warn, one log line. `zoom`: `applyZoomDelta`. `cancel`: close. `run`:
@@ -239,7 +240,7 @@ English in every language (`PROJECT.md` rule 7).
 - [x] `folderRunHelp.test.ts`, changed first and seen red: its verbatim list holds the new labels (`Run in Folder…`, `Run`,
       `Close Open Terminals and Run`, `Check all`, `skip`) and no longer `32`, `4000`, `part 1 of 4`, `Next`; each language
       has its own sentence for: the subfolders are listed; `skip`; only the search's matches; remembered on this computer;
-      green once; a line that is not approved opens when ticked
+      green once (since the CodeRabbit review of #469: green until a Run); a line that is not approved opens when ticked
 - [x] `helpCoverage.test.ts` and `folderMenu.test.ts` pass (the menu's clauses are unchanged)
 - [x] The README paragraph and the CHANGELOG entry say: a picker, subfolders, `skip`, the search, the memory, green, collapsed
       lines, and that the question in parts is gone
