@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { lockSecret, readSecret, unlockSecret } from '../secretEnvelope';
 import { admit, openedText } from '../pinAdmission';
 import { protectEntity } from '../entityPin';
-import { forgetAllPins, grantCount, grantPin, grantedPin } from '../pinSession';
+import { forgetAllPins, grantCount, grantPin, grantedPin, pinEpoch } from '../pinSession';
 import { StorageManager } from '../storageManager';
 import { KEY_ID, RECIPIENT, TEAM_MEMBER, World, loaded, ui, world } from './shareWorld';
 import * as pinWorld from './pinWorld';
@@ -68,7 +68,7 @@ test('an ordinary value and a locked one still pass through as before', async ()
 test('a grant is scoped to the ACCOUNT as well as the entry', () => {
   forgetAllPins();
 
-  grantPin(ACCOUNT, 'e1', 'pin-for-a');
+  grantPin(ACCOUNT, 'e1', 'pin-for-a', pinEpoch());
 
   assert.equal(grantedPin(ACCOUNT, 'e1'), 'pin-for-a');
   assert.equal(grantedPin('acct-2', 'e1'), undefined, 'the same id in another profile is another entry');
@@ -77,8 +77,8 @@ test('a grant is scoped to the ACCOUNT as well as the entry', () => {
 
 test('forgetting one account’s grant leaves the other account’s', () => {
   forgetAllPins();
-  grantPin(ACCOUNT, 'e1', 'pin-for-a');
-  grantPin('acct-2', 'e1', 'pin-for-b');
+  grantPin(ACCOUNT, 'e1', 'pin-for-a', pinEpoch());
+  grantPin('acct-2', 'e1', 'pin-for-b', pinEpoch());
 
   assert.equal(grantCount(), 2, 'they are two grants, not one');
 });

@@ -31,8 +31,8 @@ internal static class Program
     /// </remarks>
     internal const string CliAgent = "creds CLI";
 
-    private static void Note(string message) =>
-        Console.Error.WriteLine($"[creds-for-devs] {message}");
+    /// <summary>One diagnostic line on stderr, in the form the broker client's own notes use (<see cref="StderrNote"/>).</summary>
+    private static void Note(string message) => StderrNote.Write(message);
 
     /// <summary>
     /// This login's Remote Bridge is the only endpoint, and it did not answer as a CredsForDevs window: its door refused the key the note

@@ -127,14 +127,16 @@ test('a variable or a property that is merely named `window` is not the editor\'
   assert.deepEqual(scanSource(source, 'planted.ts'), { sites: [], windowReads: [] });
 });
 
-test('the real tree has no `window` the scan cannot follow, and the scan finds the sites the audit counted (172, and eight since)', () => {
+test('the real tree has no `window` the scan cannot follow, and the scan finds the sites the audit counted (172, and ten since)', () => {
   const { sites, windowReads } = scanTree();
   assert.deepEqual(windowReads, [], 'a window read as an alias or a destructure hides sites: write it as a direct member access');
   // 172 in the audit of 2026-11-06. One more: the released road's setup block, which change 11.1 moved behind the switch
   // of §4.5 (`legacyBridgeOpen.ts`) next to the scope pick that S1 added. On 2026-12-01, five person-only rows: the
   // no-vault unlock question, the sync URL check, the hourly no-sync-location notification and its account pick, and
   // Decline All. On 2026-12-05, the prompt budget's notice with Resume Prompts and the pick of Resume SSH Agent Prompts (#260).
-  assert.equal(sites.length, 180, 'the audit of 2026-11-06 found 172 and eight were added since; a different count is a new or a removed site, and the exact-set test names it');
+  // On 2026-12-07, two person-only rows for creds in WSL (E2 of the reachable-creds plan): the distribution pick and
+  // Remove's "Also remove creds from WSL?".
+  assert.equal(sites.length, 182, 'the audit of 2026-11-06 found 172 and ten were added since; a different count is a new or a removed site, and the exact-set test names it');
 });
 
 /* ---------------------------------------------------------------------------------------------------------------

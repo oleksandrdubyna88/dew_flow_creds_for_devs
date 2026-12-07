@@ -10,7 +10,7 @@ import {
   relayArgv,
   socketFromBusyLine,
   socketFromExportLine,
-  toWslPath,
+  windowsBinariesFor,
   SOCKET_ALIVE,
   lineAssembler,
   socketAliveArgv,
@@ -321,28 +321,67 @@ test('a path that cannot be quoted is dropped rather than escaped', () => {
   assert.equal(argv[argv.length - 1], 'exec creds relay');
 });
 
-test('a Windows path becomes the one WSL can open', () => {
-  const win = ['C:', 'Users', 'me', 'AppData', 'bin', 'creds.exe'].join(String.fromCharCode(92));
-  assert.equal(toWslPath(win), '/mnt/c/Users/me/AppData/bin/creds.exe');
-  assert.equal(toWslPath('D:/src/x.exe'), '/mnt/d/src/x.exe');
+// F5 (O4), E2.7 of PLAN_creds_cli_reachable_from_every_caller_E2.md: each distribution's own `wslpath` translates the
+// Windows path — a distribution whose drives mount under `/win/` (wsl.conf `root`) gets `/win/c/…`, never a guess.
+
+test('each distribution is asked for its own translation of the Windows path', async () => {
+  const asked: string[] = [];
+  const translate = (distro: string, windowsPath: string): Promise<string> => {
+    asked.push(`${distro}|${windowsPath}`);
+    return Promise.resolve(distro === 'Custom' ? '/win/c/bin/creds.exe' : '/mnt/c/bin/creds.exe');
+  };
+
+  const binaries = await windowsBinariesFor(['Ubuntu', 'Custom'], 'C:\\bin\\creds.exe', translate);
+
+  assert.deepEqual(asked, ['Ubuntu|C:\\bin\\creds.exe', 'Custom|C:\\bin\\creds.exe']);
+  assert.deepEqual([...binaries], [['Ubuntu', '/mnt/c/bin/creds.exe'], ['Custom', '/win/c/bin/creds.exe']]);
 });
 
-test('anything without a drive letter is handed back untouched', () => {
-  // A UNC path or one already in /mnt has no translation to make, and inventing one would
-  // produce a path that exists nowhere.
-  assert.equal(toWslPath('/mnt/c/already/creds.exe'), '/mnt/c/already/creds.exe');
-  const unc = String.fromCharCode(92).repeat(2) + 'server' + String.fromCharCode(92) + 'creds.exe';
-  assert.equal(toWslPath(unc), unc);
+test('the distributions are asked side by side, so one slow wslpath does not hold the others back (code gate, finding 10)', async () => {
+  let inFlight = 0;
+  let most = 0;
+  const translate = async (distro: string): Promise<string> => {
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    await new Promise((resolve) => setImmediate(resolve));
+    inFlight -= 1;
+    return `/mnt/c/${distro}/creds.exe`;
+  };
+
+  const binaries = await windowsBinariesFor(['A', 'B', 'C'], 'C:\\x\\creds.exe', translate);
+
+  assert.equal(most, 3, 'all three were asked before any answered');
+  assert.deepEqual([...binaries.keys()], ['A', 'B', 'C'], 'in the order given');
 });
 
-test('every distribution is told the same path', () => {
+test('no Windows binary, or a distribution that would not translate it, leaves that distribution on its PATH', async () => {
+  const never = (): Promise<string> => Promise.reject(new Error('not asked'));
+  assert.deepEqual([...(await windowsBinariesFor(['Ubuntu'], '', never))], []);
+  const silent = (): Promise<string> => Promise.resolve('');
+  assert.deepEqual([...(await windowsBinariesFor(['Ubuntu'], 'C:\\bin\\creds.exe', silent))], []);
+});
+
+test('a start that arrives after dispose spawns nothing — the window is closing (PR #465 review)', () => {
+  // relayStarter awaits each distribution's wslpath before it starts; the extension can be disposed meanwhile.
+  const { spawner, argv } = fakes();
+  const manager = new WslRelayManager(spawner, () => undefined);
+  manager.dispose();
+
+  const started = manager.start('creds', ['Ubuntu'], new Map([['Ubuntu', '/mnt/c/bin/creds.exe']]));
+
+  assert.equal(started.ok, false);
+  assert.deepEqual(argv, [], 'no relay process that nobody would stop');
+});
+
+test('every distribution is told its OWN path', () => {
   const { spawner, argv } = fakes();
   const manager = new WslRelayManager(spawner, () => undefined);
 
-  manager.start('creds', ['Ubuntu', 'Ubuntu-26.04'], '/mnt/c/bin/creds.exe');
+  manager.start('creds', ['Ubuntu', 'Custom', 'Bare'], new Map([['Ubuntu', '/mnt/c/bin/creds.exe'], ['Custom', '/win/c/bin/creds.exe']]));
 
   assert.ok(argv[0].join(' ').includes("CREDS_WINDOWS_BINARY='/mnt/c/bin/creds.exe'"));
-  assert.ok(argv[1].join(' ').includes("CREDS_WINDOWS_BINARY='/mnt/c/bin/creds.exe'"));
+  assert.ok(argv[1].join(' ').includes("CREDS_WINDOWS_BINARY='/win/c/bin/creds.exe'"));
+  assert.equal(argv[2][argv[2].length - 1], 'exec creds relay', 'no translation: the PATH, as before');
   manager.dispose();
 });
 

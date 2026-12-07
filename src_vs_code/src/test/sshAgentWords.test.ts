@@ -4,7 +4,20 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { ALLOW_LONGER, ALLOW_WINDOW } from '../agentConsent';
 import { HELP_ARTICLES, HELP_LANGUAGES, HelpArticle, HelpBody, HelpLanguage, bodyFor } from '../helpContent';
-import { AGENT_SERVED_NOTE, KEYS_SERVED_NOTICE, RELAY_ROW_DETAIL } from '../sshAgentTexts';
+import { SIGN_ORIGINS } from '../sshAgentProtocol';
+import {
+  AGENT_SERVED_NOTE,
+  CROSSING_NOTICE,
+  KEYS_SERVED_NOTICE,
+  RELAY_ROW_DETAIL,
+  SigningPrompt,
+  lockSignalUnreadableWarning,
+  lockedElsewhereNotice,
+  loginWindowsEndedNotice,
+  longerItems,
+  othersNotToldError,
+  signingText,
+} from '../sshAgentTexts';
 import { REPO, assertRepoRoot, read } from './repoFiles';
 
 /**
@@ -207,6 +220,98 @@ test('the auto-lock texts say a lock ends the SSH windows and that the setting i
     [],
     'these auto-lock texts do not say both "machine-wide" and that the lock ends SSH windows',
   );
+});
+
+// ---- R-c (#270): a text that says a vault lock ends SSH windows says where the lock reaches ------------------------------
+
+/**
+ * The ways a sentence ties a vault lock to the end of a signing window: "a lock / locking … ends", "until the vault
+ * locks / is locked", "needs a lock … to end it". `auto-lock` alone is the setting, not a lock's reach.
+ */
+const LOCK_ENDS_WINDOWS: readonly RegExp[] = [
+  /(?<!auto-)\block(?:s|ing)?\b[^.;]{0,60}\bends\b/i,
+  /\buntil\b[^.;]{0,40}\block(?:s|ed)\b/i,
+  /\ba lock\b[^.;]{0,40}\bto end\b/i,
+];
+
+/** The reach since #270: every window of the profile — said as any / every / another / the other VS Code window(s). */
+const PROFILE_WIDE = /any VS Code window|every (?:other )?(?:VS Code )?window of (?:this|the same) (?:VS Code )?profile|another VS Code window|other VS Code windows/i;
+
+/** A unit's sentences, markdown emphasis removed: the reach must stand in the sentence that makes the claim. */
+function sentencesOf(unit: Unit): string[] {
+  return unit.text.replace(/\*/g, '').replace(/\s+/g, ' ').split(/(?<=[.;])\s+/);
+}
+
+/** R-c: the sentences that say a lock ends windows and do not say it reaches beyond this window. */
+function lockWithoutReach(units: readonly Unit[]): string[] {
+  return units.flatMap((unit) =>
+    sentencesOf(unit)
+      .filter((sentence) => LOCK_ENDS_WINDOWS.some((pattern) => pattern.test(sentence)) && !PROFILE_WIDE.test(sentence))
+      .map((sentence) => `${unit.where}: "${sentence}"`),
+  );
+}
+
+const SAMPLE_PROMPT: SigningPrompt = {
+  key: { entityId: 'e', name: 'prod', fingerprint: 'SHA256:abc', identity: { publicBlob: Buffer.alloc(0), comment: 'prod' }, sign: () => undefined },
+  purpose: { kind: 'ssh-login', user: 'git', service: 'ssh-connection' },
+  asked: new Date(Date.UTC(2026, 9, 21, 9, 0, 0)),
+  leftMs: 300_000,
+  offer: { offer: true },
+  origin: 'unmarked',
+};
+
+/** What the agent says at run time about a lock and a window: the prompt (of every origin, #271), the list of lengths and every notice. */
+function lockTextUnits(): Unit[] {
+  return [
+    { where: 'the signing prompt', text: signingText(SAMPLE_PROMPT, 'billing-api') },
+    { where: 'the list of lengths', text: longerItems(Date.UTC(2026, 9, 21, 9, 0, 0), 0, 60)[0].description },
+    { where: 'CROSSING_NOTICE fenced-lock', text: CROSSING_NOTICE.get('fenced-lock') ?? '' },
+    { where: 'loginWindowsEndedNotice', text: loginWindowsEndedNotice(1) },
+    { where: 'lockedElsewhereNotice', text: lockedElsewhereNotice(1) },
+    { where: 'othersNotToldError', text: othersNotToldError('EACCES') },
+    { where: 'lockSignalUnreadableWarning', text: lockSignalUnreadableWarning('EACCES') },
+    ...SIGN_ORIGINS.map((origin) => ({ where: `the signing prompt of a request that is ${origin}`, text: signingText({ ...SAMPLE_PROMPT, origin }, 'billing-api') })),
+  ];
+}
+
+function englishLockUnits(): Unit[] {
+  return [...englishUnits(), ...PROMPT_ARTICLES.flatMap((id) => helpFields(id, 'en')), ...lockTextUnits()];
+}
+
+test('R-c: an English text that says a vault lock ends SSH windows says it reaches every VS Code window of the profile', () => {
+  assert.deepEqual(lockWithoutReach(englishLockUnits()), []);
+});
+
+test('R-c reads something — the prompt, the list, the help, the README and the setting each hold such a sentence', () => {
+  const claims = (units: readonly Unit[]): number => units.flatMap(sentencesOf).filter((sentence) => LOCK_ENDS_WINDOWS.some((pattern) => pattern.test(sentence))).length;
+  for (const [what, units] of [
+    ['the signing prompt', lockTextUnits().slice(0, 1)],
+    ['the list of lengths', lockTextUnits().slice(1, 2)],
+    ['the extension README', fileUnits(EXTENSION_README)],
+    ['the autoLockMinutes setting', [settingUnit('autoLockMinutes')]],
+    ...PROMPT_ARTICLES.map((id) => [`help ${id} (en)`, helpFields(id, 'en')] as const),
+  ] as const) {
+    assert.notEqual(claims(units), 0, `${what} holds no sentence about a lock ending windows — R-c would pass on nothing`);
+  }
+});
+
+test("R-c's patterns see every sentence that said a lock ends the windows of THIS VS Code window only", () => {
+  const old: Unit[] = [
+    'Locking the vault in this VS Code window ends every window, and so does "Ask for Every Use Again" on the key\'s row.',
+    'from your pick, about 12:55, or until the vault locks in this VS Code window (idle auto-lock: 60 min)',
+    'Idle auto-lock is off, so the login windows of 1 key were ended — a long window needs a lock in this VS Code window to end it.',
+    'A lock — by hand or by auto-lock — also ends every SSH window opened with **Allow for 10 minutes** or **Allow longer…** in this VS Code window.',
+    'A lock also ends every SSH signing window (*Allow for 10 minutes*, *Allow longer…*) in this VS Code window.',
+    'You answer *Allow once*, *Allow for 10 minutes*, *Allow longer…* (SSH logins only: 1, 4, 8 or 12 hours) or *Deny* — and locking the vault in this VS Code window ends every window.',
+    'any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in this VS Code window.',
+    'Locking the vault **in this VS Code window** ends it, and so do **Ask for Every Use Again** and setting auto-lock to `0`',
+    'Locking forgets the cached master key and ends every SSH signing window of this VS Code window (*Allow for 10 minutes* and *Allow longer…*)',
+  ].map((text, index) => ({ where: `old sentence ${index + 1}`, text }));
+  assert.equal(lockWithoutReach(old).length, old.length, `R-c does not see an old sentence: ${JSON.stringify(lockWithoutReach(old))}`);
+});
+
+test('M: the autoLockMinutes setting says a lock ends the SSH windows in every VS Code window of this profile on this computer', () => {
+  assert.match(settingUnit('autoLockMinutes').text, /A lock also ends every SSH signing window \([^)]*\) in every VS Code window of this profile on this computer\./);
 });
 
 /** Every `.ts` file under a folder, so the guard below sees code and tests alike. */

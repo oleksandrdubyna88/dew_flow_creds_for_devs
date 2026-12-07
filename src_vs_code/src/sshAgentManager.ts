@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { SignPurpose, keyTypeOf } from './sshAgentProtocol';
+import { SignOrigin, SignPurpose, keyTypeOf } from './sshAgentProtocol';
 import { Closing, ConsentTurns, RefusalKind, TurnOutcome } from './consentTurns';
 import { CROSSING_NOTICE, crossedLine, durationText, keptLaterLine, keptLaterNotice, longerItems, loginWindowsEndedNotice, noListLine, orphanNotice, pickRefusedLine, pickRefusedNotice, queuedLine, refusalLine, staleNotice } from './sshAgentTexts';
 import { SshAgentVoice } from './sshAgentVoice';
@@ -26,25 +26,9 @@ import {
   longWindowClaim,
   longerOffer,
 } from './agentConsent';
-import {
-  AskTicket,
-  GrantOutcome,
-  NO_WINDOWS,
-  OpenWindow,
-  ScopeWindows,
-  WindowScope,
-  askTicket,
-  KeyRef,
-  coveringWindow,
-  endAllWindows,
-  endLoginWindows,
-  endWindows,
-  forgetKey,
-  grantWindow,
-  scopesFor,
-  withEndOnBothClocks,
-} from './allowWindows';
-import { Moment, SigningWindows, monotonicSource } from './sshAgentWindows';
+import { AskTicket, GrantOutcome, NO_WINDOWS, OpenWindow, ScopeWindows, WindowScope, askTicket, KeyRef, endAllWindows, endLoginWindows, endWindows, forgetKey, grantWindow, scopesFor, withEndOnBothClocks } from './allowWindows';
+import type { LockLook } from './lockSignal';
+import { Approval, Moment, SigningWindows, monotonicSource } from './sshAgentWindows';
 import { askSigning, pickLength } from './sshSignPrompt';
 import { signsWithSha1 } from './sshAgentSign';
 import { LoadedKey, keyFromOpened, removeSocketFile, signingFor } from './sshAgentKeys';
@@ -57,14 +41,18 @@ import { EntityMetadata, TreeNode } from './types';
 /**
  * One request as it ARRIVED (#197, E3.1): the key, what is being signed, the time of the request (what the prompt
  * shows), the key's generation (what a window is granted to) and, since E3.3, the `claim` — whether a long window may
- * cover it, decided ONCE here from the manager's own loaded key and the request's flags. Built before the first `await`.
+ * cover it, decided ONCE here from the manager's own loaded key, the request's flags and, since #271, the `origin` its
+ * connection's marks gave it (a request marked as forwarded never rides a long window). Built before the first `await`.
  */
 interface Arrival {
   readonly key: AgentKey;
   readonly purpose: SignPurpose;
   readonly asked: Date;
   readonly arrived: KeyRef;
+  readonly origin: SignOrigin;
   readonly claim: LongWindowClaim;
+  /** What stands for this request from its arrival to its signature (#270): the gate's yes, and what the last check is asked about. */
+  readonly approval: Approval;
 }
 
 /**
@@ -80,8 +68,8 @@ interface Arrival {
  * <p><b>The confirmation is per use, unless the person opens a window — and a window cannot be opened by
  * accident.</b> "Allow for 10 minutes" exists because `git push` signs and authenticates in one breath and two
  * modals per push would teach people to click without reading; "Allow longer…" (1-12 hours) covers SSH logins
- * only. Both are per KEY, remembered in memory only, ended by a lock in this VS Code window, and stated in the
- * dialog rather than implied.</p>
+ * only. Both are per KEY, remembered in memory only, ended by a lock in any VS Code window of the profile (#270:
+ * `lockSignal.ts`, read by the holder before every read of the book), and stated in the dialog rather than implied.</p>
  */
 
 export class SshAgentManager implements vscode.Disposable {
@@ -122,6 +110,19 @@ export class SshAgentManager implements vscode.Disposable {
   lockedNow: () => boolean = () => true;
   autoLockOverdue: () => boolean = () => true;
   autoLockMinutes: () => number = () => 0;
+  /**
+   * Look for what other windows wrote to the trees (#439): `connectAgentToStorage` sets it to the storage's catch-up, whose
+   * event lets go of a key another window deleted or trashed. Asked before every key listing and every vault check of a
+   * signature — synchronous, a few memento reads when nothing moved. Unwired, nothing is looked for: the vault check still refuses.
+   */
+  lookElsewhere: () => void = () => undefined;
+  /**
+   * Was the vault locked in another VS Code window (#270)? `wireSshAgent` sets it to the profile's lock signal, and the holder
+   * of the windows asks it before EVERY read of the book. Unwired it answers "no": a manager built bare hears no other window.
+   */
+  lockedElsewhere: () => LockLook = () => 'no';
+  /** Set while a look runs: what its event causes never starts a second one. */
+  private looking = false;
 
   constructor(
     private readonly storage: StorageManager,
@@ -153,8 +154,14 @@ export class SshAgentManager implements vscode.Disposable {
     this.monotonic = monotonicSource(monotonic);
     this.turns = new ConsentTurns(this.consentTimeoutMs, this.monotonic);
     this.pauses = new PromptPauses(this.monotonic, this.voice, this.onUserPresent, () => this.windowsChanged());
-    this.windows = new SigningWindows(this.clock, this.monotonic, () => this.windowsChanged());
+    const elsewhere = { look: (): LockLook => this.lockedElsewhere(), ended: (look: LockLook, keys: number): void => this.voice.endedElsewhere(look, keys, this.keys.size > 0) };
+    this.windows = new SigningWindows(this.clock, this.monotonic, () => this.windowsChanged(), elsewhere);
     this.reconciler = new KeyReconciler(this, this.storage, (line) => this.voice.log(line), (text) => this.voice.tell(text));
+  }
+
+  /** The wiring's warnings about the lock signal (#270), through the agent's one voice: a line in the log and, with a `text`, a message — an error when `as` says so. */
+  warn(line: string, text?: string, as?: 'warning' | 'error'): void {
+    this.voice.warn(line, text, as);
   }
 
   /** The book changed: the row repaints — unless the manager is gone (`onWindowsChanged` is the wiring's field). */
@@ -410,9 +417,11 @@ export class SshAgentManager implements vscode.Disposable {
     }
     const server = new SshAgentServer({
       socketPath,
-      keys: () => [...this.keys.values()],
-      // The flags travel with the request: they decide which digest an RSA key signs with (`signsWithSha1`).
-      confirm: (key, purpose, data, signal, flags) => this.confirm(key, purpose, data, signal, flags),
+      keys: () => this.servedNow(),
+      // The flags travel with the request: they decide which digest an RSA key signs with (`signsWithSha1`); so does the origin (#271).
+      confirm: (key, purpose, data, signal, flags, origin) => this.confirm(key, purpose, data, signal, flags, origin),
+      // The last check (#270): a request a window covered is refused when a lock, here or elsewhere, was published before this check.
+      stillAllowed: (_key, approval) => this.windows.uncrossed(approval),
       log: (message) => this.voice.log(message),
     });
     await server.listen();
@@ -445,8 +454,30 @@ export class SshAgentManager implements vscode.Disposable {
     return this.keys.get(entityId)?.generation;
   }
 
-  /** The key's entry must be in the vault and out of the Trash when a signature is asked AND when it is about to be made (#257) — no event tells a Trash move another window made. Whether the key is still served. */
+  /** The keys a listing (`REQUEST_IDENTITIES`) or a sign request's lookup sees: after a look at other windows' writes, so a key another window trashed is not shown (#439). */
+  private servedNow(): AgentKey[] {
+    this.lookOnce();
+    return [...this.keys.values()];
+  }
+
+  /** One look at a time (`looking`); a look that throws is logged, and the vault check that follows still decides. */
+  private lookOnce(): void {
+    if (this.looking) {
+      return;
+    }
+    this.looking = true;
+    try {
+      this.lookElsewhere();
+    } catch (error) {
+      this.voice.log(`could not look for other windows' writes: ${String(error)}`);
+    } finally {
+      this.looking = false;
+    }
+  }
+
+  /** The key's entry must be in the vault and out of the Trash when a signature is asked AND when it is about to be made (#257) — no event tells a Trash move another window made, so it first looks (#439). Whether the key is still served. */
   private checkAgainstVault(entityId: string): boolean {
+    this.lookOnce();
     const loaded = this.keys.get(entityId);
     if (loaded !== undefined) {
       this.reconciler.verify(loaded.accountId, entityId, loaded.name);
@@ -457,25 +488,27 @@ export class SshAgentManager implements vscode.Disposable {
   /**
    * The request as it arrived — `undefined` when the key is not loaded. The generation AND the key type come from the
    * manager's own map (the `AgentKey` argument is whatever the caller built; the manager tests pass plain objects),
-   * and the claim is made here, once, before any `await`: `longWindowClaim` turns the purpose and `signsWithSha1` into
-   * `login`, `sha1-login` or `not-login`. A type that cannot be read is treated as SHA-1 (fail closed).
+   * and the claim is made here, once, before any `await`: `longWindowClaim` turns the purpose, `signsWithSha1` and the origin
+   * into `login`, `sha1-login`, `forwarded-login` or `not-login`. A type that cannot be read is treated as SHA-1 (fail closed).
    */
-  private arrivalOf(key: AgentKey, purpose: SignPurpose, asked: Date, flags: number): Arrival | undefined {
+  private arrivalOf(key: AgentKey, purpose: SignPurpose, asked: Date, flags: number, origin: SignOrigin): Arrival | undefined {
     const loaded = this.keys.get(key.entityId);
     if (loaded === undefined) {
       return undefined;
     }
     const sha1 = signsWithSha1(keyTypeOf(loaded.identity.publicBlob), flags);
-    return { key, purpose, asked, arrived: { entityId: key.entityId, generation: loaded.generation }, claim: longWindowClaim(purpose, sha1) };
+    const arrived = { entityId: key.entityId, generation: loaded.generation };
+    return { key, purpose, asked, arrived, origin, claim: longWindowClaim(purpose, sha1, origin), approval: this.windows.arriving() };
   }
 
   /**
    * The window that covers this request at `now`, if any. The scopes are asked at EVERY check — arrival and after a
-   * wait: a login window counts only for a `login` claim, and only while `loginLive()` and auto-lock is on.
+   * wait: a login window counts only for a `login` claim, and only while `loginLive()` and auto-lock is on. The holder
+   * remembers the approval it covered, so the request is refused when a lock is published before its last check (#270, `uncrossed`).
    */
   private coveringAt(arrival: Arrival, now: number, nowMono: number): { scope: WindowScope; window: OpenWindow } | undefined {
     const scopes = this.scopes(arrival.claim === 'login' && this.loginLive());
-    return coveringWindow(this.windows.current, arrival.arrived, scopes, now, nowMono);
+    return this.windows.covering(arrival.approval, arrival.arrived, scopes, { wall: now, mono: nowMono });
   }
 
   /**
@@ -488,24 +521,24 @@ export class SshAgentManager implements vscode.Disposable {
    * map, not from the `AgentKey` handed in. So is the key's TYPE, which with the request's `flags` decides whether the
    * signature would be SHA-1 RSA (`signsWithSha1`) and therefore whether any long window may ever cover it.</p>
    */
-  private async confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number): Promise<boolean> {
+  private async confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number, origin: SignOrigin): Promise<Approval | undefined> {
     // When the signature was asked for, taken as it enters — the time on the prompt is what says how
     // old the request is (#131), and the prompt refuses after CONSENT_TIMEOUT_MS unanswered.
     const asked = this.clock();
     this.checkAgainstVault(key.entityId);
-    const arrival = this.arrivalOf(key, purpose, asked, flags);
+    const arrival = this.arrivalOf(key, purpose, asked, flags, origin);
     const nowMono = this.monotonic();
     // The grant's ten minutes still start at the CLICK (`settle`), as agentConsent.ts documents — the
     // time on the prompt and the start of the window are two facts on purpose.
-    this.voice.noteUnknown(purpose, data);
+    this.voice.noteArrival(key.name, purpose, data, origin);
     if (arrival === undefined) {
       this.voice.log(`"${key.name}": the key is not loaded`);
-      return false;
+      return undefined;
     }
     const covered = this.coveringAt(arrival, asked.getTime(), nowMono);
     if (covered !== undefined) {
       this.voice.covered(key.name, purpose, covered);
-      return true;
+      return arrival.approval;
     }
     const outcome = await this.turns.take(
       key.entityId,
@@ -515,7 +548,8 @@ export class SshAgentManager implements vscode.Disposable {
       () => this.voice.log(queuedLine(key, durationText(this.consentTimeoutMs))),
     );
     const allowed = this.outcomeOf(key, purpose, outcome);
-    return this.checkAgainstVault(key.entityId) && allowed; // the vault again, now: the prompt and any queue wait took time
+    // The vault again, now: the prompt and any queue wait took time. The yes is this request's own approval (#270).
+    return [this.checkAgainstVault(key.entityId), allowed].every(Boolean) ? arrival.approval : undefined;
   }
 
   /**
@@ -536,8 +570,8 @@ export class SshAgentManager implements vscode.Disposable {
     this.pauses.shown(arrival.key.entityId); // a modal is shown now: it counts, whatever its answer (#260)
     const ticket = askTicket(this.windows.current, arrival.arrived);
     const deadline = this.monotonic() + leftMs;
-    const { key, purpose, asked } = arrival;
-    const choice = await askSigning({ key, purpose, asked, leftMs, offer: this.offerFor(arrival) }, (message) => this.voice.log(message));
+    const { key, purpose, asked, origin } = arrival;
+    const choice = await askSigning({ key, purpose, asked, leftMs, origin, offer: this.offerFor(arrival) }, (message) => this.voice.log(message));
     const answer = answerFromModal(choice);
     if (answer === 'pick-longer') {
       return this.longer(arrival, ticket, turn, deadline, closing);

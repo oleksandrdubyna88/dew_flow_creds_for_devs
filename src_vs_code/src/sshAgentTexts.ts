@@ -1,8 +1,8 @@
-import { ALLOW_LONGER, ALLOW_WINDOW, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
-import { GrantOutcome, OpenWindow, WindowScope } from './allowWindows';
+import { ALLOW_LONGER, ALLOW_WINDOW, ALLOW_WINDOW_MS, LONGER_WINDOWS_MS, LongerOffer } from './agentConsent';
+import { GrantOutcome, MAX_WINDOW_MS, OpenWindow, WindowScope } from './allowWindows';
 import { RefusalKind } from './consentTurns';
 import { clockUntil, localRequestTimeLine, localWallTime } from './requestTime';
-import { MAX_DISPLAY, SignPurpose, describePurpose, describePurposeForLog, describeServerLine, displayText } from './sshAgentProtocol';
+import { MAX_DISPLAY, SESSION_BIND_SINCE, SignOrigin, SignPurpose, describePurpose, describePurposeForLog, describeServerLine, displayText } from './sshAgentProtocol';
 import { AgentKey } from './sshAgentServer';
 import { SSH_BUDGET_WINDOW_MS, SSH_PROMPT_BUDGET } from './sshPromptBudget';
 
@@ -25,7 +25,7 @@ export const CROSSING_NOTICE: ReadonlyMap<GrantOutcome, string> = new Map([
   ],
   [
     'fenced-lock',
-    'The vault locked while you were choosing — this signature was allowed once; no window was opened.',
+    'The vault was locked, here or in another VS Code window, while you were choosing — this signature was allowed once; no window was opened.',
   ],
 ]);
 
@@ -90,7 +90,40 @@ export function keptLaterNotice(standingUntil: number): string {
 
 /** What the person is told when idle auto-lock is turned off and login windows were open. */
 export function loginWindowsEndedNotice(keys: number): string {
-  return `Idle auto-lock is off, so the login windows of ${plural(keys, 'key')} were ended — a long window needs a lock in this VS Code window to end it.`;
+  return `Idle auto-lock is off, so the login windows of ${plural(keys, 'key')} were ended — a long window needs idle auto-lock to end it.`;
+}
+
+// ---- a lock made in another VS Code window (#270) ---------------------------------------------------------------------
+
+/**
+ * How a text names where a vault lock reaches (#270, Q4) — ONE place: the prompt and the list of lengths read these.
+ * The long form, "every VS Code window of this profile on this computer", is in the help, the README and the setting,
+ * which are plain files; `sshAgentWords.test.ts` and `sshAgentHelp.test.ts` hold all of them to the same reach.
+ */
+export const LOCK_REACH = 'any VS Code window';
+export const LOCK_REACH_OF_PROFILE = `${LOCK_REACH} of this profile`;
+
+/** Why every window ended, for the agent log: a lock made elsewhere, or a signal that cannot be read (fail closed). */
+export function endedElsewhereReason(look: 'no' | 'locked' | 'unreadable'): string {
+  return look === 'unreadable' ? 'whether the vault was locked in another VS Code window cannot be read' : 'the vaults were locked in another VS Code window';
+}
+
+/** What the person is told, once per lock, in a window whose live signing windows a lock made elsewhere ended. */
+export function lockedElsewhereNotice(keys: number): string {
+  return `The vault was locked in another VS Code window, so the signing windows of ${plural(keys, 'key')} in this window were ended.`;
+}
+
+/**
+ * What the LOCKING window says — as an ERROR, not a warning — when no step of the publish worked: its own windows
+ * ended, the others were not told and may go on signing. It names what the person can do, since nothing else will.
+ */
+export function othersNotToldError(reason: string): string {
+  return `The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told (${reason}). SSH signing windows open in them may still sign without asking: lock the vault in each of them, or close them.`;
+}
+
+/** What a window says, once per episode, when it cannot read whether another window locked: it keeps no window. */
+export function lockSignalUnreadableWarning(reason: string): string {
+  return `CredsForDevs cannot read whether the vault was locked in another VS Code window (${reason}): until it can, no SSH signing window stays open in this window — every signature asks.`;
 }
 
 /** One entry of the list of lengths: the label the person sees, when it ends, and the length it stands for. */
@@ -103,15 +136,16 @@ export interface LongerItem {
 /**
  * The list *Allow longer…* opens: 1, 4, 8 and 12 hours with the time each would end, computed when the list opens —
  * so it says "from your pick, about …": the window itself starts at the pick, not at the list (E3.3 review L5/F3; the
- * row shows the true end afterwards) — and the sentence that says a lock in this VS Code window ends it earlier.
- * `offsetMinutes` is the zone, as a number, like the rest of `requestTime.ts`.
+ * row shows the true end afterwards) — and the sentence that says a lock ends it earlier: a lock in ANY VS Code window
+ * of the profile (#270), while the idle auto-lock it names is this window's own ("here"). `offsetMinutes` is the zone,
+ * as a number, like the rest of `requestTime.ts`.
  */
 export function longerItems(now: number, offsetMinutes: number, autoLockMinutes: number): LongerItem[] {
   return LONGER_WINDOWS_MS.map((ms) => ({
     label: durationText(ms),
     description:
       `from your pick, about ${clockUntil(now + ms, now, offsetMinutes)}, ` +
-      `or until the vault locks in this VS Code window (idle auto-lock: ${autoLockMinutes} min)`,
+      `or until the vault locks in ${LOCK_REACH} (idle auto-lock here: ${autoLockMinutes} min)`,
     ms,
   }));
 }
@@ -162,18 +196,75 @@ export interface SigningPrompt {
   readonly asked: Date;
   readonly leftMs: number;
   readonly offer: LongerOffer;
+  /** What the connection's marks said when the request arrived (#271): a forwarded one gets a line of its own. */
+  readonly origin: SignOrigin;
 }
+
+/**
+ * The line a request marked as forwarded gets in its prompt (#271), whatever it signs. Written by this build only, as
+ * a paragraph of its own: no user name can imitate it. It says what the agent KNOWS — the mark of the `ssh` on this
+ * computer — and names no host: the host key in a bind is not verified here (question Q5 of the plan: this is the place).
+ */
+export const FORWARDED_REQUEST_LINE = 'Forwarded request: the ssh on this computer marked it as passed on from a remote host (agent forwarding, -A).';
+
+/**
+ * What the allow windows mean for a host the agent is forwarded to — the end of the hint under *Forward the SSH agent*
+ * in the entry form (#259, #271), as HTML. The lengths and the OpenSSH version are read from the constants the agent
+ * enforces, so the hint cannot drift from them.
+ *
+ * <p>It must promise no more than the mark gives (#271, the plan round's finding 0): what sends NO mark is named, with
+ * the plain statement that a longer window still covers it.</p>
+ */
+export const FORWARD_WINDOWS_HINT_HTML =
+  `${ALLOW_WINDOW_MS / 60_000} minutes for any signature. A longer window (up to ${MAX_WINDOW_MS.login / 3_600_000} hours for SSH logins) ` +
+  `does not cover a request that OpenSSH ${SESSION_BIND_SINCE} or newer on this computer marked as forwarded, so such a login asks again. ` +
+  'What sends no mark is not told apart from your own logins, and a longer window still covers it: an older <code>ssh</code> or another client, ' +
+  'and an agent socket passed on by other means (<code>ssh -R</code> of the socket, a container mount, <code>socat</code>)';
+
+/**
+ * The line of a request whose connection sent a bind that could not be read (#271, the security review's Low 1). It
+ * is refused a long window like a forwarded request, and says only what is known: NOT that `ssh` marked it — a cut,
+ * crafted or newer-format bind says nothing about who sent it.
+ */
+export const UNREADABLE_MARK_LINE = 'Unreadable session mark: this connection sent a session mark that could not be read, so it is asked like a forwarded request.';
+
+/** The agent log's line for a request marked as forwarded, written when it arrives — covered by a window or asked. */
+export function forwardedArrivalLine(name: string, purposeText: string): string {
+  return `"${name}": a request marked as forwarded (agent forwarding) — ${purposeText}`;
+}
+
+/** The same for a request whose connection's mark could not be read. */
+export function unreadableArrivalLine(name: string, purposeText: string): string {
+  return `"${name}": a request on a connection whose session mark could not be read — ${purposeText}`;
+}
+
+const ARRIVAL_LINES: ReadonlyMap<SignOrigin, (name: string, purposeText: string) => string> = new Map([
+  ['forwarded', forwardedArrivalLine],
+  ['unreadable', unreadableArrivalLine],
+]);
+
+/** The log's line for a request at arrival, by its origin — `undefined` for an origin the log says nothing about. */
+export function arrivalLine(origin: SignOrigin, name: string, purposeText: string): string | undefined {
+  return ARRIVAL_LINES.get(origin)?.(name, purposeText);
+}
+
+/** The prompt's line for a request, by its origin: one for each mark, none for a request with no mark or a bound one. */
+const ORIGIN_LINES: ReadonlyMap<SignOrigin, string> = new Map<SignOrigin, string>([
+  ['forwarded', FORWARDED_REQUEST_LINE],
+  ['unreadable', UNREADABLE_MARK_LINE],
+]);
 
 /**
  * What the modal says: the key, the request, who asked and when, WHICH VS Code window this is (#284), what each answer
  * does, and the time left. `window` is a `windowLabel` — already safe to show. Moved here from `sshSignPrompt.ts` so
  * the whole text is pure and a test reads strings, not a stubbed `vscode`.
  */
-export function signingText({ key, purpose, asked, leftMs, offer }: SigningPrompt, window: string): string {
+export function signingText({ key, purpose, asked, leftMs, offer, origin }: SigningPrompt, window: string): string {
   return (
     `Use the SSH key "${displayText(key.name, MAX_DISPLAY)}" to sign ${describePurpose(purpose)}?\n${localRequestTimeLine(asked)}\n` +
     `${windowLine(window)}\n\n` +
     `${key.fingerprint}\n\n` +
+    originParagraph(origin) +
     serverParagraph(purpose) +
     `The key itself never leaves this window. ${offerSentence(offer)}\n\n` +
     `${WINDOW_RISK}\n\nUnanswered, it is refused after ${timeLeftText(leftMs)}.`
@@ -182,13 +273,14 @@ export function signingText({ key, purpose, asked, leftMs, offer }: SigningPromp
 
 /**
  * Who a window lets through, and what ends every one — said in the prompt that opens it. Any process of the person's
- * that reaches the agent signs without asking while a window is open; the lock ends windows of THIS VS Code window
- * only (the owner's decision, #197 Q-B).
+ * that reaches the agent signs without asking while a window is open. A lock in ANY VS Code window of the profile ends
+ * every window (#270; until then a lock reached its own window only, #197 Q-B). *Ask for Every Use Again* stays what
+ * the row shows: this key's windows in this VS Code window (#270, Q3 — `SshAgentManager.endWindows` publishes nothing).
  */
 const WINDOW_RISK =
   'While a window is open, any process running as you that reaches this agent — an AI agent in a terminal, a script, ' +
-  'WSL, a host you forwarded the agent to — uses this key without asking. Locking the vault in this VS Code window ' +
-  'ends every window, and so does "Ask for Every Use Again" on the key\'s row.';
+  `WSL, a host you forwarded the agent to — uses this key without asking. Locking the vault in ${LOCK_REACH_OF_PROFILE} ` +
+  'ends every window; "Ask for Every Use Again" on the key\'s row ends this key\'s windows in this VS Code window.';
 
 const TEN_MINUTES = 'allow every use of this key for 10 minutes — long enough for a push that signs and authenticates in one go';
 
@@ -197,6 +289,12 @@ function offerSentence(offer: LongerOffer): string {
   return offer.offer
     ? `Allow once; ${TEN_MINUTES}; or allow SSH logins with this key for longer, up to 12 hours — logins include git push and fetch over SSH.`
     : `Allow once, or ${TEN_MINUTES}. ${offer.why}.`;
+}
+
+/** The origin's line as a paragraph of its own — nothing unless the request's connection carried a mark that has one. */
+function originParagraph(origin: SignOrigin): string {
+  const line = ORIGIN_LINES.get(origin);
+  return line === undefined ? '' : `${line}\n\n`;
 }
 
 /** The server line of a login prompt as a paragraph of its own — nothing for a request that names no server. */
@@ -243,9 +341,13 @@ function namesOf(names: readonly string[]): string {
   return names.length > NAMES_SHOWN ? `${shown.join(', ')} and ${names.length - NAMES_SHOWN} more` : shown.join(', ');
 }
 
-/** One event took several keys out of the vault or into the Trash (a folder deleted, say): said once, not once per key (#257). */
+/**
+ * One event took keys out of the vault or into the Trash: several (a folder deleted, say), said once, not once per key (#257);
+ * or one this window was not told of — another window's delete or Trash move (#439).
+ */
 export function goneNotice(names: readonly string[]): string {
-  return `${names.length} keys are no longer served by the SSH agent: their entries were deleted or moved to the Trash (${namesOf(names)}).`;
+  const one = names.length === 1;
+  return `${one ? '1 key is' : `${names.length} keys are`} no longer served by the SSH agent: ${one ? 'its entry was' : 'their entries were'} deleted or moved to the Trash (${namesOf(names)}).`;
 }
 
 /** An account was removed: its keys went with it, said once (#257). */

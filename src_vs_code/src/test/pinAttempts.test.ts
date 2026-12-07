@@ -13,7 +13,7 @@ import {
   noteWrong,
 } from '../pinAttempts';
 import { openStored, silentPinGate } from '../pinGate';
-import { forgetAllPins, grantPin, grantedPin } from '../pinSession';
+import { forgetAllPins, grantPin, grantedPin, pinEpoch } from '../pinSession';
 
 /**
  * D16 — a wrong PIN costs more than a second of scrypt after the fifth one in a row.
@@ -153,7 +153,7 @@ test('a silent retry with the PIN already granted is not a guess: it neither coo
   // Before the fix the sixth Edit found the entry cooling, and every Edit asked the door again.
   forgetAllAttempts();
   forgetAllPins();
-  grantPin(ACCOUNT, ENTITY, PIN);
+  grantPin(ACCOUNT, ENTITY, PIN, pinEpoch());
   const underAnother = await lockSecret('other-machine', ACCOUNT, 'another-pin');
 
   for (let i = 0; i < FREE_TRIES + 1; i += 1) {

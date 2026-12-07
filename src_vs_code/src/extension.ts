@@ -52,7 +52,7 @@ import { AgentDoors, DoorSources, doorsOf } from './agentDoors';
 import { DepDecorationProvider } from './depDecorations';
 import { ExpansionMemory, expansionKey } from './treeExpansion';
 import { formPanels } from './formPanels';
-import { closeFormsOnLock, makeLockNow } from './lockNow';
+import { closeFormsOnLock, forgetPinsOnLockOrSignOut, makeLockNow } from './lockNow';
 import { ConfigRouteSources } from './brokerConfigRoute';
 import { EntityFlagsRefresher, entityFlagSource, entityKey } from './entityFlags';
 import { createDiagnosticLog } from './diagnosticLog';
@@ -61,7 +61,7 @@ import { burnOneUseIn } from './burnOnUse';
 import { SshBridgeManager } from './sshBridgeManager';
 import { Machine } from './installCommand';
 import { PhaseTimer, timed } from './startupTiming';
-import { toWslPath } from './wslRelay';
+import { relayStarter } from './relayStarter';
 import { DEFAULT_DISTRO, WslRelayManager, spawnWslRelay } from './wslRelayManager';
 import { AliasMap, aliasEntry, aliasFor, listAliases } from './cliAliases';
 import { EphemeralSweeper } from './ephemeralSweeper';
@@ -82,7 +82,7 @@ import { bridgeSpawner, describeBridgeError } from './bridgeSpawner';
 import * as fs from 'node:fs';
 import { applyEnvBindings } from './envApply';
 import { registerPinCommands } from './pinCommands';
-import { syncReminderDue } from './syncReminder';
+import { pushLogOver, syncReminderDue } from './syncReminder';
 export { maskingBanner } from './outputMask';
 import { wireSshAgent } from './sshAgentWiring';
 import { autoLockMinutesSetting } from './autoLockSetting';
@@ -268,10 +268,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerFileDecorationProvider(depDecorations),
   );
 
-  // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms, whichever road reached it (#258).
+  // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms (#258) and forgets the entry PINs, as a sign-out does (#446), before any command can grant one.
   const vaultKeys = new VaultKeys(context.secrets);
   context.subscriptions.push(vaultKeys); // disposes the lock event with the extension
-  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels));
+  context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels), forgetPinsOnLockOrSignOut(vaultKeys, storage, log));
 
   // Transport per account (NAS folder or vault server) + sharing on top.
   const transports = new TransportFactory(storage, googleAuth);
@@ -291,7 +291,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     () => void sharing.reload(),
     (accountId) => void context.globalState.update(`syncReminder.lastOk.${accountId}`, Date.now()),
-    log,
+    log, pushLogOver(context.globalState), // where a manual Sync Now finds the last push to name (#160)
   );
   context.subscriptions.push(sync);
 
@@ -576,7 +576,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(wslRelay);
 
   /**
-   * Where the Windows half lives, as WSL sees it — or nothing when it is not installed.
+   * Where the Windows half lives, as a Windows path (each distribution translates it: `relayStarter`) — or nothing.
    *
    * <p>Not a convenience. A relay spawns `creds.exe relay-pipe` per connection and looks on the
    * PATH; the installer puts it in this extension's global storage, which is on nobody's PATH.
@@ -594,9 +594,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       CREDS_CLI,
       rid,
     );
-    return fs.existsSync(installed.fsPath) ? toWslPath(installed.fsPath) : '';
+    return fs.existsSync(installed.fsPath) ? installed.fsPath : '';
   }
 
+  const relayStart = relayStarter(wslRelay, windowsCredsForWsl);
   function relaySettings(): { enabled: boolean; command: string; distros: string[] } {
     const config = vscode.workspace.getConfiguration('credSshManager');
     const chosen = config.get<string[]>('wslRelayDistros', []);
@@ -612,14 +613,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   function followAgentWithRelay(socketPath: string | undefined): void {
     const { enabled, command, distros } = relaySettings();
     if (socketPath === undefined || !enabled || process.platform !== 'win32') {
-      wslRelay.stop();
+      relayStart.stop();
       return;
     }
-    const started = wslRelay.start(command, distros, windowsCredsForWsl());
-    if (!started.ok) {
-      log.warn('wsl-relay', started.reason);
-      void vscode.window.showWarningMessage(`CredsForDevs: ${started.reason}`);
-    }
+    relayStart.follow(command, distros, (reason) => {
+      log.warn('wsl-relay', reason);
+      void vscode.window.showWarningMessage(`CredsForDevs: ${reason}`);
+    });
   }
 
   const sshDeps = sshDepsFor({ storage, storageDir, agentServer, sshAgent, relays: wslRelay, log, onMutated: mutated });
@@ -899,7 +899,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));
   // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
   void vscode.commands.executeCommand('setContext', BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED);
-  registerWslRelayCommands({ register, relaySettings, sshAgent, windowsCredsForWsl, wslRelay });
+  registerWslRelayCommands({ register, relaySettings, sshAgent, startRelay: (command, distros) => relayStart.start(command, distros), windowsCredsForWsl, wslRelay });
 
   // ---------- sharing ----------
 

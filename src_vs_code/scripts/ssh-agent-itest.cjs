@@ -28,7 +28,7 @@
 // per login. *Allow longer…* -> 1 hour, and the next login raises no dialog; a Git signature still asks, without
 // *Allow longer…*; a lock ends the window and login 3 asks, without it. An RSA key adds the SHA-1 line: a login
 // that asks for `ssh-rsa` (SHA-1) is never covered by the long window and its prompt says why. The sshd helpers
-// live in `itestSshd.cjs`, shared with section 5.
+// live in `itestSshd.cjs`, shared with section 5. A third leg (`itestCertificateLogin.cjs`, #279) logs in with a certificate.
 //
 // Section 8 (POSIX only, `itestForwardAgent.cjs`) is the measurement behind `BRIDGED_SSH_OPTIONS` on a bridged call: a real
 // `ssh` with `Host * / ForwardAgent yes` in its config and a live agent reaches a real `sshd -d`, and the remote has an
@@ -44,6 +44,13 @@
 // connection carries the pin words and logs in; when another key answers at the same address, every connection is refused, the server logs no login,
 // and the person is told so.
 // Leg 0 (E3.S2) shows that a master connection outlives the stop of its listener and carries one more command, and the section ends with the record of identities of what ran.
+//
+// Section 12 (every platform, no sshd, `itestOpenSshKeys.cjs`) is #440: keys as `ssh-keygen` writes them (the OpenSSH format) are served and sign; one under a passphrase is refused.
+// Section 13 (POSIX only, `itestForwardedWindow.cjs`) is #271 with a real `ssh -A`: with a 1-hour login window open, a login that comes
+// through the forwarded agent asks — its dialog has no *Allow longer…* and says why — while the local logins before it ride the window;
+// *Allow for 10 minutes* then covers the next forwarded login. The world of a login-window leg is `itestLoginWorld.cjs` (sections 7 and 13).
+// Section 14 (every platform, no sshd; `itestLockElsewhere.cjs`) is #270 with two real PROCESSES over one storage folder: a lock in window A (a
+// child) ends window B's signing window, fences a prompt open across it, and refuses a covered request that had not passed its last check.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -54,8 +61,14 @@ const { liveNoAgentForward } = require('./itestForwardAgent.cjs');
 const { liveNoSharing } = require('./itestNoSharing.cjs');
 const { livePinnedRoads } = require('./itestPinnedRoads.cjs');
 const { promptBudgetResumes } = require('./itestPromptBudget.cjs');
+const { lockElsewhereEndsWindows, mapSecretStorage } = require('./itestLockElsewhere.cjs');
+const { liveForwardedWindow } = require('./itestForwardedWindow.cjs');
+const { loginWorld, dialogCount, lastDialog } = require('./itestLoginWorld.cjs');
+const { certificateLeg } = require('./itestCertificateLogin.cjs');
+const { openSshKeysServed } = require('./itestOpenSshKeys.cjs');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
+const { claimRunRoot } = require('./lib/runTmp.cjs');
 
 const OUT = path.join(__dirname, '..', 'out');
 const { SshAgentServer, agentSocketPath } = require(path.join(OUT, 'sshAgentServer.js'));
@@ -86,15 +99,20 @@ function check(name, ok, detail) {
 /** The owned folder every child gets as its `TMPDIR`, `TEMP` and `TMP`; set in `main`. */
 let childTemp;
 
-function run(exe, args, options = {}) {
+function run(exe, args, { input, ...options } = {}) {
   return new Promise((resolve) => {
-    execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
+    const child = execFile(exe, args, { timeout: 15_000, ...options, env: harnessScope.tempEnv(childTemp, options.env) }, (error, stdout, stderr) => {
       resolve({ code: error ? (error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
     });
+    // `input`, when given, is written to the child's stdin, which is then closed. A child that ended before reading says so with its exit code.
+    if (input !== undefined) { child.stdin.on('error', () => undefined).end(input); }
   });
 }
 
 async function main(scope) {
+  // The run's root, handed to every child through the environment: the guards that list the machine's shared /tmp (M1.18, P1.7, the stand-in
+  // guard of the rows) drop a new name only when ANOTHER run holds it (`lib/runTmp.cjs`, #451).
+  claimRunRoot();
   // Short on purpose: the manager's socket is <dir>/<m|l>/keys/<pid>/agent.sock, and a unix socket
   // path may not pass ~104 bytes (macOS). So `what` is short and the folder is under the short socket root.
   // The owned name `testsToDelete-<owner>-creds-ait-<id>` is the sweep's, and the scope removes it on every way out.
@@ -130,7 +148,7 @@ async function main(scope) {
     keys: () => [key],
     confirm: () => {
       asked += 1;
-      return Promise.resolve(allow);
+      return Promise.resolve(allow ? {} : undefined); // the gate's yes is an approval object (#270); `true` would be refused
     },
     log: () => undefined,
   });
@@ -236,6 +254,13 @@ async function main(scope) {
     await livePinnedRoads(check, OUT);
     // ---- 11. six prompts, then a pause; Resume Prompts brings the prompt back (#260) -----------------------------------------------
     await promptBudgetResumes({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem) });
+    // ---- 12. keys in the format ssh-keygen writes are served and sign; one under a passphrase is refused (#440) --------------------
+    await openSshKeysServed({ check, run, sshKeygen: tools.sshKeygen, sshAdd: tools.sshAdd, OUT, dir, storageFor: itestStorage });
+    // ---- 13. a long login window never covers a login through a forwarded agent: a real ssh -A (#271) ---------------------------------
+    await liveForwardedWindow({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, pem, loginWindows });
+    // ---- 14. a lock in another PROCESS over the same storage folder ends this one's windows (#270) ----------------------------------
+    const twoWindows = { stubPath: path.join(dir, 'vscode-stub.cjs'), childEnv: () => harnessScope.tempEnv(childTemp), answers: { ALLOW_ONCE, ALLOW_WINDOW } };
+    await lockElsewhereEndsWindows({ check, run, sshKeygen: tools.sshKeygen, OUT, dir, publicPath, storage: itestStorage(pem), ...twoWindows });
   });
 
   // --- what makes `-A` more than a flag (2026-08-26) --------------------------------------
@@ -347,6 +372,8 @@ async function withVscodeStub(dir, body) {
          if (Array.isArray(answer)) return Promise.resolve(answer.shift());
          return answer === NEVER ? new Promise(() => {}) : Promise.resolve(answer);
        },
+       // An error with no button (#270: a lock no step could tell the other windows) is filed with the dialogs, and answers nothing.
+       showErrorMessage: (message) => { global.__AGENT_DIALOGS__.push({ message, buttons: [] }); return Promise.resolve(undefined); },
        // A message with buttons (#260's notice) answers from global.__AGENT_INFO_ANSWER__ — a promise section 11 resolves to press it.
        showInformationMessage: (message, ...buttons) => { global.__AGENT_INFOS__.push(message); global.__AGENT_INFO_BUTTONS__.push(buttons); return buttons.length === 0 ? Promise.resolve(undefined) : Promise.resolve(global.__AGENT_INFO_ANSWER__); },
        createOutputChannel: () => ({ appendLine: (l) => global.__AGENT_LOG__.push(l), dispose() {} }),
@@ -415,18 +442,6 @@ async function driveUnansweredPrompt(pem, publicPath, dir) {
   manager.dispose();
 }
 
-/** A `vscode.SecretStorage` held in a Map — all a real `VaultKeys` needs to be built (it is never mocked). */
-function mapSecretStorage() {
-  const stored = new Map();
-  return {
-    get: (key) => Promise.resolve(stored.get(key)),
-    store: (key, value) => Promise.resolve(void stored.set(key, value)),
-    delete: (key) => Promise.resolve(void stored.delete(key)),
-    keys: () => Promise.resolve([...stored.keys()]),
-    onDidChange: () => ({ dispose() {} }),
-  };
-}
-
 /**
  * Every lock ends every window — proven end to end (#197, E2.1). A REAL `VaultKeys`, a real manager, and
  * the production `connectAgentToLock` between them; three real `ssh-keygen -Y sign`. The first is answered
@@ -436,7 +451,7 @@ function mapSecretStorage() {
  */
 async function lockEndsTheWindow(pem, publicPath, dir) {
   const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
-  const { connectAgentToLock } = require(path.join(OUT, 'sshAgentWiring.js'));
+  const { connectAgentToLock, connectAgentToOtherWindows } = require(path.join(OUT, 'sshAgentWiring.js'));
   const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
   const published = {};
   const manager = new SshAgentManager(
@@ -446,7 +461,7 @@ async function lockEndsTheWindow(pem, publicPath, dir) {
     () => undefined,
   );
   const vaultKeys = new VaultKeys(mapSecretStorage());
-  const link = connectAgentToLock(vaultKeys, manager);
+  const link = connectAgentToLock(vaultKeys, manager, connectAgentToOtherWindows(path.join(dir, 'w'), manager));
   try {
     const loaded = await manager.load('a1', { id: 'e-lock', name: 'itest key', isSshEnabled: false, isSshKey: true });
     check('the real manager loads and serves the key for the lock section', loaded.ok === true, loaded.reason);
@@ -640,7 +655,7 @@ async function liveLoginWindow(pem, dir) {
   const began = Date.now();
   try {
     await loginLegs(pem, dir, sshdDir, section);
-    console.log(`info  live login window: six sshd runs, ${Date.now() - began} ms`);
+    console.log(`info  live login window: eight sshd runs, ${Date.now() - began} ms`);
   } finally {
     await section.close();
   }
@@ -663,7 +678,7 @@ function loginWindowSkipped() {
   return true;
 }
 
-/** The two legs, sharing one throwaway host key: Ed25519 first, then RSA, whose sshd also accepts `ssh-rsa` (SHA-1). */
+/** The legs, sharing one throwaway host key: Ed25519, RSA (whose sshd also accepts `ssh-rsa`, SHA-1), an Ed25519 certificate (#279). */
 async function loginLegs(pem, dir, sshdDir, scope) {
   const hostKey = path.join(sshdDir, 'host_key');
   const generated = await run(tools.sshKeygen, ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
@@ -675,87 +690,12 @@ async function loginLegs(pem, dir, sshdDir, scope) {
   await windowLeg({ ...base, label: 'Ed25519', pem, folder: 'w2', extraConfig: [] }, edScenario);
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
   await windowLeg({ ...base, label: 'RSA', pem: rsa.privateKey.toString(), folder: 'w3', extraConfig: ['PubkeyAcceptedAlgorithms +ssh-rsa'] }, rsaScenario);
+  await certificateLeg({ ...base, check, run, sshKeygen: tools.sshKeygen }, { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow });
 }
 
-/** One leg: the key's public half and authorized_keys line written, a world built, the scenario run, the world closed. */
-async function windowLeg(rig, scenario) {
-  const parsed = parseSshPrivateKey(rig.pem, `itest ${rig.label} key`);
-  check(`the ${rig.label} login-window key parses`, parsed.ok === true, parsed.reason);
-  if (parsed.ok !== true) {
-    return;
-  }
-  rig.publicPath = path.join(rig.sshdDir, `${rig.folder}.pub`);
-  fs.writeFileSync(rig.publicPath, `${parsed.key.publicLine}
-`);
-  rig.authorizedKeys = path.join(rig.sshdDir, `${rig.folder}.authorized_keys`);
-  fs.writeFileSync(rig.authorizedKeys, `${parsed.key.publicLine}
-`);
-  const world = legWorld(rig);
-  try {
-    if (await legServes(rig, world)) {
-      [global.__AGENT_DIALOGS__, global.__AGENT_LISTS__, global.__AGENT_LOG__].forEach((list) => { list.length = 0; });
-      await scenario(rig, world.vaultKeys);
-    }
-  } finally {
-    world.close();
-  }
-}
-
-/** A real `VaultKeys`, the lock link and the settings link (auto-lock at its default, 720) and a manager of its own. */
-function legWorld(rig) {
-  const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
-  const { connectAgentToLock, connectAgentToSettings } = require(path.join(OUT, 'sshAgentWiring.js'));
-  const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
-  const published = {};
-  const vaultKeys = new VaultKeys(mapSecretStorage());
-  const manager = new SshAgentManager(
-    itestStorage(rig.pem),
-    path.join(rig.dir, rig.folder),
-    { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
-    () => vaultKeys.noteUserActivity(),
-  );
-  const links = [connectAgentToLock(vaultKeys, manager), connectAgentToSettings(vaultKeys, manager)];
-  const close = () => {
-    links.forEach((link) => link.dispose());
-    manager.dispose();
-  };
-  return { vaultKeys, manager, published, close };
-}
-
-/** Loads the leg's key and checks the socket path fits a unix socket; true when the scenario may run. */
-async function legServes(rig, world) {
-  const loaded = await world.manager.load('a1', { id: `e-window-${rig.folder}`, name: `itest ${rig.label} key`, isSshEnabled: false, isSshKey: true });
-  check(`the real manager loads and serves the ${rig.label} key for the login window`, loaded.ok === true, loaded.reason);
-  rig.socket = world.published.SSH_AUTH_SOCK;
-  const fits = typeof rig.socket === 'string' && rig.socket.length < 104;
-  check(`the ${rig.label} login-window agent socket path fits a unix socket`, fits, String(rig.socket));
-  return loaded.ok === true && fits;
-}
-
-const dialogCount = () => `${global.__AGENT_DIALOGS__.length} dialogs`;
-const lastDialog = () => global.__AGENT_DIALOGS__[global.__AGENT_DIALOGS__.length - 1] ?? { message: '', buttons: [] };
-
-/** Login 1 of a leg: the prompt offers four buttons, the list offers four lengths, `1 hour` is picked and the login succeeds. */
-async function firstLoginPicksOneHour(rig) {
-  const first = await login(rig, { answers: [ALLOW_LONGER], picks: ['1 hour'] });
-  check(`${rig.label}: login 1, answered "${ALLOW_LONGER}" and "1 hour", logs in`, first.code === 0, first.detail);
-  check(`${rig.label}: login 1 raised one dialog`, global.__AGENT_DIALOGS__.length === 1, dialogCount());
-  check(`${rig.label}: and it offered four buttons`, lastDialog().buttons.length === 4 && lastDialog().buttons.includes(ALLOW_LONGER), JSON.stringify(lastDialog().buttons));
-  const lengths = global.__AGENT_LISTS__.map((list) => list.items.map((item) => item.label).join(', '));
-  check(`${rig.label}: and one list of 1, 4, 8 and 12 hours`, lengths.length === 1 && lengths[0] === '1 hour, 4 hours, 8 hours, 12 hours', JSON.stringify(lengths));
-}
-
-/** Login 2 of a leg: no answers on offer — a dialog would be refused — so the window covered it or the login fails. */
-async function secondLoginRidesTheWindow(rig) {
-  const second = await login(rig, {});
-  check(`${rig.label}: login 2 rides the window and logs in`, second.code === 0, second.detail);
-  check(`${rig.label}: login 2 raised no dialog`, global.__AGENT_DIALOGS__.length === 1, dialogCount());
-  check(
-    `${rig.label}: the agent log names the login window`,
-    global.__AGENT_LOG__.some((line) => line.includes(`login window of "itest ${rig.label} key"`)),
-    global.__AGENT_LOG__.join(' | '),
-  );
-}
+// One leg's world and its first two logins are `itestLoginWorld.cjs`, shared with section 13 (#271) and the certificate leg (#279).
+const loginWindows = loginWorld({ check, OUT, itestStorage, mapSecretStorage });
+const { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow } = loginWindows;
 
 /** Ed25519: login, login (window), a Git signature (asks, without the list), a lock, login 3 (asks, without the list). */
 async function edScenario(rig, vaultKeys) {

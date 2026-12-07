@@ -382,7 +382,7 @@ node fields (`updateNodeFields` spreads `{...n, ...patch}`, `storageManager.ts:5
   same background `protectHistory` the door runs, so the copy is sealed at the first door *(plan gate,
   finding 0; the plaintext was this machine's own live value a moment earlier, so nothing new is exposed)*.
   Coordinate with
-  [PLAN_sync_says_what_already_happened.md](../todo/PLAN_sync_says_what_already_happened.md), which also edits
+  [PLAN_sync_says_what_already_happened.md](PLAN_sync_says_what_already_happened.md), which also edits
   `syncManager.ts` and owns how sync reports what it did — this notice goes through its summary once that
   lands, and the two plans are ordered in §6.
 
@@ -422,7 +422,7 @@ attacker, for whom scrypt is the cost.
 | Edit re-seals a protected entry (open plan §1-§5) | **this plan, P3** (§5.2) | [PLAN_edit_reseals_a_protected_entry.md](PLAN_edit_reseals_a_protected_entry.md) is superseded: its option (a) "keep the PIN from the open" is taken (as a grant re-read at Save, not a captured PIN), its "write then `protectEntity`" order is replaced by R3, its failure rule is §5.2 step 7, its step 5 (share-accept, import) is §5.6. Promoted together with this plan. |
 | A compile-time `StoredSecret` type, a single `writeEntry` path | [PLAN_typed_stored_secrets.md](PLAN_typed_stored_secrets.md), **after** this release | This plan lands the runtime rules and the test guard (§7) that plan turns into a compile error. |
 | Agent-created entries carry only fields their kind has; the SSH rows only for SSH | [PLAN_agent_creates_what_the_folder_holds.md](PLAN_agent_creates_what_the_folder_holds.md), same release | Disjoint files except `entityViewPage.ts` (it owns the SSH-row gate; this plan does not touch those rows). |
-| How sync reports what it did | [PLAN_sync_says_what_already_happened.md](../todo/PLAN_sync_says_what_already_happened.md) | Both edit `syncManager.ts`. Whichever lands second rebases; the conflict notice of §5.9 is routed through that plan's summary once it exists. This plan's merge rule (`syncMerge.ts`, `syncPinRule.ts`) is disjoint from it. |
+| How sync reports what it did | [PLAN_sync_says_what_already_happened.md](PLAN_sync_says_what_already_happened.md) | Both edit `syncManager.ts`. Whichever lands second rebases; the conflict notice of §5.9 is routed through that plan's summary once it exists. This plan's merge rule (`syncMerge.ts`, `syncPinRule.ts`) is disjoint from it. |
 | Re-wrapping when an entry moves across a PIN boundary | not built (design record `research/PLAN_payment_polish_and_entity_pin.md:509-516`) | Out of scope, unchanged. |
 
 Nothing else in `todo/` touches these files.

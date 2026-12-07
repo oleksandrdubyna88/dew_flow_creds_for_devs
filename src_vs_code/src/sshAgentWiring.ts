@@ -6,7 +6,9 @@ import { signWindowLabel } from './treeRowText';
 import type { VaultKeys } from './vaultKeys';
 import { autoLockMinutesSetting } from './autoLockSetting';
 import { autoLockIsOn } from './agentConsent';
-import { KEYS_SERVED_NOTICE } from './sshAgentTexts';
+import { KEYS_SERVED_NOTICE, lockSignalUnreadableWarning, othersNotToldError } from './sshAgentTexts';
+import { describeError } from './describeError';
+import { LockSignal, lockSignalIn } from './lockSignal';
 import { markWindowInTerminals } from './windowVariable';
 import { resumeAgentPrompts } from './sshPromptsCommand';
 
@@ -40,17 +42,51 @@ export interface SshAgentWiringDeps {
 }
 
 /**
- * Every lock of the vaults ends every SSH signing window.
+ * Every lock of the vaults ends every SSH signing window — in this VS Code window, and in every other window of the
+ * profile (#270).
  *
  * <p>Hooked to the event, not to a caller: `VaultKeys.lock()` fires `onDidLock` as its last statement, so
  * the idle timer, *Lock Vaults* and a corporate deactivation (which calls `lock()` directly and skips the
  * command's own steps) all arrive here. A key stays loaded — the next signature simply asks again.</p>
+ *
+ * <p><b>EVERY lock is published (#270, Q1), and this listener is the one place that decides it.</b> Two steps, in
+ * this order: this window's own windows end, THEN the lock is published to the other windows (`lockSignal.ts`). So
+ * a publish that fails leaves nothing open here. The publish itself tries every way of changing the stamp before it
+ * gives up (`PUBLISH_STEPS`); when none worked the other windows were NOT told and may go on signing, and that is an
+ * ERROR message with what to do — a line in a log is not enough for a consent the person believes ended. Both steps
+ * run inside `lock()`, synchronously: when the person reads "Vaults locked", the stamp is changed or the error is up.
+ * The other windows' vaults, forms and bridges are NOT locked by it (Q2): the signal has one reader, the agent's
+ * holder of windows (`wireSshAgent`).</p>
  */
 export function connectAgentToLock(
   vaultKeys: Pick<VaultKeys, 'onDidLock'>,
-  sshAgent: Pick<SshAgentManager, 'endAllWindows'>,
+  sshAgent: Pick<SshAgentManager, 'endAllWindows' | 'warn'>,
+  signal: Pick<LockSignal, 'publish'>,
 ): vscode.Disposable {
-  return vaultKeys.onDidLock(() => sshAgent.endAllWindows('the vaults were locked'));
+  return vaultKeys.onDidLock(() => {
+    sshAgent.endAllWindows('the vaults were locked');
+    try {
+      signal.publish();
+    } catch (error) {
+      const reason = describeError(error);
+      sshAgent.warn(`the other VS Code windows could not be told of the lock: ${reason}`, othersNotToldError(reason), 'error');
+    }
+  });
+}
+
+/**
+ * The agent hears the other VS Code windows of the profile (#270): the holder of its signing windows asks the lock
+ * signal before every read of its book. A signal that cannot be read is said once per episode; the holder keeps no
+ * window meanwhile. A deleted assignment is a window that outlives a lock made elsewhere — `sshAgentLockElsewhere.test.ts`.
+ * A draft a failed publish could not take away, and a lock that was told only by a later step of the publish, are
+ * lines in the agent log: the first beside the error `connectAgentToLock` gives, the second with nothing to act on.
+ */
+export function connectAgentToOtherWindows(storageDir: string, sshAgent: Pick<SshAgentManager, 'lockedElsewhere' | 'warn'>): LockSignal {
+  const unreadable = (reason: string): void =>
+    sshAgent.warn(`whether the vault was locked in another VS Code window cannot be read: ${reason}`, lockSignalUnreadableWarning(reason));
+  const signal = lockSignalIn(storageDir, unreadable, (problem) => sshAgent.warn(`the lock signal: ${problem}`));
+  sshAgent.lockedElsewhere = () => signal.look();
+  return signal;
 }
 
 /**
@@ -60,10 +96,12 @@ export function connectAgentToLock(
  * is still covered; a deleted subscription is a key that outlives its entry, which `wireSshAgent`'s test shows.
  */
 export function connectAgentToStorage(
-  storage: Pick<StorageManager, 'onDidChangeProfile'>,
-  sshAgent: Pick<SshAgentManager, 'reconciler'>,
+  storage: Pick<StorageManager, 'onDidChangeProfile' | 'catchUpWithOtherWindows'>,
+  sshAgent: Pick<SshAgentManager, 'reconciler' | 'lookElsewhere' | 'loadedOf'>,
 ): vscode.Disposable {
   const { reconciler } = sshAgent;
+  // #439: before a key is listed or used, another window's write is looked for — and the removal of an account a served key belongs to
+  sshAgent.lookElsewhere = () => storage.catchUpWithOtherWindows(sshAgent.loadedOf(undefined).map((key) => key.accountId));
   // A failure the reconciler did not catch itself is a decision nobody made: no key stays served on its account.
   return { dispose: storage.onDidChangeProfile((change) => reconciler.onChange(change), (error) => reconciler.onFault(error)) };
 }
@@ -116,7 +154,8 @@ export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
   // The storage link stays LAST and the lock link second: tests dispose them by position.
   const resume = vscode.commands.registerCommand('credSshManager.resumeAgentPrompts', (target: unknown) => resumeAgentPrompts(sshAgent, target)); // #260
-  context.subscriptions.push(sshAgent, connectAgentToLock(vaultKeys, sshAgent), connectAgentToSettings(vaultKeys, sshAgent), resume, connectAgentToStorage(storage, sshAgent));
+  const lockLink = connectAgentToLock(vaultKeys, sshAgent, connectAgentToOtherWindows(storageDir, sshAgent)); // #270: heard first, then told
+  context.subscriptions.push(sshAgent, lockLink, connectAgentToSettings(vaultKeys, sshAgent), resume, connectAgentToStorage(storage, sshAgent));
   connectAgentToTree(provider, sshAgent);
   void sshAgent.loadMarked().then(tellKeysServed);
   return sshAgent;

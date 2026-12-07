@@ -58,7 +58,7 @@ async function openedForFile(stored: StoredSecret | undefined, woven: boolean, g
 
 /** Why the file cannot be written — ending where the command adds ". Nothing was written." */
 function notOpened(opened: PinOpen, name: string): string {
-  return opened.kind === 'corrupt'
+  return opened.kind === 'corrupt' || opened.kind === 'interrupted'
     ? opened.reason.replace(/.$/, '')
     : `"${name}" is protected with its own PIN, and one of its values did not open with the PIN given for it`;
 }

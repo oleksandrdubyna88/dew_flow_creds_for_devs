@@ -41,8 +41,8 @@ test('every id in the order has an English body, and every English body is in th
 
 test('the catalog kept every article the split found, in the order it documents', () => {
   // 35 at the split, and one per article added since — epic 4's event log is the thirty-sixth and
-  // epic 5's server backup the thirty-seventh.
-  assert.equal(HELP_ARTICLES.length, 38, 'a drop here is an article lost');
+  // epic 5's server backup the thirty-seventh. The thirty-ninth: creds inside WSL (E2 of the reachable-creds plan).
+  assert.equal(HELP_ARTICLES.length, 39, 'a drop here is an article lost');
   assert.deepEqual(
     HELP_ARTICLES.map((a) => a.id),
     [...HELP_ARTICLE_IDS],
@@ -192,6 +192,37 @@ test('every language’s entry-PIN help names Restore This Version… and Remove
     const text = [body.whatItIs, body.why, body.setup, body.usage, body.whatCanGoWrong].join('\n');
     for (const command of PIN_COMMANDS) {
       assert.ok(text.includes(command), `${language}: the entry-PIN help never names ${command}`);
+    }
+  }
+});
+
+/**
+ * #446 — a typed entry PIN lasts until the vault locks or the window closes, and every language says so.
+ *
+ * <p>The help said "for as long as this window lives", which matched the code and not the design: a lock forgot
+ * nothing. Each language's own words for the new lifetime, the old ones that must be gone, and in the same paragraph
+ * the two commands that end it without closing the window (English in every language, as the menus show them).</p>
+ */
+const PIN_LIFETIME: Readonly<Record<HelpLanguage, { readonly now: string; readonly before: string }>> = {
+  en: { now: 'until the vault locks or this window closes', before: 'for as long as this window lives' },
+  de: { now: 'bis der Tresor gesperrt wird oder dieses Fenster schließt', before: 'solange dieses Fenster lebt' },
+  es: { now: 'hasta que la caja fuerte se bloquee o esta ventana se cierre', before: 'mientras viva esta ventana' },
+  ru: { now: 'пока сейф не заблокируется или это окно не закроется', before: 'пока живёт это окно' },
+  uk: { now: 'доки сейф не заблокується або це вікно не закриється', before: 'доки живе це вікно' },
+};
+
+test('every language’s entry-PIN help says a typed PIN lasts until the vault locks, and that a lock or a sign-out forgets it', () => {
+  const article = helpArticle('entity-pin');
+  assert.ok(article !== undefined, 'the entity-pin article exists');
+  for (const language of HELP_LANGUAGES) {
+    const { body } = bodyFor(article, language);
+    const { now, before } = PIN_LIFETIME[language];
+    const paragraphs = [body.whatItIs, body.why, body.setup, body.usage, body.whatCanGoWrong].join('\n\n').split('\n\n');
+    const lifetime = paragraphs.filter((paragraph) => paragraph.includes(now));
+    assert.equal(lifetime.length, 1, `${language}: the entry-PIN help does not say the PIN lasts "${now}"`);
+    assert.ok(!paragraphs.some((paragraph) => paragraph.includes(before)), `${language}: the help still says "${before}"`);
+    for (const command of ['**Lock Vaults**', '**Sign Out / Remove Account**']) {
+      assert.ok(lifetime[0].includes(command), `${language}: the paragraph on the PIN's lifetime does not name ${command}`);
     }
   }
 });

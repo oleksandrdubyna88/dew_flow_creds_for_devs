@@ -14,6 +14,14 @@
  * <p>`apply` brackets a bundle apply (sync, restore, import): `begins` before its first write and `ended` after its last,
  * also when it failed. Both are tree changes otherwise. Between them the tree and the slots of the account are half
  * written: an entry's details (its PIN mark) can still be the old ones while its slot already holds the new value.</p>
+ *
+ * <p>`foreign` is a tree write this window was not told of when it was made: another VS Code window wrote the profile's
+ * tree, and a look found it later — *Refresh*, a sync cycle, the change token (#439; the memento has no change event).
+ * Otherwise a tree change like any other.</p>
+ *
+ * <p>`removal: 'failed'` is an account removal that threw part-way, before its `whole` was told (#446): the profile
+ * may be half wiped. A subscriber that must fail closed on a removal acts on it as on `whole`; to every other one it
+ * is a tree change.</p>
  */
 
 /** What a write touched beyond the tree. */
@@ -21,6 +29,8 @@ export interface ProfileScope {
   readonly entityId?: string;
   readonly whole?: true;
   readonly apply?: 'begins' | 'ended';
+  readonly foreign?: true;
+  readonly removal?: 'failed';
 }
 
 export interface ProfileChange extends ProfileScope {
@@ -37,9 +47,18 @@ export type FaultReporter = (error: unknown) => void;
 /** The scope of a change that names no slot — an account's removal. */
 export const WHOLE_PROFILE: ProfileScope = Object.freeze({ whole: true });
 
+/** The scope of an account removal that failed part-way, told before its error is thrown (#446). */
+export const REMOVAL_FAILED: ProfileScope = Object.freeze({ removal: 'failed' });
+
 /** The two edges of a bundle apply. */
 export const APPLY_BEGINS: ProfileScope = Object.freeze({ apply: 'begins' });
 export const APPLY_ENDED: ProfileScope = Object.freeze({ apply: 'ended' });
+
+/** The scope of a tree write another window made, found by a look (#439). */
+export const FOREIGN_WRITE: ProfileScope = Object.freeze({ foreign: true });
+
+/** The scope of a profile no longer listed, found by a look: another window removed the account (#439). */
+export const FOREIGN_REMOVAL: ProfileScope = Object.freeze({ whole: true, foreign: true });
 
 export class ProfileChanges {
   private readonly listeners = new Map<ProfileListener, FaultReporter>();

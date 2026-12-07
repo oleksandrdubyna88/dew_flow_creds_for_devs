@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SECRET_SLOTS } from '../entitySlots';
 import { openRevision, protectHistory, unprotectHistory } from '../historyPin';
-import { forgetPin, grantPin } from '../pinSession';
+import { forgetPin, grantPin, pinEpoch } from '../pinSession';
 import type { Revision, RevisionSecrets } from '../revisionHistory';
 import { writeHistory } from '../revisionStore';
 import { lockSecret, plainSecret, readSecret, unlockSecret } from '../secretEnvelope';
@@ -158,7 +158,8 @@ test('the door seals nothing for an entry that holds no locked value, whatever g
   const storage = memoryStorage(stub);
   await entryWithHistory(storage, { notes: 'plain now' }, [{ password: stored('old pw') }]);
   const prompt = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', stub);
-  (require('../pinSession') as typeof import('../pinSession')).grantPin(ACCOUNT, ENTRY, PIN);
+  const pins = require('../pinSession') as typeof import('../pinSession');
+  pins.grantPin(ACCOUNT, ENTRY, PIN, pins.pinEpoch());
 
   assert.ok((await prompt.admitEntry(storage, ACCOUNT, ENTRY, 'orest payoneer', 'view it')) !== undefined);
   await settled(() => false, 200);
@@ -202,8 +203,8 @@ test('an opened kept version holds REAL stored forms: each field reads as `value
   const kept = revision(1, { password: stored(await lockSecret('woven pw', ACCOUNT, PIN, true)), notes: stored(await locked('kept note')) });
   // The session `historyPin` itself was loaded with — imported here at the top, not `require`d after
   // another test's `loadWithVscode` has handed out fresh module instances.
-  grantPin(ACCOUNT, ENTRY, PIN);
-  const gate = { accountId: ACCOUNT, entityId: ENTRY, entryName: 'orest payoneer', ask: () => Promise.resolve(undefined) };
+  grantPin(ACCOUNT, ENTRY, PIN, pinEpoch());
+  const gate ={ accountId: ACCOUNT, entityId: ENTRY, entryName: 'orest payoneer', ask: () => Promise.resolve(undefined) };
 
   const opened = await openRevision(kept, gate, () => assert.fail('the grant opens every value; no version PIN is asked'), 'view it');
   forgetPin(ACCOUNT, ENTRY);

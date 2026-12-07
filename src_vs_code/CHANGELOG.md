@@ -31,6 +31,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`creds` works inside WSL without a symlink, a variable or a hand-typed line** (#159, #196). After Install `creds`,
+  on Windows with WSL, the extension asks *Also make creds work inside WSL?*; the Install menu of an installed `creds`
+  gains **Set Up in WSL…**. For each picked distribution (a Remote-WSL window's own is ticked already) it installs the
+  Linux `creds`, asks that distribution's `wslpath` for the Windows `creds.exe`, and writes the pointer file
+  `~/.config/creds/windows-binary` — at `$XDG_CONFIG_HOME/creds/windows-binary` when a login shell sets an absolute
+  `XDG_CONFIG_HOME`, with the `~/.config` copy for a program started without it — replaced whole, mode 0600, through programs
+  started with arguments and a time limit, never a shell line. It then checks as an agent inside WSL would start
+  `creds` — a login shell, no override, no path handed over — and says per distribution what works or what to fix.
+  A Linux `creds` too old to read the pointer is named; the pointer is written anyway. Remove `creds` offers to take
+  the Linux half and the pointer out of each distribution it set up, and keeps both where another installation has
+  rewritten the pointer since or where the pointer is there but cannot be read; **Remove from WSL…** in the Install
+  menu asks again while any distribution is set up. Help: *The creds terminal CLI inside WSL*, in five languages.
+
+### Fixed
+
+- **The WSL agent relay finds `creds.exe` in a distribution that mounts drives elsewhere.** Each distribution's own
+  `wslpath` now translates the path; it was composed as `/mnt/<drive>/…`, which a `root` in `/etc/wsl.conf` moves.
+
+## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any VS Code window of this profile ends the signing windows of its other windows on this computer; a long login window never covers a login marked as forwarded (ssh -A, OpenSSH 8.9+); Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
+
+### Added
+
 - **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
   request after request, each one a new signing prompt, until a tired person allowed one. Now a key shows at most 6 prompts
   in a sliding 10 minutes; past that, its requests are refused without a prompt, and one log line and one notice say so. The
@@ -39,6 +61,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (a request refused meanwhile restarts those minutes), or when the key is removed from the agent and added again. A lock
   does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
   refused, so *Allow for 10 minutes* and a login window work as before (#260).
+- **The SSH agent serves keys in the format `ssh-keygen` writes** (#440). A private key that begins
+  `-----BEGIN OPENSSH PRIVATE KEY-----` — the default of `ssh-keygen`, so the format most keys are in — was refused by
+  *Add to SSH Agent*. It is now read, for Ed25519, RSA and ECDSA P-256/384/521 keys stored without a passphrase; a PEM key
+  works as before. The reader is strict: it takes one whole key and nothing around it, and it refuses a file whose public
+  half does not belong to its private half. An RSA key in this format is served when it is 1024 to 16384 bits long —
+  the lengths `ssh-keygen` itself makes — and its numbers are those of a real key: a file with a public exponent of 1,
+  with one of more than 33 bits, or with one very small prime is refused. A refusal says what to do. The comment inside the key file is not used:
+  `ssh-add -l` and the public line show the entry's name, as they do for a PEM key. An entry under an entry PIN works the
+  same way, after its PIN.
+
+### Changed
+
+- **The advice for a key under its own passphrase works on a copy** (#440). The agent still refuses such a key, because it
+  never asks for a passphrase. The message used to name the key file itself in `ssh-keygen -p -N "" -f <file>`, and that
+  command rewrites the file it is given. It now says to copy the file first and to delete the copy afterwards, and it
+  shows the command as `ssh-keygen -p -f "id_ed25519-copy"`: with a quoted example path, because `<file>` pasted into a
+  shell is a redirection, and without `-N ""`, because Windows PowerShell 5.1 drops an empty argument and `ssh-keygen`
+  then ends with its usage text. So `ssh-keygen` asks, and the message says what to answer: the old passphrase, then
+  Enter twice to leave the new one empty.
+
+### Removed
+
+- **The advice to convert a key with `ssh-keygen -p -m PKCS8`** (#440), which the agent gave for every OpenSSH-format key.
+  For an Ed25519 key that command ends without an error and leaves the file in the OpenSSH format (measured with
+  OpenSSH 10.2p1 and with OpenSSH for Windows 9.5p2), so the step changed nothing. No conversion is needed now.
+
+### Changed
+
+- **Locking the vault in one VS Code window ends the SSH signing windows of every window.** Until now a lock ended only the
+  windows of the VS Code window it was made in: after you locked one window, a window opened in another with *Allow for
+  10 minutes* or *Allow longer…* (up to 12 hours) still signed without asking. Now every lock — *Lock Vaults*, idle
+  auto-lock, an administrator's deactivation — ends them in every VS Code window of the same profile on this computer.
+  The next signature there asks again, and a request a window had already allowed is refused when its last check,
+  made just before the signature, sees the lock. The idle auto-lock counts in each window by itself, so a window you
+  left alone can end the signing windows of the one you are working in. The other window says so once, and an answer given across the lock is allowed once and opens no window. The other
+  windows' vaults are not locked, and the keys stay in the agent. **After this update, reload every VS Code window:** a
+  window still running the older version neither tells the others nor hears them. Limits: a request whose last check had
+  already begun when the lock was made may still complete; the promise is for VS Code's storage folder on a local
+  disk — on a network or synced one another window may notice a lock late, and nothing bounds how late; *Ask for Every Use Again* still ends a key's windows only in
+  the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. A window
+  that cannot tell the others in any way shows an error saying that they may still sign, and what to do; one that
+  cannot read the shared signal says so and keeps no signing window open. A program that runs as you and can write VS
+  Code's storage folder is not what this protects against (#270).
+- **A long login window no longer covers a login that comes through a forwarded agent.** With *Allow longer…* open for a key
+  (1 to 12 hours) and the agent forwarded to a remote host (`ssh -A`), anyone with root on that host could log in with the key,
+  wherever it is accepted, without a prompt for the whole window. The agent now reads the mark that `ssh` sends when it
+  passes on a request from a remote host: such a login asks again, its prompt says *Forwarded request* and offers no longer
+  window, and the log names it. A connection that sends such a mark in a form the agent cannot read is asked the same
+  way, and its prompt says *Unreadable session mark* instead. Answer it once, or with **Allow for 10 minutes**, which still covers forwarded requests
+  as before. **What this does not cover:** the mark is written by OpenSSH 8.9 or newer on this computer, and only for its own
+  agent forwarding. An older `ssh`, another client, and an agent socket passed on by other means (`ssh -R` of the socket,
+  a container mount, `socat`) send no mark, so a long window still covers a login that arrives that way. A login with an
+  OpenSSH certificate (below) follows the same rule: marked as forwarded, it asks. The hint under
+  *Forward the SSH agent* and the help say the same (#271).
+
+### Fixed
+
+- **The SSH agent refuses a weak RSA key in every format, not only in the OpenSSH format.** A PEM key
+  (`-----BEGIN PRIVATE KEY-----` or `-----BEGIN RSA PRIVATE KEY-----`) whose public exponent was 1 was read and signed
+  with, and its signature could be forged by anyone; a PEM key of 512 bits was served too. Now every RSA key the agent
+  reads, whatever its format, is held to one check: 1024 to 16384 bits long, a public exponent that is odd, at least 3 and
+  below 2^33, two primes of about half the length each, and numbers that belong together. A key that fails is not loaded,
+  and the agent says why in one sentence that names the entry — also for a key your vault already holds (#443).
+- **Locking the vaults now forgets the PINs you typed for protected entries.** After a PIN opened an entry protected
+  with **Protect with a PIN…**, this window remembered it, and a lock did not forget it: after the next unlock the entry
+  opened again without asking. Now every lock forgets every such PIN — **Lock Vaults**, the idle lock and a lock by your
+  organization — and so does **Sign Out / Remove Account**, also when another window removed the account; the entry asks
+  for its PIN again. A PIN typed into a box that was still open when the vault locked or the account was removed opens
+  nothing, seals nothing and is not remembered: the copy, view, save or other action stops. A removal that fails
+  part-way forgets the PINs too, and this window checks for a removal made in another window before it uses a PIN
+  it remembers. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
+  (#446).
+- **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
+  trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
+  purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now
+  the agent reads the certificate: when it is a user certificate of the very key that is signing — its key fields equal that
+  key's, for a key type the agent can hold, read to its exact end — and the algorithm fits that key, the request is the SSH
+  login it is: the prompt says *an SSH login as "…" (ssh-connection) with an OpenSSH certificate*, and the windows cover it as
+  they cover a plain-key login. A host certificate is not a login. The agent does not check the certificate's authority,
+  principals or dates; the server does. An RSA certificate login that asks for SHA-1 is still never covered by a long window
+  (#279).
+- **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
+  switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the
+  vault for 0 profile(s)*. The change had been synced: with auto-sync on, a save is pushed a few seconds later without a message, and
+  your click found nothing left to do. The agent-access switches are part of the vault and sync like any other field. Sync Now now
+  says *Already in sync — nothing to pull or push.* and, when a push was recorded, names the last recorded one (the record is shared by every window of the profile) — when it was, how long ago
+  and what made it (Sync Now, background sync, or a command such as adding an account). A cycle that could not look at a vault (locked,
+  tampered, unreadable, no sync location) is no longer reported as in sync, and when every vault failed it prints no *finished* line
+  after the failure messages, and a manual Sync Now shows a failure, a paused-sync notice, a failed-integrity-check warning, the locked-vault offer and an administrator's refusal (a deactivated account, an offline period that ran out) even when background sync already showed them (#160). The rest of the plan for this issue — a click during a running cycle is queued rather than lost,
+  and a quiet status-bar line after a background push — is not in this change.
+- **A key moved to the Trash or deleted in another VS Code window leaves this window's SSH agent when this window looks
+  again.** *Refresh* showed the entry in the Trash, but the agent kept listing the key (`ssh-add -l`). Only a signature
+  request let the key go, and it did so without a word. Now this window looks for what other windows wrote at the next
+  key listing (`ssh-add -l`) or signature request, on *Refresh*, and at the start of every sync cycle (also one that stops
+  at a locked vault). The key goes at whichever comes first, with a notice, and is never listed or used after that. This
+  needs no *Refresh* and no auto-sync. An account removed in another window takes its keys with it the same way, with
+  the account-removal notice. An unrelated change made in another window unloads nothing (#439).
 
 ## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
 

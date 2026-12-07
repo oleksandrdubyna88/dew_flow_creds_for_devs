@@ -17,6 +17,8 @@ import type { AgentDoors } from '../agentDoors';
 const NO_DOORS: AgentDoors = { cliAliases: [], codeAccess: false, bridgeOpen: false, wslRelay: false, standingConsent: false };
 import { cleanupScope, ownedDir, tempRoot } from '../../scripts/lib/leftovers.cjs';
 import { recordingLog } from './liveColourStorage';
+import { keyFingerprintOf } from '../sshAgentProtocol';
+import { rigFile, rigKey } from './openSshKeyRig';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end — also when one of them fails. */
 const scope = cleanupScope();
@@ -93,10 +95,14 @@ interface Clicked {
 }
 
 /** Seed the entry, register the entity commands, and click `command` on it. */
-async function click(row: Row, inputs: (string | undefined)[], protect = true): Promise<Clicked> {
+function click(row: Row, inputs: (string | undefined)[], protect = true): Promise<Clicked> {
   const s = sinks();
+  return clickThrough(row, s, clickVscode([...inputs], s), protect);
+}
+
+/** `click`, over a stub the caller built (and may have changed) around the sinks `s`. */
+async function clickThrough(row: Row, s: Sinks, stub: Record<string, unknown>, protect: boolean): Promise<Clicked> {
   const c: Collaborators = { db: [], installed: [] };
-  const stub = clickVscode([...inputs], s);
   const storage = memoryStorage(stub);
   const details = protect ? row.details : { ...row.details, pinProtected: undefined };
   await seedEntry(storage, details, { [row.slot]: protect ? await locked(row.plain) : row.plain });
@@ -164,6 +170,27 @@ test('a wrong PIN is said, and hands nothing to the clipboard', async () => {
   assert.match(s.warnings.join(' '), /That PIN does not open this entry/);
 });
 
+test('Copy Password: the vault locks while its PIN box is open — the right PIN typed afterwards copies nothing, and the lock is said', async () => {
+  // #446, the coai code gate: the box answered after the lock forgot every grant still handed the value to the
+  // clipboard. The lock is what every lock road runs (`forgetAllPins`, through `forgetPinsOnLockOrSignOut`), on the
+  // pinSession instance the clicked command holds — required at the moment the box opens, after the graph is loaded.
+  const s = sinks();
+  const stub = clickVscode([], s);
+  const window = stub.window as Record<string, unknown>;
+  const ask = window.showInputBox as (...args: unknown[]) => Promise<string | undefined>;
+  window.showInputBox = async (...args: unknown[]) => {
+    await ask(...args); // the box is recorded as raised
+    (require('../pinSession') as typeof import('../pinSession')).forgetAllPins();
+    return PIN;
+  };
+
+  await clickThrough(ROWS[0], s, stub, true);
+
+  assert.deepEqual(s.clipboard, [], 'the password reached the clipboard after the vault locked');
+  assert.equal(s.boxes, 1, 'the box was raised once');
+  assert.match(s.warnings.join(' '), /"prod" was not opened: the vaults were locked/);
+});
+
 test('installing a protected key says the file is outside the PIN', async () => {
   const { c } = await click(ROWS.find((row) => row.command.endsWith('installSshKey')) as Row, [PIN]);
 
@@ -201,11 +228,12 @@ const keyEntry = (over: Partial<EntityMetadata> = {}): EntityMetadata =>
 async function keyWorld(
   inputs: (string | undefined)[],
   details: EntityMetadata = keyEntry(),
+  key: string = REAL_KEY,
 ): Promise<{ s: Sinks; stub: Record<string, unknown>; storage: StorageManager }> {
   const s = sinks();
   const stub = clickVscode([...inputs], s);
   const storage = memoryStorage(stub);
-  await seedEntry(storage, details, { 'private key': await locked(REAL_KEY) });
+  await seedEntry(storage, details, { 'private key': await locked(key) });
   return { s, stub, storage };
 }
 
@@ -249,6 +277,30 @@ test('the startup sweep (loadMarked) never prompts, and says the PIN sentence �
   assert.equal(await agent.instance.loadMarked(), 0);
   assert.equal(w.s.boxes, 0, 'an automatic path never prompts');
   assert.match(agent.logs.join('\n'), /could not load "signing key": "signing key" is protected with its own PIN, so it cannot be used automatically/);
+});
+
+test('A2 a protected key in the OpenSSH format is served after its PIN on a click, with the fingerprint of the key inside (#440)', async () => {
+  // The envelope wraps whatever text the person pasted; the one road reads it after the door opened it.
+  const key = rigKey('ed25519');
+  const w = await keyWorld([PIN], keyEntry(), rigFile(key, { comment: 'alice@build-host' }));
+  const agent = agentManager(w.stub, w.storage);
+  const { clickOpener } = loadWithVscode<typeof import('../pinClick')>('../pinClick', w.stub);
+
+  const result = await agent.instance.load(ACCOUNT, keyEntry(), clickOpener(w.storage, ACCOUNT, 'load its key into the SSH agent'));
+
+  assert.equal(result.ok, true, result.ok ? '' : result.reason);
+  assert.equal(result.ok ? result.fingerprint : '', keyFingerprintOf(key.publicBlob));
+  assert.equal(w.s.boxes, 1);
+});
+
+test('A2 the startup sweep on a protected OpenSSH-format key never prompts and says the PIN sentence, not a word about the format (#440)', async () => {
+  const w = await keyWorld([], keyEntry({ sshAgent: true }), rigFile(rigKey('ed25519')));
+  const agent = agentManager(w.stub, w.storage);
+
+  assert.equal(await agent.instance.loadMarked(), 0);
+  assert.equal(w.s.boxes, 0, 'an automatic path never prompts');
+  assert.match(agent.logs.join('\n'), /could not load "signing key": "signing key" is protected with its own PIN, so it cannot be used automatically/);
+  assert.doesNotMatch(agent.logs.join('\n'), /OpenSSH|damaged|passphrase/);
 });
 
 test('the bridge (a click) opens a borrowed protected key with ITS PIN and writes the key in the clear', async () => {
