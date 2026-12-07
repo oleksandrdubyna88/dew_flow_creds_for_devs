@@ -4,8 +4,7 @@
 // this story is `envCollectionRef.showEnvNotice`, and it is there for exactly this reason.
 import * as vscode from 'vscode';
 import { parseDbConnectionString } from './dbConnString';
-import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, isBindableEnvName, isValidEnvName, staleEnvNames } from './envBinding';
-import { isReservedEnvName } from './reservedEnvNames';
+import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, nameRefusal, staleEnvNames } from './envBinding';
 import { EnvApplyResult, EnvWithheld } from './envApplyNotice';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
@@ -320,19 +319,6 @@ function planBinding(key: string, name: string): { field?: BindableField; reason
   }
   const refusal = nameRefusal(name, key as BindableField);
   return refusal === undefined ? { field: key as BindableField, reason: '' } : { reason: refusal };
-}
-
-/** Why a variable name may not carry this field's value — or `undefined`. The ONE judgement of a name: the save paths and the viewer's button both ask it. */
-export function nameRefusal(name: string, field?: BindableField): string | undefined {
-  if (isBindableEnvName(name, field)) {
-    return undefined;
-  }
-  if (isValidEnvName(name) && !isReservedEnvName(name)) {
-    return `"${name}" is not a name for a secret: a binding may take the default name (ENV_…) or a name that ends like one (\`_KEY\`, \`_TOKEN\`, \`_SECRET\`, \`_PASSWORD\`, \`_PW\`, \`_USER\`, and \`_URL\` for a connection string), and not a name a tool reads as an option or a hook. Nothing was written; rename the binding in Edit.`;
-  }
-  return isReservedEnvName(name)
-    ? `"${name}" is a name that decides what a program runs (a search path, a start-up hook, a loader option), so a binding may not set it. Nothing was written.`
-    : `"${name}" is not a name a shell can read: a variable name starts with a letter or underscore, then letters, digits or underscores. Nothing was written.`;
 }
 
 /** Every `key → variable name` pair the entity binds, as STORED — a key this build does not know included. */

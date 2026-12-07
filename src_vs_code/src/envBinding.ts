@@ -45,6 +45,7 @@ const CONNECTION_ENDINGS: readonly string[] = ['URL', 'URI', 'DSN', 'CONN', 'CON
  * allowed by default. And not a name that decides what a program runs (`isHookLikeBindingName`). The script variables do not use this:
  * they are named in the body the person approved.
  */
+// eslint-disable-next-line complexity
 export function isBindableEnvName(name: string, field?: BindableField): boolean {
   if (!isValidEnvName(name) || isHookLikeBindingName(name)) {
     return false;
@@ -52,6 +53,20 @@ export function isBindableEnvName(name: string, field?: BindableField): boolean 
   const upper = name.toUpperCase();
   const endings = field === 'dbConnection' ? [...SECRET_ENDINGS, ...CONNECTION_ENDINGS] : SECRET_ENDINGS;
   return upper.startsWith('ENV_') || endings.some((ending) => upper.endsWith(ending));
+}
+
+/** Why a variable name may not carry this field's value — or `undefined`. The ONE judgement of a name: the save paths and the viewer's button both ask it. */
+// eslint-disable-next-line complexity
+export function nameRefusal(name: string, field?: BindableField): string | undefined {
+  if (isBindableEnvName(name, field)) {
+    return undefined;
+  }
+  if (isValidEnvName(name) && !isReservedEnvName(name)) {
+    return `"${name}" is not a name for a secret: a binding may take the default name (ENV_…) or a name that ends like one (\`_KEY\`, \`_TOKEN\`, \`_SECRET\`, \`_PASSWORD\`, \`_PW\`, \`_USER\`, and \`_URL\` for a connection string), and not a name a tool reads as an option or a hook. Nothing was written; rename the binding in Edit.`;
+  }
+  return isReservedEnvName(name)
+    ? `"${name}" is a name that decides what a program runs (a search path, a start-up hook, a loader option), so a binding may not set it. Nothing was written.`
+    : `"${name}" is not a name a shell can read: a variable name starts with a letter or underscore, then letters, digits or underscores. Nothing was written.`;
 }
 
 /**

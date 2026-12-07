@@ -19,7 +19,7 @@ import { flagOf, parseCommandLine } from './commandParse';
 import { highlightScript } from './scriptRender';
 import { describeFlag, isProbeSafe } from './helpText';
 import { readHelpText } from './helpLookup';
-import { BINDABLE_FIELDS, isBindableEnvName } from './envBinding';
+import { BINDABLE_FIELDS, isBindableEnvName, nameRefusal } from './envBinding';
 import { parseTotpSecret } from './totp';
 import { kindCarriesTotp } from './formSections';
 import { readPastedQr } from './qrPaste';
@@ -262,6 +262,7 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
   const gates: readonly (() => boolean | Promise<boolean>)[] = [
     () => passwordPairAccepted(data),
     () => keyPathAccepted(data),
+    () => envBindingsAccepted(data, options),
     () => paymentGates(data, options),
     () => confirmInvalidSave(data, options),
     () => confirmUnwovenSave(data, options),
@@ -283,6 +284,28 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
  */
 function beforeSaveAgreed(data: Record<string, unknown>, options: EntityFormOptions): Promise<boolean> {
   return options.beforeSave === undefined ? Promise.resolve(true) : options.beforeSave(toValues(data, options));
+}
+
+/**
+ * A binding name typed NOW that this build refuses is refused before anything is saved, naming the field and how to rename it. One the entry
+ * already stored (and the person left as it was) is not asked about again: it stays stored and the form shows it as refused.
+ */
+// eslint-disable-next-line complexity
+function envBindingsAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
+  const raw = data.envBindings;
+  if (typeof raw !== 'object' || raw === null) {
+    return true;
+  }
+  for (const field of BINDABLE_FIELDS) {
+    const name = (raw as Record<string, unknown>)[field];
+    const typed = typeof name === 'string' ? name.trim() : '';
+    const refusal = typed.length > 0 && typed !== options.initial?.envBindings?.[field] ? nameRefusal(typed, field) : undefined;
+    if (refusal !== undefined) {
+      refuse(`The variable name for "${field}" cannot be saved. ${refusal.replace(/ Nothing was written\.?$/, '')} Nothing has been saved.`);
+      return false;
+    }
+  }
+  return true;
 }
 
 /** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */
@@ -516,7 +539,7 @@ function readScriptVars(data: Record<string, unknown>): CommandArg[] | undefined
 }
 
 // eslint-disable-next-line complexity
-function readEnvBindings(data: Record<string, unknown>): Record<string, string> | undefined {
+function readEnvBindings(data: Record<string, unknown>, stored: Record<string, string> | undefined): Record<string, string> | undefined {
   const raw = data.envBindings;
   if (typeof raw !== 'object' || raw === null) {
     return undefined;
@@ -524,7 +547,9 @@ function readEnvBindings(data: Record<string, unknown>): Record<string, string> 
   const out: Record<string, string> = {};
   for (const field of BINDABLE_FIELDS) {
     const name = (raw as Record<string, unknown>)[field];
-    if (typeof name === 'string' && isBindableEnvName(name.trim(), field)) {
+    // A binding this build refuses is KEPT when the person did not touch it (the entry stores it, the run refuses it, and the form names it):
+    // saving the notes of an old entry must never delete a stored binding silently. A refused name that was typed now is refused before the save.
+    if (typeof name === 'string' && (isBindableEnvName(name.trim(), field) || (name.trim().length > 0 && name.trim() === stored?.[field]))) {
       out[field] = name.trim();
     }
   }
@@ -543,7 +568,7 @@ function readEnvBindings(data: Record<string, unknown>): Record<string, string> 
 // eslint-disable-next-line complexity, max-lines-per-function
 export function toValues(data: Record<string, unknown>, options: EntityFormOptions): EntityFormValues {
   const kind = (options.lockedKind ?? str(data, 'entityType')) as EntityKind;
-  const envBindings = readEnvBindings(data);
+  const envBindings = readEnvBindings(data, options.initial?.envBindings);
   // `keep` and anything unrecognised leave the existing lifetime exactly as it was: renaming
   // an entry must never move the moment it dies.
   const lifetime = applyLifetime(str(data, 'lifetime'), Date.now(), options.initial ?? {});

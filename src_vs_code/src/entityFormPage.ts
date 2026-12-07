@@ -84,7 +84,7 @@ import {
   lifetimeId,
 } from './entityExpiry';
 import { SCRIPT_LANGUAGES } from './scriptRender';
-import { BindableField } from './envBinding';
+import { BindableField, nameRefusal } from './envBinding';
 import { fileAccept, imageAccept } from './attachment';
 import {
   DB_TYPES,
@@ -236,6 +236,7 @@ function envRow(field: BindableField, d: EntityMetadata | undefined): string {
            style="margin-left:8px; ${bound === undefined ? 'display:none;' : ''}"
            value="${escapeHtml(value)}" placeholder="ENV_NAME">
   </div>
+  ${bound !== undefined && nameRefusal(bound, field) !== undefined ? `<p class="hint refusedBinding">This stored name is REFUSED and is not set in any terminal: ${escapeHtml(nameRefusal(bound, field) ?? '')} It stays stored until you rename or remove it.</p>` : ''}
   <p class="hint">${ENV_ROW_HINT}</p>
   <hr class="fieldDivider">`;
 }
