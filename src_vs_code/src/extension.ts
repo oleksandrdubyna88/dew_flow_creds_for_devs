@@ -823,8 +823,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
 
-  const shownTree = { query: () => provider.searchQuery, childrenOf: (accountId: string, parent: TreeNode | null) => provider.shownChildrenOf(accountId, parent) };
-  registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree });
+  registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
 
   registerPinCommands({ register, storage, refresh: () => mutated() });
 
