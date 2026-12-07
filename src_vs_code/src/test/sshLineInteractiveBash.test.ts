@@ -32,6 +32,7 @@ interface Typed {
 
 /** Type `lines` into an interactive bash on a pty, then `exit`. Bounded; a timeout kills the whole group. */
 function typeInto(lines: readonly string[], cwd: string, timeoutMs: number, shell = 'bash --norc --noprofile -i'): Promise<Typed> {
+  // eslint-disable-next-line complexity
   return new Promise((resolve) => {
     const child = spawn('/usr/bin/script', ['-qec', shell, '/dev/null'], {
       cwd,

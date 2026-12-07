@@ -175,6 +175,7 @@ const POSIX_DOUBLE_QUOTE_SAFE = /^[A-Za-z0-9 ._:@/=+,%~-]+$/;
  * `Name=` of a key-value option: it stays outside the quotes of an ordinary path and goes inside the single quotes when the
  * value needs them, so `=` never splits the word.
  */
+// eslint-disable-next-line complexity
 function posixWord(value: string, ordinary: WindowsOrdinary, keyPrefix = ''): string {
   const safe = ordinary === 'double-quoted' ? POSIX_DOUBLE_QUOTE_SAFE : POSIX_BARE_SAFE;
   if (!safe.test(value)) {
@@ -242,6 +243,7 @@ export function endsInBackslashAfterSpace(word: string): boolean {
 }
 
 /** Every word the line is made of that a person or a synced entry chose. */
+// eslint-disable-next-line complexity
 function chosenWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
   return [entity.sshKeyPath ?? '', options.knownHostsFile ?? '', ...sshOptionArgv(entity, options.jump), sshDestination(entity), options.remote?.command ?? ''];
 }

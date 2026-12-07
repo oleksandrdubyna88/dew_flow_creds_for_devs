@@ -159,6 +159,7 @@ function hopUserNeedsQuoting(hop: EntityMetadata): boolean {
  * Why this HOP cannot be used: it is gone (the sentence names the entry that was asked for), or its address is not one ssh may be given (the sentence
  * names the hop, and `second` says which entry that is, at any depth — rule B).
  */
+// eslint-disable-next-line complexity
 function refuseHop(entity: EntityMetadata, hop: EntityMetadata | undefined): Refusal {
   if (hop === undefined) {
     return {

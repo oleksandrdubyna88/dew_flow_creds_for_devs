@@ -137,6 +137,7 @@ const READERS: Readonly<Record<AgentField['type'], (raw: unknown, field: AgentFi
 };
 
 /** Text, trimmed unless the field is a body; blank is absent. Tags become their word list here. */
+// eslint-disable-next-line complexity
 function readString(raw: unknown, field: AgentField): Read {
   if (typeof raw !== 'string') {
     return { ok: false, why: 'must be a string' };

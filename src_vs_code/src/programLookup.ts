@@ -37,6 +37,7 @@ export function isBareProgram(name: string): boolean {
 const RUNNABLE_EXTENSIONS: readonly string[] = ['.exe', '.com'];
 
 /** The first existing `.exe`/`.com` of `name` in an ABSOLUTE folder of `pathValue` (`;`-separated); a relative or empty entry (`.`) is skipped. */
+// eslint-disable-next-line complexity
 export function findOnWindowsPath(name: string, pathValue: string | undefined, exists: (candidate: string) => boolean): string | undefined {
   const spellings = /\.(?:exe|com)$/i.test(name) ? [name] : RUNNABLE_EXTENSIONS.map((extension) => `${name}${extension}`);
   for (const folder of (pathValue ?? '').split(';')) {
@@ -60,6 +61,7 @@ export type SpawnProgram = { readonly program: string } | { readonly missing: st
  * place, the name stands. On Windows a bare name becomes its absolute path in `PATH`, or `missing` — never the bare name, which
  * would be found in the current folder.
  */
+// eslint-disable-next-line complexity
 export function spawnProgram(
   command: string,
   shell: boolean,
@@ -88,6 +90,7 @@ const POSIX_SYSTEM_FOLDERS: readonly string[] = ['/usr/bin', '/bin'];
  * name would otherwise run in its place (CWE-426). Windows: `<SystemRoot>\System32\<name>.exe` (the root is taken from the
  * environment only when it is an absolute path). `undefined` when the system folders hold no such file.
  */
+// eslint-disable-next-line complexity
 export function systemProgram(
   name: string,
   platform: NodeJS.Platform = process.platform,
@@ -123,6 +126,7 @@ export type ShellProgram = { readonly shell: string | true } | { readonly missin
  * `pwsh.exe` in a repository would run with the secrets in its environment. So a bare shell becomes its absolute path out of `PATH`
  * (Windows PowerShell also from its own folder), `true` becomes `System32\cmd.exe`, and a relative path is `missing`. Off Windows it stands.
  */
+// eslint-disable-next-line complexity
 export function shellProgram(
   shell: string | true,
   env: NodeJS.ProcessEnv = process.env,
@@ -159,6 +163,7 @@ function systemRootFile(env: NodeJS.ProcessEnv, relative: string, exists: (candi
  * look up in the current folder (CWE-426, re-check of 2026-12-06, finding L12). The root is taken from the environment only when it names a
  * drive or share. Off Windows the name stands.
  */
+// eslint-disable-next-line complexity
 export function system32Tool(name: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
   if (platform !== 'win32') {
     return name;

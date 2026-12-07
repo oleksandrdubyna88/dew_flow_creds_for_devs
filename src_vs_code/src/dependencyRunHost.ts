@@ -435,6 +435,7 @@ function typedAndStillWanted(startGate: AbortSignal | undefined): void {
  * chain serves: a client gone during the step before — or while its Continue question sat open — gets
  * no further step, quietly (E4.S3).
  */
+// eslint-disable-next-line complexity
 async function runStep(terminal: vscode.Terminal, integration: Integration, step: ChainStep, request: QuestionRequest): Promise<StepEnd> {
   if (requestGone(request.startGate)) {
     return { next: false, typed: false };

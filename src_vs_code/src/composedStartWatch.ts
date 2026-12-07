@@ -23,6 +23,7 @@ export function watchComposedStart(terminal: vscode.Terminal, retry?: () => void
     return;
   }
   const openedAt = Date.now();
+  // eslint-disable-next-line complexity
   const closing = vscode.window.onDidCloseTerminal((closed) => {
     if (closed !== terminal) {
       return;

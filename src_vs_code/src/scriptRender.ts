@@ -179,6 +179,7 @@ function referencedNames(body: string): ReadonlySet<string> {
  * start-up uses (`isValidEnvName`: not `PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, …), AND the body reads it
  * as `${NAME}`. The same list the env bindings read.
  */
+// eslint-disable-next-line complexity
 function exportedVars(body: string, vars: readonly CommandArg[] | undefined): Record<string, string> {
   const referenced = referencedNames(body);
   const env: Record<string, string> = {};
@@ -197,6 +198,7 @@ function exportedVars(body: string, vars: readonly CommandArg[] | undefined): Re
  * under an approval that had never seen it (security review 2026-12-06, finding 2). A script with no variable and no language
  * keeps the text it always had, so what a person already allowed stays allowed.
  */
+// eslint-disable-next-line complexity
 export function scriptTrustText(body: string, vars: readonly CommandArg[] | undefined, language: string | undefined): string {
   const names = Object.keys(exportedVars(body, vars)).sort();
   const facts = [

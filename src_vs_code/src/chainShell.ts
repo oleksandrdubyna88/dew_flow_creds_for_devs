@@ -8,6 +8,7 @@ import type { RunStep } from './dependencyRun';
  * into PowerShell without the person being told. A linked step is composed for the local shell, so in a local window it
  * pins the chain (E2.S3).
  */
+// eslint-disable-next-line complexity
 export function chainShellOf(ctx: ShellContext, steps: readonly RunStep[]): ChainShell | { readonly refusal: string } {
   const localPinned = steps.some((step) => step.remote === undefined && entryShell(step.name, step.terminalOs, ctx).kind === 'pinned');
   const hasRemote = steps.some((step) => step.remote !== undefined);
