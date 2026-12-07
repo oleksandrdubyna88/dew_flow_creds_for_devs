@@ -14,6 +14,9 @@ import {
 import { ENTITY_KINDS, EntityMetadata } from '../types';
 import { MCP_ASK_CHOICES, MCP_SWITCHES } from '../mcpSwitches';
 import type { EntityFormOptions } from '../entityFormPanel';
+import { MAX_WINDOW_MS } from '../allowWindows';
+import { ALLOW_WINDOW_MS } from '../agentConsent';
+import { SESSION_BIND_SINCE } from '../sshAgentProtocol';
 
 /**
  * The entity form's markup (audit A3, covering what A1's split produced).
@@ -725,4 +728,47 @@ test('the_form_hints_at_the_token_and_calls_the_wiring', () => {
   const script = formPageScript('test-nonce-value', undefined);
   assert.ok(script.includes('wirePreviewName();'), 'the name field is listened to');
   assert.equal(script.split('function updatePreview').length - 1, 1, 'one preview function, not a copy beside the moved one');
+});
+
+/** The hint paragraph under the forward-agent checkbox of an SSH entry's form, as HTML (the phrases read have no tags). */
+function forwardAgentHint(): string {
+  const html = renderHtml(options({ lockedKind: 'ssh' } as Partial<EntityFormOptions>));
+  const after = html.slice(html.indexOf('for="agentForward"'));
+  const hint = /<p class="hint">([\s\S]*?)<\/p>/.exec(after);
+  assert.ok(hint, 'a hint paragraph follows the forward-agent checkbox');
+  return hint[1];
+}
+
+test('the_forward_agent_hint_says_the_remote_host_can_sign_without_asking_inside_an_allow_window', () => {
+  // #259: the hint used to say every request "still asks you", which is false inside an allow window.
+  // The lengths are read from the constants the agent enforces, never retyped.
+  const hint = forwardAgentHint();
+  const minutes = ALLOW_WINDOW_MS / 60_000;
+  const hours = MAX_WINDOW_MS.login / 3_600_000;
+  assert.match(hint, /can ask your agent to sign/, 'names what the remote host can do');
+  assert.match(hint, /allow window/i, 'names the window as the exception');
+  assert.match(hint, /without asking/, 'says the window signs without a prompt');
+  assert.ok(hint.includes(`${minutes} minutes for any signature`), `the ${minutes}-minute window covers any signature`);
+  assert.ok(hint.includes(`${hours} hours for SSH logins`), `the ${hours}-hour window covers SSH logins`);
+});
+
+test('the_forward_agent_hint_says_a_longer_window_does_not_cover_a_request_marked_as_forwarded', () => {
+  // #271: the agent reads the mark `ssh` sends for agent forwarding, and a longer login window never covers such a request.
+  const hint = forwardAgentHint();
+  assert.ok(
+    hint.includes(`does not cover a request that OpenSSH ${SESSION_BIND_SINCE} or newer on this computer marked as forwarded`),
+    `the exclusion, and whose mark it rests on:\n${hint}`,
+  );
+  assert.equal(/up to \d+ hours for SSH logins\)\.<\/p>|signs without asking \(/.test(hint), false, 'the #259 sentence that put both windows in one bracket is gone');
+});
+
+test('the_forward_agent_hint_promises_no_more_than_the_mark_gives_it_names_what_carries_no_mark', () => {
+  // The plan round's finding 0: the exclusion is only for forwarding a cooperating client MARKED. What sends no mark
+  // is named, and the hint says a longer window still covers it.
+  const hint = forwardAgentHint();
+  for (const unmarked of ['older <code>ssh</code>', 'another client', '<code>ssh -R</code>', 'container mount', '<code>socat</code>']) {
+    assert.ok(hint.includes(unmarked), `names "${unmarked}":\n${hint}`);
+  }
+  assert.match(hint, /sends? no mark/, 'says why');
+  assert.match(hint, /longer window still covers/, 'and what follows from it');
 });

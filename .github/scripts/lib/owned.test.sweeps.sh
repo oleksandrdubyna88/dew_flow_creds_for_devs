@@ -25,8 +25,21 @@ age() { local p; for p in "$@"; do touch -t 200001010000 "$p"; done; }
 # NOT with "$BASH". On macOS "$BASH" is /bin/bash 3.2, which cannot parse janitor.sh:132 (a `case … esac` inside `$( )` inside `${…:-…}`:
 # "command substitution: line 132: syntax error"), while `bash` on the hosted macOS runner is Homebrew's bash 5. owned.sh itself stays
 # under "$BASH" (3.2 there): that is the point of this self-test. A `bash` older than 4 on PATH skips the janitor halves, visibly.
+# These cases are about claim FILES, so the janitor gets a `docker` that lists nothing (first on PATH). Without it the outcome
+# depends on the runner: some windows-latest images ship a docker CLI whose daemon is not running, its container listing fails,
+# and the janitor ends the whole run with "a listing failed — nothing was removed" (exit 1, nothing on stdout) — the
+# T13/T14 and T15 failures with an empty `would run:` (N21 / conventions F34; cause read on #429, run 47533769841).
+docker_shim_dir() { # prints a folder holding a `docker` that answers every listing with nothing and exit 0
+  local dir="$CTL/docker-shim"
+  if [ ! -x "$dir/docker" ]; then
+    mkdir -p "$dir" && printf '#!/bin/sh\nexit 0\n' > "$dir/docker" && chmod +x "$dir/docker"
+  fi
+  printf '%s' "$dir"
+}
 run_janitor() { # <root>; sets J_RC, files $CTL/janitor.out and .err
-  (cd "$repo" && JANITOR_MIN_AGE_MINUTES=10 TMPDIR="$1" bash "$janitor" --token creds > "$CTL/janitor.out" 2> "$CTL/janitor.err")
+  local shim
+  shim="$(docker_shim_dir)"
+  (cd "$repo" && PATH="$shim:$PATH" JANITOR_MIN_AGE_MINUTES=10 TMPDIR="$1" bash "$janitor" --token creds > "$CTL/janitor.out" 2> "$CTL/janitor.err")
   J_RC=$?
 }
 janitor_usable() { # <label>: 0 when `bash` on PATH can run the shared janitor (bash 4 or later); else a visible skip and 1
@@ -103,7 +116,12 @@ windows_listing() { # <label> <root> <entries to remain...>
   grep -q "not armed" "$CTL/janitor.err" && ok "$label the janitor says it is a dry run" || bad "$label dry run" "$(head -n 2 "$CTL/janitor.err")"
   local first="$1"
   if [ -O "$root/$first" ]; then
-    grep -q "would run: rm -f" "$CTL/janitor.out" && ok "$label the janitor names the removal it would do" || bad "$label would run" "$(cat "$CTL/janitor.out")"
+    # F34: a runner where this printed nothing left no cause behind, so a failure names the exit code, stderr (where the
+    # janitor writes its `skipped:` reasons and notices) and the claim's first line, not only the empty stdout.
+    # T15 passes the folder first and its claim second: the claim is the folder's `.owner` file then.
+    local claim_file="$root/$first"
+    if [ -d "$claim_file" ]; then claim_file="$claim_file.owner"; fi
+    grep -q "would run: rm -f" "$CTL/janitor.out" && ok "$label the janitor names the removal it would do" || bad "$label would run" "exit $J_RC; stdout [$(tr '\n' '|' < "$CTL/janitor.out")]; stderr [$(head -n 12 "$CTL/janitor.err" | tr '\n' '|')]; claim [$(head -n 1 "$claim_file" 2>/dev/null)]"
   else
     echo "$label F31: the claim belongs to another owner on this runner"
   fi

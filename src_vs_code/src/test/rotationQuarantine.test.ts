@@ -407,7 +407,7 @@ test('an entry protected again between the sweep\'s decision and its write: refu
 
 test('a protected entry\'s held value is left alone by the sweep — even while this window holds its PIN', async () => {
   const w = await plainWorld();
-  w.session.grantPin(ACCOUNT, ENTRY, PIN);
+  w.session.grantPin(ACCOUNT, ENTRY, PIN, w.session.pinEpoch());
 
   const released = await w.quarantine.releaseUnprotected(w.storage);
 
@@ -456,7 +456,7 @@ const V2 = 'mysql://app:ROTATED-again-4f1b@db-01.example.internal:3306/orders';
 
 test('another window seals a newer value between the release\'s check and its commit — the release writes nothing and keeps the item', async () => {
   const w = await plainWorld();
-  w.session.grantPin(ACCOUNT, ENTRY, PIN);
+  w.session.grantPin(ACCOUNT, ENTRY, PIN, w.session.pinEpoch());
   const editedMeanwhile: ReleaseProof = async (...args) => {
     const decided = await w.quarantine.AT_THE_DOOR(...args);
     // Another window's Edit lands while this one seals (scrypt, ~1 s, outside the lease).

@@ -112,13 +112,48 @@ export async function readKindsInto(
   }
 }
 
-/** Every map's entries into the keychain, kind by kind. */
-export async function storeSecretMaps(chest: SecretChest, accountId: string, maps: SecretMaps): Promise<void> {
+/** Told, right after the fact, that an entity's private-key slot was written or deleted (#257). */
+export type KeySlotWritten = (entityId: string) => void;
+
+/**
+ * Every map's entries into the keychain, kind by kind — the values that DIFFER from what is stored, and no others (#257).
+ *
+ * <p>A sync apply used to rewrite every slot, which told every other window of the profile that every slot had changed and
+ * left the SSH agent no way to tell a key that was replaced from one that was not. `onKeySlot` hears each private-key slot
+ * the moment it is written.</p>
+ */
+export async function storeSecretMaps(chest: SecretChest, accountId: string, maps: SecretMaps, onKeySlot: KeySlotWritten): Promise<void> {
   for (const kind of SECRET_KINDS) {
-    for (const [entityId, value] of Object.entries(maps[kind.bundleKey])) {
-      await chest.store(kind.key(accountId, entityId), value);
+    await storeKind(chest, (entityId) => kind.key(accountId, entityId), maps[kind.bundleKey], tellFor(kind.bundleKey, onKeySlot));
+  }
+}
+
+/**
+ * One kind's values into the keychain. The kind `tell` is given for (the private key) is compared first and stored only when
+ * it differs, and `tell` hears each one written; every other kind is stored as it always was, with no read before the write.
+ */
+async function storeKind(chest: SecretChest, keyOf: (entityId: string) => string, values: Record<string, string>, tell: KeySlotWritten | undefined): Promise<void> {
+  for (const [entityId, value] of Object.entries(values)) {
+    if (tell === undefined) {
+      await chest.store(keyOf(entityId), value);
+    } else if (await storeIfChanged(chest, keyOf(entityId), value)) {
+      tell(entityId);
     }
   }
+}
+
+/** Only the private-key kind is told to the agent. */
+function tellFor(bundleKey: SecretMapKey, onKeySlot: KeySlotWritten): KeySlotWritten | undefined {
+  return bundleKey === 'privateKeys' ? onKeySlot : undefined;
+}
+
+/** Store the value unless the keychain holds exactly it; whether it was written. */
+async function storeIfChanged(chest: SecretChest, key: string, value: string): Promise<boolean> {
+  if ((await chest.get(key)) === value) {
+    return false;
+  }
+  await chest.store(key, value);
+  return true;
 }
 
 /** The kinds the incoming maps do not carry for this entity are gone from the keychain. */
@@ -127,12 +162,23 @@ export async function dropAbsentKinds(
   accountId: string,
   entityId: string,
   maps: SecretMaps,
+  onKeySlot: KeySlotWritten,
 ): Promise<void> {
   for (const kind of SECRET_KINDS) {
     if (maps[kind.bundleKey][entityId] === undefined) {
-      await chest.delete(kind.key(accountId, entityId));
+      await dropOne(chest, kind.key(accountId, entityId), entityId, tellFor(kind.bundleKey, onKeySlot));
     }
   }
+}
+
+/**
+ * Delete one slot, with no read of it. For the private-key kind (`tell` given) every completed deletion is told, whatever the
+ * slot held: a read of the old value that began before the delete landed — also one that began after another window stored a
+ * key the apply never saw — must end stale (#257).
+ */
+async function dropOne(chest: SecretChest, key: string, entityId: string, tell: KeySlotWritten | undefined): Promise<void> {
+  await chest.delete(key);
+  tell?.(entityId);
 }
 
 /**
@@ -174,9 +220,10 @@ export async function dropVanishedSecrets(
   accountId: string,
   entityIds: readonly string[],
   maps: SecretMaps,
+  onKeySlot: KeySlotWritten,
 ): Promise<void> {
   for (const id of entityIds) {
-    await dropAbsentKinds(chest, accountId, id, maps);
+    await dropAbsentKinds(chest, accountId, id, maps, onKeySlot);
     // As it has always been: the kept versions go with the attachment map's silence.
     if (maps.attachments[id] === undefined) {
       await chest.delete(historySecretKey(accountId, id));

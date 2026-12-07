@@ -220,3 +220,33 @@ test('the menu offers Ask for Every Use Again exactly while a window is open —
     assert.equal(pattern.test(without), false, `${item.group} is offered with no window open: ${without}`);
   }
 });
+
+// ---- a key whose prompts are paused (#260, coai code round finding 1) ----------------------------------------------
+
+test(':promptspaused only while the key is paused, and on a key row alone', () => {
+  assert.match(entityContextValue(KEY, false, false, false, false, false, false, true), /:agenton:promptspaused(:|$)/);
+  assert.equal(entityContextValue(KEY, false, false, false, false, false, false, false).includes(':promptspaused'), false);
+  assert.equal(entityContextValue(KEY, false).includes(':promptspaused'), false, 'the default is not paused');
+  assert.match(entityContextValue(KEY, false, false, false, false, true, false, true), /:agenton:signwindow:promptspaused(:|$)/, 'both: a window and a pause');
+  assert.equal(entityContextValue(SSH, false, false, false, false, false, false, true).includes(':promptspaused'), false);
+});
+
+test('a paused key says so in its description, after a window', () => {
+  const node = { id: 'k', name: 'k', type: 'entity', details: KEY } as unknown as Parameters<typeof entityDescription>[0];
+  assert.equal(entityDescription(node, 0, '', '', true), 'prompts paused');
+  assert.equal(entityDescription(node, 0, '', 'signs without asking until 12:10', true), 'signs without asking until 12:10  ·  prompts paused');
+  assert.equal(entityDescription(node, 0, '', ''), '', 'the default says nothing');
+});
+
+test('the menu offers Resume SSH Agent Prompts exactly while the key is paused, and the palette always', () => {
+  const items = manifest.contributes.menus['view/item/context'].filter((m) => m.command === 'credSshManager.resumeAgentPrompts');
+  assert.deepEqual(items.map((m) => m.group), ['2_actions@13'], 'one menu entry');
+  const paused = entityContextValue(KEY, false, false, false, false, false, false, true);
+  const asking = entityContextValue(KEY, false, false, false, false, true, false, false);
+  for (const item of items) {
+    assert.equal(viewItemPattern(item.when).test(paused), true, paused);
+    assert.equal(viewItemPattern(item.when).test(asking), false, asking);
+  }
+  const palette = manifest.contributes.menus.commandPalette.filter((m) => m.command === 'credSshManager.resumeAgentPrompts');
+  assert.deepEqual(palette, [], 'not hidden from the Command Palette');
+});

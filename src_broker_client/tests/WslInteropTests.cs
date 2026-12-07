@@ -82,6 +82,12 @@ public class WslInteropTests
             .Should().BeTrue();
     }
 
+    /// <summary>
+    /// The CLI's bridge with no pointer rung: these tests are about the variable and the bare name, and the real
+    /// rung would read the pointer file of whoever runs them (WindowsPointerTests covers the rung).
+    /// </summary>
+    private static readonly WindowsBridge CredsWithoutAPointer = WslInterop.Creds with { Pointer = null };
+
     [Fact]
     public void The_binary_defaults_to_the_interop_path_and_honours_an_override()
     {
@@ -89,7 +95,7 @@ public class WslInteropTests
         try
         {
             Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, null);
-            WslInterop.Creds.WindowsBinary().Should().Be("creds.exe");
+            CredsWithoutAPointer.WindowsBinary().Should().Be("creds.exe");
 
             Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, "/mnt/c/tools/creds.exe");
             WslInterop.Creds.WindowsBinary().Should().Be("/mnt/c/tools/creds.exe");
@@ -107,7 +113,7 @@ public class WslInteropTests
         try
         {
             Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, "");
-            WslInterop.Creds.WindowsBinary().Should().Be("creds.exe");
+            CredsWithoutAPointer.WindowsBinary().Should().Be("creds.exe");
         }
         finally
         {
@@ -177,6 +183,53 @@ public class WslInteropTests
 
         bridge.RelayWithInput(args, "needle-7f3a\n").Should().Be(0);
         bridge.RelayWithInput(args, "haystack\n").Should().NotBe(0);
+    }
+
+    [Fact]
+    public void A_creds_exe_that_cannot_start_is_told_where_the_extension_keeps_it()
+    {
+        // Issue #196: "Install `creds` (terminal CLI)…" puts creds.exe in the extension's own storage, not on the
+        // PATH, so "put it on the PATH" sent people the wrong way. The sentence names that place and the variable.
+        var message = WslInterop.CredsCouldNotStart("No such file or directory");
+
+        message.Should().Contain("(No such file or directory)", "the launcher's own reason stays");
+        message.Should().Contain("globalStorage", "the extension keeps creds.exe in its storage");
+        message.Should().Contain("remsoftdev.creds-for-devs", "the folder is named by the extension's id");
+        message.Should().Contain("Install `creds` (terminal CLI)…", "the button is named as the menu shows it");
+        message.Should().Contain(WslInterop.BinaryOverrideVariable, "the cure is named by the constant");
+        message.Should().Contain("wslpath", "the path is translated for WSL, never typed as /mnt/c");
+    }
+
+    [Fact]
+    public void A_creds_exe_that_cannot_start_is_told_about_the_pointer_file_first()
+    {
+        // The pointer is the road that needs no variable in anyone's environment and no root: the sentence leads with
+        // it and carries the one line that writes it — the SAME text the tests run, not a description of it.
+        var message = WslInterop.CredsCouldNotStart("No such file or directory");
+
+        message.Should().Contain(WindowsPointer.Marker, "the pointer file is named");
+        message.Should().Contain(WindowsPointer.SetupCommand, "the line that writes it is given whole");
+        message.Should().Contain("it asks for the Windows path of creds.exe", "the path is typed at the line's prompt, as data");
+        message.Should().NotContain("in the quotes", "nobody is told to put a path inside the line: a path with an apostrophe would end the quotes");
+        message.IndexOf(WindowsPointer.FileName, StringComparison.Ordinal).Should().BeLessThan(
+            message.IndexOf(WslInterop.BinaryOverrideVariable, StringComparison.Ordinal),
+            "the pointer comes before the variable");
+    }
+
+    [Fact]
+    public void The_could_not_start_sentence_never_prints_the_override_value()
+    {
+        // The override's value is a person's path; an environment value is never logged (see WindowsBridge).
+        var previous = Environment.GetEnvironmentVariable(WslInterop.BinaryOverrideVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, "/opt/override-7f3a/creds.exe");
+            WslInterop.CredsCouldNotStart("boom").Should().NotContain("override-7f3a");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(WslInterop.BinaryOverrideVariable, previous);
+        }
     }
 
     [Fact]

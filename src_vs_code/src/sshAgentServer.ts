@@ -5,6 +5,7 @@ import {
   FrameReader,
   SSH_AGENTC_REQUEST_IDENTITIES,
   SSH_AGENTC_SIGN_REQUEST,
+  SignOrigin,
   SignPurpose,
   SignRequest,
   decodeSignRequest,
@@ -13,6 +14,7 @@ import {
   encodeFrame,
   encodeIdentitiesAnswer,
   encodeSignResponse,
+  originAfter,
 } from './sshAgentProtocol';
 import { describeError } from './describeError';
 
@@ -48,13 +50,26 @@ export interface AgentKey {
   sign(data: Buffer, flags: number): Buffer | undefined;
 }
 
+/**
+ * A gate's yes to ONE request (#270): an object the gate made for it. The server understands nothing of it — it holds
+ * it across its own awaits and hands the very same object back at the last check.
+ */
+export type SignApproval = object;
+
+/** Only an object is an approval: a gate that answers `true`, a number or `null` named no request the last check could know again. */
+function isApproval(answer: unknown): answer is SignApproval {
+  return typeof answer === 'object' && answer !== null;
+}
+
 export interface SshAgentServerOptions {
   /** Unix socket path, or `\\.\pipe\…` on Windows. */
   socketPath: string;
   /** The keys to serve, re-read on every request so an unload takes effect immediately. */
   keys(): AgentKey[];
   /**
-   * Ask the human. `false` refuses this one signature; it is asked EVERY time it returns false. `signal` aborts when
+   * Ask the human. The yes is an APPROVAL — an object the gate made for this one request, handed back to it unchanged
+   * at the last check (`stillAllowed`); `undefined` refuses this one signature, and it is asked EVERY time. Anything
+   * that is not an object is a refusal too. `signal` aborts when
    * the connection the request came in on closes: a program that has gone away must not keep a prompt in the
    * queue, or be shown one (#197, E2.3).
    *
@@ -63,8 +78,19 @@ export interface SshAgentServerOptions {
    * means the legacy SHA-1 signature (`ssh-rsa`); Ed25519 and ECDSA ignore them. The gate needs them to tell a SHA-1
    * login from a SHA-2 one: ask `signsWithSha1(keyType, flags)` (`sshAgentSign.ts`), never the bits directly, so the
    * answer is the signer's own (#197, E3.3).
+   *
+   * `origin` is what the connection's marks said when the request arrived (#271, `SignOrigin`). REQUIRED on purpose: a
+   * caller that left it out would read as "not forwarded", and a long window would cover the request.
    */
-  confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number): Promise<boolean>;
+  confirm(key: AgentKey, purpose: SignPurpose, data: Buffer, signal: AbortSignal, flags: number, origin: SignOrigin): Promise<SignApproval | undefined>;
+  /**
+   * The gate's LAST CHECK (#270), asked synchronously after `confirm` said yes and after every `await`, as the last
+   * thing before the signature: may this request — `approval` is the very object `confirm` returned for it — still be
+   * signed? `false` when a window had covered it and a lock, in this VS Code window or another, was published before
+   * this check. A request that has passed it may still complete. Optional: a server with no such gate signs what
+   * `confirm` allowed.
+   */
+  stillAllowed?(key: AgentKey, approval: SignApproval): boolean;
   /** One line per request, for the audit channel. */
   log(message: string): void;
 }
@@ -89,6 +115,27 @@ export function agentSocketPath(storageDir: string, platform: NodeJS.Platform, p
  */
 export const MAX_PIPELINED_REPLIES = 32;
 
+/** A connection that sent no bind: what every connection is until its client says otherwise (#271). */
+const NO_MARK: SignOrigin = 'unmarked';
+
+/** What one frame brought with it when it arrived: whose program it is, and what its connection's marks said. */
+interface Arrival {
+  /** Aborts when the connection closes. */
+  readonly signal: AbortSignal;
+  readonly origin: SignOrigin;
+  /** Set on a frame that turned its connection into a forwarded or an unreadable one: the line the log gets for it. */
+  readonly marked: string | undefined;
+}
+
+/**
+ * Said once per connection for each mark it comes to carry: a long window never covers what such a connection asks.
+ * A connection that only became `bound` (a bind for a login of the client's own) is not worth a line.
+ */
+const MARK_LINES: ReadonlyMap<SignOrigin, string> = new Map<SignOrigin, string>([
+  ['forwarded', 'a connection was marked as forwarded by its ssh client (agent forwarding)'],
+  ['unreadable', 'a connection sent a bind that could not be read — no long window covers its requests'],
+]);
+
 /**
  * One client connection: the signal that says its program has gone, and the replies still owed to it. Frames are
  * dispatched at once (two prompts on one socket open together), but a client matches replies to requests by
@@ -102,7 +149,25 @@ class Connection {
 
   private outstanding = 0;
 
+  private marks: SignOrigin = NO_MARK;
+
   constructor(readonly socket: net.Socket) {}
+
+  /** What this connection's marks say now (#271) — the origin of a request that arrives at this moment. */
+  get origin(): SignOrigin {
+    return this.marks;
+  }
+
+  /**
+   * Take note of one frame, synchronously and BEFORE it is dispatched, so the frame behind a bind in the same chunk
+   * already has the bind's origin. Returns the log's line for a frame that CHANGED this connection's origin to one the
+   * log names (forwarded, or unreadable), and `undefined` for every other frame.
+   */
+  note(frame: Buffer): string | undefined {
+    const before = this.marks;
+    this.marks = originAfter(before, frame);
+    return this.marks === before ? undefined : MARK_LINES.get(this.marks);
+  }
 
   /** Too many replies are held behind one that is not ready: the connection is flooding, not asking. */
   get full(): boolean {
@@ -196,23 +261,33 @@ export class SshAgentServer {
   }
 
   private dispatch(frame: Buffer, connection: Connection): void {
+    // The mark is taken here, synchronously, and the origin read with it: a request is given the origin of the
+    // moment it ARRIVED, and neither a log sink nor a prompt stands between a bind and the frame behind it (#271).
+    const marked = connection.note(frame);
+    const arrival: Arrival = { signal: connection.client.signal, origin: connection.origin, marked };
     // Caught where it is DISPATCHED: a rejection behind a held reply must never be unhandled, and must not stop
     // the replies after it.
-    const answer = this.handle(frame, connection.client.signal).catch((error: unknown) => this.failed(error));
+    const answer = this.handle(frame, arrival).catch((error: unknown) => this.failed(error));
     connection.reply(answer, (reply) => this.write(connection.socket, reply));
   }
 
   /** The reply to one frame; the caller writes it, in order. */
-  private async handle(frame: Buffer, signal: AbortSignal): Promise<Buffer> {
+  private async handle(frame: Buffer, arrival: Arrival): Promise<Buffer> {
+    if (arrival.marked !== undefined) {
+      // Inside the async chain, like every line of a request: a sink that throws becomes this frame's FAILURE.
+      this.options.log(arrival.marked);
+    }
     if (frame[0] === SSH_AGENTC_REQUEST_IDENTITIES) {
       return encodeIdentitiesAnswer(this.options.keys().map((k) => k.identity));
     }
     if (frame[0] !== SSH_AGENTC_SIGN_REQUEST) {
       // Everything else — add, remove, lock, extensions. A read-only agent by construction:
-      // nothing a client sends can change what it serves.
+      // nothing a client sends can change what it serves. That includes the bind (#271): it is READ (`Connection.note`)
+      // and still answered FAILURE, as before — an OpenSSH client only notes the refusal at debug level and goes on
+      // (question Q3 of the plan: this is the place its default lives; SUCCESS would need the signature verified).
       return encodeFailure();
     }
-    return this.answerSign(frame, signal);
+    return this.answerSign(frame, arrival);
   }
 
   /** A request the agent could not answer (a gate that threw): FAILURE, and the reason in the log. */
@@ -221,7 +296,7 @@ export class SshAgentServer {
   }
 
   /** Resolve a SIGN_REQUEST to its reply — the signature blob, or FAILURE with a reason logged. */
-  private async answerSign(frame: Buffer, signal: AbortSignal): Promise<Buffer> {
+  private async answerSign(frame: Buffer, arrival: Arrival): Promise<Buffer> {
     const request = decodeSignRequest(frame);
     // A malformed request, or a client offering a key we no longer hold — the normal way a
     // client walks the identities it knows about. Refuse quietly, without a dialog.
@@ -229,12 +304,12 @@ export class SshAgentServer {
     if (key === undefined || request === undefined) {
       return encodeFailure();
     }
-    return this.confirmAndSign(key, request, signal);
+    return this.confirmAndSign(key, request, arrival);
   }
 
-  private async confirmAndSign(key: AgentKey, request: SignRequest, signal: AbortSignal): Promise<Buffer> {
-    const allowed = await this.options.confirm(key, describeSignRequest(request.data, request.publicBlob), request.data, signal, request.flags);
-    if (!allowed) {
+  private async confirmAndSign(key: AgentKey, request: SignRequest, { signal, origin }: Arrival): Promise<Buffer> {
+    const approval: unknown = await this.options.confirm(key, describeSignRequest(request.data, request.publicBlob), request.data, signal, request.flags, origin);
+    if (!isApproval(approval)) {
       return this.refused(`REFUSED a signature with "${key.name}"`);
     }
     // The prompt can stay open for minutes, and the key may have been removed or replaced meanwhile. An
@@ -242,6 +317,23 @@ export class SshAgentServer {
     // so a key re-loaded with identical bytes is refused too (#197, I1/I2).
     if (!this.options.keys().includes(key)) {
       return this.refused(`REFUSED a signature with "${key.name}" — the key was removed or replaced while its prompt was open`);
+    }
+    return this.signUnlessLocked(key, request, approval);
+  }
+
+  /**
+   * The gate's last check, then the signature (#270). A request that has NOT passed the last check when a lock is
+   * published is refused; one that has already passed it may still complete.
+   *
+   * <p>Nothing of THIS window runs between the two — no `await`, no timer, no other request. Another VS Code window is
+   * another process: it can publish its lock after the check and before or during `key.sign`, and that signature is
+   * still made. No lock across processes is built for it, and no time is promised for the gap. The same was always
+   * true of a lock in one window and a signature already being made. `sshAgentLastCheck.test.ts` scans the road from
+   * here to `crypto.sign` for anything that would let this window run something in between.</p>
+   */
+  private signUnlessLocked(key: AgentKey, request: SignRequest, approval: SignApproval): Buffer {
+    if (this.options.stillAllowed?.(key, approval) === false) {
+      return this.refused(`REFUSED a signature with "${key.name}" — the vault was locked before the signature was made`);
     }
     return this.signed(key, request.data, request.flags);
   }

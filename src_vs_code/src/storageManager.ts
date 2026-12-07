@@ -5,7 +5,9 @@
 import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
-import { quarantineUnsafeIds } from './idQuarantine';
+import { rememberedQuarantine } from './idQuarantine';
+import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, REMOVAL_FAILED, WHOLE_PROFILE } from './profileChanges';
+import { ForeignTreeWrites } from './foreignTreeWrites';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
 import { EscrowShareWrap } from './orgEscrowShareWrap';
@@ -34,7 +36,7 @@ import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys
 import { BackupBundle, EntityMetadata, StoredAccount, TreeNode, isStoredAccount, isTreeNode, withOwnId } from './types';
 import { EntityFields, serializeFields } from './entityFields';
 import { SecondValues, serializeSecondValues } from './secondValues';
-import { horizonKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
+import { horizonKey, lastPushKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
 
 const ACCOUNTS_KEY = 'credSshManager.accounts';
 /** Account ids that already received their one-time default folder set. */
@@ -45,9 +47,6 @@ const METADATA_KEY_SLOT = 'credSshManager.metadataKey';
 
 const DEVICE_ID_KEY = 'credSshManager.deviceId';
 const DEVICE_SEQ_KEY = 'credSshManager.deviceSeq';
-
-/** Per account: the id an imported entity ARRIVED with -> the id it was given here. */
-const IMPORTED_IDS_KEY = 'credSshManager.importedIds';
 
 /** Work started and not yet finished — LOCAL, never synced. See `pendingCleanup.ts`. */
 const PENDING_KEY = 'credSshManager.pendingCleanup';
@@ -115,8 +114,8 @@ export class StorageManager implements vscode.Disposable {
   private readonly mutations = new Map<string, number>();
   /** Bumped on every SecretStorage change event — including another window's writes. */
   private secretsEpoch = 0;
-  /** The memento values `changeToken` last saw for each profile, to notice a foreign write. */
-  private readonly seenRefs = new Map<string, readonly unknown[]>();
+  /** The tree writes of other windows, found by `catchUpWithOtherWindows` (and so by `changeToken`). */
+  private readonly foreign = new ForeignTreeWrites((key) => this.globalState.get<unknown>(key));
   private readonly secretsListener: vscode.Disposable;
 
   constructor(
@@ -128,13 +127,21 @@ export class StorageManager implements vscode.Disposable {
     this.writes = leasedWrites(lockDir);
     this.heldRotations = quarantineStore(secrets, globalState, this.writes);
     // A password written by another window of this profile lands in the keychain without passing through this instance; the change event is the only way to learn of it.
-    this.secretsListener = secrets.onDidChange(() => {
+    this.secretsListener = secrets.onDidChange((event?: { key?: string }) => {
       this.secretsEpoch += 1;
+      this.changes.emit({ secretKey: event?.key });
     });
   }
 
   dispose(): void {
     this.secretsListener.dispose();
+  }
+
+  private readonly changes = new ProfileChanges();
+
+  /** Told after every local write of a profile, and of a keychain slot another window wrote — `profileChanges.ts`. */
+  onDidChangeProfile(listener: ProfileListener, onFault: FaultReporter): () => void {
+    return this.changes.on(listener, onFault);
   }
 
   // ---------- metadata sealing (audit 2026-08-25, B8) ----------
@@ -225,19 +232,19 @@ export class StorageManager implements vscode.Disposable {
    * the snapshot.</p>
    */
   changeToken(accountId: string): string {
-    const refs = [nodesKey, tombstonesKey, horizonKey].map((key) =>
-      this.globalState.get<unknown>(key(accountId)),
-    );
-    const seen = this.seenRefs.get(accountId);
-    if (seen === undefined || refs.some((ref, i) => ref !== seen[i])) {
-      this.seenRefs.set(accountId, refs);
-      this.touch(accountId);
-    }
+    this.catchUpWithOtherWindows([], [accountId]);
     return `${this.mutations.get(accountId) ?? 0}.${this.secretsEpoch}`;
   }
 
-  private touch(accountId: string): void {
+  /** What other windows wrote (to `only` these trees, or all) or removed (also the accounts in `also`), told now as `foreign` changes (#439). */
+  catchUpWithOtherWindows(also: readonly string[] = [], only?: readonly string[]): void {
+    this.foreign.look(this.getAccounts().map((account) => account.accountId), also, only).forEach(([id, scope]) => this.touch(id, scope));
+  }
+
+  /** THE one road every local write of a profile ends in: it moves the change token and tells the subscribers. */
+  private touch(accountId: string, scope: ProfileScope = {}): void {
     this.mutations.set(accountId, (this.mutations.get(accountId) ?? 0) + 1);
+    this.changes.emit({ accountId, ...scope });
   }
 
   // ---------- account profiles ----------
@@ -309,9 +316,9 @@ export class StorageManager implements vscode.Disposable {
     return true;
   }
 
-  /** Mark, unlist, wipe, unmark — the order and its reasoning are in `accountRemoval.ts`. */
+  /** Mark, unlist, wipe, unmark — the order and its reasoning are in `accountRemoval.ts`; a failure part-way is told before it is thrown (#446). */
   async removeAccount(accountId: string): Promise<void> {
-    await this.writes.run(() => removeWithIntent(this.cleanupPort(), accountId, () => this.unlistAccount(accountId)));
+    await this.writes.run(() => removeWithIntent(this.cleanupPort(), accountId, () => this.unlistAccount(accountId))).catch((error: unknown) => { this.touch(accountId, REMOVAL_FAILED); throw error; });
     this.touch(accountId);
   }
 
@@ -345,28 +352,29 @@ export class StorageManager implements vscode.Disposable {
     for (const node of this.getNodes(accountId).filter((n) => n.type === 'entity')) {
       await this.forgetEntitySecrets(accountId, node.id);
     }
-    for (const key of [nodesKey, tombstonesKey, horizonKey]) {
+    for (const key of [nodesKey, tombstonesKey, horizonKey, lastPushKey]) {
       await this.globalState.update(key(accountId), undefined);
     }
+    this.touch(accountId, WHOLE_PROFILE); // a removal a killed window left half-done ends here too, and the agent hears it (#257)
   }
 
   /** Delete one key and mark the profile changed — the three lines every `deleteX` was. */
-  private async dropSecret(key: string, accountId: string): Promise<void> {
+  private async dropSecret(key: string, accountId: string, scope?: ProfileScope): Promise<void> {
     await this.secrets.delete(key);
-    this.touch(accountId);
+    this.touch(accountId, scope);
   }
 
   /**
    * Store a value, or DELETE when there is none — the shape six secret kinds share. `setPassword` is
    * the one that does NOT (nothing means KEEP); its own comment and `writeOrderPaths.test.ts` say so.
    */
-  private async putSecret(key: string, accountId: string, value: string | undefined): Promise<void> {
+  private async putSecret(key: string, accountId: string, value: string | undefined, scope?: ProfileScope): Promise<void> {
     if (value === undefined || value.length === 0) {
       await this.secrets.delete(key);
     } else {
       await this.secrets.store(key, value);
     }
-    this.touch(accountId);
+    this.touch(accountId, scope);
   }
 
   /** Every keychain key this entity owns (its held rotation too), gone — safe for a failed CREATE: the id is new. */
@@ -729,11 +737,11 @@ export class StorageManager implements vscode.Disposable {
   }
 
   setPrivateKey(accountId: string, entityId: string, content: StoredSecret): Promise<void> {
-    return this.putSecret(privateKeySecretKey(accountId, entityId), accountId, carried(content));
+    return this.putSecret(privateKeySecretKey(accountId, entityId), accountId, carried(content), { entityId });
   }
 
   deletePrivateKey(accountId: string, entityId: string): Promise<void> {
-    return this.dropSecret(privateKeySecretKey(accountId, entityId), accountId);
+    return this.dropSecret(privateKeySecretKey(accountId, entityId), accountId, { entityId });
   }
 
   // ---------- VPN configs (SecretStorage, tenant-scoped) ----------
@@ -933,18 +941,25 @@ export class StorageManager implements vscode.Disposable {
     return this.writes.run(() => this.applyBundle(accountId, incoming));
   }
 
-  private async applyBundle(accountId: string, incoming: BackupBundle): Promise<void> {
+  private applyBundle(accountId: string, incoming: BackupBundle): Promise<void> {
+    this.touch(accountId, APPLY_BEGINS); // before the first write: a key re-read in this account waits for the end (#257)
+    // However it ended: whoever serves a key checks the tree as it now is, and reads a replaced key with the details it left (#257).
+    return this.applyChecked(accountId, incoming).finally(() => this.touch(accountId, APPLY_ENDED));
+  }
+
+  private async applyChecked(accountId: string, incoming: BackupBundle): Promise<void> {
     // The trust boundary. Every id in this bundle came from OUTSIDE — a restored backup file,
     // or whatever can write the sync location — and an id is concatenated into a SecretStorage
     // key and into a file name. One that could break either is renamed before it enters the
     // vault; an ordinary uuid is passed through untouched, which is what keeps a sync cycle
     // from renaming a whole tree every time it runs.
-    const bundle = await this.quarantine(accountId, incoming);
+    const bundle = await rememberedQuarantine(this.globalState, accountId, incoming, () => StorageManager.newId());
     const maps = secretMapsOf(bundle);
     // Rule A applied to a restore (`orphanSweep.ts`); this path had it backwards in BOTH halves.
     // Vanished ids come from the OLD tree, which after `saveNodes` is no longer there to iterate.
     const before = this.getNodes(accountId).filter((n) => n.type === 'entity').map((n) => n.id);
-    await storeSecretMaps(this.secrets, accountId, maps);
+    const keySlot = (entityId: string): void => this.touch(accountId, { entityId }); // each private-key slot, the moment it is written (#257)
+    await storeSecretMaps(this.secrets, accountId, maps, keySlot);
     // Rule B, with a LOCAL record rather than a tombstone — `pendingCleanup.ts` says why both shapes of tombstone were wrong here.
     // Ids this bundle drops are recorded; ids it CARRIES stop waiting to be swept — one write, and it
     // lands HERE rather than before the secrets because no sweep can run beside this apply any more,
@@ -953,50 +968,19 @@ export class StorageManager implements vscode.Disposable {
     const vanishing = before.filter((id) => !kept.has(id));
     const port = this.cleanupPort();
     await port.write(markSecretsPending(clearSecretsPending(port.read(), accountId), accountId, vanishing));
-    await this.saveNodes(
-      accountId,
-      bundle.nodes.map((n) => ({ ...n, children: undefined })),
-    );
-    await dropVanishedSecrets(this.secrets, accountId, before, maps);
+    await this.saveNodes(accountId, bundle.nodes.map((n) => ({ ...n, children: undefined })));
+    await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it
     await port.write(clearSecretsPending(port.read(), accountId));
 
     // Stored notes are authoritative; drop any legacy plaintext copy.
-    await this.saveNodes(
-      accountId,
-      this.getNodes(accountId).map((n) =>
-        n.details?.notes !== undefined
-          ? { ...n, details: { ...n.details, notes: undefined } }
-          : n,
-      ),
-    );
+    const unnoted = this.getNodes(accountId).map((n) => (n.details?.notes !== undefined ? { ...n, details: { ...n.details, notes: undefined } } : n));
+    await this.saveNodes(accountId, unnoted);
     await this.setTombstones(accountId, bundle.tombstones ?? {});
     await this.setHorizon(accountId, bundle.horizon ?? {});
   }
 
   // ---------- helpers ----------
-
-  /**
-   * Rename any entity whose id could break a key or a path, remembering what it was called.
-   *
-   * <p>The memory is per account and local, exactly like `shareOrigin`'s: it is what makes a
-   * SECOND import of the same file update the entity it created the first time rather than add
-   * a duplicate beside it. Nothing is written when nothing had to be renamed, so the ordinary
-   * path costs one regex per node and no state.</p>
-   */
-  private async quarantine(accountId: string, bundle: BackupBundle): Promise<BackupBundle> {
-    const all = this.globalState.get<Record<string, Record<string, string>>>(IMPORTED_IDS_KEY, {});
-    const known = all[accountId] ?? {};
-    const result = quarantineUnsafeIds(bundle, known, () => StorageManager.newId());
-    if (Object.keys(result.renamed).length === 0) {
-      return result.bundle;
-    }
-    await this.globalState.update(IMPORTED_IDS_KEY, {
-      ...all,
-      [accountId]: { ...known, ...result.renamed },
-    });
-    return result.bundle;
-  }
 
   static newId(): string {
     return crypto.randomUUID();

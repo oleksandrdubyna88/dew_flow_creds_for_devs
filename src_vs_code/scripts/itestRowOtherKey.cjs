@@ -11,6 +11,7 @@ const path = require('node:path');
 const rig = require('./itestRowRig.cjs');
 const rec = require('./lib/rowRecord.cjs');
 const ok = require('./lib/otherKeyRecord.cjs');
+const { newNamesOfThisRun } = require('./lib/runTmp.cjs');
 
 const { sec, standIn, within, me } = rig;
 /** After the last run: a start that a defect would add (the check of a bridge waits 1.5 s) is in the record by then. */
@@ -143,7 +144,7 @@ async function socketChecks(ctx, label, roads, id, words) {
 /** The stand-in guard (§1.8): the marker was not written, and the listing of `/usr/local/bin/creds` and `/tmp/creds-install.*` is the same before and after; no new `creds-*` name in `/tmp` but the bridge's own socket. */
 function standInGuard(ctx, label, given, roads, id, opening = 'the stand-in: its marker was not written') {
   const own = roads.bridges.filter((one) => one.remote !== undefined).map((one) => path.basename(one.remote));
-  const fresh = standIn.tmpNames().filter((name) => !given.before.tmp.includes(name) && !own.includes(name) && /^creds-/.test(name));
+  const fresh = newNamesOfThisRun(given.before.tmp, standIn.tmpNames()).filter((name) => !own.includes(name) && name.startsWith('creds-'));
   const same = JSON.stringify(given.before.files) === JSON.stringify(standIn.listingOf());
   ctx.check(`${label}: ${opening}, and the listing of /usr/local/bin/creds and /tmp/creds-install.* is the same before and after (${id})`, !fs.existsSync(given.stand.marker) && same && fresh.length === 0, JSON.stringify({ marker: fs.existsSync(given.stand.marker), same, fresh }));
 }

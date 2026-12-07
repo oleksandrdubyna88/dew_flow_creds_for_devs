@@ -52,7 +52,7 @@ import { AgentDoors, DoorSources, doorsOf } from './agentDoors';
 import { DepDecorationProvider } from './depDecorations';
 import { ExpansionMemory, expansionKey } from './treeExpansion';
 import { formPanels } from './formPanels';
-import { makeLockNow } from './lockNow';
+import { closeFormsOnLock, forgetPinsOnLockOrSignOut, makeLockNow } from './lockNow';
 import { ConfigRouteSources } from './brokerConfigRoute';
 import { EntityFlagsRefresher, entityFlagSource, entityKey } from './entityFlags';
 import { createDiagnosticLog } from './diagnosticLog';
@@ -82,7 +82,7 @@ import { bridgeSpawner, describeBridgeError } from './bridgeSpawner';
 import * as fs from 'node:fs';
 import { applyEnvBindings } from './envApply';
 import { registerPinCommands } from './pinCommands';
-import { syncReminderDue } from './syncReminder';
+import { pushLogOver, syncReminderDue } from './syncReminder';
 export { maskingBanner } from './outputMask';
 import { wireSshAgent } from './sshAgentWiring';
 import { autoLockMinutesSetting } from './autoLockSetting';
@@ -268,10 +268,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerFileDecorationProvider(depDecorations),
   );
 
-  // Unlock coordinator (PIN / security keys / cached master keys).
+  // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms (#258) and forgets the entry PINs, as a sign-out does (#446), before any command can grant one.
   const vaultKeys = new VaultKeys(context.secrets);
   context.subscriptions.push(vaultKeys); // disposes the lock event with the extension
-  context.subscriptions.push(vaultKeys.onDidLock(bridgeOnLock), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()));
+  context.subscriptions.push(vaultKeys.onDidLock(bridgeOnLock), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels), forgetPinsOnLockOrSignOut(vaultKeys, storage, log));
 
   // Transport per account (NAS folder or vault server) + sharing on top.
   const transports = new TransportFactory(storage, googleAuth);
@@ -291,7 +291,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     () => void sharing.reload(),
     (accountId) => void context.globalState.update(`syncReminder.lastOk.${accountId}`, Date.now()),
-    log,
+    log, pushLogOver(context.globalState), // where a manual Sync Now finds the last push to name (#160)
   );
   context.subscriptions.push(sync);
 
@@ -368,7 +368,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Lock the vaults and everything that must follow (`lockNow.ts`): the idle timer and Lock Vaults go through it.
   const lockNow = makeLockNow({
     vaultKeys,
-    closeForms: () => formPanels.closeAll(),
+    openForms: () => formPanels.count(),
     say: (message) => void vscode.window.showInformationMessage(message),
   });
 

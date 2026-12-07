@@ -185,7 +185,9 @@ public class ConfigRelayTests
 
         exit.Should().Be(Contract.Exit("toolMissing"));
         recorder.Launches.Should().BeEmpty();
-        recorder.Notes.Should().ContainSingle().Which.Should().Contain(WslInterop.BinaryOverrideVariable);
+        recorder.Notes.Should().ContainSingle().Which.Should()
+            .Contain(WslInterop.BinaryOverrideVariable)
+            .And.Contain("globalStorage", "issue #196: the sentence says where the extension keeps creds.exe");
     }
 
     [Fact]

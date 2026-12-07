@@ -1,24 +1,30 @@
 import { describeError } from './describeError';
 import { lockNotice } from './formPanels';
+import { forgetAllPins, lookBeforeGrants } from './pinSession';
 import type { VaultKeys } from './vaultKeys';
 
 /**
- * Lock the vaults, and everything that must follow from it — out of `extension.ts` (#197, E2.1 review).
+ * Lock the vaults, and tell the person — out of `extension.ts` (#197, E2.1 review).
  *
- * <p>The idle timer and the *Lock Vaults* command differ only in what they say afterwards, so both go through
- * the one function this builds. It was an inline closure in `activate`, which a test could not drive: a
- * refactor that stopped calling `vaultKeys.lock()` there would have left every lock a notice and nothing else —
- * no window ended, no key wiped — with every test green. Here the dependencies are plain values, and the
- * guarantee ("it locks, it closes the forms, it says so") is a test.</p>
+ * <p>The idle timer and the *Lock Vaults* command differ only in what they say afterwards, so both go through the one
+ * function this builds. It was an inline closure in `activate`, which a test could not drive: a refactor that stopped
+ * calling `vaultKeys.lock()` there would have left every lock a notice and nothing else — no window ended, no key
+ * wiped — with every test green. Here the dependencies are plain values, and the guarantee ("it locks, it says what
+ * the lock closed") is a test.</p>
  *
  * <p>Not every road to a lock goes through here: a corporate deactivation calls `vaultKeys.lock()` directly
- * (`evictAndLock`), and what must follow from EVERY lock is hooked to the lock event (`VaultKeys.onDidLock`), not
- * to this function: the SSH windows end (`connectAgentToLock`) and the rows repaint (`repaintOnLock`, below).</p>
+ * (`evictAndLock`). So nothing that must follow from EVERY lock is done here; it is hooked to the lock event
+ * (`VaultKeys.onDidLock`): the SSH windows end (`connectAgentToLock`), the rows repaint (`repaintOnLock`, below) and
+ * the open forms close (`closeFormsOnLock`, below; #258). What this function adds is the sentence, which needs the
+ * number of forms the lock is about to close.</p>
  */
 export interface LockNowDeps {
   readonly vaultKeys: Pick<VaultKeys, 'lock'>;
-  /** Closes the open forms, which hold a plaintext secret in their webview; answers how many it closed. */
-  readonly closeForms: () => number;
+  /**
+   * How many forms are open right now. Asked BEFORE the lock, because the lock event closes them (`closeFormsOnLock`)
+   * and a count taken afterwards would always be 0 — a notice that silently lost the typed input it names.
+   */
+  readonly openForms: () => number;
   /** Tells the person (an information message). */
   readonly say: (message: string) => void;
 }
@@ -26,10 +32,82 @@ export interface LockNowDeps {
 /** `cause`: the idle timer says `idle`; *Lock Vaults* is the person's word for the whole machine (a bridge's hold, §4.7). */
 export function makeLockNow(deps: LockNowDeps): (notice: string, cause?: 'idle' | 'person') => void {
   return (notice, cause = 'person') => {
+    const closingForms = deps.openForms();
     deps.vaultKeys.lock(cause);
-    const closedForms = deps.closeForms();
-    deps.say(lockNotice(notice, closedForms));
+    deps.say(lockNotice(notice, closingForms));
   };
+}
+
+/**
+ * Every lock closes the open forms, whoever locked (#258). A form holds a plaintext secret in its webview, and a
+ * corporate deactivation calls `vaultKeys.lock()` directly (`evictAndLock`), so a close that lived in `lockNow` left
+ * the forms on screen with the vaults locked. Hooked to the lock event, as the SSH windows and the repaint are, so no
+ * road can forget it. `closeAll` never throws: one panel that will not close does not keep the rest open.
+ */
+export function closeFormsOnLock(
+  vaultKeys: { onDidLock: (listener: () => void) => { dispose(): void } },
+  forms: { closeAll(): number },
+): { dispose(): void } {
+  return vaultKeys.onDidLock(() => void forms.closeAll());
+}
+
+/**
+ * Every lock forgets every entry-PIN grant, whoever locked, and so does a sign-out (#446).
+ *
+ * <p>`pinSession` says the vault's own lock is the only timer a grant has, and `forgetAllPins` had no caller outside
+ * the tests: after a lock and an unlock, a PIN-protected entry opened again without asking. Hooked to the lock event,
+ * as the SSH windows and the open forms are, so the idle timer, *Lock Vaults* and a corporate deactivation all end
+ * the grants. *Sign Out / Remove Account* locks nothing, so the grants also end on the storage's account-removal
+ * change (`whole`): this window's removal, a half-done one a sweep finishes, and one another window made — heard at
+ * the latest when a grant is next read, because `grantedPin` looks at other windows first (`lookBeforeGrants`, the
+ * storage's own look, as the SSH agent takes before a listing). A removal that fails part-way (`removal: 'failed'`)
+ * fails closed the same way. Every grant goes, of every account, as on a lock — the cost is one PIN box more.</p>
+ *
+ * <p>Subscribed in `activate` before any command is registered, so no grant can exist before it.</p>
+ */
+export function forgetPinsOnLockOrSignOut(
+  vaultKeys: { onDidLock: (listener: () => void) => { dispose(): void } },
+  storage: {
+    onDidChangeProfile(listener: (change: { readonly whole?: true; readonly removal?: 'failed' }) => void, onFault: (error: unknown) => void): () => void;
+    catchUpWithOtherWindows(also?: readonly string[]): void;
+  },
+  log: { warn(source: string, message: string): void },
+): { dispose(): void } {
+  const lock = vaultKeys.onDidLock(() => forgetAllPins());
+  const look = lookBeforeGrants((accountId) => lookElsewhere(storage, accountId, log));
+  const unsubscribe = storage.onDidChangeProfile(
+    (change) => {
+      if (change.whole === true || change.removal === 'failed') {
+        forgetAllPins();
+      }
+    },
+    // A removal nobody could confirm fails closed: every grant goes before the fault is written down.
+    (error) => {
+      forgetAllPins();
+      log.warn('pin', `a profile change could not be handled, so every entry PIN this window remembered was forgotten: ${describeError(error)}`);
+    },
+  );
+  return {
+    dispose: () => {
+      lock.dispose();
+      look.dispose();
+      unsubscribe();
+    },
+  };
+}
+
+/**
+ * The look a grant read takes first: other windows' writes and removals, this account's removal included (`also`),
+ * told as changes now — so a removal made elsewhere reaches the listener above before the grant is read. A look that
+ * throws fails closed: every grant goes, and the fault is logged.
+ */
+function lookElsewhere(storage: { catchUpWithOtherWindows(also?: readonly string[]): void }, accountId: string, log: { warn(source: string, message: string): void }): void {
+  try {
+    storage.catchUpWithOtherWindows([accountId]);
+  } catch (error) {
+    forgetAllPins();
+    log.warn('pin', `other windows' changes could not be read, so every entry PIN this window remembered was forgotten: ${describeError(error)}`);
+  }
 }
 
 /**

@@ -76,7 +76,7 @@ test('the_chain_modal_of_the_arrow_escapes_too', async () => {
 
 // ---- The character bound ------------------------------------------------------------------------------------
 
-test('a_question_over_the_bound_refuses_with_no_modal_and_types_nothing', async () => {
+test('a_line_that_fits_no_question_is_not_run_says_so_and_types_nothing', async () => {
   const w = folderWorld([session('a', { command: 'x'.repeat(MAX_QUESTION_CHARACTERS), commandArgs: [] })]);
 
   await w.click();
@@ -84,7 +84,7 @@ test('a_question_over_the_bound_refuses_with_no_modal_and_types_nothing', async 
   assert.equal(w.terminals.length, 0);
   assert.equal(folderModals(w).length, 0);
   assert.equal(w.warnings.length, 1);
-  assert.match(w.warnings[0], /^The question for "claude sessions" would run to \d+ characters, and a folder run shows at most 4000/);
+  assert.match(w.warnings[0], /^Typed 0 of 1 in "claude sessions"\. Not run: a — its line is 4000 characters, too long to show in one question/);
 });
 
 test('the_bound_is_judged_on_the_question_as_it_will_be_shown_new_marks_included', async () => {
@@ -99,8 +99,7 @@ test('the_bound_is_judged_on_the_question_as_it_will_be_shown_new_marks_included
   await fresh.click();
 
   assert.equal(folderModals(trusted)[0].length, MAX_QUESTION_CHARACTERS, 'a trusted line is exactly at the bound, and asked');
-  assert.equal(folderModals(fresh).length, 0, 'the same line with (new) and its note is over it');
-  assert.match(fresh.warnings[0], /would run to 40\d\d characters/);
+  assert.ok(folderModals(fresh).every((text) => text.length <= MAX_QUESTION_CHARACTERS), 'the same line with (new) and its note is over it, so no question as long as that is asked');
 });
 
 // ---- The closing button types the open rows ------------------------------------------------------------------

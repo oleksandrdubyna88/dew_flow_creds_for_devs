@@ -366,22 +366,23 @@ export class VaultKeys {
    *
    * <p><b>It says so once.</b> Per account and per reason, whether or not a person is watching —
    * a background cycle that silently stops would leave somebody wondering why their vault went quiet,
-   * and repeating it every cycle would be its own kind of noise.</p>
+   * and repeating it every cycle would be its own kind of noise. A person who asks (an interactive unlock,
+   * a manual Sync Now) hears it again.</p>
    */
-  private refusedByStanding(account: StoredAccount): boolean {
+  private refusedByStanding(account: StoredAccount, always: boolean): boolean {
     const standing = this.standingOf?.(account) ?? '';
     if (standing === '') {
       this.saidStanding.delete(account.accountId);
       return false;
     }
     this.cache.delete(account.accountId);
-    this.sayStandingOnce(account.accountId, standing);
+    this.sayStandingOnce(account.accountId, standing, always);
     return true;
   }
 
-  /** Per account and per reason: said when it changes, and not again until it does. */
-  private sayStandingOnce(accountId: string, standing: string): void {
-    if (this.saidStanding.get(accountId) === standing) {
+  /** Per account and per reason: said when it changes, and not again until it does — except to a person who asked (`always`). */
+  private sayStandingOnce(accountId: string, standing: string, always: boolean): void {
+    if (!always && this.saidStanding.get(accountId) === standing) {
       return;
     }
     this.saidStanding.set(accountId, standing);
@@ -412,7 +413,7 @@ export class VaultKeys {
     // The corporate standing comes first: an account an administrator deactivated, or one whose
     // offline lease has run out, is not opened by ANY route — including a person typing their PIN.
     // Nothing is deleted, and one successful sync restores it; the sentence says so.
-    if (this.refusedByStanding(account)) {
+    if (this.refusedByStanding(account, options.interactive)) {
       return undefined;
     }
 

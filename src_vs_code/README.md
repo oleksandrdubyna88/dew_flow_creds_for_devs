@@ -38,7 +38,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 |---|---|
 | **SSH in one click** | The stored password is supplied to `ssh` through `SSH_ASKPASS` — never retyped, never on a command line, never in scrollback. A key kept in the vault is written out `0600` for that session and deleted when the terminal closes |
 | **SSH keys** | Store the key pair itself, or point at a file on this machine. One connection can borrow another entity's key. *Install SSH Key to System* writes the pair into `~/.ssh` — dir `0700`, private `0600`, public `0644` |
-| **SSH agent, asking before it signs** | *Add to SSH Agent* serves a stored key from memory over a socket of this window's own, so **no key file exists on disk at all** — and a signature opens a dialog naming the key and what it is signing: an SSH login as *user*, or a Git commit. You answer *Allow once*, *Allow for 10 minutes*, *Allow longer…* (SSH logins only: 1, 4, 8 or 12 hours) or *Deny* — and locking the vault in this VS Code window ends every window. New terminals get `SSH_AUTH_SOCK`, so `ssh` and `git` just find it |
+| **SSH agent, asking before it signs** | *Add to SSH Agent* serves a stored key from memory over a socket of this window's own, so **no key file exists on disk at all** — and a signature opens a dialog naming the key and what it is signing: an SSH login as *user*, or a Git commit. You answer *Allow once*, *Allow for 10 minutes*, *Allow longer…* (SSH logins only: 1, 4, 8 or 12 hours) or *Deny* — and locking the vault in any VS Code window of this profile ends every window, in all of them. New terminals get `SSH_AUTH_SOCK`, so `ssh` and `git` just find it |
 | **Git commit signing** | *Copy Git Signing Config* gives you the `gpg.format ssh` lines with the public key inline, so Git signs commits with a key that lives only in the vault |
 | **One-time codes (TOTP)** | Paste the `otpauth://` URI or the base32 secret from any service's "can't scan the QR code?" screen. The viewer shows the live code with a countdown; the tree has *Copy One-Time Code*. Steam Guard too — so the second app can stay closed |
 | **Secret references + masked run** | Write `creds://you@corp.com/prod-db/password` where a value would go in a command or a script, then *Run with Secrets*: the value reaches only the child process's environment (over SSH, the server's login shell on ssh's standard input, never on a command line), and every appearance of it in what that process prints is replaced with a `<CREDS_MASKED:NAME>` marker naming which one it was |
@@ -70,7 +70,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Capability filters** | The tree filter understands what an entry CAN DO, not just what is written on it: `has:totp`, `has:cli`, `has:env`, `has:code-access`, `has:deps`, `has:attachment`, `has:image`, `is:ephemeral`, and `mcp:visible` / `usable` / `rotate` / `create` / `delete-own` / `delete-any` — combinable with free text (`aws has:totp mcp:usable`). Predicates read metadata only; an unrecognised one is named on the search row rather than silently matched as text |
 | **A missing tool becomes an offer** | Connect over SSH on a machine with no ssh client, or start a VPN with no WireGuard, and instead of a dead terminal you get a modal naming what is missing and — on Yes — a visible terminal running the platform's own install recipe |
 | **Remote Bridge** | On a Remote-SSH host the local window is unreachable by definition; *Open Remote Bridge…* holds an `ssh -R` tunnel so `creds` on the host reaches the window that holds the vault. *Install `creds` on the Host…* puts the binary there from the entity's own context menu |
-| **Inside WSL** | `creds` hands calls to the Windows binary through interop — nothing new listens anywhere. *Set Up the WSL Agent Relay* serves the SSH agent on a unix socket inside the distribution, so `ssh` and `git` in WSL can use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours; locking the vault in this VS Code window ends every window) |
+| **Inside WSL** | `creds` hands calls to the Windows binary through interop — nothing new listens anywhere. *Set Up the WSL Agent Relay* serves the SSH agent on a unix socket inside the distribution, so `ssh` and `git` in WSL can use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours; locking the vault in any VS Code window of this profile ends every window) |
 | **Text zoom** | ± buttons on every CredsForDevs page scale the text up to five steps either way; the offset is shown (`+3`), stored in a synced setting, and every open page follows it at once |
 | **Diagnostics you can attach** | *Show Diagnostics* opens the one output channel and names the per-run log file on disk — sync, backup, transport and unlock failures land there, and no secret can, by construction |
 | **Several accounts** | Microsoft and Google profiles side by side, each with its own tree, its own vault location, and its own team — separated by a blank row, each account row counting `entries / in the Trash / shared` |
@@ -287,8 +287,13 @@ alone an entry whose terminal is already open; **Close Open Terminals and Run**,
 open, closes those terminals and types their lines too. Closing ends whatever runs there; a tmux
 client only detaches, and its session goes on. The lines do not wait for each other: something that
 has to finish first goes outside the folder, under *Depends on*, and a dependency that never exits
-holds the whole run. At most 32 lines and a 4000-character question, because it has to show every
-line; an entry whose name holds a control character is not run. A line set to run over SSH is shown as the
+holds the whole run. One question shows at most 32 lines and 4000 characters, because it has to show
+every line in full, so a bigger folder is asked in parts (`part 1 of 4`): nothing is typed until every
+part is accepted, the run is chosen on the last part, and *Cancel* on any part types nothing. A run takes
+at most 99 parts: a folder that needs more is refused before the first question, so move some entries into a
+subfolder. A line too
+long for any one question is not run, and the question names it. An entry whose name holds a control
+character is not run. A line set to run over SSH is shown as the
 `ssh … -- user@host '<line>'` it runs. After the question and the dependencies, each such entry connects in
 turn, in the folder's order, and only then is anything typed: cancelling one of its questions types nothing
 at all, and an entry whose SSH entry or jump host changed while the question was open is not typed — run
@@ -362,9 +367,11 @@ an SSH login as a particular user, or a Git commit signature — and when it was
 anyone can decide about. Unanswered for five minutes it refuses — the same bound as the agent
 consent dialog — and a click after that signs nothing. Four answers: **Allow once**, **Allow for 10 minutes**
 (a `git push` signs and authenticates in one breath, and two modals per push is how people learn
-to click without reading), **Allow longer…** (below), or **Deny**. While a 10-minute window is open, any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in this VS Code window. A key whose window is open says so on its row — *signs without asking until 12:10* — and **Ask for Every Use Again** on that row (the button beside the name, or its context menu) ends the window: the key stays loaded and the next signature asks. A login prompt names the login and, for a current OpenSSH server, the server's host key on a line of its own. Every request is a line in **CredsForDevs: SSH Agent**.
+to click without reading), **Allow longer…** (below), or **Deny**. While a 10-minute window is open, any process that can reach the agent signs with that key without asking, until the time is up or the vault is locked in any VS Code window of this profile on this computer (a lock in one window ends the signing windows of every window; after an update, reload every window — one still running the older version neither tells the others nor hears them). A key shows at most 6 prompts in 10 minutes, so a process cannot wear you down with prompt after prompt until you allow it: past that, its requests are refused without a prompt, one line in the log and one notice say so, and **Resume Prompts** on the notice lets the key ask again. Closed the notice? The key's row says *prompts paused*, and **Resume SSH Agent Prompts** — on that row, or in the Command Palette (a pick when several keys are paused) — does the same. Prompts also come back once nothing has asked for 10 minutes, or when the key is removed from the agent and added again; a lock does not end the pause. A window you opened is not affected — what it covers still signs. A key whose window is open says so on its row — *signs without asking until 12:10* — and **Ask for Every Use Again** on that row (the button beside the name, or its context menu) ends the window: the key stays loaded and the next signature asks. A login prompt names the login and, for a current OpenSSH server, the server's host key on a line of its own. Every request is a line in **CredsForDevs: SSH Agent**.
 
-**A longer window, for SSH logins only.** On a login prompt — never on a Git signature — *Allow longer…* opens a list: 1, 4, 8 or 12 hours, each with the time it would end. The one you pick lets every SSH login with that key through without asking until then (`git push` and `git fetch` over SSH included), while a Git signature, or anything else, still asks. The key's row says *logins without asking until 18:40*. Locking the vault **in this VS Code window** ends it, and so do **Ask for Every Use Again** and setting auto-lock to `0`; with the default 60-minute auto-lock a long window therefore usually ends after an hour, unless you keep using the vault. *Allow longer…* is not offered while the vault is locked or auto-lock is off, and an RSA login that asks for the old SHA-1 signature is never covered by a long window (its prompt says so; *Allow for 10 minutes* still covers it).
+**A longer window, for SSH logins only.** On a login prompt — never on a Git signature — *Allow longer…* opens a list: 1, 4, 8 or 12 hours, each with the time it would end. The one you pick lets every SSH login with that key through without asking until then (`git push` and `git fetch` over SSH included), while a Git signature, or anything else, still asks. The key's row says *logins without asking until 18:40*. Locking the vault **in any VS Code window of this profile** ends it, and so do **Ask for Every Use Again** (for that key, in the window where you press it) and setting auto-lock to `0`. A long window, of up to 12 hours, also ends at the idle auto-lock, which by default comes 12 hours (`720` minutes) after you last used the vault — signing inside a window does not count as using it; with a shorter auto-lock the window ends that much sooner. That idle time is counted in each VS Code window by itself: a window you left alone reaches its auto-lock while you work in another one, and its lock ends the signing windows of every VS Code window of this profile — also of the one you used a minute ago. *Allow longer…* is not offered while the vault is locked or auto-lock is off, and an RSA login that asks for the old SHA-1 signature is never covered by a long window (its prompt says so; *Allow for 10 minutes* still covers it).
+
+**A forwarded agent and the windows.** With *Forward the SSH agent* (`ssh -A`), the remote host can ask your agent to sign while you are connected. A 10-minute window covers such a request like any other. A longer window does not cover a request that `ssh` marked as forwarded: the login asks again, its prompt says *Forwarded request* and offers no *Allow longer…*, and the log names it. That mark is written by OpenSSH 8.9 or newer on this computer, and only for its own agent forwarding. An older `ssh`, another client, and an agent socket passed on by other means (`ssh -R` of the socket, a container mount, `socat`) send no mark, so a longer window still covers a login that arrives that way.
 
 **Git commit signing.** *Copy Git Signing Config* puts the `gpg.format ssh` lines on the clipboard
 with the public key inline (`user.signingkey "key::ssh-ed25519 AAAA…"`), so Git signs with a key
@@ -373,9 +380,17 @@ those separate from authentication keys.
 
 Honest boundaries:
 
-- **A passphrase-protected key is refused**, with the `ssh-keygen -p -N ""` command that fixes it.
-  OpenSSH encrypts with bcrypt_pbkdf and Node has no implementation of it; the vault already
-  encrypts the key at rest, so storing it unencrypted here loses nothing.
+- **The agent serves a key as `ssh-keygen` writes it** (`-----BEGIN OPENSSH PRIVATE KEY-----`) and a
+  PEM key, for Ed25519, RSA and ECDSA keys. The key's own comment is not used: `ssh-add -l` shows
+  the entry's name. An RSA key, in any format, is served from 1024 to 16384 bits, the lengths
+  `ssh-keygen` makes, with a public exponent that is odd, at least 3 and below 2^33, and numbers
+  that belong together; any other is refused with the reason.
+- **A key protected by its own passphrase is refused**, with the steps that fix it: copy the key
+  file, run `ssh-keygen -p -f "id_ed25519-copy"` with the path of your copy in place of
+  `id_ed25519-copy`, inside the quotes — when it asks, enter the old passphrase, then press Enter
+  twice to leave the new one empty — paste the copy's text into the entry, delete the copy.
+  `ssh-keygen -p` rewrites the file it is given, so run it on the copy. The agent never asks
+  for a passphrase; the vault encrypts the key at rest, and *Protect with a PIN…* adds a PIN to the entry.
 - **On Windows use the built-in OpenSSH** (`C:\Windows\System32\OpenSSH`). The `ssh` that ships
   with Git for Windows is an MSYS build that cannot connect to a named pipe — the signing config
   sets `gpg.ssh.program` accordingly, and this is measured, not assumed.
@@ -1010,8 +1025,9 @@ A vault can be opened by **several security keys plus the PIN**, in the
   credential, connecting, installing a key, editing an entry, unlocking. Not mouse
   movement, and deliberately not background sync: a five-minute sync timer counted as
   activity would mean the window never elapses and the setting silently does nothing.
-  Locking forgets the cached master key and ends every SSH signing window of this VS Code
-  window (*Allow for 10 minutes* and *Allow longer…*); local credentials keep working, because they
+  Locking forgets the cached master key and ends every SSH signing window in every VS Code
+  window of this profile on this computer (*Allow for 10 minutes* and *Allow longer…*; the
+  other windows' vaults stay as they are); local credentials keep working, because they
   live in the OS keychain and are not protected by the vault key. With auto-lock off,
   *Allow longer…* is not offered.
 - **Remove**: account row → **Remove Security Key…** (pick from the list).
@@ -1284,6 +1300,7 @@ also on the right-click menu where it applies.
   Type… · Move Up · Move Down · View Details · Restore This Version… · Refresh
 - **SSH** — Connect SSH · Toggle SSH (on/off) · Copy Password · Install SSH Key to System
   (~/.ssh) · Add to SSH Agent · Remove from SSH Agent · Ask for Every Use Again · Copy Git Signing Config
+- **Logins** — Copy Login (in the menu of a credential, SSH or VPN entry that has a login, as plain text; not cleared later)
 - **One-time codes** — Copy One-Time Code
 - **Websites** — Open Site in Browser (an entry's URL, http and https only; also a button beside the
   URL in *View Details*)
