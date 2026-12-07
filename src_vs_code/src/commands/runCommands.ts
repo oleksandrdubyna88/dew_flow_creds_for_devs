@@ -441,18 +441,27 @@ async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined
  * A command's values the reading shell would split or re-read (findings 6, H4, M10): the argument mode of PowerShell, and the `.cmd` shim. A
  * PowerShell-language script passes its values on to programs by its own text, so it is held to the argument mode too.
  */
-// eslint-disable-next-line complexity
 async function nativeValueRefusal(job: SecretsJob, values: readonly string[]): Promise<string | undefined> {
   if (job.script !== undefined && job.script.language !== 'powershell') {
     return undefined;
   }
-  return legacyNativeValueRefusal(job.entry.name, values, { shellPath: job.shell }) ?? (job.script === undefined ? shimRefusal(job, values) : undefined);
+  return legacyNativeValueRefusal(job.entry.name, values, { shellPath: job.shell }) ?? shimRefusal(job, values);
 }
 
 /** A value that the `.cmd`/`.bat` program of a PowerShell command would re-read (finding H4). */
-// eslint-disable-next-line complexity
 function shimRefusal(job: SecretsJob, values: readonly string[]): string | undefined {
-  return process.platform === 'win32' && shellFamily(process.platform, job.shell) === 'powershell' ? shimValueRefusal(job.entry.name, (job.parts?.command ?? ''), values, processProbe()) : undefined;
+  if (job.script !== undefined || !isWindowsPowerShell(job.shell)) {
+    return undefined;
+  }
+  return shimValueRefusal(job.entry.name, commandOf(job), values, processProbe());
+}
+
+function isWindowsPowerShell(shell: string | undefined): boolean {
+  return process.platform === 'win32' && shellFamily(process.platform, shell) === 'powershell';
+}
+
+function commandOf(job: SecretsJob): string {
+  return job.parts?.command ?? '';
 }
 
 /** A script's own variables travel the way they always have; a command has none (empty, never absent). */

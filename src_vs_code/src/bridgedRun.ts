@@ -306,7 +306,6 @@ function realShellPath(terminalOs: string | undefined, laptop: { platform: NodeJ
 }
 
 /** A Terminal entry's line on this computer: each reference read by name from the child's environment, in the shell the line is pinned to. */
-// eslint-disable-next-line complexity
 async function laptopCommand(deps: BridgedRunDeps, ctx: UseActionContext, bridge: BridgeContext, entity: EntityMetadata, laptop: { platform: NodeJS.Platform; shell: HostShell }): Promise<UseActionResult> {
   const resolved = resolveCommand(entity);
   if (resolved.kind !== 'ready') {
@@ -315,6 +314,13 @@ async function laptopCommand(deps: BridgedRunDeps, ctx: UseActionContext, bridge
   if (!isCommandTrusted(deps.trustStore, ctx.entityId, commandTrustText(resolved.line, entity.terminalOs))) {
     return untrusted(ctx.entityName, 'the line');
   }
+  return laptopReady(deps, ctx, bridge, entity, laptop, resolved);
+}
+
+type ReadyCommand = Extract<ReturnType<typeof resolveCommand>, { kind: 'ready' }>;
+
+/** The approved line of a Terminal entry on this computer: refused before any reference is read, then read, then its values judged, then run. */
+async function laptopReady(deps: BridgedRunDeps, ctx: UseActionContext, bridge: BridgeContext, entity: EntityMetadata, laptop: { platform: NodeJS.Platform; shell: HostShell }, resolved: ReadyCommand): Promise<UseActionResult> {
   const plan = planRefs([resolved.parts.command, ...resolved.parts.args.map((arg) => arg.value)]);
   // Before any reference is read or any process starts, in the shell the line REALLY runs in (cmd.exe when the entry records no system on Windows).
   const unreadable = commandReaderRefusal(ctx.entityName, resolved.parts, plan, laptop.platform, realShellPath(entity.terminalOs, laptop));
@@ -325,11 +331,14 @@ async function laptopCommand(deps: BridgedRunDeps, ctx: UseActionContext, bridge
   if (isRefused(refs)) {
     return refs;
   }
-  // A value that the reading PowerShell would split into several arguments is refused before anything starts (review 2026-12-06).
-  const values = Object.values(refs.env);
-  const shim = laptop.platform === 'win32' && shellFamily(laptop.platform, laptop.shell.shellPath) === 'powershell' ? shimValueRefusal(ctx.entityName, resolved.parts.command, values, processProbe()) : undefined;
-  const legacy = legacyNativeValueRefusal(ctx.entityName, values, laptop.shell) ?? shim;
-  return legacy === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', legacy);
+  const refusal = laptopValueRefusal(ctx.entityName, resolved.parts.command, Object.values(refs.env), laptop);
+  return refusal === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', refusal);
+}
+
+/** A value that the reading PowerShell would split into several arguments, or a `.cmd` shim would re-read, is refused before anything starts (review 2026-12-06). */
+function laptopValueRefusal(name: string, command: string, values: readonly string[], laptop: { platform: NodeJS.Platform; shell: HostShell }): string | undefined {
+  const shim = laptop.platform === 'win32' && shellFamily(laptop.platform, laptop.shell.shellPath) === 'powershell' ? shimValueRefusal(name, command, values, processProbe()) : undefined;
+  return legacyNativeValueRefusal(name, values, laptop.shell) ?? shim;
 }
 
 async function spawnLine(deps: BridgedRunDeps, ctx: UseActionContext, entity: EntityMetadata, line: string, shell: HostShell, refs: { env: Record<string, string>; masks: MaskEntry[] }): Promise<UseActionResult> {

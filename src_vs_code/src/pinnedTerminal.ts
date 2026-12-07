@@ -89,18 +89,23 @@ export interface PinnedOptions {
   color?: DepColorKey;
 }
 
-// eslint-disable-next-line complexity
 export function pinnedTerminal(name: string, options: PinnedOptions = {}): PinnedTerminal {
   const refusal = pinnedRefusal();
   if (refusal !== undefined) {
     return { ok: false, reason: refusal };
   }
   const shell = options.shell ?? pinnedShell();
-  const terminal =
-    reusableTerminal(name, shell, options) ??
-    vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, ...folderColorOption(options.color) });
+  const terminal = terminalFor(name, shell, options);
   terminal.show();
   return { ok: true, terminal, shell };
+}
+
+function terminalFor(name: string, shell: HostShell, options: PinnedOptions): vscode.Terminal {
+  return reusableTerminal(name, shell, options) ?? createdTerminal(name, shell, options);
+}
+
+function createdTerminal(name: string, shell: HostShell, options: PinnedOptions): vscode.Terminal {
+  return vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, ...folderColorOption(options.color) });
 }
 
 /**

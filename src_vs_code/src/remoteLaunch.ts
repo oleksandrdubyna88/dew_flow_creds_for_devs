@@ -193,13 +193,14 @@ function lineBreakRefusal(name: string, line: string): string | undefined {
     : undefined;
 }
 
-// eslint-disable-next-line complexity
 function planRemote(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' }>, line: string, options: PlanOptions): LaunchPlan {
   const reason = windowsRefusal(entry) ?? lineBreakRefusal(entry.name, line);
-  if (reason !== undefined) {
-    return { kind: 'refused', reason };
-  }
-  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, ...(hasOs(entry.terminalOs) ? { terminalOs: entry.terminalOs } : {}), line, remoteCommand: loginShellCommand(options.stayOpen ? stayOpenWrapper(line) : line) };
+  return reason === undefined ? remotePlanOf(entry, link, line, options) : { kind: 'refused', reason };
+}
+
+function remotePlanOf(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' }>, line: string, options: PlanOptions): LaunchPlan {
+  const os = hasOs(entry.terminalOs) ? { terminalOs: entry.terminalOs } : {};
+  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, ...os, line, remoteCommand: loginShellCommand(options.stayOpen ? stayOpenWrapper(line) : line) };
 }
 
 function planReady(entry: LaunchEntry, link: SshLink, line: string, options: PlanOptions): LaunchPlan {

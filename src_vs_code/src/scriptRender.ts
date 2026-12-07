@@ -179,16 +179,26 @@ function referencedNames(body: string): ReadonlySet<string> {
  * start-up uses (`isValidEnvName`: not `PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, …), AND the body reads it
  * as `${NAME}`. The same list the env bindings read.
  */
-// eslint-disable-next-line complexity
 function exportedVars(body: string, vars: readonly CommandArg[] | undefined): Record<string, string> {
   const referenced = referencedNames(body);
   const env: Record<string, string> = {};
   for (const v of vars ?? []) {
-    if (v.name !== undefined && v.disabled !== true && referenced.has(v.name) && isValidEnvName(v.name)) {
-      env[v.name] = v.value;
+    if (isExported(v, referenced)) {
+      env[v.name as string] = v.value;
     }
   }
   return env;
+}
+
+/** A row reaches the environment only when it is enabled, plainly named, and read as `${NAME}` by the body. */
+function isExported(v: CommandArg, referenced: ReadonlySet<string>): boolean {
+  return v.name !== undefined && v.disabled !== true && referenced.has(v.name) && isValidEnvName(v.name);
+}
+
+/** What a script's approval says besides the body: its language when it has one, and the names of the variables that reach the environment. */
+function trustFacts(language: string | undefined, names: readonly string[]): string[] {
+  const said = language === undefined || language === 'other' ? [] : [`language: ${language}`];
+  return names.length === 0 ? said : [...said, `variables read from the environment: ${names.join(', ')}`];
 }
 
 /**
@@ -198,13 +208,9 @@ function exportedVars(body: string, vars: readonly CommandArg[] | undefined): Re
  * under an approval that had never seen it (security review 2026-12-06, finding 2). A script with no variable and no language
  * keeps the text it always had, so what a person already allowed stays allowed.
  */
-// eslint-disable-next-line complexity
 export function scriptTrustText(body: string, vars: readonly CommandArg[] | undefined, language: string | undefined): string {
   const names = Object.keys(exportedVars(body, vars)).sort();
-  const facts = [
-    ...(language === undefined || language === 'other' ? [] : [`language: ${language}`]),
-    ...(names.length === 0 ? [] : [`variables read from the environment: ${names.join(', ')}`]),
-  ];
+  const facts = trustFacts(language, names);
   const text = trustSafe(body);
   return facts.length === 0 ? text : `${text}\n\n--- creds: ${facts.join('; ')}`;
 }

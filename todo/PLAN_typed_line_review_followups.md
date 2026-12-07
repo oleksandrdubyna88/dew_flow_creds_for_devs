@@ -62,7 +62,7 @@ The behaviour hunk was reverted with the tests kept (script `red2.sh`), the file
 
 ## Independent re-check of 2026-12-06 (done on this branch unless noted)
 
-- **H1 done** (`controlCharacters.ts`; pty tests in bash -i and dash -i). **H3, M7 done** (`runPlan.scanPosixRefs`; counted in a real bash). **H4 done** (`shimValueRefusal`). **H5 done** (`shellProgram` in the masked run).
+- **H1 done** (`controlCharacters.ts`; pty tests in bash -i and dash -i). **H3, M7 done** (`posixRefScan.scanPosixRefs`; counted in a real bash). **H4 done** (`shimValueRefusal`). **H5 done** (`shellProgram` in the masked run).
   **M6 done** (`chainShell.ts`). **M8 done** (`exposeEnv`). **M9 done** (reserved list, allow rule, `envCollectionSweep`). **M10 done** (background version, scripts and the bridge covered). **L11 done** (`trustMarker`). **L12 done** for `where`, `taskkill`, `icacls`, `isAbsoluteWindows`, `pathOf`.
 - **H2 is covered by PR #445** (it refuses `"` in every win32 ssh word: `hasCommandLineQuote`, `whyNoLine`); not duplicated here. Follow-up note for #445: add a test that measures `ssh.exe -G` (through WSL interop) with a key path holding `"`, to show `proxycommand` can no longer be injected.
 - **Recorded, not fixed:** (a) a script variable's VALUE is read unquoted by bash when the body writes `$NAME` bare (the body's own text; the approval shows it); (b) `helpLookup.ts` runs the probe of a documentation lookup through `shell: true` on Windows (cmd.exe by `ComSpec`, the extension host's own folder, no vault data in it: its probe words pass `isProbeSafe`); (c) the sentence of a refused control-character word is the generic "no host" sentence of `typedLine` (`whyNoLine` in PR #445 should name it).
@@ -91,7 +91,7 @@ The behaviour hunk was reverted with the tests kept (script `red2.sh`), the file
 4. **pwsh Legacy mode** (082834a7): chosen, "every PowerShell is legacy", because forcing the mode would have to be done in every terminal a typed line reaches and a profile or a later line can undo it; the cost is that a secret with a `"` is refused for PowerShell 7.3+ too, with a sentence that says what to change. Tests T19, T11, T3.
 5. **Refused stored bindings kept on save** (3fb98b09): see the CHANGELOG. Tests T20.
 
-Also found: `npm run lint` (a CI gate) failed on 34 functions added by earlier commits of this branch; fixed with explicit disables (772bb047). Earlier batches ran the test suite but not lint.
+Also found: `npm run lint` (a CI gate) failed on 34 functions added by earlier commits of this branch; first fixed with explicit disables (772bb047), then, on the coordinator's request, by extracting named functions so the branch adds no `eslint-disable`. Earlier batches ran the test suite but not lint.
 
 ### Red evidence of the code gate (script `red4.sh`, hunk reverted, tests kept)
 
@@ -99,3 +99,9 @@ Also found: `npm run lint` (a CI gate) failed on 34 functions added by earlier c
 - **3:** `T18 S4-9c: a line the laptop would run in cmd.exe is refused before any reference is read ...`.
 - **4:** `T19 every PowerShell reads a native argument as the legacy one ...`, `T11 typedLine_refuses_a_double_quote_for_every_PowerShell ...`, `T3 powershell a_value_a_legacy_parse_would_split ...`.
 - **5:** `T20 an old entry with refused stored bindings ...`, `T20 a refused name typed NOW ...`.
+
+## After the PR was opened (2026-12-07)
+
+- Merged origin/main (extension 1.27.0 released): one conflict, in the CHANGELOG, where main moved the old Unreleased entries under 1.27.0 and this branch's block had landed in that released section. Both kept; this branch's block now stands under a new Unreleased.
+- No new `eslint-disable`: 34 functions split (complexity 4 limit); the POSIX scan moved to `posixRefScan.ts`; `programLookup` takes `exists` and `env` as optional parameters resolved in helpers. Behaviour is pinned by the same tests (the quoting and pty tests unchanged).
+- The two `sshUseActions` tests about the agent socket now remove `SSH_AUTH_SOCK` from the process environment themselves (and put it back); the suite passes with the variable set and unset.

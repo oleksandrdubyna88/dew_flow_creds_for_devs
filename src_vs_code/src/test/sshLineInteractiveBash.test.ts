@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { killChild } from '../childKill';
@@ -30,29 +30,41 @@ interface Typed {
   readonly timedOut: boolean;
 }
 
+function startPty(shell: string, cwd: string): ChildProcess {
+  return spawn('/usr/bin/script', ['-qec', shell, '/dev/null'], {
+    cwd,
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: cwd, HISTFILE: '/dev/null', TERM: 'dumb' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
+}
+
+/** The whole process group, then the child: nothing of the pty outlives the test. */
+function killGroup(child: ChildProcess): void {
+  killChild(child, { tree: true });
+  try {
+    process.kill(-(child.pid as number), 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
+
+function collect(stream: NodeJS.ReadableStream | null, onChunk: (chunk: string) => void): void {
+  stream?.setEncoding('utf8').on('data', onChunk);
+}
+
 /** Type `lines` into an interactive bash on a pty, then `exit`. Bounded; a timeout kills the whole group. */
 function typeInto(lines: readonly string[], cwd: string, timeoutMs: number, shell = 'bash --norc --noprofile -i'): Promise<Typed> {
-  // eslint-disable-next-line complexity
   return new Promise((resolve) => {
-    const child = spawn('/usr/bin/script', ['-qec', shell, '/dev/null'], {
-      cwd,
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: cwd, HISTFILE: '/dev/null', TERM: 'dumb' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: true,
-    });
+    const child = startPty(shell, cwd);
     let output = '';
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      killChild(child, { tree: true });
-      try {
-        process.kill(-(child.pid as number), 'SIGKILL');
-      } catch {
-        // already gone
-      }
+      killGroup(child);
     }, timeoutMs);
-    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (output += chunk));
-    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (output += chunk));
+    collect(child.stdout, (chunk) => void (output += chunk));
+    collect(child.stderr, (chunk) => void (output += chunk));
     child.on('close', () => {
       clearTimeout(timer);
       resolve({ output, timedOut });
@@ -60,8 +72,7 @@ function typeInto(lines: readonly string[], cwd: string, timeoutMs: number, shel
     child.on('error', (error) => {
       output += String(error);
     });
-    child.stdin?.write(`${lines.join('\n')}\nexit\n`);
-    child.stdin?.end();
+    child.stdin?.end(`${lines.join('\n')}\nexit\n`);
   });
 }
 

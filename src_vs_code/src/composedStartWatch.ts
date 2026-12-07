@@ -23,15 +23,19 @@ export function watchComposedStart(terminal: vscode.Terminal, retry?: () => void
     return;
   }
   const openedAt = Date.now();
-  // eslint-disable-next-line complexity
   const closing = vscode.window.onDidCloseTerminal((closed) => {
-    if (closed !== terminal) {
-      return;
-    }
-    closing.dispose();
-    if (failedToStart(openedAt, Date.now(), closed.exitStatus?.code)) {
-      const buttons = retry === undefined ? [] : ['Retry'];
-      void vscode.window.showErrorMessage(shellStartSentence(wslDistro(), WSL_COMPOSED_SHELL), ...buttons).then((choice) => (choice === 'Retry' ? retry?.() : undefined));
+    if (closed === terminal) {
+      closing.dispose();
+      sayIfNotStarted(closed, openedAt, retry);
     }
   });
+}
+
+/** The error that names the distribution and the shell, with *Retry* where the caller can run again — when the terminal ended at once with a failure. */
+function sayIfNotStarted(closed: vscode.Terminal, openedAt: number, retry: (() => void) | undefined): void {
+  if (!failedToStart(openedAt, Date.now(), closed.exitStatus?.code)) {
+    return;
+  }
+  const buttons = retry === undefined ? [] : ['Retry'];
+  void vscode.window.showErrorMessage(shellStartSentence(wslDistro(), WSL_COMPOSED_SHELL), ...buttons).then((choice) => (choice === 'Retry' ? retry?.() : undefined));
 }

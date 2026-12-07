@@ -179,7 +179,7 @@ test('G2: no other door to a spawned ssh: the generic runner, the spawn launches
     // E1.7: the database client check (boundedRun) and the bridged query (spawned) start a database client from the path the check asked: neither is `ssh`.
     // S3 (change 11.1): the container's runner starts the container tool (wslc) for the probe and the query, and the Prepare command starts it to build the image: neither is `ssh`.
     // S4 (change 11.1): a stored script's file run moved to storedRun.ts (its interpreter, as before), and a bridged run on this computer starts the line's pinned shell (bridgedRun.ts#spawnLine): neither is `ssh`.
-    ['agentUseActions.ts#run', 'agentUseActions.ts#spawnLocal', 'archiveExtract.ts#unpackArchive', 'bridgedDbClient.ts#boundedRun', 'bridgedDbQuery.ts#spawned', 'bridgedRun.ts#spawnLine', 'commands/dbContainerCommand.ts#registerDbContainerCommand', 'configWrite.ts#boundedGit', 'containerDbQuery.ts#runner', 'gitTracked.ts#isTrackedHere', 'hostKeyTrust.ts#scanHostKey', 'storedRun.ts#runScriptFile', 'transportFactory.ts#build'],
+    ['agentUseActions.ts#run', 'agentUseActions.ts#spawnLocal', 'archiveExtract.ts#runTar', 'bridgedDbClient.ts#boundedRun', 'bridgedDbQuery.ts#spawned', 'bridgedRun.ts#spawnLine', 'commands/dbContainerCommand.ts#registerDbContainerCommand', 'configWrite.ts#boundedGit', 'containerDbQuery.ts#runner', 'gitTracked.ts#isTrackedHere', 'hostKeyTrust.ts#scanHostKey', 'storedRun.ts#runScriptFile', 'transportFactory.ts#build'],
     HOW_TO_FIX,
   );
   // The two ways to name the program of a spawned ssh. `openSshBinary` is called by `sshSpawnLaunch` only (and `openSshProgram` is a string for a terminal).

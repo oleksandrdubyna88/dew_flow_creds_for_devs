@@ -175,14 +175,15 @@ const POSIX_DOUBLE_QUOTE_SAFE = /^[A-Za-z0-9 ._:@/=+,%~-]+$/;
  * `Name=` of a key-value option: it stays outside the quotes of an ordinary path and goes inside the single quotes when the
  * value needs them, so `=` never splits the word.
  */
-// eslint-disable-next-line complexity
 function posixWord(value: string, ordinary: WindowsOrdinary, keyPrefix = ''): string {
-  const safe = ordinary === 'double-quoted' ? POSIX_DOUBLE_QUOTE_SAFE : POSIX_BARE_SAFE;
-  if (!safe.test(value)) {
+  if (!POSIX_SAFE[ordinary].test(value)) {
     return quoteFor('posix', `${keyPrefix}${value}`);
   }
-  return ordinary === 'double-quoted' ? `${keyPrefix}"${value}"` : `${keyPrefix}${value}`;
+  return `${keyPrefix}${POSIX_SPELLING[ordinary](value)}`;
 }
+
+const POSIX_SAFE: Record<WindowsOrdinary, RegExp> = { bare: POSIX_BARE_SAFE, 'double-quoted': POSIX_DOUBLE_QUOTE_SAFE };
+const POSIX_SPELLING: Record<WindowsOrdinary, (value: string) => string> = { bare: (value) => value, 'double-quoted': (value) => `"${value}"` };
 
 /**
  * Quote a value for the integrated terminal's shell. On Windows shells
@@ -243,9 +244,12 @@ export function endsInBackslashAfterSpace(word: string): boolean {
 }
 
 /** Every word the line is made of that a person or a synced entry chose. */
-// eslint-disable-next-line complexity
 function chosenWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
-  return [entity.sshKeyPath ?? '', options.knownHostsFile ?? '', ...sshOptionArgv(entity, options.jump), sshDestination(entity), options.remote?.command ?? ''];
+  return [text(entity.sshKeyPath), text(options.knownHostsFile), ...sshOptionArgv(entity, options.jump), sshDestination(entity), text(options.remote?.command)];
+}
+
+function text(word: string | undefined): string {
+  return word ?? '';
 }
 
 /** The words of a win32 line a person's PowerShell reads: the key path, the pin file, the options, the destination and the remote command. */

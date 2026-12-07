@@ -435,23 +435,28 @@ function typedAndStillWanted(startGate: AbortSignal | undefined): void {
  * chain serves: a client gone during the step before — or while its Continue question sat open — gets
  * no further step, quietly (E4.S3).
  */
-// eslint-disable-next-line complexity
 async function runStep(terminal: vscode.Terminal, integration: Integration, step: ChainStep, request: QuestionRequest): Promise<StepEnd> {
   if (requestGone(request.startGate)) {
     return { next: false, typed: false };
   }
-  const control = typedLineRefusal(step.typed);
-  if (control !== undefined) {
-    return { next: refuse(`"${step.name}" was not typed. ${control} Nothing after it ran.`), typed: false };
-  }
-  if (terminal.exitStatus !== undefined) {
-    return { next: refuse(`The terminal was closed before "${step.name}" could run — nothing after it ran.`), typed: false };
+  const notTyped = notTypedSentence(terminal, step);
+  if (notTyped !== undefined) {
+    return { next: refuse(notTyped), typed: false };
   }
   if (integration === 'absent') {
     terminal.sendText(step.typed, true);
     return { next: await askToContinue(`CredsForDevs cannot tell when "${step.name}" finishes in this terminal (it reports no shell integration). Continue once it has finished successfully.`, request), typed: true };
   }
   return ran(terminal, integration, step, request);
+}
+
+/** Why the step's line is not typed at all (a control character in it, or a terminal already closed), or `undefined`. */
+function notTypedSentence(terminal: vscode.Terminal, step: ChainStep): string | undefined {
+  const control = typedLineRefusal(step.typed);
+  if (control !== undefined) {
+    return `"${step.name}" was not typed. ${control} Nothing after it ran.`;
+  }
+  return terminal.exitStatus === undefined ? undefined : `The terminal was closed before "${step.name}" could run — nothing after it ran.`;
 }
 
 /**

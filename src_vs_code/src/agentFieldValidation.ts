@@ -137,14 +137,15 @@ const READERS: Readonly<Record<AgentField['type'], (raw: unknown, field: AgentFi
 };
 
 /** Text, trimmed unless the field is a body; blank is absent. Tags become their word list here. */
-// eslint-disable-next-line complexity
 function readString(raw: unknown, field: AgentField): Read {
   if (typeof raw !== 'string') {
     return { ok: false, why: 'must be a string' };
   }
-  if (raw.trim().length === 0) {
-    return { ok: true, value: undefined };
-  }
+  return raw.trim().length === 0 ? { ok: true, value: undefined } : readNonBlank(raw, field);
+}
+
+/** A non-blank string: one line unless the field is a body, then its words (tags) or its kept-or-trimmed text. */
+function readNonBlank(raw: string, field: AgentField): Read {
   const control = field.multiline === true ? undefined : firstControlCharacter(raw);
   if (control !== undefined) {
     return { ok: false, why: `must be one line: it holds a control character (${control}), which a terminal acts on instead of typing` };
