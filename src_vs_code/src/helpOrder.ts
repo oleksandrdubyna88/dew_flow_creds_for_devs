@@ -28,6 +28,7 @@ export const HELP_ARTICLE_IDS: readonly string[] = [
   'secret-references',
   'ssh-agent',
   'cli',
+  'cli-in-wsl',
   'remote-bridge',
   'wsl-relay',
   'connect-in-a-remote-window',

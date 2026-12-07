@@ -87,7 +87,7 @@ export class WslRelayManager {
   private readonly failures = new Map<string, number>();
 
   /** What the caller asked for, so a relay that dies on its own can be brought back. */
-  private wanted: { command: string; distros: readonly string[]; windowsBinary: string } | undefined;
+  private wanted: { command: string; distros: readonly string[]; windowsBinaries: ReadonlyMap<string, string> } | undefined;
 
   constructor(
     private readonly spawn: RelaySpawner,
@@ -127,14 +127,18 @@ export class WslRelayManager {
    * <p>Replacing rather than merging: the caller has just chosen, and a distribution they left out
    * of that choice should stop being served rather than linger because it was picked last time.</p>
    */
-  start(command: string, distros: readonly string[], windowsBinary = ''): { ok: true } | RelayStartRefusal {
+  start(
+    command: string,
+    distros: readonly string[],
+    windowsBinaries: ReadonlyMap<string, string> = new Map(),
+  ): { ok: true } | RelayStartRefusal {
     const refusal = refuse(command, distros);
     if (refusal !== undefined) {
       return { ok: false, reason: refusal };
     }
     this.stop();
     this.failures.clear();
-    this.wanted = { command, distros: [...distros], windowsBinary };
+    this.wanted = { command, distros: [...distros], windowsBinaries };
     distros.forEach((distro) => this.launch(distro));
     return { ok: true };
   }
@@ -155,7 +159,7 @@ export class WslRelayManager {
     if (wanted === undefined) {
       return;
     }
-    const child = this.spawn(relayArgv(wanted.command, distro, wanted.windowsBinary));
+    const child = this.spawn(relayArgv(wanted.command, distro, wanted.windowsBinaries.get(distro) ?? ''));
     this.open.set(distro, { child, socket: '', startedAt: this.now(), adopted: false });
     child.onLine((line) => this.readSocket(distro, child, line));
     void child.exited.then((code) => this.onExit(distro, child, code));

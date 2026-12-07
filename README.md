@@ -169,6 +169,13 @@ download it and look before you run it on anything you care about.
 request to the VS Code window that minted the grant token, that window performs the action, and only
 the output comes back.
 
+**Inside WSL on the same computer** there is nothing to paste. Install… → Install `creds` asks *Also make
+creds work inside WSL?* (later: Install… → `creds` → **Set Up in WSL…**): for each distribution you pick
+it installs the Linux `creds` with the line above, asks the distribution's own `wslpath` where the Windows
+`creds.exe` is, and writes that path into one user-owned file, `~/.config/creds/windows-binary`, which
+the Linux `creds` reads to reach Windows. Then it checks, the way an agent inside WSL would start `creds`,
+and says per distribution what works or what to fix. Remove `creds` offers to take both out again.
+
 ## Your agent, and what it may do
 
 An AI agent reaches this vault through MCP — and reaches **nothing** until you say so. Every entry is

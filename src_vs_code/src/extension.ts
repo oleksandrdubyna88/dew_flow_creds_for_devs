@@ -61,7 +61,7 @@ import { burnOneUseIn } from './burnOnUse';
 import { SshBridgeManager } from './sshBridgeManager';
 import { Machine } from './installCommand';
 import { PhaseTimer, timed } from './startupTiming';
-import { toWslPath } from './wslRelay';
+import { relayStarter } from './relayStarter';
 import { DEFAULT_DISTRO, WslRelayManager, spawnWslRelay } from './wslRelayManager';
 import { AliasMap, aliasEntry, aliasFor, listAliases } from './cliAliases';
 import { EphemeralSweeper } from './ephemeralSweeper';
@@ -576,7 +576,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(wslRelay);
 
   /**
-   * Where the Windows half lives, as WSL sees it — or nothing when it is not installed.
+   * Where the Windows half lives, as a Windows path (each distribution translates it: `relayStarter`) — or nothing.
    *
    * <p>Not a convenience. A relay spawns `creds.exe relay-pipe` per connection and looks on the
    * PATH; the installer puts it in this extension's global storage, which is on nobody's PATH.
@@ -594,9 +594,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       CREDS_CLI,
       rid,
     );
-    return fs.existsSync(installed.fsPath) ? toWslPath(installed.fsPath) : '';
+    return fs.existsSync(installed.fsPath) ? installed.fsPath : '';
   }
 
+  const relayStart = relayStarter(wslRelay, windowsCredsForWsl);
   function relaySettings(): { enabled: boolean; command: string; distros: string[] } {
     const config = vscode.workspace.getConfiguration('credSshManager');
     const chosen = config.get<string[]>('wslRelayDistros', []);
@@ -612,14 +613,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   function followAgentWithRelay(socketPath: string | undefined): void {
     const { enabled, command, distros } = relaySettings();
     if (socketPath === undefined || !enabled || process.platform !== 'win32') {
-      wslRelay.stop();
+      relayStart.stop();
       return;
     }
-    const started = wslRelay.start(command, distros, windowsCredsForWsl());
-    if (!started.ok) {
-      log.warn('wsl-relay', started.reason);
-      void vscode.window.showWarningMessage(`CredsForDevs: ${started.reason}`);
-    }
+    relayStart.follow(command, distros, (reason) => {
+      log.warn('wsl-relay', reason);
+      void vscode.window.showWarningMessage(`CredsForDevs: ${reason}`);
+    });
   }
 
   const sshDeps = sshDepsFor({ storage, storageDir, agentServer, sshAgent, relays: wslRelay, log, onMutated: mutated });
@@ -899,7 +899,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));
   // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
   void vscode.commands.executeCommand('setContext', BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED);
-  registerWslRelayCommands({ register, relaySettings, sshAgent, windowsCredsForWsl, wslRelay });
+  registerWslRelayCommands({ register, relaySettings, sshAgent, startRelay: (command, distros) => relayStart.start(command, distros), windowsCredsForWsl, wslRelay });
 
   // ---------- sharing ----------
 
