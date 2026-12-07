@@ -26,6 +26,9 @@ on:
       # The contract job starts the server through this script and runs its self-test.
       - '.github/scripts/start-server-and-wait.sh'
       - '.github/scripts/start-server-and-wait.test.sh'
+      # ... and reads its elapsed time from the monotonic clock helper (issue #471).
+      - '.github/scripts/lib/clock.sh'
+      - '.github/scripts/lib/clock.test.sh'
       # The backup harness makes its scratch through the extension's leftovers wrapper and the mounted shared rules (E2.2), so a
       # change to either re-runs this pipeline.
       - 'src_vs_code/scripts/lib/**'
@@ -320,6 +323,8 @@ jobs:
           # The contract job's start script and its self-test: the actionlint job reads run: blocks only.
           # -x follows the one `source` of owned.sh each of them has (E2.4.S2).
           $SHELLCHECK -x .github/scripts/start-server-and-wait.sh .github/scripts/start-server-and-wait.test.sh
+          # #471: the monotonic clock helper that start-server-and-wait.sh reads elapsed time from, and its self-test.
+          $SHELLCHECK -x .github/scripts/lib/clock.sh .github/scripts/lib/clock.test.sh
           # E2.4.S1: the bash helper and its self-test. -x follows the one `source` of the self-test.
           $SHELLCHECK -x .github/scripts/lib/owned.sh .github/scripts/lib/owned.test.sh .github/scripts/lib/owned.test.lib.sh \
             .github/scripts/lib/owned.test.record.sh .github/scripts/lib/owned.test.exit.sh .github/scripts/lib/owned.test.sweeps.sh

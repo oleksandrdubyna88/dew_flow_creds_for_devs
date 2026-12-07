@@ -2086,6 +2086,26 @@ server's first log line. On this PR's first run the build step took 27 s and the
 | h. accepts the connection, never answers, deadline 2 s | exit 1 within 4.5 s — no probe runs past the deadline |
 | i. the start line (on c's run) | names the program only, never its arguments, which may carry a secret |
 | j. no `START_SERVER_LOG`, no `RUNNER_TEMP`, a private `TMPDIR` (E2.4.S2) | the root holds one `testsToDelete-<owner>-creds-server-log-<id>` folder with `server.log` and its claim (a well-formed record, the script's own gone pid), and no loose `start-server-*.log` |
+| k. a `date` shim on PATH that answers every `+%s%3N` read 100 ms earlier than the last (#471), deadline 3 s, answers 500 | exit 1 within 3000 to 4500 ms of REAL time — the deadline is read from the monotonic clock, so a stepping wall clock cannot move it |
+
+**Elapsed time is read from a monotonic clock (2026-12-07, issue #471).** The self-test's check d once saw 3968 ms on a 4 s
+deadline (PR #469, run 47837733514): both the script and the test read `date +%s%3N`, the WALL clock, and a step of the
+runner's clock (time sync) between two reads moved the difference. Now every elapsed-time measure in `.github/scripts` reads
+`now_ms` from ONE helper, `.github/scripts/lib/clock.sh`: `/proc/uptime` (monotonic since boot; Linux, WSL, Git Bash), else
+python3 `time.monotonic()`, else perl's `clock_gettime(CLOCK_MONOTONIC)` (macOS, a Windows runner without python3).
+**Resolution: 10 ms on `/proc/uptime` (centiseconds), 1 ms on the other two.** The sites: `start-server-and-wait.sh` (the
+deadline, the poll budget, the seconds it reports), `start-server-and-wait.test.sh` (every `$ms`) and `mcp-listen-smoke.sh`
+(the 10 s bound after end-of-stream, which read perl's wall-clock `Time::HiRes::time`). Not elapsed-time measures, so not
+changed: the `sleep` and `timeout` guards of the smoke scripts (`SMOKE_GUARD_SECONDS`, `timeout 60`), and no workflow reads
+a clock at all. `lib/clock.test.sh` (run by `ci-clients.yml` on the three operating systems, shellchecked by `ci-server.yml`)
+proves: each source answers whole milliseconds that count real time; a thousand reads never go backward; the clock never calls
+`date` (a recording shim is never called); `/proc/uptime` is read in centiseconds and `0.08` is 80, not an octal error; an
+unreadable or unknown `CLOCK_SOURCE` fails with a message, never a silent fallback; with no `/proc/uptime` it falls back and
+still counts; and a SCAN of every `.github/scripts` script and workflow finds no wall-clock read of elapsed time (`date +%s…`,
+`Time::HiRes=time`, `SECONDS`), with a companion that proves the scan still finds the old `now_ms() { date +%s%3N; }`.
+**Watched RED** on the old script: case k took 5440 ms for its 3 s deadline (each wall-clock read moved the deadline 100 ms
+further away); and the scan named `mcp-listen-smoke.sh:63` before it was converted. GREEN after. **Not proven:** the macOS
+(python3 or perl) and Git Bash legs of the helper run only in `ci-clients.yml`; a real clock step is not made, only the shim's.
 
 Runs in the contract job before the build, and the pinned shellcheck of *compose · scripts* reads both scripts.
 **Watched RED** with the old inline loop as the implementation (`START_SERVER_SCRIPT`): all six cases failed, and
