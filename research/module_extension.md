@@ -2311,29 +2311,44 @@ The chain's modal (`describeRunPlan`) takes the same escaper on every road, for 
   `shownChildrenOf` is passed in as `shownTree` on `RunCommandsHost`, so the picker and the tree cannot disagree. A list over
   `MAX_PICKER_ROWS` (2,000) or `MAX_PICKER_CHARACTERS` (1,000,000) opens no page, and `overBound` says which. The whole scope is
   the chain's exclusion, not only the listed rows.
+
+  Nothing in a `skip` folder runs, not even as a dependency (the owner's rule, the security review's M2). For each row that runs
+  its dependencies first, `skippedDependenciesStopped` follows the chain as `planDependencyRun` does: a step with a line, and
+  further only through a step that runs its own. When a step lies below a folder named `skip` or in the Trash, the row cannot run:
+  `it depends on "<name>", which is in a skip folder` (or `in the Trash`). The folders above a step are read through the new
+  `ScopeSource.nodeOf`. Because the check is part of the scope, Run's fresh scope refuses such a row too.
 - **The memory** (`folderRunMemory.ts`, pure). One `globalState` key, `credSshManager.folderRunPicks`, on this computer only:
   - It is never synced and never in the vault.
   - It holds a pair per (account, folder, search), with the search kept as a SHA-256 of its split terms, and the ids listed with
     1 or 0 for ticked.
   - It is bounded at 200 pairs and 5,000 rows, pruned of signed-out accounts and gone folders first.
   - `openState` restores a remembered tick only for a line approved on this machine (D10) and marks an id not listed last time as
-    new. A row whose line is not approved comes back unticked and opens when ticked (D11).
+    new; `rowView` applies D10 once more. A row whose line is not approved comes back unticked and opens when ticked (D11).
+  - A remembered tick is read as an own property only (`tickIn`), since an id such as `constructor` arrives by sync.
   - The memory is written once the page is shown (`afterShown`) and at Run (`afterRun`), never at Cancel. A failed write is
     logged, warned once per picker, and never stops a run.
 - **The page** (`folderRunPickerPage.ts`, pure). It is one HTML string:
-  - a CSP of `default-src 'none'`, inline styles, and the one script by nonce only;
-  - every shown text through `escapeHtml(escapeControl(…))`;
+  - a CSP of `default-src 'none'; base-uri 'none'; form-action 'none'`, with the one `<style>` and the one script by nonce
+    only. There is no inline style: the zoom is the body's rule inside the nonced style;
+  - every shown text, and the panel's title, through `escapeHtml(pickerVisible(…))`. `pickerVisible` is `escapeControl` plus
+    every format character, every space separator but U+0020, the blank fillers, the combining grapheme joiner and the variation
+    selectors, each written as `\uXXXX`, so a folder named `skip` plus a zero width is seen to differ from `skip`;
+  - the script calls `keepOpen` for every tick at its start, so a ticked row whose line is not approved is open from the first
+    frame;
   - rows as collapsed `<details>` with the line in a `<pre>`, a checkbox only on a row that can run, and the open, `new` and
     `not approved` marks.
 
   The script sends only `{type:'run', rows:[indices], closing}`, `cancel` or `zoom`. `readPickerMessage` drops anything else: a
   foreign key, an index out of range or repeated, or one naming a row that cannot run.
 - **The panel** (`folderRunPicker.ts`). One picker per window: a second click disposes the first. It uses `FORM_WEBVIEW_OPTIONS`,
-  and its own registry is hooked to `closeFormsOnLock`, never `formPanels`, so a lock closes it. The html is written once. A message
-  after the panel closed, or after the one Run, acts on nothing.
+  and its own registry is hooked to `closeFormsOnLock`, never `formPanels`, so a lock closes it. A sign-out locks nothing, so the
+  storage's whole-profile change (`onDidChangeProfile`, as `forgetPinsOnLockOrSignOut` hears it) closes it too. The html is
+  written once. A message after the panel closed, or after the one Run, acts on nothing.
 - **The road at Run** (`commands/folderRunCommand.ts`). `runPicked` reads the folder again, builds the scope again, and
-  `pickedRows` holds each chosen index against its fresh row by a fingerprint: name, line, label, parent id, path, and the SSH
-  link's entry id, name, line and remote argument (D12).
+  `pickedRows` holds each chosen index against its fresh row by a fingerprint (D12). The fingerprint is the name, line, label,
+  parent id and path; the SSH link's entry id, name, line and remote argument; and `terminalOs`, `runDependencies` and
+  `dependsOn`. `vaultKeys.isLocked()` is read after the memory's await and again after the last await before `typeAll`: a lock
+  since Run types nothing (`lockedBeforeTyping`).
   - A row gone from the scope is not typed (`it is no longer under this folder`), and the report names it.
   - So is one refused now (its reason) and one whose fingerprint changed (`it changed while the picker was open`).
   - The rest go to `runChosen`, today's launcher: trust, chain, re-check, the SSH preparation and the send are unchanged.

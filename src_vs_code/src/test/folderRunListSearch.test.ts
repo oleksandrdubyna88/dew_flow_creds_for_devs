@@ -111,6 +111,7 @@ function listed(query: string): string[] {
     childrenOf: (id: string) => storage().getChildren('a1', id),
     factsOf: () => ({ shellRefusal: () => undefined, isOpen: () => false, lookup: () => undefined }),
     titleOf: (name: string, parent: TreeNode) => `${parent.name}/${name}`,
+    nodeOf: (id: string) => storage().getNode('a1', id),
   };
   const searched = query.trim().length > 0;
   const list = listedRows(TOP, folderRunScope(TOP, source), searched ? (node) => p.shownChildrenOf('a1', node) : undefined);

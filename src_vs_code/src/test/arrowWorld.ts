@@ -83,6 +83,22 @@ export interface RunWorldHost {
   lockListeners?: (() => void)[];
   /** The tree as the person sees it (#463). Default: no search. */
   shownTree?: unknown;
+  /** Whether the vault is locked (`vaultKeys.isLocked`). Default: never. */
+  locked?: () => boolean;
+  /** Storage's profile listeners (`onDidChangeProfile`) are pushed here when the world's storage has none of its own. */
+  profileListeners?: ((change: { readonly whole?: true }) => void)[];
+}
+
+/** Storage as the run commands see it: the world's, with a profile event when it brings none (#463, the picker closes on a sign-out). */
+function storageOf(host: RunWorldHost): unknown {
+  if ('onDidChangeProfile' in host.storage) {
+    return host.storage;
+  }
+  const onDidChangeProfile = (listener: (change: { readonly whole?: true }) => void): (() => void) => {
+    host.profileListeners?.push(listener);
+    return () => undefined;
+  };
+  return { ...host.storage, onDidChangeProfile };
 }
 
 /** The tree of a world that was given none: no search, so nothing reads its children. */
@@ -94,6 +110,7 @@ const shownTreeOf = (host: RunWorldHost): unknown => host.shownTree ?? NO_SEARCH
 function vaultKeysOf(host: RunWorldHost): unknown {
   return {
     noteUserActivity: () => host.onActivity?.(),
+    isLocked: () => host.locked?.() === true,
     onDidLock: (listener: () => void) => {
       host.lockListeners?.push(listener);
       return { dispose: () => undefined };
@@ -136,7 +153,7 @@ export function registerRunWorld(w: World, host: RunWorldHost): Record<string, H
     register: (command: string, handler: Handler) => {
       handlers[command] = handler;
     },
-    storage: host.storage,
+    storage: storageOf(host),
     storageDir: host.storageDir ?? '/storage',
     vaultKeys: vaultKeysOf(host),
     sshRoad: roadOf(host),

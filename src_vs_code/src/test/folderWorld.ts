@@ -54,6 +54,8 @@ export interface FolderWorldOptions extends WorldOptions {
   failPicks?: boolean;
   /** Runs while each write of the picker's memory is pending, before it settles (#463, the code review). */
   duringPicksWrite?: () => void;
+  /** Runs while each write of the trust list is pending (#463, the security review's lock before typing). */
+  duringTrustWrite?: () => void;
   /** Modules to stand in for, by the request string their importer writes. */
   mocks?: Record<string, unknown>;
   /** The person's road host (`SshRoad`), as `registerRunCommands` receives it (E2.S2). */
@@ -87,8 +89,10 @@ export interface FolderWorld extends World {
   refreshed: { count: number };
   /** The picker panels made, oldest first (#463). */
   panels: FakePanel[];
-  /** Lock the vault, as the idle timer does: every `onDidLock` listener fires. */
+  /** Lock the vault, as the idle timer does: `isLocked` turns true, then every `onDidLock` listener fires. */
   lock(): void;
+  /** *Sign Out / Remove Account*: storage's profile changes as a whole (`{ whole: true }`) to every listener. */
+  signOut(): void;
   /** The tree's search box, which a test may change while a picker is open. */
   search: { query: string };
 }
@@ -101,12 +105,17 @@ function trustStore(o: FolderWorldOptions): ReturnType<typeof memoryTrust> {
   if (o.failPicks === true) {
     return { get: store.get, update: (k, v) => (k === PICKS_KEY ? Promise.reject(new Error('the memory is full')) : store.update(k, v)) };
   }
-  return o.duringPicksWrite === undefined ? slowOrNot(o, store) : pendingPicks(store, o.duringPicksWrite);
+  return pendingOn(pendingOn(slowOrNot(o, store), PICKS_KEY, o.duringPicksWrite), TRUSTED_COMMANDS_KEY, o.duringTrustWrite);
 }
 
-/** The picker's memory write settles a turn later, and `during` changes the world while it is pending. */
-function pendingPicks(store: ReturnType<typeof memoryTrust>, during: () => void): ReturnType<typeof memoryTrust> {
-  return { get: store.get, update: (k, v) => (k === PICKS_KEY ? new Promise<void>((resolve) => setImmediate(() => (during(), void store.update(k, v).then(resolve)))) : store.update(k, v)) };
+const TRUSTED_COMMANDS_KEY = 'credSshManager.trustedCommands';
+
+/** A write under `key` settles a turn later, and `during` changes the world while it is pending; no `during`, no change. */
+function pendingOn(store: ReturnType<typeof memoryTrust>, key: string, during: (() => void) | undefined): ReturnType<typeof memoryTrust> {
+  if (during === undefined) {
+    return store;
+  }
+  return { get: store.get, update: (k, v) => (k === key ? new Promise<void>((resolve) => setImmediate(() => (during(), void store.update(k, v).then(resolve)))) : store.update(k, v)) };
 }
 
 function slowOrNot(o: FolderWorldOptions, store: ReturnType<typeof memoryTrust>): ReturnType<typeof memoryTrust> {
@@ -175,9 +184,13 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
   const refreshed = { count: 0 };
   const panels = fakePicker(w, o.picker !== 'manual');
   const lockListeners: (() => void)[] = [];
+  const profileListeners: ((change: { readonly whole?: true }) => void)[] = [];
+  const vault = { locked: false };
   const search = { query: searchOf(o) };
   const handlers = registerRunWorld(w, {
     lockListeners,
+    profileListeners,
+    locked: () => vault.locked,
     shownTree: shownTreeOf(nodes, search),
     log,
     onMutated: () => {
@@ -211,7 +224,11 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
     logged,
     refreshed,
     panels,
-    lock: () => [...lockListeners].forEach((listener) => listener()),
+    lock: () => {
+      vault.locked = true;
+      [...lockListeners].forEach((listener) => listener());
+    },
+    signOut: () => [...profileListeners].forEach((listener) => listener({ whole: true })),
     search,
   };
 }

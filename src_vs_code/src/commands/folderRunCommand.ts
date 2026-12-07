@@ -20,6 +20,7 @@ import {
   failedAfterClosing,
   folderTarget,
   linesToType,
+  lockedBeforeTyping,
   nothingToPick,
   overBound,
   refusedRowReason,
@@ -116,6 +117,7 @@ function scopeSource(host: RunCommandsHost, accountId: string): ScopeSource {
     childrenOf: (folderId) => host.storage.getChildren(accountId, folderId),
     factsOf: (parent) => factsOf(host, accountId, parent),
     titleOf: (name, parent) => entryTerminalTitle(entryTerminalKey(name, parent)),
+    nodeOf: (id) => host.storage.getNode(accountId, id),
   };
 }
 
@@ -124,9 +126,23 @@ const inFlight = new Set<string>();
 
 export function registerFolderRun(host: RunCommandsHost): void {
   const win = pickerWindow();
-  // The picker's own registry, closed by a lock as the forms are; never `formPanels` (D13).
-  host.context.subscriptions.push(closeFormsOnLock(host.vaultKeys, win.registry));
+  // The picker's own registry, closed by a lock as the forms are; never `formPanels` (D13). A sign-out locks nothing, so the
+  // account's removal closes it too (the security review's L5).
+  host.context.subscriptions.push(closeFormsOnLock(host.vaultKeys, win.registry), closeOnSignOut(host, win));
   host.register('credSshManager.runFolder', (target) => runFolder(host, win, target));
+}
+
+/** The picker closes on *Sign Out / Remove Account*: storage's whole-profile change, as `forgetPinsOnLockOrSignOut` hears it. */
+function closeOnSignOut(host: RunCommandsHost, win: PickerWindow): { dispose(): void } {
+  const unsubscribe = host.storage.onDidChangeProfile(
+    (change) => {
+      if (change.whole === true || change.removal === 'failed') {
+        win.registry.closeAll();
+      }
+    },
+    (error) => host.log.warn('folderRun', `the folder run picker did not hear a profile change: ${describeError(error)}`),
+  );
+  return { dispose: unsubscribe };
 }
 
 /** Resolves when the picker is gone and the run it started, if any, is over. */
@@ -271,9 +287,9 @@ async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Pi
 async function runPicked(host: RunCommandsHost, made: Offer, chosen: readonly number[], closing: boolean, save: (change: (picks: Picks) => Picks) => Promise<void>): Promise<void> {
   const ticked = new Set(chosen.map((index) => made.rows[index].row.id));
   await save((picks) => afterRun(picks, made.key, made.facts, ticked));
-  // Read after the memory's await: nothing awaited sits between this read and the comparison.
+  // Read after the memory's await: nothing awaited sits between this read and the comparison. A lock during it ends the run.
   const now = folderAt(host, { kind: 'node', accountId: made.folder.accountId, node: made.folder.node });
-  if (now === undefined) {
+  if (now === undefined || host.vaultKeys.isLocked()) {
     return;
   }
   // The folder as storage holds it now, named as the page named it: the report and the chain speak of what was approved.
@@ -315,6 +331,11 @@ async function prepareAndType(host: RunCommandsHost, folder: Folder, plan: Folde
     await prepareLinked(host, folder, linesToType(plan, chosen.closing), prepared);
     if (prepared.stopped) {
       warned(sshStopped(folder.name));
+      return;
+    }
+    // The last await is behind us: a lock since Run (during the trust write, the chain or a preparation) types nothing.
+    if (host.vaultKeys.isLocked()) {
+      warned(lockedBeforeTyping(folder.name));
       return;
     }
     say(reportNotice(folder.name, typeAll(plan, chosen, keyOfRow, prepared)));

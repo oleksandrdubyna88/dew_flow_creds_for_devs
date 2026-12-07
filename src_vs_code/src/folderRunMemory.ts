@@ -109,9 +109,17 @@ export function openState(pair: StoredPair | undefined, listed: readonly ListedF
     if (pair === undefined) {
       return { ticked: false, isNew: false };
     }
-    const remembered = pair.rows[fact.id];
+    const remembered = tickIn(pair.rows, fact.id);
     return { ticked: remembered === 1 && fact.canRun && fact.approved, isNew: remembered === undefined };
   });
+}
+
+/**
+ * The remembered tick of `id`, read as an OWN property only: ids arrive by sync, and `rows['constructor']` on a plain object
+ * would find a function on its prototype (the security review's L6).
+ */
+function tickIn(rows: Readonly<Record<string, 0 | 1>>, id: string): 0 | 1 | undefined {
+  return Object.prototype.hasOwnProperty.call(rows, id) ? rows[id] : undefined;
 }
 
 /** `picks` with `key`'s pair set to `rows` and moved to the end (the newest). */
@@ -122,13 +130,13 @@ function withPair(picks: Picks, key: PairKey, rows: Readonly<Record<string, 0 | 
 /** Right after the page is shown: the pair's rows become exactly the listed ids, each with its remembered tick, new ones 0. */
 export function afterShown(picks: Picks, key: PairKey, listedIds: readonly string[]): Picks {
   const remembered = pairOf(picks, key)?.rows ?? {};
-  return withPair(picks, key, Object.fromEntries(listedIds.map((id) => [id, remembered[id] ?? 0])));
+  return withPair(picks, key, Object.fromEntries(listedIds.map((id) => [id, tickIn(remembered, id) ?? 0])));
 }
 
 /** At Run: a row with a checkbox takes the tick it had on the page; a listed row without one keeps its remembered tick. */
 export function afterRun(picks: Picks, key: PairKey, shown: readonly ListedFact[], tickedIds: ReadonlySet<string>): Picks {
   const remembered = pairOf(picks, key)?.rows ?? {};
-  const tickOf = (fact: ListedFact): 0 | 1 => (fact.canRun ? (tickedIds.has(fact.id) ? 1 : 0) : (remembered[fact.id] ?? 0));
+  const tickOf = (fact: ListedFact): 0 | 1 => (fact.canRun ? (tickedIds.has(fact.id) ? 1 : 0) : (tickIn(remembered, fact.id) ?? 0));
   return withPair(picks, key, Object.fromEntries(shown.map((fact) => [fact.id, tickOf(fact)])));
 }
 

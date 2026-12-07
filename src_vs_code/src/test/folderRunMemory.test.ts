@@ -180,3 +180,18 @@ test('nothing_is_written_when_nothing_changed', async () => {
   assert.equal(store.writes.length, 1);
   assert.deepEqual(parsePicks(store.get(PICKS_KEY)), afterShown(picks, key(), ['a', 'b']));
 });
+
+/** The ticks of the default pair, in stored order. */
+const ticksOf = (picks: Picks): unknown[] => Object.values(pairOf(picks, key())?.rows ?? {});
+
+test('an_id_that_names_an_object_property_is_read_as_an_id_only', () => {
+  // L6 of the security review: ids arrive by sync; `rows[id]` on a plain object finds `constructor` on its prototype.
+  const ids = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
+  const k = key();
+  const shown = afterShown(ranWith([row('a')], ['a'], k), k, ids);
+  assert.deepEqual(ticksOf(shown), [0, 0, 0, 0], 'a new id starts unticked, never as a function');
+  assert.deepEqual(openState(pairOf(ranWith([row('a')], ['a'], k), k), ids.map((id) => row(id))), ids.map(() => ({ ticked: false, isNew: true })));
+  const ran = afterRun(EMPTY_PICKS, k, ids.map((id) => row(id, true, false)), new Set());
+  assert.deepEqual(ticksOf(ran), [0, 0, 0, 0], 'a row with no checkbox keeps 0, not a prototype member');
+  assert.equal(JSON.stringify(parsePicks(JSON.parse(JSON.stringify(ran)))), JSON.stringify(ran), 'it survives the store');
+});

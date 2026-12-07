@@ -69,6 +69,22 @@ const OWN_WORDS: Readonly<Record<HelpLanguage, readonly RegExp[]>> = {
   uk: [/керувальним символом/, /не чекають один на одного/, /ввело там рядок і побачило завершення цієї команди/, /без інтеграції з оболонкою — щоразу/, /ніколи не завершується/, /лише від'єднується/, /і всіх її підпапок, на будь-якій глибині/, /називається саме `skip`, пропускається/, /перелічено лише записи, які дерево показує для нього/, /запам'ятовуються на цьому комп'ютері/, /позначається зеленим і \*new\*, один раз/, /розгортається сам, коли ви його позначаєте/],
 };
 
+/** The security review of #463: nothing in skip runs, not as a dependency either, and a look-alike name is shown as one. */
+const SKIP_RULE: Readonly<Record<HelpLanguage, readonly RegExp[]>> = {
+  en: [/not even as a dependency/, /only looks like `skip`/],
+  de: [/auch nicht als Abhängigkeit/, /nur wie `skip` aussieht/],
+  es: [/ni siquiera como dependencia/, /solo parece `skip`/],
+  ru: [/даже как зависимость/, /только похоже на `skip`/],
+  uk: [/навіть як залежність/, /лише схоже на `skip`/],
+};
+
+test('every_language_says_that_nothing_in_skip_runs_not_even_as_a_dependency', () => {
+  for (const language of HELP_LANGUAGES) {
+    const text = whole(language);
+    assert.deepEqual(SKIP_RULE[language].filter((words) => !words.test(text)).map(String), [], language);
+  }
+});
+
 test('no_language_still_describes_the_question_in_parts', () => {
   for (const language of HELP_LANGUAGES) {
     const text = whole(language);

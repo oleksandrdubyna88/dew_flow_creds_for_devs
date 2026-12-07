@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FolderFacts, NotRunRow, SHARED_TITLE } from '../folderRun';
+import { CHANGED_IN_PICKER, FolderFacts, NotRunRow, SHARED_TITLE } from '../folderRun';
 import { entryTerminalKey, entryTerminalTitle } from '../terminalTitles';
 import {
   FolderScope,
@@ -11,6 +11,7 @@ import {
   ScopedRow,
   folderRunScope,
   listedRows,
+  pickedRows,
 } from '../folderRunList';
 import { siblingOrder } from '../stateKeys';
 import { EntityMetadata, TreeNode } from '../types';
@@ -55,6 +56,7 @@ function sourceOf(f: Fixture): ScopeSource {
       lookup: (id) => f.nodes.find((n) => n.id === id),
     }),
     titleOf: title,
+    nodeOf: (id) => f.nodes.find((n) => n.id === id),
   };
 }
 
@@ -163,6 +165,87 @@ test('a_parent_cycle_ends_the_walk', () => {
   };
   const scope = folderRunScope(TOP, source);
   assert.deepEqual(ids(listedRows(TOP, scope)), ['a']);
+});
+
+test('a_folder_named_skip_with_an_invisible_character_is_an_ordinary_folder', () => {
+  // Only the exact name leaves a folder out; the page draws the invisible character as an escape, so the person sees why.
+  const nodes = [TOP, folder('k', 'skip​', 'f'), entry('a', 'k'), folder('n', 'skip ', 'f'), entry('b', 'n')];
+  const scope = scopeOf({ nodes });
+  assert.deepEqual(ids(listedRows(TOP, scope)), ['a', 'b']);
+  assert.equal(scope.skipped, 0);
+  assert.deepEqual(rowOf(scope, 'a').path, ['skip​']);
+});
+
+// M2 of the security review: nothing inside a folder named skip runs from the picker, not even as a dependency.
+const IN_SKIP = `it depends on "dep", which is in a skip folder`;
+const IN_TRASH = `it depends on "dep", which is in the Trash`;
+
+test('an_entry_whose_dependency_is_in_a_skip_folder_or_the_trash_cannot_run', () => {
+  const outside = folder('o', 'elsewhere', null);
+  const skip = folder('k', 'skip', 'o');
+  const deep = folder('k2', 'inner', 'k');
+  const trash = folder('t', 'Trash', null, { isTrash: true });
+  const cases: [string, TreeNode, string][] = [
+    ['in skip', entry('dep', 'k'), IN_SKIP],
+    ['below skip', entry('dep', 'k2'), IN_SKIP],
+    ['in the Trash', entry('dep', 't'), IN_TRASH],
+  ];
+  for (const [what, dep, reason] of cases) {
+    const nodes = [TOP, outside, skip, deep, trash, dep, entry('a', 'f', { dependsOn: ['dep'], runDependencies: true }), entry('b', 'f')];
+    const scope = scopeOf({ nodes });
+    assert.equal(reasonOf(scope, 'a'), reason, what);
+    assert.equal(reasonOf(scope, 'b'), '', `${what}: a row with no such dependency runs`);
+  }
+});
+
+test('a_dependency_reached_through_another_dependency_that_runs_its_own_counts_too', () => {
+  const nodes = [
+    TOP,
+    folder('o', 'elsewhere', null),
+    folder('k', 'skip', 'o'),
+    entry('mid', 'o', { dependsOn: ['dep'], runDependencies: true }),
+    entry('dep', 'k'),
+    entry('a', 'f', { dependsOn: ['mid'], runDependencies: true }),
+  ];
+  assert.equal(reasonOf(scopeOf({ nodes }), 'a'), IN_SKIP);
+});
+
+test('a_dependency_in_skip_that_the_chain_would_not_run_does_not_stop_the_row', () => {
+  const base = [TOP, folder('o', 'elsewhere', null), folder('k', 'skip', 'o')];
+  const cases: [string, readonly TreeNode[]][] = [
+    ['the row does not run its dependencies', [entry('dep', 'k'), entry('a', 'f', { dependsOn: ['dep'] })]],
+    ['the dependency has no command', [entry('dep', 'k', { isTerminal: false, command: undefined }), entry('a', 'f', { dependsOn: ['dep'], runDependencies: true })]],
+    ['the middle step does not run its own', [entry('dep', 'k'), entry('mid', 'o', { dependsOn: ['dep'] }), entry('a', 'f', { dependsOn: ['mid'], runDependencies: true })]],
+  ];
+  for (const [what, more] of cases) {
+    assert.equal(reasonOf(scopeOf({ nodes: [...base, ...more] }), 'a'), '', what);
+  }
+});
+
+test('dependencies_that_point_at_each_other_end_the_check', () => {
+  const nodes = [
+    TOP,
+    entry('x', 'f', { dependsOn: ['y'], runDependencies: true }),
+    entry('y', 'f', { dependsOn: ['x'], runDependencies: true }),
+  ];
+  assert.equal(reasonOf(scopeOf({ nodes }), 'x'), '');
+});
+
+// L2: what the person read includes the system a line is written for and what it runs first.
+test('a_row_whose_system_or_dependencies_changed_is_not_what_was_shown', () => {
+  const was = scopeOf({ nodes: [TOP, entry('a', 'f')] });
+  const changes: [string, Partial<EntityMetadata>][] = [
+    ['terminalOs', { terminalOs: 'windows' }],
+    ['dependsOn', { dependsOn: ['x'] }],
+    ['runDependencies', { runDependencies: true }],
+  ];
+  for (const [what, change] of changes) {
+    const now = scopeOf({ nodes: [TOP, entry('a', 'f', change)] });
+    const picked = pickedRows(was.rows, now, [0]);
+    assert.equal(picked[0].kind, 'notRun', what);
+    assert.equal(picked[0].kind === 'notRun' ? picked[0].reason : '', CHANGED_IN_PICKER, what);
+  }
+  assert.equal(pickedRows(was.rows, scopeOf({ nodes: [TOP, entry('a', 'f')] }), [0])[0].kind, 'run', 'unchanged runs');
 });
 
 test('an_entry_that_is_not_a_terminal_entry_is_not_listed_and_is_in_the_scope_ids', () => {

@@ -358,6 +358,11 @@ export function sshStopped(folderName: string): string {
   return `Nothing was typed in "${shown(folderName)}" and no entry's terminal was closed: an SSH connection could not be prepared (a question was cancelled, or SSH Connect said why).`;
 }
 
+/** A lock after Run was pressed and before the first line was typed (the security review's L1). */
+export function lockedBeforeTyping(folderName: string): string {
+  return `Nothing was typed in "${shown(folderName)}": the vaults were locked.`;
+}
+
 export function chainStopped(folderName: string): string {
   return `Nothing was typed in "${shown(folderName)}" and no entry's terminal was closed: the dependencies did not finish.`;
 }

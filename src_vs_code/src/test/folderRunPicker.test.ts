@@ -417,3 +417,107 @@ test('a_list_over_a_bound_opens_no_picker_and_says_how_many', async () => {
   assert.match(characters.warnings[0], /lists more than 1,000,000 characters of names and lines within its first 1 entries/);
   assert.equal(rows.trust.get(PICKS_KEY), undefined);
 });
+
+// ---- The security review (#463) -----------------------------------------------------------------------------------
+
+/** Lets the writes the opening started settle, so a hook armed after it sees only what Run writes. */
+async function settled(): Promise<void> {
+  for (let i = 0; i < 3; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+const SKIP: TreeNode = { id: 'k', name: 'skip', type: 'folder', folderType: 'terminal', parentId: 'f' };
+const ELSEWHERE: TreeNode = { id: 'o', name: 'elsewhere', type: 'folder', folderType: 'terminal', parentId: null };
+const DEP_IN_SKIP = 'it depends on "dep", which is in a skip folder';
+
+test('a_row_whose_dependency_is_in_a_skip_folder_has_no_checkbox_and_a_forged_run_of_it_types_nothing', async () => {
+  // M2: the owner's rule is that nothing in a folder named skip runs from the picker, not even as a dependency.
+  const w = folderWorld([needing('a', 'dep'), session('b')], { ...MANUAL, more: [SKIP, placed('dep', 'k')] });
+  const { done } = await open(w);
+  const html = w.panels[0].html;
+  assert.equal([...html.matchAll(/type="checkbox"/g)].length, 1, 'only b can be ticked');
+  assert.ok(html.includes('it depends on &quot;dep&quot;, which is in a skip folder'), 'the reason is on the page');
+
+  w.panels[0].send({ type: 'run', rows: [0], closing: false });
+  await done;
+
+  assert.deepEqual(w.terminals, []);
+  assert.equal(isCommandTrusted(w.trust, 'dep', L('dep')), false);
+});
+
+test('a_dependency_moved_into_a_skip_folder_while_the_picker_was_open_stops_its_row', async () => {
+  const w = folderWorld([needing('a', 'dep'), session('b')], { ...MANUAL, more: [ELSEWHERE, { ...SKIP, parentId: 'o' }, placed('dep', 'o')] });
+  const { done } = await open(w);
+  replace(w, 'dep', { parentId: 'k' });
+
+  await run(w, done, [0, 1]);
+
+  assert.ok(w.terminals.every((t) => !t.sent.includes(L('dep'))), 'the dependency never runs');
+  assert.deepEqual(named(w, 'a'), []);
+  assert.deepEqual(named(w, 'b').map((t) => t.sent), [[L('b')]]);
+  assert.ok([...w.warnings, ...w.infos].some((text) => text.includes(`Not run: a — ${DEP_IN_SKIP}.`)), [...w.warnings, ...w.infos].join('\n'));
+});
+
+test('a_lock_while_the_memory_is_written_at_run_types_nothing', async () => {
+  // L1: Run was pressed, then the vaults locked during the await; what follows the await types nothing.
+  const state: { w?: FolderWorld; armed: boolean } = { armed: false };
+  const w = folderWorld([session('a')], { ...MANUAL, duringPicksWrite: () => (state.armed ? state.w?.lock() : undefined) });
+  state.w = w;
+  const { done } = await open(w);
+  await settled();
+  state.armed = true;
+
+  await run(w, done, [0]);
+
+  assert.deepEqual(pairRows(w), { a: 1 }, 'Run was read and its ticks written');
+  assert.deepEqual(w.terminals, []);
+  assert.equal(isCommandTrusted(w.trust, 'a', L('a')), false);
+});
+
+test('a_lock_after_run_and_before_the_lines_are_typed_types_nothing', async () => {
+  const state: { w?: FolderWorld; armed: boolean } = { armed: false };
+  const w = folderWorld([session('a'), session('b')], { ...MANUAL, duringTrustWrite: () => (state.armed ? state.w?.lock() : undefined) });
+  state.w = w;
+  const { done } = await open(w);
+  await settled();
+  state.armed = true;
+
+  await run(w, done, [0, 1]);
+
+  assert.deepEqual(w.terminals, []);
+  assert.match(last(w.warnings), /Nothing was typed in ".*": the vaults were locked\./);
+});
+
+test('a_sign_out_closes_the_picker_and_a_message_after_it_types_nothing', async () => {
+  // L5: Sign Out / Remove Account locks nothing, so the picker also closes on the account's removal.
+  const w = folderWorld([session('a')], MANUAL);
+  const { done } = await open(w);
+
+  w.signOut();
+  await done;
+  w.panels[0].send({ type: 'run', rows: [0], closing: false });
+  await settled();
+
+  assert.equal(w.panels[0].disposed, true);
+  assert.deepEqual(w.terminals, []);
+});
+
+test('a_line_changed_after_a_run_comes_back_unticked_and_marked_not_approved', async () => {
+  // L7, D10 on the road: a remembered tick is not restored for a line this machine has not approved.
+  const w = folderWorld([session('a'), session('b')], MANUAL);
+  const first = await open(w);
+  await run(w, first.done, [0, 1]);
+  w.exit(w.live[T('a')]);
+  w.exit(w.live[T('b')]);
+  replace(w, 'a', { details: session('a', { command: 'tmux new' }) });
+
+  await open(w, 2);
+  const html = w.panels[1].html;
+  const ticked = [...html.matchAll(/data-row="(\d+)" aria-labelledby="name\d+" checked/g)].map((m) => Number(m[1]));
+  assert.deepEqual(ticked, [1], 'only the unchanged line keeps its tick');
+  assert.match(between(html, 'data-row="0"', '</li>'), /data-approved="0"[\s\S]*not approved/);
+  assert.deepEqual(pairRows(w), { a: 1, b: 1 }, 'the memory still holds the tick: it waits for the approval');
+});
+
+const between = (html: string, open: string, close: string): string => html.slice(html.indexOf(open), html.indexOf(close, html.indexOf(open)));

@@ -13,7 +13,8 @@ import { ZOOM_CSS, zoomApplyScript, zoomButtonsScript, zoomControlHtml, zoomStyl
  *
  * <ul>
  * <li>every line is on the page whole, in its row's own `<pre>`, and every text that comes from the vault goes through ONE
- * function, {@link shown}: `escapeControl` (a line break or a bidi control becomes a visible escape), then `escapeHtml`;</li>
+ * function, {@link shown}: {@link pickerVisible} (a line break, a bidi control, a zero width or a space that is not U+0020 becomes
+ * a visible escape), then `escapeHtml`;</li>
  * <li>the page holds no entry id: a row is its index, and only indices and one boolean come back;</li>
  * <li>the script is a constant ({@link pickerPageScript} takes no parameter), it reads the rows from the page, and its only
  * message listener is the shared zoom's;</li>
@@ -45,7 +46,7 @@ export const CANCEL = 'Cancel';
 
 /** The not-awaited sentence of the picker: the chain's exclusion covers the whole scope, subfolders included. */
 export const PICKER_NOT_AWAITED =
-  'The lines do not wait for each other, and an entry of this folder or of its subfolders named under Depends on is not awaited. Any other dependency an entry asks to run first runs before any line, each waited for.';
+  'The lines do not wait for each other, and an entry of this folder or of its subfolders named under Depends on is not awaited. Any other dependency an entry asks to run first runs before any line, each waited for. Nothing in a folder named skip runs, not even as a dependency: an entry whose dependencies reach one, or the Trash, cannot be ticked.';
 
 const PICKER_CLOSING =
   'Close Open Terminals and Run closes the terminals that were open for the TICKED entries when this page was made, once the dependencies are ready, and types their lines too; the terminal of an unticked entry stays open. Closing ends whatever runs there; a tmux client only detaches, and its session goes on. Run leaves every open terminal alone.';
@@ -81,18 +82,37 @@ export type PickerMessage =
   | { readonly type: 'cancel' }
   | { readonly type: 'zoom'; readonly delta: unknown };
 
-/** A scoped row as the page shows it, with the memory's opening state. The entry id stays with the host. */
+/**
+ * A scoped row as the page shows it, with the memory's opening state. The entry id stays with the host. A row comes ticked
+ * only when its exact line is approved here (D10), whatever the memory says.
+ */
 export function rowView(scoped: ScopedRow, open: OpenRow, approved: boolean): PickerRowView {
   const row = scoped.row;
   const base = { path: scoped.path, name: row.name, isNew: open.isNew };
   return row.kind === 'notRun'
     ? { ...base, text: row.reason, kind: 'notRun', ticked: false, approved: false, ssh: false }
-    : { ...base, text: row.line, kind: row.kind, ticked: open.ticked, approved, ssh: row.remote !== undefined };
+    : { ...base, text: row.line, kind: row.kind, ticked: open.ticked && approved, approved, ssh: row.remote !== undefined };
 }
 
-/** The ONE way vault text reaches the page: control characters made visible, then HTML-escaped. */
+/**
+ * What `escapeControl` leaves alone and a reader still cannot see (the security review's M1): every format character (zero
+ * widths, the BOM, the soft hyphen, the word joiner, the tags U+E0000-E007F), every space separator but U+0020 (U+00A0,
+ * U+3000 …), the fillers that draw as blank (Hangul U+115F, U+1160, U+3164, U+FFA0, and the braille blank U+2800), the
+ * combining grapheme joiner and the variation selectors. A name `skip` plus one of these is an ordinary folder; on the page it
+ * must look different from `skip`.
+ */
+const UNSEEN = /[\p{Cf}\p{Zs}͏ᅟᅠ⠀ㅤﾠ︀-️\u{e0100}-\u{e01ef}]/u;
+
+const visibleEscape = (character: string): string => `\\u${(character.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`;
+
+/** `text` with every character a reader cannot see written as a visible `\uXXXX`; U+0020 stays a space. */
+export function pickerVisible(text: string): string {
+  return [...escapeControl(text)].map((character) => (character !== ' ' && UNSEEN.test(character) ? visibleEscape(character) : character)).join('');
+}
+
+/** The ONE way vault text reaches the page: what cannot be seen made visible, then HTML-escaped. */
 function shown(text: string): string {
-  return escapeHtml(escapeControl(text));
+  return escapeHtml(pickerVisible(text));
 }
 
 const STYLE = `
@@ -187,7 +207,10 @@ ${when(anyOpen, `<p class="note">${PICKER_CLOSING}</p>`)}
 <div class="buttons"><button type="button" class="primary" id="${PICKER_DOM.run}"${anyTicked ? ' autofocus' : ' disabled'}>${RUN}</button>${when(anyOpen, ` <button type="button" id="${PICKER_DOM.closeRun}">${CLOSE_AND_RUN}</button>`)} <button type="button" id="${PICKER_DOM.cancel}">${CANCEL}</button></div>`;
 }
 
-/** The page: the policy of the other pages with a fresh nonce, no remote content, and every row collapsed. */
+/**
+ * The page: a fresh nonce for its one style element and its one script, no inline style, no `<base>`, no form target, no
+ * remote content, and every row collapsed. The zoom is the body's rule in that style element (`zoomStyle`).
+ */
 export function renderPickerPage(state: PickerPageState): string {
   const nonce = crypto.randomBytes(16).toString('base64url');
   const rows = state.rows.map((row, i) => (row.kind === 'notRun' ? notRunRowHtml(row) : lineRowHtml(row, i))).join('\n');
@@ -196,10 +219,11 @@ export function renderPickerPage(state: PickerPageState): string {
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
-<style>${STYLE}</style>
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<style nonce="${nonce}">${STYLE}
+  body { ${zoomStyle(state.uiScale)} }</style>
 </head>
-<body style="${zoomStyle(state.uiScale)}">
+<body>
 <main id="${PICKER_DOM.root}">
 ${headerHtml(state)}
 <div class="tools"><button type="button" id="${PICKER_DOM.checkAll}">${CHECK_ALL}</button> <button type="button" id="${PICKER_DOM.uncheckAll}">${UNCHECK_ALL}</button> <button type="button" id="${PICKER_DOM.expandAll}">Expand all</button> <button type="button" id="${PICKER_DOM.collapseAll}">Collapse all</button> <span id="${PICKER_DOM.count}"></span></div>
@@ -269,7 +293,7 @@ function scriptActions(): string {
   }`;
 }
 
-/** The ticks, the row blocks and the buttons. A not-approved ticked row reopens whenever it is closed (D11). */
+/** The ticks, the row blocks and the buttons. A not-approved ticked row is open from the start and reopens whenever it is closed (D11). */
 function scriptWiring(): string {
   return `  for (const tick of ticks) {
     tick.addEventListener('change', () => { keepOpen(tick); refresh(); });
@@ -290,7 +314,8 @@ function scriptWiring(): string {
   });
   runButton.addEventListener('click', () => post(false));
   if (closeButton !== null) { closeButton.addEventListener('click', () => post(true)); }
-  cancelButton.addEventListener('click', cancel);`;
+  cancelButton.addEventListener('click', cancel);
+  for (const tick of ticks) { keepOpen(tick); }`;
 }
 
 /** Escape cancels, Ctrl+Enter runs; on a row, Up and Down move, Right opens and Left closes. */

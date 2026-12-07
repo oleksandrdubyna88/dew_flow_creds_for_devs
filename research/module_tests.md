@@ -1709,12 +1709,17 @@ The mutations M17-M21 of S5 are retired with `capRefusal` and `sizeRefusal`; the
 
 The arrow opens a webview picker over the folder and its subfolders. The pure halves are tested with no `vscode`:
 
-- `folderRunList.test.ts`: 13 tests.
+- `folderRunList.test.ts`: 19 tests (13, then 6 from the security review).
 - `folderRunListSearch.test.ts`: 4 tests, over the real `treeSearch.ts`.
-- `folderRunMemory.test.ts`: 14 tests.
-- `folderRunPickerPage.test.ts`: 19 tests. The page's own script runs in `miniDom.ts`, which gained `focus()` and `focused`.
+- `folderRunMemory.test.ts`: 15 tests (14, then 1).
+- `folderRunPickerPage.test.ts`: 24 tests (19, then 5). The page's own script runs in `miniDom.ts`, which gained `focus()` and `focused`.
 
-The panel and the road at Run are `folderRunPicker.test.ts` (26 tests; the 26th, `an_entry_trashed_while_the_memory_is_being_written_at_run_is_not_typed`, came from the code review and was seen red, with the world's `duringPicksWrite`). It uses the real `registerRunCommands` in the world of
+The panel and the road at Run are `folderRunPicker.test.ts`, with 32 tests:
+
+- 25 written with S4;
+- `an_entry_trashed_while_the_memory_is_being_written_at_run_is_not_typed`, from the code review, seen red with the world's
+  `duringPicksWrite`;
+- 6 from the security review, below. It uses the real `registerRunCommands` in the world of
 `folderWorld.ts`, which gained these options:
 
 - `more` (extra nodes);
@@ -1761,6 +1766,29 @@ break-its, made in the compiled code, turned its tests red:
   `an_old_title_terminal_the_modal_listed_is_closed_by_object_after_a_rename`,
   `a_terminal_the_arrow_opened_under_the_new_name_during_the_wait_is_left_alone_under_close` and
   `nothing_reads_the_terminal_list_after_a_close`.
+
+**The 26 road tests seen red by a revert (2026-12-07).** A scratch worktree at `dabe37a4` took back the sources S4 changed, as
+they were at `623896e2`:
+
+- `commands/folderRunCommand.ts`, `commands/runCommands.ts`, `extension.ts`, `folderRun.ts` and `folderRunList.ts`;
+- `folderRunPages.ts` restored, and `folderRunPicker.ts` removed.
+
+The tests stayed. Against that build all 26 tests of `folderRunPicker.test.ts` failed (26 of 26, each failing alone, with a
+5 s timeout per test). That red only shows the tests need the picker; the break-its above show what each one holds.
+
+**The security review (2026-12-07).** Each item was written red first, except `a_line_changed_after_a_run_comes_back_unticked_and_marked_not_approved`:
+
+| Item | Test | What it holds down |
+|---|---|---|
+| M1 | `folderRunPickerPage.test.ts`, `folderRunList.test.ts` | U+200B, U+FEFF, U+00A0, U+E0020, U+00AD, U+2060, U+3000, U+3164, U+FE0F, U+E0100 and U+115F in a name, a path, a line, a reason, the folder and the search are drawn as `\uXXXX` and never raw; a plain space stays; `skip` plus U+200B or U+00A0 is an ordinary folder, listed with its path |
+| M2 | `folderRunList.test.ts`, `folderRunPicker.test.ts`, `folderRunPickerPage.test.ts` | a row whose chain would run an entry in `skip`, below it, or in the Trash cannot run, directly or through a step that runs its own; not when the chain would not run it (no `runDependencies`, no line, a middle step that does not run its own); a cycle ends the check; no checkbox and the reason on the page; a forged index types nothing; a dependency moved into `skip` while the picker sat stops its row at Run; the page's sentence says it |
+| L1 | `folderRunPicker.test.ts` | a lock during the memory's write at Run, or during the trust write before typing, types nothing; the world's `isLocked` and `duringTrustWrite` |
+| L2 | `folderRunList.test.ts` | a changed `terminalOs`, `dependsOn` or `runDependencies` is `it changed while the picker was open` |
+| L3 | `folderRunPickerPage.test.ts` | `rowView` renders no tick for a line not approved; the script opens a ticked not-approved row at its start |
+| L4 | `folderRunPickerPage.test.ts` | `base-uri 'none'`, `form-action 'none'`, the style by the nonce, no `unsafe-inline`, no `style=` attribute |
+| L5 | `folderRunPicker.test.ts` | a sign-out closes the picker and a later message types nothing; `busyTerminalGuard` counts the two hooks |
+| L6 | `folderRunMemory.test.ts` | ids `constructor`, `toString`, `__proto__`, `hasOwnProperty` are read as ids only |
+| L7 | `folderRunPicker.test.ts` | after a Run, a changed line comes back unticked and marked `not approved` while the memory still holds its tick. It passed when written (D10 already held); removing the approval from `openState` and `rowView` in the compiled code turned it red |
 
 **Not covered, and why.** Nothing here drives VS Code's real webview, so these stay the owner's hand checks (the plan's eight):
 

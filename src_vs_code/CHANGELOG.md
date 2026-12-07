@@ -18,8 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its entry on this machine comes back unticked, marked *not approved*, and opens itself when ticked. At **Run** each
   ticked entry is read again, and one changed, moved, deleted or trashed while the page was open is not typed and is
   named in the report. **Close Open Terminals and Run** closes only the terminals of the ticked entries. The page has a
-  strict content policy and a nonce; it sends back only row numbers, and locking the vaults closes it. The question in
-  parts, its *Next* and its 99-part limit are gone; a list of more than 2000 entries opens no page.
+  strict content policy and a nonce; it sends back only row numbers, and locking the vaults or signing out closes it. A
+  lock after **Run** and before the first line is typed types nothing. Nothing in a `skip` folder runs, not even as a
+  dependency: an entry whose *Depends on* chain would run something in a `skip` folder or the Trash cannot be ticked. A
+  zero-width or other invisible character, or a space that is not a plain space, is written out as a code on the page,
+  so a folder that only looks like `skip` is seen to be another one. The question in parts, its *Next* and its 99-part
+  limit are gone; a list of more than 2000 entries opens no page.
 
 ## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any VS Code window of this profile ends the signing windows of its other windows on this computer; a long login window never covers a login marked as forwarded (ssh -A, OpenSSH 8.9+); Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
 

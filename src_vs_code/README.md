@@ -281,7 +281,9 @@ the reason and the line does not run. To keep a literal `{name}`, write `{na''me
 **Run in Folder…** is the same green ▶ on a folder of type *Terminal command*, beside its `+` and
 in its menu. It opens a picker: every Terminal entry of the folder and of its subfolders, at any depth,
 in the order of the fully expanded tree. A subfolder named exactly `skip` is left out with everything in
-it. While the tree's search box holds a search, only the entries the tree shows for it are listed. Tick
+it, and nothing in it runs, not even as a dependency: an entry whose *Depends on* chain would run something
+there, or in the Trash, cannot be ticked. A name that only looks like `skip` (an invisible character, another
+kind of space) is an ordinary folder, and the picker writes that character out as a code. While the tree's search box holds a search, only the entries the tree shows for it are listed. Tick
 the sessions to start (*Check all*, *Uncheck all*) and press **Run**. The ticks are remembered on this
 computer, per folder and search, and are not synced; a row that was not there last time is marked green
 and *new*, once. Every row is collapsed until you open it or press *Expand all*; a line not approved for its

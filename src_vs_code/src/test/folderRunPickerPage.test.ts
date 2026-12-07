@@ -45,14 +45,62 @@ const state = (rows: readonly PickerRowView[], over: Partial<PickerPageState> = 
 const tags = (html: string): string[] => [...html.matchAll(/<\/?[a-zA-Z][^\s>/]*/g)].map((m) => m[0]);
 const between = (html: string, open: string, close: string): string => html.slice(html.indexOf(open), html.indexOf(close, html.indexOf(open)));
 
-const POLICY = /<meta http-equiv="Content-Security-Policy"\s+content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-([A-Za-z0-9_-]+)';">/;
+// L4 of the security review: no inline style either, no <base>, no form target; the style and the script share the nonce.
+const POLICY =
+  /<meta http-equiv="Content-Security-Policy"\s+content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'nonce-([A-Za-z0-9_-]+)'; script-src 'nonce-\1';">/;
 
-/** The page's nonce, read from the policy of the other pages; a page without that policy fails here. */
+/** The page's nonce, read from its policy; a page without that policy fails here. */
 function nonceOf(html: string): string {
   const found = POLICY.exec(html);
-  assert.ok(found !== null, 'the policy of the other pages');
+  assert.ok(found !== null, 'the policy');
   return found[1];
 }
+
+test('the_page_has_no_inline_style_and_its_one_style_element_carries_the_nonce', () => {
+  const page = renderPickerPage(state([view(), view({ kind: 'notRun', name: 'b', text: 'no command' })], { uiScale: 2 }));
+  const nonce = nonceOf(page);
+  assert.ok(!page.includes('unsafe-inline'));
+  assert.ok(!/\sstyle=/.test(page), 'no style attribute: the policy would refuse it');
+  assert.equal([...page.matchAll(/<style/g)].length, 1);
+  assert.ok(page.includes(`<style nonce="${nonce}">`));
+  assert.match(between(page, '<style', '</style>'), /body \{ font-size: [\d.]+px; \}/, 'the zoom of the page moved into the style');
+});
+
+// M1 of the security review: text that is invisible, or a space that is not U+0020, is drawn as an escape.
+const INVISIBLE: readonly [string, string][] = [
+  ['​', '\\u200b'],
+  ['﻿', '\\ufeff'],
+  [' ', '\\u00a0'],
+  ['\u{e0020}', '\\ue0020'],
+  ['­', '\\u00ad'],
+  ['⁠', '\\u2060'],
+  ['　', '\\u3000'],
+  ['ㅤ', '\\u3164'],
+  ['️', '\\ufe0f'],
+  ['\u{e0100}', '\\ue0100'],
+  ['ᅟ', '\\u115f'],
+];
+
+test('an_invisible_or_space_like_character_in_a_name_a_path_a_line_or_the_folder_is_drawn_as_a_visible_escape', () => {
+  for (const [character, escape] of INVISIBLE) {
+    const page = renderPickerPage(
+      state([view({ name: `a${character}b`, path: [`skip${character}`], text: `echo ${character}x` }), view({ kind: 'notRun', name: 'n', text: `why${character}` })], {
+        folderName: `f${character}`,
+        search: `q${character}`,
+      }),
+    );
+    assert.ok(!page.includes(character), `${escape} reached the page raw`);
+    for (const drawn of [`a${escape}b`, `skip${escape} / `, `echo ${escape}x`, `why${escape}`, `f${escape}`, `q${escape}`]) {
+      assert.ok(page.includes(drawn), `${escape}: ${drawn}`);
+    }
+  }
+  assert.ok(renderPickerPage(state([view({ text: 'a b' })])).includes('a b'), 'an ordinary space stays a space');
+});
+
+test('the_not_awaited_sentence_says_that_nothing_in_skip_runs', () => {
+  assert.match(PICKER_NOT_AWAITED, /Nothing in a folder named skip runs/);
+  assert.match(PICKER_NOT_AWAITED, /cannot be ticked/);
+});
 
 test('the_page_allows_only_its_own_nonced_script_and_loads_nothing', () => {
   const one = renderPickerPage(state([view()]));
@@ -127,7 +175,7 @@ test('the_page_says_what_the_folder_question_said_and_drops_what_does_not_apply'
   for (const sentence of [READ_EACH_LINE, PICKER_NOT_AWAITED, 'No search: every Terminal entry']) {
     assert.ok(plain.includes(sentence), `missing: ${sentence}`);
   }
-  for (const absent of ['Close Open Terminals and Run closes', 'not approved', 'named skip']) {
+  for (const absent of ['Close Open Terminals and Run closes', 'not approved', 'named skip is left out', 'named skip are left out']) {
     assert.ok(!plain.includes(absent), `"${absent}" on a page it does not apply to`);
   }
   for (const sentence of ['Close Open Terminals and Run closes the terminals that were open for the TICKED entries', 'the terminal of an unticked entry stays open', 'a tmux client only detaches', 'A line marked "not approved"', '2 folders named skip are left out', 'match the search <b>cl</b>', '<span class="path">sub / </span>']) {
@@ -338,4 +386,19 @@ test('cancel_and_zoom_are_read_and_any_other_type_null_or_a_string_is_refused', 
   for (const message of [null, undefined, 'run', [], { type: 'cancel', rows: [0] }, { type: 'zoom', delta: 1, field: '', x: 1 }, { type: 'zoom', delta: 1, field: 2 }, { type: 'open' }, {}]) {
     assert.equal(readPickerMessage(message, CAN_RUN), undefined, JSON.stringify(message) ?? 'undefined');
   }
+});
+
+test('a_remembered_tick_is_rendered_only_for_an_approved_line', () => {
+  // L3 of the security review: rowView never hands the page a ticked row whose line is not approved here.
+  const notApproved = rowView(scoped('x', 'x'), { ticked: true, isNew: false }, false);
+  assert.equal(notApproved.ticked, false);
+  assert.equal(rowView(scoped('y', 'y'), { ticked: true, isNew: false }, true).ticked, true);
+  assert.ok(!/aria-labelledby="name\d+" checked/.test(renderPickerPage(state([notApproved]))));
+});
+
+test('a_row_ticked_when_the_page_opens_whose_line_is_not_approved_is_open_from_the_start', () => {
+  // L3: the script holds D11 from its first line, not from the first change.
+  const page = scriptPage([{ approved: false, ticked: true }, { approved: true, ticked: true }]);
+  assert.equal(page.items[0].open, true);
+  assert.equal(page.items[1].open, false);
 });

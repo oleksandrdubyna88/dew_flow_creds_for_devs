@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import { FORM_WEBVIEW_OPTIONS, FormPanelRegistry, createFormPanelRegistry } from './formPanels';
-import { PickerMessage, PickerPageState, readPickerMessage, renderPickerPage } from './folderRunPickerPage';
-import { escapeControl } from './transitSecretReport';
+import { PickerMessage, PickerPageState, pickerVisible, readPickerMessage, renderPickerPage } from './folderRunPickerPage';
 import { applyZoomDelta, pushUiScaleTo } from './uiScaleHost';
 
 /**
@@ -47,7 +46,7 @@ interface Life {
  */
 export function showPicker(win: PickerWindow, folderName: string, state: PickerPageState, answers: PickerAnswers): Promise<void> {
   win.open.panel?.dispose();
-  const panel = vscode.window.createWebviewPanel('credSshFolderRun', `Run in Folder: ${escapeControl(folderName)}`, vscode.ViewColumn.Active, FORM_WEBVIEW_OPTIONS);
+  const panel = vscode.window.createWebviewPanel('credSshFolderRun', `Run in Folder: ${pickerVisible(folderName)}`, vscode.ViewColumn.Active, FORM_WEBVIEW_OPTIONS);
   win.open.panel = panel;
   const forget = win.registry.register(panel);
   const zoom = pushUiScaleTo(panel.webview);

@@ -1,7 +1,8 @@
+import { executableLine } from './dependencyRun';
 import { CHANGED_IN_PICKER, FolderFacts, FolderRow, NO_LONGER_UNDER, NotRunRow, SHARED_TITLE, planFolderRun } from './folderRun';
 import { escapeControl } from './transitSecretReport';
 import { isTrashFolder } from './trash';
-import { TreeNode } from './types';
+import { EntityMetadata, TreeNode } from './types';
 
 /**
  * The folder run picker's list (#463, `todo/PLAN_folder_run_picker.md` §2): the pure half. Which Terminal entries of a folder
@@ -31,6 +32,8 @@ export interface ScopeSource {
   readonly childrenOf: (folderId: string) => readonly TreeNode[];
   readonly factsOf: (folder: TreeNode) => FolderFacts;
   readonly titleOf: (name: string, folder: TreeNode) => string;
+  /** Any node of the account by id, as storage holds it: a dependency and the folders above it. */
+  readonly nodeOf: (id: string) => TreeNode | undefined;
 }
 
 /** One Terminal entry of the scope: its row, its direct parent and the folder names from the picked folder down to it. */
@@ -71,7 +74,61 @@ interface Walked {
 /** The scope of the picked folder: the walk of D5, then the cross-folder title reason of D6. */
 export function folderRunScope(folder: TreeNode, source: ScopeSource): FolderScope {
   const walked = walk(folder, [], source, new Set<string>());
-  return { rows: sharedTitlesStopped(walked.rows, source), scopeIds: new Set(walked.ids), skipped: walked.skipped };
+  return { rows: skippedDependenciesStopped(sharedTitlesStopped(walked.rows, source), source), scopeIds: new Set(walked.ids), skipped: walked.skipped };
+}
+
+/**
+ * Nothing in a folder named `skip` runs from the picker, not even as a dependency (the owner's rule; the security review's M2).
+ * A row that runs its dependencies first (`runDependencies`) and whose chain would reach an entry inside a `skip` folder, or in
+ * the Trash, cannot run, and says which. The chain is followed as `planDependencyRun` follows it: a step with a line, and
+ * further only through a step that runs its own dependencies.
+ */
+function skippedDependenciesStopped(rows: readonly ScopedRow[], source: ScopeSource): readonly ScopedRow[] {
+  return rows.map((scoped) => {
+    const reason = scoped.row.kind === 'notRun' ? undefined : forbiddenDependency(scoped.row.details, source, new Set());
+    return reason === undefined ? scoped : stopped(scoped, reason);
+  });
+}
+
+/** The reason the first dependency of `from` that the chain would run lies in `skip` or the Trash; `undefined` for none. */
+function forbiddenDependency(from: EntityMetadata, source: ScopeSource, seen: ReadonlySet<string>): string | undefined {
+  return from.runDependencies === true ? firstForbidden(from, source, new Set([...seen, from.id])) : undefined;
+}
+
+/** The first of `from`'s dependencies, in its order, that is forbidden or leads to one; a dependency already on `path` ends there. */
+function firstForbidden(from: EntityMetadata, source: ScopeSource, path: ReadonlySet<string>): string | undefined {
+  return (from.dependsOn ?? [])
+    .filter((id) => !path.has(id))
+    .reduce<string | undefined>((found, id) => found ?? dependencyReason(source.nodeOf(id), source, path), undefined);
+}
+
+/** Whether the chain would run this dependency: an entry with a line. Anything else is not a step and runs nothing. */
+const isStep = (details: EntityMetadata | undefined): details is EntityMetadata => details !== undefined && executableLine(details) !== undefined;
+
+function dependencyReason(node: TreeNode | undefined, source: ScopeSource, path: ReadonlySet<string>): string | undefined {
+  if (node === undefined || !isStep(node.details)) {
+    return undefined;
+  }
+  const where = forbiddenPlace(node, source, new Set());
+  return where === undefined ? forbiddenDependency(node.details, source, path) : `it depends on "${node.name}", which is ${where}`;
+}
+
+const parentOf = (node: TreeNode, source: ScopeSource): TreeNode | undefined => (node.parentId == null ? undefined : source.nodeOf(node.parentId));
+
+/** `in a skip folder` or `in the Trash` when a folder above `node` is one; `undefined` otherwise. A cycle of parents ends it. */
+function forbiddenPlace(node: TreeNode, source: ScopeSource, above: ReadonlySet<string>): string | undefined {
+  const parent = parentOf(node, source);
+  if (parent === undefined || above.has(parent.id)) {
+    return undefined;
+  }
+  return placeOf(parent) ?? forbiddenPlace(parent, source, new Set([...above, parent.id]));
+}
+
+function placeOf(folder: TreeNode): string | undefined {
+  if (isTrashFolder(folder)) {
+    return 'in the Trash';
+  }
+  return isSkip(folder) ? 'in a skip folder' : undefined;
 }
 
 /**
@@ -102,12 +159,12 @@ function sharedTitlesStopped(rows: readonly ScopedRow[], source: ScopeSource): r
   // Sorted, a repeated title sits next to itself: n log n, where indexOf per title was n² (20,000 rows, 200 million compares).
   const sorted = rows.filter((scoped) => scoped.row.kind !== 'notRun').map(titleOf).sort();
   const shared = new Set(sorted.filter((title, i) => i > 0 && sorted[i - 1] === title));
-  return rows.map((scoped) => (scoped.row.kind !== 'notRun' && shared.has(titleOf(scoped)) ? stopped(scoped) : scoped));
+  return rows.map((scoped) => (scoped.row.kind !== 'notRun' && shared.has(titleOf(scoped)) ? stopped(scoped, SHARED_TITLE) : scoped));
 }
 
-function stopped(scoped: ScopedRow): ScopedRow {
+function stopped(scoped: ScopedRow, reason: string): ScopedRow {
   const { id, name, label } = scoped.row;
-  return { ...scoped, row: { kind: 'notRun', id, name, reason: SHARED_TITLE, ...(label === undefined ? {} : { label }) } };
+  return { ...scoped, row: { kind: 'notRun', id, name, reason, ...(label === undefined ? {} : { label }) } };
 }
 
 /**
@@ -171,10 +228,17 @@ function notTyped(row: FolderRow, reason: string): NotRunRow {
 /** What the page showed of a row, and what a run of it depends on: name, line, label, folder (by id and by path), SSH link. */
 function fingerprint(scoped: ScopedRow): string {
   const row = scoped.row;
-  return JSON.stringify([row.name, lineOf(row), row.label ?? null, scoped.parent.id, scoped.path, linkOf(row)]);
+  return JSON.stringify([row.name, lineOf(row), row.label ?? null, scoped.parent.id, scoped.path, linkOf(row), runsOn(row)]);
 }
 
 const lineOf = (row: FolderRow): string => (row.kind === 'notRun' ? '' : row.line);
+
+/** The system the line is written for, and what the chain runs before it (the security review's L2). */
+function runsOn(row: FolderRow): readonly unknown[] | null {
+  return row.kind === 'notRun' ? null : chainFacts(row.details);
+}
+
+const chainFacts = (details: EntityMetadata): readonly unknown[] => [details.terminalOs ?? null, details.runDependencies === true, details.dependsOn ?? []];
 
 /** The SSH link a row runs over: the SSH entry, its name, the person's line and the one remote argument; `null` for none. */
 function linkOf(row: FolderRow): readonly string[] | null {

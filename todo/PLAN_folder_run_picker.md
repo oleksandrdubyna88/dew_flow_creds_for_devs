@@ -373,6 +373,11 @@ lists what the tree shows. 8. Run with all ticked from memory: only one press.
 
 - 2026-12-07: the owner decided all five open questions at their defaults (also posted on issue #463); the section above stands
   as written, each default now the owner's decision. No scope change.
+- 2026-12-07: the owner's rule is exactly "nothing in skip runs", and the security review (M2) found the plan short of it: a
+  ticked row whose *Depends on* named an entry in a `skip` folder ran that entry through the chain. Now a row whose chain would run
+  something below a folder named `skip`, or in the Trash, is listed without a checkbox and with its reason
+  (`it depends on "<name>", which is in a skip folder`), Run refuses it if it is forged, and the page and the help say so. The
+  review's other items (M1, L1-L7) change no decision and are recorded under Delivery and deviations.
 
 ## Epics
 
@@ -404,3 +409,15 @@ E1 was built on `feat/folder-run-picker` on 2026-12-07, one commit per story. It
 - **The old suites answer through a fake panel.** They were migrated to `fakePicker.ts`, a fake panel that answers as the old
   question did, rather than rewritten one by one. Tests whose guarantee the picker changed were rewritten and renamed.
 - **`miniDom`** gained `focus()` and `focused` for the page's keyboard tests.
+- **S4's road tests seen red after the fact.** With the sources S4 changed taken back to `623896e2` in a scratch worktree, all
+  26 tests of `folderRunPicker.test.ts` (then) failed, 26 of 26 (`research/module_tests.md`).
+- **The security review (2026-12-07).** It found no High defect. Each item below was fixed and its test seen red first:
+  - **M1:** the page escapes invisible characters and spaces other than U+0020 (`pickerVisible`).
+  - **M2:** nothing in `skip` runs, not even as a dependency (the `## Changes` line above).
+  - **L1:** a lock after Run types nothing.
+  - **L2:** `terminalOs` and the dependencies are in the fingerprint.
+  - **L3:** a tick is rendered only for an approved line, and the script opens a not-approved tick at its start.
+  - **L4:** the CSP has `base-uri` and `form-action`, and the style goes by nonce with no `unsafe-inline`.
+  - **L5:** a sign-out closes the picker.
+  - **L6:** remembered ticks are read as own properties.
+  - **L7:** the host-level D10 test passed when written and was turned red by a break-it.
