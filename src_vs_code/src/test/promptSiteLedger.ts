@@ -215,4 +215,6 @@ export const LEDGER: Readonly<Record<string, LedgerRow>> = {
   'vaultKeys.ts#VaultKeys.promptRecoveryCode#showInputBox#1': PERSON,
   'vaultKeys.ts#VaultKeys.unlockInner#showQuickPick#1': PERSON,
   'vpnRun.ts#openVpnConnect#showInformationMessage#1': { class: 'after-allow', actions: ['up'], reason: 'up on OpenVPN Connect only: the import question, a modal on an agent call (raced against its request) and a toast on the person\'s own Start; a stop only tells' },
+  'wslCliSetup.ts#offerWslCleanup#showWarningMessage#1': PERSON,
+  'wslCliSetup.ts#pickFrom#showQuickPick#1': PERSON,
 };

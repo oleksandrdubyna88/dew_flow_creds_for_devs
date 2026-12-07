@@ -1,7 +1,8 @@
 # PLAN — `creds` can be found by every program that is told to run it: on PATH by consent, and inside WSL
 
 > Status: **E1 built on the branch `feat/creds-cli-reachable`, 2026-12-06, not released (its vault-value checks are open: E1
-> document §9); E2–E5 plan only. Re-reviewed 2026-12-06 (§Changes).**
+> document §9); E2 built on `feat/wsl-setup-writes-pointer`, 2026-12-07, not released; E3–E5 plan only. Re-reviewed
+> 2026-12-07 (§Changes).**
 > Scope: `src_broker_client/src` (one resolution rung), `src_cli` (messages, help), `src_vs_code/src` (the
 > install flow, `binaryInstaller.ts`, `credsInstall.ts`, `installCommand.ts`, the WSL install, the code-access panel, the
 > snippets, help, an uninstall hook), and `src_mcp` (the agent-facing instructions). Issues #159 and #196.
@@ -431,6 +432,14 @@ storage probe from Linux is declined: it is the Linux-side guess `architecture.m
 - re-reviewed 2026-12-06 (coai plan gate on the E1 document; parent re-read)
 - 2026-12-06: the code gate's six findings on E1: the setup command reads the path as data and the help shows it; the
   target must be a regular file; its tests run in a box; two module documents (E1 document §9).
+- 2026-12-06: E2's stories (E2 document): the pointer is written with argv only, no shell; M6 is `creds ls`; the
+  non-login probe is reported but not part of #196's closing check (Q1), and the WSL harness is a follow-up (Q3).
+- re-reviewed 2026-12-06 (coai plan gate on the E2 document, session `7f661758`; parent re-read whole)
+- 2026-12-07: Q1 (the owner) — #196 closes on E2's login-shell row and the round trip; the non-login row is reported only.
+- 2026-12-07: Q2 (the owner) — cli 0.7.0 (#457) ships before the extension release with E2; until then E2 warns.
+- 2026-12-07: Q3 (the owner) — the Windows-side WSL harness `creds-cli-wsl-itest.cjs` is a follow-up issue.
+- re-reviewed 2026-12-07 (after Q1–Q3: the parent re-read whole)
+- 2026-12-07: #465 review — E2 also writes a `~/.config` pointer copy when `XDG_CONFIG_HOME` moves it.
 
 ## Epics
 
@@ -456,17 +465,20 @@ Stories: [PLAN_creds_cli_reachable_from_every_caller_E1.md](PLAN_creds_cli_reach
 
 ### E2 — the extension sets WSL up: the Linux half, the pointer, the probes (extension minor)
 
+Stories: [PLAN_creds_cli_reachable_from_every_caller_E2.md](PLAN_creds_cli_reachable_from_every_caller_E2.md).
+
 - **Goal:** O3 — after *Install `creds`* on Windows, an opt-in multi-pick installs the Linux half into each chosen
   distribution, writes its pointer, probes from inside, and Remove offers to undo it.
 - **Scope:** §5.5's flow; widened `chooseAgentHome` and `installArgv`; `wslpath`; pointer on stdin with a named failure;
   the stale check on the Linux half's own help; three probes as `ReadinessCheck` rows (M6), run as a real `coai-mcp`'s
   `creds` would run: no override and no path supplied (O7); `credsInstall.wslDistros`; Remove's cleanup; the relay fix
-  text; F5 (O4); `cli-in-wsl` help in five languages. New harness `scripts/creds-cli-wsl-itest.cjs`, a sibling of
-  `creds-mcp-wsl-itest.cjs`.
+  text; F5 (O4); `cli-in-wsl` help in five languages. The harness `scripts/creds-cli-wsl-itest.cjs`, a sibling of
+  `creds-mcp-wsl-itest.cjs`, is a follow-up issue (Q3).
 - **Depends on:** E1's release.
-- **Done when (#196 closes on this, O7):** in a distribution with **no pointer, no override and no symlink**, the flow
-  alone turns both probes and the round trip green, and a fresh MCP start there reads the vault; `module_extension.md`
-  §WSL and a `module_tests.md` row for the harness (not in CI: WSL + .NET SDK, the existing reason).
+- **Done when (#196 closes on this, O7, Q1):** in a distribution with **no pointer, no override and no symlink**, the
+  flow alone turns the login-shell probe and the round trip green (the non-login probe is reported only), and a fresh
+  MCP start there reads the vault; `module_extension.md` §WSL and a `module_tests.md` row naming the harness as a
+  follow-up (Q3).
 - **Cornerstones:** the pointer write (stdin, never a shell line) and `credsInstall.wslDistros` — what Remove and E3's
   rewrite act on.
 

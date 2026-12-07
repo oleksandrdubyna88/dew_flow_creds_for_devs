@@ -15,6 +15,8 @@ import {
 } from './credsInstall';
 import { makeExecutable, unpackArchive } from './archiveExtract';
 import { latestRelease } from './githubReleases';
+import { wslChoicesFor } from './wslCliInstall';
+import { hasWslRecords } from './wslCliSetup';
 
 /**
  * Putting a published binary on this machine, and the menu that offers to.
@@ -198,7 +200,9 @@ export async function installMenu(
   const rid = ridFor(process.platform, process.arch);
   const installed = rid === undefined ? undefined : await installedRecord(host, product, rid);
   const action = actionFor(rid, process.platform, await latestRelease(product.tagPrefix), installed);
-  return { rid, action, choices: choicesFor(product, action) };
+  // E2: an installed `creds` on Windows can be set up in WSL, and a recorded distribution cleaned up from there.
+  const inWsl = wslChoicesFor(product, action, process.platform, hasWslRecords(host.state));
+  return { rid, action, choices: [...choicesFor(product, action), ...inWsl] };
 }
 
 /** Perform whichever choice was picked. Answers the path when one is now installed. */

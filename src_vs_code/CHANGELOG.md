@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`creds` works inside WSL without a symlink, a variable or a hand-typed line** (#159, #196). After Install `creds`,
+  on Windows with WSL, the extension asks *Also make creds work inside WSL?*; the Install menu of an installed `creds`
+  gains **Set Up in WSL…**. For each picked distribution (a Remote-WSL window's own is ticked already) it installs the
+  Linux `creds`, asks that distribution's `wslpath` for the Windows `creds.exe`, and writes the pointer file
+  `~/.config/creds/windows-binary` — at `$XDG_CONFIG_HOME/creds/windows-binary` when a login shell sets an absolute
+  `XDG_CONFIG_HOME`, with the `~/.config` copy for a program started without it — replaced whole, mode 0600, through programs
+  started with arguments and a time limit, never a shell line. It then checks as an agent inside WSL would start
+  `creds` — a login shell, no override, no path handed over — and says per distribution what works or what to fix.
+  A Linux `creds` too old to read the pointer is named; the pointer is written anyway. Remove `creds` offers to take
+  the Linux half and the pointer out of each distribution it set up, and keeps both where another installation has
+  rewritten the pointer since or where the pointer is there but cannot be read; **Remove from WSL…** in the Install
+  menu asks again while any distribution is set up. Help: *The creds terminal CLI inside WSL*, in five languages.
+
 ### Fixed
 
 - **Security review of 2026-12-06: six ways a synced or shared entry could run a command, closed.** Each was measured before it was fixed.
@@ -35,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - **The viewer's *ENV* button wrote any stored name.** The one road into the collection (`exposeEnv`) now judges the name. More hook and routing names are reserved (`GIT_EDITOR`, `TAR_OPTIONS`, `MAKEFLAGS`, `PYTHONWARNINGS`, `BROWSER`, proxies, trust roots, cloud and cluster configuration, temporary folders and the like). At start-up a persisted variable under a name that is now refused is cleared and **said by name**.
     - **No PowerShell version is trusted or read** (see the PowerShell bullet above): every PowerShell is held to the legacy argument rules, in the Run with Secrets roads, PowerShell-language scripts and the bridge's laptop road alike.
     - **A line that reads like the facts of another approval** (`Get-Date\n\n--- creds: runs on: Windows`) no longer keys the same as the shorter line with that system: the marker is made unforgeable; an ordinary line keeps its old approval.
+- **The WSL agent relay finds `creds.exe` in a distribution that mounts drives elsewhere.** Each distribution's own
+  `wslpath` now translates the path; it was composed as `/mnt/<drive>/…`, which a `root` in `/etc/wsl.conf` moves.
 
 ## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any VS Code window of this profile ends the signing windows of its other windows on this computer; a long login window never covers a login marked as forwarded (ssh -A, OpenSSH 8.9+); Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
 

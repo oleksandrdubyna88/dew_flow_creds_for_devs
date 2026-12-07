@@ -348,10 +348,10 @@ async function theManager(endpointDir, parsed, windowsHalves, linuxSide) {
   // `['']` is the DEFAULT distribution, not an empty list: `start` takes an array of distribution
   // names and an empty name means "whatever wsl.exe would pick" (the API drift of 2026-09-06 that
   // crashed this harness, recorded in research/module_tests.md). The third argument is the Windows
-  // half the relay must start — this run's copy, so the Windows watch can see it — as the distribution
-  // sees it: the extension passes `toWslPath(...)`, and a Windows-spelled path starts nothing inside Linux
-  // (the first run of this check: a relay with no child, measured).
-  const startResult = manager.start(linuxCli, [''], asLinux(windowsCli));
+  // half the relay must start — this run's copy, so the Windows watch can see it — per distribution, as that
+  // distribution sees it: the extension asks each one's `wslpath` (`windowsBinariesFor`, F5), and a Windows-spelled
+  // path starts nothing inside Linux (the first run of this check: a relay with no child, measured).
+  const startResult = manager.start(linuxCli, [''], new Map([['', asLinux(windowsCli)]]));
   check('the manager accepts a plain command', startResult.ok === true, JSON.stringify(startResult));
   const socket = await backTo(() => Promise.resolve(manager.socketPathFor(DEFAULT_DISTRO)), managedSocket(), 10_000);
   check(

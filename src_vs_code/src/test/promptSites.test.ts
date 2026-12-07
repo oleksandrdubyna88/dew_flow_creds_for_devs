@@ -127,14 +127,17 @@ test('a variable or a property that is merely named `window` is not the editor\'
   assert.deepEqual(scanSource(source, 'planted.ts'), { sites: [], windowReads: [] });
 });
 
-test('the real tree has no `window` the scan cannot follow, and the scan finds the sites the audit counted (172, and nine since)', () => {
+test('the real tree has no `window` the scan cannot follow, and the scan finds the sites the audit counted (172, and eleven since)', () => {
   const { sites, windowReads } = scanTree();
   assert.deepEqual(windowReads, [], 'a window read as an alias or a destructure hides sites: write it as a direct member access');
   // 172 in the audit of 2026-11-06. One more: the released road's setup block, which change 11.1 moved behind the switch
   // of §4.5 (`legacyBridgeOpen.ts`) next to the scope pick that S1 added. On 2026-12-01, five person-only rows: the
   // no-vault unlock question, the sync URL check, the hourly no-sync-location notification and its account pick, and
-  // Decline All. On 2026-12-05, the prompt budget's notice with Resume Prompts and the pick of Resume SSH Agent Prompts (#260). On 2026-12-06, the notice that the pinned shell of a WSL window did not start (`composedStartWatch.ts`).
-  assert.equal(sites.length, 181, 'the audit of 2026-11-06 found 172 and nine were added since; a different count is a new or a removed site, and the exact-set test names it');
+  // Decline All. On 2026-12-05, the prompt budget's notice with Resume Prompts and the pick of Resume SSH Agent Prompts (#260).
+  // On 2026-12-06, the notice that the pinned shell of a WSL window did not start (`composedStartWatch.ts`).
+  // On 2026-12-07, two person-only rows for creds in WSL (E2 of the reachable-creds plan): the distribution pick and
+  // Remove's "Also remove creds from WSL?".
+  assert.equal(sites.length, 183, 'the audit of 2026-11-06 found 172 and eleven were added since; a different count is a new or a removed site, and the exact-set test names it');
 });
 
 /* ---------------------------------------------------------------------------------------------------------------

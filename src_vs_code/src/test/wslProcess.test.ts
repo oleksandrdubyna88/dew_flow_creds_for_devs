@@ -8,6 +8,9 @@ import {
   runWslBounded,
   OUTPUT_CAP_BYTES,
   runWslOutcome,
+  runWslStep,
+  withoutWslenv,
+  listInstalled,
   listRunning,
   runningDistros,
   translateWindowsPath,
@@ -47,9 +50,11 @@ class FakeChild extends EventEmitter {
 const spawning = (
   child: FakeChild,
   seen: string[][] = [],
+  ios: unknown[] = [],
 ): { spawn: WslSpawner; seen: string[][] } => ({
-  spawn: (args) => {
+  spawn: (args, io) => {
     seen.push([...args]);
+    ios.push(io);
     return child as unknown as ChildProcess;
   },
   seen,
@@ -197,6 +202,12 @@ test('a Windows that is not on C: is followed, not assumed', () => {
   assert.equal(wslBinary({ windir: 'E:\\Windows' }), 'E:\\Windows\\System32\\wsl.exe', 'the older spelling counts too');
 });
 
+test('a root that names no drive or share is ignored, as for every System32 tool: the launcher stays absolute', () => {
+  assert.equal(wslBinary({ SystemRoot: '\\tools' }), 'C:\\Windows\\System32\\wsl.exe');
+  assert.equal(wslBinary({ SystemRoot: '', windir: 'E:\\Windows' }), 'E:\\Windows\\System32\\wsl.exe');
+  assert.equal(wslBinary({ SystemRoot: 'System32' }), 'C:\\Windows\\System32\\wsl.exe');
+});
+
 test('with nothing to go on it is STILL absolute — there is no bare name to fall back to', () => {
   // A review caught the first version answering 'wsl.exe' when the file was missing, which hands the
   // search straight back to CreateProcess in the one case the guard exists for. A machine with no
@@ -304,4 +315,82 @@ test('a listing that FAILED is told apart from an empty one — "none running" i
   const empty = new FakeChild();
   says(empty, '', 0);
   assert.deepEqual(await listRunning(ANSWERS_IN_MS, spawning(empty).spawn), { kind: 'listed', distros: [] });
+});
+
+test('the installed distributions are listed through the bounded launcher: all of them, and a hang is a failure', async () => {
+  // E2.6: the WSL setup's pick lists every installed distribution, not only the running ones, and a wsl.exe that
+  // does not answer must not hold the Install click open.
+  const seen: string[][] = [];
+  const hung = new FakeChild();
+  assert.deepEqual(await listInstalled(50, spawning(hung, seen).spawn), { kind: 'failed' });
+  assert.ok(hung.killed.length > 0, 'the hung listing was killed');
+  assert.deepEqual(seen, [['-l', '-q']]);
+
+  const two = new FakeChild();
+  setImmediate(() => {
+    two.stdout.emit('data', Buffer.from('Ubuntu\r\nDebian\r\n', 'utf16le')); // wsl -l answers in UTF-16LE
+    two.emit('close', 0);
+  });
+  assert.deepEqual(await listInstalled(ANSWERS_IN_MS, spawning(two).spawn), { kind: 'listed', distros: ['Ubuntu', 'Debian'] });
+});
+
+// --- a step: stdin in, stderr kept (E2.1 of PLAN_creds_cli_reachable_from_every_caller_E2.md) --------------------------
+
+/** A fake child with stdin and stderr too, remembering what was written and whether stdin was closed. */
+class FakeStepChild extends FakeChild {
+  readonly stderr = new EventEmitter();
+  readonly written: string[] = [];
+  stdinEnded = false;
+  readonly stdin = {
+    on: () => this.stdin,
+    end: (text?: string) => {
+      if (text !== undefined) {
+        this.written.push(text);
+      }
+      this.stdinEnded = true;
+    },
+  };
+}
+
+test('a step writes its input to the child stdin and closes it, so data never rides on the command line', async () => {
+  const child = new FakeStepChild();
+  const seenIo: unknown[] = [];
+  const { spawn } = spawning(child, [], seenIo);
+  setImmediate(() => child.emit('close', 0));
+
+  await runWslStep(['-e', 'tee', '--', '/home/me/.config/creds/windows-binary.x'], ANSWERS_IN_MS, { input: '/mnt/c/creds.exe\n' }, spawn);
+
+  assert.deepEqual(child.written, ['/mnt/c/creds.exe\n'], 'the path reached stdin');
+  assert.equal(child.stdinEnded, true, 'and stdin was closed, so a reader sees its end');
+  assert.deepEqual(seenIo, [{ input: '/mnt/c/creds.exe\n' }], 'the spawner was told there is input');
+});
+
+test('a step keeps what the child said on stderr, capped like stdout', async () => {
+  const child = new FakeStepChild();
+  setImmediate(() => {
+    child.stderr.emit('data', Buffer.from("mktemp: failed to create file via template '/x': Permission denied\n"));
+    child.stderr.emit('data', Buffer.alloc(OUTPUT_CAP_BYTES * 2, 0x61));
+    child.emit('close', 1);
+  });
+
+  const outcome = await runWslStep(['-e', 'mktemp'], ANSWERS_IN_MS, {}, spawning(child).spawn);
+
+  assert.equal(outcome.kind, 'exited');
+  const stderr = outcome.kind === 'exited' ? outcome.stderr : '';
+  assert.ok(stderr.startsWith('mktemp: failed'), 'the reason is kept');
+  assert.equal(stderr.length, OUTPUT_CAP_BYTES, 'and an endless stderr is cut at the cap');
+});
+
+test('a hung step is a timeout and its child is killed, exactly as for the other bounded runs', async () => {
+  const child = new FakeStepChild();
+
+  assert.deepEqual(await runWslStep(['-e', 'tee'], 50, { input: 'x\n' }, spawning(child).spawn), { kind: 'timeout' });
+  assert.ok(child.killed.length > 0, 'the deadline passed but the child was left running');
+});
+
+test('the probes spawn without WSLENV, so no Windows variable crosses — and the host environment is left as it is', () => {
+  const host = { PATH: 'C:\\Windows', WSLENV: 'CREDS_WINDOWS_BINARY/p', wslenv: 'x', HOME: 'C:\\Users\\me' };
+
+  assert.deepEqual(withoutWslenv(host), { PATH: 'C:\\Windows', HOME: 'C:\\Users\\me' });
+  assert.equal(host.WSLENV, 'CREDS_WINDOWS_BINARY/p', 'a new object, not the host environment changed');
 });

@@ -102,17 +102,25 @@ export function envPrefix(name: string, value: string): string {
 }
 
 /**
- * A Windows path as WSL sees it: `C:\a\b` becomes `/mnt/c/a/b`.
+ * The Windows `creds.exe` as each distribution sees it, asked of that distribution (F5, O4 — E2.7 of
+ * `PLAN_creds_cli_reachable_from_every_caller_E2.md`).
  *
- * <p>Only the drive-letter form, and anything else is handed back untouched — a UNC path or a
- * path that is already `/mnt/...` has no translation to make, and guessing at one would produce a
- * path that exists nowhere.</p>
+ * <p>Asked, not composed: a distribution whose `/etc/wsl.conf` mounts drives under another `root` has no
+ * `/mnt/c`, and a guessed path there reads as "creds.exe could not be started". `translate` is
+ * `wslProcess.translateWindowsPath` (bounded, `''` when it would not say). A distribution left out of the map — no
+ * Windows binary, or no answer — runs the relay with its PATH, as before.</p>
  */
-export function toWslPath(windowsPath: string): string {
-  const match = /^([A-Za-z]):[\\/](.*)$/.exec(windowsPath);
-  return match === null
-    ? windowsPath
-    : `/mnt/${match[1].toLowerCase()}/${match[2].replace(/\\/g, '/')}`;
+export async function windowsBinariesFor(
+  distros: readonly string[],
+  windowsPath: string,
+  translate: (distro: string, windowsPath: string) => Promise<string>,
+): Promise<ReadonlyMap<string, string>> {
+  if (windowsPath.length === 0) {
+    return new Map();
+  }
+  // Side by side: each `wsl.exe` is bounded, and one slow distribution must not hold the others' relays back.
+  const pairs = await Promise.all(distros.map(async (distro): Promise<[string, string]> => [distro, await translate(distro, windowsPath)]));
+  return new Map(pairs.filter(([, translated]) => translated.length > 0));
 }
 
 /** The path out of the relay's own first line, or empty when that is not what it said. */
