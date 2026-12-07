@@ -61,7 +61,11 @@ the owner to accept that (Q1).
    MCP client started from one have — the environment the reader runs in. **Two implementations of one path rule**
    (C# reader, TS writer) are pinned by a table test with E1's T5 cases and checked live by the round-trip probe (the
    reader finds what the writer wrote, or the row is red) — the testing rule's "one live check" for a two-sided
-   contract.
+   contract. **Changed 2026-12-07 (PR #465 review):** the reader takes `XDG_CONFIG_HOME` from its own environment, and
+   a program `wsl.exe -e` starts has none of what a profile exports, so when the login shell's absolute
+   `XDG_CONFIG_HOME` differs from `$HOME/.config` a copy is written at `$HOME/.config/creds/windows-binary` too
+   (`pointerPathsIn`); the record keeps both (`pointers`), and Remove checks and removes both. The answer is read by
+   field position from its end, so a value ending with the marker text stays a value; `mv` is `mv -fT`.
 3. **Mode 0600, user-owned.** `mktemp` creates the file 0600 as the distribution's default user; `tee` keeps the mode
    and `mv` keeps the inode. The reader is that same user. A missing `~/.config` (and `~/.config/creds`) is created by
    `mkdir -p` with the user's umask. A root-owned `~/.config` fails `mkdir` or `mktemp`: the failure is **named** —

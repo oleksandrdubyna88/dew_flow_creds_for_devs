@@ -437,8 +437,9 @@ storage probe from Linux is declined: it is the Linux-side guess `architecture.m
 - re-reviewed 2026-12-06 (coai plan gate on the E2 document, session `7f661758`; parent re-read whole)
 - 2026-12-07: Q1 (the owner) — #196 closes on E2's login-shell row and the round trip; the non-login row is reported only.
 - 2026-12-07: Q2 (the owner) — cli 0.7.0 (#457) ships before the extension release with E2; until then E2 warns.
-- 2026-12-07: Q3 (the owner) — the Windows-side WSL harness `creds-cli-wsl-itest.cjs` is a follow-up issue, not E2.
-- re-reviewed 2026-12-07 (after Q1–Q3: the parent re-read whole; E2's done-when and scope follow the answers)
+- 2026-12-07: Q3 (the owner) — the Windows-side WSL harness `creds-cli-wsl-itest.cjs` is a follow-up issue.
+- re-reviewed 2026-12-07 (after Q1–Q3: the parent re-read whole)
+- 2026-12-07: #465 review — E2 also writes a `~/.config` pointer copy when `XDG_CONFIG_HOME` moves it.
 
 ## Epics
 

@@ -7462,20 +7462,26 @@ flowchart TD
   P -->|per distribution| I["install one-liner (installArgv 'creds', 300 s)"]
   I --> H["env CREDS_RELAYED_FROM_WSL=1 linux --help: reads the pointer?"]
   H --> T["wslpath -a (the distribution translates)"]
-  T --> E["bash -lc: XDG_CONFIG_HOME, HOME → pointerPathIn"]
-  E --> W["mkdir -p · mktemp · tee (path on stdin) · mv -f"]
+  T --> E["bash -lc: XDG_CONFIG_HOME, HOME → pointerPathsIn"]
+  E --> W["per pointer: mkdir -p · mktemp · tee (path on stdin) · mv -fT"]
   W --> R[(globalState credsInstall.wslDistros)]
   W --> Q["probes: bash -lc command -v · sh -c command -v (report only) · other routes · bash -lc creds ls"]
   Q --> N[cliSetupNotice: info or warning]
-  X["Remove creds"] -->|recorded| C["cat pointer: still ours? → rm pointer, rm linux; else keep"]
+  X["Remove creds · Remove from WSL…"] -->|recorded| C["cat each pointer: still ours? → rm pointers, rm linux; else keep"]
   C --> R
 ```
 
 - **No shell line writes anything.** Each step is a program with arguments through the shared bounded launcher
   (`wslProcess.runWslStep`: deadline, tree kill, 64 KiB cap, stdin, stderr kept); the path reaches `tee` on stdin.
   A path that is relative, holds a NUL, a line break or a `..` segment is refused, never quoted. `mktemp` makes the
-  file 0600, and `mv -f` replaces the pointer whole; a failed `tee` or `mv` removes the temporary file and leaves the
-  old pointer byte for byte.
+  file 0600, and `mv -fT` replaces the pointer whole (`-T`: a `windows-binary` that is a directory fails the rename
+  instead of swallowing the file); a failed `tee` or `mv` removes the temporary file and leaves the old pointer byte
+  for byte. The login environment's answer is read by field position from its end, so a `HOME` that ends with the
+  marker's text is still a value.
+- **Where.** The reader takes `XDG_CONFIG_HOME` from its own environment, and a program `wsl.exe -e` starts has none
+  of what a profile exports. So `pointerPathsIn` writes the login shell's place first and, when an absolute
+  `XDG_CONFIG_HOME` moves it away from `$HOME/.config`, a copy at `$HOME/.config/creds/windows-binary` too; the
+  record keeps both and Remove checks and removes both.
 - **The probes start `creds` as a client inside WSL would** (O7): `--cd ~`, no `env`, no override, no `/mnt/` path,
   and the spawn without `WSLENV`. The login-shell row and the `creds ls` round trip gate the message; the row for a
   program started without a login shell is reported only (owner, Q1): `wsl.exe -e` reads no profile, and the extension
@@ -7483,9 +7489,10 @@ flowchart TD
   trip instead of the pointer.
 - **Q2.** A Linux `creds` older than the pointer reader is named by its own `--help` (the marker
   `creds/windows-binary`); the pointer is written anyway, and the message says to run the setup again after the release.
-- **The record** (`credsInstall.wslDistros`, per distribution `{ linuxBinary, pointer, windowsBinary }`) is written only
-  after the pointer. Remove deletes the pointer and the Linux half only while the pointer still names the recorded
-  path; a pointer `cat` cannot read counts as absent only when `test -e` and `test -L` both answer 1, otherwise both
+- **The record** (`credsInstall.wslDistros`, per distribution `{ linuxBinary, pointers, windowsBinary }`) is written
+  only after the pointers. Remove deletes the pointers and the Linux half only while every pointer still names the
+  recorded path, and afterwards clears only the records it cleaned, compared by value (`withoutCleaned`), so a setup
+  recorded meanwhile stays; a pointer `cat` cannot read counts as absent only when `test -e` and `test -L` both answer 1, otherwise both
   stay. A distribution's record goes only when its cleanup finished, and *Remove from WSL…* stays in the Install menu
   while any record does — also once the Windows `creds` is removed. A failed write that could not remove its temporary
   file says so. The `globalStorage` path holds no version, so an
@@ -7496,7 +7503,11 @@ flowchart TD
   by side) and
   `WslRelayManager.start` takes the per-distribution map; `relayStarter.ts` is the one start/stop road (the agent
   follower and the setup command both use it) and drops a start that a later start or a stop overtook while it
-  translated. The Install menu's WSL choices are added in `binaryInstaller.installMenu`, beside the others. The composed `/mnt/<drive>/…` (`toWslPath`) is gone, and `noComposedMnt.test.ts` keeps it gone.
+  translated; a start that arrives after `WslRelayManager.dispose` is refused (marked `disposed`, so nobody is
+  warned) instead of spawning relays nothing would stop. The Install menu's WSL choices are added in
+  `binaryInstaller.installMenu`, beside the others. The composed `/mnt/<drive>/…` (`toWslPath`) is gone, and
+  `noComposedMnt.test.ts` keeps it gone — a template literal with `/mnt` and a substitution anywhere in it, or a quoted
+  `/mnt` joined with `+`.
 
 **Finding an entry by id.** An agent quoting an id is quoting the one thing that names an entry
 unambiguously — and the one thing the tree filter cannot find, because `nodeHaystack` searches

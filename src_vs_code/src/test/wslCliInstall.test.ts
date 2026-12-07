@@ -31,6 +31,7 @@ import {
   plainRow,
   pointerNames,
   pointerPathIn,
+  pointerPathsIn,
   readsThePointer,
   rmArgv,
   roundTripArgv,
@@ -40,7 +41,7 @@ import {
   testArgv,
   withDistro,
   windowDistros,
-  withoutDistros,
+  withoutCleaned,
   wslChoicesFor,
 } from '../wslCliInstall';
 
@@ -68,11 +69,26 @@ test('with neither absolute there is no place for the pointer', () => {
   assert.equal(pointerPathIn('cfg', 'home'), undefined);
 });
 
+test("a login shell's own XDG_CONFIG_HOME gets the pointer, and $HOME/.config a copy for a caller started without it (PR #465 review)", () => {
+  // The reader takes XDG_CONFIG_HOME from ITS environment; an agent that `wsl.exe -e` starts has none, and looks in
+  // $HOME/.config. Both places are written, the login shell's first.
+  assert.deepEqual(pointerPathsIn('/home/me/xdg', '/home/me'), ['/home/me/xdg/creds/windows-binary', POINTER]);
+  assert.deepEqual(pointerPathsIn('/home/me/.config/', '/home/me'), [POINTER], 'the same place once');
+  assert.deepEqual(pointerPathsIn('', '/home/me'), [POINTER]);
+  assert.deepEqual(pointerPathsIn('/xdg', 'home'), ['/xdg/creds/windows-binary'], 'no absolute HOME, no copy');
+  assert.deepEqual(pointerPathsIn('', ''), []);
+});
+
 test('the login environment is read after the LAST marker, so a profile greeting is not taken for it', () => {
   const greeted = `Welcome to Ubuntu\n${CONFIG_HOME_MARKER}\0\0/home/me\0`;
   assert.deepEqual(configHomeFrom(greeted), { xdg: '', home: '/home/me' });
   assert.deepEqual(configHomeFrom(`hello${CONFIG_HOME_MARKER}\0/x\0/home/me\0`), { xdg: '/x', home: '/home/me' }, 'a greeting with no newline');
   assert.equal(configHomeFrom('Welcome\n'), undefined, 'no marker, no answer');
+  // A value that ends with the marker's text is a value, not the marker (PR #465 review): fields are read by position.
+  // A HOME such as /home/<that text> — built here from the constant, so no literal home path is spelled.
+  const markerHome = ['', 'home', CONFIG_HOME_MARKER].join('/');
+  assert.deepEqual(configHomeFrom(`${CONFIG_HOME_MARKER}\0\0${markerHome}\0`), { xdg: '', home: markerHome });
+  assert.deepEqual(configHomeFrom(`${CONFIG_HOME_MARKER}\0/x/${CONFIG_HOME_MARKER}\0/home/me\0`), { xdg: `/x/${CONFIG_HOME_MARKER}`, home: '/home/me' });
   assert.equal(configHomeFrom(`${CONFIG_HOME_MARKER}\0/x`), undefined, 'a cut answer is no answer');
 });
 
@@ -197,7 +213,7 @@ test('each round-trip ending has its own fix', () => {
 });
 
 test('the notice: information when every gating row is OK, with a failed report-only row as a note', () => {
-  const record: RecordedCliInstall = { linuxBinary: LINUX, pointer: POINTER, windowsBinary: IN_WSL };
+  const record: RecordedCliInstall = { linuxBinary: LINUX, pointers: [POINTER], windowsBinary: IN_WSL };
   const ok = { label: 'x', ok: true, fix: '' };
   const plain = plainRow(exited(1), LINUX);
   const works = cliSetupNotice('Ubuntu', [ok, plain], record);
@@ -209,6 +225,9 @@ test('the notice: information when every gating row is OK, with a failed report-
   assert.equal(broken.level, 'warning');
   assert.match(broken.text, /1 thing\(s\) to fix:\n• the window answers — keep one open/);
   assert.equal(cliSetupNotice('Ubuntu', [ok], undefined).level, 'warning', 'no record means the pointer was not written');
+
+  const copied = cliSetupNotice('Ubuntu', [ok], { ...record, pointers: ['/home/me/xdg/creds/windows-binary', POINTER] });
+  assert.match(copied.text, /the pointer \/home\/me\/xdg\/creds\/windows-binary \(and its copy \/home\/me\/\.config\/creds\/windows-binary for a program started without XDG_CONFIG_HOME\) names/);
 });
 
 // --- T11 and the record ---------------------------------------------------------------------------------------------
@@ -239,10 +258,20 @@ test("a Remote-WSL window's distribution is pre-ticked in wsl -l's spelling — 
   assert.deepEqual(windowDistros(listed, ['wsl+arch']), [], 'a distribution wsl -l did not list is not invented');
 });
 
+test('a cleanup clears only the records it cleaned — a setup written meanwhile stays (PR #465 review)', () => {
+  const cleaned: RecordedCliInstall = { linuxBinary: LINUX, pointers: [POINTER], windowsBinary: IN_WSL };
+  const rewritten: RecordedCliInstall = { linuxBinary: LINUX, pointers: [POINTER], windowsBinary: '/mnt/d/new/creds.exe' };
+  const now = { Ubuntu: rewritten, Debian: { ...cleaned }, Arch: cleaned };
+
+  assert.deepEqual(withoutCleaned(now, { Ubuntu: cleaned, Debian: cleaned }), { Ubuntu: rewritten, Arch: cleaned });
+});
+
 test('the record is replaced, never changed in place', () => {
-  const one: RecordedCliInstall = { linuxBinary: LINUX, pointer: POINTER, windowsBinary: IN_WSL };
+  const one: RecordedCliInstall = { linuxBinary: LINUX, pointers: [POINTER], windowsBinary: IN_WSL };
   const empty = {};
   const added = withDistro(empty, 'Ubuntu', one);
   assert.deepEqual(empty, {}, 'the old object is untouched');
-  assert.deepEqual(withoutDistros(withDistro(added, 'Debian', one), ['Ubuntu']), { Debian: one });
+  const two = withDistro(added, 'Debian', one);
+  assert.deepEqual(withoutCleaned(two, { Ubuntu: one }), { Debian: one });
+  assert.deepEqual(Object.keys(two), ['Ubuntu', 'Debian'], 'and the cleanup made a new object too');
 });

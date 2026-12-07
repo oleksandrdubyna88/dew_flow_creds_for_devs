@@ -88,6 +88,19 @@ test('a failing tee leaves the old pointer byte for byte and no temporary file',
   assert.deepEqual(fs.readdirSync(path.dirname(pointer)), ['windows-binary'], 'the temporary file was removed');
 });
 
+test('a pointer path that is a DIRECTORY fails the write — mv must not move the file into it (PR #465 review)', { skip: LINUX_ONLY }, async () => {
+  const home = ownedDir(scope, 'wsl-pointer-dir');
+  const pointer = path.join(home, '.config', 'creds', 'windows-binary');
+  fs.mkdirSync(pointer, { recursive: true });
+
+  const outcome = await writePointer(realRunner(home), 'Ubuntu', pointer, IN_WSL);
+
+  assert.equal(outcome.kind, 'failed');
+  assert.match(outcome.kind === 'failed' ? outcome.step : '', /^rename it to .*windows-binary$/);
+  assert.deepEqual(fs.readdirSync(pointer), [], 'nothing was moved inside the directory');
+  assert.deepEqual(fs.readdirSync(path.dirname(pointer)), ['windows-binary'], 'and the temporary file was removed');
+});
+
 test('a directory nobody may write is named with what mkdir or mktemp said, and nothing is written', { skip: LINUX_ONLY || (process.getuid?.() === 0 ? 'root writes anywhere' : false) }, async () => {
   const home = ownedDir(scope, 'wsl-pointer-locked');
   const config = path.join(home, '.config');
@@ -141,7 +154,9 @@ function fakeDistribution(overrides: Partial<Record<string, ProbeResult>> = {}):
   const answer = (argv: readonly string[]): ProbeResult => {
     const text = argv.join(' ');
     const [, key, healthy] = HEALTHY.find(([piece]) => text.includes(piece)) ?? ['', argv[argv.indexOf('-e') + 1], exited(0)];
-    return overrides[key] ?? healthy;
+    // mktemp names a file in the directory it was given, as the real one does.
+    const minted = key === 'mktemp' ? exited(0, `${argv[argv.length - 1].replace('XXXXXX', 'Ab12Cd')}\n`) : healthy;
+    return overrides[key] ?? minted;
   };
   return {
     seen,
@@ -159,12 +174,23 @@ test('the whole setup: install, check, translate, write, probe — and the recor
 
   const result = await setUpCliInDistro(fake.run, 'Ubuntu', WINDOWS);
 
-  assert.deepEqual(result.record, { linuxBinary: LINUX, pointer: POINTER, windowsBinary: IN_WSL });
+  assert.deepEqual(result.record, { linuxBinary: LINUX, pointers: [POINTER], windowsBinary: IN_WSL });
   assert.ok(result.rows.every((row) => row.ok), JSON.stringify(result.rows.filter((row) => !row.ok)));
   const programs = fake.seen.map((argv) => argv[argv.indexOf('-e') + 1]);
   assert.deepEqual(programs, ['bash', 'env', 'wslpath', 'bash', 'mkdir', 'mktemp', 'tee', 'mv', 'bash', 'sh', 'bash', 'bash']);
   assert.equal(fake.inputs[programs.indexOf('tee')], `${IN_WSL}\n`, 'the path went on stdin');
   assert.ok(fake.seen.every((argv) => !argv.some((word) => word.includes(IN_WSL))), 'and never into an argv');
+});
+
+test("with XDG_CONFIG_HOME in the login environment the pointer is written there AND to $HOME/.config (PR #465 review)", async () => {
+  const xdgPointer = '/home/me/xdg/creds/windows-binary';
+  const fake = fakeDistribution({ env: exited(0, 'creds-config-home\0/home/me/xdg\0/home/me\0') });
+
+  const result = await setUpCliInDistro(fake.run, 'Ubuntu', WINDOWS);
+
+  assert.deepEqual(result.record?.pointers, [xdgPointer, POINTER]);
+  const renamed = fake.seen.filter((argv) => argv.includes('mv')).map((argv) => argv[argv.length - 1]);
+  assert.deepEqual(renamed, [xdgPointer, POINTER], 'each replaced whole, the login one first');
 });
 
 for (const [step, answer, stops] of [
@@ -199,13 +225,27 @@ test('the probes run after the write and each reports its own row', async () => 
 
 // --- T7: Remove ------------------------------------------------------------------------------------------------------
 
-const RECORD: RecordedCliInstall = { linuxBinary: LINUX, pointer: POINTER, windowsBinary: IN_WSL };
+const RECORD: RecordedCliInstall = { linuxBinary: LINUX, pointers: [POINTER], windowsBinary: IN_WSL };
 
 test('Remove deletes the pointer and the Linux half while the pointer still names what this extension wrote', async () => {
   const fake = fakeDistribution();
   assert.deepEqual(await removeFromDistro(fake.run, 'Ubuntu', RECORD), { kind: 'removed' });
   const removed = fake.seen.filter((argv) => argv.includes('rm')).map((argv) => argv[argv.length - 1]);
   assert.deepEqual(removed, [POINTER, LINUX]);
+});
+
+test('Remove takes every recorded pointer, and keeps everything when any one of them was rewritten since', async () => {
+  const both: RecordedCliInstall = { ...RECORD, pointers: ['/home/me/xdg/creds/windows-binary', POINTER] };
+  const fake = fakeDistribution();
+  assert.deepEqual(await removeFromDistro(fake.run, 'Ubuntu', both), { kind: 'removed' });
+  assert.deepEqual(fake.seen.filter((argv) => argv.includes('rm')).map((argv) => argv[argv.length - 1]), [...both.pointers, LINUX]);
+
+  let reads = 0;
+  const secondRewritten: StepRunner = (argv, ms, input) => {
+    const other = argv.includes('cat') && (reads += 1) === 2;
+    return other ? Promise.resolve(exited(0, '/mnt/d/other/creds.exe\n')) : fakeDistribution().run(argv, ms, input);
+  };
+  assert.equal((await removeFromDistro(secondRewritten, 'Ubuntu', both)).kind, 'kept');
 });
 
 test('Remove keeps both when another installation rewrote the pointer since', async () => {

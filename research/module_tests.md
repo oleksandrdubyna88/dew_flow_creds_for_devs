@@ -3207,7 +3207,8 @@ Named rather than implied, because the rule asks for exactly this.
   or a stop starting nothing (`relayStarter.test.ts`) and a scan that no shipped source composes `/mnt/`
   (`noComposedMnt.test.ts`, with its companion). **The limit is exact**: no harness runs `wsl.exe` from Windows into a
   clean distribution and clicks the setup; the Windows-side harness `creds-cli-wsl-itest.cjs` is a follow-up issue
-  (owner Q3, 2026-12-07), and until it lands the hand check in the E2 document is the end-to-end evidence.
+  (owner Q3, 2026-12-07). The hand check in the E2 document (§8) has **not been run yet**: until it is, nothing has
+  carried Windows → WSL → vault end to end, and its result and conditions go here when it is.
 - **The pinned search (2026-11-18).** The title-bar magnifier, *Clear Filter* gated on
   `credSshManager.searchActive`, and the `TreeView.message` banner are UI-only; no harness drives a
   real workbench, so none shows a title-bar button appearing, the banner line above the tree, or the

@@ -361,6 +361,18 @@ test('no Windows binary, or a distribution that would not translate it, leaves t
   assert.deepEqual([...(await windowsBinariesFor(['Ubuntu'], 'C:\\bin\\creds.exe', silent))], []);
 });
 
+test('a start that arrives after dispose spawns nothing — the window is closing (PR #465 review)', () => {
+  // relayStarter awaits each distribution's wslpath before it starts; the extension can be disposed meanwhile.
+  const { spawner, argv } = fakes();
+  const manager = new WslRelayManager(spawner, () => undefined);
+  manager.dispose();
+
+  const started = manager.start('creds', ['Ubuntu'], new Map([['Ubuntu', '/mnt/c/bin/creds.exe']]));
+
+  assert.equal(started.ok, false);
+  assert.deepEqual(argv, [], 'no relay process that nobody would stop');
+});
+
 test('every distribution is told its OWN path', () => {
   const { spawner, argv } = fakes();
   const manager = new WslRelayManager(spawner, () => undefined);

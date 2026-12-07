@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on Windows with WSL, the extension asks *Also make creds work inside WSL?*; the Install menu of an installed `creds`
   gains **Set Up in WSL…**. For each picked distribution (a Remote-WSL window's own is ticked already) it installs the
   Linux `creds`, asks that distribution's `wslpath` for the Windows `creds.exe`, and writes the pointer file
-  `~/.config/creds/windows-binary` (below `XDG_CONFIG_HOME` when set) — replaced whole, mode 0600, through programs
+  `~/.config/creds/windows-binary` — at `$XDG_CONFIG_HOME/creds/windows-binary` when a login shell sets an absolute
+  `XDG_CONFIG_HOME`, with the `~/.config` copy for a program started without it — replaced whole, mode 0600, through programs
   started with arguments and a time limit, never a shell line. It then checks as an agent inside WSL would start
   `creds` — a login shell, no override, no path handed over — and says per distribution what works or what to fix.
   A Linux `creds` too old to read the pointer is named; the pointer is written anyway. Remove `creds` offers to take

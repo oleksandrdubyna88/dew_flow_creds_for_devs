@@ -72,18 +72,17 @@ export function configHomeFrom(stdout: string): { xdg: string; home: string } | 
 }
 
 /**
- * The `count` NUL-terminated values after the LAST marker, or `undefined` when they are not all there. The marker is
- * matched at the END of its part: a profile's greeting printed without a newline sits in front of it.
+ * The `count` NUL-terminated values that END the answer, behind the marker, or `undefined` when the answer is not
+ * that shape. Read by position from the end, never by searching: a value that itself ends with the marker's text
+ * (a `HOME` whose last segment is the marker text) is still a value (PR #465 review). The marker is matched at the END of its part,
+ * because a profile's greeting printed without a newline sits in front of it.
  */
 export function afterMarker(stdout: string, marker: string, count: number): string[] | undefined {
   const parts = stdout.split('\0');
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    if (parts[index].endsWith(marker)) {
-      // The values are each followed by a NUL, so the part after the last value exists (it may be empty).
-      return parts.length > index + count ? parts.slice(index + 1, index + 1 + count) : undefined;
-    }
-  }
-  return undefined;
+  // [..., <greeting>marker, value 1, …, value count, ''] — the last part is what follows the final NUL.
+  const at = parts.length - 2 - count;
+  const shaped = at >= 0 && parts[parts.length - 1] === '' && parts[at].endsWith(marker);
+  return shaped ? parts.slice(at + 1, at + 1 + count) : undefined;
 }
 
 /**
@@ -94,6 +93,17 @@ export function afterMarker(stdout: string, marker: string, count: number): stri
 export function pointerPathIn(xdg: string, home: string): string | undefined {
   const base = xdg.startsWith('/') ? xdg : home.startsWith('/') ? `${trimSlash(home)}/.config` : undefined;
   return base === undefined ? undefined : `${trimSlash(base)}/${POINTER_DIRECTORY}/${POINTER_FILE}`;
+}
+
+/**
+ * Every place the pointer is written, the login shell's first (PR #465 review). The reader takes `XDG_CONFIG_HOME`
+ * from ITS OWN environment, and a program `wsl.exe -e` starts has none of what a profile exports — it looks in
+ * `$HOME/.config`. So when a login shell's absolute `XDG_CONFIG_HOME` puts the pointer elsewhere, a copy goes to
+ * `$HOME/.config/creds/windows-binary` too, and both readers find one.
+ */
+export function pointerPathsIn(xdg: string, home: string): string[] {
+  const candidates = [pointerPathIn(xdg, home), pointerPathIn('', home)].filter((path): path is string => path !== undefined);
+  return [...new Set(candidates)];
 }
 
 function trimSlash(path: string): string {
@@ -129,7 +139,12 @@ export const mktempArgv = (distro: string, dir: string): string[] =>
   step(distro, [`${dir}/${POINTER_FILE}.XXXXXX`], ['mktemp']);
 /** `tee` writes its stdin — the path — to the temporary file. Its echo on stdout is read and dropped. */
 export const teeArgv = (distro: string, temp: string): string[] => step(distro, [temp], ['tee']);
-export const mvArgv = (distro: string, temp: string, pointer: string): string[] => step(distro, [temp, pointer], ['mv', '-f']);
+/**
+ * `mv -fT`: the destination is the pointer FILE, never a directory to move into — a `windows-binary` that is a
+ * directory fails the rename (PR #465 review) instead of swallowing the temporary file and reporting success.
+ * `-T` is GNU coreutils'; a `mv` without it rejects the option, which fails the step with what it said.
+ */
+export const mvArgv = (distro: string, temp: string, pointer: string): string[] => step(distro, [temp, pointer], ['mv', '-fT']);
 export const rmArgv = (distro: string, path: string): string[] => step(distro, [path], ['rm', '-f']);
 export const catArgv = (distro: string, path: string): string[] => step(distro, [path], ['cat']);
 
@@ -309,11 +324,15 @@ export function readsPointerRow(reads: boolean, linuxBinary: string): ReadinessC
 // ---------- the messages ----------
 
 /** Everything worked: the evidence, not a claim. */
-export function cliWorksMessage(distro: string, linuxBinary: string, pointer: string, windowsBinaryInWsl: string): string {
+export function cliWorksMessage(distro: string, linuxBinary: string, pointers: readonly string[], windowsBinaryInWsl: string): string {
   return (
-    `creds works in ${distro}: a login shell finds ${linuxBinary}, the pointer ${pointer} names ` +
+    `creds works in ${distro}: a login shell finds ${linuxBinary}, the pointer ${pointers[0]}${copyNote(pointers)} names ` +
     `${windowsBinaryInWsl}, and the window answered through it.`
   );
+}
+
+function copyNote(pointers: readonly string[]): string {
+  return pointers.length > 1 ? ` (and its copy ${pointers[1]} for a program started without XDG_CONFIG_HOME)` : '';
 }
 
 /** Something is missing: every gating row that failed, each with its fix (the relay's `whatIsMissing` shape). */
@@ -334,7 +353,7 @@ export function cliSetupNotice(
   const notes = rows.filter((row) => !row.ok && row.reportOnly === true).map((row) => `Note: ${row.label} — no: ${row.fix}.`);
   const works = record !== undefined && rows.every((row) => row.ok || row.reportOnly === true);
   const head = works
-    ? cliWorksMessage(distro, record.linuxBinary, record.pointer, record.windowsBinary)
+    ? cliWorksMessage(distro, record.linuxBinary, record.pointers, record.windowsBinary)
     : cliNotReadyMessage(distro, rows);
   return { level: works ? 'info' : 'warning', text: [head, ...notes].join('\n') };
 }
@@ -344,10 +363,10 @@ export function cliSetupNotice(
 /** The `globalState` key of the distributions set up — what Remove and E3's rewrite act on. */
 export const WSL_DISTROS_KEY = 'credsInstall.wslDistros';
 
-/** One distribution's setup: the Linux half, the pointer, and the path written into it. */
+/** One distribution's setup: the Linux half, every pointer written (the login shell's first), and the path in them. */
 export interface RecordedCliInstall {
   readonly linuxBinary: string;
-  readonly pointer: string;
+  readonly pointers: readonly string[];
   readonly windowsBinary: string;
 }
 
@@ -357,8 +376,16 @@ export function withDistro(installs: CliInstalls, distro: string, install: Recor
   return { ...installs, [distro]: install };
 }
 
-export function withoutDistros(installs: CliInstalls, distros: readonly string[]): CliInstalls {
-  return Object.fromEntries(Object.entries(installs).filter(([name]) => !distros.includes(name)));
+/**
+ * The records left after a cleanup: a distribution goes only while its record is still, by value, the one that was
+ * cleaned — a Set Up in WSL… that wrote a new record while the cleanup ran keeps it (PR #465 review).
+ */
+export function withoutCleaned(installs: CliInstalls, cleaned: CliInstalls): CliInstalls {
+  return Object.fromEntries(Object.entries(installs).filter(([name, install]) => !sameInstall(install, cleaned[name])));
+}
+
+function sameInstall(install: RecordedCliInstall, other: RecordedCliInstall | undefined): boolean {
+  return other !== undefined && JSON.stringify(install) === JSON.stringify(other);
 }
 
 // ---------- where it is offered ----------

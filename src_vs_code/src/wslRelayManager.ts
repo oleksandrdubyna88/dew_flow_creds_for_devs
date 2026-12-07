@@ -59,6 +59,8 @@ export const DEFAULT_DISTRO = '';
 export interface RelayStartRefusal {
   readonly ok: false;
   readonly reason: string;
+  /** Refused because the manager was disposed: the window is closing, and nobody needs telling. */
+  readonly disposed?: true;
 }
 
 /** One distribution's relay and what we know about it. */
@@ -88,6 +90,7 @@ export class WslRelayManager {
 
   /** What the caller asked for, so a relay that dies on its own can be brought back. */
   private wanted: { command: string; distros: readonly string[]; windowsBinaries: ReadonlyMap<string, string> } | undefined;
+  private disposed = false;
 
   constructor(
     private readonly spawn: RelaySpawner,
@@ -132,6 +135,10 @@ export class WslRelayManager {
     distros: readonly string[],
     windowsBinaries: ReadonlyMap<string, string> = new Map(),
   ): { ok: true } | RelayStartRefusal {
+    // A start that awaited its translations can arrive after dispose: nothing would ever stop what it spawned.
+    if (this.disposed) {
+      return { ok: false, reason: 'the relay is disposed — this window is closing', disposed: true };
+    }
     const refusal = refuse(command, distros);
     if (refusal !== undefined) {
       return { ok: false, reason: refusal };
@@ -151,6 +158,7 @@ export class WslRelayManager {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stop();
   }
 

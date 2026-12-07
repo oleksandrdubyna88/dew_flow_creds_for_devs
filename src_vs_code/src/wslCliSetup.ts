@@ -6,7 +6,7 @@ import {
   cliSetupNotice,
   windowDistros,
   withDistro,
-  withoutDistros,
+  withoutCleaned,
 } from './wslCliInstall';
 import { RemoveOutcome, StepRunner, removeFromDistro, setUpCliInDistro } from './wslCliSteps';
 import { listInstalled, runWslStep } from './wslProcess';
@@ -117,12 +117,14 @@ export async function offerWslCleanup(state: vscode.Memento): Promise<void> {
     { location: vscode.ProgressLocation.Notification, title: 'Removing creds from WSL…' },
     () => removeEach(installs),
   );
-  await state.update(WSL_DISTROS_KEY, withoutDistros(recorded(state), finished(outcomes)));
+  // Only what was cleaned, by value: a Set Up in WSL… that recorded a distribution meanwhile keeps its record.
+  const cleaned = Object.fromEntries(finished(outcomes).map((distro) => [distro, installs[distro]]));
+  await state.update(WSL_DISTROS_KEY, withoutCleaned(recorded(state), cleaned));
   void vscode.window.showInformationMessage(outcomes.map(([distro, outcome]) => removedLine(distro, outcome)).join(' '));
 }
 
 function whatIsIn(distro: string, install: RecordedCliInstall): string {
-  return `In ${distro}: ${install.linuxBinary} and the pointer ${install.pointer}.`;
+  return `In ${distro}: ${install.linuxBinary} and the pointer ${install.pointers.join(' and ')}.`;
 }
 
 /** One distribution after another — each a few `wsl.exe` steps — collected into a new array per step. */

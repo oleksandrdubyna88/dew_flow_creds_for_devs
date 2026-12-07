@@ -81,6 +81,17 @@ test('following the agent says a refusal through warn, and says nothing for a st
   assert.deepEqual(quiet, []);
 });
 
+test('a refusal because the relay was disposed is not warned about: the window is closing', async () => {
+  const closed = {
+    start: (): { ok: false; reason: string; disposed: true } => ({ ok: false, reason: 'disposed', disposed: true }),
+    stop: (): void => undefined,
+  };
+  const warned: string[] = [];
+  relayStarter(closed, () => '', () => Promise.resolve('')).follow('creds', [], (reason) => warned.push(reason));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(warned, []);
+});
+
 test('of two starts, only the later one starts the relay', async () => {
   const seen = fakeRelay();
   const held = heldTranslation();

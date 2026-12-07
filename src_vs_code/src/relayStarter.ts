@@ -12,6 +12,11 @@ export interface RelayStarter {
   stop(): void;
 }
 
+/** A refusal a person should hear about: not an overtaken start, and not one refused because the window is closing. */
+function worthSaying(started: RelayStart): started is RelayStartRefusal {
+  return started !== 'superseded' && !started.ok && started.disposed !== true;
+}
+
 /**
  * The one road that starts and stops the WSL agent relay (F5, O4 — E2.7 of
  * `PLAN_creds_cli_reachable_from_every_caller_E2.md`): each distribution's path to `creds.exe` is asked of that
@@ -37,7 +42,7 @@ export function relayStarter(
     start,
     follow(command, distros, warn) {
       void start(command, distros).then((started) => {
-        if (started !== 'superseded' && !started.ok) {
+        if (worthSaying(started)) {
           warn(started.reason);
         }
       });

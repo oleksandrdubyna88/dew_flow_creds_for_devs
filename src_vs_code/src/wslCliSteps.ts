@@ -21,7 +21,7 @@ import {
   plainFindsArgv,
   plainRow,
   pointerNames,
-  pointerPathIn,
+  pointerPathsIn,
   pointerText,
   readsPointerRow,
   readsThePointer,
@@ -147,14 +147,25 @@ async function pointAndProbe(run: StepRunner, distro: string, windowsBinary: str
   if (stopped(inWsl)) {
     return { rows: [inWsl] };
   }
-  const pointer = await placeOfPointer(run, distro);
-  if (stopped(pointer)) {
-    return { rows: [pointer] };
+  const pointers = await placesOfPointer(run, distro);
+  if (!Array.isArray(pointers)) {
+    return { rows: [pointers] };
   }
-  const outcome = await writePointer(run, distro, pointer, inWsl);
-  return outcome.kind === 'failed'
-    ? { rows: [stoppedRow(`the pointer ${pointer} is written`, `could not ${outcome.step}: ${outcome.said}`)] }
-    : { rows: await probe(run, distro, linuxBinary, pointer, inWsl), record: { linuxBinary, pointer, windowsBinary: inWsl } };
+  const failure = await writePointers(run, distro, pointers, inWsl);
+  return failure !== undefined
+    ? { rows: [stoppedRow(`the pointer ${pointers.join(' and ')} is written`, `could not ${failure.step}: ${failure.said}`)] }
+    : { rows: await probe(run, distro, linuxBinary, pointers[0], inWsl), record: { linuxBinary, pointers, windowsBinary: inWsl } };
+}
+
+/** Each place in turn, each replaced whole; the first that fails stops the rest. */
+async function writePointers(run: StepRunner, distro: string, pointers: readonly string[], inWsl: string): Promise<Failed | undefined> {
+  for (const pointer of pointers) {
+    const outcome = await writePointer(run, distro, pointer, inWsl);
+    if (outcome.kind === 'failed') {
+      return outcome;
+    }
+  }
+  return undefined;
 }
 
 /** The distribution's own `wslpath` translates the Windows path (O4): no `/mnt/` is composed here. */
@@ -164,12 +175,12 @@ async function translate(run: StepRunner, distro: string, windowsBinary: string)
   return inWsl !== '' ? inWsl : stoppedRow('the distribution translates the Windows path', `wslpath could not translate ${windowsBinary}: ${said(answer)}`);
 }
 
-/** Where the Linux `creds` will look: E1's rule over a login shell's XDG_CONFIG_HOME and HOME. */
-async function placeOfPointer(run: StepRunner, distro: string): Promise<string | CliCheck> {
+/** Where the Linux `creds` will look: E1's rule over a login shell's XDG_CONFIG_HOME and HOME, plus `$HOME/.config`. */
+async function placesOfPointer(run: StepRunner, distro: string): Promise<string[] | CliCheck> {
   const env = await run(configEnvArgv(distro), STEP_TIMEOUT_MS);
   const home = ok(env) ? configHomeFrom(env.stdout) : undefined;
-  const pointer = home === undefined ? undefined : pointerPathIn(home.xdg, home.home);
-  return pointer ?? stoppedRow('the pointer file has a place', 'a login shell there has neither an absolute XDG_CONFIG_HOME nor an absolute HOME');
+  const pointers = home === undefined ? [] : pointerPathsIn(home.xdg, home.home);
+  return pointers.length > 0 ? pointers : stoppedRow('the pointer file has a place', 'a login shell there has neither an absolute XDG_CONFIG_HOME nor an absolute HOME');
 }
 
 // ---------- the probes (E2.4, O7) ----------
@@ -193,15 +204,25 @@ export type RemoveOutcome = { kind: 'removed' } | { kind: 'kept'; reason: string
  * finding 0). A missing pointer counts as ours: nothing else claims the distribution.
  */
 export async function removeFromDistro(run: StepRunner, distro: string, install: RecordedCliInstall): Promise<RemoveOutcome> {
-  const read = await runChecked(run, catArgv(distro, install.pointer), STEP_TIMEOUT_MS);
-  const stop = ok(read) ? ownedElsewhere(read.stdout, distro, install) : await goOnIfAbsent(run, distro, install.pointer, read);
-  return stop ?? removeAll(run, distro, [install.pointer, install.linuxBinary]);
+  for (const pointer of install.pointers) {
+    const stop = await stillOurs(run, distro, install, pointer);
+    if (stop !== undefined) {
+      return stop;
+    }
+  }
+  return removeAll(run, distro, [...install.pointers, install.linuxBinary]);
 }
 
-function ownedElsewhere(stdout: string, distro: string, install: RecordedCliInstall): RemoveOutcome | undefined {
+/** `undefined` when this pointer names what this extension wrote, or is absent; otherwise why nothing is removed. */
+async function stillOurs(run: StepRunner, distro: string, install: RecordedCliInstall, pointer: string): Promise<RemoveOutcome | undefined> {
+  const read = await runChecked(run, catArgv(distro, pointer), STEP_TIMEOUT_MS);
+  return ok(read) ? ownedElsewhere(read.stdout, distro, install, pointer) : goOnIfAbsent(run, distro, pointer, read);
+}
+
+function ownedElsewhere(stdout: string, distro: string, install: RecordedCliInstall, pointer: string): RemoveOutcome | undefined {
   return pointerNames(stdout, install.windowsBinary)
     ? undefined
-    : { kind: 'kept', reason: `${install.pointer} now names another binary — another installation set ${distro} up since` };
+    : { kind: 'kept', reason: `${pointer} now names another binary — another installation set ${distro} up since` };
 }
 
 /**

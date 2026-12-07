@@ -172,9 +172,12 @@ the output comes back.
 **Inside WSL on the same computer** there is nothing to paste. Install… → Install `creds` asks *Also make
 creds work inside WSL?* (later: Install… → `creds` → **Set Up in WSL…**): for each distribution you pick
 it installs the Linux `creds` with the line above, asks the distribution's own `wslpath` where the Windows
-`creds.exe` is, and writes that path into one user-owned file, `~/.config/creds/windows-binary`, which
-the Linux `creds` reads to reach Windows. Then it checks, the way an agent inside WSL would start `creds`,
-and says per distribution what works or what to fix. Remove `creds` offers to take both out again.
+`creds.exe` is, and writes that path into a user-owned pointer file, which the Linux `creds` reads to
+reach Windows: `$XDG_CONFIG_HOME/creds/windows-binary` when a login shell there sets an absolute
+`XDG_CONFIG_HOME` — plus a copy at `$HOME/.config/creds/windows-binary`, where a program started without
+that variable looks — and otherwise only `$HOME/.config/creds/windows-binary`. Then it checks, the way an
+agent inside WSL would start `creds`, and says per distribution what works or what to fix. Remove `creds`
+(or **Remove from WSL…**) offers to take them out again.
 
 ## Your agent, and what it may do
 
