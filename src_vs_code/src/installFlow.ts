@@ -5,7 +5,9 @@ import { CredsProduct } from './credsInstall';
 import { CredsRid } from './credsInstall';
 import * as vscode from 'vscode';
 import { performInstall } from './binaryInstaller';
-import { CREDS_MCP } from './credsInstall';
+import { CREDS_CLI, CREDS_MCP } from './credsInstall';
+import { REMOVE_FROM_WSL_CHOICE, SET_UP_IN_WSL } from './wslCliInstall';
+import { offerCliInWsl, offerWslCleanup, setUpCliInWsl } from './wslCliSetup';
 import { offerMcpClientConfig } from './mcpInstallTarget';
 import { describeError } from './describeError';
 import { CredsAction } from './credsInstall';
@@ -40,6 +42,8 @@ export async function runInstall(
     if (product !== CREDS_MCP) {
       await vscode.env.clipboard.writeText(target.fsPath);
       void vscode.window.showInformationMessage(`${product.label} ${version} installed at ${target.fsPath} — path copied.`);
+      // E2: the same binary, offered to WSL — a pick on Windows with a distribution, nothing elsewhere.
+      await offerCliInWsl(target.fsPath, host.state);
       return;
     }
     await offerMcpClientConfig(target.fsPath, { storageDir: host.storage.fsPath, state: host.state });
@@ -61,9 +65,21 @@ export async function applyInstallChoice(
   action: CredsAction,
   picked: string,
 ): Promise<void> {
+  // Before the `Remove` prefix below, which it shares: this one leaves the Windows half alone.
+  if (picked === REMOVE_FROM_WSL_CHOICE) {
+    await offerWslCleanup(host.state);
+    return;
+  }
   if (picked.startsWith('Remove')) {
     await removeInstall(host, product, rid);
     void vscode.window.showInformationMessage(`${product.label} removed.`);
+    if (product === CREDS_CLI) {
+      await offerWslCleanup(host.state);
+    }
+    return;
+  }
+  if (picked === SET_UP_IN_WSL) {
+    await setUpCliInWsl(binaryPath(host, product, rid).fsPath, host.state);
     return;
   }
   if (picked === 'Forget it') {

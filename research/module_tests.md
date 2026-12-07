@@ -3193,6 +3193,22 @@ Named rather than implied, because the rule asks for exactly this.
   such release existed yet), and the real editor's dialogs and a real `wsl.exe` under them are unexercised. The automated leg belongs in
   `creds-mcp-wsl-itest.cjs`, which E5.S1 rewrote with run-unique directories on 2026-10-11 — the stale-install leg
   itself is still not in it (open tail).
+- **The terminal `creds` inside WSL: the pointer the extension writes (2026-12-07, E2 of
+  [PLAN_creds_cli_reachable_from_every_caller.md](../todo/PLAN_creds_cli_reachable_from_every_caller.md)).** What
+  stands in: the pointer write **run for real** on Linux — `mkdir`, `mktemp`, `tee`, `mv` in an owned folder with a
+  cleared environment and a 10 s bound: a missing `.config` made, mode 0600, a second write replacing the first, a stub
+  `tee` that exits 1 leaving the old pointer byte for byte and no temporary file, an unwritable directory named with what
+  `mkdir` said (`wslCliSteps.test.ts`); the flow's order and each stop, the Q2 warning, Remove keeping both halves when
+  the pointer was rewritten (same file, a fake distribution); E1's path rule as a table, the help marker read from
+  `WindowsPointer.cs` rather than retyped, every probe argv free of `env`, an override, `/mnt/` and the Windows path,
+  each row's fix, the report-only row (owner Q1), the Remote-WSL pre-tick in `wsl -l`'s spelling (`wslCliInstall.test.ts`);
+  the launcher's stdin, stderr cap, hang kill and the bounded installed-distribution listing (`wslProcess.test.ts`);
+  the relay's per-distribution `wslpath`, asked side by side (`wslRelay.test.ts`), a start overtaken by a later start
+  or a stop starting nothing (`relayStarter.test.ts`) and a scan that no shipped source composes `/mnt/`
+  (`noComposedMnt.test.ts`, with its companion). **The limit is exact**: no harness runs `wsl.exe` from Windows into a
+  clean distribution and clicks the setup; the Windows-side harness `creds-cli-wsl-itest.cjs` is a follow-up issue
+  (owner Q3, 2026-12-07). The hand check in the E2 document (§8) has **not been run yet**: until it is, nothing has
+  carried Windows → WSL → vault end to end, and its result and conditions go here when it is.
 - **The pinned search (2026-11-18).** The title-bar magnifier, *Clear Filter* gated on
   `credSshManager.searchActive`, and the `TreeView.message` banner are UI-only; no harness drives a
   real workbench, so none shows a title-bar button appearing, the banner line above the tree, or the
