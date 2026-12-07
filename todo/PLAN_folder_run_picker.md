@@ -371,7 +371,8 @@ lists what the tree shows. 8. Run with all ticked from memory: only one press.
 
 ## Changes
 
-None yet.
+- 2026-12-07: the owner decided all five open questions at their defaults (also posted on issue #463); the section above stands
+  as written, each default now the owner's decision. No scope change.
 
 ## Epics
 
