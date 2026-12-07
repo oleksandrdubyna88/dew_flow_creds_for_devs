@@ -209,7 +209,9 @@ button), `src/test/promptSiteLedger.ts`. Removed: `src/folderRunPages.ts`, `src/
 - [x] `an_entry_of_the_scope_named_under_depends_on_is_not_run_by_the_chain_and_one_outside_the_scope_is`
 - [x] `a_row_below_a_subfolder_runs_under_its_own_folders_title_and_the_report_names_it_with_its_path`
 - [x] `the_report_counts_the_ticked_rows`
-- [x] `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`
+- [x] `the_memory_is_written_at_run_only_so_cancel_saves_nothing_and_a_new_row_stays_green_until_a_run` (it replaced
+  `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel` after the CodeRabbit review of #469: nothing is
+  written on show or at Cancel)
 - [x] `the_second_open_comes_back_with_the_same_ticks_and_one_run_message_starts_them`
 - [x] `a_memory_write_that_fails_is_logged_and_warned_and_the_run_goes_on`
 - [x] `nothing_to_pick_opens_no_picker_and_writes_no_memory`: no Terminal entry; nothing matches; no row can run

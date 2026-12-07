@@ -383,6 +383,7 @@ lists what the tree shows. 8. Run with all ticked from memory: only one press.
   The owner's rule is that Cancel saves nothing and a new entry is green on its first show; the coordinator chose the reading
   "Cancel saves nothing": the show-time write is gone, Run is the only write, and a new row is green on every open until a Run
   (§3's table). The review's other threads change no decision and are recorded under Delivery and deviations.
+- re-reviewed 2026-12-07
 
 ## Epics
 
@@ -438,4 +439,10 @@ E1 was built on `feat/folder-run-picker` on 2026-12-07, one commit per story. It
     A chain already running is not stopped (it has no gate for a person's run); the claim is narrowed to the picked lines.
   - **A remembered tick of an unapproved runnable row** survives a Run of other rows.
   - **The page's skip sentence** says a `skip` folder below the picked one is left out and the picked folder is listed.
+- **The whole-plan re-review (2026-12-07)**, after the second change line: the coai plan gate on this document and on the E1
+  document, each in its own session; `proceed` on both, one of two reviewers answered (the other was rate limited). Accepted:
+  the E1 acceptance list still named the show-time write test (fixed). Declined with reasons: listing the picked folder when it
+  is named `skip` (the owner's decision on open question 2), a save-only Run for an empty selection (the owner's decision on
+  open question 5 and D4), restating the parent's decisions in the stories document, and a scope-size budget for the walk (the
+  deviation above). The first two go to the owner as questions.
 
