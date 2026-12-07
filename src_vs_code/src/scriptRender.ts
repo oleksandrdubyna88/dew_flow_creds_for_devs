@@ -209,7 +209,7 @@ function trustFacts(language: string | undefined, names: readonly string[]): str
  * keeps the text it always had, so what a person already allowed stays allowed.
  */
 export function scriptTrustText(body: string, vars: readonly CommandArg[] | undefined, language: string | undefined): string {
-  const names = Object.keys(exportedVars(body, vars)).sort();
+  const names = Object.keys(exportedVars(body, vars)).sort((left, right) => Number(left > right) - Number(left < right));
   const facts = trustFacts(language, names);
   const text = trustSafe(body);
   return facts.length === 0 ? text : `${text}\n\n--- creds: ${facts.join('; ')}`;

@@ -184,7 +184,7 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     ...folderColorOption(place.color),
   });
   claimSshTerminal(passTerminal, place.accountId, ready.entity.id);
-  watchComposedStart(passTerminal, () => void openPasswordTerminal(ready, place));
+  watchComposedStart(passTerminal, () => { openPasswordTerminal(ready, place); });
   passTerminal.show();
   passTerminal.sendText(withAcceptNew(command, ready.acceptNew), true);
   return true;

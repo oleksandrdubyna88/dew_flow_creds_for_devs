@@ -70,7 +70,7 @@ export function isReservedEnvName(name: string): boolean {
 
 /** The names, for a test that proves the list holds the payloads of the review and for the documentation. */
 export function reservedEnvNames(): readonly string[] {
-  return [...RESERVED_NAMES].sort();
+  return [...RESERVED_NAMES].sort((left, right) => Number(left > right) - Number(left < right));
 }
 
 /** The prefixes of the families, for the same reason. */

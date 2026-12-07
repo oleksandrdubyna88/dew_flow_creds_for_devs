@@ -390,7 +390,13 @@ function commandJob(entry: Entry): SecretsJob | undefined {
   const shell = hasOs(entry.details.terminalOs) ? pinnedShell().shellPath : vscode.env.shell;
   // cmd.exe expands `%NAME%` before it parses the line, so a secret in it is syntax: the cmd family never reads a reference (review 2026-12-06).
   const cmd = cmdReaderRefusal(entry.name, process.platform, shell);
-  return cmd === undefined ? { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell } : void warn(cmd);
+  return cmd === undefined ? { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell } : warnedNothing(cmd);
+}
+
+/** Says why nothing runs, and answers nothing. */
+function warnedNothing(message: string): undefined {
+  warn(message);
+  return undefined;
 }
 
 interface ResolvedRefs {
@@ -405,11 +411,11 @@ async function resolvedRefs(host: RunCommandsHost, job: SecretsJob): Promise<Res
   const scriptEnv = scriptEnvOf(job);
   const plan = planRefs(searchedTexts(job, scriptEnv));
   if (plan.refs.length === 0) {
-    return void warn(NO_REFERENCE(job.entry.name));
+    return warnedNothing(NO_REFERENCE(job.entry.name));
   }
   // Where a reference stands is judged before anything is read or asked: a place no read serves safely is refused (findings H3, M7).
   const unreadable = unreadablePlace(job, plan, scriptEnv);
-  return unreadable === undefined ? resolvedValues(host, job, plan, scriptEnv) : void warn(unreadable);
+  return unreadable === undefined ? resolvedValues(host, job, plan, scriptEnv) : warnedNothing(unreadable);
 }
 
 /** The texts the rewrite reads, when the shell that reads them is POSIX (a command's own shell, or a bash script), and what is wrong with them. */
