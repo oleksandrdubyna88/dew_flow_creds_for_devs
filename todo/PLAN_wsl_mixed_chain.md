@@ -1,6 +1,6 @@
 # PLAN — a WSL chain with a local step and an ssh step runs again, each step in its own shell
 
-> Status: **plan only, nothing implemented yet, 2026-12-10.** Scope: the extension (`src_vs_code`): `chainShell.ts`, `dependencyRunHost.ts`, a new `chainTerminals.ts`, `terminalTitles.ts`, the chain modal's words in `dependencyRun.ts`, tests, `ci-extension.yml`, help in five languages, `research/module_extension.md`. Waits for PR #467 to merge.
+> Status: **approved by the owner 2026-12-10 (all draft answers of section 13); nothing implemented yet; waits for PR #467.** Scope: the extension (`src_vs_code`): `chainShell.ts`, `dependencyRunHost.ts`, a new `chainTerminals.ts`, `terminalTitles.ts`, the chain modal's words in `dependencyRun.ts`, tests, `ci-extension.yml`, help in five languages, `research/module_extension.md`. Waits for PR #467 to merge.
 
 All `file:line` references are at the head of PR #467 (`fix/typed-line-injection`, `692f8eb1`), read on 2026-12-10. The PR is open. `chainShell.ts` does not exist on origin/main (`74aaf6db`). Step 0 checks every reference again on main after the merge.
 
@@ -301,7 +301,7 @@ Built only after Step 0 (M2, M4) and the owner's answer to Q2.
 - By hand: Step 0 (M1 to M4), H1 to H5.
 - Not proven in CI: shell integration of each default shell in a WSL window (P4). The plan says so wherever it reports.
 
-## 13. Open questions for the owner
+## 13. Questions for the owner — all draft answers approved 2026-12-10
 
 - **Q1. One terminal per shell, or one per step?** Draft: per shell (A2). Steps of one shell keep their folder, variables and `sudo` ticket, and a chain with one shell does not change.
 - **Q2. Should an ssh step in a WSL window report its exit code without a click (E2)? How?** Today it most likely waits 10 s and asks (F3). The choices: (i) the step as the terminal's own process (D2); (ii) `/bin/bash` as the reader when the distribution has it (D3); (iii) leave the question. Draft: (i), if M4 shows the code arrives. It keeps `/bin/sh`, types nothing, reads no startup file, and takes the code from the system and not from escape marks a profile can break. If M4 fails: (iii), and E2 is closed as not built. (ii) changes a decision of the security review and is the owner's to reopen.
