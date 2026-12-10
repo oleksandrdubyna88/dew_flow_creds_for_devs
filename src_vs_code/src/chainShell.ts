@@ -12,7 +12,8 @@ export function chainShellOf(ctx: ShellContext, steps: readonly RunStep[]): Chai
   const localPinned = steps.some((step) => step.remote === undefined && entryShell(step.name, step.terminalOs, ctx).kind === 'pinned');
   const hasRemote = steps.some((step) => step.remote !== undefined);
   const kind = windowKind(ctx.remoteName);
-  return hasRemote && kind === 'wsl' ? wslChain(localPinned) : localChain(localPinned, hasRemote, kind);
+  const hasLocal = steps.some((step) => step.remote === undefined);
+  return hasRemote && kind === 'wsl' ? wslChain(hasLocal) : localChain(localPinned, hasRemote, kind);
 }
 
 /** A local window composes an ssh step for the native shell (the same one a pinned local step uses); another computer's window pins nothing for it. */
@@ -20,10 +21,14 @@ function localChain(localPinned: boolean, hasRemote: boolean, kind: ReturnType<t
   return localPinned || (hasRemote && kind === 'local') ? 'native' : 'default';
 }
 
-/** A WSL window composes an ssh step for LINUX and types it into /bin/sh; a step of the Windows shell cannot share that terminal (finding M6). */
-function wslChain(localPinned: boolean): ChainShell | { readonly refusal: string } {
-  return localPinned
-    ? { refusal: 'This chain holds a step that runs in Windows and a step that runs over ssh, and a WSL window cannot type both into one terminal: the ssh line is written for Linux. Nothing ran. Run them from separate entries.' }
+/**
+ * A WSL window composes an ssh step for LINUX and types it into `/bin/sh` (finding M6). A step of any other kind — the Windows shell's, or
+ * one for the window's own shell, which may read an array or a here-string the way dash does not (CodeRabbit on #467) — cannot share that
+ * terminal: it would be typed into a shell it was not written for, and approved for another. So the chain is refused, never mixed.
+ */
+function wslChain(hasLocal: boolean): ChainShell | { readonly refusal: string } {
+  return hasLocal
+    ? { refusal: 'This chain holds a step that runs here and a step that runs over ssh, and a WSL window cannot type both into one terminal: the ssh line is written for /bin/sh and the other step for the shell it was written for. Nothing ran. Run them from separate entries.' }
     : 'composed';
 }
 

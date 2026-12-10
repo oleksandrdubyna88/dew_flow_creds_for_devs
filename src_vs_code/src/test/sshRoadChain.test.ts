@@ -292,6 +292,20 @@ test('M6 the shell of a chain: ssh steps alone in a WSL window use /bin/sh, a Wi
   assert.equal(chainShellOf({ ...wsl, remoteName: 'ssh-remote' }, [ssh]), 'default');
 });
 
+// CodeRabbit on #467, thread 1: a local step that bash reads (an array, a here-string) was typed into /bin/sh (dash) once an ssh step
+// joined it, and its approved line then ran under a shell nobody approved it for. Refused: one terminal cannot be both.
+test('T27 a WSL chain of a local step of the default profile and an ssh step is refused, whatever the local step is; each alone keeps its own shell', () => {
+  const ssh = { remote: {} } as never;
+  const wsl = { platform: 'win32', remoteName: 'wsl', defaultShell: undefined } as const;
+  for (const local of [{ name: 'prep' }, { name: 'prep', terminalOs: 'linux' }, { name: 'prep', terminalOs: 'windows' }] as never[]) {
+    assert.match(String((chainShellOf(wsl, [local, ssh]) as { refusal: string }).refusal), /cannot type both into one terminal/);
+    assert.match(String((chainShellOf(wsl, [ssh, local]) as { refusal: string }).refusal), /cannot type both into one terminal/);
+  }
+  assert.equal(chainShellOf(wsl, [{ name: 'prep', terminalOs: 'linux' } as never]), 'default');
+  assert.equal(chainShellOf(wsl, [ssh, ssh]), 'composed');
+  assert.equal(chainShellOf({ ...wsl, remoteName: 'ssh-remote' }, [{ name: 'prep' } as never, ssh]), 'default');
+});
+
 // D13
 test('the_chain_approval_is_keyed_on_the_trust_line', async () => {
   const s = setup();
