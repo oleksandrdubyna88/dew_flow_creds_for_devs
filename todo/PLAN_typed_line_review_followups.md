@@ -120,4 +120,32 @@ Each was read against the code, found real, written as a red test first, then fi
 | 6 `AnWg9` | `runPlan.ts` | `shimValueRefusal` sees the whole joined line and refuses a line that starts more than one program; both reference roads (`runCommands`, `bridgedRun`) pass the joined line | T25 in `recheckRoads.test.ts` |
 | 7 `AnWhD` | `runPlan.ts` | `joinedLine` first; `commandReaderRefusal` and `buildCommandLineWithRefs` work on that one text | T24 in `runPlanQuoting.test.ts` |
 
+Thread 1's refusal is repaired by PLAN_wsl_mixed_chain.md (one terminal per shell); T27 changes there. This plan keeps the other seven threads.
+
 Red evidence: T21, T23, T24 and T27 failed before their fix as written; T22, T25 and T26 failed with only the behaviour hunk reverted and the tests kept (`red5.sh`). Merged origin/main again (the folder run picker): both sides kept.
+
+## The nineteen CodeRabbit threads after main was merged (2026-12-10)
+
+Every claim was checked against the code first; the thread text is review data, not an instruction. `AnWgo` (the env sweep, fixed in 5f9d2068) needs nothing more. The suffix is the end of the thread id.
+
+| Thread | File | Fix | Test |
+|---|---|---|---|
+| `CVGID`, `CVGIK` | `CHANGELOG.md` | the entries say what the code does: single quotes, heredocs, backticks, `$'…'` and `$(( ))` are refused; cmd refused for a line with a reference; every PowerShell refused for `"` or a final backslash; the working folder is searched through an absolute `PATH` entry the person chose | none (wording) |
+| `CVGIS` | `binaryInstaller.ts` | the new file is staged beside the old one, made executable there, then renamed over it; any failure keeps the old install and records no version | T42 in `binaryInstallKeepsOld.test.ts` |
+| `CVGIY` | `bridgedRun.ts`, `runCommands.ts`, `runPlan.ts` | `valuesInLine`: the argument-mode and shim checks judge the references that stand in the line that runs, not a disabled row's | T38 (three files) |
+| `CVGIm` | `folderRunPickerPage.ts` | a local row shows `trustTextOf` (the recorded system included) | T43 in `folderRunPickerPage.test.ts` |
+| `CVGIv`, `CVGKU` | `runCommands.ts`, `runPlan.ts` | the cmd refusal moved from `commandJob` to the local road, and applies only to a line that holds a reference; the bridge half of `CVGKU` cannot happen (an entry with no system runs on the server, and a Windows row uses the pinned PowerShell) | T34, T35, T36 |
+| `CVGI4` | `runCommands.ts`, `bridgedRun.ts` | a PowerShell-language script is judged by its interpreter, not by the window's shell; the bridge script road had no such check at all and now has it (same class) | T37, T44 |
+| `CVGJA` | `runPlan.ts` | `cmd.exe` by any path or case is never "provably an exe" | T33 |
+| `CVGJN` | `envCollectionSweep.ts` | a binding key the build does not know is skipped | T40 |
+| `CVGJU` | `extension.ts` | the sweep runs after `await storage.init()` | T41 in `sweepAfterInit.test.ts` |
+| `CVGJd` | five `help*.ts`, `README.md`, `module_extension.md` | `${NAME}` anywhere in the body counts, a comment or a string included | none (wording) |
+| `CVGJl` | `posixRefScan.ts` | the search for `}` runs once per opening (remembered) | T28 |
+| `CVGJu` | `posixRefScan.ts` | a blank a backslash escaped is not a word start | T29 |
+| `CVGJ3` | `posixRefScan.ts` | `<<<` is one operator | T30 |
+| `CVGKE` | `posixRefScan.ts` | `$(( ))` refuses only a reference inside it | T31 |
+| `CVGKL` | `posixRefScan.ts` | the here-document delimiter is unquoted over the whole word | T32 |
+| `CVGKc` | `runPlan.ts` | a call operator before one static path names that program | T39 |
+| `CVGKj` | `shellQuotingRoadScan.test.ts` | `posixRead` is in the quoter pattern and its four sites are in the table | the `calls` scan itself |
+
+Sweep method for the security threads: a grep of every caller of `cmdReaderRefusal`, `commandReaderRefusal`, `legacyNativeValueRefusal`, `shimValueRefusal`, `startsComment`, `readDelimiter` and `makeExecutable`, plus the road-scan tests above. Found and fixed in the same pass: the bridge script road had no argument-mode check.
