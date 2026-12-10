@@ -155,7 +155,7 @@ Not a story. No product code. Done in a real Remote-WSL window, with the VS Code
 | # | Measure | Expected | Decides |
 |---|---|---|---|
 | M0 | Every `file:line` of §2 on main after #467 merged | unchanged or moved | the references |
-| M1 | `vscode.env.shell` in a WSL window | unknown | whether `entryShell` gives a Linux step the default profile there; a wrong answer is its own defect, outside this plan |
+| M1 | `vscode.env.shell` in a WSL window | unknown | whether `entryShell` gives a Linux step the default profile there. **A correct M1 is a prerequisite of E1:** if `entryShell` does not give a Linux step the distribution's default profile, the refusal stays and E1 first fixes the shell selection, with its own failing test and a real-window check |
 | M2 | Does a terminal with `shellPath: '/bin/sh'` report shell integration? | no (F2) | F3, and whether E2 is needed |
 | M3 | Does the default-profile terminal report it, for bash, zsh, fish, nushell and dash as the default shell? | bash, zsh, fish yes; dash no; nushell unknown | the table of §8 |
 | M4 | A terminal started with `shellArgs: ['-c', 'exit 3']`: its `exitStatus.code`, and whether its tab stays | code 3; tab unknown | D2 in E2 |
@@ -170,6 +170,7 @@ Not a story. No product code. Done in a real Remote-WSL window, with the VS Code
 - **Titles.** A chain that needs one shell keeps `Creds: before <owner>` (`terminalTitles.ts:73`). A chain that needs more gives each terminal its own title, built in `terminalTitles.ts`. Without that, opening the second terminal disposes the first: `fresh` disposes by name (`pinnedTerminal.ts:138-143`, `dependencyRunHost.ts:355`).
 - **The modal.** One shell: the text stays byte for byte. More shells: each row names its shell. Draft: `Before "deploy", these run in 2 terminals, in order, each waiting for the one before:` and `1. vpn up — in your default terminal: …`. The modal's text is not the trust key.
 - **Unchanged.** `prepareSteps`, `recheckedLine`, `typedLine`, `trustTextOf`, the two sends (`sendText`, `executeCommand`), `stepVerdict`, the session owner and its cleanup, the password-step refusal.
+- **Fresh runs dispose every title of the owner.** A run disposes the live terminals of ALL titles the owner can have (`Creds: before <owner>` and each `Creds: before <owner> (<shell>)`), whatever the new chain's shell count is. One function in `terminalTitles.ts` lists them. MC8 is extended: a mixed run followed by a single-shell run, and the reverse, leave no earlier terminal live.
 - **The gates.** `goOn` is read before a new terminal opens. A request that has gone, or a stopped run, opens no terminal.
 
 ## 8. The shells to prove it against
@@ -286,7 +287,8 @@ Built only after Step 0 (M2, M4) and the owner's answer to Q2.
 **S6 — the code.** RED: in the world, the `/bin/sh` terminal reports no integration. Today the chain asks *Continue* for the ssh step. The new test wants no question after exit 0, and the question "exited with code 3" after 3.
 
 - If D2: the step runs as `/bin/sh` with the argv `['-c', <fixed script>, 'creds-step', <typed line>]`. The fixed script is `eval "$1"`, then the code, then a wait for Enter on failure so the output can be read, then `exit` with the code. The typed line is data in `$1` and is never quoted again. The pattern is the stay-open wrapper's (`remoteLaunch.ts:252-255`). `typedLineRefusal` still applies.
-- If D3: the reader is chosen in `hostShell.ts` beside `composedShellFor`, from a bounded `wsl.exe` probe of the named distribution. No name, or no answer, keeps `/bin/sh`.
+- If D3: the reader is chosen in `hostShell.ts` beside `composedShellFor`, from a bounded `wsl.exe` probe of the named distribution. No name, or no answer, keeps `/bin/sh`. Before D3 is claimed, Step 0 gains **M5**: a terminal pinned to `/bin/bash` in a WSL window reports shell integration and the exit code of a typed line, and without integration it falls back to the question. S7 then tests the pinned bash reader, not the D2 argv.
+- If D2: `chainTerminals.ts` does not cache the D2 terminal under the `composed` key. Each ssh step opens its own terminal, which ends with the step.
 
 **S7 — the real shell.** RED: a real `/bin/sh` started with that argv (no pty needed). The stub ssh gets its argv byte for byte. The exit code is the stub's, for 0, 3 and 255.
 
@@ -337,7 +339,7 @@ Built only after Step 0 (M2, M4) and the owner's answer to Q2.
 
 ## Changes
 
-- none yet
+- 2026-12-10, the coai plan gate (codex-4, antigravity; proceed): four findings accepted and written in — a fresh run disposes every title of the owner (§7, MC8 both directions); a correct M1 is a prerequisite of E1 (§6); D3 needs its own measurement M5 and test (S6, S7); D2 terminals are not cached per shell (S6).
 
 ## Epics
 
