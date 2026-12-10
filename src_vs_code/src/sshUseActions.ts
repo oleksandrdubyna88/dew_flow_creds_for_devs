@@ -559,7 +559,8 @@ function startDetail(start: SessionStart): string {
 
 /**
  * The answer of a session call (§6.3): the session and mode as they were checked (the echo `creds-mcp` reads, D5), whether a live terminal was
- * shown, the last part of the tab's title, and the window. Nothing else: no workspace, no folder, no path, no key file. A terminal that opened
+ * shown, the last part of the tab's title, and the window; `start` is repeated as the caller sent it and was checked (so its `folder` is the one
+ * path in the answer). Nothing else: no workspace, no path of the extension, no key file. A terminal that opened
  * and could not say which one is not reported as a success: the agent would wait at a tab it cannot name.
  */
 function sessionAnswer(deps: SshUseDeps, request: SessionRequest, landed: SessionLanded | undefined): UseActionResult {

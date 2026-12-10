@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — an agent can open a terminal that attaches a tmux session, in the window that asked
 
-- **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 letters, digits, `_` or `-`) and the terminal that opens
+- **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 ASCII letters A-Z a-z, digits, `_` or `-`; a name in another alphabet is refused) and the terminal that opens
   runs ssh itself and attaches that session on the host: it creates the session when the host has none, or, with
   `sessionMode: "attach-only"`, only attaches. Because ssh is the terminal's own process, the tab closes when ssh ends and a call after that
   opens a new one; a call while the tab is still open shows that tab and opens nothing. The consent dialog names the session. The answer
-  says `opened`, `session`, `sessionMode`, `reused`, `terminal` (the tab's name) and `window` (the process id and remote kind of the
+  says `opened`, `session`, `sessionMode`, `reused`, `terminal` (the last part of the tab's title, `<entry> [<session>]`, without the folder) and `window` (the process id and remote kind of the
   window that opened it). A call without `session` is exactly what it was.
 - **The window that asked.** The extension sets `CREDS_WINDOW` in its window's terminals, and `creds-mcp` asks that window first for a call
   with `session` (in WSL the Linux half passes it on as `--window`). It works for an agent started in an integrated terminal opened after the
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`start`: a new session starts Claude Code.** `creds_open_terminal` also takes `start`, with `session` and `create-or-attach` only:
   `{ "program": "claude", "resume": "<session id>", "folder": "/absolute/path" }`. A NEW session runs
   `tmux new-session -A -s <name> -c '<folder>' -- claude [--resume <id>]`; an existing session is only attached and nothing is started. `program`
-  must be `claude`, `resume` an id of 8-4-4-4-12 hexadecimal digits, `folder` an absolute path of letters, digits, spaces and `/ . _ - + @`
+  must be `claude`, `resume` an id of 8-4-4-4-12 hexadecimal digits, `folder` an absolute path of ASCII letters, digits, spaces and `/ . _ - + @`
   (no quote, `$`, `#` or backslash, so no shell or tmux can read more into it). The consent dialog says that a new session starts Claude Code, and the
   answer echoes `start`. A window older than this opens the session without Claude Code, and `creds-mcp` says so. If `claude` is not installed on
   the host, the new session ends at once and the tab closes.

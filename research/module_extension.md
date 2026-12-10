@@ -6029,7 +6029,7 @@ flowchart LR
 ```
 
 - **The name (and, since the change of 2026-12-06, each field of `start`) is the only text of the caller's that reaches the remote command**
-  `sshSessionCommand.ts` (`parseSessionRequest`: 1 to 64 of letters, digits, `_` and `-`, no leading `-`; three fixed sentences) and
+  `sshSessionCommand.ts` (`parseSessionRequest`: 1 to 64 of ASCII letters (`\w`: A-Z, a-z), digits, `_` and `-`, no leading `-`; three fixed sentences) and
   `sessionRemoteCommand` (`tmux new-session -A -s <name>`, or `tmux attach-session -t '=<name>'`, where `=` makes the match exact and the single quotes keep zsh from expanding a word that starts with `=`; it checks the name and the mode again and throws, so no hand-built request reaches the remote shell). The
   argv is `buildSshArgv` (`sshCommand.ts`) with `remote = { command, tty: true }` and no quote added, and its program comes from
   `spawnableSshProgram` (`sshProgram.ts`), so a program is absolute or refused: a spawn on Windows never searches the current folder.
@@ -6037,7 +6037,7 @@ flowchart LR
   checks it again before any dialog.
 - **`start` says what a NEW session runs** (owner-confirmed change of 2026-12-06, plan §16; `sshSessionStart.ts`). Optional, an object, accepted only
   with `session` and only with `create-or-attach`. `program` is the one word `claude`; `resume` is an id of 8-4-4-4-12 hexadecimal digits (upper case
-  becomes lower case); `folder` is an absolute path of letters, digits, spaces and `/ . _ - + @`, 1 to 1024 characters. Nothing of it is escaped: the
+  becomes lower case); `folder` is an absolute path of ASCII letters, digits, spaces and `/ . _ - + @`, 1 to 1024 characters. Nothing of it is escaped: the
   alphabet leaves out every character a shell, tmux or an option reads (`#` is a tmux format in `-c`; `'`, `"`, `$`, a backtick and a backslash are shell
   syntax), so a login shell of any kind reads the words the same way. The command is `tmux new-session -A -s <name> [-c '<folder>'] -- claude [--resume <id>]`:
   ssh sends it as one argument and the host's sshd gives that text to the account's shell (`$SHELL -c`), which splits it; the folder stands in single
@@ -6057,8 +6057,8 @@ flowchart LR
   `StrictHostKeyChecking=accept-new`.
 - **The action** (`sshUseActions.ts`, `sshTerminalAction`): `validate` refuses a bad name or mode before any dialog and before any key file;
   `summarize` is the consent text, `open an interactive SSH terminal in VS Code and attach the tmux session "<s>" (created if it is not
-  there)` or `(only if it exists)`; `run` answers `{ opened, session, sessionMode, reused, terminal: "<entry> [<session>]", window: { pid,
-  remote } }` and names no folder, workspace, path or secret. A session call whose terminal could not be named is an `internal` failure, not
+  there)` or `(only if it exists)`; `run` answers `{ opened, session, sessionMode, start?, reused, terminal: "<entry> [<session>]", window: { pid,
+  remote } }`. It names no workspace, no path of the extension and no secret; the only path in it is the `start.folder` the caller sent, which `start` repeats as it was checked. A session call whose terminal could not be named is an `internal` failure, not
   `opened`. No gate changed: the entry's switches, the consent memory (keyed by account, entry and rungs, **not by session**, so inside a
   "once every 12 hours" window a second session name on the same entry is not asked again) and the refusal of `terminal` on a Remote Bridge by
   route path (`bridgeAllowList.ts`) stand.
@@ -6068,7 +6068,7 @@ flowchart LR
   `createTerminal` that carries an `env` (`openPasswordTerminal`, `openSshEntryTerminal`, `pinnedTerminal`); `terminalSecretEnvScan.test.ts`
   reads every source file as a syntax tree and fails on a new one without it. The terminal starts in a folder the workspace does not control
   (`sessionTerminalCwd`: home, and `/` for a WSL terminal of a Windows host), because a bare `ssh` with no folder is looked up in the workspace folder first.
-  A live tab is reused only for the target it was opened with (`openedForTarget`: login, host and port), so an edited entry gets a new tab.
+  A live tab is reused only for the target it was opened with (`openedForTarget`: login, host and port, compared as `sshTargetKey`, a JSON array of the three, and not as `describeSshTarget`, the text people read, in which `host 2001:db8::1` with port 2222 and `host 2001:db8::1:2222` look the same), so an edited entry gets a new tab.
 - **A double quote and a Windows ssh client** (F1). A terminal whose own process is a Windows ssh client gets one command-line text that the platform builds
   from the words (node-pty's `argsToCommandLine`, or WSL interop), and the client splits it again at its quotes: a key path of `"a" -oProxyCommand=x -i "`
   would become options, and ProxyCommand runs a local file. `buildSshArgv` refuses a double quote in any word on win32, for an `.exe` and for a program under
