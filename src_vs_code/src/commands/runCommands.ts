@@ -12,7 +12,7 @@ import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
 import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
-import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shimValueRefusal } from '../runPlan';
+import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shimValueRefusal } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
 import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
@@ -466,8 +466,9 @@ function isWindowsPowerShell(shell: string | undefined): boolean {
   return process.platform === 'win32' && shellFamily(process.platform, shell) === 'powershell';
 }
 
+/** The whole line the shell gets (the program word AND the arguments: another program may start in them). */
 function commandOf(job: SecretsJob): string {
-  return job.parts?.command ?? '';
+  return job.parts === undefined ? '' : joinedLine(job.parts);
 }
 
 /** A script's own variables travel the way they always have; a command has none (empty, never absent). */

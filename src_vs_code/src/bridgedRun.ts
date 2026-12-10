@@ -9,7 +9,7 @@ import { type HostShell, capturedRun, hasOs, hostShell, osMismatch, shellFamily 
 import { type SecretSource, maskEntriesFor } from './maskEntries';
 import { loginShellCommand, refusalSaid, sshLinkOf } from './remoteLaunch';
 import { BRIDGE_NOT_SERVED } from './bridgeAllowList';
-import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, rewriteScriptRefs, shimValueRefusal } from './runPlan';
+import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, joinedLine, rewriteScriptRefs, shimValueRefusal } from './runPlan';
 import { processProbe } from './programLookup';
 import { type BridgedRunSite, decideRunSite } from './runSite';
 import { resolveScriptEnv, scriptTrustText } from './scriptRender';
@@ -331,7 +331,7 @@ async function laptopReady(deps: BridgedRunDeps, ctx: UseActionContext, bridge: 
   if (isRefused(refs)) {
     return refs;
   }
-  const refusal = laptopValueRefusal(ctx.entityName, resolved.parts.command, Object.values(refs.env), laptop);
+  const refusal = laptopValueRefusal(ctx.entityName, joinedLine(resolved.parts), Object.values(refs.env), laptop);
   return refusal === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', refusal);
 }
 

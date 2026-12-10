@@ -3,7 +3,7 @@ import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { cmdReaderRefusal, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, rewriteScriptRefs } from '../runPlan';
+import { buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, rewriteScriptRefs } from '../runPlan';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -136,4 +136,37 @@ test('T3 powershell a_value_a_legacy_parse_would_split_is_refused_before_anythin
     assert.equal(legacyNativeValueRefusal('deploy', [value], ps51), undefined, JSON.stringify(value));
     assert.equal(legacyNativeValueRefusal('deploy', [value], { shellPath: 'pwsh.exe' }), undefined, `${JSON.stringify(value)} does not depend on the argument mode`);
   }
+});
+
+// ---- code review of PR #467 (CodeRabbit threads AnWgu, AnWhD) ---------------------------------------------------------------------
+
+test('T23 a case pattern or a ")" inside ${…} in a $( ) cannot be followed, so a reference in that text is refused before any read', () => {
+  const unsafe = [
+    `printf '[%s]' "$(case x in x) printf '[%s]' ${REF};; esac)"`,
+    `echo "$(case $y in a|b) echo ok;; esac; echo ${REF})"`,
+    `echo $(echo \${v#)} ) ${REF}`,
+  ];
+  for (const text of unsafe) {
+    assert.match(String(posixReferenceRefusal('deploy', [text], planRefs([text]))), /Nothing was run and no secret was read/, text);
+  }
+  const safe = [`echo "$(echo \${HOME})" ${REF}`, `case x in x) echo ok;; esac; echo ${REF}`, `echo "$(printf %s case)" ${REF}`];
+  for (const text of safe) {
+    assert.equal(posixReferenceRefusal('deploy', [text], planRefs([text])), undefined, text);
+  }
+  const noRef = `echo "$(case x in x) echo ok;; esac)"`;
+  assert.equal(posixReferenceRefusal('deploy', [noRef], planRefs([noRef])), undefined, 'with no reference there is nothing to protect');
+});
+
+test('T24 the command and its arguments are judged and rewritten as the ONE line the shell gets', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const parts = { command: `printf '<%s>\\0' "prefix`, args: [{ value: `suffix" ${REF}` }] } as never;
+  const plan = planRefs([`printf '<%s>\\0' "prefix`, `suffix" ${REF}`]);
+  assert.equal(commandReaderRefusal('deploy', parts, plan, 'linux', '/bin/bash'), undefined);
+  const line = buildCommandLineWithRefs(parts, plan, 'linux', '/bin/bash');
+  assert.match(line, /suffix" "\$\{CREDS_REF_1\}"$/, 'the reference stands outside the quotes the join closed, so it is read as one word');
+  const dir = ownedDir(scope, 'joined');
+  const ran = spawnSync('/bin/bash', ['-c', line], { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CREDS_REF_1: 'a b' }, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(ran.stdout, '<prefix suffix>\0<a b>\0');
+  // Safe in each part alone, unsafe once joined: the reference ends up inside single quotes.
+  const inQuote = { command: 'echo \'', args: [{ value: `${REF}'` }] } as never;
+  assert.match(String(commandReaderRefusal('deploy', inQuote, planRefs(['echo \'', `${REF}'`]), 'linux', '/bin/bash')), /Nothing was run and no secret was read/);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { commandTrustText } from '../commandTrust';
-import { namesToSweep, sweepEnvCollection, sweptNotice } from '../envCollectionSweep';
+import { boundFieldsOf, namesToSweep, sweepEnvCollection, sweptNotice } from '../envCollectionSweep';
 import { isReservedEnvName } from '../reservedEnvNames';
 import { isValidEnvName } from '../envBinding';
 import { exposeEnv } from '../envApply';
@@ -97,4 +97,33 @@ test('M9 the one list answers for scripts and bindings alike', () => {
     assert.equal(isReservedEnvName(name), true, name);
     assert.equal(isValidEnvName(name), false, name);
   }
+});
+
+// ---- code review of PR #467 (CodeRabbit thread AnWgo) ----------------------------------------------------------------------------
+
+test('T22 the sweep judges a name by the field that binds it: FOO_URL written for a password goes, DATABASE_URL of a connection string stays', () => {
+  const present = ['FOO_URL', 'DATABASE_URL', 'OPENAI_API_KEY', 'UNBOUND_URL', 'BASH_ENV'];
+  const bound = boundFieldsOf([
+    { id: 'a', name: 'a', type: 'entity', details: { id: 'a', name: 'a', envBindings: { password: 'FOO_URL', dbConnection: 'DATABASE_URL' } } },
+    { id: 'b', name: 'b', type: 'entity', details: { id: 'b', name: 'b', envBindings: { password: 'OPENAI_API_KEY' } } },
+    { id: 'f', name: 'f', type: 'folder' },
+  ] as never);
+  assert.deepEqual(namesToSweep(present, bound), ['FOO_URL', 'BASH_ENV'], 'FOO_URL is refused by its own field; an unbound _URL keeps the old benefit of the doubt');
+  assert.deepEqual(namesToSweep(present), ['BASH_ENV'], 'with no stored bindings to ask, only a name no field could take goes');
+  const shared = boundFieldsOf([
+    { id: 'a', name: 'a', type: 'entity', details: { id: 'a', name: 'a', envBindings: { password: 'SHARED_URL' } } },
+    { id: 'b', name: 'b', type: 'entity', details: { id: 'b', name: 'b', envBindings: { dbConnection: 'SHARED_URL' } } },
+  ] as never);
+  assert.deepEqual(namesToSweep(['SHARED_URL'], shared), [], 'a name some binding may write is kept');
+});
+
+test('T25 a line that starts more than one program is refused for a secret with cmd syntax: the first word proves nothing about the others (CodeRabbit thread AnWg9)', () => {
+  const exe = probe(['C:\\Tools\\tool.exe']);
+  const value = 'x&echo.PWNED';
+  for (const line of ['tool.exe --version; npm.cmd run -- creds-ref', 'tool.exe a | npm.cmd run -- creds-ref', 'tool.exe a && npm.cmd b creds-ref', 'tool.exe a\nnpm.cmd b creds-ref', 'tool.exe $(npm.cmd run -- creds-ref)', 'tool.exe a & npm.cmd b']) {
+    assert.match(String(shimValueRefusal('deploy', line, [value], exe)), /more than one program.*Nothing was run/s, JSON.stringify(line));
+  }
+  assert.equal(shimValueRefusal('deploy', 'tool.exe --version creds-ref', [value], exe), undefined, 'one program, an exe: still passed');
+  assert.equal(shimValueRefusal('deploy', '"C:\\Program Files (x86)\\tool.exe" creds-ref', [value], exe), undefined, 'parentheses of the program path are not a second program');
+  assert.equal(shimValueRefusal('deploy', 'tool.exe a; b', ['plain'], exe), undefined, 'a value with no cmd syntax needs no check');
 });

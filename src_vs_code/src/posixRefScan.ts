@@ -49,6 +49,8 @@ interface Scan {
   readonly pending: Pending[];
   out: string;
   refused: string | undefined;
+  /** A construct inside `$( )` that the scan cannot follow was seen (`case`, a `)` inside `${…}`): a reference anywhere in the text is then refused. */
+  unfollowable: boolean;
   at: number;
 }
 
@@ -61,6 +63,7 @@ const WHERE: Record<string, string> = {
   heredoc: 'inside a here-document',
   escape: 'right after a backslash',
   arith: 'inside $(( … ))',
+  unfollowable: 'in a text with a case statement, or a ")" inside ${…}, inside $( ), which cannot be followed',
 };
 
 /**
@@ -107,11 +110,13 @@ export function scanPosixRefs(text: string, plan: ScanPlan): PosixScan {
     pending: [],
     out: '',
     refused: undefined,
+    unfollowable: false,
     at: 0,
   };
   while (scan.at < text.length) {
     HANDLERS.some((handle) => handle(scan));
   }
+  refuseWhen(scan, scan.unfollowable && scan.refs.some((ref) => text.includes(ref)), WHERE.unfollowable);
   return scan.refused === undefined ? { text: scan.out } : { text: scan.out, refused: scan.refused };
 }
 
@@ -141,6 +146,35 @@ function take(scan: Scan, more: string, width: number): boolean {
   scan.out += more;
   scan.at += width;
   return true;
+}
+
+/** A word of this name starts at `at` (the previous character ends a command, the next one ends a word). */
+function wordAt(scan: Scan, word: string): boolean {
+  return scan.text.startsWith(word, scan.at) && isBlank(scan.text[scan.at - 1]) && isBlank(scan.text[scan.at + word.length]);
+}
+
+/** `${…}` at `at` whose body holds a `)`: inside `$( )` that parenthesis would be taken for the end of the substitution. */
+function parameterHoldsParenthesis(scan: Scan): boolean {
+  const close = scan.text.indexOf('}', scan.at);
+  return scan.text.startsWith('${', scan.at) && close >= 0 && scan.text.slice(scan.at, close).includes(')');
+}
+
+/**
+ * Not a handler of the character: it only NOTES a construct the scan cannot follow inside `$( )` — a `case` statement, whose patterns end in
+ * `)`, and a `)` inside `${…}` — and always lets the character go on to the real handlers. A text that holds one is refused when it
+ * holds a reference at all (prefer refusing to parsing what is not supported).
+ */
+function noteUnfollowable(scan: Scan): boolean {
+  if (insideSubstitution(scan) && (wordAt(scan, 'case') || parameterHoldsParenthesis(scan))) {
+    scan.unfollowable = true;
+  }
+  return false;
+}
+
+/** Outside quotes, in the command level of a `$( )`. */
+function insideSubstitution(scan: Scan): boolean {
+  const level = top(scan);
+  return level.isSubstitution && level.quote === 'none';
 }
 
 // ---- the handlers, in the order they are tried ---------------------------------------------------------------------------------------
@@ -299,6 +333,7 @@ function onDouble(scan: Scan): boolean {
 }
 
 const HANDLERS: readonly Handler[] = [
+  noteUnfollowable,
   onReference,
   onHeredocBody,
   onBackslash,

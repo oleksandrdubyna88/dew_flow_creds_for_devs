@@ -67,8 +67,15 @@ export function commandReaderRefusal(entryName: string, parts: CommandParts, pla
   if (cmd !== undefined || shellFamily(platform, shellPath) !== 'posix') {
     return cmd;
   }
-  const enabled = parts.args.filter((arg) => arg.disabled !== true && arg.value.trim().length > 0).map((arg) => arg.value.trim());
-  return posixReferenceRefusal(entryName, [parts.command.trim(), ...enabled], plan);
+  // The line the shell gets, as ONE text: the quote state runs across the join (code review of 2026-12-07).
+  return posixReferenceRefusal(entryName, [joinedLine(parts)], plan);
+}
+
+/** The enabled parts of a command as one line, exactly as the shell receives them (`buildCommandLineWithRefs` rewrites this same text). */
+export function joinedLine(parts: CommandParts): string {
+  const base = parts.command.trim();
+  const rest = parts.args.filter((arg) => arg.disabled !== true && arg.value.trim().length > 0).map((arg) => arg.value.trim());
+  return base.length === 0 ? '' : [base, ...rest].join(' ');
 }
 
 /**
@@ -102,6 +109,13 @@ function programWordOf(command: string): string {
 function quotedWord(text: string): string {
   const close = text.indexOf(text[0], 1);
   return close < 0 ? text.slice(1) : text.slice(1, close);
+}
+
+/** A separator, a pipe, a line break or a grouping after the program word: another program may start there, and the first word proves nothing about it. */
+const SECOND_PROGRAM = /[;&|\r\n(){}`]/;
+
+function startsMoreThanOneProgram(command: string, word: string): boolean {
+  return SECOND_PROGRAM.test(command.trim().slice(command.trim().indexOf(word) + word.length));
 }
 
 /** A PATH entry may be written inside double quotes; the quotes are not part of the folder. */
@@ -149,6 +163,9 @@ export function shimValueRefusal(entryName: string, command: string, values: rea
     return undefined;
   }
   const word = programWordOf(command);
+  if (startsMoreThanOneProgram(command, word)) {
+    return `"${entryName}" runs more than one program, and a secret that holds one of & | < > ^ % " ( ) ! or a line break could reach a .cmd or .bat program among them, which Windows runs through cmd.exe: cmd.exe reads the argument again, so the value could run as a command. Nothing was run. Put one program in the command, or use a value without those characters.`;
+  }
   return isProvablyExecutable(word, probe)
     ? undefined
     : `"${entryName}" would hand a secret that holds one of & | < > ^ % " ( ) ! or a line break to "${word}", which Windows may run through cmd.exe (a .cmd or .bat program such as az, npm or gcloud) or which could not be identified as an .exe. cmd.exe reads the argument again, so the value could run as a command. Nothing was run. Name the program's .exe in the command, or use a value without those characters.`;
@@ -246,14 +263,7 @@ export function rewriteRefs(
  * the same command with a different value channel. The parts are `resolveCommand`'s, `{name}` already filled.</p>
  */
 export function buildCommandLineWithRefs(parts: CommandParts, plan: RefPlan, platform: NodeJS.Platform, shellPath?: string): string {
-  const base = rewriteRefs(parts.command.trim(), plan, platform, shellPath);
-  if (base.length === 0) {
-    return '';
-  }
-  const rest = parts.args
-    .filter((arg) => arg.disabled !== true && arg.value.trim().length > 0)
-    .map((arg) => rewriteRefs(arg.value.trim(), plan, platform, shellPath));
-  return [base, ...rest].join(' ');
+  return rewriteRefs(joinedLine(parts), plan, platform, shellPath);
 }
 
 /**
