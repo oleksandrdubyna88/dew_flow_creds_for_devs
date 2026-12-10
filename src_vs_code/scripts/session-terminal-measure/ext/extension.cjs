@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vscode = require('vscode');
-const { redact, render } = require('./measure.cjs');
+const { draftJson, render, restoredRefusal } = require('./measure.cjs');
 const { recordRestored, runMeasure } = require('./driver.cjs');
 
 let running = false;
@@ -22,7 +22,7 @@ const who = () => ({ home: os.homedir(), user: os.userInfo().username, hostname:
 
 function saver(config, results) {
   return async () => {
-    fs.writeFileSync(`${config.outBase}.json`, redact(JSON.stringify(results, null, 2), who()));
+    fs.writeFileSync(`${config.outBase}.json`, draftJson(results, who()));
     fs.writeFileSync(`${config.outBase}.md`, render(results, who()));
   };
 }
@@ -61,7 +61,18 @@ async function restored() {
     return;
   }
   const results = JSON.parse(fs.readFileSync(`${config.outBase}.json`, 'utf8'));
-  await recordRestored({ ui, save: saver(config, results) }, results);
+  const why = restoredRefusal(results, running);
+  if (why !== undefined) {
+    void vscode.window.showWarningMessage(`creds session measure: ${why}`);
+    return;
+  }
+  // The same lock as the run's: while this question is open no run starts, so no draft is saved over the rows this one adds.
+  running = true;
+  try {
+    await recordRestored({ ui, save: saver(config, results) }, results);
+  } finally {
+    running = false;
+  }
 }
 
 /** The run that starts by itself, once. A window that was reloaded after a run has a draft already: it starts nothing and says so. */

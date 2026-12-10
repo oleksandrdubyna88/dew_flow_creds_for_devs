@@ -8,7 +8,7 @@ import { recordRestored, runMeasure } from '../../scripts/session-terminal-measu
 import type { FakeableTerminal, MeasureDeps, MeasureVscode } from '../../scripts/session-terminal-measure/driver.cjs';
 import {
   ARG_SAMPLES, MARKER_COMMAND, SEEN_OPTIONS, UNRESOLVABLE_HOST, WSL_WINDOWS_SSH,
-  argMismatches, buildCases, editorArgs, editorCommand, exitReasonName, manifestFor, markerMatches, newResults, parseArgs, redact, render,
+  argMismatches, buildCases, draftJson, editorArgs, editorCommand, exitReasonName, manifestFor, markerMatches, newResults, parseArgs, redact, render, restoredRefusal,
 } from '../../scripts/session-terminal-measure/measure.cjs';
 import type { CaseContext, MeasureCase } from '../../scripts/session-terminal-measure/measure.cjs';
 import { labelOf, prepare, sshProgramOf } from '../../scripts/session-terminal-measure/start.cjs';
@@ -289,7 +289,9 @@ class FakeEditor {
   readonly created: { name: string; shellPath?: string; shellArgs?: string[] }[] = [];
   readonly disposed: string[] = [];
   private readonly closeListeners: ((terminal: FakeableTerminal) => void)[] = [];
-  readonly collection = { values: new Map<string, string>(), description: undefined as string | undefined, replace: (name: string, value: string): void => { this.collection.values.set(name, value); } };
+  /** Whether the collection already held CREDS_WINDOW when a terminal of this name was made (the last time it was made). */
+  readonly collectionAtCreate = new Map<string, boolean>();
+  readonly collection = { values: new Map<string, string>(), description: undefined as string | undefined, replace: (name: string, value: string): void => { this.collection.values.set(name, value); }, delete: (name: string): void => { this.collection.values.delete(name); } };
 
   constructor(private readonly clock: VirtualClock, private readonly behave: (name: string) => Behaviour, private readonly integration: 'marker' | 'wrong' | 'none', private readonly pid: number, readonly remoteName: string | undefined) {}
 
@@ -304,6 +306,7 @@ class FakeEditor {
 
   private createTerminal(options: { name: string; shellPath?: string; shellArgs?: string[] }): FakeableTerminal {
     this.created.push(options);
+    this.collectionAtCreate.set(options.name, this.collection.values.has('CREDS_WINDOW'));
     const behaviour = this.behave(options.name);
     if (behaviour.throws !== undefined) { throw new Error(behaviour.throws); }
     const terminal = { exitStatus: undefined as { code: number | undefined; reason: number | undefined } | undefined, show: () => undefined, dispose: () => { this.disposed.push(options.name); }, shellIntegration: this.shellIntegration(options.name) };
@@ -344,6 +347,7 @@ function world(options: { behave?: (name: string) => Behaviour; integration?: 'm
     extensionKind: 1,
     save: async () => { saved.count += 1; },
     readFile: () => options.argsFile ?? JSON.stringify(ARG_SAMPLES.map(([, value]) => value)),
+    removeFile: () => undefined,
     clock,
   };
   return { editor, clock, asked, saved, deps };
@@ -449,4 +453,63 @@ test('D9 the second command adds the answer about the restored terminals to the 
   assert.equal(saved, 1);
   await recordRestored({ ui: { tell: () => undefined, choose: async () => undefined }, save: async () => undefined }, results);
   assert.equal(results.m5['restored terminals after Reload Window'], 'no answer');
+});
+
+test('D10 a terminal that could not be made leaves no result of an earlier run to be read: the check says the script did not run', async () => {
+  let removed = false;
+  const w = world({ behave: (name) => (name === 'creds-measure m3-node-args' ? { throws: 'The terminal process failed to launch' } : { endAfterMs: 50, code: 0, closes: true }) });
+  w.deps.removeFile = () => { removed = true; };
+  w.deps.readFile = () => {
+    if (removed) { throw new Error('ENOENT'); }
+    return JSON.stringify(ARG_SAMPLES.map(([, value]) => value));
+  };
+
+  const results = await drive(runMeasure(w.deps), w.clock);
+
+  const row = byId(results.cases, 'm3-node-args');
+  assert.equal(row.createError, 'The terminal process failed to launch');
+  assert.match(String(row.argCheck?.[0]), /did not run/, `the args-result.json of an earlier run was read: ${JSON.stringify(row.argCheck)}`);
+});
+
+test('D11 a second run in the same extension host starts from a collection without CREDS_WINDOW, so the old terminal really precedes the variable', async () => {
+  const w = world();
+  await drive(runMeasure(w.deps), w.clock);
+  assert.equal(w.editor.collection.values.get('CREDS_WINDOW'), '4242', 'the fixture: the first run left the variable in the collection');
+
+  await drive(runMeasure({ ...w.deps, results: undefined }), w.clock);
+
+  assert.equal(w.editor.collectionAtCreate.get('creds-measure old'), false, 'the second run\'s old terminal was made with the first run\'s variable already set');
+  assert.equal(w.editor.collection.values.get('CREDS_WINDOW'), '4242', 'and the variable is set again for the new terminal');
+});
+
+test('D12 the question about the restored terminals waits for a finished run: an unfinished draft or a running measure is refused', () => {
+  const done = { ...newResults('windows', 'now'), finishedAt: 'later' };
+
+  assert.equal(restoredRefusal(done, false), undefined);
+  assert.match(String(restoredRefusal(done, true)), /running/);
+  assert.match(String(restoredRefusal(newResults('windows', 'now'), false)), /not finished/);
+});
+
+test('R1 redact finds the home folder and the user name whatever the letter case: Windows paths are not case sensitive', () => {
+  const who = { home: 'C:\\Users\\Bob', user: 'Bob', hostname: 'DESKTOP-ABC' };
+
+  assert.equal(redact('--ssh C:\\USERS\\BOB\\tools\\ssh.exe', who), '--ssh ~\\tools\\ssh.exe');
+  assert.equal(redact('c:/users/bOb/x and Desktop-Abc and BOB', who), '~/x and <host> and <user>');
+});
+
+test('R2 the saved JSON keeps its keys whatever the user or the host is called: only the values are redacted', () => {
+  const results = newResults('windows', 'now');
+  results.host['note'] = 'run by host on cases';
+
+  const parsed = JSON.parse(draftJson(results, { user: 'host', hostname: 'cases' })) as { host?: Record<string, string>; cases?: unknown[] };
+
+  assert.ok(typeof parsed.host === 'object' && Array.isArray(parsed.cases), 'a key of the draft was rewritten, so the restored command cannot read it');
+  assert.equal(parsed.host?.note, 'run by <user> on <host>', 'the values are still redacted');
+});
+
+test('M6 on a POSIX machine the folder with a space is joined with a slash, whatever path.win32 thinks of a rooted POSIX path', () => {
+  const cases = buildCases(windowsContext({ platform: 'linux', sshProgram: '/usr/bin/ssh', nodeProgram: '/usr/bin/node', spaceDir: '/tmp/measure/space dir' }));
+
+  assert.equal(byId(cases, 'm3-node-args').shellArgs?.[0], '/tmp/measure/space dir/args-check.cjs');
+  assert.deepEqual(byId(cases, 'm3-ssh-F').shellArgs?.slice(0, 2), ['-F', '/tmp/measure/space dir/ssh config']);
 });

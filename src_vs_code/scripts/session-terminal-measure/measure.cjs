@@ -102,6 +102,9 @@ const HELP = String.raw`Usage: node start.cjs [options]
   --out FOLDER         where the run folder goes (default ./out next to this file)
   --prepare-only       make the run folder, do not open the editor`;
 
+/** The text as a pattern that matches only itself. */
+const escapeRegExp = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+
 /** The text of a results draft with the home folder, the user name and the host name taken out. Never throws on odd input. */
 function redact(text, who) {
   let out = String(text ?? '');
@@ -113,10 +116,15 @@ function redact(text, who) {
   for (const [value, token] of [[who?.user, '<user>'], [who?.hostname, '<host>']]) {
     if (typeof value === 'string' && value.length > 1) { swaps.push([value, token]); }
   }
-  for (const [value, token] of swaps.sort((a, b) => b[0].length - a[0].length)) {
-    out = out.split(value).join(token);
-    out = out.split(value.toLowerCase()).join(token);
+  // One pass over the text, longest word first at each place: a token that was just written (`<host>`) is never searched again, so a user called `host` cannot
+  // turn it into `<<user>>`. The match is case-blind (Windows paths and host names are not case sensitive); the token is the first one given for that word.
+  const tokens = new Map();
+  for (const [value, token] of swaps) {
+    if (!tokens.has(value.toLowerCase())) { tokens.set(value.toLowerCase(), token); }
   }
+  if (tokens.size === 0) { return out; }
+  const any = new RegExp([...tokens.keys()].sort((x, y) => y.length - x.length).map(escapeRegExp).join('|'), 'giu');
+  out = out.replaceAll(any, (found) => tokens.get(found.toLowerCase()) ?? found);
   return out;
 }
 
@@ -155,7 +163,7 @@ function argMismatches(expected, actual) {
  *   context = { remote: 'wsl' | undefined, platform, target, sshProgram, nodeProgram, spaceDir }
  */
 function buildCases(context) {
-  const { remote, target, sshProgram, nodeProgram, spaceDir } = context;
+  const { remote, platform, target, sshProgram, nodeProgram, spaceDir } = context;
   const cases = [];
   if (remote === 'wsl') {
     for (const [tag, program] of [['bare', 'ssh'], ['exe', WSL_WINDOWS_SSH]]) {
@@ -169,7 +177,7 @@ function buildCases(context) {
   cases.push({ id: 'm2-255', row: 'M2', title: 'ssh as the terminal process, an unresolvable host (exit 255)', shellPath: sshProgram, shellArgs: [...SAFE_OPTIONS, UNRESOLVABLE_HOST], expectCode: 255, ask: true });
   withHostCases(cases, 'M2', target, sshProgram, null);
   if (nodeProgram !== undefined && spaceDir !== undefined) {
-    const sep = isAbsolutePath(spaceDir, 'win32') ? '\\' : '/';
+    const sep = platform === 'win32' ? '\\' : '/'; // by the machine's own platform: path.win32 calls a rooted POSIX path absolute too
     cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script in a folder with a space: do twelve awkward words arrive as they are', shellPath: nodeProgram, shellArgs: [`${spaceDir}${sep}args-check.cjs`, ...ARG_SAMPLES.map(([, value]) => value)], expectCode: 0, ask: false }, { id: 'm3-ssh-F', row: 'M3', title: 'ssh -F with a config file in a folder with a space (ssh -G reads it and prints; exit 0 only when the whole path arrived)', shellPath: sshProgram, shellArgs: ['-F', `${spaceDir}${sep}ssh config`, '-G', 'probe'], expectCode: 0, ask: false });
   } else {
     cases.push({ id: 'm3-node-args', row: 'M3', title: 'shellArgs through a node script', skip: 'no node program or no folder with a space' });
@@ -281,7 +289,34 @@ function manifestFor(kind) {
   };
 }
 
+/** `value` with `redact` applied to every string in it. The KEYS stay: a user called `host` must not rename the draft's `host` table. */
+function redactValues(value, who) {
+  if (typeof value === 'string') {
+    return redact(value, who);
+  }
+  if (Array.isArray(value)) {
+    return value.map((one) => redactValues(one, who));
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, redactValues(one, who)]));
+  }
+  return value;
+}
+
+/** The text of the saved JSON draft: the results with the home folder, the user name and the host name taken out of the values. */
+function draftJson(results, who) {
+  return JSON.stringify(redactValues(results, who), null, 2);
+}
+
+/** Why the question about the restored terminals must wait, or `undefined` when it may be asked. */
+function restoredRefusal(results, running) {
+  if (running) {
+    return 'A measure is running now. Answer this after it has finished: the saved draft would lose the rows the run is adding.';
+  }
+  return results?.finishedAt === undefined ? 'The draft of the run is not finished: let the run end, then reload the window and answer.' : undefined;
+}
+
 module.exports = {
   ARG_SAMPLES, DISTRO, EXIT_REASONS, HELP, LABEL, MARKER_COMMAND, PROBE_CONFIG, SAFE_OPTIONS, SEEN_OPTIONS, TARGET, UNRESOLVABLE_HOST, WSL_WINDOWS_SSH,
-  argMismatches, buildCases, cell, codeMatch, editorArgs, editorCommand, exitReasonName, isAbsolutePath, manifestFor, markerMatches, newResults, outcomeText, parseArgs, redact, render,
+  argMismatches, buildCases, cell, codeMatch, editorArgs, editorCommand, exitReasonName, isAbsolutePath, manifestFor, markerMatches, newResults, outcomeText, parseArgs, redact, render, draftJson, restoredRefusal,
 };

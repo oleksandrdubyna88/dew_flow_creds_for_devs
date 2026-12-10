@@ -86,6 +86,9 @@ function readArgCheck(deps, config) {
   }
 }
 
+/** What the argument check says when its terminal could not be made: no result file of an earlier run may stand in for the script that did not run. */
+const NOT_RUN = 'the terminal could not be made, so the script did not run';
+
 async function measureCases(deps, config, results) {
   const remote = deps.vscode.env.remoteName === 'wsl' ? 'wsl' : undefined;
   const cases = buildCases({ remote, platform: process.platform, target: config.target, sshProgram: config.sshProgram, nodeProgram: config.nodeProgram, spaceDir: config.spaceDir });
@@ -93,9 +96,12 @@ async function measureCases(deps, config, results) {
     if (c.skip !== undefined) {
       results.cases.push({ ...c });
     } else {
+      if (c.id === 'm3-node-args') {
+        deps.removeFile(path.join(config.spaceDir, 'args-result.json')); // the file of an earlier run is not this run's answer
+      }
       const done = await runCase(deps, c);
       const withSeen = c.ask === true ? { ...done, seen: await askSeen(deps, c) } : done;
-      results.cases.push(c.id === 'm3-node-args' ? { ...withSeen, argCheck: readArgCheck(deps, config) } : withSeen);
+      results.cases.push(c.id === 'm3-node-args' ? { ...withSeen, argCheck: withSeen.createError === undefined ? readArgCheck(deps, config) : [NOT_RUN] } : withSeen);
     }
     await deps.save();
   }
@@ -135,6 +141,7 @@ async function askYesNo(deps, question) {
 /** M5: an old terminal first, then the variable, then a new terminal that reads it back, then the questions only a person can answer. */
 async function measureEnvironment(deps, results) {
   const { vscode, pid } = deps;
+  deps.collection.delete?.('CREDS_WINDOW'); // a second run in this extension host: the first run's variable would already be in the old terminal
   const old = vscode.window.createTerminal({ name: 'creds-measure old' });
   old.show(true);
   await deps.clock.sleep(2000);
@@ -156,7 +163,7 @@ async function runMeasure(deps) {
   const { vscode, config } = deps;
   const results = deps.results ?? newResults(config.label, new Date().toISOString());
   results.host = hostFacts(vscode, config, deps.extensionKind);
-  const full = { ...deps, results, closeListeners: [], clock: deps.clock ?? realClock, readFile: deps.readFile ?? ((file) => fs.readFileSync(file, 'utf8')) };
+  const full = { ...deps, results, closeListeners: [], clock: deps.clock ?? realClock, readFile: deps.readFile ?? ((file) => fs.readFileSync(file, 'utf8')), removeFile: deps.removeFile ?? ((file) => fs.rmSync(file, { force: true })) };
   const subscription = vscode.window.onDidCloseTerminal((one) => { for (const listener of full.closeListeners) { listener(one); } });
   try {
     deps.ui.tell('Creds session measure: terminals open and close by themselves now. Watch the tab strip and answer the questions.');

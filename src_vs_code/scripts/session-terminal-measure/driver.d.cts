@@ -24,12 +24,13 @@ export interface MeasureDeps {
   vscode: MeasureVscode;
   ui: { tell(text: string): void; choose(question: string, options: string[]): Promise<string | undefined> };
   config: { label: string; target?: string; sshProgram?: string; nodeProgram?: string; spaceDir?: string; outBase: string };
-  collection: { replace(name: string, value: string): void; description?: string };
+  collection: { replace(name: string, value: string): void; delete?(name: string): void; description?: string };
   pid: number;
   extensionKind?: number | string;
   results?: MeasureResults;
   save(): Promise<void>;
   readFile?(file: string): string;
+  removeFile?(file: string): void;
   clock?: { now(): number; sleep(ms: number): Promise<void> };
 }
 

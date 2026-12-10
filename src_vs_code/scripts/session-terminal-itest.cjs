@@ -19,7 +19,8 @@
 //
 // The words of the argv are the product's own. The harness adds only `-F <empty file>` in front (the person's ~/.ssh/config must not change a
 // leg) and an entry whose key and pin are the rig's. Each login has its own `sshd -d` (it serves ONE connection), which sets `TMUX_TMPDIR`
-// to a folder of the rig through `SetEnv`, so the tmux server of this run is a private one and the person's own tmux is never touched.
+// to a folder of the rig through `SetEnv` (and `HOME` to an empty one, so no ~/.tmux.conf of the person's is read), so the tmux server of this run
+// is a private one and the person's own tmux is never touched.
 // POSIX only. With `CI=true` a missing `sshd`, `tmux` or `script` FAILS; off CI it prints a skip.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -44,7 +45,7 @@ function check(what, ok, extra) {
   }
 }
 
-/** A prerequisite that is missing: a FAIL on CI, a SKIP elsewhere. `true` when the run may go on. */
+/** A prerequisite that is missing: a FAIL on CI, a SKIP elsewhere (`SKIP — ` is the form `run-itests.mjs` reads). `true` when the run may go on. */
 function needs(what, present, fix) {
   if (present) {
     return true;
@@ -52,7 +53,7 @@ function needs(what, present, fix) {
   if (process.env.CI === 'true') {
     check(`${what} is there`, false, `${fix} - a skipped live check on the runner proves nothing`);
   } else {
-    console.log(`SKIP  ${what} is missing: ${fix}`);
+    console.log(`SKIP — ${what} is missing: ${fix}`);
   }
   return false;
 }
@@ -92,9 +93,13 @@ async function makeRig(scope) {
   const fakeBin = path.join(dir, 'fakebin');
   fs.mkdirSync(fakeBin, { mode: 0o700 });
   const startLog = path.join(dir, 'claude-starts.log');
+  // The host's HOME is an empty folder of the rig: tmux reads ~/.tmux.conf when its server starts, and a person's own `set -g prefix C-a` would make the
+  // Ctrl-B d of T1 do nothing and turn a healthy product red. The product's own argv is not changed for it.
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { mode: 0o700 });
   // The host's `claude`: it says that it ran, logs its arguments and its folder, and stays (a program that ended would close the session).
   fs.writeFileSync(path.join(fakeBin, 'claude'), `#!/bin/sh\nprintf 'args=%s|cwd=%s\\n' "$*" "$(pwd)" >> '${startLog}'\nprintf 'FAKE-CLAUDE-UP\\n'\nexec sleep 600\n`, { mode: 0o700 });
-  const rig = { scope, dir, tmuxDir, fakeBin, startLog, key: path.join(dir, 'user_key'), hostKey: path.join(dir, 'host_key'), config: path.join(dir, 'ssh_config'), logins: 0 };
+  const rig = { scope, dir, tmuxDir, home, fakeBin, startLog, key: path.join(dir, 'user_key'), hostKey: path.join(dir, 'host_key'), config: path.join(dir, 'ssh_config'), logins: 0 };
   for (const file of [rig.key, rig.hostKey]) {
     const failed = await keygen(file);
     check(`the throwaway key ${path.basename(file)} was generated`, failed === undefined, failed);
@@ -150,7 +155,7 @@ async function login(rig, product, request) {
   rig.logins += 1;
   const sshdDir = path.join(rig.dir, `sshd-${rig.logins}`);
   fs.mkdirSync(sshdDir, { recursive: true });
-  const started = await startSshd(rig.scope, sshdDir, rig.hostKey, path.join(rig.dir, 'authorized'), [`SetEnv TMUX_TMPDIR=${rig.tmuxDir} PATH=${rig.fakeBin}:/usr/local/bin:/usr/bin:/bin`]);
+  const started = await startSshd(rig.scope, sshdDir, rig.hostKey, path.join(rig.dir, 'authorized'), [`SetEnv TMUX_TMPDIR=${rig.tmuxDir} HOME=${rig.home} PATH=${rig.fakeBin}:/usr/local/bin:/usr/bin:/bin`]);
   if (started.failure !== undefined) {
     check(`the sshd of login ${rig.logins} started`, false, started.failure);
     return undefined;
@@ -202,6 +207,8 @@ async function createThenAttach(rig, product) {
   const first = await attachAndDetach(rig, product, mine, { typed: 'echo reached-$((20+22))\r', wait: /reached-42/ });
   check('T1: after the detach the ssh process ended with exit code 0', first.code === 0, JSON.stringify(first.code));
   check('T1: and said so (tmux\'s "[detached (from session itest-a)]")', /\[detached \(from session itest-a\)\]/.test(first.out), JSON.stringify(first.out.slice(-200)));
+  const prefix = (tmux(rig, ['show-options', '-gv', 'prefix'], true) ?? '').trim();
+  check('T1: the private tmux server runs with its default configuration (the person\'s own ~/.tmux.conf was not read)', prefix === 'C-b', JSON.stringify(prefix));
   const before = sessionsOf(rig);
   check('T1: the session is still on the host, one of them', before.length === 1 && before[0].startsWith('itest-a '), JSON.stringify(before));
 
@@ -269,7 +276,7 @@ async function startLegs(rig, product) {
 
 harnessScope.run(async (scope) => {
   if (process.platform === 'win32') {
-    console.log('SKIP  the session terminal harness needs sshd, tmux and a pty: POSIX only');
+    console.log('SKIP — the session terminal harness needs sshd, tmux and a pty: POSIX only');
     return 0;
   }
   const ready = [

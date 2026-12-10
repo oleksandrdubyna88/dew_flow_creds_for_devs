@@ -30,6 +30,7 @@ const Module = require('node:module');
 const readline = require('node:readline');
 const { writeStub } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
+const { logFilesUnder } = require('./lib/logFiles.cjs');
 
 // A signal closes the module scope (the stub, and the Windows run directory once it exists) and exits 128 + n. The normal exit is
 // `runAndSweep`'s, below, and its `finish` closes the same scope.
@@ -319,8 +320,8 @@ async function readsTheVault(env) {
   check('nothing but JSON-RPC reaches stdout, through two processes', stray.length === 0, JSON.stringify(stray.slice(0, 2)));
 }
 
-/** The files of the Windows half's log folder, by name. */
-const logNames = () => new Set(fs.readdirSync(dirs.logs));
+/** The log files of the Windows half, by their path under the log folder: the sink writes one folder per day (`DailyRunFileSink`), so the root alone lists only days. */
+const logNames = () => new Set(logFilesUnder(dirs.logs));
 
 /**
  * S6 (PLAN_open_terminal_attaches_a_session.md): `CREDS_WINDOW` in the Linux half's environment crosses the bridge as `--window <pid>`, and only
