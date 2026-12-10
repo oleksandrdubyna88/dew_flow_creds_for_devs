@@ -17,7 +17,7 @@
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
 
     <!-- Serilog: the one logging stack, per .agents/conventions/common/logging-serilog.md. Apache-2.0. -->
-    <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
+    <PackageVersion Include="Serilog.AspNetCore" Version="11.0.1" />
 
     <!-- src_service_defaults: the shared sinks the server and both AOT binaries use. Serilog core is
          the latest stable (4.4.0, 2026-07-10), Apache-2.0. Serilog.Sinks.File 7.0.0 is the latest
@@ -26,7 +26,7 @@
          DailyRunFileSink has always written through), it is the family's file sink, and the owner
          approved the plan that names it (research/PLAN_wsl_bridge_outlives_its_client.md §5.1).
          Apache-2.0. -->
-    <PackageVersion Include="Serilog" Version="4.4.0" />
+    <PackageVersion Include="Serilog" Version="4.4.2" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
 
     <!-- creds-mcp: the official MCP SDK. The first package either binary has taken, and the
