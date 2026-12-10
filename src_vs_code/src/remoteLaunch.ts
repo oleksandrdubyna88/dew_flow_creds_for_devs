@@ -265,9 +265,13 @@ export function stayOpenWrapper(line: string): string {
  * approves is where the command runs and what it is. `jump` is the resolved `-J` value, or undefined.
  */
 export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line: string, terminalOs?: string): string {
-  const base = ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
   // The system the entry records is part of what is approved, as on the local roads: a synced change of it asks again.
-  return commandTrustText(base, terminalOs);
+  return commandTrustText(sshLineOf(ssh, jump, line), terminalOs);
+}
+
+/** The ssh line itself, posix-quoted: what a person may copy and paste. The approval text is this plus the facts of `commandTrustText`, which a paste must never carry. */
+function sshLineOf(ssh: EntityMetadata, jump: string | undefined, line: string): string {
+  return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
 }
 
 // ---- the typed line -------------------------------------------------------------------------------------------------
@@ -447,7 +451,7 @@ export function copiedLineOf(entry: LaunchEntry, lookup: NodeLookup): CopiedLine
 function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): CopiedLine {
   switch (plan.kind) {
     case 'remote':
-      return copyOfTrustLine(shownTrustLine(plan, lookup));
+      return copyOfSshLine(plan, lookup);
     case 'refused':
       return { kind: 'refused', reason: refusalSaid(entry, plan.reason) };
     default:
@@ -455,8 +459,10 @@ function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): C
   }
 }
 
-function copyOfTrustLine(shown: ReturnType<typeof shownTrustLine>): CopiedLine {
-  return shown.kind === 'shown' ? { kind: 'linked', line: shown.line, note: COPY_NOTE } : { kind: 'refused', reason: shown.reason };
+/** The copy of a linked line: the ssh line ALONE (a pasted approval suffix is a line a shell rejects, and a recorded system is data that was never checked to be one line). */
+function copyOfSshLine(plan: RemotePlan, lookup: NodeLookup): CopiedLine {
+  const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
+  return chain.ok ? { kind: 'linked', line: sshLineOf(plan.ssh, chain.value, plan.line), note: COPY_NOTE } : { kind: 'refused', reason: chain.reason };
 }
 
 /**

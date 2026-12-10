@@ -539,3 +539,13 @@ test('the_composer_imports_no_vscode', () => {
   assert.equal(/from\s+['"]vscode['"]/.test(source), false);
   assert.equal(/require\(\s*['"]vscode['"]\s*\)/.test(source), false);
 });
+
+test('T26 the copy is the ssh line alone: no approval suffix, never the recorded system, whatever that holds (CodeRabbit thread AnWg3)', () => {
+  for (const terminalOs of ['linux', 'macos', 'linux\nprintf injected', 'x --- creds y']) {
+    const copied = copiedLineOf(entry({ sshEntityId: 's1', terminalOs } as never), lookupOf([sshNode('s1')]));
+    assert.deepEqual(copied, { kind: 'linked', line: "ssh -- prod.corp.com 'echo hi'", note: COPY_NOTE }, JSON.stringify(terminalOs));
+  }
+  // The approval keeps the system, so a synced change of it still asks again.
+  const plan = remotePlan(entry({ terminalOs: 'linux' } as never));
+  assert.notEqual(trustLineFor(SSH, undefined, plan.line, 'linux'), trustLineFor(SSH, undefined, plan.line, 'macos'));
+});
