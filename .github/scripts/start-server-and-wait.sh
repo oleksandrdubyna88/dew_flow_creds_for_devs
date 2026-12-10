@@ -37,8 +37,9 @@
 # any signal under Git Bash, where it becomes TerminateProcess — leaves the app holding the port. Run the built
 # apphost (`bin/Release/net10.0/<App>`) instead; `dotnet <App>.dll` also runs the app in-process.
 #
-# Portable across ubuntu and Git Bash: bash, curl and GNU date (`%3N`, a millisecond clock — bash's whole-second
-# SECONDS let the sibling smoke pass a bound it had missed).
+# Portable across ubuntu and Git Bash: bash, curl and lib/clock.sh, a monotonic millisecond clock (read from /proc/uptime:
+# 10 ms steps; bash's whole-second SECONDS let the sibling smoke pass a bound it had missed, and `date +%s%3N`, the wall
+# clock, is not monotonic — a step of the runner's clock moved a 4 s deadline to 3968 ms, issue #471).
 set -euo pipefail
 
 usage() {
@@ -53,7 +54,12 @@ shift 3
 [[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || usage
 poll="${START_SERVER_POLL_SECONDS:-1}"
 
-now_ms() { date +%s%3N; }
+# Elapsed time is read from a MONOTONIC clock (lib/clock.sh, 10 ms resolution on Linux), never from `date`: a step of the
+# runner's wall clock made the self-test's check d see 3968 ms on a 4 s deadline (issue #471).
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/clock.sh
+source "$here/lib/clock.sh"
 
 # The HTTP status of one probe; `000` (curl's word for no answer at all) when nothing answered. Never fails.
 # $1 is the most a probe may take, in whole seconds: 5, or less so no probe runs past the deadline (code round 1 —
@@ -112,7 +118,6 @@ show_log() {
 # The helper owns every trap of this script. The clean-up function is registered first, before the first step that can
 # fail after a resource exists; a script of its own `trap` on EXIT, INT, TERM or HUP would replace the helper's.
 waiting=0
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/owned.sh
 source "$here/lib/owned.sh"

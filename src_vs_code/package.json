@@ -1026,7 +1026,7 @@
       },
       {
         "command": "credSshManager.runFolder",
-        "title": "Run All in Folder",
+        "title": "Run in Folder…",
         "category": "CredsForDevs",
         "icon": {
           "light": "media/play-green-light.svg",

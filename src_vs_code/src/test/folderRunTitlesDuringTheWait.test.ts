@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { chainTerminalTitle } from '../terminalTitles';
 import type { TreeNode } from '../types';
 import { FOLDER, FolderWorld, L, T, choose, clickAndWait, held, modalNumber, needing, session, step } from './folderWorld';
 import { FakeTerminal, titleIn } from './vpnWorld';
@@ -99,12 +100,19 @@ test('under_run_an_old_title_terminal_still_live_is_left_alone_after_a_rename', 
   assert.deepEqual(under(w, titleIn(renamed, 'a')), [], 'a is left alone, nothing is typed for it');
   assert.deepEqual(under(w, titleIn(renamed, 'b')).map((t) => t.sent), [[L('b')]]);
   assert.deepEqual(w.infos, [BOTH('b', 'a')]);
-  assert.doesNotMatch(w.infos.join('\n'), /closed while the question was open/);
+  assert.doesNotMatch(w.infos.join('\n'), /closed while the picker was open/);
 });
 
 // ---------- a move or a deletion during the wait ----------
 
-test('an_entry_moved_out_during_the_wait_is_typed_under_its_new_parent', async () => {
+// While the PICKER sits, Run derives every row again (#463, D12): a moved, trashed or removed entry is not typed, and a
+// folder that went runs nothing. While the CHAIN's own dialog sits, the timing contract above still holds.
+
+const GONE = `Typed 0 of 1 in "${FOLDER}". Not run: a — it is no longer under this folder.`;
+
+const chainTitle = (): string => chainTerminalTitle(FOLDER);
+
+test('an_entry_moved_out_while_the_picker_was_open_is_not_typed', async () => {
   const w = held([session('a')]);
   const g: TreeNode = { id: 'g', name: 'g', type: 'folder', folderType: 'terminal', parentId: null };
 
@@ -113,41 +121,59 @@ test('an_entry_moved_out_during_the_wait_is_typed_under_its_new_parent', async (
     replace(w, 'a', { parentId: 'g' });
   });
 
-  assert.deepEqual(w.terminals.map((t) => [t.name, t.sent]), [[titleIn(g, 'a'), [L('a')]]]);
+  assert.deepEqual(w.terminals, []);
+  assert.equal(w.warnings[w.warnings.length - 1], GONE);
 });
 
-test('an_entry_trashed_during_the_wait_is_typed_under_the_trash', async () => {
+test('an_entry_moved_out_during_the_chain_is_typed_under_its_new_parent', async () => {
+  const w = held([needing('a', 'dep')], { outside: [step('dep')], holdDialogs: /^(Run the entries|Before )/ });
+  const g: TreeNode = { id: 'g', name: 'g', type: 'folder', folderType: 'terminal', parentId: null };
+  const done = w.click();
+  choose(await modalNumber(w, 1), 'first');
+  const chain = await modalNumber(w, 2);
+
+  w.nodes.push(g);
+  replace(w, 'a', { parentId: 'g' });
+  choose(chain, 'first');
+  await done;
+
+  assert.deepEqual(w.terminals.filter((t) => t.name !== chainTitle()).map((t) => [t.name, t.sent]), [[titleIn(g, 'a'), [L('a')]]]);
+});
+
+test('an_entry_trashed_while_the_picker_was_open_is_not_typed', async () => {
   const w = held([session('a')], { trash: true });
 
   await duringTheModal(w, 'first', () => void replace(w, 'a', { parentId: 'trash' }));
 
-  assert.deepEqual(w.terminals.map((t) => [t.name, t.sent]), [[titleIn(nodeOf(w, 'trash'), 'a'), [L('a')]]]);
-  assert.match(w.infos[0], /^Typed 1 of 1 /);
+  assert.deepEqual(w.terminals, []);
+  assert.equal(w.warnings[w.warnings.length - 1], GONE);
+  assert.ok(nodeOf(w, 'trash').isTrash);
 });
 
-test('a_folder_trashed_during_the_wait_keeps_its_title_and_runs', async () => {
+test('a_folder_trashed_while_the_picker_was_open_runs_nothing', async () => {
   const w = held([session('a')], { trash: true });
 
   await duringTheModal(w, 'first', () => void replace(w, 'f', { parentId: 'trash' }));
 
-  assert.deepEqual(w.terminals.map((t) => [t.name, t.sent]), [[T('a'), [L('a')]]]);
-  assert.match(w.infos[0], /^Typed 1 of 1 /);
+  assert.deepEqual(w.terminals, []);
+  assert.match(w.warnings[w.warnings.length - 1], /is in the Trash, so nothing in it runs/);
+  assert.deepEqual(w.infos, []);
 });
 
-test('a_folder_removed_for_good_during_the_wait_types_under_the_bare_title', async () => {
+test('a_folder_removed_for_good_while_the_picker_was_open_runs_nothing', async () => {
   const w = held([session('a')]);
 
   await duringTheModal(w, 'first', () => void w.nodes.splice(0, 1));
 
-  assert.deepEqual(w.terminals.map((t) => [t.name, t.sent]), [[titleIn(undefined, 'a'), [L('a')]]]);
-  assert.match(w.infos[0], /^Typed 1 of 1 /);
+  assert.deepEqual(w.terminals, []);
+  assert.equal(w.warnings[w.warnings.length - 1], 'That folder no longer exists, so nothing was run.');
 });
 
-test('an_entry_removed_for_good_during_the_wait_is_still_typed_under_the_bare_title', async () => {
+test('an_entry_removed_for_good_while_the_picker_was_open_is_not_typed', async () => {
   const w = held([session('a')]);
 
   await duringTheModal(w, 'first', () => void w.nodes.splice(w.nodes.findIndex((n) => n.id === 'a'), 1));
 
-  assert.deepEqual(w.terminals.map((t) => [t.name, t.sent]), [[titleIn(undefined, 'a'), [L('a')]]]);
-  assert.match(w.infos[0], /^Typed 1 of 1 /);
+  assert.deepEqual(w.terminals, []);
+  assert.equal(w.warnings[w.warnings.length - 1], GONE);
 });

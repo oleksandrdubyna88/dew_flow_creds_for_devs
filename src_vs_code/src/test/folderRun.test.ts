@@ -1,26 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NAME_REFUSAL } from '../commandName';
-import { READ_EACH_LINE } from '../dependencyRun';
 import {
-  CLOSE_AND_RUN,
   FolderFacts,
   FolderNotice,
   FolderOutcome,
   FolderRow,
   LineRow,
-  MAX_FOLDER_LINES,
   NO_FOLDER_TARGET,
-  RUN,
-  beforeAsking,
   chainStopped,
   failedAfterClosing,
-  folderButtons,
-  folderQuestion,
   folderReport,
   folderTarget,
-  lineRows,
   linesToType,
+  nothingToPick,
+  overBound,
   planFolderRun,
   reportNotice,
   settleRow,
@@ -154,81 +148,36 @@ test('run_types_run_rows_and_close_types_open_rows_too', () => {
   assert.deepEqual(linesToType(plan, true).map((row) => row.name), ['a', 'b']);
 });
 
-test('a_folder_over_the_per_question_caps_is_not_refused_before_asking', () => {
-  const over = planFolderRun(many(MAX_FOLDER_LINES + 1), FACTS);
-  const long = planFolderRun(Array.from({ length: 5 }, (_, i) => term(`e${i}`, 'x'.repeat(2000), [])), FACTS);
-
-  assert.equal(beforeAsking('F', over), undefined, 'asked in parts (folderRunPages.ts), not refused');
-  assert.equal(beforeAsking('F', long), undefined);
-});
-
-test('the_cap_ignores_rows_with_no_line', () => {
-  const refused = Array.from({ length: 40 }, (_, i) => term(`a b${i}`));
-  const plan = planFolderRun([...refused, term('ok')], FACTS);
+test('a_list_with_a_row_that_can_run_opens_the_picker_whatever_its_size', () => {
+  const plan = planFolderRun([...Array.from({ length: 40 }, (_, i) => term(`a b${i}`)), ...many(60), term('long', 'x'.repeat(5000), [])], FACTS);
 
   assert.equal(plan.rows.filter((row) => row.kind === 'notRun').length, 40);
-  assert.equal(lineRows(plan).length, 1, 'the one row with a line: the fixture is not rejected wholesale');
-  assert.equal(beforeAsking('F', plan), undefined);
+  assert.equal(nothingToPick('F', plan.rows, plan.rows.length), undefined, 'no cap per question: the picker scrolls (the bounds are the list\'s, folderRunList.ts)');
 });
 
-test('no_line_reports_with_no_modal_and_an_empty_folder_says_so', () => {
+test('nothing_to_pick_says_why_with_no_picker', () => {
   const none = planFolderRun([term('x', '', [])], FACTS);
-  const empty = planFolderRun([subfolder('sub')], FACTS);
 
-  assert.deepEqual(beforeAsking('F', none), { text: 'Typed 0 of 1 in "F". Not run: x — no command.', warning: true });
-  assert.deepEqual(beforeAsking('F', empty), {
-    text: '"F" has no entries of its own to run. A folder run covers only its direct entries, and subfolders are not run.',
+  assert.deepEqual(nothingToPick('F', none.rows, 1), { text: 'Typed 0 of 1 in "F". Not run: x — no command.', warning: true });
+  assert.deepEqual(nothingToPick('F', [], 0), {
+    text: '"F" holds no Terminal entry to run, in itself or in its subfolders (a folder named skip is left out).',
+    warning: false,
+  });
+  assert.deepEqual(nothingToPick('F', [], 3), {
+    text: 'No Terminal entry of "F" or of its subfolders matches the search, so there is nothing to pick. Clear the search to see them all.',
     warning: false,
   });
 });
 
-test('the_buttons_follow_the_rows', () => {
-  const onlyRun = planFolderRun([term('a')], FACTS);
-  const both = planFolderRun([term('a'), term('b')], { ...FACTS, isOpen: (name) => name === 'b' });
-  const onlyOpen = planFolderRun([term('b')], { ...FACTS, isOpen: () => true });
+test('a_row_below_a_subfolder_is_named_by_its_path_when_nothing_can_run', () => {
+  const row: FolderRow = { kind: 'notRun', id: 'x', name: 'x', label: 'sub / x', reason: 'no command' };
 
-  assert.deepEqual(folderButtons(onlyRun), [RUN]);
-  assert.deepEqual(folderButtons(both), [RUN, CLOSE_AND_RUN]);
-  assert.deepEqual(folderButtons(onlyOpen), [CLOSE_AND_RUN]);
+  assert.equal(nothingToPick('F', [row], 1)?.text, 'Typed 0 of 1 in "F". Not run: sub / x — no command.');
 });
 
-test('the_question_says_everything_the_plan_requires', () => {
-  const longLine = 'x'.repeat(400);
-  const plan = planFolderRun(
-    [subfolder('sub'), term('a'), term('long', longLine, []), term('o'), term('p', '', [])],
-    { ...FACTS, isOpen: (name) => name === 'o' },
-  );
-  const isNew = (row: LineRow): boolean => row.name === 'a' || row.name === 'o';
-
-  const text = folderQuestion('F', plan, isNew);
-
-  assert.ok(text.startsWith('Run the entries of "F"?\n\nTyped, each into a new terminal:\n1. (new) a: tmux attach -t a\n2. '), text);
-  assert.ok(text.includes(`\n2. long: ${longLine}\n`), 'the 400-character line is shown whole');
-  assert.ok(text.includes('\n\nTerminal already open:\n1. (new) o: tmux attach -t o\n\n'), text);
-  assert.ok(text.includes('\n\nNot run:\np — no command\n\n'), text);
-  for (const sentence of [
-    '1 subfolder is not run: sub.',
-    'do not wait for each other',
-    'sibling named under Depends on is not awaited',
-    'Run leaves the open terminals alone. Close Open Terminals and Run closes',
-    'Closing ends whatever runs there; a tmux client only detaches',
-    '(new) marks a line',
-  ]) {
-    assert.ok(text.includes(sentence), `missing: ${sentence}`);
-  }
-  assert.ok(text.endsWith(READ_EACH_LINE), 'the sentence of the chain modal is the last');
-});
-
-test('the_question_drops_what_does_not_apply', () => {
-  const trustedRun = folderQuestion('F', planFolderRun([term('a')], FACTS), () => false);
-  const openOnly = folderQuestion('F', planFolderRun([term('o')], { ...FACTS, isOpen: () => true }), () => false);
-
-  for (const absent of ['(new)', 'Terminal already open', 'Not run:', 'subfolder', 'Close Open']) {
-    assert.ok(!trustedRun.includes(absent), `"${absent}" in: ${trustedRun}`);
-  }
-  assert.ok(!openOnly.includes('Run leaves'), openOnly);
-  assert.ok(!openOnly.includes('Typed, each'), openOnly);
-  assert.ok(openOnly.includes('Close Open Terminals and Run closes'), openOnly);
+test('a_list_over_a_bound_says_how_many_and_what_to_do', () => {
+  assert.equal(overBound('F', 'rows', 2001, 2000), '"F" lists more than 2,000 entries (the count stopped at 2,001), too many for one picker, so none was opened. Narrow the search, or run a subfolder.');
+  assert.match(overBound('F\nG', 'characters', 12, 1_000_000), /^"F\\u000aG" lists more than 1,000,000 characters of names and lines within its first 12 entries/);
 });
 
 test('the_report_is_the_exact_sentence', () => {
@@ -284,7 +233,7 @@ test('an_open_row_closed_under_run_says_so_and_never_says_already_open', () => {
 
   assert.equal(settled.kind, 'notRun');
   const report = folderReport('F', [settled as FolderOutcome]);
-  assert.equal(report, 'Typed 0 of 1 in "F". Not run: b — its terminal closed while the question was open, and Run approved no line for it.');
+  assert.equal(report, 'Typed 0 of 1 in "F". Not run: b — its terminal closed while the picker was open, and Run approved no line for it.');
   assert.doesNotMatch(report, /already open/);
 });
 
@@ -296,31 +245,25 @@ test('the_target_is_refused_in_code', () => {
 
   assert.deepEqual(folderTarget(folder, byId), { ok: true, node: folder });
   assert.deepEqual(folderTarget(undefined, byId), { ok: false, reason: 'That folder no longer exists, so nothing was run.' });
-  assert.deepEqual(folderTarget({ ...folder, type: 'entity' }, byId), { ok: false, reason: '"F" is not a folder, so Run All in Folder has nothing to run.' });
-  assert.deepEqual(folderTarget({ ...folder, folderType: 'any' }, byId), { ok: false, reason: '"F" is not a Terminal folder, so Run All in Folder does not run it.' });
+  assert.deepEqual(folderTarget({ ...folder, type: 'entity' }, byId), { ok: false, reason: '"F" is not a folder, so Run in Folder has nothing to run.' });
+  assert.deepEqual(folderTarget({ ...folder, folderType: 'any' }, byId), { ok: false, reason: '"F" is not a Terminal folder, so Run in Folder does not run it.' });
   assert.deepEqual(folderTarget(inTrash, byId), { ok: false, reason: '"G" is in the Trash, so nothing in it runs. Restore it first.' });
-  assert.ok(NO_FOLDER_TARGET.length > 0);
+  assert.equal(NO_FOLDER_TARGET, 'Run in Folder needs a folder. Use the green arrow on a Terminal folder in the tree.');
 });
 
-test('a_name_or_a_line_with_a_control_character_is_escaped_in_the_question_the_report_and_the_notices', () => {
+test('a_name_or_a_line_with_a_control_character_is_escaped_in_the_report_and_the_notices', () => {
+  // The page's own escaping is folderRunPickerPage.test.ts's (a_line_break_or_a_bidi_control_..._is_drawn_as_a_visible_escape).
   const forged = 'a\n2. (new) b';
-  const plan = planFolderRun(
-    [subfolder('s\nub'), term('ok', 'echo hi\r\nrm -rf ~', [], { id: 'line' }), term(forged, 'ls', [], { id: 'forged' }), term('p\nq', '', [], { id: 'empty' })],
-    FACTS,
-  );
+  const plan = planFolderRun([term('ok', 'echo hi\r\nrm -rf ~', [], { id: 'line' }), term(forged, 'ls', [], { id: 'forged' })], FACTS);
 
-  const text = folderQuestion('F\n9. fake', plan, never);
   const report = folderReport('F\n9. fake', [{ kind: 'typed', name: forged }, { kind: 'failed', name: 'p\nq', reason: 'no\nline' }]);
 
-  assert.deepEqual(text.split('\n').filter((line) => /^\d+\. /.test(line)), ['1. ok: echo hi\\u000d\\u000arm -rf ~']);
-  assert.ok(text.includes(`a\\u000a2. (new) b — ${CONTROL_REASON}`), text);
-  assert.ok(text.includes('Run the entries of "F\\u000a9. fake"?'), text);
-  assert.ok(text.includes('p\\u000aq — no command'), text);
-  assert.ok(text.includes('1 subfolder is not run: s\\u000aub.'), text);
   assert.ok(!report.includes('\n'), report);
   assert.equal(report, 'Typed 1 of 2 in "F\\u000a9. fake". Not run: p\\u000aq — no\\u000aline. Typed: a\\u000a2. (new) b.');
-  assert.ok(!textOf(beforeAsking('F\nG', planFolderRun([term('x', '', [])], FACTS))).includes('\n'));
-  assert.equal(lineRows(plan)[0].line, 'echo hi\r\nrm -rf ~', 'the row keeps the string that is typed, unescaped');
+  assert.ok(!textOf(nothingToPick('F\nG', planFolderRun([term('x\ny', '', [])], FACTS).rows, 1)).includes('\n'));
+  assert.ok(!textOf(nothingToPick('F\nG', [], 0)).includes('\n'));
+  assert.equal((plan.rows[0] as LineRow).line, 'echo hi\r\nrm -rf ~', 'the row keeps the string that is typed, unescaped');
+  assert.equal((plan.rows[1] as { reason: string }).reason, CONTROL_REASON);
 });
 
 test('every_control_character_class_in_a_name_is_not_run_and_a_clean_name_runs', () => {
@@ -358,10 +301,10 @@ test('a_name_with_a_control_character_is_no_duplicate_of_the_name_without_it', (
   assert.match((plan.rows[2] as { reason: string }).reason, /same name/);
 });
 
-test('rows_with_no_line_ask_nothing_so_the_bound_does_not_reach_them', () => {
+test('rows_with_no_line_open_no_picker_and_are_named_with_their_reason', () => {
   const plan = planFolderRun(Array.from({ length: 40 }, (_, i) => term(`${'x'.repeat(200)}${i}`, '', [])), FACTS);
 
-  assert.match(textOf(beforeAsking('F', plan)), /^Typed 0 of 40 in "F"\. Not run: /);
+  assert.match(textOf(nothingToPick('F', plan.rows, 40)), /^Typed 0 of 40 in "F"\. Not run: /);
 });
 
 test('the_report_says_what_must_not_be_lost_first', () => {
@@ -391,11 +334,10 @@ test('a_stopped_chain_says_nothing_was_typed_and_no_entrys_terminal_was_closed',
   assert.equal(chainStopped('F\nG'), 'Nothing was typed in "F\\u000aG" and no entry\'s terminal was closed: the dependencies did not finish.');
 });
 
-test('a_middle_dot_in_a_name_stays_readable_in_the_question_and_the_report', () => {
+test('a_middle_dot_in_a_name_stays_readable_in_the_report', () => {
   const name = 'a\u00b7b';
   const plan = planFolderRun([term(name, 'ls \u00b7', [])], FACTS);
 
-  assert.ok(folderQuestion(`F\u00b7`, plan, never).includes(`1. ${name}: ls \u00b7`));
-  assert.ok(folderQuestion(`F\u00b7`, plan, never).startsWith('Run the entries of "F\u00b7"?'));
-  assert.equal(folderReport('F', [{ kind: 'typed', name }]), `Typed 1 of 1 in "F". Typed: ${name}.`);
+  assert.equal((plan.rows[0] as LineRow).line, 'ls \u00b7');
+  assert.equal(folderReport('F\u00b7', [{ kind: 'typed', name }]), `Typed 1 of 1 in "F\u00b7". Typed: ${name}.`);
 });

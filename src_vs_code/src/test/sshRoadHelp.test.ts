@@ -33,40 +33,40 @@ test('every_language_explains_the_arrow_over_ssh_with_english_labels', () => {
 });
 
 const EN_BULLET =
-  "*Runs over SSH* can name one of your **ssh** entries; it starts on *— Do not use —*. With one chosen, *Run in Terminal*, a VPN's *Started by*, *Run All in Folder* and a dependency chain run the line on that host, and *Runs on* then names the host's system. *Run with Secrets* runs it there too, from a local window. An agent's run goes there as well, but only when the SSH entry itself is *Usable by agents*; otherwise the agent is refused and nothing runs. If that SSH entry is set to last until an agent uses it once, the agent's run is that use, and the SSH entry is deleted after it. A share and an export leave the choice out.";
+  "*Runs over SSH* can name one of your **ssh** entries; it starts on *— Do not use —*. With one chosen, *Run in Terminal*, a VPN's *Started by*, *Run in Folder…* and a dependency chain run the line on that host, and *Runs on* then names the host's system. *Run with Secrets* runs it there too, from a local window. An agent's run goes there as well, but only when the SSH entry itself is *Usable by agents*; otherwise the agent is refused and nothing runs. If that SSH entry is set to last until an agent uses it once, the agent's run is that use, and the SSH entry is deleted after it. A share and an export leave the choice out.";
 
 const EN_ADVICE =
   "To run a line on a server, choose its **ssh** entry under *Runs over SSH* instead of writing `ssh` into the line. The arrow then connects with that entry — its key or password, its pinned host key, its jump host — and the line runs in your login shell there, which stays open after the line ends; a line that fails says its exit code first. Your login shell reads its login startup files before the line, as at a login, so the `PATH` you get when you connect is the `PATH` of the line: sh, dash and ksh read `/etc/profile` and `~/.profile`; bash reads `/etc/profile` and then only the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that it finds; zsh reads `~/.zprofile` and `~/.zlogin` (in `$ZDOTDIR` when it is set), not `~/.profile`. The shell of the line is not interactive: a tool that only the interactive part of `~/.bashrc` sets up, such as nvm or conda, is not found — set its `PATH` in the login file your shell reads instead. What your profile prints is part of the output. Your profile must not end or replace the shell, or the line does not run. On the arrow, a folder run and a VPN's *Started by*, your profile is read twice: for the line, and for the shell that stays open. Put what only an interactive session needs, such as a greeting or a prompt, inside `case $- in *i*) … ;; esac`. What the line needs, such as an `ssh-agent` it uses, must stay outside that check; start it so that a second login reuses the running agent (`keychain` does this) rather than starting another. On bash, a line that calls `exit` also runs your `~/.bash_logout`, and an `exit` in that file replaces the exit code of the line. Write the line for the server, such as `tmux new -A -s {name}` with *Runs on* set to Linux or macOS; a Windows server is refused. The login shell must be sh, bash, zsh, ksh or dash; fish and csh are not supported. The approval names the host, so a changed host, user, port, jump host, agent forwarding or port forward asks again. If the SSH entry signs in with a password, every run opens a new terminal beside any open one. Windows PowerShell 5.1 cannot pass a double quote to ssh, so such a line is refused there; install PowerShell 7 (`pwsh`). After a run, the arrow asks before it types into that terminal again, because the login shell is still open. A VPN's *Started by* runs over SSH the same way, but a launcher line with `{config}` is refused, because the config is a file on this machine, and an agent's VPN start with such a launcher is refused. *Copy Command* copies `ssh … -- user@host '<line>'`: it uses your own ssh setup (agent, `~/.ssh/config`), the vault's key and password are not in it, and on the server it does not start your login shell.";
 
 const EN_FOLDER =
-  "A line set to run over SSH is shown as the `ssh … -- user@host '<line>'` it runs. After the question and the dependencies, each such entry connects in turn, in the folder's order, and only then is anything typed: cancelling one of its questions types nothing at all, and an entry whose SSH entry or jump host changed while the question was open is not typed — run the folder again.";
+  "After the dependencies, each ticked entry set to run over SSH connects in turn, in the list's order, and only then is anything typed: cancelling one of its questions types nothing at all, and an entry whose SSH entry or jump host changed meanwhile is not typed — run the folder again.";
 
 // Hp3
 test('the_english_text_is_exact', () => {
   const body = whole('en');
   assert.ok(body.includes(EN_BULLET), 'the terminal bullet of paragraph 8');
   assert.ok(body.includes(EN_ADVICE), 'paragraph 25');
-  assert.ok(body.includes(EN_FOLDER), 'the Run All in Folder paragraph');
+  assert.ok(body.includes(EN_FOLDER), 'the Run in Folder paragraph');
 });
 
 // Hp4 (E2.S2)
 test('every_language_explains_the_folder_run_over_ssh_in_its_own_paragraph', () => {
   for (const language of HELP_LANGUAGES) {
     const body = whole(language);
-    const paragraph = body.split('\n\n').find((p) => p.startsWith('**Run All in Folder.**'));
-    assert.ok(paragraph !== undefined, `${language} has no Run All in Folder paragraph`);
+    const paragraph = body.split('\n\n').find((p) => p.startsWith('**Run in Folder…**'));
+    assert.ok(paragraph !== undefined, `${language} has no Run in Folder paragraph`);
     assert.ok(paragraph.includes("`ssh … -- user@host '<line>'`"), `${language}: the folder paragraph does not show the ssh line`);
-    assert.ok(!body.includes('*Run All in Folder*, '), `${language} still lists Run All in Folder among the roads that refuse an SSH entry`);
+    assert.ok(!body.includes('*Run in Folder…*, '), `${language} still lists Run in Folder among the roads that refuse an SSH entry`);
   }
 });
 
 // Hp5 (E2.S3): the bullet of the terminal kind, and the end of the Depends on paragraph, in every language.
 const CHAIN_BULLET: Record<HelpLanguage, string> = {
-  en: "*Run in Terminal*, a VPN's *Started by*, *Run All in Folder* and a dependency chain run the line on that host, and *Runs on* then names the host's system. *Run with Secrets* runs it there too, from a local window. An agent's run goes there as well, but only when the SSH entry itself is *Usable by agents*; otherwise the agent is refused and nothing runs.",
-  de: 'Ist einer gewählt, führen *Run in Terminal*, *Started by* eines VPN, *Run All in Folder* und eine Abhängigkeitskette die Zeile auf diesem Host aus, und *Runs on* nennt dann das System des Hosts. *Run with Secrets* führt sie dort ebenfalls aus, aus einem lokalen Fenster. Der Lauf eines Agenten geht ebenfalls dorthin, aber nur, wenn der SSH-Eintrag selbst *Usable by agents* ist; sonst wird der Agent abgelehnt und nichts läuft.',
-  es: 'Con una elegida, *Run in Terminal*, el *Started by* de una VPN, *Run All in Folder* y una cadena de dependencias ejecutan la línea en ese host, y *Runs on* indica entonces el sistema del host. *Run with Secrets* también la ejecuta allí, desde una ventana local. La ejecución de un agente también va allí, pero solo cuando la propia entrada SSH es *Usable by agents*; si no, el agente se rechaza y no se ejecuta nada.',
-  ru: 'Если запись выбрана, *Run in Terminal*, *Started by* у VPN, *Run All in Folder* и цепочка зависимостей выполняют строку на этом хосте, а *Runs on* тогда указывает систему хоста. *Run with Secrets* тоже выполняет её там, из локального окна. Запуск агентом тоже идёт туда, но только если сама запись SSH — *Usable by agents*; иначе агенту отказывают и ничего не выполняется.',
-  uk: 'Якщо запис вибрано, *Run in Terminal*, *Started by* у VPN, *Run All in Folder* і ланцюжок залежностей виконують рядок на цьому хості, а *Runs on* тоді вказує систему хоста. *Run with Secrets* теж виконує його там, із локального вікна. Запуск агентом теж іде туди, але лише коли сам запис SSH — *Usable by agents*; інакше агентові відмовляють і нічого не виконується.',
+  en: "*Run in Terminal*, a VPN's *Started by*, *Run in Folder…* and a dependency chain run the line on that host, and *Runs on* then names the host's system. *Run with Secrets* runs it there too, from a local window. An agent's run goes there as well, but only when the SSH entry itself is *Usable by agents*; otherwise the agent is refused and nothing runs.",
+  de: 'Ist einer gewählt, führen *Run in Terminal*, *Started by* eines VPN, *Run in Folder…* und eine Abhängigkeitskette die Zeile auf diesem Host aus, und *Runs on* nennt dann das System des Hosts. *Run with Secrets* führt sie dort ebenfalls aus, aus einem lokalen Fenster. Der Lauf eines Agenten geht ebenfalls dorthin, aber nur, wenn der SSH-Eintrag selbst *Usable by agents* ist; sonst wird der Agent abgelehnt und nichts läuft.',
+  es: 'Con una elegida, *Run in Terminal*, el *Started by* de una VPN, *Run in Folder…* y una cadena de dependencias ejecutan la línea en ese host, y *Runs on* indica entonces el sistema del host. *Run with Secrets* también la ejecuta allí, desde una ventana local. La ejecución de un agente también va allí, pero solo cuando la propia entrada SSH es *Usable by agents*; si no, el agente se rechaza y no se ejecuta nada.',
+  ru: 'Если запись выбрана, *Run in Terminal*, *Started by* у VPN, *Run in Folder…* и цепочка зависимостей выполняют строку на этом хосте, а *Runs on* тогда указывает систему хоста. *Run with Secrets* тоже выполняет её там, из локального окна. Запуск агентом тоже идёт туда, но только если сама запись SSH — *Usable by agents*; иначе агенту отказывают и ничего не выполняется.',
+  uk: 'Якщо запис вибрано, *Run in Terminal*, *Started by* у VPN, *Run in Folder…* і ланцюжок залежностей виконують рядок на цьому хості, а *Runs on* тоді вказує систему хоста. *Run with Secrets* теж виконує його там, із локального вікна. Запуск агентом теж іде туди, але лише коли сам запис SSH — *Usable by agents*; інакше агентові відмовляють і нічого не виконується.',
 };
 
 const CHAIN_SENTENCES: Record<HelpLanguage, string> = {

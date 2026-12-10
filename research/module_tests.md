@@ -1545,6 +1545,9 @@ checks); `pwsh` and `zsh` skip where absent (neither is on the machine this was 
 
 ## The folder run (2026-11-05, S3 of PLAN_terminal_folder_run.md)
 
+*Since #463 (2026-12-07) the native modal is a picker.* The rows below about the modal and its caps describe what these tests held
+then. The migrated suites now reach the picker through `fakePicker.ts`; see "The folder run picker" below.
+
 The pure half, `folderRun.ts`, is tested by importing it with no `vscode` stub (`folderRun.test.ts`: importing it directly is the
 proof that it holds none). The command, `credSshManager.runFolder`, is the real handler of the real `registerRunCommands`,
 reached through `src/test/folderWorld.ts`: a fake host with a tree, a real display order (`siblingOrder`), the real trust store,
@@ -1676,6 +1679,10 @@ through a reload is not observed, which is why such a name is not run.
 
 ## The folder run in parts (2026-12-05, #430, `PLAN_folder_run_pages.md`)
 
+**Retired by #463 (2026-12-07).** The question in parts is gone with the native question (D15 of `PLAN_folder_run_picker.md`):
+`folderRunPages.ts`, `folderRunPages.test.ts` and `folderRunPagesCommand.test.ts` were deleted. This section records what they held;
+the one-write trust tests at the end of `commandTrust.test.ts` stay and still run. The picker's tests are in the section after this one.
+
 A folder over either per-question cap (32 lines, 4,000 characters as shown) is asked in parts instead of refused. The pure half,
 `folderRunPages.ts`, is tested with no `vscode` (`folderRunPages.test.ts`); the command over the stub world of `folderWorld.ts` is
 `folderRunPagesCommand.test.ts`. Run: `npm run compile`, then
@@ -1699,6 +1706,119 @@ The mutations M17-M21 of S5 are retired with `capRefusal` and `sizeRefusal`; the
 **Teeth.** Written first against a stub of `folderRunPages.ts` that returned today's single question (14 of 16 pure tests and 12 of 12 command tests red; the two pure tests that stayed green are the "unchanged when it fits" ones). Mutations run after: `withinCaps` with `<` for `<=` (red: `long_lines_split_by_characters_and_a_page_of_the_exact_bound_is_kept`, `a_tail_that_does_not_fit_gets_a_page_of_its_own`); `runChosen` reached from the FIRST part (5 command tests red, among them `forty_entries_are_asked_in_two_parts_and_all_forty_are_typed` and `cancel_on_the_last_part_after_two_nexts_types_nothing_and_trusts_nothing`).
 
 **Not covered, and why.** How a native dialog draws 32 lines or 4,000 characters, and how it feels to answer many parts, is the owner's hand check (the plan's list), not observed here.
+
+## The folder run picker (2026-12-07, #463, `PLAN_folder_run_picker.md`)
+
+The arrow opens a webview picker over the folder and its subfolders. The pure halves are tested with no `vscode`:
+
+- `folderRunList.test.ts`: 19 tests (13, then 6 from the security review).
+- `folderRunListSearch.test.ts`: 4 tests, over the real `treeSearch.ts`.
+- `folderRunMemory.test.ts`: 15 tests (14, then 1).
+- `folderRunPickerPage.test.ts`: 24 tests (19, then 5). The page's own script runs in `miniDom.ts`, which gained `focus()` and `focused`.
+
+The panel and the road at Run are `folderRunPicker.test.ts`, with 32 tests:
+
+- 25 written with S4;
+- `an_entry_trashed_while_the_memory_is_being_written_at_run_is_not_typed`, from the code review, seen red with the world's
+  `duringPicksWrite`;
+- 6 from the security review, below. It uses the real `registerRunCommands` in the world of
+`folderWorld.ts`, which gained these options:
+
+- `more` (extra nodes);
+- `search` (the tree's query, with a fake filter);
+- `picker: 'manual'`;
+- `failPicks` (the memory's write rejects).
+
+The world also gained `panels`, `lock()` and a keyed `memoryTrust` in `vpnWorld.ts`. Before that change, the memory's key would
+have overwritten the trust list in the fake store.
+
+The older folder-run suites (`folderRunCommand`, `folderRunEdges`, `folderRunTitlesDuringTheWait`, `sshRoadFolder`,
+`terminalTitleRoads`) now run through `fakePicker.ts`. It is a panel that answers as the old question did: a modal with the page's
+text and its buttons, and Run sends every checkbox index. A test whose guarantee the picker changed was rewritten and renamed:
+
+- a line changed, moved or deleted while the picker sat is now not typed;
+- the report counts ticked rows.
+
+Run: `npm run compile`, then
+`node --import ./scripts/lower-priority.mjs --test out/test/folderRunList.test.js out/test/folderRunListSearch.test.js out/test/folderRunMemory.test.js out/test/folderRunPickerPage.test.js out/test/folderRunPicker.test.js out/test/folderRunHelp.test.js`.
+
+| Flow | Test | What it holds down |
+|---|---|---|
+| The list | `folderRunList.test.ts` | three levels in the expanded tree's order; `skip` (exact name only) left out at any depth, the picked folder listed even when named `skip`; a nested Trash folder and a parent cycle end the walk; a refused row is listed with its reason; two rows that would share one terminal title in different folders both stop; an open terminal marks only its own folder's row; the row and character bounds stop the walk one row past them |
+| The search | `folderRunListSearch.test.ts`, `folderRunList.test.ts` | for every query the list is what the filtered tree draws under the folder; a `skip` folder the search finds is still out; whether a row can run does not depend on the search; the list builder imports no search module |
+| The memory | `folderRunMemory.test.ts` | the first open ticks nothing; a kept row keeps its tick, a new row is green and unticked until a Run, a gone row drops at the next Run; a remembered tick waits for an approved line (D10); no search and a search are two pairs, case and spacing one; one folder id in two accounts is two pairs; only ids and one hash are stored; 200 pairs and 5,000 rows bound it, oldest first; gone accounts and folders are pruned; a wrong shape is an empty memory; no change, no write |
+| The page | `folderRunPickerPage.test.ts` | CSP with `default-src 'none'` and one nonced script; a hostile name, line or reason adds no tag; controls are drawn escaped; a 5,000-character line is whole; the script holds no entry id; rows collapsed, no checkbox on a row that cannot run; the question's sentences moved to the page; the closing button only with an open row |
+| The page's script | `folderRunPickerPage.test.ts` | Run posts ticked indices in order and the button; ticking a row not approved opens it and it stays open (D11); *Check all*; Run off with nothing ticked; Escape cancels, Ctrl+Enter runs; the arrow keys move and open; the one listener takes only a finite UI scale |
+| The reader | `folderRunPickerPage.test.ts` | a run message is read only with exactly its keys and valid, unique, runnable indices; cancel and zoom are read; any other type, `null` or a string is refused |
+| The panel | `folderRunPicker.test.ts` | the arrow types, trusts and closes nothing; `FORM_WEBVIEW_OPTIONS`; the page written once; a message with text types nothing and closes; a second Run does nothing; a lock closes it and a later message types nothing; the lock notice does not count it as a form; another arrow replaces it |
+| The road at Run | `folderRunPicker.test.ts` | exactly the ticked rows' shown lines in tree order; an unticked row is never typed or trusted; a row whose line, name, folder or SSH link changed, or that was trashed, deleted or moved under `skip`, is not typed and is named (D12); a row that only stopped matching the search is typed; a folder trashed or retyped meanwhile runs nothing |
+| Closing, the chain, the report | `folderRunPicker.test.ts` | the closing button closes only terminals recorded when the page was made, never an unticked row's; Run leaves an open row alone; a scope entry named under *Depends on* is not run by the chain; a row below a subfolder runs under its own folder's title and is named with its path; the report counts ticked rows |
+| The memory on the road | `folderRunPicker.test.ts` | written at Run only, never when shown or at Cancel, so a new row is green on every open until a Run; the second open restores the ticks; a failed write is logged and warned once and the run goes on; nothing to pick or a list over a bound opens no page and writes nothing |
+| The words | `folderRunHelp.test.ts`, `sshRoadHelp.test.ts`, `folderRunCommand.test.ts` | every language holds the new labels and its own sentence for subfolders, `skip`, the search, the memory, green until a Run (*Cancel* saves nothing), a lock or sign-out after Run, and the not-approved line; no language still says 32 lines, 4000, *part 1 of 4*, *Next* or 99; the manifest title is `Run in Folder…` |
+
+**Teeth.** S1-S3 were written red first. The road's tests in `folderRunPicker.test.ts` were written next to the code. Each of these
+break-its, made in the compiled code, turned its tests red:
+
+- comparing chosen rows to the shown ones instead of the fresh ones;
+- skipping `readPickerMessage`;
+- registering the panel in `formPanels`;
+- writing the memory at Cancel (then `the_memory_is_written_when_the_page_is_shown_and_at_run_and_not_at_cancel`, since the
+  CodeRabbit review of #469 `the_memory_is_written_at_run_only_so_cancel_saves_nothing_and_a_new_row_stays_green_until_a_run`);
+- closing the terminals of the row's title instead of the recorded objects. This one turned no test of `folderRunPicker.test.ts`
+  red: a newcomer of the same title is already left alone by the re-check. It did turn red
+  `an_old_title_terminal_the_modal_listed_is_closed_by_object_after_a_rename`,
+  `a_terminal_the_arrow_opened_under_the_new_name_during_the_wait_is_left_alone_under_close` and
+  `nothing_reads_the_terminal_list_after_a_close`.
+
+**The 26 road tests seen red by a revert (2026-12-07).** A scratch worktree at `dabe37a4` took back the sources S4 changed, as
+they were at `623896e2`:
+
+- `commands/folderRunCommand.ts`, `commands/runCommands.ts`, `extension.ts`, `folderRun.ts` and `folderRunList.ts`;
+- `folderRunPages.ts` restored, and `folderRunPicker.ts` removed.
+
+The tests stayed. Against that build all 26 tests of `folderRunPicker.test.ts` failed (26 of 26, each failing alone, with a
+5 s timeout per test). That red only shows the tests need the picker; the break-its above show what each one holds.
+
+**The security review (2026-12-07).** Each item was written red first, except `a_line_changed_after_a_run_comes_back_unticked_and_marked_not_approved`:
+
+| Item | Test | What it holds down |
+|---|---|---|
+| M1 | `folderRunPickerPage.test.ts`, `folderRunList.test.ts` | U+200B, U+FEFF, U+00A0, U+E0020, U+00AD, U+2060, U+3000, U+3164, U+FE0F, U+E0100 and U+115F in a name, a path, a line, a reason, the folder and the search are drawn as `\uXXXX` and never raw; a plain space stays; `skip` plus U+200B or U+00A0 is an ordinary folder, listed with its path |
+| M2 | `folderRunList.test.ts`, `folderRunPicker.test.ts`, `folderRunPickerPage.test.ts` | a row whose chain would run an entry in `skip`, below it, or in the Trash cannot run, directly or through a step that runs its own; not when the chain would not run it (no `runDependencies`, no line, a middle step that does not run its own); a cycle ends the check; no checkbox and the reason on the page; a forged index types nothing; a dependency moved into `skip` while the picker sat stops its row at Run; the page's sentence says it |
+| L1 | `folderRunPicker.test.ts` | a lock during the memory's write at Run, or during the trust write before typing, types nothing; the world's `isLocked` and `duringTrustWrite` |
+| L2 | `folderRunList.test.ts` | a changed `terminalOs`, `dependsOn` or `runDependencies` is `it changed while the picker was open` |
+| L3 | `folderRunPickerPage.test.ts` | `rowView` renders no tick for a line not approved; the script opens a ticked not-approved row at its start |
+| L4 | `folderRunPickerPage.test.ts` | `base-uri 'none'`, `form-action 'none'`, the style by the nonce, no `unsafe-inline`, no `style=` attribute |
+| L5 | `folderRunPicker.test.ts` | a sign-out closes the picker and a later message types nothing; `busyTerminalGuard` counts the two hooks |
+| L6 | `folderRunMemory.test.ts` | ids `constructor`, `toString`, `__proto__`, `hasOwnProperty` are read as ids only |
+| L7 | `folderRunPicker.test.ts` | after a Run, a changed line comes back unticked and marked `not approved` while the memory still holds its tick. It passed when written (D10 already held); removing the approval from `openState` and `rowView` in the compiled code turned it red |
+
+**The CodeRabbit review of #469 (2026-12-07).** Each was written red first and seen red against the code before it, except the
+`executed` assertion, which strengthens a test that passed:
+
+| Thread | Test | What it holds down |
+|---|---|---|
+| Shared dependencies | `folderRunList.test.ts` | a 12-level, 3-wide diamond is checked with at most 1,080 node reads (per path it is 3^12; the counting source fails fast past the cap); a chain of `MAX_CHAIN_DEPTH - 1` steps still finds `skip` at its end, one of `MAX_CHAIN_DEPTH` cannot run with `its chain of dependencies is deeper than 16 steps` |
+| Shown length | `folderRunList.test.ts` | four lines of U+200B, each a sixth of the bound raw, are over the character bound at the third row, as the page shows them |
+| The page sentence | `folderRunPickerPage.test.ts` | it says a `skip` folder BELOW this one is left out, the picked folder is listed even when named `skip`, and no dependency in `skip` or the Trash runs; it no longer says nothing in a `skip` folder runs |
+| Lock and unlock | `folderRunPicker.test.ts` | a lock undone by an unlock during the memory's write or the trust write at Run types nothing and runs no dependency, with the lock warning; the world's `unlock` |
+| Sign-out after Run | `folderRunPicker.test.ts` | a sign-out (the world's account leaves storage) or the folder trashed during the trust write types nothing and warns `goneBeforeTyping` |
+| Cancel saves nothing | `folderRunPicker.test.ts` | showing the page writes nothing; two opens cancelled leave the store as it was and the new row green; a Run records it and the next open shows it plain |
+| An unapproved tick through a Run | `folderRunMemory.test.ts` | a remembered tick of a runnable row not approved here survives a Run of other rows and comes back once approved; ticked on the page it is 1; an approved row unticked by the person is 0 |
+| The dependency in neither channel | `folderRunPicker.test.ts` | a dependency moved into `skip` is in no terminal's `sent` nor `executed`, and no chain terminal opens |
+
+The second CodeRabbit round on #469, each seen red first:
+
+| Thread | Test | What it holds down |
+|---|---|---|
+| A move during the trust write | `folderRunPicker.test.ts` | a dependency moved into `skip` or the Trash while Run's trust write waits never runs (no chain terminal, in neither channel); its row is not typed and is named with the reason; the other row is typed |
+| The chain hears the gate | `folderRunPicker.test.ts` | a lock and an unlock while the chain's approval is open runs no step and types nothing; while a failed step's *Continue* question is open, the next step never starts and nothing is typed. A break-it that dropped `personStop` from `goOn` in the compiled `dependencyRunHost.js` turned both red |
+
+**Not covered, and why.** Nothing here drives VS Code's real webview, so these stay the owner's hand checks (the plan's eight):
+
+- how the page looks in the light and dark themes and with a screen reader;
+- the focus order;
+- whether a 2,000-row page stays usable.
 
 ## The arrow on the folder row, and the words (2026-11-05, S4 of PLAN_terminal_folder_run.md)
 
@@ -1968,6 +2088,26 @@ server's first log line. On this PR's first run the build step took 27 s and the
 | h. accepts the connection, never answers, deadline 2 s | exit 1 within 4.5 s — no probe runs past the deadline |
 | i. the start line (on c's run) | names the program only, never its arguments, which may carry a secret |
 | j. no `START_SERVER_LOG`, no `RUNNER_TEMP`, a private `TMPDIR` (E2.4.S2) | the root holds one `testsToDelete-<owner>-creds-server-log-<id>` folder with `server.log` and its claim (a well-formed record, the script's own gone pid), and no loose `start-server-*.log` |
+| k. a `date` shim on PATH that answers every `+%s%3N` read 100 ms earlier than the last (#471), deadline 3 s, answers 500 | exit 1 within 3000 to 4500 ms of REAL time — the deadline is read from the monotonic clock, so a stepping wall clock cannot move it |
+
+**Elapsed time is read from a monotonic clock (2026-12-07, issue #471).** The self-test's check d once saw 3968 ms on a 4 s
+deadline (PR #469, run 47837733514): both the script and the test read `date +%s%3N`, the WALL clock, and a step of the
+runner's clock (time sync) between two reads moved the difference. Now every elapsed-time measure in `.github/scripts` reads
+`now_ms` from ONE helper, `.github/scripts/lib/clock.sh`: `/proc/uptime` (monotonic since boot; Linux, WSL, Git Bash), else
+python3 `time.monotonic()`, else perl's `clock_gettime(CLOCK_MONOTONIC)` (macOS, a Windows runner without python3).
+**Resolution: 10 ms on `/proc/uptime` (centiseconds), 1 ms on the other two.** The sites: `start-server-and-wait.sh` (the
+deadline, the poll budget, the seconds it reports), `start-server-and-wait.test.sh` (every `$ms`) and `mcp-listen-smoke.sh`
+(the 10 s bound after end-of-stream, which read perl's wall-clock `Time::HiRes::time`). Not elapsed-time measures, so not
+changed: the `sleep` and `timeout` guards of the smoke scripts (`SMOKE_GUARD_SECONDS`, `timeout 60`), and no workflow reads
+a clock at all. `lib/clock.test.sh` (run by `ci-clients.yml` on the three operating systems, shellchecked by `ci-server.yml`)
+proves: each source answers whole milliseconds that count real time; a thousand reads never go backward; the clock never calls
+`date` (a recording shim is never called); `/proc/uptime` is read in centiseconds and `0.08` is 80, not an octal error; an
+unreadable or unknown `CLOCK_SOURCE` fails with a message, never a silent fallback; with no `/proc/uptime` it falls back and
+still counts; and a SCAN of every `.github/scripts` script and workflow finds no wall-clock read of elapsed time (`date +%s…`,
+`Time::HiRes=time`, `SECONDS`), with a companion that proves the scan still finds the old `now_ms() { date +%s%3N; }`.
+**Watched RED** on the old script: case k took 5440 ms for its 3 s deadline (each wall-clock read moved the deadline 100 ms
+further away); and the scan named `mcp-listen-smoke.sh:63` before it was converted. GREEN after. **Not proven:** the macOS
+(python3 or perl) and Git Bash legs of the helper run only in `ci-clients.yml`; a real clock step is not made, only the shim's.
 
 Runs in the contract job before the build, and the pinned shellcheck of *compose · scripts* reads both scripts.
 **Watched RED** with the old inline loop as the implementation (`START_SERVER_SCRIPT`): all six cases failed, and
