@@ -514,3 +514,13 @@ test('g1_a_client_that_cannot_be_read_spawns_nothing_says_sentence_f_and_cleans_
   assert.deepEqual(vault.calls, [], 'nobody was asked and no value was read');
   assert.deepEqual(road.cleanupCalls, ['s1#1'], 'the session, and with it the pin file that Connect\'s options wrote, is cleaned by its owner');
 });
+
+// ---- code review of PR #467, third batch (CodeRabbit thread CVGIv) ------------------------------------------------------------------
+
+test('T35 a linked entry reaches the ssh road when this computer\'s default profile is cmd.exe: the remote shell reads the line, cmd never does', async () => {
+  const { aw } = setup();
+  (aw.vscode.env as { shell?: string }).shell = 'C:\\Windows\\System32\\cmd.exe';
+  await aw.runWithSecrets(LINKED);
+  assert.equal(aw.masked.length, 1, aw.warnings.join('\n'));
+  assert.doesNotMatch(aw.warnings.join('\n'), /cmd\.exe/);
+});

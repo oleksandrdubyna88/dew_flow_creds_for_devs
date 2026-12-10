@@ -12,7 +12,7 @@ import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
 import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
-import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shimValueRefusal } from '../runPlan';
+import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, commandHoldsReference, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shimValueRefusal, valuesInLine } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
 import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
@@ -338,6 +338,11 @@ function secretsLinkOf(host: RunCommandsHost, job: SecretsJob): SshLink {
 
 /** The local road, unchanged: the gates with `secretsRefusal`, the references, the child through its shell. */
 async function runSecretsHere(host: RunCommandsHost, job: SecretsJob): Promise<void> {
+  const cmd = cmdRefusalOf(job);
+  if (cmd !== undefined) {
+    warn(cmd); // nobody is asked to approve a line that cannot run, and no value is read
+    return;
+  }
   if (!(await passGates(host, job.entry, job.body, secretsRefusal(job.entry)))) {
     return;
   }
@@ -345,6 +350,18 @@ async function runSecretsHere(host: RunCommandsHost, job: SecretsJob): Promise<v
   if (refs !== undefined) {
     runMasked(host, job, refs);
   }
+}
+
+/**
+ * cmd.exe expands `%NAME%` before it parses the line, so a secret in it is syntax: the cmd family never reads a reference (review 2026-12-06). Asked on
+ * the LOCAL road only (a linked command runs over ssh, where a POSIX shell reads the line, whatever this computer's default profile is) and only for a
+ * line that holds a reference (a plain one says "no reference" as it does anywhere; CodeRabbit threads CVGIv, CVGKU).
+ */
+function cmdRefusalOf(job: SecretsJob): string | undefined {
+  if (job.parts === undefined || !commandHoldsReference(job.parts, planRefs(commandTexts(job.parts)))) {
+    return undefined;
+  }
+  return cmdReaderRefusal(job.entry.name, process.platform, job.shell);
 }
 
 /**
@@ -396,9 +413,7 @@ function commandJob(entry: Entry): SecretsJob | undefined {
     return sayNotReady(entry, resolved, `"${entry.name}" has nothing to run yet — open Edit and fill in the command.`);
   }
   const shell = hasOs(entry.details.terminalOs) ? pinnedShell().shellPath : vscode.env.shell;
-  // cmd.exe expands `%NAME%` before it parses the line, so a secret in it is syntax: the cmd family never reads a reference (review 2026-12-06).
-  const cmd = cmdReaderRefusal(entry.name, process.platform, shell);
-  return cmd === undefined ? { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell } : warnedNothing(cmd);
+  return { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell };
 }
 
 /** Says why nothing runs, and answers nothing. */
@@ -446,20 +461,31 @@ async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined
     return void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
   }
   // The values are known here, so a value the reader would split is refused before anything starts (a command's arguments only).
-  const values = Object.values(resolution.values);
-  const legacy = job === undefined ? undefined : await nativeValueRefusal(job, values);
+  const legacy = job === undefined ? undefined : await nativeValueRefusal(job, plan, resolution.values);
   return legacy === undefined ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(legacy);
 }
 
 /**
  * A command's values the reading shell would split or re-read (findings 6, H4, M10): the argument mode of PowerShell, and the `.cmd` shim. A
- * PowerShell-language script passes its values on to programs by its own text, so it is held to the argument mode too.
+ * PowerShell-language script passes its values on to programs by its own text, so it is held to the argument mode too — judged by ITS interpreter
+ * (`pwsh` or `powershell`), not by the shell the window pins. A command is judged by the values of the references that stand in its line.
  */
-async function nativeValueRefusal(job: SecretsJob, values: readonly string[]): Promise<string | undefined> {
+async function nativeValueRefusal(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>): Promise<string | undefined> {
   if (job.script !== undefined && job.script.language !== 'powershell') {
     return undefined;
   }
-  return legacyNativeValueRefusal(job.entry.name, values, { shellPath: job.shell }) ?? shimRefusal(job, values);
+  const values = judgedValues(job, plan, valueOf);
+  return legacyNativeValueRefusal(job.entry.name, values, { shellPath: readerOf(job) }) ?? shimRefusal(job, values);
+}
+
+/** A command's values that stand in its line; a script's, all of them (its body holds the references). */
+function judgedValues(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>): string[] {
+  return job.parts === undefined ? Object.values(valueOf) : valuesInLine(joinedLine(job.parts), plan, (ref) => valueOf[ref]);
+}
+
+/** The program that reads the arguments: a script's interpreter, a command's shell. */
+function readerOf(job: SecretsJob): string | undefined {
+  return job.script === undefined ? job.shell : job.script.plan.command;
 }
 
 /** A value that the `.cmd`/`.bat` program of a PowerShell command would re-read (finding H4). */

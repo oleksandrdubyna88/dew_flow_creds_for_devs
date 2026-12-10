@@ -29,6 +29,8 @@ interface Level {
   /** Open parentheses of a `$( … )` level (its own `(` … `)` pairs), so the closing one is found. */
   readonly depth: number;
   readonly isSubstitution: boolean;
+  /** The level of a `$(( … ))`: a reference written inside it cannot be read safely (the value would be evaluated as an expression). */
+  readonly isArith?: boolean;
   /** The quote a backtick span returns to when it ends: none, or double when it was opened inside double quotes. */
   readonly back?: Quote;
 }
@@ -51,6 +53,10 @@ interface Scan {
   refused: string | undefined;
   /** A construct inside `$( )` that the scan cannot follow was seen (`case`, a `)` inside `${…}`): a reference anywhere in the text is then refused. */
   unfollowable: boolean;
+  /** Where the last backslash pair ended: a character right after it is part of the escaped word, not the start of a new one. */
+  escapedEnd: number;
+  /** The last answer of `nextOf`, per character: asked again while `at` has not passed the place it found, it is not searched again. */
+  readonly next: Map<string, { readonly from: number; readonly at: number }>;
   at: number;
 }
 
@@ -111,6 +117,8 @@ export function scanPosixRefs(text: string, plan: ScanPlan): PosixScan {
     out: '',
     refused: undefined,
     unfollowable: false,
+    escapedEnd: -1,
+    next: new Map(),
     at: 0,
   };
   while (scan.at < text.length) {
@@ -153,10 +161,33 @@ function wordAt(scan: Scan, word: string): boolean {
   return scan.text.startsWith(word, scan.at) && isBlank(scan.text[scan.at - 1]) && isBlank(scan.text[scan.at + word.length]);
 }
 
+/** An earlier answer of `nextOf` still serves a question asked at `at`: nothing between where it was asked and where it found the character. */
+function stillHolds(memo: { readonly from: number; readonly at: number }, at: number): boolean {
+  return memo.from <= at && (memo.at < 0 || at <= memo.at);
+}
+
+/**
+ * Where `ch` next stands at or after `at`, or -1. An earlier answer still holds while `at` lies between where it was asked and where it
+ * found the character, so a text with no `}` is searched once and not at every character (CodeRabbit thread CVGJl).
+ */
+function nextOf(scan: Scan, ch: string): number {
+  const memo = scan.next.get(ch);
+  if (memo !== undefined && stillHolds(memo, scan.at)) {
+    return memo.at;
+  }
+  const at = scan.text.indexOf(ch, scan.at);
+  scan.next.set(ch, { from: scan.at, at });
+  return at;
+}
+
 /** `${…}` at `at` whose body holds a `)`: inside `$( )` that parenthesis would be taken for the end of the substitution. */
 function parameterHoldsParenthesis(scan: Scan): boolean {
-  const close = scan.text.indexOf('}', scan.at);
-  return scan.text.startsWith('${', scan.at) && close >= 0 && scan.text.slice(scan.at, close).includes(')');
+  if (!scan.text.startsWith('${', scan.at)) {
+    return false;
+  }
+  const close = nextOf(scan, '}');
+  const paren = close < 0 ? -1 : nextOf(scan, ')');
+  return paren >= 0 && paren < close;
 }
 
 /**
@@ -185,11 +216,20 @@ function onReference(scan: Scan): boolean {
   if (ref === undefined) {
     return false;
   }
+  return top(scan).isArith === true ? refusedAsWritten(scan, ref, WHERE.arith) : readOrRefuse(scan, ref);
+}
+
+function readOrRefuse(scan: Scan, ref: string): boolean {
   const quote = top(scan).quote;
   if (quote === 'none' || quote === 'double') {
     return take(scan, posixRead(scan.plan.names[ref], quote === 'double'), ref.length);
   }
-  refuse(scan, WHERE[quote]);
+  return refusedAsWritten(scan, ref, WHERE[quote]);
+}
+
+/** A reference no read can serve here: refused, and left as written. */
+function refusedAsWritten(scan: Scan, ref: string, where: string): boolean {
+  refuse(scan, where);
   return take(scan, ref, ref.length);
 }
 
@@ -210,6 +250,7 @@ function onBackslash(scan: Scan): boolean {
   }
   refuseWhen(scan, refAt(scan, scan.at + 1) !== undefined, WHERE.escape);
   const width = escapeWidth(top(scan).quote, scan.text[scan.at + 1]);
+  scan.escapedEnd = scan.at + width;
   return take(scan, scan.text.slice(scan.at, scan.at + width), width);
 }
 
@@ -217,9 +258,13 @@ function escapeWidth(quote: Quote, next: string | undefined): number {
   return quote === 'double' && !'"\\$`\n'.includes(next ?? '') ? 1 : 2;
 }
 
-/** A `#` that starts a word outside quotes: a comment to the end of the line, where nothing is read. */
+/** A `#` that starts a word outside quotes: a comment to the end of the line, where nothing is read. A blank that a backslash escaped is part of the word before it. */
 function startsComment(scan: Scan): boolean {
-  return top(scan).quote === 'none' && scan.text[scan.at] === '#' && (scan.at === 0 || isBlank(scan.text[scan.at - 1]));
+  return top(scan).quote === 'none' && scan.text[scan.at] === '#' && startsWord(scan);
+}
+
+function startsWord(scan: Scan): boolean {
+  return scan.at !== scan.escapedEnd && (scan.at === 0 || isBlank(scan.text[scan.at - 1]));
 }
 
 function onComment(scan: Scan): boolean {
@@ -231,9 +276,14 @@ function onComment(scan: Scan): boolean {
   return take(scan, scan.text.slice(scan.at, stop), stop - scan.at);
 }
 
-/** `<<` outside quotes (not `<<<`, a here-string). */
+/** `<<<` outside quotes: a here-string, which has no body and no delimiter; taken whole so its last two characters are not read as `<<` (CodeRabbit thread CVGJ3). */
+function onHereString(scan: Scan): boolean {
+  return top(scan).quote === 'none' && scan.text.startsWith('<<<', scan.at) && take(scan, '<<<', 3);
+}
+
+/** `<<` outside quotes (a `<<<` was taken by `onHereString` first). */
 function startsHeredocOperator(scan: Scan): boolean {
-  return top(scan).quote === 'none' && scan.text.startsWith('<<', scan.at) && scan.text[scan.at + 2] !== '<';
+  return top(scan).quote === 'none' && scan.text.startsWith('<<', scan.at);
 }
 
 function onHeredocStart(scan: Scan): boolean {
@@ -265,13 +315,12 @@ function afterLiteral(level: Level): Quote {
   return level.quote === 'backtick' ? (level.back ?? 'none') : 'none';
 }
 
-/** `$((`: arithmetic, where no read is safe; its own level. */
+/** `$((`: arithmetic, where no read is safe; its own level, so only a reference INSIDE it is refused (`onReference`). */
 function onArith(scan: Scan): boolean {
   if (!scan.text.startsWith('$((', scan.at)) {
     return false;
   }
-  refuse(scan, WHERE.arith);
-  scan.levels.push({ quote: 'none', depth: 2, isSubstitution: true });
+  scan.levels.push({ quote: 'none', depth: 2, isSubstitution: true, isArith: true });
   return take(scan, '$((', 3);
 }
 
@@ -338,6 +387,7 @@ const HANDLERS: readonly Handler[] = [
   onHeredocBody,
   onBackslash,
   onComment,
+  onHereString,
   onHeredocStart,
   onLiteral,
   onArith,
@@ -365,25 +415,53 @@ function skipBlanks(text: string, from: number): number {
   return i;
 }
 
-/** The delimiter word at `i`: quoted (up to its closing quote) or bare (up to a character the shell ends a word at, backslashes dropped). */
+/**
+ * The delimiter word at `i`, as the shell reads it: up to a character that ends a word, with the quotes removed from the WHOLE word
+ * (`E"OF"`, `'E'OF`, `\EOF` all name `EOF`). A quote that never closes gives no delimiter (CodeRabbit thread CVGKL).
+ */
 function readDelimiter(text: string, i: number): { word: string; end: number } | undefined {
-  const quote = text[i] === "'" || text[i] === '"' ? text[i] : undefined;
-  return quote === undefined ? readBareDelimiter(text, i) : readQuotedDelimiter(text, i, quote);
-}
-
-function readQuotedDelimiter(text: string, i: number, quote: string): { word: string; end: number } | undefined {
-  const close = text.indexOf(quote, i + 1);
-  return close < 0 ? undefined : { word: text.slice(i + 1, close), end: close + 1 };
-}
-
-function readBareDelimiter(text: string, i: number): { word: string; end: number } {
   let word = '';
   let end = i;
   while (end < text.length && !/[\s;&|<>()]/.test(text[end])) {
-    word += text[end] === '\\' ? '' : text[end];
-    end += 1;
+    const piece = readDelimiterPiece(text, end);
+    if (piece === undefined) {
+      return undefined;
+    }
+    word += piece.text;
+    end = piece.end;
   }
   return { word, end };
+}
+
+/** One quoted span, one escaped character or one plain character of a delimiter word, without its quotes. */
+function readDelimiterPiece(text: string, at: number): { text: string; end: number } | undefined {
+  const ch = text[at];
+  if (ch === "'") {
+    return readSingleQuotedPiece(text, at);
+  }
+  if (ch === '"') {
+    return readDoubleQuotedPiece(text, at);
+  }
+  return ch === '\\' ? readEscapedPiece(text, at) : { text: ch, end: at + 1 };
+}
+
+/** A backslash outside quotes in a delimiter: the next character, literally. */
+function readEscapedPiece(text: string, at: number): { text: string; end: number } {
+  return { text: text[at + 1] ?? '', end: Math.min(at + 2, text.length) };
+}
+
+/** A `'…'` span of a delimiter: everything inside is literal. */
+function readSingleQuotedPiece(text: string, at: number): { text: string; end: number } | undefined {
+  const close = text.indexOf("'", at + 1);
+  return close < 0 ? undefined : { text: text.slice(at + 1, close), end: close + 1 };
+}
+
+/** A `"…"` span of a delimiter: a backslash before `"`, `\`, `$` or a backtick is dropped, any other stays. */
+function readDoubleQuotedPiece(text: string, at: number): { text: string; end: number } | undefined {
+  const span = /"((?:[^"\\]|\\[\s\S])*)"/y;
+  span.lastIndex = at;
+  const match = span.exec(text);
+  return match === null ? undefined : { text: match[1].replace(/\\(["\\$`])/g, '$1'), end: span.lastIndex };
 }
 
 /** One line of the text and where the next begins (`last`: no newline follows). */

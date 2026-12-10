@@ -127,3 +127,35 @@ test('T25 a line that starts more than one program is refused for a secret with 
   assert.equal(shimValueRefusal('deploy', '"C:\\Program Files (x86)\\tool.exe" creds-ref', [value], exe), undefined, 'parentheses of the program path are not a second program');
   assert.equal(shimValueRefusal('deploy', 'tool.exe a; b', ['plain'], exe), undefined, 'a value with no cmd syntax needs no check');
 });
+
+// ---- code review of PR #467, third batch (CodeRabbit threads CVGJA, CVGKc, CVGJN) --------------------------------------------------
+
+test('T33 cmd.exe itself re-reads its arguments: a secret with cmd syntax is refused for it by any name or path, though it is an .exe (CodeRabbit thread CVGJA)', () => {
+  const withCmd = probe(['C:\\Tools\\tool.exe', 'C:\\Tools\\cmd.exe']);
+  for (const value of PAYLOADS) {
+    for (const line of ['cmd.exe /c echo creds-ref', 'CMD /c echo creds-ref', 'cmd /d /c echo x', '"C:\\Windows\\System32\\cmd.exe" /c echo x', 'C:\\Windows\\System32\\CMD.EXE /d /c echo x', "& 'C:\\Windows\\System32\\cmd.exe' /c echo x"]) {
+      assert.match(String(shimValueRefusal('deploy', line, [value], withCmd)), /cmd\.exe.*Nothing was run/s, `${JSON.stringify(value)} for ${line}`);
+    }
+    assert.equal(shimValueRefusal('deploy', 'tool.exe /c echo x', [value], withCmd), undefined, `${JSON.stringify(value)}: an ordinary exe is still passed`);
+  }
+  assert.equal(shimValueRefusal('deploy', 'cmd.exe /c echo x', ['plain'], withCmd), undefined, 'a value with no cmd syntax is intact whichever program reads it');
+});
+
+test('T39 a PowerShell call operator in front of ONE static program path names that program; a computed target or a second program is still refused (CodeRabbit thread CVGKc)', () => {
+  const exe = probe(['C:\\Tools\\tool.exe', 'C:\\Tools\\az.cmd']);
+  const value = 'x&echo.PWNED';
+  for (const line of ['& "C:\\Program Files\\x\\tool.exe" --a creds-ref', "& 'C:\\Program Files\\x\\tool.exe' --a creds-ref", '& C:\\Tools\\tool.exe --a creds-ref', '&   "C:\\Program Files\\x\\tool.com" b']) {
+    assert.equal(shimValueRefusal('deploy', line, [value], exe), undefined, line);
+  }
+  for (const line of ['& $program --a creds-ref', '& (Get-Command az) creds-ref', '& "C:\\Program Files\\x\\az.cmd" creds-ref', '& "$dir\\tool.exe" creds-ref', '& "C:\\x\\tool.exe"; & "C:\\x\\az.cmd" creds-ref', '& "C:\\x\\tool.exe" a | & "C:\\x\\az.cmd" b']) {
+    assert.match(String(shimValueRefusal('deploy', line, [value], exe)), /Nothing was run/, line);
+  }
+});
+
+test('T40 a stored binding under a key this build does not know is ignored by the sweep, not judged by a field it does not have (CodeRabbit thread CVGJN)', () => {
+  const bound = boundFieldsOf([
+    { id: 'a', name: 'a', type: 'entity', details: { id: 'a', name: 'a', envBindings: { apiToken: 'FOO_URL', password: 'OPENAI_API_KEY' } } },
+  ] as never);
+  assert.deepEqual([...bound.keys()], ['OPENAI_API_KEY'], 'an unknown key adds no bound name');
+  assert.deepEqual(namesToSweep(['FOO_URL', 'OPENAI_API_KEY'], bound), [], 'FOO_URL keeps the benefit of the doubt it had without the unknown binding');
+});

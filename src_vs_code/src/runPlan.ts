@@ -60,15 +60,23 @@ export function cmdReaderRefusal(entryName: string, platform: NodeJS.Platform, s
 /**
  * Why a command's references may not be read by this shell — or `undefined`: the ONE check both roads that resolve a command's references
  * ask BEFORE a value is read or a process starts (Run with Secrets, and the bridge's laptop road). cmd.exe never reads a reference, and a POSIX
- * shell reads one only where `scanPosixRefs` finds a safe read. `shellPath` is the shell the line REALLY runs in.
+ * shell reads one only where `scanPosixRefs` finds a safe read. A line with no reference in it is not asked about at all. `shellPath` is the shell the
+ * line REALLY runs in.
  */
 export function commandReaderRefusal(entryName: string, parts: CommandParts, plan: RefPlan, platform: NodeJS.Platform, shellPath: string | undefined): string | undefined {
-  const cmd = cmdReaderRefusal(entryName, platform, shellPath);
-  if (cmd !== undefined || shellFamily(platform, shellPath) !== 'posix') {
-    return cmd;
-  }
   // The line the shell gets, as ONE text: the quote state runs across the join (code review of 2026-12-07).
-  return posixReferenceRefusal(entryName, [joinedLine(parts)], plan);
+  if (!commandHoldsReference(parts, plan)) {
+    return undefined; // nothing in the line for the shell to expand: a plain line runs as it always did (CodeRabbit thread CVGKU)
+  }
+  const line = joinedLine(parts);
+  const cmd = cmdReaderRefusal(entryName, platform, shellPath);
+  return cmd !== undefined || shellFamily(platform, shellPath) !== 'posix' ? cmd : posixReferenceRefusal(entryName, [line], plan);
+}
+
+/** Whether the line the shell gets holds a reference of the plan (a reference only a disabled row holds does not). */
+export function commandHoldsReference(parts: CommandParts, plan: RefPlan): boolean {
+  const line = joinedLine(parts);
+  return plan.refs.some((ref) => line.includes(ref));
 }
 
 /** The enabled parts of a command as one line, exactly as the shell receives them (`buildCommandLineWithRefs` rewrites this same text). */
@@ -76,6 +84,15 @@ export function joinedLine(parts: CommandParts): string {
   const base = parts.command.trim();
   const rest = parts.args.filter((arg) => arg.disabled !== true && arg.value.trim().length > 0).map((arg) => arg.value.trim());
   return base.length === 0 ? '' : [base, ...rest].join(' ');
+}
+
+/**
+ * The values of the references that stand in `line` (the text the shell gets), in plan order. A reference only a disabled row holds is in
+ * the plan, so its value is read and masked, but it never reaches the shell: a check of what the shell will do with the values it
+ * receives (`legacyNativeValueRefusal`, `shimValueRefusal`) judges these and nothing else (CodeRabbit thread CVGIY).
+ */
+export function valuesInLine(line: string, plan: RefPlan, valueOf: (ref: string) => string): string[] {
+  return plan.refs.filter((ref) => line.includes(ref)).map(valueOf);
 }
 
 /**
@@ -99,10 +116,32 @@ export function legacyNativeValueRefusal(
 /** The characters cmd.exe reads as syntax in an argument it re-parses: the shim of a `.cmd`/`.bat` program is run by cmd, which reads them again. */
 const CMD_SYNTAX = /[&|<>^%"()!\r\n]/;
 
-/** The first word of a command line: a quoted program (`"C:\\Program Files\\x\\az.cmd"`) or the text up to the first space. */
+/** A PowerShell call operator at the start of a command: `& "C:\\Program Files\\x\\tool.exe" args`. */
+const CALL_OPERATOR = /^&\s+/;
+
+/**
+ * The first word of a command line: a quoted program (`"C:\\Program Files\\x\\az.cmd"`) or the text up to the first space. After a call
+ * operator the program is the target it calls when that is ONE static path; a computed target (`& $program`, `& (Get-Command az)`,
+ * `& "$dir\\tool.exe"`) stays the operator `&`, which is not provable (CodeRabbit thread CVGKc).
+ */
 function programWordOf(command: string): string {
   const text = command.trim();
+  const call = CALL_OPERATOR.exec(text);
+  return call === null ? wordOf(text) : staticTargetOf(text.slice(call[0].length));
+}
+
+function wordOf(text: string): string {
   return text[0] === '"' || text[0] === "'" ? quotedWord(text) : (text.split(/\s/)[0] ?? '');
+}
+
+/** What can change the word a call operator calls, by how the word is written: nothing inside single quotes, `$` or a backtick inside double quotes, and those or a grouping when bare. */
+const EXPANDS_IN: Readonly<Record<string, RegExp>> = { "'": /^$/, '"': /[$`]/ };
+const EXPANDS_BARE = /[$`(){}]/;
+
+/** The word a call operator calls when no expansion can change it, else the operator itself (not provable). */
+function staticTargetOf(target: string): string {
+  const word = wordOf(target);
+  return (EXPANDS_IN[target.charAt(0)] ?? EXPANDS_BARE).test(word) ? '&' : word;
 }
 
 /** The text between the opening quote of `text` and its closing quote (or the end). */
@@ -110,6 +149,9 @@ function quotedWord(text: string): string {
   const close = text.indexOf(text[0], 1);
   return close < 0 ? text.slice(1) : text.slice(1, close);
 }
+
+/** cmd.exe by any name or path: an `.exe` that still reads its arguments again as a command line (CodeRabbit thread CVGJA). */
+const REREADS_ARGUMENTS = /(?:^|[\\/])cmd(?:\.exe|\.com)?$/i;
 
 /** A separator, a pipe, a line break or a grouping after the program word: another program may start there, and the first word proves nothing about it. */
 const SECOND_PROGRAM = /[;&|\r\n(){}`]/;
@@ -165,6 +207,14 @@ export function shimValueRefusal(entryName: string, command: string, values: rea
   const word = programWordOf(command);
   if (startsMoreThanOneProgram(command, word)) {
     return `"${entryName}" runs more than one program, and a secret that holds one of & | < > ^ % " ( ) ! or a line break could reach a .cmd or .bat program among them, which Windows runs through cmd.exe: cmd.exe reads the argument again, so the value could run as a command. Nothing was run. Put one program in the command, or use a value without those characters.`;
+  }
+  return programRefusal(entryName, word, probe);
+}
+
+/** Why a secret with cmd syntax may not go to this program word, or `undefined` when it is provably an .exe or .com that reads its arguments once. */
+function programRefusal(entryName: string, word: string, probe: ProgramProbe): string | undefined {
+  if (REREADS_ARGUMENTS.test(word)) {
+    return `"${entryName}" would hand a secret that holds one of & | < > ^ % " ( ) ! or a line break to cmd.exe, which reads its arguments again as a command line, so the value could run as a command. Nothing was run. Run the program itself instead of cmd.exe, or use a value without those characters.`;
   }
   return isProvablyExecutable(word, probe)
     ? undefined

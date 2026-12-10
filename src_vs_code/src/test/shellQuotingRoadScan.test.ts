@@ -28,7 +28,7 @@ const SRC = path.join(__dirname, '..', '..', 'src');
 const TESTS = path.join(__dirname, '..', '..', 'src', 'test');
 
 /** The quoters and the one win32 word rule: every CALL (and definition) of them. */
-const QUOTER_CALLS = /\b(?:quoteFor|shellQuote|lineWord|windowsWord|posixWord)\s*\(/g;
+const QUOTER_CALLS = /\b(?:quoteFor|shellQuote|lineWord|windowsWord|posixWord|posixRead)\s*\(/g;
 
 /** A replace whose pattern or search text holds a quote character, the ASCII ones, the backtick and U+2018..U+201F. */
 const QUOTE_ESCAPERS = /\.replace(?:All)?\(\s*(?:\/(?:[^/\n\\]|\\.)*['"`‘-‟](?:[^/\n\\]|\\.)*\/[a-z]*|'(?:["`‘-‟]|\\')'|"(?:['`‘-‟]|\\")"|`['"‘-‟]`)/g;
@@ -60,6 +60,10 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'commands/runCommands.ts', line: 'opened.terminal.sendText([ready.plan.command, ...ready.plan.args, quoteFor(opened.shell.family, scriptPath)].join(\' \'), true);', parser: 'powershell', vault: 'none', because: 'Run Script: a path under the extension storage; the id in the name goes through safeFileComponent (materializedKeyPath)' },
     { file: 'commands/runCommands.ts', line: 'return [job.script.plan.command, ...job.script.plan.args, quoteFor(pinnedShell().family, scriptPath)].join(\' \');', parser: 'powershell', vault: 'none', because: 'the same path, shown in the secrets question' },
     { file: 'hostShell.ts', line: 'export function quoteFor(family: ShellFamily, value: string): string {', parser: 'powershell', vault: 'definition', because: 'the one quoter: PowerShell doubles each of the four curly single quotes and the ASCII one with itself' },
+    { file: 'posixRefScan.ts', line: 'export function posixRead(name: string, inDouble: boolean): string {', parser: 'posix', vault: 'definition', because: 'the one POSIX read of a reference variable: "${NAME}" outside quotes, ${NAME} inside the person\'s own double quotes; the name is CREDS_REF_<n> by refVarName' },
+    { file: 'posixRefScan.ts', line: 'return take(scan, posixRead(scan.plan.names[ref], quote === \'double\'), ref.length);', parser: 'posix', vault: 'guarded', because: 'where a reference stands comes from entry text (sync, share, import); the word written is the read of a variable name made here, and the value goes to the environment', proof: 'runPlanQuoting.test.ts :: T3 posix a_reference_alone_in_a_word_is_one_argument_whatever_the_value' },
+    { file: 'runPlan.ts', line: 'bash: (name) => posixRead(name, false),', parser: 'posix', vault: 'none', because: 'the read of a bash script\'s reference variable (CREDS_REF_<n>), never a value' },
+    { file: 'runPlan.ts', line: 'return family === \'powershell\' ? `$env:${name}` : posixRead(name, false);', parser: 'posix', vault: 'none', because: 'shellRead: the read of a reference variable (CREDS_REF_<n>) for a POSIX shell, never a value' },
     { file: 'remoteCliInstall.ts', line: 'const env = prefix.length > 0 ? `CREDS_PREFIX=${quoteFor(\'posix\', prefix)} ` : \'\';', parser: 'posix', vault: 'none', because: 'the install prefix a person typed, quoted for the remote POSIX shell' },
     { file: 'remoteLaunch.ts', line: 'return [\'ssh\', ...portArgv(ssh.port, \'linux\'), ...sshOptionArgv(ssh, jump), \'--\', sshDestination(ssh), quoteFor(\'posix\', line)].join(\' \');', parser: 'none', vault: 'text', because: 'the ssh line itself: the approval text and the copy are built on it' },
     { file: 'remoteLaunch.ts', line: 'return `${name}=${quoteFor(\'posix\', value)}; export ${name}`;', parser: 'posix', vault: 'guarded', because: 'the secrets script a REMOTE POSIX shell reads (file descriptor 3, SECRETS_REMOTE_COMMAND); the name is checked, the value is single-quoted', proof: 'remoteLaunch.test.ts :: R23' },
@@ -96,6 +100,7 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'hostShell.ts', line: 'return "\'" + value.replace(/\'/g, `\'"\'"\'`) + "\'";', parser: 'posix', vault: 'definition', because: 'the POSIX quoter: a single quote closes, escapes and reopens' },
     { file: 'hygiene.ts', line: 'const value = rawValue.trim().replace(/^["\']|["\']$/g, \'\');', parser: 'none', vault: 'text', because: 'strips quotes off a parsed value; builds no shell word' },
     { file: 'importFormats.ts', line: 'value: match[2].trim().replace(/^["\']|["\']$/g, \'\'),', parser: 'none', vault: 'text', because: 'strips quotes off an imported value; builds no shell word' },
+    { file: 'posixRefScan.ts', line: 'return match === null ? undefined : { text: match[1].replace(/\\\\(["\\\\$`])/g, \'$1\'), end: span.lastIndex };', parser: 'none', vault: 'text', because: 'reads a heredoc delimiter the way the shell does (quote removal); it builds no shell word' },
     { file: 'remoteLaunch.ts', line: 'return text.replace(/\'/g, `\'\\\\\'\'`);', parser: 'posix', vault: 'guarded', because: 'singleQuotedBody, the one escape of the stay-open wrapper and of loginShellCommand: the line becomes one POSIX single-quoted word for the REMOTE shell (the entry\'s command, run remotely by design)', proof: 'remoteLaunchDelivery.test.ts :: the_wrapper_keeps_the_login_shell' },
     { file: 'sshAgentProtocol.ts', line: 'const safe = withoutControlChars(raw).replace(/[\\\\"]/g, String.raw`\\$&`);', parser: 'none', vault: 'text', because: 'text inside a prompt sentence' },
     { file: 'webviewHtml.ts', line: 'return escapeHtmlForHighlighting(value).replace(/\'/g, \'&#39;\');', parser: 'html', vault: 'text', because: 'HTML' },
@@ -189,6 +194,7 @@ test('the vault column holds one of the four words, and the parser column one of
 test('the patterns match the shapes they are written for, across line breaks too', () => {
   const calls = 'const a = quoteFor(\n  family,\n  value,\n);\nshellQuote (x);';
   assert.equal(foundIn('f.ts', calls, QUOTER_CALLS).length, 2);
+  assert.equal(foundIn('f.ts', 'return posixRead(\n  name,\n  false);', QUOTER_CALLS).length, 1, 'the read of a reference variable is a shell word too (CodeRabbit thread CVGKj)');
   assert.equal(foundIn('f.ts', "v.replace(/’/g, '');", QUOTE_ESCAPERS).length, 1, 'a curly quote in the pattern');
   assert.equal(foundIn('f.ts', "v.replaceAll('\"', '');", QUOTE_ESCAPERS).length, 1);
   assert.equal(foundIn('f.ts', "v.replace(/a/g, '');", QUOTE_ESCAPERS).length, 0, 'no quote, no match');

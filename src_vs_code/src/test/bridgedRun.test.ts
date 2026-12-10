@@ -43,6 +43,9 @@ const SERVER_PASSWORD = 'server-login-password-5150';
 const DB_PASSWORD = 'db-password-Zq7-long-enough';
 const VAR_VALUE = 'script-variable-value-0042';
 const REF = 'creds://me@x.test/db/password';
+/** The value of a second entity, `db2`, that PowerShell would split into several arguments. */
+const HOSTILE_VALUE = 'a"b';
+const DB2: EntityMetadata = { id: 'db2', name: 'db2', kind: 'db', host: 'db2.example.test', isSshEnabled: false };
 
 const SERVER: EntityMetadata = { id: 'srv', name: 'build box', kind: 'ssh', host: 'box.example.test', user: 'me', isSshEnabled: true };
 const DB: EntityMetadata = { id: 'db', name: 'db', kind: 'db', host: 'db.example.test', isSshEnabled: false };
@@ -65,12 +68,13 @@ function storageOf(nodes: Map<string, TreeNode>): never {
 
 /** The reference reader of the vault: `db`'s password; and a wall whose scope is the set `inScope`, read at each call. */
 function bridgeRefsOf(inScope: Set<string>, reads: string[]): { refSource: RefSource; wall: never } {
+  const values: Record<string, string> = { db: DB_PASSWORD, db2: HOSTILE_VALUE };
   const refSource: RefSource = {
     accounts: () => [{ accountId: ACCOUNT, email: 'me@x.test' }],
-    entities: () => [{ id: 'db', name: 'db', path: ['db'] }],
+    entities: () => [{ id: 'db', name: 'db', path: ['db'] }, { id: 'db2', name: 'db2', path: ['db2'] }],
     fieldReading: (_accountId, entityId) => {
       reads.push(entityId);
-      return Promise.resolve(entityId === 'db' ? { kind: 'value', value: DB_PASSWORD } : { kind: 'absent' });
+      return Promise.resolve(entityId in values ? { kind: 'value', value: values[entityId] } : { kind: 'absent' });
     },
   };
   const wall = { scopes: { read: () => ({ admits: (_accountId: string, entityId: string) => inScope.has(entityId) }) } };
@@ -93,12 +97,12 @@ interface World {
 const SERVER_ANSWER = { exitCode: 0, stdout: `connected; the login was ${SERVER_PASSWORD}\n`, stderr: '', stdoutTruncated: false, stderrTruncated: false, timedOut: false, durationMs: 3 };
 
 function world(entries: EntityMetadata[], laptop: { platform: NodeJS.Platform; shell: { shellPath: string; family: 'posix' | 'powershell' | 'cmd' } } = { platform: 'win32', shell: { shellPath: '/bin/sh', family: 'posix' } }): World {
-  const nodes = new Map<string, TreeNode>([SERVER, DB, ...entries].map((details) => [details.id, node(details)]));
+  const nodes = new Map<string, TreeNode>([SERVER, DB, DB2, ...entries].map((details) => [details.id, node(details)]));
   const trusted: string[] = [];
   const ssh: World['ssh'] = [];
   const notes: string[] = [];
   const reads: string[] = [];
-  const inScope = new Set(['db', ...entries.map((entry) => entry.id)]);
+  const inScope = new Set(['db', 'db2', ...entries.map((entry) => entry.id)]);
   const dir = ownedDir(scope, 'bridged-run');
   const deps = {
     storage: storageOf(nodes),
@@ -381,4 +385,31 @@ test('S4-11: a script on this computer: its variable and its reference in the ch
   assert.equal(out.stdout, `var=${placeholderFor('TOKEN')}\nref=${placeholderFor('CREDS_REF_1')}\n`);
   assert.equal(w.ssh.length, 0);
   assert.deepEqual(fs.readdirSync(w.dir, { recursive: true }).filter((name) => String(name).startsWith('agent-script') || String(name).includes('/agent-script')), [], 'the script file is gone');
+});
+
+// ---- code review of PR #467, third batch (CodeRabbit thread CVGIY) ------------------------------------------------------------------
+
+test('T38 S4-9d: a disabled row whose value PowerShell would split does not stop a line that never reads it; the same value in an enabled row does', async () => {
+  const pwsh = { platform: 'win32' as const, shell: { shellPath: 'pwsh.exe', family: 'powershell' as const } };
+  const sentence = /PowerShell may split.*Nothing was run/s;
+  const disabled: EntityMetadata = { ...ON_LAPTOP, id: 'off', command: 'psql.exe', commandArgs: [{ value: REF }, { value: 'creds://me@x.test/db2/password', disabled: true }] };
+  const w = world([disabled], pwsh);
+  w.trust(disabled.id, trustOf(disabled));
+  const ran = await w.terminal.run(ctxOf(w.terminal, disabled), {});
+  assert.doesNotMatch(JSON.stringify(ran), sentence, 'the line reads only the first value, which holds no quote');
+  assert.deepEqual(w.reads.sort(), ['db', 'db2'], 'both values are still read, so both are masked');
+
+  const enabled: EntityMetadata = { ...ON_LAPTOP, id: 'on', command: 'psql.exe', commandArgs: [{ value: 'creds://me@x.test/db2/password' }] };
+  const control = world([enabled], pwsh);
+  control.trust(enabled.id, trustOf(enabled));
+  assert.match(JSON.stringify(await control.terminal.run(ctxOf(control.terminal, enabled), {})), sentence, 'the control: the same value in an enabled row is refused');
+});
+
+test('T44 S4-11b: a PowerShell script on this computer is held to the argument rules by its interpreter, as a command is', async () => {
+  const script = (id: string, ref: string): EntityMetadata => ({ id, name: id, isScript: true, isSshEnabled: false, terminalOs: 'windows', scriptLanguage: 'powershell', script: `Write-Output ${ref}` });
+  const sentence = /PowerShell may split.*Nothing was run/s;
+  const hostile = script('ps-hostile', 'creds://me@x.test/db2/password');
+  const w = world([hostile]);
+  w.trust(hostile.id, trustOf(hostile));
+  assert.match(JSON.stringify(await w.script.run(ctxOf(w.script, hostile), {})), sentence, 'a value with a double quote would be split by a pwsh in Legacy mode');
 });

@@ -142,13 +142,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
   );
   const storage = new StorageManager(context.globalState, context.secrets, context.globalStorageUri.fsPath);
-  context.subscriptions.push(storage); sweepAgainstStoredBindings(storage); // it listens to SecretStorage changes; then the env sweep reads its entries
+  context.subscriptions.push(storage); // it listens to SecretStorage changes
   announceReleasesWith(storage, sayReleasedValues); // an agent's use that stores a waiting rotated value is said (rotationWaiting.ts)
   // Seal-at-rest for the local metadata cache (audit B8): load or mint the device key and
   // seal any plaintext node slots BEFORE anything renders a tree. globalState is a plain
   // SQLite file in the profile; the topology it held (hosts, users, CLI args, env-var names)
   // is exactly what a stolen profile folder should not contain in the clear.
-  await storage.init();
+  await storage.init(); sweepAgainstStoredBindings(storage); // the sweep reads sealed bindings: before init the tree reads empty and the fault is cached
   timing.mark('storage.init');
   if (storage.metadataFault !== undefined) {
     void vscode.window.showWarningMessage(`CredsForDevs: ${storage.metadataFault}`);

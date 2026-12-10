@@ -1,4 +1,4 @@
-import { BindableField, isBindableEnvName } from './envBinding';
+import { BINDABLE_FIELDS, BindableField, isBindableEnvName } from './envBinding';
 import type { TreeNode } from './types';
 
 /** Every variable name the stored entries bind, with the fields that bind it. */
@@ -8,7 +8,10 @@ export type BoundFields = ReadonlyMap<string, readonly BindableField[]>;
 export function boundFieldsOf(nodes: readonly TreeNode[]): BoundFields {
   const bound = new Map<string, BindableField[]>();
   for (const [key, name] of nodes.flatMap((node) => Object.entries(node.details?.envBindings ?? {}))) {
-    bound.set(name, [...(bound.get(name) ?? []), key as BindableField]);
+    const field = BINDABLE_FIELDS.find((known) => known === key);
+    if (field !== undefined) {
+      bound.set(name, [...(bound.get(name) ?? []), field]);
+    }
   }
   return bound;
 }

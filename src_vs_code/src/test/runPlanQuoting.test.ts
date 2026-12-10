@@ -3,7 +3,8 @@ import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, rewriteScriptRefs } from '../runPlan';
+import { buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, rewriteScriptRefs, valuesInLine } from '../runPlan';
+import { scanPosixRefs } from '../posixRefScan';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -169,4 +170,83 @@ test('T24 the command and its arguments are judged and rewritten as the ONE line
   // Safe in each part alone, unsafe once joined: the reference ends up inside single quotes.
   const inQuote = { command: 'echo \'', args: [{ value: `${REF}'` }] } as never;
   assert.match(String(commandReaderRefusal('deploy', inQuote, planRefs(['echo \'', `${REF}'`]), 'linux', '/bin/bash')), /Nothing was run and no secret was read/);
+});
+
+// ---- code review of PR #467, third batch (CodeRabbit threads CVGJl, CVGJu, CVGJ3, CVGKE, CVGKL) -------------------------------------
+
+test('T28 the scan of a long $( ) with no closing brace is linear: the text of the whole run is read once, not once per character', () => {
+  const plan = planRefs([REF]);
+  const unclosed = `echo "$(${'a'.repeat(1024 * 1024)}`;
+  const manyOpenings = `echo $(${'${x'.repeat(600_000)}`; // 1.8 MB: the old search for "}" at every opening took seconds here, the single search under half a second
+  for (const text of [unclosed, manyOpenings]) {
+    const started = Date.now();
+    scanPosixRefs(text, plan);
+    const took = Date.now() - started;
+    assert.ok(took < 3000, `${text.length} characters took ${took} ms: a search for "}" runs again at every character`);
+  }
+});
+
+test('T29 posix an_escaped_space_before_a_hash_is_part_of_the_word_and_a_hash_after_a_real_blank_still_starts_a_comment', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const dir = ownedDir(scope, 'refEscapedHash');
+  assert.deepEqual(runScript(`${SHOW} a\\ #b ${REF}`, 'v 1', dir), ['a #b', 'v 1'], 'the escaped space keeps a #b in the word, so the reference after it is read');
+  assert.deepEqual(runScript(`${SHOW} a \\ #b ${REF}`, 'v 1', dir), ['a', ' #b', 'v 1'], 'a word that starts with an escaped space: the hash is inside it');
+  assert.deepEqual(runScript(`${SHOW} x #b ${REF}`, 'v 1', dir), ['x'], 'a hash after a real blank starts a comment, and what follows is not read');
+  assert.equal(rewritePosixRefs(`${SHOW} x #b ${REF}`, planRefs([REF])), `${SHOW} x #b ${REF}`, 'a reference in a comment is left as written');
+});
+
+test('T30 posix a_here_string_is_not_a_here_document: the command after it is read, and a real here-document still swallows its body', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const dir = ownedDir(scope, 'refHereString');
+  assert.deepEqual(runScript(`cat <<< hello >/dev/null\n${SHOW} ${REF}`, 'v 1', dir), ['v 1']);
+  assert.deepEqual(runScript(`cat <<<hello >/dev/null\n${SHOW} ${REF}`, 'v 1', dir), ['v 1']);
+  const plan = planRefs([REF]);
+  assert.match(String(posixReferenceRefusal('deploy', [`cat <<EOF\n${REF}\nEOF`], plan)), /here-document/, 'a real here-document body with a reference is still refused');
+  assert.equal(posixReferenceRefusal('deploy', [`cat <<-EOF >/dev/null\n\tx\n\tEOF\n${SHOW} ${REF}`], plan), undefined);
+});
+
+test('T31 an arithmetic expansion that holds no reference does not refuse a reference elsewhere; one inside it is refused', () => {
+  const plan = planRefs([REF]);
+  for (const text of [`echo $((1+2)) ${REF}`, `echo $(( (1+2)*3 )); echo "${REF}"`, `${SHOW} ${REF} $((4))`]) {
+    assert.equal(posixReferenceRefusal('deploy', [text], plan), undefined, text);
+  }
+  for (const text of [`echo $((${REF} + 1))`, `echo $(( 1 + ${REF} )) ${REF}`, `echo ${REF} $(( (2) + ${REF} ))`]) {
+    assert.match(String(posixReferenceRefusal('deploy', [text], plan)), /\$\(\( … \)\)/, text);
+  }
+  assert.equal(rewritePosixRefs(`echo $((1+2)) ${REF}`, plan), 'echo $((1+2)) "${CREDS_REF_1}"');
+});
+
+test('T32 posix a_here_document_delimiter_with_quotes_anywhere_in_the_word_ends_where_bash_ends_it', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const dir = ownedDir(scope, 'refDelimiter');
+  for (const delimiter of ['E"OF"', "E'O'F", '"E"OF', '\\EOF', 'EO\\F', "'EOF'", '"EOF"', 'EOF']) {
+    assert.deepEqual(runScript(`cat <<${delimiter} >/dev/null\nit's here\nEOF\n${SHOW} ${REF}`, 'v 1', dir), ['v 1'], `<<${delimiter}`);
+  }
+  const plan = planRefs([REF]);
+  assert.match(String(posixReferenceRefusal('deploy', [`cat <<E"OF"\n${REF}\nEOF`], plan)), /here-document/, 'a reference in the body of a mixed-quote document is refused, as before');
+});
+
+// ---- code review of PR #467, third batch (CodeRabbit threads CVGKU, CVGIY) --------------------------------------------------------------
+
+test('T34 cmd.exe is refused only for a line that holds a reference it would expand: a plain line, or a reference only a disabled row holds, runs unchanged', () => {
+  const CMD = 'C:\\Windows\\System32\\cmd.exe';
+  const parts = (command: string, args: { value: string; disabled?: boolean }[]): never => ({ command, args }) as never;
+  const refused = (command: string, args: { value: string; disabled?: boolean }[]): string | undefined => {
+    const given = parts(command, args);
+    return commandReaderRefusal('deploy', given, planRefs([command, ...args.map((arg) => arg.value)]), 'win32', CMD);
+  };
+  assert.equal(refused('dir', [{ value: 'C:\\' }]), undefined, 'a line with no reference has nothing for cmd to expand');
+  assert.equal(refused('tool', [{ value: REF, disabled: true }, { value: 'plain' }]), undefined, 'the reference stands in a row that is left out of the line');
+  assert.match(String(refused('tool', [{ value: REF }])), /would be read by cmd\.exe.*Nothing was run and no secret was read/s);
+  assert.match(String(refused(`tool ${REF}`, [])), /cmd\.exe/);
+  assert.equal(commandReaderRefusal('deploy', parts('tool', []), planRefs([REF]), 'win32', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'), undefined);
+});
+
+test('T38 only the values of the references that stand in the line the shell gets are judged: a disabled row never reaches it', () => {
+  const DISABLED = 'creds://me@x.test/db/token';
+  const parts = { command: 'psql.exe', args: [{ value: REF }, { value: DISABLED, disabled: true }] } as never;
+  const plan = planRefs([REF, DISABLED]);
+  const values: Record<string, string> = { [REF]: 'plain', [DISABLED]: 'a"b' };
+  assert.deepEqual(valuesInLine(joinedLine(parts), plan, (ref) => values[ref]), ['plain']);
+  assert.deepEqual(valuesInLine('psql.exe', plan, (ref) => values[ref]), [], 'a line with no reference reads no value');
+  const pwsh = { shellPath: 'pwsh.exe' };
+  assert.equal(legacyNativeValueRefusal('deploy', valuesInLine(joinedLine(parts), plan, (ref) => values[ref]), pwsh), undefined);
+  assert.match(String(legacyNativeValueRefusal('deploy', Object.values(values), pwsh)), /Nothing was run/, 'the control: judged together, the disabled row\'s value refuses the run');
 });

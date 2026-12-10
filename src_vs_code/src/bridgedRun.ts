@@ -9,7 +9,7 @@ import { type HostShell, capturedRun, hasOs, hostShell, osMismatch, shellFamily 
 import { type SecretSource, maskEntriesFor } from './maskEntries';
 import { loginShellCommand, refusalSaid, sshLinkOf } from './remoteLaunch';
 import { BRIDGE_NOT_SERVED } from './bridgeAllowList';
-import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, joinedLine, rewriteScriptRefs, shimValueRefusal } from './runPlan';
+import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, joinedLine, rewriteScriptRefs, shimValueRefusal, valuesInLine } from './runPlan';
 import { processProbe } from './programLookup';
 import { type BridgedRunSite, decideRunSite } from './runSite';
 import { resolveScriptEnv, scriptTrustText } from './scriptRender';
@@ -331,7 +331,8 @@ async function laptopReady(deps: BridgedRunDeps, ctx: UseActionContext, bridge: 
   if (isRefused(refs)) {
     return refs;
   }
-  const refusal = laptopValueRefusal(ctx.entityName, joinedLine(resolved.parts), Object.values(refs.env), laptop);
+  const line = joinedLine(resolved.parts);
+  const refusal = laptopValueRefusal(ctx.entityName, line, valuesInLine(line, plan, (ref) => refs.env[plan.names[ref]]), laptop);
   return refusal === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', refusal);
 }
 
@@ -358,6 +359,16 @@ async function laptopScript(deps: BridgedRunDeps, ctx: UseActionContext, bridge:
 
 const variableValues = (entity: EntityMetadata): string[] => (entity.scriptVars ?? []).map((row) => row.value);
 
+/** What is wrong with where a bash script writes a reference (a POSIX shell reads it); another language has its own reader. */
+function unreadableScript(name: string, language: string, body: string, refPlan: RefPlan): string | undefined {
+  return language === 'bash' ? posixReferenceRefusal(name, [body], refPlan) : undefined;
+}
+
+/** A PowerShell-language script hands its values to programs by its own text: judged by its interpreter, as Run with Secrets does. */
+function interpreterRefusal(name: string, language: string, env: Readonly<Record<string, string>>, interpreter: string): string | undefined {
+  return language === 'powershell' ? legacyNativeValueRefusal(name, Object.values(env), { shellPath: interpreter }) : undefined;
+}
+
 async function laptopScriptWithRefs(
   deps: BridgedRunDeps,
   ctx: UseActionContext,
@@ -368,13 +379,17 @@ async function laptopScriptWithRefs(
   const language = languageOf(entity);
   const own = resolveScriptEnv(scriptOf(entity), entity.scriptVars, language);
   const refPlan = planRefs([own.body, ...variableValues(entity)]);
-  const unreadable = language === 'bash' ? posixReferenceRefusal(ctx.entityName, [own.body], refPlan) : undefined;
+  const unreadable = unreadableScript(ctx.entityName, language, own.body, refPlan);
   if (unreadable !== undefined) {
     return failed('not_supported', unreadable);
   }
   const refs = await resolvedRefs(deps, ctx, bridge, refPlan);
   if (isRefused(refs)) {
     return refs;
+  }
+  const legacy = interpreterRefusal(ctx.entityName, language, refs.env, plan.command);
+  if (legacy !== undefined) {
+    return failed('not_supported', legacy);
   }
   const masks = [...refs.masks, ...Object.entries(own.env).map(([label, value]) => ({ value, label }))];
   const ran = await runScriptFile(deps, ctx, plan, rewriteScriptRefs(own.body, refPlan, language), { ...process.env, ...own.env, ...refs.env });
