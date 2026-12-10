@@ -222,6 +222,7 @@ export async function applyEnvBindings(
     const plan = planBinding(key, name);
     readings.push({
       name,
+      field: plan.field,
       reading: plan.field === undefined
         ? withheld(plan.reason)
         : await boundReading(storage, accountId, details, plan.field, values),
@@ -236,7 +237,15 @@ export async function applyEnvBindings(
 /** One binding's variable name and what reading its field produced. */
 interface NamedReading {
   readonly name: string;
+  /** The field the name is bound for: the rule that judges the name is the field's (a connection string may be `DATABASE_URL`, a password may not). */
+  readonly field?: BindableField;
   readonly reading: FieldReading;
+}
+
+/** A name a binding can write: its value, and the field whose rule the name passed. */
+interface Valued {
+  readonly value: string;
+  readonly field?: BindableField;
 }
 
 /**
@@ -259,18 +268,26 @@ function settleReadings(
   for (const { name, reading } of readings) {
     noteUnwritten(env, name, reading, valued, withheldNames);
   }
-  for (const [name, value] of valued) {
-    exposeEnv(env, name, value);
+  const written: string[] = [];
+  for (const [name, { value, field }] of valued) {
+    const refusal = exposeEnv(env, name, value, field);
+    // A name the collection refused is said and cleared, never reported as written.
+    if (refusal === undefined) {
+      written.push(name);
+    } else {
+      env.delete(name);
+      withheldNames.push({ name, reason: refusal });
+    }
   }
-  return { written: [...valued.keys()], withheld: withheldNames };
+  return { written, withheld: withheldNames };
 }
 
-/** Each variable name at least one binding can actually write, with the value it writes. */
-function valuedNames(readings: NamedReading[]): Map<string, string> {
-  const valued = new Map<string, string>();
-  for (const { name, reading } of readings) {
+/** Each variable name at least one binding can actually write, with the value it writes and the field it is bound for. */
+function valuedNames(readings: NamedReading[]): Map<string, Valued> {
+  const valued = new Map<string, Valued>();
+  for (const { name, field, reading } of readings) {
     if (reading.kind === 'value') {
-      valued.set(name, reading.value);
+      valued.set(name, { value: reading.value, field });
     }
   }
   return valued;
@@ -291,7 +308,7 @@ function noteUnwritten(
   env: vscode.GlobalEnvironmentVariableCollection,
   name: string,
   reading: FieldReading,
-  valued: Map<string, string>,
+  valued: Map<string, Valued>,
   withheldNames: EnvWithheld[],
 ): void {
   if (valued.has(name)) {

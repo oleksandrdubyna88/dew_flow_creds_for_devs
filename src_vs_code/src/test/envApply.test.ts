@@ -580,3 +580,21 @@ test('a stored binding whose name is not a secret\'s (an unknown option-like nam
     assert.deepEqual(Object.keys(env.replaced), [name], `${name} is written`);
   }
 });
+
+// ---- code review of PR #467 (CodeRabbit threads AnWgd, AnWhL) -------------------------------------------------------------------------
+
+test('T21 a connection string bound to DATABASE_URL is written under the rule of ITS field, and is reported written only because it was', async () => {
+  const env = envCollection();
+  const said = await envApply().applyEnvBindings(env as never, storage() as never, 'acc', details({ envBindings: { dbConnection: 'DATABASE_URL' } }));
+  assert.deepEqual(Object.keys(env.replaced), ['DATABASE_URL'], 'the variable is in the collection');
+  assert.deepEqual(said.written, ['DATABASE_URL']);
+  assert.deepEqual(said.withheld, []);
+});
+
+test('T21 the same name under the password field is refused by that field: not written, not reported written, and said', async () => {
+  const env = envCollection();
+  const said = await envApply().applyEnvBindings(env as never, storage() as never, 'acc', details({ envBindings: { password: 'DATABASE_URL' } }));
+  assert.deepEqual(env.replaced, {});
+  assert.deepEqual(said.written, []);
+  assert.deepEqual(said.withheld.map((one) => one.name), ['DATABASE_URL']);
+});
