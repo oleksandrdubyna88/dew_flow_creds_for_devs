@@ -49,6 +49,8 @@ script run (`launchScript`, `src/commands/runCommands.ts:221`) kills the termina
 chain does the same by hand (`chainTerminal`, `src/dependencyRunHost.ts:192`), so a chain for a folder or entry `x` kills the terminal
 of an entry named `before x`, which also goes against a folder run's `Run` leaving open terminals alone. **Fix to consider:** remember the terminal objects the road itself opened, as the folder run's closing button does.
 
+**Boundary with [PLAN_wsl_mixed_chain.md](PLAN_wsl_mixed_chain.md) (2026-12-10):** that plan gives a chain's terminals a title per shell so they do not dispose each other; the by-name disposal across owners stays here.
+
 ### 5. `quoteFor('powershell', …)` and typographic quotes
 
 **Closed 2026-11-10 by [PLAN_windows_shell_quoting_injection.md](../research/PLAN_windows_shell_quoting_injection.md)**
