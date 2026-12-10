@@ -1,14 +1,32 @@
-import { isBindableEnvName } from './envBinding';
+import { BindableField, isBindableEnvName } from './envBinding';
+import type { TreeNode } from './types';
+
+/** Every variable name the stored entries bind, with the fields that bind it. */
+export type BoundFields = ReadonlyMap<string, readonly BindableField[]>;
+
+/** The bound names of these nodes (the entries' stored `envBindings`; a key this build does not know is ignored). */
+export function boundFieldsOf(nodes: readonly TreeNode[]): BoundFields {
+  const bound = new Map<string, BindableField[]>();
+  for (const [key, name] of nodes.flatMap((node) => Object.entries(node.details?.envBindings ?? {}))) {
+    bound.set(name, [...(bound.get(name) ?? []), key as BindableField]);
+  }
+  return bound;
+}
 
 /**
  * The names an earlier build left in the window's environment collection that this build would no longer write (security re-check of
  * 2026-12-06, finding M9). The collection is persistent: a variable written under a name that is a start-up hook (or merely not the name
  * of a secret) goes on reaching every new terminal until something clears it, and a binding refused now never re-writes it.
- * Pure: the names are an argument, the answer is the ones to clear. The widest field is assumed (a connection string may take a `_URL`
- * name), so a name that no field could ever take is the only one cleared.
+ * Pure: the names are an argument, the answer is the ones to clear. A name some stored entry binds is judged by the field that binds it (a
+ * `FOO_URL` an earlier build wrote for a password goes; the `DATABASE_URL` of a connection string stays). A name no entry binds keeps the benefit
+ * of the doubt of the widest field, so only a name no field could ever take is cleared.
  */
-export function namesToSweep(names: Iterable<string>): string[] {
-  return [...new Set(names)].filter((name) => !isBindableEnvName(name, 'dbConnection'));
+export function namesToSweep(names: Iterable<string>, bound: BoundFields = new Map()): string[] {
+  return [...new Set(names)].filter((name) => !kept(name, bound.get(name)));
+}
+
+function kept(name: string, fields: readonly BindableField[] | undefined): boolean {
+  return fields === undefined ? isBindableEnvName(name, 'dbConnection') : fields.some((field) => isBindableEnvName(name, field));
 }
 
 /** What the sweep needs of the collection: to list its names and to drop one. */
@@ -18,14 +36,14 @@ export interface SweepableCollection {
 }
 
 /** Drop every refused name from the collection, once, at activation; answer the names dropped (the caller says them to the person). */
-export function sweepEnvCollection(collection: SweepableCollection): string[] {
+export function sweepEnvCollection(collection: SweepableCollection, bound?: BoundFields): string[] {
   // A stand-in collection that cannot list its names (a test's) has nothing to sweep.
   if (typeof collection.forEach !== 'function') {
     return [];
   }
   const present: string[] = [];
   collection.forEach((variable) => present.push(variable));
-  const dropped = namesToSweep(present);
+  const dropped = namesToSweep(present, bound);
   dropped.forEach((name) => collection.delete(name));
   return dropped;
 }

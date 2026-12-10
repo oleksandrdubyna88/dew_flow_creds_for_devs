@@ -103,7 +103,7 @@ import { nodeAt, openRevisionViewer } from './entityViewerCommands';
 import { applyInstallChoice } from './installFlow';
 import { collectConfigHolders, configBodyReading } from './configCommands';
 import { onPath } from './installFlow';
-import { setEnvCollection } from './envCollectionRef';
+import { setEnvCollection, sweepAgainstStoredBindings } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
 import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
@@ -142,7 +142,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
   );
   const storage = new StorageManager(context.globalState, context.secrets, context.globalStorageUri.fsPath);
-  context.subscriptions.push(storage); // it listens to SecretStorage changes
+  context.subscriptions.push(storage); sweepAgainstStoredBindings(storage); // it listens to SecretStorage changes; then the env sweep reads its entries
   announceReleasesWith(storage, sayReleasedValues); // an agent's use that stores a waiting rotated value is said (rotationWaiting.ts)
   // Seal-at-rest for the local metadata cache (audit B8): load or mint the device key and
   // seal any plaintext node slots BEFORE anything renders a tree. globalState is a plain
