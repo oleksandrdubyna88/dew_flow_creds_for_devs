@@ -26,8 +26,8 @@
          DailyRunFileSink has always written through), it is the family's file sink, and the owner
          approved the plan that names it (research/PLAN_wsl_bridge_outlives_its_client.md §5.1).
          Apache-2.0. -->
-    <PackageVersion Include="Serilog" Version="4.4.0" />
-    <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageVersion Include="Serilog" Version="4.4.2" />
+    <PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />
 
     <!-- creds-mcp: the official MCP SDK. The first package either binary has taken, and the
          reason it is affordable was measured rather than assumed (2026-08-27): with PublishAot
