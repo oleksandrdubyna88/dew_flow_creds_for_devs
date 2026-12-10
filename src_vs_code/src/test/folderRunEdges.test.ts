@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isCommandTrusted } from '../commandTrust';
 import { chainTerminalTitle } from '../terminalTitles';
-import { CLOSE_AND_RUN, MAX_QUESTION_CHARACTERS } from '../folderRun';
+import { CLOSE_AND_RUN } from '../folderRun';
+import { pageText } from './fakePicker';
 import { FOLDER, FolderWorld, L, T, choose, clickAndWait, everyText, folderModals, folderWorld, held, modalNumber, named, needing, session, step } from './folderWorld';
 import { hostOs } from './vpnWorld';
 
@@ -24,12 +25,14 @@ test('a_name_with_a_newline_is_not_run_and_cannot_draw_a_row_in_the_folder_modal
 
   await w.click();
 
-  const rows = folderModals(w)[0].split('\n').filter((text) => /^\d+\. /.test(text));
-  assert.deepEqual(rows, [`1. (new) ok: ${L('ok')}`], 'one row, and the name drew none');
-  assert.ok(folderModals(w)[0].includes('\n\nNot run:\na\\u000a2. (new) b — its name holds a control character'), folderModals(w)[0]);
+  const page = w.panels[0].html;
+  assert.equal([...page.matchAll(/<li class="row/g)].length, 2, 'two rows, and the name drew none');
+  assert.equal([...page.matchAll(/type="checkbox"/g)].length, 1, 'only the clean row can be ticked');
+  assert.ok(page.includes('a\\u000a2. (new) b'), 'the name is shown with its escape');
+  assert.ok(pageText(page).includes('cannot run its name holds a control character'), pageText(page));
   assert.equal(named(w, forged).length, 0);
   assert.equal(isCommandTrusted(w.trust, 'forged', 'ls'), false);
-  assert.deepEqual(w.infos, [`Typed 1 of 2 in "${FOLDER}". Not run: a\\u000a2. (new) b — its name holds a control character: rename it to run it here. Typed: ok.`]);
+  assert.deepEqual(w.infos, [`Typed 1 of 1 in "${FOLDER}". Typed: ok.`], 'the report counts the ticked rows; the refused one was on the page');
 });
 
 test('a_line_with_a_control_character_is_shown_escaped_and_typed_unchanged', async () => {
@@ -38,7 +41,7 @@ test('a_line_with_a_control_character_is_shown_escaped_and_typed_unchanged', asy
 
   await w.click();
 
-  assert.ok(folderModals(w)[0].includes('1. (new) e: echo hi\\u000d\\u000arm -rf ~\n'), folderModals(w)[0]);
+  assert.ok(w.panels[0].html.includes('<pre class="line">echo hi\\u000d\\u000arm -rf ~</pre>'), w.panels[0].html);
   assert.deepEqual(named(w, 'e').map((t) => t.sent), [[line]], 'what is typed is the approved string, unchanged');
   assert.equal(isCommandTrusted(w.trust, 'e', line), true);
 });
@@ -49,7 +52,7 @@ test('a_name_with_a_middle_dot_runs_and_stays_readable', async () => {
 
   await w.click();
 
-  assert.ok(folderModals(w)[0].includes(`1. (new) ${name}: ls`), folderModals(w)[0]);
+  assert.ok(w.panels[0].html.includes(`<span class="name">${name}</span>`), w.panels[0].html);
   assert.deepEqual(named(w, name).map((t) => t.sent), [['ls']]);
   assert.deepEqual(w.infos, [`Typed 1 of 1 in "${FOLDER}". Typed: ${name}.`]);
 });
@@ -74,33 +77,9 @@ test('the_chain_modal_of_the_arrow_escapes_too', async () => {
   assert.deepEqual(chain.split('\n').filter((text) => /^\d+\. /.test(text)), ['1. dep\\u000a2. evil: do-dep']);
 });
 
-// ---- The character bound ------------------------------------------------------------------------------------
-
-test('a_line_that_fits_no_question_is_not_run_says_so_and_types_nothing', async () => {
-  const w = folderWorld([session('a', { command: 'x'.repeat(MAX_QUESTION_CHARACTERS), commandArgs: [] })]);
-
-  await w.click();
-
-  assert.equal(w.terminals.length, 0);
-  assert.equal(folderModals(w).length, 0);
-  assert.equal(w.warnings.length, 1);
-  assert.match(w.warnings[0], /^Typed 0 of 1 in "claude sessions"\. Not run: a — its line is 4000 characters, too long to show in one question/);
-});
-
-test('the_bound_is_judged_on_the_question_as_it_will_be_shown_new_marks_included', async () => {
-  const probe = folderWorld([session('a', { command: 'x', commandArgs: [] })], { trusted: [['a', 'x']], modal: 'dismiss' });
-  await probe.click();
-  const line = 'x'.repeat(MAX_QUESTION_CHARACTERS - folderModals(probe)[0].length + 1);
-  const entry = session('a', { command: line, commandArgs: [] });
-  const trusted = folderWorld([entry], { trusted: [['a', line]], modal: 'dismiss' });
-  const fresh = folderWorld([entry], { modal: 'dismiss' });
-
-  await trusted.click();
-  await fresh.click();
-
-  assert.equal(folderModals(trusted)[0].length, MAX_QUESTION_CHARACTERS, 'a trusted line is exactly at the bound, and asked');
-  assert.ok(folderModals(fresh).every((text) => text.length <= MAX_QUESTION_CHARACTERS), 'the same line with (new) and its note is over it, so no question as long as that is asked');
-});
+// The character bound of the native question went with it (#463, D15): the picker's own bounds are folderRunList.test.ts's
+// and folderRunPicker.test.ts's (a_list_over_a_bound_opens_no_picker_and_says_how_many), and a line is shown whole however long
+// (folderRunPickerPage.test.ts, a_line_of_five_thousand_characters_is_on_the_page_whole).
 
 // ---- The closing button types the open rows ------------------------------------------------------------------
 
@@ -145,13 +124,19 @@ test('a_closed_terminal_whose_replacement_took_no_line_says_it_was_closed', asyn
 
 test('a_closed_terminal_whose_replacement_was_refused_says_it_was_closed', async () => {
   const other = hostOs === 'windows' ? 'linux' : 'windows';
-  const w = held([session('o', { terminalOs: other })], { preopened: [T('o')] });
+  const w = held([needing('o', 'dep'), session('o2')].map((e) => ({ ...e, terminalOs: other })).slice(0, 1), {
+    preopened: [T('o')],
+    outside: [step('dep')],
+    holdDialogs: /^(Run the entries|Before )/,
+  });
   const env = w.vscode.env as { remoteName?: string };
-  env.remoteName = 'ssh-remote'; // that computer's OS is not ours to know, so the plan lets the row through
-  const { done, modal } = await clickAndWait(w);
+  env.remoteName = 'ssh-remote'; // that computer's OS is not ours to know, so the plan (and Run's fresh one) lets the row through
+  const done = w.click();
+  choose(await modalNumber(w, 1), 'last');
+  const chain = await modalNumber(w, 2);
 
-  env.remoteName = undefined; // and by the time it is typed, this window can refuse it
-  choose(modal, 'last');
+  env.remoteName = undefined; // and by the time it is typed, after the chain, this window can refuse it
+  choose(chain, 'first');
   await done;
 
   assert.equal(named(w, 'o')[0].disposed, 1);
@@ -181,7 +166,8 @@ test('a_second_folder_click_reads_what_the_first_typed_into_as_open', async () =
   const second = w.click();
   const modal = await modalNumber(w, 2);
 
-  assert.ok(modal.text.includes(`Terminal already open:\n1. a: ${L('a')}`), modal.text);
+  assert.match(w.panels[1].html, /<details class="item" data-row="0" data-approved="1" data-open="1">/);
+  assert.ok(w.panels[1].html.includes('>terminal open<'), 'the row says its terminal is open');
   assert.deepEqual(modal.buttons, [CLOSE_AND_RUN]);
   modal.answer(undefined);
   await second;
@@ -236,7 +222,8 @@ test('after_a_split_name_the_folder_run_reads_the_terminal_the_arrow_opened_as_o
   await w.click();
 
   assert.deepEqual(w.terminals.map((t) => t.name), [T('alert')]);
-  assert.ok(folderModals(w)[0].includes(`Terminal already open:\n1. alert: ${L('alert')}`), folderModals(w)[0]);
+  assert.match(w.panels[0].html, /data-row="0" data-approved="1" data-open="1"/, 'alert is listed with its terminal open');
+  assert.ok(pageText(w.panels[0].html).includes(L('alert')), 'its line is on the page');
 });
 
 // ---- The in-flight mark --------------------------------------------------------------------------------------

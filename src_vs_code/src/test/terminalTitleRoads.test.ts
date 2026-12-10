@@ -6,7 +6,7 @@ import { DEP_COLOR_KEYS, depColorThemeId } from '../depColors';
 import { recordingLog } from './liveColourStorage';
 import { EntityMetadata, TreeNode } from '../types';
 import { arrowWorld } from './arrowWorld';
-import { FOLDER_NODE, L, named, session, folderWorld, folderModals } from './folderWorld';
+import { FOLDER_NODE, L, named, session, folderWorld } from './folderWorld';
 import { FakeTerminal, noteOurSend, ownerChain, rootTitle, startVpn, storageOf, terminalNamed, titleIn, world } from './vpnWorld';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
@@ -130,7 +130,7 @@ test('the_arrows_terminal_is_closed_by_close_open_terminals_and_run', async () =
 
   await w.click();
 
-  assert.ok(folderModals(w)[0].includes(`Terminal already open:\n1. a: ${L('a')}`), folderModals(w)[0]);
+  assert.match(w.panels[0].html, /data-row="0" data-approved="1" data-open="1"/, 'the picker lists a with its terminal open');
   const both = named(w, 'a');
   assert.equal(both.length, 2);
   assert.equal(both[0].disposed, 1, 'the arrow\'s terminal was closed');
@@ -143,7 +143,7 @@ test('an_old_title_is_not_counted_as_open', async () => {
 
   await w.click();
 
-  assert.ok(!folderModals(w)[0].includes('Terminal already open'), folderModals(w)[0]);
+  assert.match(w.panels[0].html, /data-row="0" data-approved="0" data-open="0"/, 'a is not listed as open');
   const old = w.terminals.find((t) => t.name === 'CredsForDevs: a');
   assert.deepEqual([old?.sent, old?.disposed], [[], 0]);
   assert.deepEqual(named(w, 'a').map((t) => t.sent), [[L('a')]]);

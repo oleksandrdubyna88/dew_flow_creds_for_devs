@@ -62,3 +62,24 @@ test('setAttribute writes what getAttribute answers, and ignores what it cannot'
   element.setAttribute('title', 'ignored');
   assert.equal(element.getAttribute('title'), undefined, 'what it cannot answer it does not pretend to hold');
 });
+
+test('a details element starts closed and a button enabled, as in a browser, and a script can change both', () => {
+  // The real defaults: `<details>` without `open` is closed, `<button>` without `disabled` is enabled. A harness that started
+  // either the other way would let a page script that never sets them pass a test that asserts the real state.
+  const details = new MiniElement('details');
+  const button = new MiniElement('button');
+  assert.equal(details.open, false);
+  assert.equal(button.disabled, false);
+  details.open = true;
+  button.disabled = true;
+  assert.equal(details.open, true);
+  assert.equal(button.disabled, true);
+});
+
+test('focus records the call on the element it was made on, and on no other', () => {
+  const first = new MiniElement('summary');
+  const second = new MiniElement('summary');
+  second.focus();
+  assert.equal(first.focused, false);
+  assert.equal(second.focused, true);
+});

@@ -49,6 +49,13 @@ export interface DependencyRunRequest {
    * click. A step already typed is the shell's, and is not taken back.
    */
   readonly startGate?: AbortSignal;
+  /**
+   * The person's own run's stop (the folder run picker's `RunGate`, the second CodeRabbit round on #469): `true` once the vaults
+   * locked since Run, or the account or folder went. Read where `startGate` is, after the approval and before each step is
+   * handed to the shell; a stop there runs nothing more, quietly, and the caller says why. Unlike `startGate` it changes no
+   * question's kind and never throws: a step already typed is the shell's.
+   */
+  readonly personStop?: () => boolean;
   /** The broker's seam for a late click on the *Continue* question of an agent call that had ended (E1.5): journals it and decides nothing. */
   readonly lateAnswer?: (what: string) => void;
   /** The broker's seam that makes a standing *Continue* question hold the one dialog place until it settles (F1). */
@@ -61,7 +68,10 @@ export interface DependencyRunRequest {
 }
 
 /** What the chain's questions need of the request: its life, and the broker's two seams for a question that outlives it. */
-type QuestionRequest = Pick<DependencyRunRequest, 'startGate' | 'lateAnswer' | 'standingPrompt'>;
+type QuestionRequest = Pick<DependencyRunRequest, 'startGate' | 'lateAnswer' | 'standingPrompt' | 'personStop'>;
+
+/** Whether the chain may go on: the agent's request is still there and the person's run was not stopped. */
+const goOn = (request: Pick<DependencyRunRequest, 'startGate' | 'personStop'>): boolean => !requestGone(request.startGate) && request.personStop?.() !== true;
 
 /** A running chain: its questions' seams, and each linked step's own session, cleaned when THAT step ends (E2.S3). */
 interface RunContext extends QuestionRequest {
@@ -176,7 +186,7 @@ const NOTHING_RAN: ChainEnd = { ready: false, typed: false };
 /** The modal, then — if the request it serves is still there — the preparation of the linked steps and the steps. */
 async function approveAndRun(request: DependencyRunRequest, steps: readonly RunStep[], missing: readonly string[], shell: ChainShell): Promise<ChainEnd> {
   const approved = await approve(request, steps, missing, shell);
-  return approved && !requestGone(request.startGate) ? prepareAndRun(request, steps, shell) : NOTHING_RAN;
+  return approved && goOn(request) ? prepareAndRun(request, steps, shell) : NOTHING_RAN;
 }
 
 /** What the chain prepared: the one owner of every session (made before the first `prepare`), and each step's own session. */
@@ -199,7 +209,7 @@ async function prepareAndRun(request: DependencyRunRequest, steps: readonly RunS
   const sessions: Sessions = { owner: ownedSessions(), byStep: new Map() };
   try {
     const ready = await prepareSteps(request, steps, sessions);
-    return ready === undefined || requestGone(request.startGate) ? NOTHING_RAN : await runSteps(request, ready, shell, sessions);
+    return ready === undefined || !goOn(request) ? NOTHING_RAN : await runSteps(request, ready, shell, sessions);
   } finally {
     sessions.owner.cleanAll();
   }
@@ -436,7 +446,7 @@ function typedAndStillWanted(startGate: AbortSignal | undefined): void {
  * no further step, quietly (E4.S3).
  */
 async function runStep(terminal: vscode.Terminal, integration: Integration, step: ChainStep, request: QuestionRequest): Promise<StepEnd> {
-  if (requestGone(request.startGate)) {
+  if (!goOn(request)) {
     return { next: false, typed: false };
   }
   const notTyped = notTypedSentence(terminal, step);

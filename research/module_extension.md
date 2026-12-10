@@ -2244,8 +2244,8 @@ does not match it, but only outside double quotes: `printf '%s' "{na''me}"` prin
 `{na''me}` for that form and `{name}` for `{na^me}`. PowerShell was not measured.
 
 **The folder run (`folderRun.ts`, `commands/folderRunCommand.ts`, S3 of `PLAN_terminal_folder_run.md`).** `credSshManager.runFolder`
-brings a Terminal folder's DIRECT entries back, each into a NEW terminal, after one modal; subfolders are named in the modal
-and never run. The manifest hides it from the palette (`when: "false"`), and the arrow is told below. `folderRun.ts` is pure (no `vscode`, CLAUDE.md rule 3): it judges
+brings the Terminal entries a person ticks back, each into a NEW terminal. Since #463 it opens the picker described in the next
+paragraph, which lists the folder's entries and its subfolders' entries; what follows here is how a row is judged and run. The manifest hides it from the palette (`when: "false"`), and the arrow is told below. `folderRun.ts` is pure (no `vscode`, CLAUDE.md rule 3): it judges
 `storage.getChildren(account, folder)` in display order, one row per direct entry, first match wins in this order: not a
 Terminal entry; no command; `{name}` refused (`NAME_REFUSAL`); a name holding a control character (`escapeControl` would change it:
 VS Code draws a title without `\n`, `\r` and `\t`, read in its 1.93.0 source, and what `Terminal.name` keeps through a reload is not
@@ -2254,9 +2254,10 @@ refusal (the entry's OS, or a pinned shell this window cannot reach, `entryOpenR
 rows that passed everything before it, since only those would share a terminal); then `open` when a live terminal of the name
 exists in ANY shell (`liveTerminalsOfEntry`, because the pinned road's same-shell find would call another shell's terminal
 free), else `run`. Names and lines come from `details.name` and `resolveCommand`, never `executableLine` or `.commandArgs`.
-One question holds at most 32 rows WITH a line, `run` plus `open`, and 4,000 characters counted as it is shown (escapes and `(new)`
-included); both numbers are chosen, not measured: from memory a native dialog does not scroll, which is the parent's hand check 8.
-A folder over either is NOT refused (#430, `PLAN_folder_run_pages.md`): `folderRunPages.ts` (pure) asks it in parts. `folderPages`
+*History, not running code:* until #463 the rows were asked in one native modal of at most 32 lines and 4,000 characters, and from #430
+(`PLAN_folder_run_pages.md`) a bigger folder was asked in parts by `folderRunPages.ts`. #463 removed both (its D15), with
+`folderQuestion`, `disclosures()`, `beforeAsking` and `askParts`; the rest of this paragraph down to "**The modal is always shown**"
+records how that question worked, for the reader of the older plans. `folderPages` had
 tries the whole question (`folderQuestion`) first; when it fits it is the one question, byte for byte. Otherwise the items (the `run`
 rows, the `open` rows, the not-run rows, the subfolder names, in that order) are packed greedily and consecutively, each part within
 both caps as rendered, measured with the marker of the most parts a run takes (`MAX_PARTS` = 99, `(part 99 of 99)`) so that whether a row
@@ -2285,17 +2286,110 @@ alone is cut with an explicit `… (N more characters)`; a line never is, and `f
 not go through `fitRows`. `folderRunCommand.ts` builds the snapshot and every part's text in one tick, shows the parts in turn, ends
 the click on a dismissal or an answer that is not a button of the part, and reaches `runChosen` only from the last part: the trust,
 chain, re-check and send are unchanged. Rows with no line do not count, and a folder with nothing to type says so
-with no modal. **The modal is always shown** (decision C), however trusted every line is: it lists each line whole, `(new)`
-before the name for a line not approved before on this machine (not one never run: trust is saved at approval, before the chain, so a line whose chain is then declined loses it), the rows that will not run and why, the subfolders, and what each
-button does. Approving trusts every typed line in one batch (`trustCommands`, one read and one write of the list: a write per line
+with no modal. **The modal is always shown** (decision C) was the rule of that question; the picker keeps it as "the page is always
+shown", however trusted every line is. Pressing **Run** trusts every typed line in one batch (`trustCommands`, one read and one write of the list: a write per line
 would rewrite the whole list per line, and parallel single writes would lose all but one), BEFORE the chain; `confirmTrusted` is not called, which would be a second modal. What is
-typed is the string that was approved (`row.line`, resolved once at the plan), so an entry edited while the modal sits changes
-nothing. Every name, line, reason and folder name that is SHOWN, in the modal and in the report, goes through
+typed is the line the picker showed: at Run each ticked row is derived again and typed only when it matches what was shown (next
+paragraph), so an entry edited while the picker is open is not typed. Every name, line, reason and folder name that is SHOWN, in the
+picker and in the report, goes through
 `escapeControl` (`transitSecretReport.ts`: a vault that sync and Accept Share fill can hold a newline in a name,
-and the last click vouches for every line of the run, whatever the number of parts, so a name must not draw a row of its own); what is typed is never escaped. It covers
+and the picker shows every row of the run, so a name must not draw a row of its own); what is typed is never escaped. It covers
 C0, DEL, C1, the line and paragraph separators and the bidi controls U+202A-E, U+2066-9, U+200E, U+200F and U+061C. It leaves `·` alone, which is legal and
 readable in a name with no `{name}`: the field separator is `logSafe`'s own addition, because only a log line has fields to forge.
 The chain's modal (`describeRunPlan`) takes the same escaper on every road, for the owner, each step and each line.
+
+**The folder run picker (`folderRunList.ts`, `folderRunMemory.ts`, `folderRunPickerPage.ts`, `folderRunPicker.ts`, #463,
+`PLAN_folder_run_picker.md`).** The arrow opens a webview page instead of a question.
+
+- **The list** (`folderRunList.ts`, pure). `folderRunScope` walks the folder in the order of the fully expanded tree (in each folder
+  its subfolders first, then its own entries, `siblingOrder`), and judges every entry with the rules above. It leaves out:
+  - a subfolder named exactly `skip` (`SKIP_FOLDER_NAME`, case-sensitive) with everything in it;
+  - a Trash folder;
+  - a folder already visited (a parent cycle).
+
+  `listedRows` keeps, while the tree's search box holds a search, only the rows the tree itself draws for it: the provider's
+  `shownChildrenOf` is passed in as `shownTree` on `RunCommandsHost`, so the picker and the tree cannot disagree. A list over
+  `MAX_PICKER_ROWS` (2,000) or `MAX_PICKER_CHARACTERS` (1,000,000) opens no page, and `overBound` says which. The characters are
+  counted as the page shows them (`pickerVisible`, so a zero width counts as its six-character `​`). The bounds limit the
+  page, not the work before it: `folderRunScope` walks the whole folder, and judges every row, before `listedRows` counts. The
+  whole scope is the chain's exclusion, not only the listed rows.
+
+  Nothing in a `skip` folder runs, not even as a dependency (the owner's rule, the security review's M2). For each row that runs
+  its dependencies first, `skippedDependenciesStopped` follows the chain as `planDependencyRun` does: a step with a line, and
+  further only through a step that runs its own. When a step lies below a folder named `skip` or in the Trash, the row cannot run:
+  `it depends on "<name>", which is in a skip folder` (or `in the Trash`). The folders above a step are read through the new
+  `ScopeSource.nodeOf`. Because the check is part of the scope, Run's fresh scope refuses such a row too. Each row's check keeps
+  one set of the dependencies it has looked at, so a shared one is looked at once, not once per path (a diamond of 25 levels of
+  two was 67 million visits); the current path still ends a cycle. It stops where the chain does: a step deeper than
+  `MAX_CHAIN_DEPTH` makes the row unable to run (`its chain of dependencies is deeper than 16 steps`), since the chain would
+  refuse it at Run. The picked folder itself is listed even when it is named `skip`; its entries' dependencies inside it count
+  as in a skip folder.
+- **The memory** (`folderRunMemory.ts`, pure). One `globalState` key, `credSshManager.folderRunPicks`, on this computer only:
+  - It is never synced and never in the vault.
+  - It holds a pair per (account, folder, search), with the search kept as a SHA-256 of its split terms, and the ids listed with
+    1 or 0 for ticked.
+  - It is bounded at 200 pairs and 5,000 rows, pruned of signed-out accounts and gone folders first.
+  - `openState` restores a remembered tick only for a line approved on this machine (D10) and marks an id not listed last time as
+    new; `rowView` applies D10 once more. A row whose line is not approved comes back unticked and opens when ticked (D11).
+  - A remembered tick is read as an own property only (`tickIn`), since an id such as `constructor` arrives by sync.
+  - The memory is written at Run only (`afterRun`), never when the page is shown and never at Cancel, so a new row stays green
+    until a Run (the owner's rule; the CodeRabbit review of #469). `afterRun` sets the pair to exactly the listed ids: a ticked
+    row 1; a row shown ticked and now unticked 0; any other row (it cannot run, or its line is not approved here, so it was
+    shown unticked) keeps its remembered tick for the approval. A failed write is logged, warned once per picker, and never
+    stops a run.
+- **The page** (`folderRunPickerPage.ts`, pure). It is one HTML string:
+  - a CSP of `default-src 'none'; base-uri 'none'; form-action 'none'`, with the one `<style>` and the one script by nonce
+    only. There is no inline style: the zoom is the body's rule inside the nonced style;
+  - every shown text, and the panel's title, through `escapeHtml(pickerVisible(…))`. `pickerVisible` is `escapeControl` plus
+    every format character, every space separator but U+0020, the blank fillers, the combining grapheme joiner and the variation
+    selectors, each written as `\uXXXX`, so a folder named `skip` plus a zero width is seen to differ from `skip`;
+  - the script calls `keepOpen` for every tick at its start, so a ticked row whose line is not approved is open from the first
+    frame;
+  - rows as collapsed `<details>` with the line in a `<pre>`, a checkbox only on a row that can run, and the open, `new` and
+    `not approved` marks.
+
+  The script sends only `{type:'run', rows:[indices], closing}`, `cancel` or `zoom`. `readPickerMessage` drops anything else: a
+  foreign key, an index out of range or repeated, or one naming a row that cannot run.
+- **The panel** (`folderRunPicker.ts`). One picker per window: a second click disposes the first. It uses `FORM_WEBVIEW_OPTIONS`,
+  and its own registry is hooked to `closeFormsOnLock`, never `formPanels`, so a lock closes it. A sign-out locks nothing, so the
+  storage's whole-profile change (`onDidChangeProfile`, as `forgetPinsOnLockOrSignOut` hears it) closes it too. The html is
+  written once. A message after the panel closed, or after the one Run, acts on nothing.
+- **The road at Run** (`commands/folderRunCommand.ts`). `runPicked` reads the folder again, builds the scope again, and
+  `pickedRows` holds each chosen index against its fresh row by a fingerprint (D12). The fingerprint is the name, line, label,
+  parent id and path; the SSH link's entry id, name, line and remote argument; and `terminalOs`, `runDependencies` and
+  `dependsOn`. A `RunGate` is taken at the press of Run, before the first await: it hears `vaultKeys.onDidLock`, so a lock that
+  an unlock undid while the run waited still counts, and it checks that the account is signed in and the folder is still a
+  Terminal folder out of the Trash. It is read after the memory's await, after the trust write (before the chain starts), after
+  the chain, and last right before `typeAll`; a stop warns `lockedBeforeTyping` or `goneBeforeTyping` and types none of the
+  picked lines. The chain hears it too, as `personStop` on `DependencyRunRequest` (`dependencyRunHost.ts`): read where an
+  agent's `startGate` is, after the approval and before each step is handed to the shell, it stops the chain quietly, changes no
+  question's kind and never throws; a step already typed is the shell's. After the trust write, `chainsCheckedAgain`
+  (`folderRunList.ts`) runs the `skip` check once more on what storage holds then: a row whose chain now reaches `skip` or the
+  Trash is not typed, with its reason, and its dependencies are not asked for.
+  - A row gone from the scope is not typed (`it is no longer under this folder`), and the report names it.
+  - So is one refused now (its reason) and one whose fingerprint changed (`it changed while the picker was open`).
+  - The rest go to `runChosen`, today's launcher: trust, chain, re-check, the SSH preparation and the send are unchanged.
+  - Terminals are recorded under each row's own parent.
+
+```mermaid
+flowchart TD
+  A[Arrow on a Terminal folder] --> B[folderRunScope + listedRows<br/>subfolders, skip, search]
+  B -->|over a bound or nothing to pick| N[Warning or notice, no page]
+  B --> C[openState: memory + D10 approval]
+  C --> D[showPicker: CSP + nonce page<br/>own lock registry]
+  D -->|cancel, close, lock| X[Nothing typed, nothing written]
+  D -->|run: indices only| R[readPickerMessage]
+  R --> G[RunGate: lock watch from Run]
+  G --> M2[afterRun write, the only one]
+  M2 --> F[runPicked: folder and scope read again]
+  F --> P[pickedRows: fingerprint per chosen row]
+  P -->|gone, refused or changed| NR[Not typed, named in the report]
+  P -->|same as shown| T[trust write]
+  T -->|gate: locked, signed out, folder gone| S[Nothing typed, warned]
+  T --> K[chainsCheckedAgain: skip and Trash on live storage]
+  K -->|reaches skip or the Trash| NR
+  K --> L[chain with personStop, then gate, SSH, gate, send]
+```
 
 **The composer for a Terminal entry that runs over SSH (`remoteLaunch.ts`, E1.S2 of `PLAN_terminal_command_over_ssh.md`).** One
 pure module (no `vscode`) is the road from an entry and its `sshEntityId` link to a launch: `sshLinkOf(entry, lookup)` answers
@@ -3169,6 +3263,11 @@ the box puts `before` back only if the tree's filter is still the term the box i
 tree's filter resyncs that box in place (`reshow`: its text and its Escape baseline become the
 current filter, same instance), while Enter applies the box's text when the tree does not hold it —
 so what the box shows is always what Enter confirms.
+
+Which children a filtered row draws is ONE function, `shownChildren` in `treeSearch.ts` (#463, S1): a folder that matched by its
+own name opens in full, otherwise only the matching children and the folders that lead to one. `getChildren` draws with it, and
+`shownChildrenOf` on the provider hands the same answer to the folder run picker, so the picker lists exactly what the tree shows
+for the search.
 
 ### One notification for locked vaults (0.55.0)
 

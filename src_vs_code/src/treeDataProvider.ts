@@ -15,10 +15,8 @@ import {
   FilterMemo,
   NodeJudge,
   accountMatches,
-  filterChildren,
-  matchesTerms,
-  nodeHaystack,
   searchTerms,
+  shownChildren,
 } from './treeSearch';
 import { entityKey } from './entityFlags';
 import { waitingHint } from './rotationWaiting';
@@ -284,6 +282,11 @@ export class CredTreeDataProvider
     return buildJudge(this.query, accountId, this.storage, this.hasCliAlias);
   }
 
+  /** The nodes the filtered tree shows under `parent` (`null`: the root), as `getChildren` draws them; the folder run's picker reads it. */
+  shownChildrenOf(accountId: string, parent: TreeNode | null): readonly TreeNode[] {
+    return shownChildren(this.storage, accountId, parent, this.judge(accountId), this.terms(), this.filterMemo);
+  }
+
   /** The filter row — built in providerSearch.ts, which owns everything about the query. */
   private searchItem(): vscode.TreeItem {
     return searchRowFor(this.query, this.storage, this.filterMemo, (id) => this.judge(id));
@@ -447,19 +450,9 @@ export class CredTreeDataProvider
         : revisions;
     }
     const accountId = element.kind === 'account' ? element.account.accountId : element.accountId;
-    const parentId = element.kind === 'account' ? null : element.node.id;
-    // A folder that matched by its own NAME opens in full: the answer to "show me
-    // Passwords" is its contents, not an empty folder.
-    const parentMatched =
-      element.kind === 'node' && matchesTerms(nodeHaystack(element.node), terms);
-    const children: TreeElement[] = filterChildren(
-      this.storage,
-      accountId,
-      parentId,
-      this.judge(accountId),
-      parentMatched,
-      this.filterMemo,
-    ).map((node) => ({ kind: 'node' as const, accountId, node }));
+    // A folder that matched by its own NAME opens in full (`shownChildren`, the one copy of the rule).
+    const children: TreeElement[] = this.shownChildrenOf(accountId, element.kind === 'account' ? null : element.node)
+      .map((node) => ({ kind: 'node' as const, accountId, node }));
     // The corporate sections — the deployment, then the people on it. Each account carries ITS OWN
     // team (the people on its NAS folder), and only an administrator gets a Server section.
     if (element.kind === 'account') {

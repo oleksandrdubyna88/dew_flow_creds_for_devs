@@ -48,7 +48,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Keyboard and orientation** | `Ctrl+Alt+P` jumps to any credential by name, plus filter, copy, connect and lock bindings, a walkthrough, and a status-bar item that says whether the vault is open or locked |
 | **VPN** | OpenVPN / WireGuard / IKEv2 / L2TP / other, with host, login, port and a key or certificate. The config file is a secret like any other; *Start VPN* / *Stop VPN* bring the tunnel up and down through the OS's own elevation prompt |
 | **Databases** | postgres / mysql / mssql / mongodb, entered as a connection string **or** as fields that rebuild it in the right dialect. *Open in DB Extension* hands the connection to Database Client, MongoDB for VS Code or the SQL Server extension |
-| **Terminal commands** | `aws sso login --sso-session OD-org` is unfindable in shell history a week later, and the part you forgot is never the verb. So each argument is a **row** with its own note and a tick to keep a flag without using it. *Run in Terminal*, *Run All in Folder* for a whole Terminal folder, *Copy Command*, *Show Command and Notes* |
+| **Terminal commands** | `aws sso login --sso-session OD-org` is unfindable in shell history a week later, and the part you forgot is never the verb. So each argument is a **row** with its own note and a tick to keep a flag without using it. *Run in Terminal*, *Run in Folder…* to pick from a whole Terminal folder, *Copy Command*, *Show Command and Notes* |
 | **Plain credentials** | Anything that is just a login and a password — plus a **login** and a **URL** stored encrypted like the password and shown in clear on the card — with notes that live in the keychain rather than in plaintext metadata |
 | **Attachments** | Every entity can carry one encrypted **file** (PDF, Office, text, archives — the executable family is refused, double extensions included) and one encrypted **image**, 4 MB each, shown as a zoomable preview |
 | **Environment variables** | Export a secret field into every new integrated terminal under a name you choose. The **name** syncs; the value is written only from the local keychain, so a binding arriving by sync is a name waiting for a value, never a secret in transit. A `✓?` button echoes it in a fresh terminal so you *see* it |
@@ -254,7 +254,7 @@ removed and reordered, and a live preview shows exactly what will run.
   system's own shell does otherwise; on another system it is refused. *Not set* keeps your default
   terminal, exactly as before.
 - **Runs over SSH** can name one of your SSH entries; it starts on *— Do not use —*. With one chosen,
-  *Run in Terminal*, a VPN's *Started by*, *Run All in Folder* and a dependency chain connect with that
+  *Run in Terminal*, a VPN's *Started by*, *Run in Folder…* and a dependency chain connect with that
   entry — its key or password, its pinned host key, its jump host — and run the line there; *Runs on*
   then names the server's system. *Run with Secrets* runs it there too, from a local window, and so does an
   agent's run — but only when the SSH entry itself is *Usable by agents*; otherwise the agent is refused with one sentence and
@@ -278,26 +278,33 @@ is the one you see, approve and run, so a rename asks again. Only a name of lett
 sync or share can become shell syntax; any other name, one with a space included, is refused with
 the reason and the line does not run. To keep a literal `{name}`, write `{na''me}` — in bash, outside double quotes.
 
-**Run All in Folder** is the same green ▶ on a folder of type *Terminal command*, beside its `+` and
-in its menu: one click types the line of each entry directly in the folder, each into a new terminal
-of its own. Subfolders are not run. It always asks first, listing every line in order, with `(new)`
-on one not approved before on this machine, not one never run (approving saves trust before the
-chain, so a line whose chain you then decline loses `(new)`), and the reason beside each entry that will not run. **Run** leaves
-alone an entry whose terminal is already open; **Close Open Terminals and Run**, offered when any is
-open, closes those terminals and types their lines too. Closing ends whatever runs there; a tmux
-client only detaches, and its session goes on. The lines do not wait for each other: something that
-has to finish first goes outside the folder, under *Depends on*, and a dependency that never exits
-holds the whole run. One question shows at most 32 lines and 4000 characters, because it has to show
-every line in full, so a bigger folder is asked in parts (`part 1 of 4`): nothing is typed until every
-part is accepted, the run is chosen on the last part, and *Cancel* on any part types nothing. A run takes
-at most 99 parts: a folder that needs more is refused before the first question, so move some entries into a
-subfolder. A line too
-long for any one question is not run, and the question names it. An entry whose name holds a control
-character is not run. A line set to run over SSH is shown as the
-`ssh … -- user@host '<line>'` it runs. After the question and the dependencies, each such entry connects in
-turn, in the folder's order, and only then is anything typed: cancelling one of its questions types nothing
-at all, and an entry whose SSH entry or jump host changed while the question was open is not typed — run
-the folder again.
+**Run in Folder…** is the same green ▶ on a folder of type *Terminal command*, beside its `+` and
+in its menu. It opens a picker: every Terminal entry of the folder and of its subfolders, at any depth,
+in the order of the fully expanded tree. A subfolder named exactly `skip` is left out with everything in
+it, and nothing in it runs, not even as a dependency: an entry whose *Depends on* chain would run something
+there, or in the Trash, cannot be ticked. A name that only looks like `skip` (an invisible character, another
+kind of space) is an ordinary folder, and the picker writes that character out as a code. While the tree's search box holds a search, only the entries the tree shows for it are listed. Tick
+the sessions to start (*Check all*, *Uncheck all*) and press **Run**. The ticks are remembered on this
+computer, per folder and search, at **Run** only, and are not synced; a row that was not there at the last
+**Run** is marked green and *new* until the next **Run** (*Cancel* saves nothing). Every row is collapsed until you open it or press *Expand all*; a line not approved for its
+entry on this machine comes back unticked, marked *not approved*, and opens itself when ticked, so you
+read it before it runs. An entry that cannot run (no command, a refused name, a name holding a control
+character, `{config}`, a *Runs on* this window cannot serve, two terminals sharing one name) is listed
+without a checkbox, with the reason. A line set to run over SSH is shown as the
+`ssh … -- user@host '<line>'` it runs. At **Run** each ticked entry is read again: one changed, moved,
+deleted or trashed while the picker was open is not typed, and the report names it. A lock after **Run**,
+even one undone at once, a sign-out, or the folder trashed meanwhile types none of the ticked lines, and no
+dependency step starts after it (a step already typed is not taken back). A dependency moved into a `skip`
+folder or the Trash after **Run** stops its entry before the dependencies start. **Run** leaves alone
+an entry whose terminal is already open; **Close Open Terminals and Run**, offered when a listed entry has
+one open, closes the terminals of the ticked entries and types their lines too. Closing ends whatever runs
+there; a tmux client only detaches, and its session goes on. The lines do not wait for each other:
+something that has to finish first goes outside the folder, under *Depends on*, and a dependency that never
+exits holds the whole run. After the dependencies, each ticked entry set to run over SSH connects in turn,
+in the list's order, and only then is anything typed: cancelling one of its questions types nothing at all,
+and an entry whose SSH entry or jump host changed meanwhile is not typed — run the folder again. The
+question in parts of earlier versions is gone: a list of more than 2000 entries opens no picker, so narrow
+the search or run a subfolder.
 
 For tmux sessions: `tmux new -A -s {name}` attaches to the session or creates it, so the entry still
 works after the machine has rebooted; `tmux attach -t '={name}'` matches the name exactly, because a
@@ -1309,7 +1316,7 @@ also on the right-click menu where it applies.
   Passphrase… · Health Report · Import from ~/.ssh/config or another manager…
 - **VPN** — Start VPN · Stop VPN · Save VPN Config As…
 - **Databases** — Open in DB Extension · Copy Connection String
-- **Terminal commands** — Run in Terminal · Run All in Folder (on a terminal folder's row) · Copy Command · Show Command and Notes
+- **Terminal commands** — Run in Terminal · Run in Folder… (on a terminal folder's row) · Copy Command · Show Command and Notes
 - **Scripts** — Run Script
 - **Agents** — Share with Claude Code…
 - **Sharing** — Share with… · Create Entity for… · Accept… · Decline · Accept All from Sender… ·

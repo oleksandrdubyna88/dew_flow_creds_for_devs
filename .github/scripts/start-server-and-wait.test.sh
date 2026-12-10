@@ -18,9 +18,12 @@
 #   g. the wait is interrupted (TERM)   → the script stops the server it started before it goes (code round 1);
 #   h. accepts and never answers        → no probe outlives the deadline: FAIL within it, not 5 s later (round 1);
 #   i. the start line (on c's run)      → names the program, never its arguments, which may carry a secret (round 1);
-#   j. no START_SERVER_LOG, no RUNNER_TEMP → the log is in an owned, claimed, kept folder, never a loose file (E2.4.S2).
+#   j. no START_SERVER_LOG, no RUNNER_TEMP → the log is in an owned, claimed, kept folder, never a loose file (E2.4.S2);
+#   k. the wall clock steps BACK 100 ms at every read (a `date` shim on PATH) → the deadline still holds, because the
+#      script measures elapsed time on the monotonic clock of lib/clock.sh, never on `date` (issue #471).
 # START_SERVER_SCRIPT points the cases at another implementation — how the old inline loop was shown to pass (a).
-# Needs bash, node, curl and GNU date. Its scratch folder is an owned folder (lib/owned.sh); the helper's exit trap
+# Elapsed time in THIS test is read from the same monotonic clock (lib/clock.sh): a wall clock that steps made check d see
+# 3968 ms on a 4 s deadline (#471). Needs bash, node, curl and GNU date (the shim of case k wraps it). Its scratch folder is an owned folder (lib/owned.sh); the helper's exit trap
 # runs `cleanup`, which stops every pid this test recorded (only those — never anything by name), and then removes the
 # folder and its claim, however the test ends. Under Git Bash (Windows) the helper needs Node and the shared rules mount.
 set -euo pipefail
@@ -69,7 +72,10 @@ EOF
 free_port() {
   node -e "const s=require('node:net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();});"
 }
-now_ms() { date +%s%3N; }
+# The monotonic millisecond clock of the scripts (issue #471); only differences of two reads mean anything.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/clock.sh
+source "$here/lib/clock.sh"
 alive() {
   local candidate="$1"
   [[ -n "$candidate" ]] && kill -0 "$candidate" 2> /dev/null
@@ -262,6 +268,41 @@ if want j; then
   fi
   if [[ "$ok" == no ]]; then echo "     the root holds: [$entries]; the claim reads: [$record]"; fi
   verdict 'j. with no START_SERVER_LOG the log is in an owned folder with a claim, kept for a sweep' "$ok"
+fi
+
+# k. A wall clock that steps back (a time sync on the runner, #471): a `date` on PATH answers every `+%s%3N` read 100 ms
+# earlier than the one before. The script must still give up when the DEADLINE has passed on the real clock — if it
+# measured elapsed time with `date` it would see the deadline recede by 100 ms at every read and wait about twice as long.
+# The shim resolves the real `date` ONCE, here at install, outside its own folder, by real path, and bakes it in
+# (common/test-runner-bounds.md); it never looks `date` up at run time, so it cannot find itself.
+if want k; then
+  shim="$work/shim-k"
+  mkdir "$shim"
+  real_date="$(command -v date)"
+  [[ -n "$real_date" && "$(cd "$(dirname "$real_date")" && pwd -P)" != "$(cd "$shim" && pwd -P)" ]] || { echo "no real date to wrap"; exit 1; }
+  cat > "$shim/date" <<SHIM
+#!/usr/bin/env bash
+if [[ "\$*" == '+%s%3N' ]]; then
+  n=\$(( \$(cat "$shim/reads" 2> /dev/null || echo 0) + 1 ))
+  echo "\$n" > "$shim/reads"
+  echo \$(( \$("$real_date" +%s%3N) - 100 * n ))
+else
+  exec "$real_date" "\$@"
+fi
+SHIM
+  chmod +x "$shim/date"
+  port="$(free_port)"
+  : > "$work/output"
+  began="$(now_ms)"
+  code=0
+  PATH="$shim:$PATH" GITHUB_OUTPUT="$work/output" START_SERVER_LOG="$work/server-stepping.log" START_SERVER_POLL_SECONDS=0.5 \
+    bash "$start" "http://127.0.0.1:$port/api/health" 3 -- node "$fake" error "$port" > "$work/run.log" 2>&1 || code=$?
+  ms=$(($(now_ms) - began))
+  ok=no
+  if [[ "$code" -eq 1 && "$ms" -ge 3000 && "$ms" -le 4500 ]] \
+    && says "did not answer 2xx on http://127.0.0.1:$port/api/health within 3 s (last answer: 500)"; then ok=yes; fi
+  if [[ "$ok" == no ]]; then echo "     it took $ms ms on the monotonic clock (3000 to 4500 expected), exit $code"; fi
+  verdict 'k. a wall clock that steps back at every read does not move the deadline' "$ok"
 fi
 
 if [[ "$failures" -eq 0 ]]; then

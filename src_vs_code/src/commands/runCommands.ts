@@ -23,7 +23,7 @@ import { trackTerminalActivity } from '../terminalActivityTracker';
 import { commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
 import { DependencyRunRequest, dependencyRequest, runDependenciesFirst, withSshSteps } from '../dependencyRunHost';
-import { EntityMetadata } from '../types';
+import { EntityMetadata, TreeNode } from '../types';
 import { processProbe } from '../programLookup';
 import { entryShell, hasOs, osMismatch, quoteFor, shellFamily, windowKind } from '../hostShell';
 import { RemotePlan, SecretsLaunch, SshLink, maskedOverSshBanner, newSecretsNonce, planLaunch, secretsLaunch, secretsLocalOnly, secretsRemoteLine, secretsStdin, sshLinkOf, sshLinkRefusal, trustLineFor } from '../remoteLaunch';
@@ -46,6 +46,14 @@ export interface RunCommandsHost {
    * refused. Only the person's roads hold it; the agent's calls keep E1's refusal (E2-D2).
    */
   readonly sshRoad: SshRoad;
+  /**
+   * The tree as the person sees it (#463): the search typed in its box, and a folder's children as the filtered tree draws
+   * them (`TreeDataProvider.shownChildrenOf`). The folder run picker lists what the tree shows, by the tree's own rule.
+   */
+  readonly shownTree: {
+    query(): string;
+    childrenOf(accountId: string, parent: TreeNode | null): readonly TreeNode[];
+  };
 }
 
 /**

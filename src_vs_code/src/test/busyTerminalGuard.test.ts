@@ -205,7 +205,8 @@ test('a_sub_shell_signature_keeps_asking_for_the_terminals_life', async () => {
 test('the_tracker_is_registered_through_registerRunCommands_and_disposes', async () => {
   const aw = arrow({ preopened: [A] });
   armed(aw);
-  assert.equal(aw.subscriptions.length, 1);
+  // The tracker, then the folder run picker's two hooks (#463), which close the picker on a lock and on a sign-out.
+  assert.equal(aw.subscriptions.length, 3);
   const tracker = aw.subscriptions[0] as { dispose?: unknown };
   assert.equal(typeof tracker.dispose, 'function');
   (tracker as { dispose(): void }).dispose();

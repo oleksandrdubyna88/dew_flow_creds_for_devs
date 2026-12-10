@@ -124,6 +124,12 @@ jobs:
       - name: Self-test the shell helper
         run: |
           if [ "$RUNNER_OS" = macOS ]; then /bin/bash .github/scripts/lib/owned.test.sh; else bash .github/scripts/lib/owned.test.sh; fi
+      # #471: the monotonic clock behind every elapsed-time measure of the scripts (start-server-and-wait.sh, mcp-listen-smoke.sh),
+      # on the three operating systems: /proc/uptime on Linux and Git Bash, python3 or perl on macOS. It also scans every script
+      # and workflow for a wall-clock read of elapsed time.
+      - name: Self-test the monotonic clock helper
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then /bin/bash .github/scripts/lib/clock.test.sh; else bash .github/scripts/lib/clock.test.sh; fi
       # The three test projects are built by name: the solution file does not carry all of them, and
       # a project the solution never built is a runner executable that does not exist — which is how
       # this job's first run failed on `No such file or directory`.

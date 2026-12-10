@@ -1,6 +1,8 @@
 # PLAN — Run on a terminal folder asks in pages instead of refusing
 
 > Status: **IMPLEMENTED, 2026-12-05**, on `fix/folder-run-pages`; deviations and what is open: § Delivery and deviations.
+>
+> Superseded by [PLAN_folder_run_picker.md](../todo/PLAN_folder_run_picker.md) (#463, D15): the question in parts and `folderRunPages.ts` were removed; the picker replaces them.
 
 Scope: `folderRun.ts`, the new pure `folderRunPages.ts`, `commands/folderRunCommand.ts`, their tests, the help in five languages, the
 extension README, `research/module_extension.md`, `research/module_tests.md`, the CHANGELOG. Issue #430. Parent design:
