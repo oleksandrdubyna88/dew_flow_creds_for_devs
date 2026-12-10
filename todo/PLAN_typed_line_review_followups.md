@@ -105,3 +105,19 @@ Also found: `npm run lint` (a CI gate) failed on 34 functions added by earlier c
 - Merged origin/main (extension 1.27.0 released): one conflict, in the CHANGELOG, where main moved the old Unreleased entries under 1.27.0 and this branch's block had landed in that released section. Both kept; this branch's block now stands under a new Unreleased.
 - No new `eslint-disable`: 34 functions split (complexity 4 limit); the POSIX scan moved to `posixRefScan.ts`; `programLookup` takes `exists` and `env` as optional parameters resolved in helpers. Behaviour is pinned by the same tests (the quoting and pty tests unchanged).
 - The two `sshUseActions` tests about the agent socket now remove `SSH_AUTH_SOCK` from the process environment themselves (and put it back); the suite passes with the variable set and unset.
+
+## The eight CodeRabbit threads on #467 (2026-12-10)
+
+Each was read against the code, found real, written as a red test first, then fixed on the one road in. Sweep method: grep of every caller of the changed function, plus the road-scan tests (`shellQuotingRoadScan`, `launchRoadScan`, the prompt ledger), which stayed green.
+
+| thread | file | fix | red test |
+|---|---|---|---|
+| 1 `AnWgU` | `chainShell.ts` | a WSL chain with an ssh step and any other step is refused (one terminal cannot be both `/bin/sh` and the step's own shell); the only caller of `chainShellOf` is `dependencyRunHost` | T27 in `sshRoadChain.test.ts` |
+| 2 `AnWgd`, `AnWhL` | `envApply.ts` | `settleReadings` passes the field to `exposeEnv`; a refused name is cleared and said, not reported written; sweep: the other callers of `exposeEnv` all pass a field | T21 in `envApply.test.ts` |
+| 3 `AnWgo` | `envCollectionSweep.ts` | `namesToSweep` judges a bound name by the field that binds it (`boundFieldsOf`); the activation sweep runs again with the stored entries (`sweepAgainstStoredBindings`) | T22 in `recheckRoads.test.ts` |
+| 4 `AnWgu` | `posixRefScan.ts` | `case` or a `)` in `${…}` inside `$( )` cannot be followed: refused before any read when a reference is present | T23 in `runPlanQuoting.test.ts` |
+| 5 `AnWg3` | `remoteLaunch.ts` | Copy Command copies `sshLineOf`, not the trust line; the approval text is built on it; sweep: every `trustLineFor` caller is a dialog or a fingerprint | T26 in `remoteLaunch.test.ts` |
+| 6 `AnWg9` | `runPlan.ts` | `shimValueRefusal` sees the whole joined line and refuses a line that starts more than one program; both reference roads (`runCommands`, `bridgedRun`) pass the joined line | T25 in `recheckRoads.test.ts` |
+| 7 `AnWhD` | `runPlan.ts` | `joinedLine` first; `commandReaderRefusal` and `buildCommandLineWithRefs` work on that one text | T24 in `runPlanQuoting.test.ts` |
+
+Red evidence: T21, T23, T24 and T27 failed before their fix as written; T22, T25 and T26 failed with only the behaviour hunk reverted and the tests kept (`red5.sh`). Merged origin/main again (the folder run picker): both sides kept.
