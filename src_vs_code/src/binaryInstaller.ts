@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
+import * as path from 'node:path';
 import {
   CredsAction,
   CredsProduct,
@@ -144,13 +145,28 @@ async function download(
     await extract(archive, scratch);
 
     const extracted = vscode.Uri.joinPath(scratch, ...entryPathIn(product, rid, version).split('/'));
-    const target = binaryPath(host, product, rid);
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(host.storage, 'bin'));
-    await vscode.workspace.fs.copy(extracted, target, { overwrite: true });
-    await makeExecutable(target.fsPath);
-    return target;
+    return await placed(extracted, binaryPath(host, product, rid));
   } finally {
     await vscode.workspace.fs.delete(scratch, { recursive: true, useTrash: false });
+  }
+}
+
+/**
+ * The new file in place of the old one only when it is complete and executable: copied beside the target, made executable there, then renamed over
+ * it, so a failed `chmod` or copy leaves the old install working (and recorded as the version it was; CodeRabbit thread CVGIS). The staged copy goes
+ * either way.
+ */
+async function placed(extracted: vscode.Uri, target: vscode.Uri): Promise<vscode.Uri> {
+  const staged = vscode.Uri.joinPath(target, '..', `.installing-${path.basename(target.fsPath)}`);
+  await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(target, '..'));
+  try {
+    await vscode.workspace.fs.copy(extracted, staged, { overwrite: true });
+    await makeExecutable(staged.fsPath);
+    await vscode.workspace.fs.rename(staged, target, { overwrite: true });
+    return target;
+  } catch (error) {
+    await vscode.workspace.fs.delete(staged, { useTrash: false }).then(undefined, () => undefined); // the staged copy may not exist; the install's own error is the one to report
+    throw error;
   }
 }
 
