@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
-import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, whyNoLine } from './sshCommand';
+import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, sshTargetKey, whyNoLine } from './sshCommand';
 import { SessionRequest, sessionRemoteCommand } from './sshSessionCommand';
 import { composedShellPath } from './pinnedTerminal';
 import { claimSshTerminal, isSshTerminalOf, openedForTarget } from './sshTerminalOwners';
@@ -44,7 +44,7 @@ export function openSshTerminal(
   place: SshTerminalPlace = { title: sshTerminalTitle(entryTerminalKey(entity.name, undefined)), accountId: '' },
 ): vscode.Terminal | undefined {
   const command = buildSshCommand(entity, platform, options);
-  const target = describeSshTarget(entity);
+  const target = sshTargetKey(entity);
   if (command === undefined || target === undefined) {
     void vscode.window.showWarningMessage(whyNoLine(entity, platform, options));
     return undefined;
@@ -89,9 +89,9 @@ export function sessionTerminalCwd(platform: NodeJS.Platform, hostPlatform: Node
   return platform !== 'win32' && hostPlatform === 'win32' ? '/' : home;
 }
 
-/** The target a tab is opened with and found by: `describeSshTarget`, or empty for an entry with no host (a call that opens nothing). */
+/** The target a tab is opened with and found by: `sshTargetKey`, or empty for an entry with no host (a call that opens nothing). */
 function targetOf(entity: EntityMetadata): string {
-  return describeSshTarget(entity) ?? '';
+  return sshTargetKey(entity) ?? '';
 }
 
 /** The live terminal of this account, entry, session and target, or nothing: an ended terminal and a tab of another target are never it. */

@@ -214,12 +214,25 @@ test('the patterns count a quoting line added to a source file (they find the ne
 // side: between the argv composer's first line and the next function after it there is no quoter call, no quote escaper and no
 // shell template. The first assertion proves the slice is the composer and is not empty (a scan that cuts nothing passes forever).
 
-test('the argv composer holds no quoter call, no quote escaper and no shell template', () => {
-  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8');
+/** The argv composer of `sshCommand.ts`: from its interface to the next block, or nothing when the text has no such place. */
+function argvComposerOf(source: string): string | undefined {
+  const text = source.replaceAll('\r\n', '\n'); // a checkout with core.autocrlf=true has CRLF, and the boundary below has LF
   const from = text.indexOf('export interface SshArgvOptions');
   const to = text.indexOf('/**\n * Open (or reuse) the terminal');
-  assert.ok(from > 0 && to > from, 'the argv composer was not found between its interface and the next block');
-  const composer = text.slice(from, to);
+  return from > 0 && to > from ? text.slice(from, to) : undefined;
+}
+
+test('the argv composer is found in the text of a checkout with CRLF line ends too (core.autocrlf=true)', () => {
+  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8').replaceAll('\r\n', '\n');
+  assert.ok(argvComposerOf(text) !== undefined, 'the fixture: the LF text holds the composer');
+
+  assert.ok(argvComposerOf(text.replaceAll('\n', '\r\n')) !== undefined, 'the boundary was not found in a CRLF text');
+});
+
+test('the argv composer holds no quoter call, no quote escaper and no shell template', () => {
+  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8');
+  const composer = argvComposerOf(text);
+  assert.ok(composer !== undefined, 'the argv composer was not found between its interface and the next block');
   assert.ok(composer.includes('export function buildSshArgv') && composer.includes("'-i', entity.sshKeyPath"), 'the slice is the composer');
   for (const [name, pattern] of [['quoter', QUOTER_CALLS], ['escaper', QUOTE_ESCAPERS], ['template', SHELL_TEMPLATES]] as const) {
     assert.deepEqual(foundIn('sshCommand.ts', composer, pattern), [], `a ${name} in the argv composer: a quote added there is part of the value`);

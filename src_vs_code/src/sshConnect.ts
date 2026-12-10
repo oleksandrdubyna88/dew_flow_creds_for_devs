@@ -3,7 +3,7 @@ import { EntityMetadata } from './types';
 import { SshSessionParts, SshSessionTerminal, SshTerminalPlace, buildSshCommand, openSshSessionTerminal, openSshTerminal } from './terminalManager';
 import { claimSshTerminal, isSshTerminalOf, runOnePerIdentity } from './sshTerminalOwners';
 import { entryTerminalKeyOf, sshSessionLabel, sshTerminalTitle } from './terminalTitles';
-import { requestGone } from './requestLife';
+import { requestGone, untilGone } from './requestLife';
 import { SessionRequest, sessionEndedSentence } from './sshSessionCommand';
 import { withAcceptNew } from './sshCommand';
 import { composedShellPath } from './pinnedTerminal';
@@ -308,7 +308,9 @@ async function refuseAndOfferTheFix(
   if (requestGone(startGate)) {
     return false;
   }
-  const action = await askAndPick(refusalFor(reasons, refusalContext(remote)));
+  // Raced against the request's life: VS Code cannot take the modal down, but the turn of this session (`runOnePerIdentity`) must not
+  // last as long as a dialog nobody waits for. A late press is still read below, after the gate, as before.
+  const action = await untilGone(askAndPick(refusalFor(reasons, refusalContext(remote))), startGate);
   return action === undefined || requestGone(startGate) ? false : actOnRefusal(action, entity, remote, retry);
 }
 

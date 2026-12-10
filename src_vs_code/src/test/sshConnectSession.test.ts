@@ -382,3 +382,29 @@ test('the relay\'s socket path is carried by the ready session beside the prefix
   assert.equal(key.relaySocket, undefined);
   assert.equal(key.materializedKeyPath, local.materialised[0], 'a stored key wrote a file, and it is not the relay route');
 });
+
+test('a client that leaves while the refusal modal of its session call is open does not hold the next call of that session behind the modal', async () => {
+  // A WSL window with a stored key and no relay refuses a session call. The modal cannot be taken down, so the first call's turn
+  // used to last until the person closed it, and a second call for the same session (its cause of refusal mended meanwhile) waited
+  // behind a dialog that nobody was waiting for. The second call must start: its credential lookup is the first thing it does.
+  const gone = new AbortController();
+  let answer: (button: string | undefined) => void = () => undefined;
+  const modal = new Promise<string | undefined>((resolve) => {
+    answer = resolve;
+  });
+  const w = sessionWorld({ refusalAnswer: modal });
+  const first = w.mod.connectEntity(ACCOUNT_ID, entity(), connectWith([], { remote: WSL_NO_RELAY, startGate: gone.signal }));
+  await settle();
+  assert.equal(w.openers.length, 1, 'the first call reached its refusal');
+  assert.equal(w.warnings.length, 1, 'and its modal is open');
+
+  gone.abort();
+  const second = w.mod.connectEntity(ACCOUNT_ID, entity(), connectWith([], { remote: WSL_NO_RELAY }));
+  await settle();
+  const startedWhileTheModalIsOpen = w.openers.length;
+
+  answer(undefined);
+  assert.equal(await first, false, 'the first call is over: its client is gone');
+  await second;
+  assert.equal(startedWhileTheModalIsOpen, 2, 'the second call of the same session waited behind a modal that nobody was waiting for');
+});

@@ -109,6 +109,8 @@ export interface Parts {
   duringHostKey?: () => void;
   /** Runs while a refusal's modal is open, before the person's button is read (E4.S4). */
   duringRefusal?: () => void;
+  /** What the refusal's modal answers, when the person has not pressed anything yet: a promise a test settles itself. Absent = answered at once. */
+  refusalAnswer?: Promise<string | undefined>;
   /** Runs while the distribution is asked to translate a path — the last await before a late refusal (E4.S4). */
   duringTranslate?: () => void;
   /** More of the `vscode` stub, merged over the connect path's own (a test that loads a command module needs `workspace`). */
@@ -307,6 +309,9 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
         // The client can leave while the modal sits open; the person's button is read after that.
         parts.duringRefusal?.();
         // `chooseButton` presses the offered button, so the remedy-and-retry path is drivable.
+        if (parts.refusalAnswer !== undefined) {
+          return parts.refusalAnswer;
+        }
         return Promise.resolve(parts.chooseButton === true ? labels[0] : undefined);
       },
       showErrorMessage: (m: string): Promise<undefined> => {

@@ -22,7 +22,7 @@ const ownerOf = new WeakMap<object, string>();
 /** One string per identity. A JSON array is unambiguous whatever the three texts hold, so two identities never collide. */
 const ownerKey = (accountId: string, entryId: string, session: string | undefined): string => JSON.stringify([accountId, entryId, session ?? null]);
 
-/** The target (`describeSshTarget`: login, host, port) each terminal was opened with. An entry may be edited while its tab is open. */
+/** The target (`sshTargetKey`: login, host, port as one unambiguous text) each terminal was opened with. An entry may be edited while its tab is open. */
 const targetOf = new WeakMap<object, string>();
 
 /**

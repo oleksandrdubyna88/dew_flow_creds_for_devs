@@ -288,7 +288,8 @@ test('F2 the session terminal is transient: VS Code does not save its launch con
 
 test('F4 the session terminal starts in a folder the workspace does not control: home, and / for a WSL terminal of a Windows host', () => {
   const w = world();
-  w.mod.openSshSessionTerminal(entity(), parts(), place());
+  // The terminal's platform is this machine's: with the default 'linux' a Windows runner is a WSL terminal of a Windows host, whose folder is /.
+  w.mod.openSshSessionTerminal(entity(), parts({ platform: process.platform }), place());
   assert.equal(w.created[0].cwd, os.homedir());
 
   assert.equal(w.mod.sessionTerminalCwd('linux', 'win32', 'C:\\Users\\me'), '/', 'the terminal is in WSL and the host is Windows: a Windows home is no folder there');
@@ -338,6 +339,35 @@ test('F5 a plain Connect does not reuse a tab opened for another target either',
   const w = world();
   const first = w.mod.openSshTerminal(entity(), {}, 'linux', '', { title: 'Creds SSH: ops / prod', accountId: 'a1' });
   const again = w.mod.openSshTerminal(entity({ host: 'other.example.com' }), {}, 'linux', '', { title: 'Creds SSH: ops / prod', accountId: 'a1' });
+
+  assert.notEqual(again, first);
+  assert.equal(w.created.length, 2);
+});
+
+test('F5 two targets that print as the same text are two targets: an IPv6 host with a port is not the next host with the default port', () => {
+  const w = world();
+  const withPort = entity({ host: '2001:db8::1', port: 2222 });
+  const withoutPort = entity({ host: '2001:db8::1:2222' });
+  assert.equal(w.mod.describeSshTarget(withPort), w.mod.describeSshTarget(withoutPort), 'the fixture: both are accepted, and they print as one text');
+  assert.notEqual(w.mod.describeSshTarget(withPort), undefined);
+  const first = w.mod.openSshSessionTerminal(withPort, parts(), place());
+
+  const edited = w.mod.openSshSessionTerminal(withoutPort, parts(), place());
+  const again = w.mod.openSshSessionTerminal(withoutPort, parts(), place());
+
+  assert.ok(first !== undefined && edited !== undefined && again !== undefined);
+  assert.equal(edited.reused, false, 'the tab is still connected to the old address and port');
+  assert.notEqual(edited.terminal, first.terminal);
+  assert.equal(w.created.length, 2);
+  assert.equal(again.reused, true, 'and the new target is found again');
+});
+
+test('F5 and a plain Connect tells the same two targets apart', () => {
+  const w = world();
+  const at = { title: 'Creds SSH: ops / prod', accountId: 'a1' };
+  const first = w.mod.openSshTerminal(entity({ host: '2001:db8::1', port: 2222 }), {}, 'linux', '', at);
+
+  const again = w.mod.openSshTerminal(entity({ host: '2001:db8::1:2222' }), {}, 'linux', '', at);
 
   assert.notEqual(again, first);
   assert.equal(w.created.length, 2);

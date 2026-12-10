@@ -210,6 +210,15 @@ export function describeSshTarget(entity: EntityMetadata): string | undefined {
 }
 
 /**
+ * The one text a terminal is FOUND by for its target: the login, the host and the port words as three values of a JSON array, so no two
+ * targets share one. `describeSshTarget` is for people to read and is not a key: `deploy@2001:db8::1:2222` is a host with a port and also a
+ * host that ends in `:2222`, and the two reach different machines. `undefined` for a target no road would use.
+ */
+export function sshTargetKey(entity: EntityMetadata): string | undefined {
+  return isSafeSshTarget(entity) ? JSON.stringify([entity.user ?? '', entity.host, portWords(entity.port)]) : undefined;
+}
+
+/**
  * Whether the program is a Windows client: on win32 always, and from another platform a program that is an .exe or lives under `/mnt`
  * (the Windows client reached through WSL interop). A Windows client is started with ONE command-line text that the platform builds from the
  * words, and that text is split again by the client; a word with a double quote in it does not survive the round trip (F1 of the review of
