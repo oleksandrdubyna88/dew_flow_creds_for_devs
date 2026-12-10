@@ -22,7 +22,7 @@ function logFilesUnder(root) {
   if (fs.existsSync(root)) {
     walk(root, '');
   }
-  return found.sort();
+  return found.sort((left, right) => Number(left > right) - Number(left < right));
 }
 
 module.exports = { logFilesUnder };
