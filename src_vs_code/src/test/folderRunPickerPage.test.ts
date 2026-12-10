@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FolderRow } from '../folderRun';
+import { trustTextOf } from '../commandTrust';
+import { FolderRow, LineRow } from '../folderRun';
 import { ScopedRow } from '../folderRunList';
 import { READ_EACH_LINE } from '../dependencyRun';
 import {
@@ -405,4 +406,15 @@ test('a_row_ticked_when_the_page_opens_whose_line_is_not_approved_is_open_from_t
   const page = scriptPage([{ approved: false, ticked: true }, { approved: true, ticked: true }]);
   assert.equal(page.items[0].open, true);
   assert.equal(page.items[1].open, false);
+});
+
+// ---- code review of PR #467, third batch (CodeRabbit thread CVGIm) -----------------------------------------------------------------
+
+test('T43 the picker shows the system a local line is approved for: what Run records is what the person read', () => {
+  const entryOn = (terminalOs: string | undefined): ScopedRow => scoped('os', 'on-windows', { line: 'psql -h db', details: { id: 'os', name: 'on-windows', isSshEnabled: false, terminalOs } });
+  const shown = rowView(entryOn('windows'), { ticked: false, isNew: false }, false).text;
+  assert.equal(shown, trustTextOf({ line: 'psql -h db', terminalOs: 'windows' }), 'the picker shows exactly the text Run approves');
+  assert.match(shown, /^psql -h db\n\n--- creds: runs on: Windows$/);
+  assert.equal(rowView(entryOn(undefined), { ticked: false, isNew: false }, false).text, 'psql -h db', 'an entry that records no system shows its line as it always did');
+  assert.equal((entryOn('windows').row as LineRow).line, 'psql -h db', 'what is typed stays the line alone');
 });
