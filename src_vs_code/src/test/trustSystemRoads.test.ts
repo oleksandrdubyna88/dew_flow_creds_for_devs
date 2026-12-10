@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { after, test } from 'node:test';
-import { commandFingerprint, commandTrustText, isCommandTrusted, trustTextOf } from '../commandTrust';
+import { commandTrustText, isCommandTrusted, trustTextOf } from '../commandTrust';
 import { RemotePlan, planLaunch, shownTrustLine, sshLinkOf, trustLineFor } from '../remoteLaunch';
 import type { EntityMetadata } from '../types';
 import { arrowWorld } from './arrowWorld';
-import { L, folderModals, folderWorld, needing, session, step } from './folderWorld';
-import { memoryTrust, ownerChain, startVpn, world, hostOs } from './vpnWorld';
+import { L, folderWorld, needing, session, step } from './folderWorld';
+import { memoryTrust, ownerChain, seedTrusted, startVpn, world, hostOs } from './vpnWorld';
 import { cleanupScope } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -18,6 +18,9 @@ import { cleanupScope } from '../../scripts/lib/leftovers.cjs';
 
 const scope = cleanupScope();
 after(() => scope.close());
+
+/** The picker page's first row: its `data-approved` says whether the exact line, with its system, is approved here (D10). */
+const rowOf = (w: { panels: { html: string }[] }): string => w.panels[0].html.slice(w.panels[0].html.indexOf('data-row="0"'), w.panels[0].html.indexOf('</li>', w.panels[0].html.indexOf('data-row="0"')));
 
 const OTHER_OS = hostOs === 'linux' ? 'macos' : 'linux';
 
@@ -48,11 +51,11 @@ test('T9 folder run the line approved under another system is new again, and app
   const entry = session('a', { terminalOs: hostOs });
   const approvedBefore = folderWorld([entry], { trusted: [['a', commandTrustText(L('a'), hostOs)]] });
   await approvedBefore.click();
-  assert.doesNotMatch(folderModals(approvedBefore)[0], /\(new\)/, 'the same system: the approval holds');
+  assert.match(rowOf(approvedBefore), /data-approved="1"/, 'the same system: the approval holds');
 
   const changed = folderWorld([entry], { trusted: [['a', commandTrustText(L('a'), OTHER_OS)]] });
   await changed.click();
-  assert.match(folderModals(changed)[0], /\(new\) a:/, 'approved under another system: asked again');
+  assert.match(rowOf(changed), /data-approved="0"[\s\S]*not approved/, 'approved under another system: asked again');
   assert.equal(isCommandTrusted(changed.trust, 'a', commandTrustText(L('a'), hostOs)), true, 'approving records the system the entry records');
   assert.equal(isCommandTrusted(changed.trust, 'a', L('a')), false, 'and not the bare line');
 });
@@ -60,7 +63,7 @@ test('T9 folder run the line approved under another system is new again, and app
 test('T9 folder run an entry with no system keeps its old approval', async () => {
   const w = folderWorld([session('a')], { trusted: [['a', L('a')]] });
   await w.click();
-  assert.doesNotMatch(folderModals(w)[0], /\(new\)/);
+  assert.match(rowOf(w), /data-approved="1"/);
 });
 
 test('T9 chain a dependency step approved under another system asks again, and under the same one does not', async () => {
@@ -83,7 +86,7 @@ test('T9 launcher a VPN launcher approved under another system asks again', asyn
     const nodes = { start: { ...start, dependsOn: [], command: 'openvpn --config {config}' }, vpn: { ...vpn, dependsOn: [], runDependencies: false } };
     const line = 'openvpn --config {config}';
     if (approvedUnder !== undefined) {
-      await trust.update('trusted', [commandFingerprint('start', commandTrustText(line, approvedUnder))]);
+      seedTrusted(trust, [['start', commandTrustText(line, approvedUnder)]]);
     }
     const { dir } = await startVpn(scope, w, nodes, { trust });
     try {
