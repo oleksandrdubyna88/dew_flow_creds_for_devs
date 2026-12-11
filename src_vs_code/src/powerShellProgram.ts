@@ -40,6 +40,9 @@ const isQuote: Family = (ch) => isSingle(ch) || isDouble(ch);
 /** A separator, a pipe, a line break or a grouping outside quotes: another program may start there. */
 const SECOND_PROGRAM = /[;&|\r\n(){}`]/;
 
+/** Every character PowerShell takes for a line break (CR, LF, NEL, LS, PS). A line break ends a comment and a `--%` line, and starts a command; where one stands is not traced, so the line is refused. */
+const LINE_BREAK = /[\r\n\u0085\u2028\u2029]/;
+
 /** In a bare program word: what makes the name something other than the text (a quote, an expansion, a grouping, an operator, a comment). */
 const NOT_A_PLAIN_NAME = /[;&|(){}`$,<>@[\]\s\u2018-\u201F'"]|^#/;
 
@@ -117,9 +120,12 @@ function tokenAt(text: string): ProgramToken {
   return isQuote(text[0]) ? quotedToken(text) : bareToken(text);
 }
 
+/** A span whose text is the word: no expansion, no mixed pair, no line break. */
+const readExactly = (span: Span): boolean => span.exact && !LINE_BREAK.test(span.text);
+
 function quotedToken(text: string): ProgramToken {
   const span = spanAt(text, 0);
-  return span === undefined || !span.exact || !isGap(text[span.end]) ? { kind: 'ambiguous' } : { kind: 'word', word: span.text, rest: text.slice(span.end) };
+  return span !== undefined && readExactly(span) && isGap(text[span.end]) ? { kind: 'word', word: span.text, rest: text.slice(span.end) } : { kind: 'ambiguous' };
 }
 
 function bareToken(text: string): ProgramToken {
@@ -131,27 +137,50 @@ function bareToken(text: string): ProgramToken {
 // ---- what follows the program word -----------------------------------------------------------------------------------------------------
 
 /**
- * Whether the text after a program word may start another program: a `;`, a pipe, `&`, a line break, a grouping or a backtick OUTSIDE quotes, a
- * quoted span that runs code (`"$(…)"`), a here-string, or a quote that never closes. What stands inside a quoted argument is data (`--label 'a;b'`).
+ * Whether the text after a program word may start another program. FAIL CLOSED: a line break ANYWHERE (inside a quote too: where a comment or a
+ * `--%` line ends, and whether a quote opens, depends on it); a `;`, a pipe, `&`, a grouping or a backtick OUTSIDE quotes; `--%` (stop-parsing: the rest
+ * is read verbatim, so no quote after it opens) and `<#` (a block comment) outside quotes; a quoted span that runs code (`"$(…)"`), a here-string, a
+ * quote that never closes. A `#` that starts a comment outside quotes ends the scan: what follows is text, so its apostrophe opens nothing
+ * (code review of PR #467, CodeRabbit threads of 2026-12-11 on lines 152 and 154). What stands inside a quoted argument is data (`--label 'a;b'`).
  */
 export function startsAnotherProgram(rest: string): boolean {
+  if (LINE_BREAK.test(rest)) {
+    return true;
+  }
   let i = 0;
   while (i < rest.length) {
-    const next = stepOutside(rest, i);
-    if (next < 0) {
+    i = stepOutside(rest, i);
+    if (i < 0) {
       return true;
     }
-    i = next;
   }
   return false;
 }
 
-/** One step outside quotes: where the next starts, or -1 when another program may start here. */
+/** One step outside quotes: where the next starts (`rest.length` ends the scan), or -1 when another program may start here or the text cannot be followed. */
 function stepOutside(rest: string, i: number): number {
-  if (isQuote(rest[i])) {
-    return skipQuoted(rest, i);
+  return isQuote(rest[i]) ? skipQuoted(rest, i) : stepBare(rest, i);
+}
+
+function stepBare(rest: string, i: number): number {
+  if (SECOND_PROGRAM.test(rest[i]) || untraceableAt(rest, i)) {
+    return -1;
   }
-  return SECOND_PROGRAM.test(rest[i]) ? -1 : i + 1;
+  return rest[i] === '#' ? afterHash(rest, i) : i + 1;
+}
+
+/** `--%` and `<#`: after the first the line is verbatim, the second opens a comment that can hide a quote; neither is followed. */
+const untraceableAt = (rest: string, i: number): boolean => rest.startsWith('--%', i) || rest.startsWith('<#', i);
+
+const isBlankOrStart = (ch: string | undefined): boolean => ch === undefined || ' \t'.includes(ch);
+
+/** A `#` after a space or a tab starts a comment to the end (there is no line break here); after another blank it is refused, after any other character it is part of a word. */
+function afterHash(rest: string, i: number): number {
+  const before = rest[i - 1];
+  if (isBlankOrStart(before)) {
+    return rest.length;
+  }
+  return before !== undefined && /\s/.test(before) ? -1 : i + 1;
 }
 
 /** Past a quoted span, or -1 when it holds code, never closes, or is a here-string. */

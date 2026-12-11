@@ -99,6 +99,29 @@ test('T46 a semicolon, a pipe or an ampersand INSIDE a quoted argument is data, 
   assert.equal(startsAnotherProgram(" --label 'a;b';"), true);
 });
 
+test('T59 a comment holding an apostrophe, a --% line and any line break do not hide a second command (CodeRabbit threads on lines 152 and 154)', () => {
+  const hidden = [
+    "tool.exe # '\nnpm.cmd x creds://me@x.test/db/password # '",
+    "tool.exe --% '\nnpm.cmd x creds://me@x.test/db/password # '",
+    "tool.exe 'a\nb' creds-ref",
+    "tool.exe 'a'\r\nnpm.cmd x creds-ref",
+    "tool.exe 'a'\u2028npm.cmd x creds-ref",
+    "tool.exe 'a'\u0085npm.cmd x creds-ref",
+    "tool.exe <# ' #> ; npm.cmd x creds-ref <# ' #>",
+    "tool.exe a\u00a0# ' ; npm.cmd x creds-ref # '",
+    "tool.exe --% a",
+    "tool.exe 'a' --%",
+  ];
+  for (const line of hidden) {
+    assert.match(String(refusal(line)), /more than one program.*Nothing was run/s, JSON.stringify(line));
+  }
+  assert.match(String(refusal("& 'C:\\Tools\\good.exe\n.cmd' creds")), /Nothing was run/, 'a line break in a quoted program name is not read');
+  // Still data or a comment: the positives of the same rules.
+  assert.equal(startsAnotherProgram(" --label 'a#b' # a note with 'a quote and ; a semicolon"), false, 'a comment ends the scan');
+  assert.equal(startsAnotherProgram(" --label 'a--%b' x#y"), false, '--% inside quotes and a # inside a word are data');
+  assert.equal(refusal("& 'C:\\Tools\\good.exe' creds # it's fine"), undefined, 'a plain exe line with a trailing comment stays allowed');
+});
+
 /** Source files that decide something from the program a command line starts. */
 const SRC = path.join(__dirname, '..', '..', 'src');
 

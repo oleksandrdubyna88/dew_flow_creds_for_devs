@@ -158,6 +158,7 @@ Each claim was read against the code and, where real, written as a red test firs
 |---|---|---|---|---|
 | `Czb9c` (MAJOR, security) | `runPlan.ts` | yes: `& 'C:\Tools\good.exe''.cmd' …` passed as an `.exe` | `powerShellProgram.programTokenOf` reads the word by PowerShell's quoting rules (doubled quotes, curly quotes) and refuses a name it cannot read exactly | T45, T47 |
 | `Czb9j` | `runPlan.ts` | yes: a `;` in `'a;b'` refused the run | `startsAnotherProgram` skips quoted spans; `"$( )"`, here-strings and an unterminated quote are still a second program | T46 |
+| `PRRT_…4km-`, `PRRT_…4knL` (MAJOR, security; round 5) | `powerShellProgram.ts` | yes (PowerShell 7.7.0 parse): an apostrophe in a `#` comment, or in the rest of a `--%` line, opened a quote that swallowed a line break and the second command | any line break anywhere is another program; `--%` and `<#` outside quotes are refused; a `#` comment outside quotes ends the scan | T59 |
 | `Czb8r` | `binaryInstaller.ts` | yes (documented behaviour of the editor's overwriting rename) | `fs.promises.rename` of the staged file | T52 |
 | `Czb8w` | `bridgedRun.ts`, `runCommands.ts` | yes: all values of the plan were judged | `valuesInTexts` over the body and the exported variables | T55, T57, T58 |
 | `Czb8y` | `posixRefScan.ts` | yes (bash 5.3.9: `(:)# it's` is a comment) | `)`, `<`, `>` end a word; the `)` of `$( )`, `a=( )` and `<( )` do not | T48 |
