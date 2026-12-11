@@ -1,4 +1,6 @@
 import * as crypto from 'node:crypto';
+import { trustSafe } from './trustMarker';
+import { hasOs, osLabel } from './hostShell';
 
 /**
  * Whether a stored terminal command has been vouched for on THIS machine.
@@ -33,6 +35,31 @@ export interface TrustStore {
 }
 
 const KEY = 'credSshManager.trustedCommands';
+
+/**
+ * What a person approves when they allow an entry's OWN line to run on this machine: the line, verbatim and first, and — when the
+ * entry records the system it is written for — that system, because it decides which shell reads the line (the native one pinned, or
+ * the window's default; `hostShell.entryShell`). A synced change of "Runs on" then asks again instead of running an approved
+ * line under another parser (security review 2026-12-06, finding 2). An entry with no system keeps the text it always had.
+ */
+export function commandTrustText(line: string, terminalOs: string | undefined): string {
+  const text = trustSafe(line);
+  return hasOs(terminalOs) ? `${text}\n\n--- creds: runs on: ${osLabel(terminalOs)}` : text;
+}
+
+/**
+ * What an approval is keyed on for a step or a row that is SHOWN by `line`: a row that runs over SSH carries its trust line (the SSH
+ * entry, the jump chain, the line and the recorded system: `remoteLaunch.trustLineFor`); a local one is `commandTrustText`. One
+ * function for the chain, the folder run and the launcher, so the arrow and the folder run key the same line the same way.
+ */
+export function trustTextOf(item: { readonly line: string; readonly terminalOs?: string; readonly remote?: unknown }): string {
+  return item.remote === undefined ? commandTrustText(item.line, item.terminalOs) : item.line;
+}
+
+/** `trustTextOf` as the record `trustCommands` takes. */
+export function trustedLineOf(item: { readonly id: string; readonly line: string; readonly terminalOs?: string; readonly remote?: unknown }): TrustedLine {
+  return { id: item.id, line: trustTextOf(item) };
+}
 
 /** Identifies one exact command line on one entity — not the entity alone. */
 export function commandFingerprint(entityId: string, line: string): string {

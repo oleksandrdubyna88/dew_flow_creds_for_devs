@@ -11,7 +11,7 @@ export const CORPUS: readonly string[] = [
   '`id`',
   'back\\slash\\',
   '100% !bang *glob',
-  'tab\there',
+  'two  spaces',
   'ünïcode €',
   `it's 'quoted' "and" $(sub)`,
   '--',

@@ -179,7 +179,7 @@ test('G2: no other door to a spawned ssh: the generic runner, the spawn launches
     // E1.7: the database client check (boundedRun) and the bridged query (spawned) start a database client from the path the check asked: neither is `ssh`.
     // S3 (change 11.1): the container's runner starts the container tool (wslc) for the probe and the query, and the Prepare command starts it to build the image: neither is `ssh`.
     // S4 (change 11.1): a stored script's file run moved to storedRun.ts (its interpreter, as before), and a bridged run on this computer starts the line's pinned shell (bridgedRun.ts#spawnLine): neither is `ssh`.
-    ['agentUseActions.ts#run', 'agentUseActions.ts#spawnLocal', 'bridgedDbClient.ts#boundedRun', 'bridgedDbQuery.ts#spawned', 'bridgedRun.ts#spawnLine', 'commands/dbContainerCommand.ts#registerDbContainerCommand', 'configWrite.ts#boundedGit', 'containerDbQuery.ts#runner', 'gitTracked.ts#isTrackedHere', 'hostKeyTrust.ts#scanHostKey', 'storedRun.ts#runScriptFile', 'transportFactory.ts#build'],
+    ['agentUseActions.ts#run', 'agentUseActions.ts#spawnLocal', 'archiveExtract.ts#runTar', 'bridgedDbClient.ts#boundedRun', 'bridgedDbQuery.ts#spawned', 'bridgedRun.ts#spawnLine', 'commands/dbContainerCommand.ts#registerDbContainerCommand', 'configWrite.ts#boundedGit', 'containerDbQuery.ts#runner', 'gitTracked.ts#isTrackedHere', 'hostKeyTrust.ts#scanHostKey', 'storedRun.ts#runScriptFile', 'transportFactory.ts#build'],
     HOW_TO_FIX,
   );
   // The two ways to name the program of a spawned ssh. `openSshBinary` is called by `sshSpawnLaunch` only (and `openSshProgram` is a string for a terminal).
@@ -193,14 +193,14 @@ test('G2: no other door to a spawned ssh: the generic runner, the spawn launches
     [...new Set(matchesOf(/['"]\.{1,2}\/(?:[\w-]+\/)*sshExecRunner['"]/g))],
     // E1.6: bridgedSshClient.ts names the runner for the client check, whose one argv is `-V` (no connection).
     // G1, E2.S1: pinClient.ts names it for the same question of a pinned call off a bridge, with the same one argv. E1.7: bridgedDbClient.ts and bridgedDbQuery.ts for the db client check. S3 (change 11.1): containerDbQuery.ts and commands/dbContainerCommand.ts for the container tool (wslc), never ssh. S4: bridgedRun.ts and storedRun.ts for a stored line's shell and a script's interpreter on this computer, never ssh (a bridged run on the server goes through execOverSsh).
-    ['agentUseActions.ts', 'bridgedDbClient.ts', 'bridgedDbQuery.ts', 'bridgedRun.ts', 'bridgedSshClient.ts', 'commands/agentCommands.ts', 'commands/dbContainerCommand.ts', 'configWrite.ts', 'containerDbQuery.ts', 'gitTracked.ts', 'hostKeyTrust.ts', 'pinClient.ts', 'sshUseActions.ts', 'storedRun.ts', 'transportFactory.ts'],
+    ['agentUseActions.ts', 'archiveExtract.ts', 'bridgedDbClient.ts', 'bridgedDbQuery.ts', 'bridgedRun.ts', 'bridgedSshClient.ts', 'commands/agentCommands.ts', 'commands/dbContainerCommand.ts', 'configWrite.ts', 'containerDbQuery.ts', 'gitTracked.ts', 'hostKeyTrust.ts', 'pinClient.ts', 'sshUseActions.ts', 'storedRun.ts', 'transportFactory.ts'],
     HOW_TO_FIX,
   );
   // A raw `spawn` of `ssh` has to live in a file that imports `child_process`: they are listed whole.
   assert.deepEqual(
     [...new Set(matchesOf(/^\s*(?:import\b[^\n]*\bfrom|(?:const|let|var)\b[^\n]*=\s*require\()\s*['"](?:node:)?child_process['"]/gm))],
     // Change 11.1, S1: bridgeNoteWriter.ts spawns the note's one-shot ssh, its argv from buildNoteArgv and the note on stdin.
-    ['binaryInstaller.ts', 'bridgeNoteWriter.ts', 'bridgeSpawner.ts', 'childKill.ts', 'helpLookup.ts', 'installFlow.ts', 'maskedTerminal.ts', 'materializedKeys.ts', 'sshExecRunner.ts', 'wslProcess.ts', 'wslRelayManager.ts'],
+    ['bridgeNoteWriter.ts', 'bridgeSpawner.ts', 'childKill.ts', 'helpLookup.ts', 'installFlow.ts', 'maskedTerminal.ts', 'materializedKeys.ts', 'sshExecRunner.ts', 'wslProcess.ts', 'wslRelayManager.ts'],
     HOW_TO_FIX,
   );
 });

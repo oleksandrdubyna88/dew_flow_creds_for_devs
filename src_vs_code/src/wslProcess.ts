@@ -1,6 +1,6 @@
 import * as childProcess from 'node:child_process';
-import * as path from 'node:path';
 import { killChild } from './childKill';
+import { system32Tool } from './programLookup';
 import { withTimeout } from './withTimeout';
 import { wslPathArgv } from './wslMcpInstall';
 import { SOCKET_ALIVE, parseDistros, socketAliveArgv } from './wslRelay';
@@ -34,11 +34,12 @@ import { SOCKET_ALIVE, parseDistros, socketAliveArgv } from './wslRelay';
  * machine with no `wsl.exe` in System32 has no WSL, and pointing `spawn` at a path that is not there
  * produces an `error` event, which every caller in this module already answers with "it said
  * nothing". `SystemRoot` is read rather than hard-coded, and `windir` after it, because a Windows
- * that is not on C: is unusual and not impossible.</p>
+ * that is not on C: is unusual and not impossible. The root is taken from the environment only when it names a drive or a
+ * share (`system32Tool`, the one road for a System32 program; re-check of 2026-12-06, finding L12): a `SystemRoot` of `\tools` or an
+ * empty one is ignored, so it can never make the launcher a path that depends on the current folder or drive.</p>
  */
 export function wslBinary(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.SystemRoot ?? env.windir ?? 'C:\\Windows';
-  return path.win32.join(root, 'System32', 'wsl.exe');
+  return system32Tool('wsl', 'win32', env);
 }
 
 /** Text out of a WSL child, with whatever it wrote to stdin first. Empty when it could not run. */

@@ -10,9 +10,9 @@ import { nodeAt } from '../entityViewerCommands';
 import { asElement } from '../commandTargets';
 import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
-import { detectSecretPrints, resolveScriptEnv } from '../scriptRender';
+import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
-import { RefPlan, buildCommandLineWithRefs, planRefs, refField, rewriteScriptRefs } from '../runPlan';
+import { RefPlan, buildCommandLineWithRefs, commandHoldsReference, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shellReaderRefusal, shimValueRefusal, valuesInLine, valuesInTexts } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
 import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
@@ -20,10 +20,12 @@ import { sendGuarded } from '../terminalGuard';
 import { EntryTerminalKey, entryTerminalKeyOf, entryTerminalTitle, maskedRunTitle } from '../terminalTitles';
 import { registerFolderRun } from './folderRunCommand';
 import { trackTerminalActivity } from '../terminalActivityTracker';
+import { commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
 import { DependencyRunRequest, dependencyRequest, runDependenciesFirst, withSshSteps } from '../dependencyRunHost';
 import { EntityMetadata, TreeNode } from '../types';
-import { entryShell, hasOs, osMismatch, quoteFor, windowKind } from '../hostShell';
+import { processProbe } from '../programLookup';
+import { entryShell, hasOs, osMismatch, quoteFor, shellFamily, windowKind } from '../hostShell';
 import { RemotePlan, SecretsLaunch, SshLink, maskedOverSshBanner, newSecretsNonce, planLaunch, secretsLaunch, secretsLocalOnly, secretsRemoteLine, secretsStdin, sshLinkOf, sshLinkRefusal, trustLineFor } from '../remoteLaunch';
 import { OwnedSessions, SpawnLaunch, SshRoad, ownedSessions, runOverSsh } from '../sshRoad';
 import type { ReadySsh } from '../sshSession';
@@ -163,7 +165,7 @@ async function runEntryLine(host: RunCommandsHost, entry: Entry): Promise<void> 
 
 /** An entry with no link: today's road, unchanged — this window's terminal for its own *Runs on*. */
 async function runLocalLine(host: RunCommandsHost, entry: Entry, line: string): Promise<void> {
-  if (await passGates(host, entry, line, windowRefusal(entry))) {
+  if (await passGates(host, entry, commandTrustText(line, entry.details.terminalOs), windowRefusal(entry))) {
     await typeIntoEntryTerminal(entry, line);
   }
 }
@@ -246,7 +248,7 @@ async function passScriptGates(host: RunCommandsHost, ready: ReadyScript): Promi
   const trust = host.context.globalState;
   const { entry, script } = ready;
   return (
-    (await confirmTrusted(trust, entry.id, entry.name, script)) &&
+    (await confirmTrusted(trust, entry.id, entry.name, scriptTrustText(script, entry.details.scriptVars, ready.language))) &&
     (await printsConfirmed(host, ready)) &&
     (await runDependenciesFirst(chainRequest(host, entry))).ready
   );
@@ -336,6 +338,11 @@ function secretsLinkOf(host: RunCommandsHost, job: SecretsJob): SshLink {
 
 /** The local road, unchanged: the gates with `secretsRefusal`, the references, the child through its shell. */
 async function runSecretsHere(host: RunCommandsHost, job: SecretsJob): Promise<void> {
+  const cmd = cmdRefusalOf(job);
+  if (cmd !== undefined) {
+    warn(cmd); // nobody is asked to approve a line that cannot run, and no value is read
+    return;
+  }
   if (!(await passGates(host, job.entry, job.body, secretsRefusal(job.entry)))) {
     return;
   }
@@ -343,6 +350,18 @@ async function runSecretsHere(host: RunCommandsHost, job: SecretsJob): Promise<v
   if (refs !== undefined) {
     runMasked(host, job, refs);
   }
+}
+
+/**
+ * cmd.exe expands `%NAME%` before it parses the line, so a secret in it is syntax: the cmd family never reads a reference (review 2026-12-06). Asked on
+ * the LOCAL road only (a linked command runs over ssh, where a POSIX shell reads the line, whatever this computer's default profile is) and only for a
+ * line that holds a reference (a plain one says "no reference" as it does anywhere; CodeRabbit threads CVGIv, CVGKU).
+ */
+function cmdRefusalOf(job: SecretsJob): string | undefined {
+  if (job.parts === undefined || !commandHoldsReference(job.parts, planRefs(commandTexts(job.parts)))) {
+    return undefined;
+  }
+  return shellReaderRefusal(job.entry.name, process.platform, job.shell);
 }
 
 /**
@@ -384,7 +403,8 @@ function scriptJob(entry: Entry): SecretsJob | undefined {
   if (plan.kind === 'unsupported') {
     return void vscode.window.showInformationMessage(plan.reason);
   }
-  return { entry, body, script: { plan, language }, shell: pinnedShell().shellPath };
+  // `body` is the text the trust record covers: the script AND the language that reads it and the variables it is given (`scriptTrustText`).
+  return { entry, body: scriptTrustText(body, entry.details.scriptVars, language), script: { plan, language }, shell: pinnedShell().shellPath };
 }
 
 function commandJob(entry: Entry): SecretsJob | undefined {
@@ -392,7 +412,14 @@ function commandJob(entry: Entry): SecretsJob | undefined {
   if (resolved.kind !== 'ready') {
     return sayNotReady(entry, resolved, `"${entry.name}" has nothing to run yet — open Edit and fill in the command.`);
   }
-  return { entry, body: resolved.line, parts: resolved.parts, shell: hasOs(entry.details.terminalOs) ? pinnedShell().shellPath : vscode.env.shell };
+  const shell = hasOs(entry.details.terminalOs) ? pinnedShell().shellPath : vscode.env.shell;
+  return { entry, body: commandTrustText(resolved.line, entry.details.terminalOs), parts: resolved.parts, shell };
+}
+
+/** Says why nothing runs, and answers nothing. */
+function warnedNothing(message: string): undefined {
+  warn(message);
+  return undefined;
 }
 
 interface ResolvedRefs {
@@ -406,7 +433,20 @@ interface ResolvedRefs {
 async function resolvedRefs(host: RunCommandsHost, job: SecretsJob): Promise<ResolvedRefs | undefined> {
   const scriptEnv = scriptEnvOf(job);
   const plan = planRefs(searchedTexts(job, scriptEnv));
-  return plan.refs.length === 0 ? void warn(NO_REFERENCE(job.entry.name)) : resolvedValues(host, plan, scriptEnv);
+  if (plan.refs.length === 0) {
+    return warnedNothing(NO_REFERENCE(job.entry.name));
+  }
+  // Where a reference stands is judged before anything is read or asked: a place no read serves safely is refused (findings H3, M7).
+  const unreadable = unreadablePlace(job, plan, scriptEnv);
+  return unreadable === undefined ? resolvedValues(host, job, plan, scriptEnv) : warnedNothing(unreadable);
+}
+
+/** The texts the rewrite reads, when the shell that reads them is POSIX (a command's own shell, or a bash script), and what is wrong with them. */
+function unreadablePlace(job: SecretsJob, plan: RefPlan, scriptEnv: ScriptEnv): string | undefined {
+  if (job.script !== undefined) {
+    return job.script.language === 'bash' ? posixReferenceRefusal(job.entry.name, [scriptEnv.body], plan) : undefined;
+  }
+  return commandReaderRefusal(job.entry.name, job.parts, plan, process.platform, job.shell);
 }
 
 /** What a run with no reference says, before anything is prepared or asked (said by both roads). */
@@ -415,9 +455,55 @@ export function NO_REFERENCE(name: string): string {
 }
 
 /** Every reference read from the vault, or `undefined` having said why. */
-async function resolvedValues(host: RunCommandsHost, plan: RefPlan, scriptEnv: ScriptEnv): Promise<ResolvedRefs | undefined> {
+async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined, plan: RefPlan, scriptEnv: ScriptEnv): Promise<ResolvedRefs | undefined> {
   const resolution = await resolveSecretRefs(plan.refs, host.refSource);
-  return resolution.ok ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
+  if (!resolution.ok) {
+    return void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
+  }
+  // The values are known here, so a value the reader would split is refused before anything starts (a command's arguments only).
+  const legacy = job === undefined ? undefined : await nativeValueRefusal(job, plan, resolution.values, scriptEnv);
+  return legacy === undefined ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(legacy);
+}
+
+/**
+ * A command's values the reading shell would split or re-read (findings 6, H4, M10): the argument mode of PowerShell, and the `.cmd` shim. A
+ * PowerShell-language script passes its values on to programs by its own text, so it is held to the argument mode too — judged by ITS interpreter
+ * (`pwsh` or `powershell`), not by the shell the window pins. A command is judged by the values of the references that stand in its line.
+ */
+async function nativeValueRefusal(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>, scriptEnv: ScriptEnv): Promise<string | undefined> {
+  if (job.script !== undefined && job.script.language !== 'powershell') {
+    return undefined;
+  }
+  const values = judgedValues(job, plan, valueOf, scriptEnv);
+  return legacyNativeValueRefusal(job.entry.name, values, { shellPath: readerOf(job) }) ?? shimRefusal(job, values);
+}
+
+/** A command's values that stand in its line; a script's, those that stand in its body or in a variable that reaches its environment (a disabled variable's do not: CodeRabbit thread Czb8w). */
+function judgedValues(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>, scriptEnv: ScriptEnv): string[] {
+  const read = (ref: string): string => valueOf[ref];
+  return job.parts === undefined ? valuesInTexts([scriptEnv.body, ...Object.values(scriptEnv.env)], plan, read) : valuesInLine(joinedLine(job.parts), plan, read);
+}
+
+/** The program that reads the arguments: a script's interpreter, a command's shell. */
+function readerOf(job: SecretsJob): string | undefined {
+  return job.script === undefined ? job.shell : job.script.plan.command;
+}
+
+/** A value that the `.cmd`/`.bat` program of a PowerShell command would re-read (finding H4). */
+function shimRefusal(job: SecretsJob, values: readonly string[]): string | undefined {
+  if (job.script !== undefined || !isWindowsPowerShell(job.shell)) {
+    return undefined;
+  }
+  return shimValueRefusal(job.entry.name, commandOf(job), values, processProbe());
+}
+
+function isWindowsPowerShell(shell: string | undefined): boolean {
+  return process.platform === 'win32' && shellFamily(process.platform, shell) === 'powershell';
+}
+
+/** The whole line the shell gets (the program word AND the arguments: another program may start in them). */
+function commandOf(job: SecretsJob): string {
+  return job.parts === undefined ? '' : joinedLine(job.parts);
 }
 
 /** A script's own variables travel the way they always have; a command has none (empty, never absent). */
@@ -518,6 +604,11 @@ async function runSecretsOverSsh(host: RunCommandsHost, job: SecretsJob, link: S
     warn(NO_REFERENCE(job.entry.name));
     return;
   }
+  const unreadable = posixReferenceRefusal(job.entry.name, [plan.line], refs); // the remote shell is POSIX
+  if (unreadable !== undefined) {
+    warn(unreadable);
+    return;
+  }
   await spawnOverSsh(host, job, plan, refs);
 }
 
@@ -566,7 +657,7 @@ async function trustedThenSpawned(run: SecretsOverSsh, sessions: OwnedSessions):
   if (launches === undefined || !(await trustedOnItsLine(run))) {
     return;
   }
-  const resolved = await resolvedValues(run.host, run.refs, { env: {}, body: '' });
+  const resolved = await resolvedValues(run.host, undefined, run.refs, { env: {}, body: '' });
   if (resolved !== undefined) {
     maskedOverSsh(sessions, run, launches, resolved);
   }
@@ -590,7 +681,7 @@ async function launchesOf(run: SecretsOverSsh): Promise<SshLaunches | undefined>
 
 /** The trust modal on the prepared snapshot's trust line (it names the host the values will reach), then the dependencies. */
 function trustedOnItsLine(run: SecretsOverSsh): Promise<boolean> {
-  return passGates(run.host, run.job.entry, trustLineFor(run.ready.entity, run.ready.jump, run.plan.line), undefined);
+  return passGates(run.host, run.job.entry, trustLineFor(run.ready.entity, run.ready.jump, run.plan.line, run.plan.terminalOs), undefined);
 }
 
 /**

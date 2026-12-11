@@ -202,6 +202,12 @@ test('a Windows that is not on C: is followed, not assumed', () => {
   assert.equal(wslBinary({ windir: 'E:\\Windows' }), 'E:\\Windows\\System32\\wsl.exe', 'the older spelling counts too');
 });
 
+test('a root that names no drive or share is ignored, as for every System32 tool: the launcher stays absolute', () => {
+  assert.equal(wslBinary({ SystemRoot: '\\tools' }), 'C:\\Windows\\System32\\wsl.exe');
+  assert.equal(wslBinary({ SystemRoot: '', windir: 'E:\\Windows' }), 'E:\\Windows\\System32\\wsl.exe');
+  assert.equal(wslBinary({ SystemRoot: 'System32' }), 'C:\\Windows\\System32\\wsl.exe');
+});
+
 test('with nothing to go on it is STILL absolute — there is no bare name to fall back to', () => {
   // A review caught the first version answering 'wsl.exe' when the file was missing, which hands the
   // search straight back to CreateProcess in the one case the guard exists for. A machine with no

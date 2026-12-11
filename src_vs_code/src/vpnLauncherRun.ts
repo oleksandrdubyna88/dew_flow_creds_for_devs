@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { DiagnosticWriter } from './diagnosticWriter';
 import { ensureFolderColor, noteColourFailure } from './folderColors';
 import { StorageManager } from './storageManager';
-import { TrustStore } from './commandTrust';
+import { TrustStore, commandTrustText } from './commandTrust';
 import { EntityMetadata } from './types';
 import { materializedKeyPath, materializeVpnConfig } from './keyInstaller';
 import { commandRefusal } from './commandLine';
@@ -112,7 +112,7 @@ function linkOf(ctx: VpnRunContext, launcher: EntityMetadata): SshLink {
 /** A launcher with no link, or an agent's start: today's road, unchanged. */
 async function runLocalLauncher(ctx: VpnRunContext, launcher: EntityMetadata): Promise<boolean> {
   const line = launcherLine(launcher, launcherRefusal);
-  if (line === undefined || !(await confirmTrusted(ctx.trust, launcher.id, launcher.name, line))) {
+  if (line === undefined || !(await confirmTrusted(ctx.trust, launcher.id, launcher.name, commandTrustText(line, launcher.terminalOs)))) {
     return false;
   }
   return dependenciesThenLaunch(ctx, launcher, line);

@@ -417,7 +417,9 @@ test('L12: a user with $ or a backslash — the jump host\'s or the destination\
   process.env.BRIDGE_PROBE = 'dummy';
   try {
     for (const user of ['$BRIDGE_PROBE', 'CORP\\alice']) {
-      await assertRefusedOnABridge({ jump: 'valid', jumpEntry: { user } }, USER_LINE(`the jump host "${JUMP_NAME}"`));
+      // The walk refuses a hop whose login holds `$` or a backslash before the bridge's own rule is asked (security review 2026-12-06,
+      // finding 4): the typed line's -J word and ssh's own ProxyJump parse never needed either character.
+      await assertRefusedOnABridge({ jump: 'valid', jumpEntry: { user } }, `The jump host "${JUMP_NAME}" cannot be used: its login holds "$" or a backslash.`);
       await assertRefusedOnABridge({ entry: { user } }, USER_LINE('"prod"'));
     }
     await both({ jump: 'valid', entry: { user: 'alice-name' } }, {}, async ({ lw, ww }) => {

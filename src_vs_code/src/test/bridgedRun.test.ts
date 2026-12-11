@@ -7,7 +7,8 @@ import { scriptRunAction, terminalRunAction } from '../agentUseActions';
 import type { BridgeContext } from '../bridgeContext';
 import { MAX_SERVER_SCRIPT_BYTES, SITE_CHANGED, serverScriptCommand } from '../bridgedRun';
 import { BRIDGE_USE_REFUSED } from '../bridgeScope';
-import { commandFingerprint } from '../commandTrust';
+import { commandFingerprint, commandTrustText } from '../commandTrust';
+import { scriptTrustText } from '../scriptRender';
 import { resolveCommand } from '../commandLine';
 import { loginShellCommand } from '../remoteLaunch';
 import { REFERENCE_ON_SERVER, VARIABLES_ON_SERVER } from '../runSite';
@@ -42,6 +43,9 @@ const SERVER_PASSWORD = 'server-login-password-5150';
 const DB_PASSWORD = 'db-password-Zq7-long-enough';
 const VAR_VALUE = 'script-variable-value-0042';
 const REF = 'creds://me@x.test/db/password';
+/** The value of a second entity, `db2`, that PowerShell would split into several arguments. */
+const HOSTILE_VALUE = 'a"b';
+const DB2: EntityMetadata = { id: 'db2', name: 'db2', kind: 'db', host: 'db2.example.test', isSshEnabled: false };
 
 const SERVER: EntityMetadata = { id: 'srv', name: 'build box', kind: 'ssh', host: 'box.example.test', user: 'me', isSshEnabled: true };
 const DB: EntityMetadata = { id: 'db', name: 'db', kind: 'db', host: 'db.example.test', isSshEnabled: false };
@@ -64,12 +68,13 @@ function storageOf(nodes: Map<string, TreeNode>): never {
 
 /** The reference reader of the vault: `db`'s password; and a wall whose scope is the set `inScope`, read at each call. */
 function bridgeRefsOf(inScope: Set<string>, reads: string[]): { refSource: RefSource; wall: never } {
+  const values: Record<string, string> = { db: DB_PASSWORD, db2: HOSTILE_VALUE };
   const refSource: RefSource = {
     accounts: () => [{ accountId: ACCOUNT, email: 'me@x.test' }],
-    entities: () => [{ id: 'db', name: 'db', path: ['db'] }],
+    entities: () => [{ id: 'db', name: 'db', path: ['db'] }, { id: 'db2', name: 'db2', path: ['db2'] }],
     fieldReading: (_accountId, entityId) => {
       reads.push(entityId);
-      return Promise.resolve(entityId === 'db' ? { kind: 'value', value: DB_PASSWORD } : { kind: 'absent' });
+      return Promise.resolve(entityId in values ? { kind: 'value', value: values[entityId] } : { kind: 'absent' });
     },
   };
   const wall = { scopes: { read: () => ({ admits: (_accountId: string, entityId: string) => inScope.has(entityId) }) } };
@@ -91,13 +96,13 @@ interface World {
 /** What `overSsh` answers in a world: the output a server could print, its login password among it. */
 const SERVER_ANSWER = { exitCode: 0, stdout: `connected; the login was ${SERVER_PASSWORD}\n`, stderr: '', stdoutTruncated: false, stderrTruncated: false, timedOut: false, durationMs: 3 };
 
-function world(entries: EntityMetadata[]): World {
-  const nodes = new Map<string, TreeNode>([SERVER, DB, ...entries].map((details) => [details.id, node(details)]));
+function world(entries: EntityMetadata[], laptop: { platform: NodeJS.Platform; shell: { shellPath: string; family: 'posix' | 'powershell' | 'cmd' } } = { platform: 'win32', shell: { shellPath: '/bin/sh', family: 'posix' } }): World {
+  const nodes = new Map<string, TreeNode>([SERVER, DB, DB2, ...entries].map((details) => [details.id, node(details)]));
   const trusted: string[] = [];
   const ssh: World['ssh'] = [];
   const notes: string[] = [];
   const reads: string[] = [];
-  const inScope = new Set(['db', ...entries.map((entry) => entry.id)]);
+  const inScope = new Set(['db', 'db2', ...entries.map((entry) => entry.id)]);
   const dir = ownedDir(scope, 'bridged-run');
   const deps = {
     storage: storageOf(nodes),
@@ -113,7 +118,7 @@ function world(entries: EntityMetadata[]): World {
       return { status: 200, body: SERVER_ANSWER };
     },
     bridgeRefs: bridgeRefsOf(inScope, reads),
-    laptop: { platform: 'win32' as const, shell: { shellPath: '/bin/sh', family: 'posix' as const } },
+    laptop,
   };
   return {
     terminal: terminalRunAction(deps as never),
@@ -140,6 +145,9 @@ const errorOf = (result: UseActionResult): { code: string; message: string } => 
 const outOf = (result: UseActionResult): { exitCode: number | null; stdout: string; stderr: string } => result.body as { exitCode: number | null; stdout: string; stderr: string };
 
 const lineOf = (entry: EntityMetadata): string => (resolveCommand(entry) as { line: string }).line;
+/** What the approval of an entry is keyed on: a script by its body, language and variable names; a line by itself and its recorded system. */
+const trustOf = (entry: EntityMetadata): string =>
+  entry.isScript === true ? scriptTrustText(entry.script as string, entry.scriptVars, entry.scriptLanguage) : commandTrustText(lineOf(entry), entry.terminalOs);
 
 // ---- the server -----------------------------------------------------------------------------------------------------------------
 
@@ -147,7 +155,7 @@ const VPN_UP: EntityMetadata = { id: 'vpn-up', name: 'vpn-up', isTerminal: true,
 
 test('S4-1: a trusted line with no reference runs on the server: the bridge\'s own entry, the line as its one remote command, no input, no value of the vault', async () => {
   const w = world([VPN_UP]);
-  w.trust(VPN_UP.id, lineOf(VPN_UP));
+  w.trust(VPN_UP.id, trustOf(VPN_UP));
   assert.deepEqual(w.terminal.validate({}, targetOf(VPN_UP)), { ok: true });
   assert.equal(w.terminal.bridgedSite?.(targetOf(VPN_UP)), 'server', 'the dialog says: It runs on that server.');
 
@@ -169,11 +177,24 @@ test('S4-1: a trusted line with no reference runs on the server: the bridge\'s o
   assert.ok(outOf(result).stdout.includes(placeholderFor('PASSWORD')), outOf(result).stdout);
 });
 
+test('T9 server: the line approved with no recorded system is not the approval of the same line under one; the same system holds', async () => {
+  const withOs: EntityMetadata = { ...VPN_UP, id: 'vpn-os', terminalOs: 'linux' };
+  const asked = async (approvedUnder: string | undefined): Promise<string> => {
+    const w = world([withOs]);
+    w.trust(withOs.id, commandTrustText(lineOf(withOs), approvedUnder));
+    const result = await w.terminal.run(ctxOf(w.terminal, withOs), {});
+    return String(result.status) + (w.ssh.length === 0 ? ' nothing sent' : ' sent');
+  };
+  assert.equal(await asked('linux'), '200 sent', 'approved under the system it records: runs');
+  assert.match(await asked(undefined), /^409 nothing sent$/, 'the bare line: not approved');
+  assert.match(await asked('macos'), /^409 nothing sent$/, 'another system: not approved');
+});
+
 const PY_SCRIPT: EntityMetadata = { id: 'py', name: 'report', isScript: true, isSshEnabled: false, scriptLanguage: 'python', script: 'import sys\nprint("ok", sys.stdin.read() == "")' };
 
 test('S4-2: a script runs on the server with its body on standard input, the interpreter of Ubuntu (python3), and no word of the body on the command line', async () => {
   const w = world([PY_SCRIPT]);
-  w.trust(PY_SCRIPT.id, PY_SCRIPT.script as string);
+  w.trust(PY_SCRIPT.id, trustOf(PY_SCRIPT));
   assert.equal(w.script.bridgedSite?.(targetOf(PY_SCRIPT)), 'server');
 
   const result = await w.script.run(ctxOf(w.script, PY_SCRIPT), {});
@@ -207,7 +228,7 @@ test('S4-3b: the runner writes `input` to the child and closes it; without it th
 test('S4-4: a script longer than the bound is not sent, and nothing runs', async () => {
   const long: EntityMetadata = { ...PY_SCRIPT, id: 'long', script: `print(1)\n${'#'.repeat(MAX_SERVER_SCRIPT_BYTES)}` };
   const w = world([long]);
-  w.trust(long.id, long.script as string);
+  w.trust(long.id, trustOf(long));
   const result = await w.script.run(ctxOf(w.script, long), {});
   assert.equal(errorOf(result).code, 'not_supported');
   assert.equal(w.ssh.length, 0);
@@ -219,7 +240,7 @@ const WITH_REF: EntityMetadata = { id: 'deploy', name: 'deploy', isTerminal: tru
 
 test('S4-5: a line with a creds:// reference and "Runs on" not set is refused before any dialog, and at the run nothing reaches the server', async () => {
   const w = world([WITH_REF]);
-  w.trust(WITH_REF.id, lineOf(WITH_REF));
+  w.trust(WITH_REF.id, trustOf(WITH_REF));
   assert.deepEqual(w.terminal.validate({}, targetOf(WITH_REF)), { ok: false, code: 'denied', message: REFERENCE_ON_SERVER('deploy') });
   assert.equal(w.terminal.bridgedSite?.(targetOf(WITH_REF)), undefined, 'no site for a dialog that never opens');
 
@@ -231,7 +252,7 @@ test('S4-5: a line with a creds:// reference and "Runs on" not set is refused be
 test('S4-6: a script that injects a variable is refused on the server row, and the variable never travels', async () => {
   const withVar: EntityMetadata = { ...PY_SCRIPT, id: 'withvar', scriptLanguage: 'bash', script: 'echo "${TOKEN}"', scriptVars: [{ name: 'TOKEN', value: VAR_VALUE }] };
   const w = world([withVar]);
-  w.trust(withVar.id, withVar.script as string);
+  w.trust(withVar.id, trustOf(withVar));
   assert.deepEqual(w.script.validate({}, targetOf(withVar)), { ok: false, code: 'denied', message: VARIABLES_ON_SERVER('report') });
   const result = await w.script.run({ ...ctxOf(w.script, withVar), site: 'server' }, {});
   assert.equal(errorOf(result).message, VARIABLES_ON_SERVER('report'));
@@ -241,7 +262,7 @@ test('S4-6: a script that injects a variable is refused on the server row, and t
 test('S4-6b: a script whose body holds a creds:// reference is refused with the script\'s sentence (its form has no "Runs on" to set)', async () => {
   const withRef: EntityMetadata = { ...PY_SCRIPT, id: 'withref', scriptLanguage: 'bash', script: `echo ${REF}` };
   const w = world([withRef]);
-  w.trust(withRef.id, withRef.script as string);
+  w.trust(withRef.id, trustOf(withRef));
   assert.deepEqual(w.script.validate({}, targetOf(withRef)), { ok: false, code: 'denied', message: REFERENCE_ON_SERVER('report', 'script') });
   const result = await w.script.run({ ...ctxOf(w.script, withRef), site: 'server' }, {});
   assert.equal(errorOf(result).message, REFERENCE_ON_SERVER('report', 'script'));
@@ -250,7 +271,7 @@ test('S4-6b: a script whose body holds a creds:// reference is refused with the 
 
 test('S4-7: an entry whose "Runs on" changed while the dialog stood runs nowhere: the site the dialog said is checked again', async () => {
   const w = world([VPN_UP]);
-  w.trust(VPN_UP.id, lineOf(VPN_UP));
+  w.trust(VPN_UP.id, trustOf(VPN_UP));
   const ctx = ctxOf(w.terminal, VPN_UP);
   assert.equal(ctx.site, 'server');
   (w.nodes.get(VPN_UP.id) as TreeNode).details = { ...VPN_UP, terminalOs: 'windows' };
@@ -293,7 +314,7 @@ const ON_LAPTOP: EntityMetadata = { id: 'win', name: 'sign-in', isTerminal: true
 
 test('S4-9: "Runs on" Windows runs here: the value in the child\'s environment only, printed in two chunks and masked, never on its command line', async () => {
   const w = world([ON_LAPTOP]);
-  w.trust(ON_LAPTOP.id, lineOf(ON_LAPTOP));
+  w.trust(ON_LAPTOP.id, trustOf(ON_LAPTOP));
   assert.deepEqual(w.terminal.validate({}, targetOf(ON_LAPTOP)), { ok: true });
   assert.equal(w.terminal.bridgedSite?.(targetOf(ON_LAPTOP)), 'laptop');
 
@@ -304,9 +325,31 @@ test('S4-9: "Runs on" Windows runs here: the value in the child\'s environment o
   assert.equal(w.ssh.length, 0, 'nothing went to the server');
   assert.ok(!out.stdout.includes(DB_PASSWORD), 'the value, printed across two chunks, is masked');
   assert.equal(out.stdout.split(placeholderFor('CREDS_REF_1')).length - 1, 1, `the value stood once, in the printed output only: ${out.stdout}`);
-  assert.ok(out.stdout.includes('"$CREDS_REF_1"'), `the shell's command line reads the value by name: ${out.stdout}`);
+  assert.ok(out.stdout.includes('"${CREDS_REF_1}"'), `the shell's command line reads the value by name: ${out.stdout}`);
   assert.deepEqual(w.reads, ['db'], 'the reference was read once, through the bridge\'s scope');
   assert.ok(!w.notes.join('\n').includes(DB_PASSWORD), 'no journal line holds it');
+});
+
+test('T14 S4-9b: a reference inside single quotes is refused with its sentence and starts nothing, whatever the value', async () => {
+  const w = world([]);
+  const entry: EntityMetadata = { ...ON_LAPTOP, id: 'single', command: `sh -c 'echo ${REF}'` };
+  w.nodes.set(entry.id, node(entry));
+  w.trust(entry.id, trustOf(entry));
+  const result = await w.terminal.run(ctxOf(w.terminal, entry), {});
+  assert.match(JSON.stringify(result), /writes a creds:\/\/ reference inside single quotes.*Nothing was run and no secret was read/s);
+  assert.deepEqual(w.reads, [], 'no value was read');
+});
+
+test('T18 S4-9c: a line the laptop would run in cmd.exe is refused before any reference is read and before any process starts', async () => {
+  const marker = (dir: string): string => path.join(dir, 'ran');
+  const w = world([], { platform: 'win32', shell: { shellPath: 'C:\\Windows\\System32\\cmd.exe', family: 'cmd' } });
+  const entry: EntityMetadata = { ...ON_LAPTOP, id: 'cmdline', command: `touch ${marker(w.dir)}; echo ${REF}` };
+  w.nodes.set(entry.id, node(entry));
+  w.trust(entry.id, trustOf(entry));
+  const result = await w.terminal.run(ctxOf(w.terminal, entry), {});
+  assert.match(JSON.stringify(result), /would be read by cmd\.exe.*Nothing was run and no secret was read/s);
+  assert.deepEqual(w.reads, [], 'no reference was read');
+  assert.equal(fs.existsSync(marker(w.dir)), false, 'no process started');
 });
 
 test('S4-10: a reference the bridge\'s scope no longer serves launches nothing: the generic sentence to the agent, the real reason in the journal', async () => {
@@ -314,7 +357,7 @@ test('S4-10: a reference the bridge\'s scope no longer serves launches nothing: 
   const w = world([]);
   const entry: EntityMetadata = { ...ON_LAPTOP, id: 'revoked', command: `touch ${marker(w.dir)}; echo ${REF}` };
   w.nodes.set(entry.id, node(entry));
-  w.trust(entry.id, lineOf(entry));
+  w.trust(entry.id, trustOf(entry));
   const ctx = ctxOf(w.terminal, entry);
   w.inScope.delete('db'); // the person narrowed the scope while the dialog stood
 
@@ -332,7 +375,7 @@ test('S4-11: a script on this computer: its variable and its reference in the ch
     script: `echo "var=\${TOKEN}"\necho "ref=${REF}"`, scriptVars: [{ name: 'TOKEN', value: VAR_VALUE }],
   };
   const w = world([entry]);
-  w.trust(entry.id, entry.script as string);
+  w.trust(entry.id, trustOf(entry));
   assert.equal(w.script.bridgedSite?.(targetOf(entry)), 'laptop');
 
   const result = await w.script.run(ctxOf(w.script, entry), {});
@@ -342,4 +385,51 @@ test('S4-11: a script on this computer: its variable and its reference in the ch
   assert.equal(out.stdout, `var=${placeholderFor('TOKEN')}\nref=${placeholderFor('CREDS_REF_1')}\n`);
   assert.equal(w.ssh.length, 0);
   assert.deepEqual(fs.readdirSync(w.dir, { recursive: true }).filter((name) => String(name).startsWith('agent-script') || String(name).includes('/agent-script')), [], 'the script file is gone');
+});
+
+// ---- code review of PR #467, third batch (CodeRabbit thread CVGIY) ------------------------------------------------------------------
+
+test('T38 S4-9d: a disabled row whose value PowerShell would split does not stop a line that never reads it; the same value in an enabled row does', async () => {
+  const pwsh = { platform: 'win32' as const, shell: { shellPath: 'pwsh.exe', family: 'powershell' as const } };
+  const sentence = /PowerShell may split.*Nothing was run/s;
+  const disabled: EntityMetadata = { ...ON_LAPTOP, id: 'off', command: 'psql.exe', commandArgs: [{ value: REF }, { value: 'creds://me@x.test/db2/password', disabled: true }] };
+  const w = world([disabled], pwsh);
+  w.trust(disabled.id, trustOf(disabled));
+  // Passing the check means a launch of pwsh.exe: a host without it (a Linux runner) answers ENOENT, which is
+  // still proof that nothing refused the line.
+  const ran = await w.terminal.run(ctxOf(w.terminal, disabled), {}).catch((error: unknown) => ({ launchFailed: String(error) }));
+  assert.doesNotMatch(JSON.stringify(ran), sentence, 'the line reads only the first value, which holds no quote');
+  assert.deepEqual(w.reads.sort(), ['db', 'db2'], 'both values are still read, so both are masked');
+
+  const enabled: EntityMetadata = { ...ON_LAPTOP, id: 'on', command: 'psql.exe', commandArgs: [{ value: 'creds://me@x.test/db2/password' }] };
+  const control = world([enabled], pwsh);
+  control.trust(enabled.id, trustOf(enabled));
+  assert.match(JSON.stringify(await control.terminal.run(ctxOf(control.terminal, enabled), {})), sentence, 'the control: the same value in an enabled row is refused');
+});
+
+test('T44 S4-11b: a PowerShell script on this computer is held to the argument rules by its interpreter, as a command is', async () => {
+  const script = (id: string, ref: string): EntityMetadata => ({ id, name: id, isScript: true, isSshEnabled: false, terminalOs: 'windows', scriptLanguage: 'powershell', script: `Write-Output ${ref}` });
+  const sentence = /PowerShell may split.*Nothing was run/s;
+  const hostile = script('ps-hostile', 'creds://me@x.test/db2/password');
+  const w = world([hostile]);
+  w.trust(hostile.id, trustOf(hostile));
+  assert.match(JSON.stringify(await w.script.run(ctxOf(w.script, hostile), {})), sentence, 'a value with a double quote would be split by a pwsh in Legacy mode');
+});
+
+test('T57 S4-11c: a disabled variable of a PowerShell script on this computer is not judged, as a disabled row of a command is not: its value never reaches what the script runs (CodeRabbit thread Czb8w)', async () => {
+  const sentence = /PowerShell may split.*Nothing was run/s;
+  const script = (id: string, disabled: boolean): EntityMetadata => ({
+    id, name: id, isScript: true, isSshEnabled: false, terminalOs: 'windows', scriptLanguage: 'powershell', script: '# ${OFF}\nWrite-Output hello',
+    scriptVars: [{ name: 'OFF', value: 'creds://me@x.test/db2/password', disabled }],
+  });
+  const off = script('ps-off', true);
+  const w = world([off]);
+  w.trust(off.id, trustOf(off));
+  const ran = await w.script.run(ctxOf(w.script, off), {}).catch((error: unknown) => ({ launchFailed: String(error) }));
+  assert.doesNotMatch(JSON.stringify(ran), sentence, 'the value of a disabled variable is not an argument of anything');
+  assert.deepEqual(w.reads, ['db2'], 'it is still read, so it is masked');
+  const on = script('ps-on', false);
+  const control = world([on]);
+  control.trust(on.id, trustOf(on));
+  assert.match(JSON.stringify(await control.script.run(ctxOf(control.script, on), {})), sentence, 'the control: the same variable enabled reaches the script and its value is refused');
 });

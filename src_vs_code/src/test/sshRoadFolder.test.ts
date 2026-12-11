@@ -314,7 +314,7 @@ test('a_typed_line_refusal_cleans_the_row_and_the_others_are_typed', async () =>
   const bad = linked('b', 's1', { command: 'echo "x"', commandArgs: [] });
   const s = setup([session('a'), bad]);
   const env = s.w.vscode.env as { remoteName?: string; shell?: string };
-  env.remoteName = 'wsl'; // a WSL window reads a typed ssh line in its default profile
+  env.remoteName = 'ssh-remote'; // a window on another computer reads a typed ssh line in its default profile (a WSL window now pins /bin/sh)
   env.shell = 'powershell.exe';
   await s.w.click();
   assert.deepEqual(sentOf(s.w, 'b'), []);

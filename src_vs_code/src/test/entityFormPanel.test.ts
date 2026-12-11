@@ -414,3 +414,38 @@ test('the_ssh_link_survives_a_save_whole', () => {
   assert.equal(post('terminal'), 's1');
   assert.equal(post('ssh'), undefined);
 });
+
+/* ── a stored binding the new name rule refuses is never lost silently (code gate 2026-12-07) ───────────────────────────────────── */
+
+const OLD_BINDINGS = { password: 'MY_CONFIG', dbConnection: 'DATABASE_HOST' };
+
+function oldEntryOptions(): EntityFormOptions {
+  return { ...formOptions(), initial: { id: 'e1', name: 'an entry', envBindings: OLD_BINDINGS } as never };
+}
+
+test('T20 an old entry with refused stored bindings: editing the notes and saving keeps BOTH bindings stored, and saves', async () => {
+  const { panel, dialogs } = gatedPanel();
+  const data = posted('db', { notes: 'new note', envBindings: OLD_BINDINGS });
+  assert.equal(await panel.agreed(data, oldEntryOptions()), true, 'a refused name the person did not touch does not block the save');
+  assert.deepEqual(dialogs, []);
+  const values = panel.toValues(data, oldEntryOptions());
+  assert.deepEqual(values.details.envBindings, OLD_BINDINGS, 'both stored bindings survive the save');
+});
+
+test('T20 a refused name typed NOW (or a stored one edited to another refused name) blocks the save, naming the field and the rule', async () => {
+  const { panel, dialogs } = gatedPanel();
+  assert.equal(await panel.agreed(posted('db', { envBindings: { password: 'MY_CONFIG', dbConnection: 'OTHER_HOST' } }), oldEntryOptions()), false);
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].text, /"dbConnection".*"OTHER_HOST".*not a name for a secret.*Nothing has been saved/s);
+  const fresh = gatedPanel();
+  assert.equal(await fresh.panel.agreed(posted('db', { envBindings: { password: 'LD_PRELOAD' } }), formOptions()), false);
+  assert.match(fresh.dialogs[0].text, /"password".*"LD_PRELOAD".*decides what a program runs/s);
+});
+
+test('T20 a binding the person switched off (the field absent from the post) is removed on purpose, and an allowed rename passes', async () => {
+  const { panel, dialogs } = gatedPanel();
+  const off = posted('db', { envBindings: { dbConnection: 'DATABASE_URL' } });
+  assert.equal(await panel.agreed(off, oldEntryOptions()), true);
+  assert.deepEqual(dialogs, []);
+  assert.deepEqual(panel.toValues(off, oldEntryOptions()).details.envBindings, { dbConnection: 'DATABASE_URL' });
+});

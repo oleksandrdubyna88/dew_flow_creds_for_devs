@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { after, test } from 'node:test';
-import { isCommandTrusted } from '../commandTrust';
+import { commandTrustText, isCommandTrusted } from '../commandTrust';
 import { changedStepRefusal, passwordStepRefusal, planDependencyRun } from '../dependencyRun';
 import { USES_CONFIG } from '../vpnLauncher';
 import { RemotePlan, planLaunch, sshLinkOf, sshLinkRefusal, trustLineFor, typedLine } from '../remoteLaunch';
 import { chainTerminalTitle } from '../terminalTitles';
+import { chainShellOf } from '../chainShell';
 import type { ReadySsh } from '../sshSession';
 import type { EntityMetadata, TreeNode } from '../types';
 import { ArrowOptions, ArrowWorld, arrowWorld } from './arrowWorld';
@@ -56,7 +57,7 @@ function setup(script?: RoadScript, options: ArrowOptions = {}, trusted: readonl
   const box: { aw?: ArrowWorld } = {};
   const lookup = (id: string): TreeNode | undefined => box.aw?.nodes[id] as TreeNode | undefined;
   const road = fakeRoad(script, lookup, events);
-  const aw = arrowWorld({ others, sshRoad: road, ...options }, [['r', 'echo root'], ...trusted]);
+  const aw = arrowWorld({ others, sshRoad: road, ...options }, [['r', commandTrustText('echo root', hostOs)], ...trusted]);
   box.aw = aw;
   recordDialogs(aw, events);
   return { aw, road, events, lookup, planOf: (e) => planOf(e, lookup) };
@@ -270,6 +271,39 @@ test('the_chain_is_pinned_when_a_step_is_linked_in_a_local_window', async () => 
   const pinned = process.platform === 'win32' ? /^(pwsh|powershell)\.exe$/ : new RegExp(`^${fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'}$`);
   assert.match(String(terminalNamed(s.aw, CHAIN_TITLE).shellPath), pinned);
   assert.equal(terminalNamed(s.aw, CHAIN_TITLE).executed.length, 2);
+});
+
+// Re-check 2026-12-06, finding M6: in a WSL window an ssh step is composed for LINUX, so it is typed into the pinned /bin/sh and never into the
+// host's PowerShell (where U+2019 ends a quote).
+test('M6 in_a_wsl_window_the_chain_of_ssh_steps_opens_its_terminal_with_the_linux_shell', async () => {
+  const s = setup(undefined, { remoteName: 'wsl' });
+  await s.aw.run(rootOver('st'));
+  assert.equal(terminalNamed(s.aw, CHAIN_TITLE).shellPath, '/bin/sh');
+});
+
+test('M6 the shell of a chain: ssh steps alone in a WSL window use /bin/sh, a Windows step beside an ssh step there is refused, a local window keeps the native shell', () => {
+  const ssh = { remote: {} } as never;
+  const local = { name: 'prep', terminalOs: 'windows' } as never;
+  const wsl = { platform: 'win32', remoteName: 'wsl', defaultShell: undefined } as const;
+  assert.equal(chainShellOf(wsl, [ssh]), 'composed');
+  assert.match(String((chainShellOf(wsl, [local, ssh]) as { refusal: string }).refusal), /cannot type both into one terminal/);
+  assert.equal(chainShellOf(wsl, [local]), 'native');
+  assert.equal(chainShellOf({ ...wsl, remoteName: undefined }, [ssh]), 'native');
+  assert.equal(chainShellOf({ ...wsl, remoteName: 'ssh-remote' }, [ssh]), 'default');
+});
+
+// CodeRabbit on #467, thread 1: a local step that bash reads (an array, a here-string) was typed into /bin/sh (dash) once an ssh step
+// joined it, and its approved line then ran under a shell nobody approved it for. Refused: one terminal cannot be both.
+test('T27 a WSL chain of a local step of the default profile and an ssh step is refused, whatever the local step is; each alone keeps its own shell', () => {
+  const ssh = { remote: {} } as never;
+  const wsl = { platform: 'win32', remoteName: 'wsl', defaultShell: undefined } as const;
+  for (const local of [{ name: 'prep' }, { name: 'prep', terminalOs: 'linux' }, { name: 'prep', terminalOs: 'windows' }] as never[]) {
+    assert.match(String((chainShellOf(wsl, [local, ssh]) as { refusal: string }).refusal), /cannot type both into one terminal/);
+    assert.match(String((chainShellOf(wsl, [ssh, local]) as { refusal: string }).refusal), /cannot type both into one terminal/);
+  }
+  assert.equal(chainShellOf(wsl, [{ name: 'prep', terminalOs: 'linux' } as never]), 'default');
+  assert.equal(chainShellOf(wsl, [ssh, ssh]), 'composed');
+  assert.equal(chainShellOf({ ...wsl, remoteName: 'ssh-remote' }, [{ name: 'prep' } as never, ssh]), 'default');
 });
 
 // D13

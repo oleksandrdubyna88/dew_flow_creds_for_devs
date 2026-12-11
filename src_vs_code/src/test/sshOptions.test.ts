@@ -152,6 +152,20 @@ test('a jump host whose own address is unsafe is refused', () => {
   assert.match((chain as { reason: string }).reason, /cannot be used/i);
 });
 
+test('a jump host whose login holds a dollar or a backslash is refused, and an ordinary login is not (security review 2026-12-06, finding 4)', () => {
+  // The -J word is read by the typed line's shell (`j$IFS-Fssh.cfg$IFS-lq@hop` is FOUR words in bash) and by ssh's own
+  // ProxyJump parse; a hop is a pointer that never needed either character. The TARGET's login may still hold them.
+  for (const user of ['j$IFS-Fssh.cfg$IFS-lq', 'a$HOME', 'CORP\\alice', 'HOST$']) {
+    const hop = host('hop', { user });
+    const chain = resolveJumpChain(host('target', { jumpHostEntityId: 'hop' }), () => hop);
+    assert.equal(chain.ok, false, user);
+    assert.match((chain as { reason: string }).reason, /The jump host "hop" cannot be used/, user);
+    assert.deepEqual((chain as { second?: unknown }).second, { id: 'hop', relation: 'jump host' }, user);
+  }
+  const fine = resolveJumpChain(host('target', { jumpHostEntityId: 'hop' }), () => host('hop', { user: 'alice.b-c_d' }));
+  assert.equal(fine.ok, true);
+});
+
 test('a chain deeper than the cap is refused rather than walked forever', () => {
   // Distinct entities, so this is depth and not a cycle.
   const byId = (id: string): EntityMetadata | undefined => {

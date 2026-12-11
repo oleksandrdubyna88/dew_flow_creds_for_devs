@@ -4,14 +4,15 @@ import type { RunSite } from './bridgeConsentText';
 import { AGENT_FORWARD_REFUSED, BRIDGE_USE_REFUSED, type BridgeWallSource, scopedRefSource } from './bridgeScope';
 import { clampExecTimeout } from './brokerProtocol';
 import { type ResolvedCommand, resolveCommand } from './commandLine';
-import { type TrustStore, isCommandTrusted } from './commandTrust';
-import { type HostShell, capturedRun, hostShell, osMismatch } from './hostShell';
+import { type TrustStore, commandTrustText, isCommandTrusted } from './commandTrust';
+import { type HostShell, capturedRun, hasOs, hostShell, osMismatch, shellFamily } from './hostShell';
 import { type SecretSource, maskEntriesFor } from './maskEntries';
 import { loginShellCommand, refusalSaid, sshLinkOf } from './remoteLaunch';
 import { BRIDGE_NOT_SERVED } from './bridgeAllowList';
-import { type RefPlan, buildCommandLineWithRefs, planRefs, referenceTextsOf, rewriteScriptRefs } from './runPlan';
+import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, joinedLine, rewriteScriptRefs, shimValueRefusal, valuesInLine, valuesInTexts } from './runPlan';
+import { processProbe } from './programLookup';
 import { type BridgedRunSite, decideRunSite } from './runSite';
-import { resolveScriptEnv } from './scriptRender';
+import { resolveScriptEnv, scriptTrustText } from './scriptRender';
 import { scriptRunPlan } from './scriptRun';
 import { type RefSource, resolveSecretRefs } from './secretRef';
 import type { MaskEntry } from './secretMasker';
@@ -151,7 +152,7 @@ function serverCommandJob(deps: BridgedRunDeps, ctx: UseActionContext, entity: E
   if (resolved.kind !== 'ready') {
     return notReady(entity, ctx.entityName, resolved);
   }
-  return isCommandTrusted(deps.trustStore, ctx.entityId, resolved.line) ? remoteJob(ctx.entityName, loginShellCommand(resolved.line)) : untrusted(ctx.entityName, 'the line');
+  return isCommandTrusted(deps.trustStore, ctx.entityId, commandTrustText(resolved.line, entity.terminalOs)) ? remoteJob(ctx.entityName, loginShellCommand(resolved.line)) : untrusted(ctx.entityName, 'the line');
 }
 
 /**
@@ -195,9 +196,12 @@ const scriptOf = (entity: EntityMetadata): string => entity.script ?? '';
 
 const languageOf = (entity: EntityMetadata): string => entity.scriptLanguage ?? 'other';
 
+/** The text a stored script's approval is keyed on: the body, the language and the names of the variables (`scriptTrustText`). */
+const scriptTrustOf = (entity: EntityMetadata): string => scriptTrustText(scriptOf(entity), entity.scriptVars, languageOf(entity));
+
 /** A stored script: trusted as saved, an interpreter the server has, a body within the bound; the body goes on standard input. */
 function serverScriptJob(deps: BridgedRunDeps, ctx: UseActionContext, entity: EntityMetadata): ServerJob | UseActionResult {
-  if (!isCommandTrusted(deps.trustStore, ctx.entityId, scriptOf(entity))) {
+  if (!isCommandTrusted(deps.trustStore, ctx.entityId, scriptTrustOf(entity))) {
     return untrusted(ctx.entityName, 'what it does');
   }
   const interpreter = serverInterpreter(languageOf(entity));
@@ -293,18 +297,49 @@ async function onLaptop(deps: BridgedRunDeps, ctx: UseActionContext, bridge: Bri
   }
 }
 
+/** The shell a line runs in on this computer: the pinned one when the entry records a system, else the platform's own (`capturedRun` starts it through Node's shell: cmd.exe on Windows). */
+function realShellPath(terminalOs: string | undefined, laptop: { platform: NodeJS.Platform; shell: HostShell }): string {
+  if (hasOs(terminalOs)) {
+    return laptop.shell.shellPath;
+  }
+  return laptop.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
+}
+
 /** A Terminal entry's line on this computer: each reference read by name from the child's environment, in the shell the line is pinned to. */
 async function laptopCommand(deps: BridgedRunDeps, ctx: UseActionContext, bridge: BridgeContext, entity: EntityMetadata, laptop: { platform: NodeJS.Platform; shell: HostShell }): Promise<UseActionResult> {
   const resolved = resolveCommand(entity);
   if (resolved.kind !== 'ready') {
     return notReady(entity, ctx.entityName, resolved);
   }
-  if (!isCommandTrusted(deps.trustStore, ctx.entityId, resolved.line)) {
+  if (!isCommandTrusted(deps.trustStore, ctx.entityId, commandTrustText(resolved.line, entity.terminalOs))) {
     return untrusted(ctx.entityName, 'the line');
   }
+  return laptopReady(deps, ctx, bridge, entity, laptop, resolved);
+}
+
+type ReadyCommand = Extract<ReturnType<typeof resolveCommand>, { kind: 'ready' }>;
+
+/** The approved line of a Terminal entry on this computer: refused before any reference is read, then read, then its values judged, then run. */
+async function laptopReady(deps: BridgedRunDeps, ctx: UseActionContext, bridge: BridgeContext, entity: EntityMetadata, laptop: { platform: NodeJS.Platform; shell: HostShell }, resolved: ReadyCommand): Promise<UseActionResult> {
   const plan = planRefs([resolved.parts.command, ...resolved.parts.args.map((arg) => arg.value)]);
+  // Before any reference is read or any process starts, in the shell the line REALLY runs in (cmd.exe when the entry records no system on Windows).
+  const unreadable = commandReaderRefusal(ctx.entityName, resolved.parts, plan, laptop.platform, realShellPath(entity.terminalOs, laptop));
+  if (unreadable !== undefined) {
+    return failed('not_supported', unreadable);
+  }
   const refs = await resolvedRefs(deps, ctx, bridge, plan);
-  return isRefused(refs) ? refs : spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs);
+  if (isRefused(refs)) {
+    return refs;
+  }
+  const line = joinedLine(resolved.parts);
+  const refusal = laptopValueRefusal(ctx.entityName, line, valuesInLine(line, plan, (ref) => refs.env[plan.names[ref]]), laptop);
+  return refusal === undefined ? spawnLine(deps, ctx, entity, buildCommandLineWithRefs(resolved.parts, plan, laptop.platform, laptop.shell.shellPath), laptop.shell, refs) : failed('not_supported', refusal);
+}
+
+/** A value that the reading PowerShell would split into several arguments, or a `.cmd` shim would re-read, is refused before anything starts (review 2026-12-06). */
+function laptopValueRefusal(name: string, command: string, values: readonly string[], laptop: { platform: NodeJS.Platform; shell: HostShell }): string | undefined {
+  const shim = laptop.platform === 'win32' && shellFamily(laptop.platform, laptop.shell.shellPath) === 'powershell' ? shimValueRefusal(name, command, values, processProbe()) : undefined;
+  return legacyNativeValueRefusal(name, values, laptop.shell) ?? shim;
 }
 
 async function spawnLine(deps: BridgedRunDeps, ctx: UseActionContext, entity: EntityMetadata, line: string, shell: HostShell, refs: { env: Record<string, string>; masks: MaskEntry[] }): Promise<UseActionResult> {
@@ -319,10 +354,20 @@ async function laptopScript(deps: BridgedRunDeps, ctx: UseActionContext, bridge:
   if (plan.kind === 'unsupported') {
     return failed('not_supported', plan.reason);
   }
-  return isCommandTrusted(deps.trustStore, ctx.entityId, scriptOf(entity)) ? laptopScriptWithRefs(deps, ctx, bridge, entity, plan) : untrusted(ctx.entityName, 'what it does');
+  return isCommandTrusted(deps.trustStore, ctx.entityId, scriptTrustOf(entity)) ? laptopScriptWithRefs(deps, ctx, bridge, entity, plan) : untrusted(ctx.entityName, 'what it does');
 }
 
 const variableValues = (entity: EntityMetadata): string[] => (entity.scriptVars ?? []).map((row) => row.value);
+
+/** What is wrong with where a bash script writes a reference (a POSIX shell reads it); another language has its own reader. */
+function unreadableScript(name: string, language: string, body: string, refPlan: RefPlan): string | undefined {
+  return language === 'bash' ? posixReferenceRefusal(name, [body], refPlan) : undefined;
+}
+
+/** A PowerShell-language script hands its values to programs by its own text: judged by its interpreter, as Run with Secrets does. */
+function interpreterRefusal(name: string, language: string, values: readonly string[], interpreter: string): string | undefined {
+  return language === 'powershell' ? legacyNativeValueRefusal(name, values, { shellPath: interpreter }) : undefined;
+}
 
 async function laptopScriptWithRefs(
   deps: BridgedRunDeps,
@@ -334,9 +379,19 @@ async function laptopScriptWithRefs(
   const language = languageOf(entity);
   const own = resolveScriptEnv(scriptOf(entity), entity.scriptVars, language);
   const refPlan = planRefs([own.body, ...variableValues(entity)]);
+  const unreadable = unreadableScript(ctx.entityName, language, own.body, refPlan);
+  if (unreadable !== undefined) {
+    return failed('not_supported', unreadable);
+  }
   const refs = await resolvedRefs(deps, ctx, bridge, refPlan);
   if (isRefused(refs)) {
     return refs;
+  }
+  // The values that stand in what the script runs (its body, the variables that reach its environment), not a disabled variable's (CodeRabbit thread Czb8w).
+  const judged = valuesInTexts([own.body, ...Object.values(own.env)], refPlan, (ref) => refs.env[refPlan.names[ref]]);
+  const legacy = interpreterRefusal(ctx.entityName, language, judged, plan.command);
+  if (legacy !== undefined) {
+    return failed('not_supported', legacy);
   }
   const masks = [...refs.masks, ...Object.entries(own.env).map(([label, value]) => ({ value, label }))];
   const ran = await runScriptFile(deps, ctx, plan, rewriteScriptRefs(own.body, refPlan, language), { ...process.env, ...own.env, ...refs.env });

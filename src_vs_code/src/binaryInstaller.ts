@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
-import { execFile } from 'node:child_process';
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import {
   CredsAction,
   CredsProduct,
@@ -14,7 +15,7 @@ import {
   entryPathIn,
   ridFor,
 } from './credsInstall';
-import { describeError } from './describeError';
+import { makeExecutable, unpackArchive } from './archiveExtract';
 import { latestRelease } from './githubReleases';
 import { wslChoicesFor } from './wslCliInstall';
 import { hasWslRecords } from './wslCliSetup';
@@ -145,13 +146,30 @@ async function download(
     await extract(archive, scratch);
 
     const extracted = vscode.Uri.joinPath(scratch, ...entryPathIn(product, rid, version).split('/'));
-    const target = binaryPath(host, product, rid);
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(host.storage, 'bin'));
-    await vscode.workspace.fs.copy(extracted, target, { overwrite: true });
-    await makeExecutable(target);
-    return target;
+    return await placed(extracted, binaryPath(host, product, rid));
   } finally {
     await vscode.workspace.fs.delete(scratch, { recursive: true, useTrash: false });
+  }
+}
+
+/**
+ * The new file in place of the old one only when it is complete and executable: copied beside the target, made executable there, then renamed over
+ * it, so a failed `chmod`, copy or rename leaves the old install working (and recorded as the version it was; CodeRabbit threads CVGIS, Czb8r). The
+ * staged copy goes either way.
+ */
+async function placed(extracted: vscode.Uri, target: vscode.Uri): Promise<vscode.Uri> {
+  const staged = vscode.Uri.joinPath(target, '..', `.installing-${path.basename(target.fsPath)}`);
+  await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(target, '..'));
+  try {
+    await vscode.workspace.fs.copy(extracted, staged, { overwrite: true });
+    await makeExecutable(staged.fsPath);
+    // A plain rename over the old file: the editor's `rename(..., { overwrite: true })` deletes the target FIRST (VS Code 1.93, `FileService.doMoveCopy`), so a
+    // rename that then failed would have lost the working install (CodeRabbit thread Czb8r). The bin folder is a local folder of the extension's own storage.
+    await fs.promises.rename(staged.fsPath, target.fsPath);
+    return target;
+  } catch (error) {
+    await vscode.workspace.fs.delete(staged, { useTrash: false }).then(undefined, () => undefined); // the staged copy may not exist; the install's own error is the one to report
+    throw error;
   }
 }
 
@@ -188,33 +206,9 @@ async function publishedSum(sumUrl: string): Promise<string | undefined> {
   }
 }
 
-/** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for. */
+/** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for; the system's own, by absolute path (`archiveExtract`). */
 function extract(archive: vscode.Uri, into: vscode.Uri): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile('tar', ['-xf', archive.fsPath, '-C', into.fsPath], (error) => {
-      if (error) {
-        reject(new Error(`could not unpack the download (${describeError(error)})`));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
-/**
- * The executable bit, which the archive carries and the copy does not.
- *
- * <p>`workspace.fs.copy` writes the bytes and not the mode, so a Linux install that skipped this
- * would land a file the person cannot run — and the error a shell gives for that names the file
- * rather than the reason.</p>
- */
-async function makeExecutable(target: vscode.Uri): Promise<void> {
-  if (process.platform === 'win32') {
-    return;
-  }
-  await new Promise<void>((resolve) => {
-    execFile('chmod', ['755', target.fsPath], () => resolve());
-  });
+  return unpackArchive(archive.fsPath, into.fsPath);
 }
 
 /** What the menu should say and offer, for this product on this machine. */

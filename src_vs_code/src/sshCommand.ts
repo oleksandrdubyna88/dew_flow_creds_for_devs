@@ -31,6 +31,7 @@
 
 import * as fs from 'fs';
 import { EntityMetadata } from './types';
+import { hasControlCharacter } from './controlCharacters';
 import { canConnectSsh } from './entityKind';
 import { quoteFor } from './hostShell';
 import { sshOptionArgv } from './sshOptions';
@@ -153,22 +154,51 @@ function bareOrSingleQuoted(word: string): string {
 }
 
 /**
+ * A bare POSIX word that needs no quoting: letters, digits and the punctuation a host, a login, a port, a jump value, a
+ * forward or an option name is made of. Everything else — `$`, the backtick, `!`, `*`, `[`, `~`, `;`, a space, a quote, a
+ * backslash — goes to single quotes: a POSIX word is bare only when a shell cannot read anything into it.
+ */
+const POSIX_BARE_SAFE = /^[A-Za-z0-9._:@/=+,%-]+$/;
+
+/**
+ * What a double-quoted POSIX word may hold, so that an ordinary path keeps the `"…"` spelling it always had: the bare set,
+ * a space and `~` (not expanded inside quotes). Nothing else: inside double quotes a shell still expands `$` and the backtick,
+ * ends the word at `"`, and — in an INTERACTIVE shell, which is where a typed line goes — runs history expansion on `!`,
+ * which a backslash does not stop (bash 5.3: `echo "a!#;touch m;#"` ran `touch`, and `\!` keeps its backslash). A single
+ * quote is the only spelling that none of them reads (security review 2026-12-06, finding 1).
+ */
+const POSIX_DOUBLE_QUOTE_SAFE = /^[A-Za-z0-9 ._:@/=+,%~-]+$/;
+
+/**
+ * THE one POSIX word rule — the mirror of `windowsWord`: the line is typed into a POSIX shell, so every word it carries is
+ * decided here. Bare (`ordinary: 'bare'`) or double-quoted (`'double-quoted'`, the spelling a path has always had) when
+ * nothing in it is read by the shell, and ONE single-quoted word (`hostShell.quoteFor`) otherwise. `keyPrefix` is the
+ * `Name=` of a key-value option: it stays outside the quotes of an ordinary path and goes inside the single quotes when the
+ * value needs them, so `=` never splits the word.
+ */
+function posixWord(value: string, ordinary: WindowsOrdinary, keyPrefix = ''): string {
+  if (!POSIX_SAFE[ordinary].test(value)) {
+    return quoteFor('posix', `${keyPrefix}${value}`);
+  }
+  return `${keyPrefix}${POSIX_SPELLING[ordinary](value)}`;
+}
+
+const POSIX_SAFE: Record<WindowsOrdinary, RegExp> = { bare: POSIX_BARE_SAFE, 'double-quoted': POSIX_DOUBLE_QUOTE_SAFE };
+const POSIX_SPELLING: Record<WindowsOrdinary, (value: string) => string> = { bare: (value) => value, 'double-quoted': (value) => `"${value}"` };
+
+/**
  * Quote a value for the integrated terminal's shell. On Windows shells
  * (PowerShell/cmd) backslashes are path separators, not escapes.
  *
- * <p>On win32 the word comes from `windowsWord` (see there). On POSIX shells escape the characters that are special
- * inside double quotes.</p>
+ * <p>On win32 the word comes from `windowsWord`, on POSIX from `posixWord` (see there).</p>
  */
 function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'win32') {
-    return windowsWord(value, 'double-quoted');
-  }
-  return `"${value.replace(/([\\"$`])/g, '\\$1')}"`;
+  return platform === 'win32' ? windowsWord(value, 'double-quoted') : posixWord(value, 'double-quoted');
 }
 
-/** One argument the options composer made, as the line must carry it: on win32 through the one word rule. */
+/** One argument the options composer made, as the line must carry it: on win32 through the one word rule, else the POSIX one. */
 function lineWord(word: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? windowsWord(word, 'bare') : word;
+  return platform === 'win32' ? windowsWord(word, 'bare') : posixWord(word, 'bare');
 }
 
 /** `user@host`, or `host` without a login: the one spelling of a destination, for the line, the title and the trust text. */
@@ -207,6 +237,30 @@ export function describeSshTarget(entity: EntityMetadata): string | undefined {
   return entity.port !== undefined && entity.port !== DEFAULT_SSH_PORT
     ? `${base}:${entity.port}`
     : base;
+}
+
+/**
+ * Whether a word of a line typed into Windows PowerShell holds a space and ends in a backslash. PowerShell 5.1 (and 7 before 7.3)
+ * wraps an argument with a space in `"…"` and does not double a trailing backslash, so `C:\my keys\` reaches ssh.exe as `"C:\my keys\"`,
+ * whose last `\"` the client reads as a literal quote: the word swallows the arguments after it. A path of Windows that ends in a
+ * backslash names a folder, never a key, so a refusal costs nothing real (security review 2026-12-06, finding 6).
+ */
+export function endsInBackslashAfterSpace(word: string): boolean {
+  return word.endsWith('\\') && /\s/.test(word);
+}
+
+/** Every word the line is made of that a person or a synced entry chose. */
+function chosenWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
+  return [text(entity.sshKeyPath), text(options.knownHostsFile), ...sshOptionArgv(entity, options.jump), sshDestination(entity), text(options.remote?.command)];
+}
+
+function text(word: string | undefined): string {
+  return word ?? '';
+}
+
+/** The words of a win32 line a person's PowerShell reads: the key path, the pin file, the options, the destination and the remote command. */
+function hasBackslashEndedWord(entity: EntityMetadata, options: SshCommandOptions): boolean {
+  return chosenWords(entity, options).some(endsInBackslashAfterSpace);
 }
 
 /**
@@ -273,6 +327,13 @@ export function buildSshCommand(
   options: SshCommandOptions = {},
 ): string | undefined {
   if (!isSafeSshTarget(entity) || options.remote?.command === '' || hasCommandLineQuote(entity, platform, options, false)) {
+    return undefined;
+  }
+  // On every platform: a control character is acted on by the terminal's line editor, whatever the quoting (finding H1).
+  if (chosenWords(entity, options).some(hasControlCharacter)) {
+    return undefined;
+  }
+  if (platform === 'win32' && hasBackslashEndedWord(entity, options)) {
     return undefined;
   }
   // Not always the bare word: a connection that forwards the agent needs a client that can
@@ -363,14 +424,14 @@ function quotedDestination(destination: string, platform: NodeJS.Platform): stri
     // PowerShell expands `$` in a bare word: a login may hold one (`isSafeSshUser`), a machine account ends in it.
     return lineWord(destination, platform);
   }
-  return /[\\"$`]/.test(destination) ? shellQuote(destination, platform) : destination;
+  return posixWord(destination, 'bare');
 }
 
 /** The `UserKnownHostsFile=<path>` word: on win32 a key-value word of the one word rule, `=` included in a quoted one. */
 function knownHostsOption(file: string, platform: NodeJS.Platform): string {
   return platform === 'win32'
     ? windowsWord(file, 'double-quoted', 'UserKnownHostsFile=')
-    : `UserKnownHostsFile=${shellQuote(file, platform)}`;
+    : posixWord(file, 'double-quoted', 'UserKnownHostsFile=');
 }
 
 function hostKeyArgv(knownHostsFile: string | undefined, platform: NodeJS.Platform): string[] {

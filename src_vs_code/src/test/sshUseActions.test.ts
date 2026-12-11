@@ -282,6 +282,23 @@ test('the terminal action refuses a deleted entity rather than opening an empty 
 
 const FORWARDING = { ...ENTITY, agentForward: true } as unknown as EntityMetadata;
 
+/**
+ * Run `body` with NO `SSH_AUTH_SOCK` in this process's environment, then put back what was there. The child's environment is this
+ * process's own plus what the action adds, so a runner that has an agent of its own (a terminal, a CI step, this extension in another
+ * window) would otherwise change what these tests see.
+ */
+async function withoutAmbientAgent(body: () => Promise<void>): Promise<void> {
+  const before = process.env.SSH_AUTH_SOCK;
+  delete process.env.SSH_AUTH_SOCK;
+  try {
+    await body();
+  } finally {
+    if (before !== undefined) {
+      process.env.SSH_AUTH_SOCK = before;
+    }
+  }
+}
+
 test('a forwarding connection hands the child the agent socket', async () => {
   const parts: Parts = { source: KEY_SOURCE, entity: FORWARDING };
   const w = await world(parts);
@@ -297,7 +314,7 @@ test('a forwarding connection hands the child the agent socket', async () => {
   );
 });
 
-test('a connection that did not ask for the agent is left exactly as it was', async () => {
+test('a connection that did not ask for the agent is left exactly as it was', () => withoutAmbientAgent(async () => {
   // Exporting SSH_AUTH_SOCK makes our agent the AUTHENTICATION agent for that connection —
   // a consent dialog for a key nobody chose. It travels with the checkbox, never alone.
   const parts: Parts = { source: KEY_SOURCE };
@@ -307,9 +324,9 @@ test('a connection that did not ask for the agent is left exactly as it was', as
 
   assert.equal(w.runs[0].env.SSH_AUTH_SOCK, undefined);
   assert.equal(w.runs[0].program, 'ssh');
-});
+}));
 
-test('forwarding asked for with no agent loaded is SAID, not passed over in silence', async () => {
+test('forwarding asked for with no agent loaded is SAID, not passed over in silence', () => withoutAmbientAgent(async () => {
   const parts: Parts = { source: KEY_SOURCE, entity: FORWARDING };
   const w = await world(parts);
   await exec(w, parts);
@@ -319,7 +336,7 @@ test('forwarding asked for with no agent loaded is SAID, not passed over in sile
     w.notes.some((n) => n.includes('nothing will be forwarded')),
     `the audit channel said: ${JSON.stringify(w.notes)}`,
   );
-});
+}));
 
 test('the terminal action does NOT report success when the window refused the connection', async () => {
   // It reported `opened: true` whatever happened, which was harmless while the only failure was an

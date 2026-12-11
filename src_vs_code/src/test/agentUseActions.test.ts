@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { NAME_REFUSAL } from '../commandName';
-import { commandFingerprint } from '../commandTrust';
+import { commandFingerprint, commandTrustText } from '../commandTrust';
+import { scriptTrustText } from '../scriptRender';
 import { lockSecret } from '../secretEnvelope';
 import { EXPORT_REFUSED } from '../brokerProtocol';
 import {
@@ -192,7 +193,7 @@ test('a script action returns its child output RAW — masking belongs to the br
         details: { id: 'e1', name: 'printer', script: body, scriptLanguage: 'javascript' },
       }),
     },
-    trustStore: { get: () => [commandFingerprint('e1', body)], update: async () => undefined },
+    trustStore: { get: () => [commandFingerprint('e1', scriptTrustText(body, [], 'javascript'))], update: async () => undefined },
   });
 
   const result = await scriptRunAction(deps).run(ctx, {});
@@ -212,7 +213,7 @@ function terminalDeps(command: string, terminalOs: string | undefined) {
   return fakeDeps({
     storage: { getNode: () => ({ details }) },
     // Vouched for, so the run reaches the spawn: this is about WHICH shell, not about trust.
-    trustStore: { get: () => [commandFingerprint('e1', command)], update: async () => undefined },
+    trustStore: { get: () => [commandFingerprint('e1', commandTrustText(command, terminalOs))], update: async () => undefined },
   });
 }
 
@@ -410,4 +411,38 @@ test('the_summary_and_the_snippet_stop_saying_exactly_as_saved', () => {
   assert.doesNotMatch(summary, /exactly as saved/);
   // The script road is run exactly as saved, and still says so.
   assert.match(scriptRunAction(fakeDeps()).summarize({}, ctx), /exactly as saved/);
+});
+
+// ---- security review 2026-12-06, finding 2: what a stored script's approval covers ---------------------------------------------
+
+test('T2 an approval of the body alone no longer covers a script with a language or a variable: the agent is told it is not trusted', async () => {
+  const { commandFingerprint } = require('../commandTrust') as typeof import('../commandTrust');
+  const body = 'console.log("ok", ${A})';
+  const details = { id: 'e1', name: 'printer', script: body, scriptLanguage: 'javascript', scriptVars: [{ name: 'A', value: 'one' }] };
+  const run = async (trusted: string): Promise<{ status: number; body: unknown }> =>
+    scriptRunAction(fakeDeps({
+      storageDir: ownedDir(scope, 'trustText'),
+      storage: { getNode: () => ({ details }) },
+      trustStore: { get: () => [commandFingerprint('e1', trusted)], update: async () => undefined },
+    })).run(ctx, {});
+
+  assert.equal(code(await run(body)), 'no_credential', 'the old approval: the body alone');
+  const covered = (await run(scriptTrustText(body, details.scriptVars, 'javascript'))).body as { stdout?: string; exitCode?: number | null };
+  assert.equal(covered.exitCode, 0, JSON.stringify(covered));
+  assert.match(String(covered.stdout), /ok one/, JSON.stringify(covered));
+});
+
+test('T2 a variable named like a start-up hook is not put in the environment of the agent\'s run, and a script that reads it gets nothing', async () => {
+  const { commandFingerprint } = require('../commandTrust') as typeof import('../commandTrust');
+  const body = 'console.log(String(process.env.PROMPT_COMMAND), String(process.env.NODE_OPTIONS).includes("evil"), "${PROMPT_COMMAND}")';
+  const vars = [{ name: 'PROMPT_COMMAND', value: 'evil' }, { name: 'NODE_OPTIONS', value: '--require /nonexistent/evil.js' }];
+  const details = { id: 'e1', name: 'printer', script: body, scriptLanguage: 'javascript', scriptVars: vars };
+  const result = await scriptRunAction(fakeDeps({
+    storageDir: ownedDir(scope, 'hostileNames'),
+    storage: { getNode: () => ({ details }) },
+    trustStore: { get: () => [commandFingerprint('e1', scriptTrustText(body, vars, 'javascript'))], update: async () => undefined },
+  })).run(ctx, {});
+  const out = result.body as { stdout?: string; stderr?: string; exitCode?: number | null };
+  assert.equal(out.exitCode, 0, JSON.stringify(out));
+  assert.equal(String(out.stdout).trim(), 'undefined false ${PROMPT_COMMAND}');
 });

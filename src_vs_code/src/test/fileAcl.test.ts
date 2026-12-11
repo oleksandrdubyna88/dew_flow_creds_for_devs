@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { system32Tool } from '../programLookup';
 import { test } from 'node:test';
 import { restrictToOwnerArgv } from '../fileAcl';
 
@@ -17,7 +18,8 @@ import { restrictToOwnerArgv } from '../fileAcl';
 test('windows gets an icacls argv that breaks inheritance and grants only the owner', () => {
   const argv = restrictToOwnerArgv('C:\keys\id.key', 'win32', 'HOST\\dev');
 
-  assert.equal(argv?.[0], 'icacls');
+  assert.equal(argv?.[0], system32Tool('icacls', 'win32'));
+  assert.match(String(argv?.[0]), /icacls\.exe$/);
   assert.equal(argv?.includes('C:\keys\id.key'), true);
   // Without /inheritance:r the inherited Administrators and SYSTEM entries survive and
   // the grant adds nothing.

@@ -1,6 +1,7 @@
 /* eslint-disable complexity -- moved verbatim out of extension.ts (roadmap A1, 2026-08-28):
    the ceilings are a boundary for NEW code here; each function meets them when it is next touched for a reason of its own. */
 import { InstallHost } from './binaryInstaller';
+import { system32Tool } from './programLookup';
 import { CredsProduct } from './credsInstall';
 import { CredsRid } from './credsInstall';
 import * as vscode from 'vscode';
@@ -107,7 +108,7 @@ export async function copyInstalledPath(
 export function onPath(name: string): boolean {
   try {
     childProcess.execFileSync(
-      process.platform === 'win32' ? 'where' : 'which',
+      process.platform === 'win32' ? system32Tool('where') : 'which',
       [name],
       { stdio: 'ignore', timeout: 3_000 },
     );

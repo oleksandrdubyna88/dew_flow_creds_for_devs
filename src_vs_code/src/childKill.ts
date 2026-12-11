@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { system32Tool } from './programLookup';
 import * as childProcess from 'node:child_process';
 
 /**
@@ -33,7 +34,7 @@ export function treeKillArgv(pid: number, platform: NodeJS.Platform): string[] |
   if (platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) {
     return undefined;
   }
-  return ['taskkill', '/pid', String(pid), '/T', '/F'];
+  return [system32Tool('taskkill', platform), '/pid', String(pid), '/T', '/F'];
 }
 
 export interface KillOptions {

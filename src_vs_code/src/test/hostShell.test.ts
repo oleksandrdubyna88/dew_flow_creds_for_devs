@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { asOsName, entryShell, hasPowerShellSingleQuote, hostShell, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily } from '../hostShell';
+import { WSL_COMPOSED_SHELL, asOsName, composedShellFor, entryShell, hasPowerShellSingleQuote, hostShell, isLegacyPowerShell, nativeArgumentMode, newEntryOs, osLabel, osOf, pinnedShellRefusal, quoteFor, readerFamily, shellFamily, windowKind } from '../hostShell';
 
 /**
  * Which shell parses a composed line (issue #103). The defect was a line for one shell typed into
@@ -182,3 +182,34 @@ test('pwsh 7 is pinned when this Windows has it — a person\'s && works there, 
   assert.equal(hostShell('win32', () => false, true).shellPath, 'pwsh.exe');
   assert.equal(hostShell('win32', () => false).shellPath, 'powershell.exe');
 });
+
+// ---- security review 2026-12-06: findings 5 and 6 ----------------------------------------------------------------------------
+
+test('T5 a composed line is pinned to /bin/sh in a WSL window, to the native shell in a local one, and to nothing in another computer\'s', () => {
+  const local = hostShell('win32', () => false);
+  assert.equal(composedShellFor('local', local), 'powershell.exe');
+  assert.equal(composedShellFor('wsl', local), WSL_COMPOSED_SHELL);
+  assert.equal(WSL_COMPOSED_SHELL, '/bin/sh');
+  assert.equal(composedShellFor('other', local), undefined);
+  assert.equal(composedShellFor(windowKind('wsl'), local), '/bin/sh');
+  assert.equal(composedShellFor(windowKind(undefined), local), 'powershell.exe');
+  assert.equal(composedShellFor(windowKind('ssh-remote+host'), local), undefined);
+});
+
+test('T19 every PowerShell reads a native argument as the legacy one: no version is trusted, because a profile can set the old mode back (code gate 2026-12-07)', () => {
+  for (const shellPath of ['C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'powershell', 'pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'pwsh']) {
+    assert.equal(isLegacyPowerShell({ shellPath }), true, shellPath);
+    assert.equal(nativeArgumentMode({ shellPath }), 'legacy', shellPath);
+  }
+  // Even one that SAYS it is new: the version never decides (it is not an input any more).
+  assert.equal(isLegacyPowerShell({ shellPath: 'pwsh.exe', pwshVersion: '7.4.6' } as never), true);
+  for (const shellPath of ['/bin/bash', 'C:\\Windows\\System32\\cmd.exe', undefined]) {
+    assert.equal(isLegacyPowerShell({ shellPath }), false, String(shellPath));
+  }
+});
+
+test('T6 hostShell names pwsh.exe when it is installed, powershell.exe otherwise, and carries no version', () => {
+  assert.deepEqual(hostShell('win32', () => false, true), { shellPath: 'pwsh.exe', family: 'powershell' });
+  assert.deepEqual(hostShell('win32', () => false, false), { shellPath: 'powershell.exe', family: 'powershell' });
+});
+

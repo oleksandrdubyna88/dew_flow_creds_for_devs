@@ -1,3 +1,5 @@
+import { isHookLikeBindingName, isReservedEnvName } from './reservedEnvNames';
+
 /**
  * Secret fields exported as environment variables in the integrated terminal.
  *
@@ -20,9 +22,64 @@ export type BindableField = (typeof BINDABLE_FIELDS)[number];
 
 export type EnvBindings = Partial<Record<BindableField, string>>;
 
-/** POSIX-and-Windows-safe: a letter or underscore, then letters, digits, underscores. */
+/**
+ * POSIX-and-Windows-safe: a letter or underscore, then letters, digits, underscores — and not a name that decides what a process
+ * runs (`reservedEnvNames.ts`, the ONE list: `PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, …). The name of a
+ * binding and of a script variable arrives from the vault, so a writer of the shared vault chooses it.
+ */
 export function isValidEnvName(name: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !isReservedEnvName(name);
+}
+
+/** The endings of a name that says "this holds a secret of mine" (compared without case, as the last word or glued to it: `PGPASSWORD`). */
+const SECRET_ENDINGS: readonly string[] = ['KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'PASS', 'PWD', 'PW', 'CREDENTIAL', 'CREDENTIALS', 'CRED', 'CREDS', 'USER', 'USERNAME', 'LOGIN', 'PEM', 'PRIVATEKEY', 'PUBLICKEY', 'SSHKEY'];
+
+/** The endings a connection string's name has, accepted for the `dbConnection` field only (a `DATABASE_URL`). */
+const CONNECTION_ENDINGS: readonly string[] = ['URL', 'URI', 'DSN', 'CONN', 'CONNECTION', 'CONNSTR', 'CONNECTIONSTRING'];
+
+/**
+ * Whether a BINDING may take this name — the allow rule. The binding is window-wide, so the name must be one the person or the
+ * kind plainly defines for a secret: the default `ENV_<ENTRY>_<FIELD>`, or a name that ends the way the names of secrets end
+ * (`OPENAI_API_KEY`, `GITHUB_TOKEN`, `PGPASSWORD`, `PROD_PW`; and for a connection string `DATABASE_URL`). A name of anything
+ * else — `FOO_OPTIONS`, a variable a tool reads for its behaviour that nobody has listed yet — is refused by default, not
+ * allowed by default. And not a name that decides what a program runs (`isHookLikeBindingName`). The script variables do not use this:
+ * they are named in the body the person approved.
+ */
+export function isBindableEnvName(name: string, field?: BindableField): boolean {
+  return isValidEnvName(name) && !isHookLikeBindingName(name) && namesASecret(name.toUpperCase(), field);
+}
+
+/** The default `ENV_…`, or an ending the names of secrets have (the connection endings too for a connection string). */
+function namesASecret(upper: string, field: BindableField | undefined): boolean {
+  const endings = field === 'dbConnection' ? [...SECRET_ENDINGS, ...CONNECTION_ENDINGS] : SECRET_ENDINGS;
+  return upper.startsWith('ENV_') || endings.some((ending) => upper.endsWith(ending));
+}
+
+/** Why a variable name may not carry this field's value — or `undefined`. The ONE judgement of a name: the save paths and the viewer's button both ask it. */
+export function nameRefusal(name: string, field?: BindableField): string | undefined {
+  if (isBindableEnvName(name, field)) {
+    return undefined;
+  }
+  return isValidEnvName(name) && !isReservedEnvName(name) ? notASecretSentence(name) : otherRefusal(name);
+}
+
+function notASecretSentence(name: string): string {
+  return `"${name}" is not a name for a secret: a binding may take the default name (ENV_…) or a name that ends like one (\`_KEY\`, \`_TOKEN\`, \`_SECRET\`, \`_PASSWORD\`, \`_PW\`, \`_USER\`, and \`_URL\` for a connection string), and not a name a tool reads as an option or a hook. Nothing was written; rename the binding in Edit.`;
+}
+
+function otherRefusal(name: string): string {
+  return isReservedEnvName(name)
+    ? `"${name}" is a name that decides what a program runs (a search path, a start-up hook, a loader option), so a binding may not set it. Nothing was written.`
+    : `"${name}" is not a name a shell can read: a variable name starts with a letter or underscore, then letters, digits or underscores. Nothing was written.`;
+}
+
+/** What a form posted for the bindings: each non-blank name, trimmed, with the field it is for (anything that is not an object holds none). */
+export function postedBindings(raw: unknown): [BindableField, string][] {
+  const posted = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  return BINDABLE_FIELDS.flatMap((field): [BindableField, string][] => {
+    const name = posted[field];
+    return typeof name === 'string' && name.trim().length > 0 ? [[field, name.trim()]] : [];
+  });
 }
 
 /**

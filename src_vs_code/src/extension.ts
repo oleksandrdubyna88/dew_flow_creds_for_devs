@@ -103,7 +103,7 @@ import { nodeAt, openRevisionViewer } from './entityViewerCommands';
 import { applyInstallChoice } from './installFlow';
 import { collectConfigHolders, configBodyReading } from './configCommands';
 import { onPath } from './installFlow';
-import { setEnvCollection } from './envCollectionRef';
+import { setEnvCollection, sweepAgainstStoredBindings } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
 import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
@@ -148,7 +148,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // seal any plaintext node slots BEFORE anything renders a tree. globalState is a plain
   // SQLite file in the profile; the topology it held (hosts, users, CLI args, env-var names)
   // is exactly what a stolen profile folder should not contain in the clear.
-  await storage.init();
+  await storage.init(); sweepAgainstStoredBindings(storage); // the sweep reads sealed bindings: before init the tree reads empty and the fault is cached
   timing.mark('storage.init');
   if (storage.metadataFault !== undefined) {
     void vscode.window.showWarningMessage(`CredsForDevs: ${storage.metadataFault}`);

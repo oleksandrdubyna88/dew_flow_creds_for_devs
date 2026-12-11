@@ -76,7 +76,7 @@ const RUNNABLE: readonly { command: string; stdout: string }[] = [
   { command: `printf '%s|' a\\ b "c;d" '$(x)' && echo; echo "$HOME"`, stdout: 'a b|c;d|$(x)|\n/h\n' },
   { command: 'echo a &', stdout: 'a\n' },
   { command: "printf '%s' 'ünïcode €'", stdout: 'ünïcode €' },
-  { command: "printf '[%s]' 'tab\there'", stdout: '[tab\there]' },
+  { command: "printf '[%s]' 'two  spaces'", stdout: '[two  spaces]' },
   { command: `echo 'it'"'"'s'`, stdout: "it's\n" },
 ];
 

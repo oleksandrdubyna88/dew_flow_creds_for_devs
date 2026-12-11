@@ -327,7 +327,7 @@ test('F1 a_disabled_or_invalid_forward_is_not_in_the_trust_line_and_the_text_sti
 });
 
 test('R19 the_trust_line_quotes_posix_on_win32_too', () => {
-  assert.equal(trustLineFor.length, 3, 'host, jump, line: no platform parameter');
+  assert.equal(trustLineFor.length, 4, 'host, jump, line, and the system the entry records: no platform parameter');
   assert.equal(trustLineFor(SSH, undefined, "echo it's"), `ssh -p 2222 -- deploy@host 'echo it'"'"'s'`);
 });
 
@@ -348,9 +348,18 @@ test('R20 typedLine_refuses_powershell_5_1_for_a_double_quote_and_types_a_traili
     // The login form ends with `'` (U8), so a line that ends in `\` is typed: only a `"` before the closing quote is a defect of 5.1.
     assert.equal(typedLine(slashed, prepared({ platform: 'win32' }), shell).kind, 'typed', `a line that ends in a backslash: ${shellPath}`);
   }
-  for (const shell of [{ shellPath: 'pwsh.exe', family: 'powershell' } as HostShell, POSIX]) {
+  for (const shell of [POSIX]) {
     assert.equal(typedLine(quoted, prepared(), shell).kind, 'typed', shell.shellPath);
     assert.equal(typedLine(slashed, prepared(), shell).kind, 'typed', shell.shellPath);
+  }
+});
+
+test('T11 typedLine_refuses_a_double_quote_for_every_PowerShell_whatever_its_version, and says so', () => {
+  const quoted = remotePlan(entry({ command: 'echo "x"' }));
+  for (const shellPath of ['pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'powershell.exe']) {
+    const refused = typedLine(quoted, prepared({ platform: 'win32' }), { shellPath, family: 'powershell' });
+    assert.equal(refused.kind, 'refused', shellPath);
+    assert.match(String((refused as { reason: string }).reason), /PowerShell.*double quote/s, shellPath);
   }
 });
 
@@ -529,4 +538,14 @@ test('the_composer_imports_no_vscode', () => {
   const source = fs.readFileSync(path.join(SRC, 'remoteLaunch.ts'), 'utf8');
   assert.equal(/from\s+['"]vscode['"]/.test(source), false);
   assert.equal(/require\(\s*['"]vscode['"]\s*\)/.test(source), false);
+});
+
+test('T26 the copy is the ssh line alone: no approval suffix, never the recorded system, whatever that holds (CodeRabbit thread AnWg3)', () => {
+  for (const terminalOs of ['linux', 'macos', 'linux\nprintf injected', 'x --- creds y']) {
+    const copied = copiedLineOf(entry({ sshEntityId: 's1', terminalOs } as never), lookupOf([sshNode('s1')]));
+    assert.deepEqual(copied, { kind: 'linked', line: "ssh -- prod.corp.com 'echo hi'", note: COPY_NOTE }, JSON.stringify(terminalOs));
+  }
+  // The approval keeps the system, so a synced change of it still asks again.
+  const plan = remotePlan(entry({ terminalOs: 'linux' } as never));
+  assert.notEqual(trustLineFor(SSH, undefined, plan.line, 'linux'), trustLineFor(SSH, undefined, plan.line, 'macos'));
 });

@@ -542,8 +542,8 @@ test('the vault locking while the form is open makes Save ask again; the PIN typ
 test('an Edit that types a new password hands the env bindings the MARKED details and writes no variable', async () => {
   // Two bindings, two roads: the password is refused by the WRAP (it is sealed now), the public key —
   // metadata, never wrapped — is refused by the MARK alone. Passing the form's unmarked details wrote
-  // $PUB, and would have written $PROD_PW too before the seal.
-  const details = credential({ envBindings: { password: 'PROD_PW', publicKey: 'PUB' }, publicKey: 'ssh-ed25519 AAAA' });
+  // $PUB_KEY, and would have written $PROD_PW too before the seal.
+  const details = credential({ envBindings: { password: 'PROD_PW', publicKey: 'PUB_KEY' }, publicKey: 'ssh-ed25519 AAAA' });
   const w = await world(details, { password: await locked('hunter2') }, [PIN], { newPassword: 'NEW-PW' });
 
   await w.edit();
@@ -551,7 +551,7 @@ test('an Edit that types a new password hands the env bindings the MARKED detail
   assert.deepEqual(w.env.replaced, {}, 'a value of a protected entry reached the environment collection');
   const warnings = w.said.warnings.join(' ');
   assert.match(warnings, /\$PROD_PW was not written: .*protected with its own PIN/);
-  assert.match(warnings, /\$PUB was not written: .*protected with its own PIN/);
+  assert.match(warnings, /\$PUB_KEY was not written: .*protected with its own PIN/);
   assert.deepEqual(w.said.infos, [], 'nothing was set, so nothing claims to be');
 });
 

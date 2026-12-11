@@ -147,12 +147,12 @@ test('a name that stops being bound is DELETED, so no secret outlives its bindin
     env as never,
     storage() as never,
     'acc',
-    details({ envBindings: { password: 'NEW_NAME' } }),
-    { password: 'OLD_NAME' },
+    details({ envBindings: { password: 'NEW_NAME_KEY' } }),
+    { password: 'OLD_NAME_KEY' },
   );
 
-  assert.deepEqual(env.deleted, ['OLD_NAME']);
-  assert.deepEqual(env.replaced, { NEW_NAME: 'THE-PASSWORD' });
+  assert.deepEqual(env.deleted, ['OLD_NAME_KEY']);
+  assert.deepEqual(env.replaced, { NEW_NAME_KEY: 'THE-PASSWORD' });
 });
 
 /**
@@ -259,14 +259,14 @@ test('several bindings are written together, each from its own field', async () 
     env as never,
     storage() as never,
     'acc',
-    details({ envBindings: { password: 'PW', dbPassword: 'DB_PW', publicKey: 'PUB' } }),
+    details({ envBindings: { password: 'PW', dbPassword: 'DB_PW', publicKey: 'PUB_KEY' } }),
   );
 
-  assert.deepEqual([...written].sort(), ['DB_PW', 'PUB', 'PW']);
+  assert.deepEqual([...written].sort(), ['DB_PW', 'PUB_KEY', 'PW']);
   assert.deepEqual(env.replaced, {
     PW: 'THE-PASSWORD',
     DB_PW: 'THE-DB-PASSWORD',
-    PUB: 'THE-PUBLIC-KEY',
+    PUB_KEY: 'THE-PUBLIC-KEY',
   });
 });
 
@@ -409,7 +409,7 @@ test('a binding this build does not understand is withheld with its reason, neve
     'acc',
     details({
       envBindings: {
-        password: 'GOOD_NAME',
+        password: 'GOOD_NAME_KEY',
         // A field from a build this one does not have — `Object.entries` hands it over all the same.
         apiToken: 'API_TOKEN',
         // A name no shell can read, so writing it would be a variable nobody can use.
@@ -418,7 +418,7 @@ test('a binding this build does not understand is withheld with its reason, neve
     }),
   );
 
-  assert.deepEqual(env.replaced, { GOOD_NAME: 'THE-PASSWORD' }, 'the binding it understands is written');
+  assert.deepEqual(env.replaced, { GOOD_NAME_KEY: 'THE-PASSWORD' }, 'the binding it understands is written');
   const withheld = Object.fromEntries(result.withheld.map((one) => [one.name, one.reason]));
   assert.match(String(withheld.API_TOKEN), /apiToken|does not know|newer/i, 'the unknown field is named');
   assert.match(String(withheld['NOT A NAME']), /letter|name|underscore/i, 'the unusable name is named');
@@ -490,12 +490,12 @@ test('a name two bindings share is written when either can write it, whatever th
     env as never,
     storage({ password: locked, dbConnection: 'postgres://u:pw@h/db' }) as never,
     'acc',
-    details({ envBindings: { password: 'SHARED', dbConnection: 'SHARED' } }),
+    details({ envBindings: { password: 'SHARED_KEY', dbConnection: 'SHARED_KEY' } }),
   );
 
   assert.deepEqual(env.deleted, [], 'the readable binding is not erased by the refused one');
-  assert.equal(env.replaced.SHARED, 'postgres://u:pw@h/db');
-  assert.deepEqual(result.written, ['SHARED']);
+  assert.equal(env.replaced.SHARED_KEY, 'postgres://u:pw@h/db');
+  assert.deepEqual(result.written, ['SHARED_KEY']);
   assert.deepEqual(result.withheld, [], 'and nothing claims to have been withheld from a variable that is set');
 });
 
@@ -506,11 +506,11 @@ test('a shared name every binding refuses is still deleted, and said once', asyn
     env as never,
     storage() as never,
     'acc',
-    details({ envBindings: { password: 'SHARED', dbConnection: 'SHARED' }, pinProtected: true }),
+    details({ envBindings: { password: 'SHARED_KEY', dbConnection: 'SHARED_KEY' }, pinProtected: true }),
   );
 
   assert.deepEqual(env.replaced, {});
-  assert.ok(env.deleted.includes('SHARED'), 'no binding can write it, so it goes');
+  assert.ok(env.deleted.includes('SHARED_KEY'), 'no binding can write it, so it goes');
   assert.deepEqual(result.written, []);
   assert.equal(result.withheld.length, 2, 'each refused binding still says its own reason');
 });
@@ -542,4 +542,59 @@ test('a DAMAGED stored value reads as WITHHELD, naming the damage — never hand
   for (const reading of readings) {
     assert.match(reading.kind === 'withheld' ? reading.reason : '', /"prod" holds a protected value that cannot be read/);
   }
+});
+
+/**
+ * A binding whose NAME decides what a program runs is withheld with its reason (security review 2026-12-06, finding 2).
+ *
+ * <p>`envBindings` syncs, so a writer of the shared vault chooses the name. A binding to `PROMPT_COMMAND` or `NODE_OPTIONS` put
+ * the secret of the entry into the variable every later terminal reads at start-up, and a name chosen as `BASH_ENV` made that
+ * terminal run a file of the writer's. Each is refused by the one list (`reservedEnvNames.ts`) that the script variables read.</p>
+ */
+test('a binding to a name that makes a process run something else is withheld, named, and writes nothing', async () => {
+  for (const name of ['PROMPT_COMMAND', 'BASH_ENV', 'NODE_OPTIONS', 'PATH', 'LD_PRELOAD', 'path']) {
+    const env = envCollection();
+    const result = await envApply().applyEnvBindings(env as never, storage() as never, 'acc', details({ envBindings: { password: name } }));
+    assert.deepEqual(env.replaced, {}, `${name}: nothing was written`);
+    assert.deepEqual(result.withheld.map((one) => one.name), [name], name);
+    assert.match(result.withheld[0].reason, /decides what a program runs/, name);
+  }
+});
+
+/**
+ * The allow rule (owner's follow-up of 2026-12-06): a binding is window-wide, so a name that is not plainly a secret's is refused
+ * by default. A binding stored by an earlier build under such a name is REPORTED, by name and with the reason, and writes nothing:
+ * it is never dropped without a word. A normal name still works.
+ */
+test('a stored binding whose name is not a secret\'s (an unknown option-like name) is withheld and named, never dropped silently; a normal name is written', async () => {
+  const refused = envCollection();
+  const said = await envApply().applyEnvBindings(refused as never, storage() as never, 'acc', details({ envBindings: { password: 'FOO_OPTIONS' } }));
+  assert.deepEqual(refused.replaced, {}, 'nothing was written under the unknown name');
+  assert.deepEqual(said.withheld.map((one) => one.name), ['FOO_OPTIONS']);
+  assert.match(said.withheld[0].reason, /is not a name for a secret.*rename the binding/s);
+
+  for (const [field, name] of [['password', 'OPENAI_API_KEY'], ['password', 'PROD_PW']] as const) {
+    const env = envCollection();
+    const ok = await envApply().applyEnvBindings(env as never, storage() as never, 'acc', details({ envBindings: { [field]: name } }));
+    assert.deepEqual(ok.withheld, [], name);
+    assert.deepEqual(Object.keys(env.replaced), [name], `${name} is written`);
+  }
+});
+
+// ---- code review of PR #467 (CodeRabbit threads AnWgd, AnWhL) -------------------------------------------------------------------------
+
+test('T21 a connection string bound to DATABASE_URL is written under the rule of ITS field, and is reported written only because it was', async () => {
+  const env = envCollection();
+  const said = await envApply().applyEnvBindings(env as never, storage() as never, 'acc', details({ envBindings: { dbConnection: 'DATABASE_URL' } }));
+  assert.deepEqual(Object.keys(env.replaced), ['DATABASE_URL'], 'the variable is in the collection');
+  assert.deepEqual(said.written, ['DATABASE_URL']);
+  assert.deepEqual(said.withheld, []);
+});
+
+test('T21 the same name under the password field is refused by that field: not written, not reported written, and said', async () => {
+  const env = envCollection();
+  const said = await envApply().applyEnvBindings(env as never, storage() as never, 'acc', details({ envBindings: { password: 'DATABASE_URL' } }));
+  assert.deepEqual(env.replaced, {});
+  assert.deepEqual(said.written, []);
+  assert.deepEqual(said.withheld.map((one) => one.name), ['DATABASE_URL']);
 });

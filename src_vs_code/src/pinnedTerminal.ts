@@ -3,6 +3,8 @@ import * as vscode from 'vscode';
 import {
   EntryShell,
   HostShell,
+  WSL_COMPOSED_SHELL,
+  composedShellFor,
   ShellContext,
   ShellFamily,
   entryShell,
@@ -12,6 +14,8 @@ import {
   windowKind,
 } from './hostShell';
 import { onPath } from './installFlow';
+import { watchComposedStart } from './composedStartWatch';
+import { typedLineRefusal } from './controlCharacters';
 import { EntryTerminalKey, entryTerminalTitle } from './terminalTitles';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
@@ -29,12 +33,14 @@ export type PinnedTerminal =
   | { ok: true; terminal: vscode.Terminal; shell: HostShell }
   | { ok: false; reason: string };
 
-let cachedShell: HostShell | undefined;
+let cachedHasPwsh: boolean | undefined;
 
-/** The shell a composed line is for on this machine — `pwsh` looked up once per session. */
+/**
+ * The shell a composed line is for on this machine — `pwsh` looked up once per session.
+ */
 export function pinnedShell(): HostShell {
-  cachedShell ??= hostShell(process.platform, fs.existsSync, process.platform === 'win32' && onPath('pwsh.exe'));
-  return cachedShell;
+  cachedHasPwsh ??= process.platform === 'win32' && onPath('pwsh.exe');
+  return hostShell(process.platform, fs.existsSync, cachedHasPwsh);
 }
 
 /** The editor's three facts `entryShell` decides from. */
@@ -49,21 +55,27 @@ export function pinnedRefusal(): string | undefined {
 
 /**
  * The shell to pin for a line composed for THIS platform in this window — or `undefined` for the
- * default profile. Local: the native shell. A WSL window composes for Linux (`terminalPlatform`), and
- * its default profile is that Linux shell, so nothing is pinned there. Used by SSH connect, whose
- * refusal of another computer's window is its own (`remoteRoute`).
+ * default profile. Local: the native shell. A WSL window composes for Linux (`terminalPlatform`) and pins
+ * `/bin/sh` (`hostShell.composedShellFor`): its default profile is the person's own choice (fish, nushell,
+ * csh), which reads a composed line its own way. Used by SSH connect, whose refusal of another computer's
+ * window is its own (`remoteRoute`).
  */
 export function composedShellPath(): string | undefined {
-  return windowKind(vscode.env.remoteName) === 'local' ? pinnedShell().shellPath : undefined;
+  const kind = windowKind(vscode.env.remoteName);
+  return composedShellFor(kind, kind === 'local' ? pinnedShell() : { shellPath: '', family: 'posix' });
 }
 
 /**
  * The shell that READS a typed ssh line (E2-D7 of `PLAN_terminal_command_over_ssh.md`): the pinned native shell in a
- * local window, else the window's default profile, which in a WSL window is a posix shell. It feeds only `typedLine`'s
+ * local window, the pinned `/bin/sh` in a WSL window, else the window's default profile. It feeds only `typedLine`'s
  * PowerShell 5.1 check; the quoting of the line itself follows the platform of the prepared session.
  */
 export function sshReaderShell(): HostShell {
-  return composedShellPath() === undefined ? { shellPath: vscode.env.shell ?? '', family: 'posix' } : pinnedShell();
+  const kind = windowKind(vscode.env.remoteName);
+  if (kind === 'local') {
+    return pinnedShell();
+  }
+  return { shellPath: kind === 'wsl' ? WSL_COMPOSED_SHELL : (vscode.env.shell ?? ''), family: 'posix' };
 }
 
 export interface PinnedOptions {
@@ -71,6 +83,8 @@ export interface PinnedOptions {
   env?: Record<string, string>;
   /** Dispose a live terminal of this name first — a script re-run must not inherit old values. */
   fresh?: boolean;
+  /** The shell to pin instead of the native one: a WSL window's `/bin/sh` for a line composed for Linux (`sshReaderShell`). */
+  shell?: HostShell;
   /** The folder's colour. Like `env`, only settable at creation: a terminal that is found keeps the colour it was made with. */
   color?: DepColorKey;
 }
@@ -80,12 +94,18 @@ export function pinnedTerminal(name: string, options: PinnedOptions = {}): Pinne
   if (refusal !== undefined) {
     return { ok: false, reason: refusal };
   }
-  const shell = pinnedShell();
-  const terminal =
-    reusableTerminal(name, shell, options) ??
-    vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, isTransient: true, ...folderColorOption(options.color) });
+  const shell = options.shell ?? pinnedShell();
+  const terminal = terminalFor(name, shell, options);
   terminal.show();
   return { ok: true, terminal, shell };
+}
+
+function terminalFor(name: string, shell: HostShell, options: PinnedOptions): vscode.Terminal {
+  return reusableTerminal(name, shell, options) ?? createdTerminal(name, shell, options);
+}
+
+function createdTerminal(name: string, shell: HostShell, options: PinnedOptions): vscode.Terminal {
+  return vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, isTransient: true, ...folderColorOption(options.color) });
 }
 
 /**
@@ -93,6 +113,11 @@ export function pinnedTerminal(name: string, options: PinnedOptions = {}): Pinne
  * window may not. The shape every composed-line caller had written out for itself.
  */
 export function sendPinned(name: string, line: string, options: PinnedOptions = {}): boolean {
+  const control = typedLineRefusal(line);
+  if (control !== undefined) {
+    void vscode.window.showWarningMessage(control);
+    return false;
+  }
   const opened = pinnedTerminal(name, options);
   if (!opened.ok) {
     void vscode.window.showWarningMessage(opened.reason);
@@ -181,6 +206,7 @@ export function findSshTerminal(key: EntryTerminalKey): vscode.Terminal | undefi
 export function openSshEntryTerminal(key: EntryTerminalKey, env: Record<string, string> | undefined): vscode.Terminal {
   // Transient: `env` may be a password session's askpass environment, which VS Code must not save in the workspace storage.
   const terminal = vscode.window.createTerminal({ name: entryTerminalTitle(key), shellPath: composedShellPath(), env, isTransient: true, ...folderColorOption(key.folderColor) });
+  watchComposedStart(terminal);
   terminal.show();
   return terminal;
 }

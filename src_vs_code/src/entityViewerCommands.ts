@@ -285,7 +285,11 @@ async function setEnv(ctx: ViewerContext, field: Parameters<typeof bindableField
     showEnvNotice({ written: [], withheld: [{ name, reason: reading.reason }] });
     return false;
   }
-  exposeEnv(envCollection(), name, reading.value);
+  const refusal = exposeEnv(envCollection(), name, reading.value, field);
+  if (refusal !== undefined) {
+    showEnvNotice({ written: [], withheld: [{ name, reason: refusal }] });
+    return false;
+  }
   showEnvNotice({ written: [name], withheld: [] });
   return true;
 }

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { asElement } from '../commandTargets';
-import { isCommandTrusted } from '../commandTrust';
+import { isCommandTrusted, trustTextOf, trustedLineOf } from '../commandTrust';
 import { dependencyRequest, liveDetails, runDependenciesFirst, trustAll, withSshSteps } from '../dependencyRunHost';
 import { describeError } from '../describeError';
 import { ensureFolderColor, noteColourFailure } from '../folderColors';
@@ -227,7 +227,7 @@ function pickable(folderName: string, list: PickerList, inScope: number): { read
 
 /** A listed row as the memory judges it; `approved` is D10's: this exact line was approved for this entry on this machine. */
 function factOf(host: RunCommandsHost, row: FolderRow): ListedFact {
-  const approved = row.kind !== 'notRun' && isCommandTrusted(host.context.globalState, row.id, row.line);
+  const approved = row.kind !== 'notRun' && isCommandTrusted(host.context.globalState, row.id, trustTextOf({ line: row.line, terminalOs: row.details.terminalOs, remote: row.remote }));
   return { id: row.id, canRun: row.kind !== 'notRun', approved };
 }
 
@@ -372,7 +372,7 @@ interface Chosen {
 type KeyOfRow = (row: LineRow) => EntryTerminalKey;
 
 async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
-  await trustAll(host.context.globalState, linesToType(plan, chosen.closing));
+  await trustAll(host.context.globalState, linesToType(plan, chosen.closing).map((row) => trustedLineOf({ id: row.id, line: row.line, terminalOs: row.details.terminalOs, remote: row.remote })));
   if (stoppedAt(chosen.gate)) {
     return;
   }

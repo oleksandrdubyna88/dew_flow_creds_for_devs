@@ -4,7 +4,7 @@
 // this story is `envCollectionRef.showEnvNotice`, and it is there for exactly this reason.
 import * as vscode from 'vscode';
 import { parseDbConnectionString } from './dbConnString';
-import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, isValidEnvName, staleEnvNames } from './envBinding';
+import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, nameRefusal, staleEnvNames } from './envBinding';
 import { EnvApplyResult, EnvWithheld } from './envApplyNotice';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
@@ -222,6 +222,7 @@ export async function applyEnvBindings(
     const plan = planBinding(key, name);
     readings.push({
       name,
+      field: plan.field,
       reading: plan.field === undefined
         ? withheld(plan.reason)
         : await boundReading(storage, accountId, details, plan.field, values),
@@ -236,7 +237,15 @@ export async function applyEnvBindings(
 /** One binding's variable name and what reading its field produced. */
 interface NamedReading {
   readonly name: string;
+  /** The field the name is bound for: the rule that judges the name is the field's (a connection string may be `DATABASE_URL`, a password may not). */
+  readonly field?: BindableField;
   readonly reading: FieldReading;
+}
+
+/** A name a binding can write: its value, and the field whose rule the name passed. */
+interface Valued {
+  readonly value: string;
+  readonly field?: BindableField;
 }
 
 /**
@@ -259,18 +268,26 @@ function settleReadings(
   for (const { name, reading } of readings) {
     noteUnwritten(env, name, reading, valued, withheldNames);
   }
-  for (const [name, value] of valued) {
-    exposeEnv(env, name, value);
+  const written: string[] = [];
+  for (const [name, { value, field }] of valued) {
+    const refusal = exposeEnv(env, name, value, field);
+    // A name the collection refused is said and cleared, never reported as written.
+    if (refusal === undefined) {
+      written.push(name);
+    } else {
+      env.delete(name);
+      withheldNames.push({ name, reason: refusal });
+    }
   }
-  return { written: [...valued.keys()], withheld: withheldNames };
+  return { written, withheld: withheldNames };
 }
 
-/** Each variable name at least one binding can actually write, with the value it writes. */
-function valuedNames(readings: NamedReading[]): Map<string, string> {
-  const valued = new Map<string, string>();
-  for (const { name, reading } of readings) {
+/** Each variable name at least one binding can actually write, with the value it writes and the field it is bound for. */
+function valuedNames(readings: NamedReading[]): Map<string, Valued> {
+  const valued = new Map<string, Valued>();
+  for (const { name, field, reading } of readings) {
     if (reading.kind === 'value') {
-      valued.set(name, reading.value);
+      valued.set(name, { value: reading.value, field });
     }
   }
   return valued;
@@ -291,7 +308,7 @@ function noteUnwritten(
   env: vscode.GlobalEnvironmentVariableCollection,
   name: string,
   reading: FieldReading,
-  valued: Map<string, string>,
+  valued: Map<string, Valued>,
   withheldNames: EnvWithheld[],
 ): void {
   if (valued.has(name)) {
@@ -317,9 +334,8 @@ function planBinding(key: string, name: string): { field?: BindableField; reason
   if (!BINDABLE_FIELDS.includes(key as BindableField)) {
     return { reason: `"${name}" is bound to "${key}", which this build does not know — it may come from a newer version. Nothing was written.` };
   }
-  return isValidEnvName(name)
-    ? { field: key as BindableField, reason: '' }
-    : { reason: `"${name}" is not a name a shell can read: a variable name starts with a letter or underscore, then letters, digits or underscores. Nothing was written.` };
+  const refusal = nameRefusal(name, key as BindableField);
+  return refusal === undefined ? { field: key as BindableField, reason: '' } : { reason: refusal };
 }
 
 /** Every `key → variable name` pair the entity binds, as STORED — a key this build does not know included. */
@@ -330,10 +346,17 @@ function boundPairs(details: EntityMetadata): [string, string][] {
 
 /**
  * One variable into the collection, with the description that says who put it there — the one road
- * in for the save paths and the viewer's `ENV` button, which used to spell the pair by hand.
+ * in for the save paths and the viewer's `ENV` button, which used to spell the pair by hand. Answers the refusal of a name it will
+ * not write, or `undefined` once written.
  */
-export function exposeEnv(env: vscode.GlobalEnvironmentVariableCollection, name: string, value: string): void {
+export function exposeEnv(env: vscode.GlobalEnvironmentVariableCollection, name: string, value: string, field?: BindableField): string | undefined {
+  // The name is judged HERE, at the one road into the collection (finding M8): the viewer's button writes a name that was STORED, and a synced one is not trusted.
+  const refusal = nameRefusal(name, field);
+  if (refusal !== undefined) {
+    return refusal;
+  }
   env.replace(name, value);
   env.description = 'CredsForDevs: secrets exposed as terminal variables';
+  return undefined;
 }
 
