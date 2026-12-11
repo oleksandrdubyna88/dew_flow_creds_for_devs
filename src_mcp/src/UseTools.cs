@@ -127,8 +127,8 @@ internal static class UseTools
             is one where CredsForDevs runs and holds the entry. It can be another window than yours, and
             it is never a window in Restricted Mode. Tell the person which window it is.
 
-            `opened` means the terminal process was started, not that ssh connected or that tmux attached.
-            A later failure is shown in VS Code, where the tab closes with ssh's exit code.
+            `opened` means the editor created the terminal. It does not mean that ssh started, that ssh connected or that tmux attached.
+            A launch failure shows in that terminal; a later failure closes the tab with ssh's exit code.
             """),
         new(
             "creds_vpn_up",

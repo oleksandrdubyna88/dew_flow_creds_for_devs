@@ -83,7 +83,7 @@ flowchart TB
   (`SessionRule.OldWindowError`), because an older window opens a plain shell and still answers 200. A call without `session` is the old
   call, byte for byte. With `start` (a `JsonNode`, so that the rule and not the SDK refuses a start that is no object) the body also carries `start`
   in its normalised form, and a 200 without the same `start` in it is `OldWindowStartError`. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`; it says that a name cannot begin with `-`, and that
-  `opened` means the terminal process was started, not that ssh connected or tmux attached (a later failure shows in VS Code, where the tab closes with ssh's exit code).
+  `opened` means the editor created the terminal, not that ssh started, connected or that tmux attached (a launch failure shows in that terminal; a later failure closes the tab with ssh's exit code).
 - **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a call with `session` only
   (`UseTools.WindowFor`), `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps
   the others in their order; `creds_list` and every other call walk as before. A missing, dead or malformed value (`Endpoints.WindowFrom`

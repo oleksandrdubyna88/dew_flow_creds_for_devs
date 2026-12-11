@@ -51,10 +51,21 @@ test('S7: each language says it once, as one bullet of its own', () => {
   }
 });
 
-test('S7 code gate: the help says that opened means a started process, not a connected ssh or an attached tmux, and a leading dash is not allowed', () => {
+/** The owner's wording of 2026-12-10, in each language: `opened` is the editor creating the terminal, and says nothing about ssh or tmux. */
+const OPENED_SENTENCE: Record<HelpLanguage, string> = {
+  en: '`opened` means that the editor created the terminal. It does not mean that ssh started, that ssh connected or that tmux attached. A launch failure shows in that terminal; a later failure closes the tab with the exit code of ssh.',
+  de: '`opened` heißt, dass der Editor das Terminal erstellt hat. Es heißt nicht, dass ssh gestartet wurde, dass ssh verbunden ist oder dass tmux angehängt ist. Ein Startfehler erscheint in diesem Terminal; ein späterer Fehler schließt den Tab mit dem Exit-Code von ssh.',
+  es: '`opened` significa que el editor creó el terminal. No significa que ssh se iniciara, que ssh se conectara ni que tmux se adjuntara. Un fallo de arranque se muestra en ese terminal; un fallo posterior cierra la pestaña con el código de salida de ssh.',
+  ru: '`opened` означает, что редактор создал терминал. Это не значит, что ssh запустился, что ssh подключился или что tmux присоединился. Ошибка запуска показывается в этом терминале; позднейшая ошибка закрывает вкладку с кодом выхода ssh.',
+  uk: '`opened` означає, що редактор створив термінал. Це не означає, що ssh запустився, що ssh підключився або що tmux приєднався. Помилка запуску показується в цьому терміналі; пізніша помилка закриває вкладку з кодом виходу ssh.',
+};
+
+test('S7 code gate: the help says that opened means the editor created the terminal, not that ssh started, connected or that tmux attached, and a leading dash is not allowed', () => {
   const english = section('en', 'usage');
-  assert.ok(english.includes('`opened` means that the terminal process was started, not that ssh connected or that tmux attached'), 'the English sentence');
-  assert.ok(english.includes('VS Code, where the tab closes with the exit code of ssh'), 'where a later failure shows');
+  for (const language of HELP_LANGUAGES) {
+    assert.ok(section(language, 'usage').includes(OPENED_SENTENCE[language]), `${language}: the sentence about opened`);
+  }
+  assert.ok(!english.includes('terminal process was started'), 'the old, stricter sentence is gone');
   assert.ok(english.includes('cannot begin with "-"'), 'the leading dash');
   for (const language of HELP_LANGUAGES) {
     assert.ok((section(language, 'usage').match(/"-"/gu) ?? []).length >= 2, `${language}: the dash is named in the alphabet and again as a first character`);

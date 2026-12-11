@@ -6059,7 +6059,7 @@ flowchart LR
   `summarize` is the consent text, `open an interactive SSH terminal in VS Code and attach the tmux session "<s>" (created if it is not
   there)` or `(only if it exists)`; `run` answers `{ opened, session, sessionMode, start?, reused, terminal: "<entry> [<session>]", window: { pid,
   remote } }`. It names no workspace, no path of the extension and no secret; the only path in it is the `start.folder` the caller sent, which `start` repeats as it was checked. A session call whose terminal could not be named is an `internal` failure, not
-  `opened`. No gate changed: the entry's switches, the consent memory (keyed by account, entry and rungs, **not by session**, so inside a
+  `opened`. `opened: true` means the editor created the terminal; it does not say that ssh started or connected or that tmux attached, and a launch failure shows in that terminal (owner, 2026-12-10). No gate changed: the entry's switches, the consent memory (keyed by account, entry and rungs, **not by session**, so inside a
   "once every 12 hours" window a second session name on the same entry is not asked again) and the refusal of `terminal` on a Remote Bridge by
   route path (`bridgeAllowList.ts`) stand.
 - **What VS Code may do with the terminal, and where it starts** (security review of 2026-12-06, F2, F4, F5). The terminal is created with

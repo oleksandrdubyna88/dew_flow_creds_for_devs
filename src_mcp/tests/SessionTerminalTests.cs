@@ -201,11 +201,12 @@ public sealed class SessionTerminalTests
     }
 
     [Fact]
-    public void The_tool_says_that_opened_is_a_started_process_and_where_a_later_failure_shows()
+    public void The_tool_says_that_opened_means_the_editor_created_the_terminal_and_where_a_failure_shows()
     {
-        Tool.Description.Should().Contain("`opened` means the terminal process was started");
-        Tool.Description.Should().Contain("not that ssh connected or that tmux attached");
-        Tool.Description.Should().Contain("VS Code, where the tab closes with ssh's exit code");
+        Tool.Description.Should().Contain("`opened` means the editor created the terminal.");
+        Tool.Description.Should().Contain("It does not mean that ssh started, that ssh connected or that tmux attached.");
+        Tool.Description.Should().Contain("A launch failure shows in that terminal; a later failure closes the tab with ssh's exit code.");
+        Tool.Description.Should().NotContain("terminal process was started");
     }
 
     [Fact]
