@@ -108,7 +108,8 @@ internal static class UseTools
             creates it when it is not there. With `sessionMode: "attach-only"` it only attaches, and the
             terminal ends at once when the host has no such session. With `session`, ssh is the
             terminal's own process: the tab closes when ssh ends, and a call after that opens a new one.
-            While a tab for the same entry and session is open, a call shows that tab and opens nothing.
+            While a tab for the same entry and session is open, and the entry's host, login and port are still the ones it was opened with,
+            a call shows that tab and opens nothing; after one of them is edited, a new tab opens and the old one stays.
 
             `start` (optional) says what a NEW session runs. It is accepted only with `session`, and
             never with `sessionMode: "attach-only"`: a reconnect starts nothing. It is an object:

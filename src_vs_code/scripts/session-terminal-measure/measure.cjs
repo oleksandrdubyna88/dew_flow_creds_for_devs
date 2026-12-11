@@ -308,12 +308,18 @@ function draftJson(results, who) {
   return JSON.stringify(redactValues(results, who), null, 2);
 }
 
-/** Why the question about the restored terminals must wait, or `undefined` when it may be asked. */
+/**
+ * The draft has no `finishedAt` and no measure is running in this window: a Reload Window ended the run in the middle, and `auto()` of ext/extension.cjs
+ * never starts one again in a folder that holds a draft. Waiting or reloading again cannot change that; a new run has its own folder.
+ */
+const UNFINISHED_DRAFT = 'The draft of the run is not finished and no measure is running now: a reload in the middle of the run ended it, and nothing starts again in this folder. Start a new run with start.cjs, which makes its own folder.';
+
+/** Why the question about the restored terminals must wait, or `undefined` when it may be asked. A measure that is running wins: its lock is kept. */
 function restoredRefusal(results, running) {
   if (running) {
     return 'A measure is running now. Answer this after it has finished: the saved draft would lose the rows the run is adding.';
   }
-  return results?.finishedAt === undefined ? 'The draft of the run is not finished: let the run end, then reload the window and answer.' : undefined;
+  return results?.finishedAt === undefined ? UNFINISHED_DRAFT : undefined;
 }
 
 module.exports = {

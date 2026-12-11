@@ -8,10 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — an agent can open a terminal that attaches a tmux session, in the window that asked
 
-- **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 ASCII letters A-Z a-z, digits, `_` or `-`; a name in another alphabet is refused) and the terminal that opens
+- **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 ASCII letters A-Z a-z, digits, `_` or `-`, and the name cannot start with `-`; a name in another alphabet is refused) and the terminal that opens
   runs ssh itself and attaches that session on the host: it creates the session when the host has none, or, with
   `sessionMode: "attach-only"`, only attaches. Because ssh is the terminal's own process, the tab closes when ssh ends and a call after that
-  opens a new one; a call while the tab is still open shows that tab and opens nothing. The consent dialog names the session. The answer
+  opens a new one; a call while the tab is still open shows that tab and opens nothing, but only while the entry's host, login and port are the ones the tab was opened with: after one of them is edited, a new tab opens and the old one stays. The consent dialog names the session. The answer
   says `opened`, `session`, `sessionMode`, `reused`, `terminal` (the last part of the tab's title, `<entry> [<session>]`, without the folder) and `window` (the process id and remote kind of the
   window that opened it). `opened` means the editor created the terminal; it does not mean that ssh started or connected or that tmux attached, and a launch failure shows in that terminal. A call without `session` is exactly what it was.
 - **The window that asked.** The extension sets `CREDS_WINDOW` in its window's terminals, and `creds-mcp` asks that window first for a call

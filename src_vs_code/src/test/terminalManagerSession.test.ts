@@ -289,7 +289,11 @@ test('F2 the session terminal is transient: VS Code does not save its launch con
 test('F4 the session terminal starts in a folder the workspace does not control: home, and / for a WSL terminal of a Windows host', () => {
   const w = world();
   // The terminal's platform is this machine's: with the default 'linux' a Windows runner is a WSL terminal of a Windows host, whose folder is /.
-  w.mod.openSshSessionTerminal(entity(), parts({ platform: process.platform }), place());
+  // The program is an absolute path of that platform and the file lookup is a stub, so that no ssh client of the host is looked for.
+  const program = process.platform === 'win32' ? 'C:\\ssh-for-the-test\\ssh.exe' : '/ssh-for-the-test/ssh';
+  w.mod.openSshSessionTerminal(entity(), parts({ platform: process.platform, options: { program, exists: () => false } }), place());
+  assert.equal(w.created.length, 1, 'the terminal opened: no ssh client of the host was needed');
+  assert.equal(w.created[0].shellPath, program);
   assert.equal(w.created[0].cwd, os.homedir());
 
   assert.equal(w.mod.sessionTerminalCwd('linux', 'win32', 'C:\\Users\\me'), '/', 'the terminal is in WSL and the host is Windows: a Windows home is no folder there');

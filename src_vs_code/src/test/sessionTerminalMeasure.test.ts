@@ -490,6 +490,25 @@ test('D12 the question about the restored terminals waits for a finished run: an
   assert.match(String(restoredRefusal(newResults('windows', 'now'), false)), /not finished/);
 });
 
+test('D12b an unfinished draft with no measure running is a run that a reload ended: it says to start a new run with start.cjs, and never to wait or reload again', () => {
+  const stopped = newResults('windows', 'now');
+
+  const why = String(restoredRefusal(stopped, false));
+
+  assert.match(why, /not finished/);
+  assert.match(why, /no measure is running/);
+  assert.match(why, /start\.cjs/);
+  assert.match(why, /its own folder/);
+  assert.ok(!/wait|let the run end|reload the window/iu.test(why), `the advice that cannot help is gone: ${why}`);
+});
+
+test('D12c the lock of a running measure is kept: running wins over an unfinished draft, and the sentence does not send anyone to start.cjs', () => {
+  const why = String(restoredRefusal(newResults('windows', 'now'), true));
+
+  assert.match(why, /A measure is running now/);
+  assert.ok(!why.includes('start.cjs'), why);
+});
+
 test('R1 redact finds the home folder and the user name whatever the letter case: Windows paths are not case sensitive', () => {
   const who = { home: 'C:\\Users\\Bob', user: 'Bob', hostname: 'DESKTOP-ABC' };
 

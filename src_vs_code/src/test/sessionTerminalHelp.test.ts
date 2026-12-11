@@ -90,3 +90,23 @@ test('S7 start: and what goes wrong when claude is not on the host, in every lan
     assert.ok(bullet.includes('`claude`') && bullet.includes('`start`'), `${language}: the trouble bullet does not name claude and start`);
   }
 });
+
+// ---- when an open tab is shown again (the review of PR 445, thread 3) ----------------------------------------------------------------------
+
+/**
+ * `terminalManager.liveSessionTerminal` reuses a tab only when the account, the entry, the session AND the target (login, host, port) are the
+ * same: after an edit of the entry's host, login or port a new tab opens and the old one stays. The help must say that, and say it in each language.
+ */
+const REUSE_SENTENCE: Record<HelpLanguage, string> = {
+  en: "a tab that is still open for the same entry and session is shown again and not opened twice, but only while the entry's host, login and port are the ones it was opened with (after one of them is edited, a new tab opens and the old one stays)",
+  de: 'ein noch offener Tab für denselben Eintrag und dieselbe Sitzung wird wieder gezeigt und nicht zweimal geöffnet, aber nur solange Host, Login und Port des Eintrags die sind, mit denen er geöffnet wurde (nach der Änderung eines davon öffnet sich ein neuer Tab und der alte bleibt)',
+  es: 'una pestaña que sigue abierta para la misma entrada y la misma sesión se muestra otra vez y no se abre dos veces, pero solo mientras el host, el login y el puerto de la entrada sean los de su apertura (tras editar uno de ellos se abre una pestaña nueva y la antigua se queda)',
+  ru: 'ещё открытая вкладка для той же записи и той же сессии показывается снова и не открывается дважды, но только пока хост, логин и порт записи те же, с которыми она открыта (после правки любого из них открывается новая вкладка, а старая остаётся)',
+  uk: 'ще відкрита вкладка для того самого запису й тієї самої сесії показується знову і не відкривається вдруге, але лише доти, доки хост, логін і порт запису ті самі, з якими її відкрито (після правки будь-якого з них відкривається нова вкладка, а стара залишається)',
+};
+
+test('S7 reuse: the help says in every language that an open tab is shown again only while the entry\'s host, login and port are unchanged', () => {
+  for (const language of HELP_LANGUAGES) {
+    assert.ok(section(language, 'usage').includes(REUSE_SENTENCE[language]), `${language}: the sentence about when a tab is shown again`);
+  }
+});
