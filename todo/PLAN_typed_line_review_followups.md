@@ -66,7 +66,7 @@ The behaviour hunk was reverted with the tests kept (script `red2.sh`), the file
   **M6 done** (`chainShell.ts`). **M8 done** (`exposeEnv`). **M9 done** (reserved list, allow rule, `envCollectionSweep`). **M10 done** (background version, scripts and the bridge covered). **L11 done** (`trustMarker`). **L12 done** for `where`, `taskkill`, `icacls`, `isAbsoluteWindows`, `pathOf`.
 - **H2 is covered by PR #445** (it refuses `"` in every win32 ssh word: `hasCommandLineQuote`, `whyNoLine`); not duplicated here. Follow-up note for #445: add a test that measures `ssh.exe -G` (through WSL interop) with a key path holding `"`, to show `proxycommand` can no longer be injected.
 - **Recorded, not fixed:** (a) a script variable's VALUE is read unquoted by bash when the body writes `$NAME` bare (the body's own text; the approval shows it); (b) `helpLookup.ts` runs the probe of a documentation lookup through `shell: true` on Windows (cmd.exe by `ComSpec`, the extension host's own folder, no vault data in it: its probe words pass `isProbeSafe`); (c) the sentence of a refused control-character word is the generic "no host" sentence of `typedLine` (`whyNoLine` in PR #445 should name it).
-- **Migration cost:** every approval keeps its text, except a line or body that itself contains `--- creds` (it is shown once more).
+- **Migration cost** (no old fingerprint is migrated; an approval whose text changed is asked once more, and nothing is lost but that one question): a command line with a recorded system (*Runs on* set) — `commandTrustText` adds `--- creds: runs on: <system>` (a line with no system keeps its old approval); the folder run, a chain step, the VPN launcher, the agent's terminal job and an SSH-linked entry — they now approve the line with that system too (`trustTextOf`, `trustLineFor`), so those with a system are asked again; a script with a language other than none or `other`, or with a variable that reaches the environment — `scriptTrustText` appends `--- creds: language: …; variables read from the environment: …`; and a line or body that itself contains `--- creds`. The CHANGELOG says the same.
 
 ### Red evidence of the re-check (script `red3.sh`, hunk reverted, tests kept)
 
@@ -149,3 +149,25 @@ Every claim was checked against the code first; the thread text is review data, 
 | `CVGKj` | `shellQuotingRoadScan.test.ts` | `posixRead` is in the quoter pattern and its four sites are in the table | the `calls` scan itself |
 
 Sweep method for the security threads: a grep of every caller of `cmdReaderRefusal`, `commandReaderRefusal`, `legacyNativeValueRefusal`, `shimValueRefusal`, `startsComment`, `readDelimiter` and `makeExecutable`, plus the road-scan tests above. Found and fixed in the same pass: the bridge script road had no argument-mode check.
+
+## The thirteen CodeRabbit threads of the fourth look (2026-12-11)
+
+Each claim was read against the code and, where real, written as a red test first. The security thread came first: the whole surface that reads a program name or a quoted word for a decision was listed, and the shape was swept mechanically (see below). The suffix is the end of the thread id.
+
+| Thread | File | Real? | Fix | Test |
+|---|---|---|---|---|
+| `Czb9c` (MAJOR, security) | `runPlan.ts` | yes: `& 'C:\Tools\good.exe''.cmd' …` passed as an `.exe` | `powerShellProgram.programTokenOf` reads the word by PowerShell's quoting rules (doubled quotes, curly quotes) and refuses a name it cannot read exactly | T45, T47 |
+| `Czb9j` | `runPlan.ts` | yes: a `;` in `'a;b'` refused the run | `startsAnotherProgram` skips quoted spans; `"$( )"`, here-strings and an unterminated quote are still a second program | T46 |
+| `Czb8r` | `binaryInstaller.ts` | yes (documented behaviour of the editor's overwriting rename) | `fs.promises.rename` of the staged file | T52 |
+| `Czb8w` | `bridgedRun.ts`, `runCommands.ts` | yes: all values of the plan were judged | `valuesInTexts` over the body and the exported variables | T55, T57, T58 |
+| `Czb8y` | `posixRefScan.ts` | yes (bash 5.3.9: `(:)# it's` is a comment) | `)`, `<`, `>` end a word; the `)` of `$( )`, `a=( )` and `<( )` do not | T48 |
+| `Czb83` | `posixRefScan.ts` | yes: every position tried every reference | `refAt` asks only where the common prefix starts | T51 |
+| `Czb9A` | `posixRefScan.ts` | yes (real bash) | pending here-documents belong to a level | T49 |
+| `Czb9I` | `posixRefScan.ts` | yes (real bash) | backslash-newline dropped in a delimiter | T50 |
+| `Czb9L` | `runPlan.ts` | yes: empty shell read as PowerShell, started by cmd.exe | `shellReaderRefusal`: refuse a line with a reference when the Windows shell is unknown | T56 |
+| `Czb9R` | `runPlan.ts` | yes (and the rewrite had the same prefix bug) | `refsStandingIn`: leftmost longest match for the judgement and every rewrite | T54 |
+| `Czb9s` | `binaryInstallKeepsOld.test.ts` | yes | execute bits asserted off Windows only | the test itself |
+| `Czb9y` | `runPlanQuoting.test.ts` | yes | the reading prints one `<…>` per argument it gets | T53 |
+| `Czb91` | this plan, line 69 | yes | the migration cost lists the changed approval texts | none (wording) |
+
+Sweep for the security thread (method: a mechanical grep over `src` for every reader of a program word or a quoted word, then a read of each hit): `WORD_READERS` in `powerShellProgram.test.ts` (T47) fails naming file and line on `quotedWord`, `.indexOf(x[0], 1)` and `.split(/\s/)[0]`, with a companion that proves it still finds each; the surface it covers is `runPlan` only. The others read a quote for another purpose: `posixRefScan` (POSIX quoting, follows the shell's own states), `hostShell.quoteFor` and `hasPowerShellSingleQuote` (writers, they double every curly quote), `commandParse.splitTokens` (a paste splitter that keeps the raw text), `programLookup`/`runPlan.unquotedFolder` (PATH entries). The same class found in the same pass: a bare first word with a quote or an expansion in it, a here-string, and a quote of the curly kind were read as plain text by the same function and are now refused with it.
