@@ -415,3 +415,21 @@ test('T44 S4-11b: a PowerShell script on this computer is held to the argument r
   w.trust(hostile.id, trustOf(hostile));
   assert.match(JSON.stringify(await w.script.run(ctxOf(w.script, hostile), {})), sentence, 'a value with a double quote would be split by a pwsh in Legacy mode');
 });
+
+test('T57 S4-11c: a disabled variable of a PowerShell script on this computer is not judged, as a disabled row of a command is not: its value never reaches what the script runs (CodeRabbit thread Czb8w)', async () => {
+  const sentence = /PowerShell may split.*Nothing was run/s;
+  const script = (id: string, disabled: boolean): EntityMetadata => ({
+    id, name: id, isScript: true, isSshEnabled: false, terminalOs: 'windows', scriptLanguage: 'powershell', script: '# ${OFF}\nWrite-Output hello',
+    scriptVars: [{ name: 'OFF', value: 'creds://me@x.test/db2/password', disabled }],
+  });
+  const off = script('ps-off', true);
+  const w = world([off]);
+  w.trust(off.id, trustOf(off));
+  const ran = await w.script.run(ctxOf(w.script, off), {}).catch((error: unknown) => ({ launchFailed: String(error) }));
+  assert.doesNotMatch(JSON.stringify(ran), sentence, 'the value of a disabled variable is not an argument of anything');
+  assert.deepEqual(w.reads, ['db2'], 'it is still read, so it is masked');
+  const on = script('ps-on', false);
+  const control = world([on]);
+  control.trust(on.id, trustOf(on));
+  assert.match(JSON.stringify(await control.script.run(ctxOf(control.script, on), {})), sentence, 'the control: the same variable enabled reaches the script and its value is refused');
+});

@@ -12,7 +12,7 @@ import { CommandParts, ResolvedCommand, resolveCommand } from '../commandLine';
 import { ScriptRunPlan, scriptRunPlan } from '../scriptRun';
 import { detectSecretPrints, resolveScriptEnv, scriptTrustText } from '../scriptRender';
 import { lockToOwner, materializedKeyPath, safeFileComponent } from '../materializedKeys';
-import { RefPlan, buildCommandLineWithRefs, cmdReaderRefusal, commandHoldsReference, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shimValueRefusal, valuesInLine } from '../runPlan';
+import { RefPlan, buildCommandLineWithRefs, commandHoldsReference, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, refField, rewriteScriptRefs, shellReaderRefusal, shimValueRefusal, valuesInLine, valuesInTexts } from '../runPlan';
 import { runInMaskedTerminal } from '../maskedTerminal';
 import { maskingBanner } from '../extension';
 import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
@@ -361,7 +361,7 @@ function cmdRefusalOf(job: SecretsJob): string | undefined {
   if (job.parts === undefined || !commandHoldsReference(job.parts, planRefs(commandTexts(job.parts)))) {
     return undefined;
   }
-  return cmdReaderRefusal(job.entry.name, process.platform, job.shell);
+  return shellReaderRefusal(job.entry.name, process.platform, job.shell);
 }
 
 /**
@@ -461,7 +461,7 @@ async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined
     return void vscode.window.showErrorMessage(`Nothing was run: ${resolution.error}`);
   }
   // The values are known here, so a value the reader would split is refused before anything starts (a command's arguments only).
-  const legacy = job === undefined ? undefined : await nativeValueRefusal(job, plan, resolution.values);
+  const legacy = job === undefined ? undefined : await nativeValueRefusal(job, plan, resolution.values, scriptEnv);
   return legacy === undefined ? withValues(plan, resolution.values, scriptEnv) : void vscode.window.showErrorMessage(legacy);
 }
 
@@ -470,17 +470,18 @@ async function resolvedValues(host: RunCommandsHost, job: SecretsJob | undefined
  * PowerShell-language script passes its values on to programs by its own text, so it is held to the argument mode too — judged by ITS interpreter
  * (`pwsh` or `powershell`), not by the shell the window pins. A command is judged by the values of the references that stand in its line.
  */
-async function nativeValueRefusal(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>): Promise<string | undefined> {
+async function nativeValueRefusal(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>, scriptEnv: ScriptEnv): Promise<string | undefined> {
   if (job.script !== undefined && job.script.language !== 'powershell') {
     return undefined;
   }
-  const values = judgedValues(job, plan, valueOf);
+  const values = judgedValues(job, plan, valueOf, scriptEnv);
   return legacyNativeValueRefusal(job.entry.name, values, { shellPath: readerOf(job) }) ?? shimRefusal(job, values);
 }
 
-/** A command's values that stand in its line; a script's, all of them (its body holds the references). */
-function judgedValues(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>): string[] {
-  return job.parts === undefined ? Object.values(valueOf) : valuesInLine(joinedLine(job.parts), plan, (ref) => valueOf[ref]);
+/** A command's values that stand in its line; a script's, those that stand in its body or in a variable that reaches its environment (a disabled variable's do not: CodeRabbit thread Czb8w). */
+function judgedValues(job: SecretsJob, plan: RefPlan, valueOf: Readonly<Record<string, string>>, scriptEnv: ScriptEnv): string[] {
+  const read = (ref: string): string => valueOf[ref];
+  return job.parts === undefined ? valuesInTexts([scriptEnv.body, ...Object.values(scriptEnv.env)], plan, read) : valuesInLine(joinedLine(job.parts), plan, read);
 }
 
 /** The program that reads the arguments: a script's interpreter, a command's shell. */

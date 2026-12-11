@@ -4,6 +4,7 @@ import { SecretRefField, findSecretRefs, parseSecretRef } from './secretRef';
 import { type ProgramProbe } from './programLookup';
 import { nativeArgumentMode, shellFamily } from './hostShell';
 import { posixRead, scanPosixRefs } from './posixRefScan';
+import { type ProgramToken, programTokenOf, startsAnotherProgram } from './powerShellProgram';
 
 /**
  * Turning a stored command or script into something runnable with secrets, without putting a
@@ -68,15 +69,28 @@ export function commandReaderRefusal(entryName: string, parts: CommandParts, pla
   if (!commandHoldsReference(parts, plan)) {
     return undefined; // nothing in the line for the shell to expand: a plain line runs as it always did (CodeRabbit thread CVGKU)
   }
-  const line = joinedLine(parts);
-  const cmd = cmdReaderRefusal(entryName, platform, shellPath);
-  return cmd !== undefined || shellFamily(platform, shellPath) !== 'posix' ? cmd : posixReferenceRefusal(entryName, [line], plan);
+  const shell = shellReaderRefusal(entryName, platform, shellPath);
+  return shell !== undefined || shellFamily(platform, shellPath) !== 'posix' ? shell : posixReferenceRefusal(entryName, [joinedLine(parts)], plan);
+}
+
+/**
+ * Why no line with a reference may be read by this shell — or `undefined`: cmd.exe (`cmdReaderRefusal`), or a Windows window that has not said which
+ * shell it uses. An empty `vscode.env.shell` is read as PowerShell by `shellFamily` (the rewrite writes `$env:NAME`), while the launch of an empty shell
+ * is Node's `true`, which is cmd.exe, so the line would be read two ways (CodeRabbit thread Czb9L). The shell is unknown, so nothing is rewritten.
+ */
+export function shellReaderRefusal(entryName: string, platform: NodeJS.Platform, shellPath: string | undefined): string | undefined {
+  return cmdReaderRefusal(entryName, platform, shellPath) ?? unknownShellRefusal(entryName, platform, shellPath);
+}
+
+function unknownShellRefusal(entryName: string, platform: NodeJS.Platform, shellPath: string | undefined): string | undefined {
+  return platform === 'win32' && (shellPath ?? '').trim() === ''
+    ? `"${entryName}" has a secret in its line, and VS Code has not told which shell your terminal uses, so the line would be written for one shell and started by another (cmd.exe starts a line when none is named). Nothing was run and no secret was read. Wait until a terminal has opened and run it again, or set "Runs on" on the entry to Windows (it then runs in PowerShell).`
+    : undefined;
 }
 
 /** Whether the line the shell gets holds a reference of the plan (a reference only a disabled row holds does not). */
 export function commandHoldsReference(parts: CommandParts, plan: RefPlan): boolean {
-  const line = joinedLine(parts);
-  return plan.refs.some((ref) => line.includes(ref));
+  return refsStandingIn(joinedLine(parts), plan).length > 0;
 }
 
 /** The enabled parts of a command as one line, exactly as the shell receives them (`buildCommandLineWithRefs` rewrites this same text). */
@@ -92,7 +106,39 @@ export function joinedLine(parts: CommandParts): string {
  * receives (`legacyNativeValueRefusal`, `shimValueRefusal`) judges these and nothing else (CodeRabbit thread CVGIY).
  */
 export function valuesInLine(line: string, plan: RefPlan, valueOf: (ref: string) => string): string[] {
-  return plan.refs.filter((ref) => line.includes(ref)).map(valueOf);
+  return refsStandingIn(line, plan).map(valueOf);
+}
+
+/** `valuesInLine` for the texts a script runs (its body, and the values of the variables that reach its environment): a reference only a disabled variable holds is in none of them (CodeRabbit thread Czb8w). */
+export function valuesInTexts(texts: readonly string[], plan: RefPlan, valueOf: (ref: string) => string): string[] {
+  return refsStandingIn(texts.join('\n'), plan).map(valueOf);
+}
+
+/**
+ * Every reference of the plan that stands in this text, each once, in the plan's order. Found as every rewrite finds them: leftmost, and the LONGEST reference at a
+ * place, so a reference that is the start of another (`…/db/password` and `…/db/password/archive/password`) is not taken for it (CodeRabbit thread Czb9R).
+ */
+export function refsStandingIn(text: string, plan: RefPlan): string[] {
+  const found = new Set(matchesOf(text, plan));
+  return plan.refs.filter((ref) => found.has(ref));
+}
+
+function matchesOf(text: string, plan: RefPlan): string[] {
+  const pattern = refPattern(plan);
+  return pattern === undefined ? [] : (text.match(pattern) ?? []);
+}
+
+/** The pattern of the plan's references, longest first (an alternation takes the first that fits at a place), or none when the plan has none. */
+function refPattern(plan: RefPlan): RegExp | undefined {
+  return plan.refs.length === 0 ? undefined : new RegExp([...plan.refs].sort((a, b) => b.length - a.length).map(escapedForPattern).join('|'), 'g');
+}
+
+const escapedForPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The text with each reference standing in it replaced by what `read` answers for it (the same matches as `refsStandingIn`). */
+function replaceRefs(text: string, plan: RefPlan, read: (ref: string) => string): string {
+  const pattern = refPattern(plan);
+  return pattern === undefined ? text : text.replace(pattern, (ref) => read(ref));
 }
 
 /**
@@ -116,49 +162,8 @@ export function legacyNativeValueRefusal(
 /** The characters cmd.exe reads as syntax in an argument it re-parses: the shim of a `.cmd`/`.bat` program is run by cmd, which reads them again. */
 const CMD_SYNTAX = /[&|<>^%"()!\r\n]/;
 
-/** A PowerShell call operator at the start of a command: `& "C:\\Program Files\\x\\tool.exe" args`. */
-const CALL_OPERATOR = /^&\s+/;
-
-/**
- * The first word of a command line: a quoted program (`"C:\\Program Files\\x\\az.cmd"`) or the text up to the first space. After a call
- * operator the program is the target it calls when that is ONE static path; a computed target (`& $program`, `& (Get-Command az)`,
- * `& "$dir\\tool.exe"`) stays the operator `&`, which is not provable (CodeRabbit thread CVGKc).
- */
-function programWordOf(command: string): string {
-  const text = command.trim();
-  const call = CALL_OPERATOR.exec(text);
-  return call === null ? wordOf(text) : staticTargetOf(text.slice(call[0].length));
-}
-
-function wordOf(text: string): string {
-  return text[0] === '"' || text[0] === "'" ? quotedWord(text) : (text.split(/\s/)[0] ?? '');
-}
-
-/** What can change the word a call operator calls, by how the word is written: nothing inside single quotes, `$` or a backtick inside double quotes, and those or a grouping when bare. */
-const EXPANDS_IN: Readonly<Record<string, RegExp>> = { "'": /^$/, '"': /[$`]/ };
-const EXPANDS_BARE = /[$`(){}]/;
-
-/** The word a call operator calls when no expansion can change it, else the operator itself (not provable). */
-function staticTargetOf(target: string): string {
-  const word = wordOf(target);
-  return (EXPANDS_IN[target.charAt(0)] ?? EXPANDS_BARE).test(word) ? '&' : word;
-}
-
-/** The text between the opening quote of `text` and its closing quote (or the end). */
-function quotedWord(text: string): string {
-  const close = text.indexOf(text[0], 1);
-  return close < 0 ? text.slice(1) : text.slice(1, close);
-}
-
 /** cmd.exe by any name or path: an `.exe` that still reads its arguments again as a command line (CodeRabbit thread CVGJA). */
 const REREADS_ARGUMENTS = /(?:^|[\\/])cmd(?:\.exe|\.com)?$/i;
-
-/** A separator, a pipe, a line break or a grouping after the program word: another program may start there, and the first word proves nothing about it. */
-const SECOND_PROGRAM = /[;&|\r\n(){}`]/;
-
-function startsMoreThanOneProgram(command: string, word: string): boolean {
-  return SECOND_PROGRAM.test(command.trim().slice(command.trim().indexOf(word) + word.length));
-}
 
 /** A PATH entry may be written inside double quotes; the quotes are not part of the folder. */
 function unquotedFolder(text: string): string {
@@ -204,11 +209,18 @@ export function shimValueRefusal(entryName: string, command: string, values: rea
   if (!values.some((value) => CMD_SYNTAX.test(value))) {
     return undefined;
   }
-  const word = programWordOf(command);
-  if (startsMoreThanOneProgram(command, word)) {
+  return programShapeRefusal(entryName, programTokenOf(command), probe);
+}
+
+/** Why the shape of the line's first word, or what follows it, refuses a secret with cmd syntax — or the verdict on the program itself. */
+function programShapeRefusal(entryName: string, program: ProgramToken, probe: ProgramProbe): string | undefined {
+  if (program.kind === 'ambiguous') {
+    return `"${entryName}" writes the name of its program in a way that cannot be read exactly (a quote inside a quoted name, an expansion such as $ or a backtick, a quote joined to more text, or a name that is computed), and a secret that holds one of & | < > ^ % " ( ) ! or a line break could reach a .cmd or .bat program through it, which Windows runs through cmd.exe: cmd.exe reads the argument again, so the value could run as a command. Nothing was run. Write the program's path in plain quotes with no quote or $ inside it, or use a value without those characters.`;
+  }
+  if (startsAnotherProgram(program.rest)) {
     return `"${entryName}" runs more than one program, and a secret that holds one of & | < > ^ % " ( ) ! or a line break could reach a .cmd or .bat program among them, which Windows runs through cmd.exe: cmd.exe reads the argument again, so the value could run as a command. Nothing was run. Put one program in the command, or use a value without those characters.`;
   }
-  return programRefusal(entryName, word, probe);
+  return programRefusal(entryName, program.word, probe);
 }
 
 /** Why a secret with cmd syntax may not go to this program word, or `undefined` when it is provably an .exe or .com that reads its arguments once. */
@@ -299,11 +311,7 @@ export function rewriteRefs(
   if (shellFamily(platform, shellPath) === 'posix') {
     return rewritePosixRefs(text, plan);
   }
-  let out = text;
-  for (const ref of plan.refs) {
-    out = out.split(ref).join(shellRead(plan.names[ref], platform, shellPath));
-  }
-  return out;
+  return replaceRefs(text, plan, (ref) => shellRead(plan.names[ref], platform, shellPath));
 }
 
 /**
@@ -336,9 +344,9 @@ export function rewriteScriptRefs(body: string, plan: RefPlan, language: string)
   if (read === undefined) {
     return body;
   }
-  const translated = plan.refs.filter((ref) => body.includes(ref));
+  const translated = refsStandingIn(body, plan);
   // bash reads the quote each reference stands in (`rewritePosixRefs`); the other languages have no such split.
-  const out = language === 'bash' ? rewritePosixRefs(body, plan) : translated.reduce((text, ref) => text.split(ref).join(read(plan.names[ref])), body);
+  const out = language === 'bash' ? rewritePosixRefs(body, plan) : replaceRefs(body, plan, (ref) => read(plan.names[ref]));
   // Same rule as resolveScriptEnv: the import is added only if something needs it.
   return needsOsImport(language, translated.length, out) ? `import os\n${out}` : out;
 }

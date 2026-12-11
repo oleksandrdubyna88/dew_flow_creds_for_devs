@@ -33,7 +33,14 @@ interface Level {
   readonly isArith?: boolean;
   /** The quote a backtick span returns to when it ends: none, or double when it was opened inside double quotes. */
   readonly back?: Quote;
+  /** The here-documents declared at THIS level and waiting for their bodies: a newline inside a `$( )` that stands in a line declaring one does not start it (CodeRabbit thread Czb9A). */
+  readonly pending: Pending[];
+  /** The plain parentheses open at this level, outermost first: `'word'` where the word goes on after the `)` (`a=(x)`, `<(x)`), `'group'` where the `)` ends it (`(x)`). */
+  readonly parens: ParenKind[];
 }
+
+/** What a plain `(` opened: an array value or a process substitution (the word it stands in goes on after the `)`), or a group or subshell (it does not). */
+type ParenKind = 'word' | 'group';
 
 /** A here-document waiting for its body: the word that ends it and whether leading tabs are ignored (`<<-`). */
 interface Pending {
@@ -48,7 +55,8 @@ interface Scan {
   /** The references, longest first, so one that is a prefix of another does not take its place. */
   readonly refs: readonly string[];
   readonly levels: Level[];
-  readonly pending: Pending[];
+  /** The text every reference starts with: a place that does not start with it holds no reference, so no reference is tried there (CodeRabbit thread Czb83). */
+  readonly prefix: string;
   out: string;
   refused: string | undefined;
   /** A construct inside `$( )` that the scan cannot follow was seen (`case`, a `)` inside `${…}`): a reference anywhere in the text is then refused. */
@@ -86,6 +94,10 @@ export function posixRead(name: string, inDouble: boolean): string {
 const BLANKS: readonly string[] = [' ', '\t', '\n', ';', '&', '|', '('];
 const isBlank = (ch: string | undefined): boolean => ch === undefined || BLANKS.includes(ch);
 
+/** The characters that end a word of the shell (its metacharacters): a `#` right after one starts a comment (CodeRabbit thread Czb8y). `)` and the redirections end a word too, but a word such as `case` before a `)` is still an argument (`isBlank`). */
+const WORD_ENDS: readonly string[] = [...BLANKS, ')', '<', '>'];
+const endsWord = (ch: string | undefined): boolean => ch === undefined || WORD_ENDS.includes(ch);
+
 /** Where a quote closes: the characters that end a literal span. */
 const CLOSER: Record<string, string> = { single: "'", ansi: "'", backtick: '`' };
 
@@ -98,9 +110,6 @@ const OPENS: Record<string, Partial<Level> | undefined> = { '"': { quote: 'doubl
 /** What a character inside double quotes does: the quote ends, or a backtick span starts (returning to double quotes). */
 const IN_DOUBLE: Record<string, Partial<Level> | undefined> = { '"': { quote: 'none' }, '`': { quote: 'backtick', back: 'double' } };
 
-/** How a parenthesis changes the depth of a `$( … )` level. */
-const PAREN_DELTA: Record<string, number | undefined> = { '(': 1, ')': -1 };
-
 /**
  * The text of a POSIX shell with each reference replaced by its variable's read — and the first place a reference stood where NO read
  * is safe. A reference outside quotes becomes `"${NAME}"`, inside double quotes `${NAME}`; inside single quotes, `$'…'`, backticks, a
@@ -112,8 +121,8 @@ export function scanPosixRefs(text: string, plan: ScanPlan): PosixScan {
     text,
     plan,
     refs: [...plan.refs].sort((a, b) => b.length - a.length),
-    levels: [{ quote: 'none', depth: 0, isSubstitution: false }],
-    pending: [],
+    levels: [newLevel({ depth: 0, isSubstitution: false })],
+    prefix: commonPrefix(plan.refs),
     out: '',
     refused: undefined,
     unfollowable: false,
@@ -124,13 +133,33 @@ export function scanPosixRefs(text: string, plan: ScanPlan): PosixScan {
   while (scan.at < text.length) {
     HANDLERS.some((handle) => handle(scan));
   }
-  refuseWhen(scan, scan.unfollowable && scan.refs.some((ref) => text.includes(ref)), WHERE.unfollowable);
+  refuseWhen(scan, scan.unfollowable && holdsReference(scan, text), WHERE.unfollowable);
   return scan.refused === undefined ? { text: scan.out } : { text: scan.out, refused: scan.refused };
+}
+
+/** A level outside quotes, with nothing pending and no parenthesis open. */
+function newLevel(level: Pick<Level, 'depth' | 'isSubstitution'> & Partial<Level>): Level {
+  return { quote: 'none', pending: [], parens: [], ...level };
+}
+
+/** The longest text every one of these starts with (empty when there is none or the list is empty). */
+function commonPrefix(refs: readonly string[]): string {
+  return refs.reduce((prefix, ref) => {
+    let length = 0;
+    while (length < prefix.length && prefix[length] === ref[length]) {
+      length += 1;
+    }
+    return prefix.slice(0, length);
+  }, refs[0] ?? '');
 }
 
 const top = (scan: Scan): Level => scan.levels[scan.levels.length - 1];
 
-const refAt = (scan: Scan, index: number): string | undefined => scan.refs.find((candidate) => scan.text.startsWith(candidate, index));
+/** The longest reference of the plan that starts at `index`; the search runs only where the text starts the way every reference does. */
+const refAt = (scan: Scan, index: number): string | undefined => (scan.text.startsWith(scan.prefix, index) ? scan.refs.find((candidate) => scan.text.startsWith(candidate, index)) : undefined);
+
+/** Whether a reference stands anywhere in this text (a cheap look for the shared start first). */
+const holdsReference = (scan: Scan, text: string): boolean => text.includes(scan.prefix) && scan.refs.some((ref) => text.includes(ref));
 
 /** The first refusal stands; later ones are not reported over it. */
 function refuse(scan: Scan, where: string): void {
@@ -235,10 +264,10 @@ function refusedAsWritten(scan: Scan, ref: string, where: string): boolean {
 
 /** The newline that starts the bodies of the here-documents waiting for them. */
 function onHeredocBody(scan: Scan): boolean {
-  if (scan.text[scan.at] !== '\n' || top(scan).quote !== 'none' || scan.pending.length === 0) {
+  if (scan.text[scan.at] !== '\n' || top(scan).quote !== 'none' || top(scan).pending.length === 0) {
     return false;
   }
-  const body = heredocBody(scan.text, scan.at + 1, scan.pending, scan.refs);
+  const body = heredocBody(scan.text, scan.at + 1, top(scan).pending, (line) => holdsReference(scan, line));
   refuseWhen(scan, body.hasReference, WHERE.heredoc);
   return take(scan, scan.text.slice(scan.at, body.end), body.end - scan.at);
 }
@@ -264,7 +293,7 @@ function startsComment(scan: Scan): boolean {
 }
 
 function startsWord(scan: Scan): boolean {
-  return scan.at !== scan.escapedEnd && (scan.at === 0 || isBlank(scan.text[scan.at - 1]));
+  return scan.at !== scan.escapedEnd && (scan.at === 0 || endsWord(scan.text[scan.at - 1]));
 }
 
 function onComment(scan: Scan): boolean {
@@ -294,7 +323,7 @@ function onHeredocStart(scan: Scan): boolean {
   if (heredoc === undefined) {
     return false;
   }
-  scan.pending.push(heredoc.pending);
+  top(scan).pending.push(heredoc.pending);
   return take(scan, scan.text.slice(scan.at, heredoc.end), heredoc.end - scan.at);
 }
 
@@ -320,7 +349,7 @@ function onArith(scan: Scan): boolean {
   if (!scan.text.startsWith('$((', scan.at)) {
     return false;
   }
-  scan.levels.push({ quote: 'none', depth: 2, isSubstitution: true, isArith: true });
+  scan.levels.push(newLevel({ depth: 2, isSubstitution: true, isArith: true }));
   return take(scan, '$((', 3);
 }
 
@@ -329,7 +358,7 @@ function onSubstitution(scan: Scan): boolean {
   if (!scan.text.startsWith('$(', scan.at)) {
     return false;
   }
-  scan.levels.push({ quote: 'none', depth: 1, isSubstitution: true });
+  scan.levels.push(newLevel({ depth: 1, isSubstitution: true }));
   return take(scan, '$(', 2);
 }
 
@@ -358,16 +387,49 @@ function onOutside(scan: Scan): boolean {
   return take(scan, ch, 1);
 }
 
+/** A parenthesis outside quotes: it keeps the depth of a `$( )` level, and says whether the word goes on after a `)` (CodeRabbit thread Czb8y). */
 function countParenthesis(scan: Scan, ch: string): void {
+  if (ch === '(') {
+    openParenthesis(scan);
+  } else if (ch === ')') {
+    closeParenthesis(scan);
+  }
+}
+
+function openParenthesis(scan: Scan): void {
   const level = top(scan);
-  const delta = PAREN_DELTA[ch];
-  if (!level.isSubstitution || delta === undefined) {
+  level.parens.push(isWordParenthesis(scan) ? 'word' : 'group');
+  if (level.isSubstitution) {
+    change(scan, { depth: level.depth + 1 });
+  }
+}
+
+/** What a `(` right after one of these is: `a=(…)` an array value, `<(…)` and `>(…)` a process substitution. */
+const WORD_PAREN_AFTER = '=<>';
+
+function isWordParenthesis(scan: Scan): boolean {
+  const before = scan.text[scan.at - 1];
+  return before !== undefined && WORD_PAREN_AFTER.includes(before);
+}
+
+function closeParenthesis(scan: Scan): void {
+  const level = top(scan);
+  if (closesSubstitution(level)) {
+    scan.levels.pop();
+    scan.escapedEnd = scan.at + 1; // the `)` of `$( )` is inside a word: a `#` after it is a character
     return;
   }
-  if (level.depth + delta === 0) {
-    scan.levels.pop();
-  } else {
-    change(scan, { depth: level.depth + delta });
+  endPlainParenthesis(scan, level);
+}
+
+const closesSubstitution = (level: Level): boolean => level.isSubstitution && level.depth === 1;
+
+function endPlainParenthesis(scan: Scan, level: Level): void {
+  if (level.parens.pop() === 'word') {
+    scan.escapedEnd = scan.at + 1;
+  }
+  if (level.isSubstitution) {
+    change(scan, { depth: level.depth - 1 });
   }
 }
 
@@ -445,9 +507,10 @@ function readDelimiterPiece(text: string, at: number): { text: string; end: numb
   return ch === '\\' ? readEscapedPiece(text, at) : { text: ch, end: at + 1 };
 }
 
-/** A backslash outside quotes in a delimiter: the next character, literally. */
+/** A backslash outside quotes in a delimiter: the next character, literally; before a newline it is a line continuation and both vanish (CodeRabbit thread Czb9I). */
 function readEscapedPiece(text: string, at: number): { text: string; end: number } {
-  return { text: text[at + 1] ?? '', end: Math.min(at + 2, text.length) };
+  const next = text[at + 1] ?? '';
+  return { text: next === '\n' ? '' : next, end: Math.min(at + 2, text.length) };
 }
 
 /** A `'…'` span of a delimiter: everything inside is literal. */
@@ -456,12 +519,12 @@ function readSingleQuotedPiece(text: string, at: number): { text: string; end: n
   return close < 0 ? undefined : { text: text.slice(at + 1, close), end: close + 1 };
 }
 
-/** A `"…"` span of a delimiter: a backslash before `"`, `\`, `$` or a backtick is dropped, any other stays. */
+/** A `"…"` span of a delimiter: a backslash before `"`, `\`, `$` or a backtick is dropped, before a newline both vanish, any other stays. */
 function readDoubleQuotedPiece(text: string, at: number): { text: string; end: number } | undefined {
   const span = /"((?:[^"\\]|\\[\s\S])*)"/y;
   span.lastIndex = at;
   const match = span.exec(text);
-  return match === null ? undefined : { text: match[1].replace(/\\(["\\$`])/g, '$1'), end: span.lastIndex };
+  return match === null ? undefined : { text: match[1].replace(/\\(["\\$`\n])/g, (_whole, escaped: string) => (escaped === '\n' ? '' : escaped)), end: span.lastIndex };
 }
 
 /** One line of the text and where the next begins (`last`: no newline follows). */
@@ -494,7 +557,7 @@ function closesDocument(line: string, doc: Pending): boolean {
 }
 
 /** The lines after a newline that make the bodies of the pending here-documents: where they end, and whether a reference stands in one. */
-function heredocBody(text: string, from: number, pending: Pending[], refs: readonly string[]): { end: number; hasReference: boolean } {
+function heredocBody(text: string, from: number, pending: Pending[], holds: (line: string) => boolean): { end: number; hasReference: boolean } {
   const consumed: DocLine[] = [];
   for (const line of linesFrom(text, from)) {
     if (pending.length === 0) {
@@ -506,7 +569,7 @@ function heredocBody(text: string, from: number, pending: Pending[], refs: reado
     consumed.push(line);
   }
   pending.length = 0;
-  return { end: endOf(consumed, from), hasReference: consumed.some((line) => refs.some((ref) => line.text.includes(ref))) };
+  return { end: endOf(consumed, from), hasReference: consumed.some((line) => holds(line.text)) };
 }
 
 function endOf(lines: readonly DocLine[], from: number): number {

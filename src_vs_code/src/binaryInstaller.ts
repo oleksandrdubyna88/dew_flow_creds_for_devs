@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   CredsAction,
@@ -153,8 +154,8 @@ async function download(
 
 /**
  * The new file in place of the old one only when it is complete and executable: copied beside the target, made executable there, then renamed over
- * it, so a failed `chmod` or copy leaves the old install working (and recorded as the version it was; CodeRabbit thread CVGIS). The staged copy goes
- * either way.
+ * it, so a failed `chmod`, copy or rename leaves the old install working (and recorded as the version it was; CodeRabbit threads CVGIS, Czb8r). The
+ * staged copy goes either way.
  */
 async function placed(extracted: vscode.Uri, target: vscode.Uri): Promise<vscode.Uri> {
   const staged = vscode.Uri.joinPath(target, '..', `.installing-${path.basename(target.fsPath)}`);
@@ -162,7 +163,9 @@ async function placed(extracted: vscode.Uri, target: vscode.Uri): Promise<vscode
   try {
     await vscode.workspace.fs.copy(extracted, staged, { overwrite: true });
     await makeExecutable(staged.fsPath);
-    await vscode.workspace.fs.rename(staged, target, { overwrite: true });
+    // A plain rename over the old file: the editor's `rename(..., { overwrite: true })` deletes the target FIRST (VS Code 1.93, `FileService.doMoveCopy`), so a
+    // rename that then failed would have lost the working install (CodeRabbit thread Czb8r). The bin folder is a local folder of the extension's own storage.
+    await fs.promises.rename(staged.fsPath, target.fsPath);
     return target;
   } catch (error) {
     await vscode.workspace.fs.delete(staged, { useTrash: false }).then(undefined, () => undefined); // the staged copy may not exist; the install's own error is the one to report

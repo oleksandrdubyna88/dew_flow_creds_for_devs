@@ -164,7 +164,12 @@ export function hostShell(platform: NodeJS.Platform, exists: (path: string) => b
  * Every character PowerShell (5.1 and 7) reads as a single quote: the ASCII one and U+2018, U+2019, U+201A, U+201B
  * (Microsoft about_Quoting_Rules). Inside a single-quoted word each one is doubled, with ITSELF, to be literal.
  */
-const POWERSHELL_SINGLE_QUOTES = /['\u2018\u2019\u201A\u201B]/g;
+export const POWERSHELL_SINGLE_QUOTE_CHARS = "'\u2018\u2019\u201A\u201B";
+
+/** Every character PowerShell reads as a double quote: the ASCII one and U+201C, U+201D, U+201E. */
+export const POWERSHELL_DOUBLE_QUOTE_CHARS = '"\u201C\u201D\u201E';
+
+const POWERSHELL_SINGLE_QUOTES = new RegExp(`[${POWERSHELL_SINGLE_QUOTE_CHARS}]`, 'g');
 
 /** The same set without `g`: a global regex keeps `lastIndex` between `.test` calls, so the test below needs its own. */
 const POWERSHELL_SINGLE_QUOTE_ANY = new RegExp(POWERSHELL_SINGLE_QUOTES.source);

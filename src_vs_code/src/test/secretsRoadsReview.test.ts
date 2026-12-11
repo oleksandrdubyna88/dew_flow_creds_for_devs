@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import type { CommandArg, EntityMetadata } from '../types';
 import { arrowWorld, runCommandsModule, vaultOf } from './arrowWorld';
+import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
  * Run with Secrets on this computer, through the REAL `runWithSecrets` of `commands/runCommands.ts` over a fake host: the checks of the
  * third review batch of PR #467 that belong to the road and not to a pure function (CodeRabbit threads CVGKU, CVGI4, CVGIY).
  */
+
+const scope = cleanupScope();
+after(() => scope.close());
 
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 const RUN_THIS = /Run this command/;
@@ -58,4 +62,21 @@ test('T38 a disabled row whose value PowerShell would split does not stop a line
   inShell(enabled, 'pwsh.exe');
   await enabled.runWithSecrets(entry('psql.exe', [{ value: 'creds://me/alert/password' }]));
   assert.deepEqual(enabled.masked, [], 'the control: the same value in an enabled row is refused');
+});
+
+test('T58 a disabled variable of a PowerShell script does not stop a run whose body never reads it; the same variable enabled does (CodeRabbit thread Czb8w)', async () => {
+  const script = (disabled: boolean): EntityMetadata => ({
+    id: 'e1', name: 'alert', isSshEnabled: false, isScript: true, scriptLanguage: 'powershell', script: '# ${OFF}\nWrite-Output hello',
+    scriptVars: [{ name: 'OFF', value: 'creds://me/alert/password', disabled }],
+  });
+  const hostile = (): ReturnType<typeof vaultOf>['source'] => vaultOf(['alert'], () => ({ kind: 'value', value: 'a"b' })).source;
+  const off = arrowWorld({ storageDir: ownedDir(scope, 'roadsScriptOff') }, [], hostile());
+  inShell(off, '/bin/bash');
+  await off.runWithSecrets(script(true));
+  assert.equal(off.masked.length, 1, off.warnings.join('\n'));
+  const on = arrowWorld({ storageDir: ownedDir(scope, 'roadsScriptOn') }, [], hostile());
+  inShell(on, '/bin/bash');
+  await on.runWithSecrets(script(false));
+  assert.deepEqual(on.masked, [], 'the control: an enabled variable reaches the script');
+  assert.match(on.warnings.join('\n'), /PowerShell may split.*Nothing was run/s);
 });

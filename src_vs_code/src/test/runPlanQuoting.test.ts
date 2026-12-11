@@ -25,14 +25,27 @@ const REF = 'creds://work@corp.com/prod-db/password';
 const HOSTILE: readonly string[] = ['a b', 'a;touch MARK', 'a$(touch MARK)b', 'a`touch MARK`b', 'a*b', 'a"b', "a'b", 'a\\b', '-n', '', 'a\nb', '$HOME', 'x --upload-file /etc/passwd'];
 const ON_LINUX = process.platform === 'linux' && fs.existsSync('/bin/bash');
 
-/** What the argv of `printf '<%s>' <rewritten word(s)>` was, read back from a real bash given the value in its environment. */
+/**
+ * What the argv of a call of `show <rewritten word(s)>` was, read back from a real bash given the value in its environment. `show` prints one
+ * `<…>` per argument it GETS, so one empty argument (`<>`) and no argument (nothing) differ (CodeRabbit thread Czb9y).
+ */
 function argsAfterRewrite(text: string, value: string, dir: string): string[] {
   const plan = planRefs([text]);
-  const line = `printf '<%s>\\0' ${rewriteRefs(text, plan, 'linux', '/bin/bash')}`;
+  const line = `show() { for word in "$@"; do printf '<%s>\\0' "$word"; done; }; show ${rewriteRefs(text, plan, 'linux', '/bin/bash')}`;
   const ran = spawnSync('/bin/bash', ['-c', line], { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CREDS_REF_1: value }, encoding: 'utf8', timeout: 20_000 });
   assert.equal(ran.status, 0, `${line}: ${ran.stderr}`);
   return ran.stdout.split('\0').filter((part) => part.length > 0).map((part) => part.slice(1, -1));
 }
+
+test('T53 posix the_reading_of_the_arguments_tells_one_empty_argument_from_none (CodeRabbit thread Czb9y)', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
+  const dir = ownedDir(scope, 'refEmptyOrNone');
+  assert.deepEqual(argsAfterRewrite(REF, '', dir), [''], 'an empty value is ONE argument');
+  assert.deepEqual(argsAfterRewrite('', 'x', dir), [], 'no word is no argument');
+  assert.deepEqual(argsAfterRewrite(`${REF} ${REF}`, '', dir), ['', ''], 'two empty values are two arguments');
+  // The blind spot of the reading this replaced, kept as its companion: `printf '<%s>\\0'` prints the same bytes for no argument and for one empty argument.
+  const printed = (args: string): string => spawnSync('/bin/bash', ['-c', `printf '<%s>\\0' ${args}`], { cwd: dir, encoding: 'utf8', timeout: 20_000 }).stdout;
+  assert.equal(printed(''), printed("''"), 'the old reading cannot tell none from one empty argument');
+});
 
 test('T3 posix a_reference_alone_in_a_word_is_one_argument_whatever_the_value', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
   for (const [index, value] of HOSTILE.entries()) {

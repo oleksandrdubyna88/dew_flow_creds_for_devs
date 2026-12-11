@@ -9,7 +9,7 @@ import { type HostShell, capturedRun, hasOs, hostShell, osMismatch, shellFamily 
 import { type SecretSource, maskEntriesFor } from './maskEntries';
 import { loginShellCommand, refusalSaid, sshLinkOf } from './remoteLaunch';
 import { BRIDGE_NOT_SERVED } from './bridgeAllowList';
-import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, joinedLine, rewriteScriptRefs, shimValueRefusal, valuesInLine } from './runPlan';
+import { type RefPlan, buildCommandLineWithRefs, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, referenceTextsOf, commandReaderRefusal, joinedLine, rewriteScriptRefs, shimValueRefusal, valuesInLine, valuesInTexts } from './runPlan';
 import { processProbe } from './programLookup';
 import { type BridgedRunSite, decideRunSite } from './runSite';
 import { resolveScriptEnv, scriptTrustText } from './scriptRender';
@@ -365,8 +365,8 @@ function unreadableScript(name: string, language: string, body: string, refPlan:
 }
 
 /** A PowerShell-language script hands its values to programs by its own text: judged by its interpreter, as Run with Secrets does. */
-function interpreterRefusal(name: string, language: string, env: Readonly<Record<string, string>>, interpreter: string): string | undefined {
-  return language === 'powershell' ? legacyNativeValueRefusal(name, Object.values(env), { shellPath: interpreter }) : undefined;
+function interpreterRefusal(name: string, language: string, values: readonly string[], interpreter: string): string | undefined {
+  return language === 'powershell' ? legacyNativeValueRefusal(name, values, { shellPath: interpreter }) : undefined;
 }
 
 async function laptopScriptWithRefs(
@@ -387,7 +387,9 @@ async function laptopScriptWithRefs(
   if (isRefused(refs)) {
     return refs;
   }
-  const legacy = interpreterRefusal(ctx.entityName, language, refs.env, plan.command);
+  // The values that stand in what the script runs (its body, the variables that reach its environment), not a disabled variable's (CodeRabbit thread Czb8w).
+  const judged = valuesInTexts([own.body, ...Object.values(own.env)], refPlan, (ref) => refs.env[refPlan.names[ref]]);
+  const legacy = interpreterRefusal(ctx.entityName, language, judged, plan.command);
   if (legacy !== undefined) {
     return failed('not_supported', legacy);
   }

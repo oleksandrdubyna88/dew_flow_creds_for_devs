@@ -41,10 +41,31 @@ const fsOfTheEditor = {
   delete: (uri: Uri): Promise<void> => later(() => fs.rmSync(uri.fsPath, { recursive: true, force: true })),
 };
 
-function installer(modeFails: boolean): Installer {
+/**
+ * The editor's `rename` as VS Code 1.93 does it with `overwrite: true`: the target is deleted FIRST, then the provider renames (`FileService.doMoveCopy`).
+ * When that rename then fails, the old file is already gone (CodeRabbit thread Czb8r). `renameFails` makes the rename step fail after the delete.
+ */
+function overwritingRename(renameFails: boolean): (from: Uri, to: Uri, options?: { overwrite?: boolean }) => Promise<void> {
+  return (from, to, options) => later(() => {
+    if (options?.overwrite === true) {
+      fs.rmSync(to.fsPath, { force: true });
+    }
+    if (renameFails) {
+      throw new Error('EBUSY: the provider could not rename');
+    }
+    fs.renameSync(from.fsPath, to.fsPath);
+  });
+}
+
+interface Failures {
+  readonly modeFails?: boolean;
+  readonly renameFails?: boolean;
+}
+
+function installer({ modeFails = false, renameFails = false }: Failures): Installer {
   const vscode = {
     Uri: { joinPath: (base: Uri, ...parts: string[]): Uri => ({ fsPath: path.join(base.fsPath, ...parts) }) },
-    workspace: { fs: fsOfTheEditor },
+    workspace: { fs: { ...fsOfTheEditor, rename: overwritingRename(renameFails) } },
     window: { showWarningMessage: (): Promise<undefined> => Promise.resolve(undefined) },
   };
   const mocks = {
@@ -64,6 +85,8 @@ function installer(modeFails: boolean): Installer {
         return Promise.resolve();
       },
     },
+    // The module's own rename of a local file: a failing one must leave the target as it was (a rename deletes nothing first).
+    'node:fs': { ...fs, promises: { ...fs.promises, rename: (from: string, to: string): Promise<void> => (renameFails ? Promise.reject(new Error('EBUSY: could not rename')) : fs.promises.rename(from, to)) } },
     './githubReleases': { latestRelease: () => Promise.resolve(undefined) },
     './wslCliInstall': { wslChoicesFor: () => [] },
     './wslCliSetup': { hasWslRecords: () => false },
@@ -98,7 +121,7 @@ function oldInstall(subject: Installer, h: { storage: Uri }): string {
 
 test('T42 an update whose chmod fails keeps the old binary, records no version, and leaves no half-made file beside it', async () => {
   const dir = ownedDir(scope, 'installKeepsOld');
-  const subject = installer(true);
+  const subject = installer({ modeFails: true });
   const h = host(dir);
   const target = oldInstall(subject, h);
   await withDownload(async () => assert.rejects(subject.performInstall(h, CREDS_CLI, RID, VERSION), /could not make .* executable/));
@@ -109,13 +132,26 @@ test('T42 an update whose chmod fails keeps the old binary, records no version, 
 
 test('T42 an update that succeeds replaces the old binary with the new, executable one and records the version (the positive of the same fixture)', async () => {
   const dir = ownedDir(scope, 'installReplaces');
-  const subject = installer(false);
+  const subject = installer({});
   const h = host(dir);
   const target = oldInstall(subject, h);
   const returned = await withDownload(() => subject.performInstall(h, CREDS_CLI, RID, VERSION));
   assert.equal(returned.fsPath, target);
   assert.equal(fs.readFileSync(target, 'utf8'), 'NEW');
-  assert.equal(fs.statSync(target).mode & 0o111, 0o111, 'executable');
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(target).mode & 0o111, 0o111, 'executable'); // Windows keeps no POSIX execute bits: chmod there changes only the write permission (CodeRabbit thread Czb9s)
+  }
   assert.equal(h.recorded.length, 1);
   assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)]);
+});
+
+test('T52 an update whose final rename fails keeps the old binary: the old file is not deleted before the rename (CodeRabbit thread Czb8r)', async () => {
+  const dir = ownedDir(scope, 'installRenameFails');
+  const subject = installer({ renameFails: true });
+  const h = host(dir);
+  const target = oldInstall(subject, h);
+  await withDownload(async () => assert.rejects(subject.performInstall(h, CREDS_CLI, RID, VERSION), /EBUSY/));
+  assert.equal(fs.readFileSync(target, 'utf8'), 'OLD', 'the installed file is still the one that was working');
+  assert.deepEqual(h.recorded, [], 'no new version was recorded');
+  assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)], 'the staged file is gone');
 });
