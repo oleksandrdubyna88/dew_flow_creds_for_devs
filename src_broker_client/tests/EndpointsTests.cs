@@ -168,4 +168,90 @@ public sealed class EndpointsTests : IDisposable
 
         Endpoints.Read(dir).Select(e => e.Pid).Should().Equal(dead);
     }
+
+    // --- the window that asked (PLAN_open_terminal_attaches_a_session.md S6) ------------------------------------------
+
+    private static Endpoint Window(int pid, string startedAt) => new(pid, 40000 + pid, null, startedAt);
+
+    private static readonly IReadOnlyList<Endpoint> ThreeNewestFirst =
+    [
+        Window(30, "2026-12-05T12:00:00.000Z"),
+        Window(20, "2026-12-05T11:00:00.000Z"),
+        Window(10, "2026-12-05T10:00:00.000Z"),
+    ];
+
+    [Fact]
+    public void The_window_that_asked_goes_first_and_the_others_keep_their_order()
+    {
+        Endpoints.Preferred(ThreeNewestFirst, 10).Select(e => e.Pid).Should().Equal(10, 30, 20);
+        Endpoints.Preferred(ThreeNewestFirst, 20).Select(e => e.Pid).Should().Equal(20, 30, 10);
+    }
+
+    [Fact]
+    public void The_newest_window_asked_is_already_first_and_nothing_moves()
+    {
+        Endpoints.Preferred(ThreeNewestFirst, 30).Select(e => e.Pid).Should().Equal(30, 20, 10);
+    }
+
+    [Fact]
+    public void No_value_an_unknown_pid_or_a_non_positive_one_gives_the_order_it_was_given()
+    {
+        foreach (var pid in new int?[] { null, 99, 0, -5, int.MaxValue })
+        {
+            Endpoints.Preferred(ThreeNewestFirst, pid).Select(e => e.Pid).Should().Equal([30, 20, 10], "pid {0} names no window of the list", pid);
+        }
+    }
+
+    [Fact]
+    public void An_empty_list_stays_empty_and_the_input_is_never_changed()
+    {
+        Endpoints.Preferred([], 10).Should().BeEmpty();
+
+        _ = Endpoints.Preferred(ThreeNewestFirst, 10);
+
+        ThreeNewestFirst.Select(e => e.Pid).Should().Equal(30, 20, 10);
+    }
+
+    [Fact]
+    public void Preferring_a_window_that_the_list_no_longer_holds_cannot_bring_a_dead_one_back()
+    {
+        // The list is what ReadLive gave: a window whose process is gone is not in it, so preferring its pid finds nothing.
+        var dir = Temp();
+        var dead = StaleWindows.ExitedPids(1)[0];
+        Write(dir, dead, port: 41000, startedAt: "2026-12-05T13:00:00.000Z");
+        Write(dir, Environment.ProcessId, port: 1234, startedAt: "2026-12-05T09:00:00.000Z");
+
+        Endpoints.Preferred(Endpoints.ReadLive(dir), dead).Select(e => e.Pid).Should().Equal(Environment.ProcessId);
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("4242", 4242)]
+    [InlineData("2147483647", int.MaxValue)]
+    public void A_window_number_is_plain_digits(string text, int expected)
+    {
+        Endpoints.WindowFrom(text).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("+5")]
+    [InlineData(" 12")]
+    [InlineData("12 ")]
+    [InlineData("12\n")]
+    [InlineData("1e3")]
+    [InlineData("0x10")]
+    [InlineData("12.5")]
+    [InlineData("abc")]
+    [InlineData("٣٤")]
+    [InlineData("2147483648")]
+    [InlineData("99999999999999999999")]
+    public void Anything_else_is_no_window_number(string? text)
+    {
+        Endpoints.WindowFrom(text).Should().BeNull();
+    }
 }

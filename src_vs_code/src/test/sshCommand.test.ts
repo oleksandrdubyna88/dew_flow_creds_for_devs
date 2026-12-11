@@ -632,7 +632,6 @@ test('S2 win32 a_key_path_that_a_double_quoted_powershell_word_would_run_is_a_si
     ['C:\\k\\$(calc)\\id', "'C:\\k\\$(calc)\\id'"],
     ['C:\\k\\$env:USERNAME', "'C:\\k\\$env:USERNAME'"],
     ['C:\\k\\`id`', "'C:\\k\\`id`'"],
-    ['C:\\k\\a"; calc; "', `'C:\\k\\a"; calc; "'`],
     ['C:\\k\\a\u201C; calc; \u201D', "'C:\\k\\a\u201C; calc; \u201D'"],
     ['C:\\k\\a\u201E; calc; \u201E', "'C:\\k\\a\u201E; calc; \u201E'"],
     // Defence in depth: U+201F and U+2033 are not read as a double quote by 5.1 or 7 today, but they look like one.
@@ -644,6 +643,10 @@ test('S2 win32 a_key_path_that_a_double_quoted_powershell_word_would_run_is_a_si
   for (const [path, word] of cases) {
     assert.equal(buildSshCommand(entity({ sshKeyPath: path }), 'win32', WIN), `ssh -i ${word} deploy@example.com`, JSON.stringify(path));
   }
+});
+
+test('S2b win32 a key path with a double quote is refused, not quoted: a Windows client splits the command line at it (F1 of the review of 2026-12-06)', () => {
+  assert.equal(buildSshCommand(entity({ sshKeyPath: 'C:\\k\\a"; calc; "' }), 'win32', WIN), undefined);
 });
 
 test('S3 win32 a_pin_file_path_the_same_way_as_a_key_path_is_one_word', () => {

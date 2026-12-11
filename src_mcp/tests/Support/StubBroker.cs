@@ -50,6 +50,18 @@ internal sealed class StubBroker : IAsyncDisposable
             $$"""{"pid":{{Environment.ProcessId}},"port":{{Port}},"socket":null,"startedAt":"2026-10-10T00:00:00.000Z"}""");
     }
 
+    /// <summary>A pid that is live on every machine this runs on and is not the test process: init, or the Windows System process.</summary>
+    internal static int AnotherLivePid => OperatingSystem.IsWindows() ? 4 : 1;
+
+    /// <summary>The announcement of a second window: its own file, its own pid and its own start time, so a test can order several stubs.</summary>
+    internal void Announce(string directory, string name, int pid, string startedAt)
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(
+            Path.Combine(directory, $"window-{name}.json"),
+            $$"""{"pid":{{pid}},"port":{{Port}},"socket":null,"startedAt":"{{startedAt}}"}""");
+    }
+
     /// <summary>The endpoint the announcement names, for an in-process caller that skips the directory.</summary>
     internal Endpoint Endpoint => new(Environment.ProcessId, Port, null, "2026-10-10T00:00:00.000Z");
 

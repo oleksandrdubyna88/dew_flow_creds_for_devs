@@ -9,7 +9,7 @@ import type { PinClient } from './pinClient';
 import { buildSshExecArgv } from './sshExecCommand';
 import { RefPlan, rewriteRefs } from './runPlan';
 import { shortValuesCaveat } from './outputMask';
-import { SshCommandOptions, buildSshCommand, isSafeSshTarget, noHostSentence, portArgv, sshDestination, withAcceptNew } from './sshCommand';
+import { SshCommandOptions, buildSshCommand, isSafeSshTarget, noHostSentence, portArgv, sshDestination, whyNoLine, withAcceptNew } from './sshCommand';
 import { resolveJumpChain, sshOptionArgv } from './sshOptions';
 import { isInTrash } from './trash';
 
@@ -323,9 +323,10 @@ export function typedLine(plan: RemotePlan, prepared: PreparedForTyping, localSh
   if (reason !== undefined) {
     return { kind: 'refused', reason };
   }
-  const command = buildSshCommand(prepared.entity, prepared.platform, { ...prepared.options, remote: { command: plan.remoteCommand, tty: true } });
+  const lineOptions = { ...prepared.options, remote: { command: plan.remoteCommand, tty: true } };
+  const command = buildSshCommand(prepared.entity, prepared.platform, lineOptions);
   return command === undefined
-    ? { kind: 'refused', reason: noHostSentence(plan.sshName) }
+    ? { kind: 'refused', reason: whyNoLine({ ...prepared.entity, name: plan.sshName }, prepared.platform, lineOptions) }
     : { kind: 'typed', line: (prepared.prefix ?? '') + withAcceptNew(command, prepared.acceptNew) };
 }
 

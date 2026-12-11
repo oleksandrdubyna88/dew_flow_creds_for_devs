@@ -3,6 +3,7 @@ import { RelayReadiness } from './remoteRoute';
 import { RefusalAction } from './remoteWindowMessage';
 import { WindowSide, windowSide } from './remoteWindow';
 import { WslRelayManager } from './wslRelayManager';
+import { TerminalWindow } from './brokerProtocol';
 import { RemoteWindowDeps } from './sshConnect';
 import { wslWindowsSshClient } from './sshProgram';
 
@@ -135,4 +136,9 @@ async function addKeyToAgent(target: unknown): Promise<boolean> {
     return false;
   }
   return (await vscode.commands.executeCommand(`${SECTION}.addKeyToAgent`, target)) === true;
+}
+
+/** This window, as the answer of a session call names it: the number of its announcement (`credsAgentServer.announce` writes `process.pid`) and `vscode.env.remoteName`, empty in a local window. */
+export function windowInfoOf(): TerminalWindow {
+  return { pid: process.pid, remote: vscode.env.remoteName ?? '' };
 }

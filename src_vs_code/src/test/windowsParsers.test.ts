@@ -8,7 +8,7 @@ import { quoteFor } from '../hostShell';
 import { resolveJumpChain } from '../sshOptions';
 import { askpassScript } from '../sshAskpass';
 import { loginShellCommand, stayOpenWrapper } from '../remoteLaunch';
-import { SshCommandOptions, buildSshCommand } from '../sshCommand';
+import { SshCommandOptions, buildSshCommand, commandLineQuoteSentence, whyNoLine } from '../sshCommand';
 import { CORPUS } from './remoteCorpus';
 import { loadWithVscode } from './vscodeStub';
 import { EntityMetadata } from '../types';
@@ -283,12 +283,21 @@ function makeMarker(marker: string): string {
   return `New-Item -Path "${marker}" -ItemType File`;
 }
 
+/**
+ * The same injected command with NO double quote in it (the path stands bare). `buildSshCommand` refuses a `"` in a word of the entry
+ * for a Windows client (F1 of the review of 2026-12-06), so a hostile value that reaches PowerShell through it must not hold one. It
+ * works only for a path with no space, which the control test below proves for this run's folder.
+ */
+function makeMarkerBare(marker: string): string {
+  return `New-Item -Path ${marker} -ItemType File`;
+}
+
 /** Every character PowerShell reads as a quote, each wrapped around an injected command. */
 const QUOTES = ["'", '\u2018', '\u2019', '\u201A', '\u201B', '"', '\u201C', '\u201D', '\u201E'] as const;
 
 /** The values a vault entry could carry into a word, the ordinary ones first. Each hostile one creates `marker` if it runs. */
-function valuesFor(marker: string): string[] {
-  const make = makeMarker(marker);
+function valuesFor(marker: string, makeOf: (marker: string) => string = makeMarker): string[] {
+  const make = makeOf(marker);
   return [
     'C:\\Users\\me\\.ssh\\id',
     'C:\\Program Files\\k',
@@ -303,6 +312,42 @@ function assertNoMarker(dir: string, shell: PowerShellUnderTest, what: string): 
   assert.deepEqual(fs.readdirSync(dir), [], `${shell.name}: ${what} ran the injected command (a file was created)`);
 }
 
+/** What the three helpers of the `buildSshCommand` test do: a line that must exist, a refusal that must say why, and a run of a line. */
+interface SshCaseTools {
+  readonly lineOf: (over: Partial<EntityMetadata>) => string;
+  readonly refused: (over: Partial<EntityMetadata>) => void;
+  readonly read: (line: string) => Promise<string[]>;
+}
+
+/** One key path through `buildSshCommand`: refused when it holds a double quote, else read back by PowerShell as the raw value. Answers whether it was refused. */
+async function oneKeyPath(shell: PowerShellUnderTest, dir: string, key: string, tools: SshCaseTools): Promise<boolean> {
+  const hasQuote = key.includes('"');
+  if (hasQuote) {
+    tools.refused({ sshKeyPath: key });
+  } else {
+    assert.deepEqual(await tools.read(tools.lineOf({ sshKeyPath: key })), ['-i', key, 'deploy@example.com'], `key path ${JSON.stringify(key)}`);
+  }
+  assertNoMarker(dir, shell, `key path ${JSON.stringify(key)}`);
+  return hasQuote;
+}
+
+/**
+ * A key path: the ordinary ones, a space, and every hostile one. The set is the one of the quoting test (its injected command holds a
+ * double quote, so a value that carries it is refused) and the same set with a bare injected command (no double quote in it, except
+ * the one wrapped in `"` itself), so every quote character PowerShell knows still goes through a real line.
+ */
+async function keyPathCases(shell: PowerShellUnderTest, dir: string, marker: string, tools: SshCaseTools): Promise<void> {
+  const refusedKeys: string[] = [];
+  const readKeys: string[] = [];
+  for (const key of new Set([...valuesFor(marker), ...valuesFor(marker, makeMarkerBare)])) {
+    (await oneKeyPath(shell, dir, key, tools) ? refusedKeys : readKeys).push(key);
+  }
+  assert.ok(readKeys.includes(`$(${makeMarkerBare(marker)})`), 'the PowerShell subexpression with no double quote reaches the program as text and is inert');
+  assert.ok(readKeys.includes(`x'; ${makeMarkerBare(marker)}; '`), 'the bare single-quote wrapper goes through a real line');
+  assert.ok(readKeys.includes(`x\u201C; ${makeMarkerBare(marker)}; \u201C`), 'the bare curly-quote wrapper goes through a real line');
+  assert.ok(refusedKeys.includes(`$(${makeMarker(marker)})`), 'the subexpression with a double quote is one of the refused values');
+}
+
 for (const shell of POWERSHELLS) {
   test(`${shell.name}: starts on this machine (on Windows a missing shell FAILS, it does not skip)`, shellCase(shell, async () => {
     assert.equal(await runs(shell.program, PS_PROBE), true, `${shell.program} does not start: nothing below can be observed`);
@@ -314,6 +359,10 @@ for (const shell of POWERSHELLS) {
     const ran = await runPowerShell(shell, `${makeMarker(marker)} | Out-Null`);
     assert.equal(ran.status, 0, ran.stderr);
     assert.equal(fs.existsSync(marker), true, 'the injected command does not create its file on this machine, so "no file" would prove nothing');
+    const bare = path.join(dir, 'control-bare');
+    const ranBare = await runPowerShell(shell, `${makeMarkerBare(bare)} | Out-Null`);
+    assert.equal(ranBare.status, 0, ranBare.stderr);
+    assert.equal(fs.existsSync(bare), true, 'the bare injected command (no double quote) does not create its file here (a space in the folder name?), so "no file" would prove nothing for the cases that go through buildSshCommand');
   }));
 
   test(`${shell.name}: quoteFor('powershell') words are read back byte for byte, as an expression and as a command argument`, shellCase(shell, async () => {
@@ -339,17 +388,23 @@ for (const shell of POWERSHELLS) {
       assert.notEqual(line, undefined, JSON.stringify(over));
       return line as string;
     };
+    // A word with a double quote is REFUSED for a Windows client (the ssh program splits its command line at the quote): no line, and the
+    // sentence says why. Nothing reaches PowerShell, so nothing can run.
+    const refused = (over: Partial<EntityMetadata>, options: SshCommandOptions = {}): void => {
+      const entity = { ...base, ...over };
+      assert.equal(buildSshCommand(entity, 'win32', { program: 'credsShow', ...options }), undefined, JSON.stringify(over));
+      assert.equal(whyNoLine(entity, 'win32', { program: 'credsShow', ...options }), commandLineQuoteSentence('prod'), JSON.stringify(over));
+    };
     const read = async (line: string): Promise<string[]> => {
       const ran = await runPowerShell(shell, `${SHOW_FUNCTION}\n${line}`);
       assert.equal(ran.status, 0, `${line}\n${ran.stderr}`);
       return argumentsRead(ran.stdout);
     };
 
-    // A key path: the ordinary ones, a space, and every hostile one.
-    for (const key of valuesFor(marker)) {
-      assert.deepEqual(await read(lineOf({ sshKeyPath: key })), ['-i', key, 'deploy@example.com'], `key path ${JSON.stringify(key)}`);
-      assertNoMarker(dir, shell, `key path ${JSON.stringify(key)}`);
-    }
+    await keyPathCases(shell, dir, marker, { lineOf, refused, read });
+    refused({}, { jump: 'a"b@bastion' });
+    refused({}, { knownHostsFile: 'C:\\Users\\me\\"kh' });
+    refused({ user: 'a"b' });
     // A user holding `$` (the destination), and the same inside a jump value.
     assert.deepEqual(await read(lineOf({ user: 'a$HOME' })), ['a$HOME@example.com']);
     assert.deepEqual(await read(lineOf({}, { jump: 'a$HOME@bastion:2200' })), ['-J', 'a$HOME@bastion:2200', 'deploy@example.com']);

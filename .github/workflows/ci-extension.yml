@@ -179,6 +179,17 @@ jobs:
       - name: Integration test (bridge note)
         run: npm run itest:bridge-note
 
+      # The session terminal's ssh (PLAN_open_terminal_attaches_a_session.md §8): the argv the product builds, run by a REAL `ssh` in a pty
+      # (util-linux `script`) against a REAL `sshd -d` and a REAL `tmux`: detach ends ssh with 0, attach-only on a missing name ends with a
+      # code that is not 0, create-or-attach twice reaches one session, a killed connection ends ssh with 255. It needs the `sshd` installed
+      # above and `tmux` (installed here when the image lacks it); with CI=true a missing one FAILS. Catalogued in research/module_tests.md.
+      - name: Install tmux for the session terminal
+        run: |
+          command -v tmux >/dev/null || (sudo apt-get -o Acquire::Retries=3 update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends tmux)
+
+      - name: Integration test (session terminal)
+        run: npm run itest:session-terminal
+
       # The bridged database client (E1.6, parent §4.11, leg (m)): Oracle's `mysql` and MariaDB's client against a fake server that asks for a local
       # file. Both clients are named by an absolute path; a missing one FAILS here.
       # Ubuntu's `mariadb-client` Conflicts with `mysql-client-core`, so the two cannot be installed together (and `/usr/bin/mysql` would be MariaDB's).

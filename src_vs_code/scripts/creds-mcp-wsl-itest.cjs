@@ -30,6 +30,7 @@ const Module = require('node:module');
 const readline = require('node:readline');
 const { writeStub } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
+const { logFilesUnder } = require('./lib/logFiles.cjs');
 
 // A signal closes the module scope (the stub, and the Windows run directory once it exists) and exits 128 + n. The normal exit is
 // `runAndSweep`'s, below, and its `finish` closes the same scope.
@@ -319,6 +320,37 @@ async function readsTheVault(env) {
   check('nothing but JSON-RPC reaches stdout, through two processes', stray.length === 0, JSON.stringify(stray.slice(0, 2)));
 }
 
+/** The log files of the Windows half, by their path under the log folder: the sink writes one folder per day (`DailyRunFileSink`), so the root alone lists only days. */
+const logNames = () => new Set(logFilesUnder(dirs.logs));
+
+/**
+ * S6 (PLAN_open_terminal_attaches_a_session.md): `CREDS_WINDOW` in the Linux half's environment crosses the bridge as `--window <pid>`, and only
+ * when the Windows half's help names the flag. The start line of the Windows half says whether a window number reached it (as a word, never the
+ * number), so the crossing is read from the log this run's half wrote. A value that is not a number must change nothing and stop nothing: the
+ * server still answers. WSLENV does NOT carry it — the variable is a Linux-side one on purpose.
+ */
+async function forwardsTheWindow(env) {
+  const startLineOf = async (extra) => {
+    const before = logNames();
+    const said = await speak({ ...env, ...extra }, [...HANDSHAKE, { jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} }]);
+    const fresh = [...logNames()].filter((name) => !before.has(name));
+    const text = fresh.map((name) => fs.readFileSync(path.join(dirs.logs, name), 'utf8')).join('\n');
+    return { said, text };
+  };
+  const WORD = 'window forwarded by the Linux half';
+
+  const given = await startLineOf({ CREDS_WINDOW: String(process.pid) });
+  check('a window number in the Linux environment reaches the Windows half as an argument', given.text.includes(WORD), given.text.slice(0, 300));
+  check('and the number itself is not in its log', !given.text.includes(String(process.pid)), 'the pid was logged');
+  check('and the server answers as before', (given.said.byId.get(5)?.result?.tools ?? []).some((t) => t.name === 'creds_open_terminal'), JSON.stringify(given.said.byId.get(5)).slice(0, 200));
+
+  const none = await startLineOf({ CREDS_WINDOW: '' });
+  check('with no window number nothing is forwarded', !none.text.includes(WORD), none.text.slice(0, 300));
+
+  const wrong = await startLineOf({ CREDS_WINDOW: 'abc' });
+  check('a wrong value is not forwarded and the server still answers', !wrong.text.includes(WORD) && (wrong.said.byId.get(5)?.result?.tools ?? []).length > 0, JSON.stringify(wrong.said.byId.get(5)).slice(0, 200));
+}
+
 async function createsThroughTheWindow(env, created) {
   consent.answers = ['Allow'];
   consent.asked = 0;
@@ -478,6 +510,7 @@ async function main() {
   const env = bridgeEnv(endpointDir);
   await readsTheVault(env);
   await createsThroughTheWindow(env, created);
+  await forwardsTheWindow(env);
   await nothingLeftAfter('the vault read and the create (their wsl.exe killed, SIGHUP to the wrapper)', windowsHalves, linuxSide);
   await staysOnThisSide(endpointDir);
 

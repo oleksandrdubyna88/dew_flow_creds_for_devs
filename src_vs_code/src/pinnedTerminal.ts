@@ -105,7 +105,7 @@ function terminalFor(name: string, shell: HostShell, options: PinnedOptions): vs
 }
 
 function createdTerminal(name: string, shell: HostShell, options: PinnedOptions): vscode.Terminal {
-  return vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, ...folderColorOption(options.color) });
+  return vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, isTransient: true, ...folderColorOption(options.color) });
 }
 
 /**
@@ -204,7 +204,8 @@ export function findSshTerminal(key: EntryTerminalKey): vscode.Terminal | undefi
  * never reused. Its shell is SSH Connect's (`composedShellPath`, D14); *Runs on* is the REMOTE's system and is not read.
  */
 export function openSshEntryTerminal(key: EntryTerminalKey, env: Record<string, string> | undefined): vscode.Terminal {
-  const terminal = vscode.window.createTerminal({ name: entryTerminalTitle(key), shellPath: composedShellPath(), env, ...folderColorOption(key.folderColor) });
+  // Transient: `env` may be a password session's askpass environment, which VS Code must not save in the workspace storage.
+  const terminal = vscode.window.createTerminal({ name: entryTerminalTitle(key), shellPath: composedShellPath(), env, isTransient: true, ...folderColorOption(key.folderColor) });
   watchComposedStart(terminal);
   terminal.show();
   return terminal;

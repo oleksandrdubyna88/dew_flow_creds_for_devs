@@ -295,6 +295,7 @@ test('ready has exactly its contract’s keys and no command line', async () => 
     'options',
     'platform',
     'prefix',
+    'relaySocket',
     'snapshot',
     'target',
   ]);
