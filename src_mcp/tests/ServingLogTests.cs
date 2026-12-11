@@ -97,6 +97,16 @@ public sealed class ServingLogTests : IDisposable
     }
 
     [Fact]
+    public void The_mode_names_a_forwarded_window_as_present_and_never_its_number()
+    {
+        // The pid of a window is no secret, but argv values are never logged (plan section 5.1), and the itest of the bridge reads this word.
+        Program.ModeOf(relayed: false, forwarded: null, windowForwarded: true).Should().Be("serve, window forwarded by the Linux half");
+        Program.ModeOf(relayed: false, forwarded: "eyJ4IjoxfQ", windowForwarded: true).Should().Be("serve, caller forwarded by the Linux half, window forwarded by the Linux half");
+        Program.ModeOf(relayed: true, forwarded: null, windowForwarded: false).Should().Be("wsl-pump");
+        Program.ModeOf(relayed: false, forwarded: null, windowForwarded: false).Should().Be("serve");
+    }
+
+    [Fact]
     public void The_client_is_named_once_and_never_as_a_blank()
     {
         var sink = new CollectingSink();

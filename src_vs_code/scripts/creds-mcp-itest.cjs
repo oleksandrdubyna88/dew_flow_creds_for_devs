@@ -771,6 +771,269 @@ async function oldWindowLeg() {
   }
 }
 
+/** How many checks {@link sessionTerminalLeg} owns before its own contribution assertion. */
+const EXPECTED_SESSION_CHECKS = 8;
+/** The same for {@link windowOrderLeg}. */
+const EXPECTED_WINDOW_CHECKS = 5;
+
+/** A fresh window for a session-terminal level: its own broker and storage folder, and a stub `terminal` action that records every body it runs with. */
+function sessionWindow() {
+  const { parseSessionRequest } = require(path.join(OUT, 'sshSessionCommand.js'));
+  const storageDir = brokerDir();
+  const seen = [];
+  const state = { echo: true };
+  const actions = new UseActionRegistry();
+  actions.register({
+    kind: 'ssh',
+    action: 'terminal',
+    mutatesSecrets: false,
+    verb: 'open an interactive terminal to',
+    validate: (body) => {
+      const checked = parseSessionRequest(body.session, body.sessionMode);
+      return checked.ok ? { ok: true } : { ok: false, message: checked.error };
+    },
+    summarize: (body) => (body.session === undefined ? 'open an interactive SSH terminal in VS Code' : `open an interactive SSH terminal in VS Code and attach the tmux session "${body.session}"`),
+    describeOutcome: () => 'opened',
+    run: (_ctx, body) => {
+      seen.push(body);
+      const echoed = state.echo && body.session !== undefined ? { session: body.session, sessionMode: body.sessionMode ?? 'create-or-attach', reused: false, terminal: `vm-1 [${body.session}]`, window: { pid: process.pid, remote: '' } } : {};
+      return Promise.resolve({ status: 200, body: { opened: true, ...echoed } });
+    },
+  });
+  const server = new CredsAgentServer(actions, () => {}, {
+    storageDir,
+    listMcpEntries: () => Promise.resolve(ENTRIES),
+    resolveMcpUse: (id) => (id === 'e-1' ? { kind: 'usable', target: { accountId: 'a-1', entityId: 'e-1', entityName: 'vm-1', kind: 'ssh' } } : undefined),
+  });
+  const env = { CREDS_ENDPOINT_DIR: path.join(storageDir, 'endpoints') };
+  const call = (id, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: args } });
+  return { storageDir, seen, state, server, env, call };
+}
+
+/**
+ * Level 9 — `creds_open_terminal` with a tmux session (`PLAN_open_terminal_attaches_a_session.md` S5), through the REAL binary and the REAL broker.
+ *
+ * <p>The window's own checker (`parseSessionRequest`, from the compiled extension) stands behind a stub action that records every body it
+ * runs with, so what is observed is the wire: which keys the binary posts, that a bad name is refused by the binary and posts nothing, that a
+ * 200 with no echo of the session is named as an older window's plain shell (D5), and that a call without `session` is the old call. The
+ * terminal itself (`createTerminal`) is not in this process; the unit tests of the extension cover it, and the owner's hand checks.</p>
+ *
+ * <p>Its own window, for the reason `quietLeg` gives: the prompt budget the levels above have spent.</p>
+ */
+async function sessionTerminalLeg() {
+  const before = checksRun;
+  const { seen, state, server, env, call } = sessionWindow();
+  try {
+    await server.share('a-1', 'e-1', 'vm-1', 'ssh');
+    consent.answers = ['Allow', 'Allow', 'Allow'];
+    const firstModal = consent.messages.length;
+    const said = await speak(env, [...HANDSHAKE, call(101, { entry: 'e-1', session: 'work', sessionMode: 'attach-only' })]);
+    const good = replyText(said, 101);
+    check('a session call reaches the window with the entry, the session, its mode and the caller, and nothing else', JSON.stringify(Object.keys(seen[0] ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry', 'session', 'sessionMode']), JSON.stringify(seen[0] ?? null).slice(0, 240));
+    check('and the window\'s echo reaches the agent whole', good.includes('"session":"work"') && good.includes('"terminal":"vm-1 [work]"') && !good.includes('"error"'), good.slice(0, 300));
+    check('the person is shown the session in the dialog', consent.messages.slice(firstModal).some((m) => m.includes('attach the tmux session "work"')), consent.messages.slice(firstModal).join(' | ').slice(0, 300));
+
+    const askedBefore = consent.asked;
+    const bad = await speak(env, [...HANDSHAKE, call(102, { entry: 'e-1', session: 'a b' }), call(103, { entry: 'e-1', sessionMode: 'attach-only' })]);
+    check('a bad name is refused with the plan\'s sentence', JSON.parse(replyText(bad, 102)).error === 'session must be 1 to 64 characters: letters, digits, "_" and "-", and it must not start with "-".', replyText(bad, 102).slice(0, 300));
+    check('a mode without a session is refused with the plan\'s sentence', replyText(bad, 103).includes('sessionMode needs session.'), replyText(bad, 103).slice(0, 300));
+    check('and neither reached the window: no body, no dialog', seen.length === 1 && consent.asked === askedBefore, `seen ${seen.length}, asked ${consent.asked - askedBefore} more`);
+
+    state.echo = false;
+    const old = await speak(env, [...HANDSHAKE, call(104, { entry: 'e-1', session: 'work' })]);
+    check('a 200 with no echo of the session is named as an older window\'s plain shell', replyText(old, 104).includes('plain shell and not the tmux session') && replyText(old, 104).includes('update the CredsForDevs'), replyText(old, 104).slice(0, 300));
+
+    const plain = await speak(env, [...HANDSHAKE, call(105, { entry: 'e-1' })]);
+    check('a call without a session is the old call: the entry and the caller, and the answer { opened: true }', JSON.stringify(Object.keys(seen.at(-1) ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry']) && replyText(plain, 105) === '{"opened":true}', `${JSON.stringify(seen.at(-1) ?? null).slice(0, 200)} -> ${replyText(plain, 105).slice(0, 200)}`);
+  } finally {
+    server.dispose();
+  }
+  check(
+    'the session-terminal level contributed every check it owns',
+    checksRun - before === EXPECTED_SESSION_CHECKS,
+    `ran ${checksRun - before} of ${EXPECTED_SESSION_CHECKS}`,
+  );
+}
+
+/**
+ * S6, the window that asked: a second window that is NEWER than the real one, announced under another pid, and answers every
+ * post with `not_found` while it counts the posts. The real binary then shows which window it asked first. Without a number the
+ * newest is asked first, as always; with `CREDS_WINDOW` set to the real window's pid a session call asks the real window and the
+ * newer one is never reached; a call without a session, an empty value, a malformed one and a dead pid all keep today's order.
+ */
+async function windowOrderLeg() {
+  const before = checksRun;
+  const { storageDir, server, env, call } = sessionWindow();
+  await server.share('a-1', 'e-1', 'vm-1', 'ssh');
+  const posts = [];
+  const stub = require('node:http').createServer((req, res) => {
+    const healthy = req.method === 'GET' && req.url === '/v1/health';
+    if (req.method === 'POST') posts.push(req.url);
+    res.writeHead(healthy ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(healthy ? JSON.stringify({ ok: true, service: SERVICE_NAME }) : '{"error":{"code":"not_found","message":"not mine"}}');
+  });
+  await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
+  const livePid = process.platform === 'win32' ? 4 : 1;
+  fs.writeFileSync(
+    path.join(storageDir, 'endpoints', `window-${livePid}.json`),
+    JSON.stringify({ pid: livePid, port: stub.address().port, socket: null, startedAt: '2999-01-01T00:00:00.000Z' }),
+  );
+  const askedBefore = () => posts.length;
+  const run = async (id, args, windowValue) => {
+    consent.answers = ['Allow'];
+    const before = askedBefore();
+    const said = await speak({ ...env, CREDS_WINDOW: windowValue }, [...HANDSHAKE, call(id, args)]);
+    return { text: replyText(said, id), newerAsked: askedBefore() - before };
+  };
+  const session = { entry: 'e-1', session: 'work' };
+  try {
+    const none = await run(110, session, '');
+    check('with no window number the newest window is asked first, as it always was, and the real one still answers', none.newerAsked === 1 && none.text.includes('"session":"work"'), `newer asked ${none.newerAsked}: ${none.text.slice(0, 200)}`);
+    const mine = await run(111, session, String(process.pid));
+    check('a session call from the real window asks it first: the newer window is never reached', mine.newerAsked === 0 && mine.text.includes('"session":"work"'), `newer asked ${mine.newerAsked}: ${mine.text.slice(0, 200)}`);
+    const plain = await run(112, { entry: 'e-1' }, String(process.pid));
+    check('a call without a session keeps today\'s order even with the number set', plain.newerAsked === 1 && plain.text === '{"opened":true}', `newer asked ${plain.newerAsked}: ${plain.text.slice(0, 200)}`);
+    const garbage = await run(113, session, 'abc; rm -rf');
+    check('a malformed number gives today\'s order and a working call', garbage.newerAsked === 1 && garbage.text.includes('"session":"work"'), `newer asked ${garbage.newerAsked}: ${garbage.text.slice(0, 200)}`);
+    const dead = await run(114, session, '2147483646');
+    check('a number no live window announced gives today\'s order and a working call', dead.newerAsked === 1 && dead.text.includes('"session":"work"'), `newer asked ${dead.newerAsked}: ${dead.text.slice(0, 200)}`);
+  } finally {
+    stub.close();
+    fs.rmSync(path.join(storageDir, 'endpoints', `window-${livePid}.json`), { force: true });
+    server.dispose();
+  }
+  check('the window-order level contributed every check it owns', checksRun - before === EXPECTED_WINDOW_CHECKS, `ran ${checksRun - before} of ${EXPECTED_WINDOW_CHECKS}`);
+}
+
+/** How many checks {@link sessionRuleParityLeg} owns before its own contribution assertion. */
+const EXPECTED_PARITY_CHECKS = 7;
+
+/**
+ * Every pair of (session, sessionMode) the parity level sends to both sides. Built by rule and not typed out as a list of verdicts: the
+ * edges of the length, a leading `-`, every ASCII character in the middle of a name, controls and a final newline, characters that look
+ * like letters or digits, and every shape of the mode. The verdict is never written here: it comes from running both implementations.
+ */
+function sessionRuleCases() {
+  const names = ['', 'a', '_', '-', '--', 'a-', '-a', '_-a', 'a'.repeat(63), 'a'.repeat(64), 'a'.repeat(65), `_${'-'.repeat(63)}`, `_${'-'.repeat(64)}`, `-${'a'.repeat(63)}`];
+  names.push('a\n', '\na', `${'a'.repeat(63)}\n`, `${'a'.repeat(64)}\n`, ' a', 'a ', 'a\tb', 'a\r', 'a\u0000b', 'a.b', 'a:b', 'a=b', 'a/b', 'a;b', '$a', '`a`', "a'b", 'a"b', String.raw`a\b`, 'é', 'é'.repeat(64), 'é', '名前', '😀', '😀'.repeat(32), '１２３', 'ａbc', 'İ', 'ı', 'a​b', 'a b', 'ǅ');
+  for (let code = 0; code < 128; code += 1) {
+    names.push(`a${String.fromCodePoint(code)}b`);
+  }
+  const modes = [undefined, 'create-or-attach', 'attach-only', 'Attach-Only', 'ATTACH-ONLY', '', ' ', 'attach-only ', 'attach-only\n', 'attach', 'tmux', 'create_or_attach', 'create-or-attach\u0000'];
+  const cases = [];
+  for (const session of names) {
+    cases.push({ session, sessionMode: undefined });
+  }
+  for (const sessionMode of modes) {
+    for (const session of [undefined, 'work', 'a b', '']) {
+      cases.push({ session, sessionMode });
+    }
+  }
+  return [...cases, ...startCases(modes)];
+}
+
+/** A start whose two keys differ only in case. */
+const SAME_KEY_TWICE = JSON.parse('{"program":"claude","Program":"claude"}');
+
+/** The parity cases of `start` (section 16 of the plan): the places it may stand, its shape, and each of its three fields by rule. */
+function startCases(modes) {
+  const good = { program: 'claude' };
+  const id = '123e4567-e89b-12d3-a456-426614174000';
+  const cases = [];
+  for (const sessionMode of modes) {
+    for (const session of [undefined, 'work', 'a b']) {
+      cases.push({ session, sessionMode, start: good });
+    }
+  }
+  for (const start of ['claude', 7, true, [], [good], {}, { ...good, args: ['--x'] }, { ...good, env: {} }, { ...good, '': 'x' }, { resume: id }, { folder: '/a' }]) {
+    cases.push({ session: 'work', start });
+  }
+  for (const program of ['claude', 'Claude', 'CLAUDE', 'claude ', ' claude', 'claude\n', 'claude\u0000', 'bash', 'sh', 'codex', '', 'claude;id', 'claude --x', null, 1, true, ['claude'], { program: 'claude' }]) {
+    cases.push({ session: 'work', start: { program } });
+  }
+  const ids = [id, id.toUpperCase(), '', id.slice(1), `${id}0`, `${id}\n`, ` ${id}`, id.replaceAll('-', ''), id.replace('e', 'g'), 'ｅ23e4567-e89b-12d3-a456-426614174000', `${id.slice(0, -1)}\u0660`, `${id};id`, '$(id)', null, 7, true, {}, [id]];
+  for (let at = 0; at < id.length; at += 1) {
+    ids.push(`${id.slice(0, at)}-${id.slice(at + 1)}`, `${id.slice(0, at)}G${id.slice(at + 1)}`);
+  }
+  for (const resume of ids) {
+    cases.push({ session: 'work', start: { program: 'claude', resume } });
+  }
+  const folders = ['/', '/a', '/srv/my app', '/opt/a-b_c.d+e@f', `/${'a'.repeat(1023)}`, `/${'a'.repeat(1024)}`, '', ' ', 'a', '-x', 'a#{pane_id}', './a', '~/a', String.raw`C:\Users\me`, '/srv/a\n', '/srv/café', '/srv/работа', '/srv/😀', '//', '/a/../b', null, 7, true, {}, ['/a']];
+  for (let code = 0; code < 128; code += 1) {
+    folders.push(`/a${String.fromCodePoint(code)}b`, `${String.fromCodePoint(code)}/a`);
+  }
+  for (const folder of folders) {
+    cases.push({ session: 'work', start: { program: 'claude', folder } });
+  }
+  return cases;
+}
+
+/**
+ * Level 10 — the two checkers of a session name are the same checker (`PLAN_open_terminal_attaches_a_session.md` D3: the rule is written twice
+ * because the two binaries ship on their own clocks). The real `creds-mcp` binary (C# `SessionRule`, which refuses before it posts anything) and
+ * the window's own validator (`sshTerminalAction().validate`, from the compiled extension) are asked the SAME generated cases, and the level fails
+ * when their decisions or their refusal sentences differ for any one of them. A call the binary lets through reaches no window here (an empty
+ * endpoint folder), so its answer is the one "no window answered" sentence; that is how "accepted" is read, not from a list.
+ */
+async function sessionRuleParityLeg() {
+  const before = checksRun;
+  const { sshTerminalAction } = require(path.join(OUT, 'sshUseActions.js'));
+  const window = sshTerminalAction({});
+  const emptyFolder = brokerDir();
+  const env = { CREDS_ENDPOINT_DIR: path.join(emptyFolder, 'endpoints') };
+  const cases = sessionRuleCases();
+
+  const asked = (c) => {
+    const args = { entry: 'e-1' };
+    if (c.session !== undefined) args.session = c.session;
+    if (c.sessionMode !== undefined) args.sessionMode = c.sessionMode;
+    if (c.start !== undefined) args.start = c.start;
+    return args;
+  };
+  const requests = [...HANDSHAKE, ...cases.map((c, i) => ({ jsonrpc: '2.0', id: 1000 + i, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: asked(c) } })), { jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: { entry: 'e-1', session: 'ok' } } }, { jsonrpc: '2.0', id: 998, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: { entry: 'e-1', session: 'ok', start: SAME_KEY_TWICE } } }];
+  const said = await speak(env, requests, 5000);
+
+  const noWindow = JSON.parse(replyText(said, 999) || '{}').error;
+  check('a good name reaches the "no window" answer, so that answer is how "accepted" is read', typeof noWindow === 'string' && noWindow.length > 0 && !noWindow.startsWith('session'), replyText(said, 999).slice(0, 200));
+
+  // Two keys that differ only in case: the SDK's own reader refuses the argument before our rule runs, so its sentence differs from the window's.
+  // That is a safe refusal (nothing is posted), so it is not part of the same-sentence comparison; both sides must refuse it.
+  const caseTwin = replyText(said, 998);
+  check('a start with two keys that differ only in case is refused by both sides (the sentence of creds-mcp is the SDK\'s)', !window.validate({ entry: 'e-1', session: 'ok', start: SAME_KEY_TWICE }).ok && caseTwin !== '' && !caseTwin.includes(noWindow), caseTwin.slice(0, 200));
+
+  const decisionOfWindow = (c) => {
+    const checked = window.validate(asked(c));
+    return checked.ok ? null : checked.message;
+  };
+  const decisionOfBinary = (id) => {
+    const text = replyText(said, id);
+    if (text === '') return `(no answer)`;
+    // An answer that is not JSON is the SDK's own refusal of the arguments (it never reached our rule): a difference to report, not a crash.
+    const error = text.startsWith('{') ? JSON.parse(text).error : `(sdk: ${text.slice(0, 80)})`;
+    return error === undefined || error === noWindow ? null : error;
+  };
+
+  const differ = [];
+  let refused = 0;
+  let accepted = 0;
+  cases.forEach((c, i) => {
+    const mine = decisionOfWindow(c);
+    const theirs = decisionOfBinary(1000 + i);
+    if (mine === null) accepted += 1;
+    else refused += 1;
+    if (mine !== theirs) differ.push(`${JSON.stringify(c)}: window says ${JSON.stringify(mine)}, creds-mcp says ${JSON.stringify(theirs)}`);
+  });
+  check(`the window and creds-mcp decide the same for all ${cases.length} cases, with the same sentence`, differ.length === 0, `${differ.length} differ; first: ${differ[0] ?? ''}`.slice(0, 600));
+  check('the cases are not all one verdict: some pass and some are refused', accepted >= 20 && refused >= 100, `${accepted} accepted, ${refused} refused`);
+  const sentences = new Set(cases.map(decisionOfWindow).filter((s) => s !== null));
+  check('and all nine refusal sentences were exercised (three of the name and the mode, six of start)', sentences.size === 9, [...sentences].join(' | ').slice(0, 600));
+  const starts = cases.filter((c) => c.start !== undefined);
+  const startAccepted = starts.filter((c) => decisionOfWindow(c) === null).length;
+  check(`the ${starts.length} start cases are not one verdict either: some pass and some are refused`, startAccepted >= 10 && starts.length - startAccepted >= 150, `${startAccepted} accepted of ${starts.length}`);
+  check('a name of exactly 64 passes and one of 65 is refused, on both sides', decisionOfWindow({ session: 'a'.repeat(64) }) === null && decisionOfWindow({ session: 'a'.repeat(65) }) !== null && decisionOfBinary(1000 + cases.findIndex((c) => c.session === 'a'.repeat(64) && c.sessionMode === undefined)) === null, '');
+  check('the session-rule parity level contributed every check it owns', checksRun - before === EXPECTED_PARITY_CHECKS, `ran ${checksRun - before} of ${EXPECTED_PARITY_CHECKS}`);
+}
+
 harnessScope.run(async (scope) => {
   // The SKIP comes before any folder: a machine without the binary leaves nothing.
   if (!fs.existsSync(EXE)) {
@@ -1562,6 +1825,9 @@ harnessScope.run(async (scope) => {
   await kindsLeg();
   await oldWindowLeg();
   await goneMidConsentLeg();
+  await sessionTerminalLeg();
+  await windowOrderLeg();
+  await sessionRuleParityLeg();
 
   folderServer.dispose();
   server.dispose();

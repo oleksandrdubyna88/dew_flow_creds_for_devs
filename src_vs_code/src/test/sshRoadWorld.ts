@@ -67,6 +67,7 @@ function readyOf(ssh: EntityMetadata, n: number, jump: string | undefined, passw
     options: { jump, knownHostsFile: `/keys/known_hosts-${ssh.id}-${n}` },
     platform: process.platform,
     prefix: undefined,
+    relaySocket: undefined,
     env: password ? { SSH_ASKPASS: '/keys/askpass.sh', SSH_ASKPASS_REQUIRE: 'force', CREDS_ASKPASS_PASSWORD: `pw-${n}` } : undefined,
     acceptNew: false,
     jump,

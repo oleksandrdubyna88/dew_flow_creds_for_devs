@@ -46,3 +46,16 @@ To be written after §2's measurements, which decide whether this is one story o
 minimum: every new source is read per call, validated as a path segment where it becomes one, never
 reaches the audit line if it summarises a conversation, and has a break-it test; the Codex route has
 an end-to-end check against a real `codex exec` recorded beside the code.
+
+## 5. Boundary with the session-terminal plan
+
+[PLAN_open_terminal_attaches_a_session.md](PLAN_open_terminal_attaches_a_session.md) (2026-12-05) also adds an argument
+to the launch of the Windows half of the WSL relay. The same table is in that plan, §9.
+
+| Item | Which plan builds it | The other plan's part |
+|---|---|---|
+| What the `--caller` argument carries across the WSL relay (the session, its name, the tab's title) | this plan | the session-terminal plan does not change `--caller`, `CallerRecord` or `CallerSource` |
+| A second argument of the relay, `--window <pid>`, with its own `--help` probe, and the order of the window walk | the session-terminal plan (its S6) | this plan does not read or change it |
+
+Order: either plan can go first; they touch the same launch line (`src_mcp/src/Program.cs:210-224`) and no common
+field. Everything else in the two plans is disjoint.

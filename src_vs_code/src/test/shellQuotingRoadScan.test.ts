@@ -67,7 +67,7 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'sshCommand.ts', line: 'function windowsWord(value: string, ordinary: WindowsOrdinary, keyPrefix = \'\'): string {', parser: 'powershell', vault: 'definition', because: 'THE one win32 word rule: a single-quoted word for anything PowerShell would expand or read as something else, else bare or "…"' },
     { file: 'sshCommand.ts', line: 'return quoteFor(\'powershell\', `${keyPrefix}${value}`);', parser: 'powershell', vault: 'guarded', because: 'a value PowerShell would expand or end: the key-value prefix goes inside the single quotes', proof: `${SSH_COMMAND} :: S2 win32` },
     { file: 'sshCommand.ts', line: 'return POWERSHELL_BARE_SAFE.test(word) ? word : quoteFor(\'powershell\', word);', parser: 'powershell', vault: 'guarded', because: 'a line word is bare only when it is plain: a login with `$`, a jump chain with `,`, a leading `@` are quoted', proof: `${SSH_COMMAND} :: S4 win32` },
-    { file: 'sshCommand.ts', line: 'return port !== undefined && port !== DEFAULT_SSH_PORT ? [\'-p\', lineWord(String(port), platform)] : [];', parser: 'powershell', vault: 'guarded', because: 'portArgv: the port is a number by type and a string by data (sync, import); win32 goes through the word rule, a POSIX word stays bare (typeGuards refuses a non-number port)', proof: `${SSH_COMMAND} :: S5 win32` },
+    { file: 'sshCommand.ts', line: 'return portWords(port).map((word) => lineWord(word, platform));', parser: 'powershell', vault: 'guarded', because: 'portArgv: the port is a number by type and a string by data (sync, import); win32 goes through the word rule, a POSIX word stays bare (typeGuards refuses a non-number port)', proof: `${SSH_COMMAND} :: S5 win32` },
     { file: 'sshCommand.ts', line: 'return windowsWord(value, \'double-quoted\');', parser: 'cmd-or-powershell', vault: 'guarded', because: 'the -i key path is entry data and nothing validates it', proof: `${SSH_COMMAND} :: S2 win32` },
     { file: 'sshCommand.ts', line: 'function lineWord(word: string, platform: NodeJS.Platform): string {', parser: 'powershell', vault: 'definition', because: 'win32: the line word of the one word rule' },
     { file: 'sshCommand.ts', line: 'return platform === \'win32\' ? windowsWord(word, \'bare\') : word;', parser: 'powershell', vault: 'guarded', because: 'a login may hold `$`; a jump chain holds `,`', proof: `${SSH_COMMAND} :: S4 win32` },
@@ -104,6 +104,7 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'envProbe.ts', line: 'return `if [ -n "$${name}" ]; then echo "${name}: SET (len=\\${#${name}})"; else echo "${name}: NOT SET"; fi`;', parser: 'posix', vault: 'none', because: 'the same validated name' },
     { file: 'gitRemote.ts', line: 'env.GIT_SSH_COMMAND = `ssh -i "${auth.keyPath}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`;', parser: 'posix', vault: 'none', because: 'git runs it with sh; the key path is materializePrivateKey under the extension storage, the id through safeFileComponent' },
     { file: 'sshBridge.ts', line: '`{ { [ -S "$s" ] && [ "$(stat -c \'%u %a\' "$s")" = "$(id -u) 600" ]; } || { echo \'${SOCKET_NOT_OWN}\' >&2; exit 3; }; }`,', parser: 'posix', vault: 'none', because: 'the note command\'s socket check (change 11.1, S2): `$s` is a path that passed SAFE_SOCKET_PATH (rooted, [A-Za-z0-9._/-] only) and SOCKET_NOT_OWN is a constant with no quote' },
+    { file: 'sshSessionStart.ts', line: "const folder = start.folder === undefined ? '' : ` -c '${start.folder}'`;", parser: 'posix', vault: 'none', because: 'the folder of a session call (an agent\'s word, no vault data), checked first against an alphabet with no quote, $, backtick, backslash or # (isFolder), so the single quotes hold only the space; sshSessionCommand.test.ts checks every hostile folder is refused' },
     { file: 'gitSigningConfig.ts', line: 'commands.push(`git config --global gpg.ssh.program "${WINDOWS_SSH_KEYGEN}"`);', parser: 'cmd-or-powershell', vault: 'none', because: 'a constant path, copied for the person to paste' },
     { file: 'gitSigningConfig.ts', line: '? `$env:SSH_AUTH_SOCK = "${socketPath}"`', parser: 'powershell', vault: 'none', because: 'the agent\'s own pipe name, copied for the person to paste' },
     { file: 'gitSigningConfig.ts', line: ': `export SSH_AUTH_SOCK="${socketPath}"`;', parser: 'posix', vault: 'none', because: 'the agent\'s own socket path, copied for the person to paste' },
@@ -204,6 +205,39 @@ test('the patterns count a quoting line added to a source file (they find the ne
   const withNew = `${text}\nconst bad = \`-i "\${entity.sshKeyPath}"\`;\nconst worse = quoteFor('powershell', entity.sshKeyPath);\n`;
   assert.equal(foundIn('sshCommand.ts', withNew, QUOTER_CALLS).length, foundIn('sshCommand.ts', text, QUOTER_CALLS).length + 1);
   assert.equal(foundIn('sshCommand.ts', withNew, SHELL_TEMPLATES).length, foundIn('sshCommand.ts', text, SHELL_TEMPLATES).length + 1);
+});
+
+// ---- the argv form of the line (S2 of PLAN_open_terminal_attaches_a_session.md) adds no quote -----------------------------
+//
+// `buildSshArgv` hands words to a program that no shell parses, so a quote it added would be part of the value (a key path
+// that starts with a double quote). The table above pins every CALL that quotes in the line composer; this one pins the other
+// side: between the argv composer's first line and the next function after it there is no quoter call, no quote escaper and no
+// shell template. The first assertion proves the slice is the composer and is not empty (a scan that cuts nothing passes forever).
+
+/** The argv composer of `sshCommand.ts`: from its interface to the next block, or nothing when the text has no such place. */
+function argvComposerOf(source: string): string | undefined {
+  const text = source.replaceAll('\r\n', '\n'); // a checkout with core.autocrlf=true has CRLF, and the boundary below has LF
+  const from = text.indexOf('export interface SshArgvOptions');
+  const to = text.indexOf('/**\n * Open (or reuse) the terminal');
+  return from > 0 && to > from ? text.slice(from, to) : undefined;
+}
+
+test('the argv composer is found in the text of a checkout with CRLF line ends too (core.autocrlf=true)', () => {
+  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8').replaceAll('\r\n', '\n');
+  assert.ok(argvComposerOf(text) !== undefined, 'the fixture: the LF text holds the composer');
+
+  assert.ok(argvComposerOf(text.replaceAll('\n', '\r\n')) !== undefined, 'the boundary was not found in a CRLF text');
+});
+
+test('the argv composer holds no quoter call, no quote escaper and no shell template', () => {
+  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8');
+  const composer = argvComposerOf(text);
+  assert.ok(composer !== undefined, 'the argv composer was not found between its interface and the next block');
+  assert.ok(composer.includes('export function buildSshArgv') && composer.includes("'-i', entity.sshKeyPath"), 'the slice is the composer');
+  for (const [name, pattern] of [['quoter', QUOTER_CALLS], ['escaper', QUOTE_ESCAPERS], ['template', SHELL_TEMPLATES]] as const) {
+    assert.deepEqual(foundIn('sshCommand.ts', composer, pattern), [], `a ${name} in the argv composer: a quote added there is part of the value`);
+  }
+  assert.equal(foundIn('sshCommand.ts', `${composer}\nconst bad = quoteFor('posix', x);`, QUOTER_CALLS).length, 1, 'the pattern still finds a quoter call');
 });
 
 // ---- the words the win32 line PUSHES, quoted or not: every string field of the entity, fed a hostile value ---------------
@@ -350,6 +384,8 @@ test('road: every string field the win32 line reads, given a hostile value, is r
     assert.equal(road.problem, undefined, `${field} = ${road.problem}`);
     // The fields nothing validates must have been fed for real, or the test proves nothing about them.
     const open = ['sshKeyPath', 'options.jump', 'options.knownHostsFile'].includes(field);
-    assert.ok(!open || road.reached === HOSTILE.length, `${field}: every hostile value must have reached a line (${road.reached})`);
+    // A value with a double quote is refused for a Windows client now (F1 of the review of 2026-12-06), so it reaches no line; every other one must.
+    const quoted = HOSTILE.filter((value) => value.includes('"')).length;
+    assert.ok(!open || road.reached === HOSTILE.length - quoted, `${field}: every hostile value without a double quote must have reached a line (${road.reached})`);
   }
 });

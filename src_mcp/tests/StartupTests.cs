@@ -99,4 +99,50 @@ public sealed class StartupTests
         System.Text.Encoding.UTF8.GetByteCount(Program.Instructions[..sentence]).Should().BeLessThan(2048 - 64);
         Program.Instructions.Should().Contain("`holds` and `fields`");
     }
+
+    // ---- --window: the window that asked, forwarded by the Linux half (S6) ----------------------------------------
+
+    [Theory]
+    [InlineData("--window", "4242")]
+    public void A_forwarded_window_number_is_a_serve_with_the_number_read_back(string flag, string value)
+    {
+        Program.Classify([flag, value]).Should().Be(Program.Startup.Serve);
+        Program.ForwardedWindow([flag, value]).Should().Be(4242);
+        Program.ForwardedCaller([flag, value]).Should().BeNull("the window is not the caller record");
+    }
+
+    [Fact]
+    public void The_caller_and_the_window_travel_together_in_either_order()
+    {
+        Program.Classify([CallerForwarding.Flag, "abc", WindowForwarding.Flag, "7"]).Should().Be(Program.Startup.Serve);
+        Program.Classify([WindowForwarding.Flag, "7", CallerForwarding.Flag, "abc"]).Should().Be(Program.Startup.Serve);
+        Program.ForwardedCaller([WindowForwarding.Flag, "7", CallerForwarding.Flag, "abc"]).Should().Be("abc");
+        Program.ForwardedWindow([CallerForwarding.Flag, "abc", WindowForwarding.Flag, "7"]).Should().Be(7);
+        Program.ForwardedWindow([CallerForwarding.Flag, "abc"]).Should().BeNull();
+        Program.ForwardedWindow([]).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_window_flag_without_its_value_or_repeated_or_mixed_with_anything_else_stays_a_usage_error()
+    {
+        Program.Classify([WindowForwarding.Flag]).Should().Be(Program.Startup.Usage);
+        Program.Classify([WindowForwarding.Flag, "7", "extra"]).Should().Be(Program.Startup.Usage);
+        Program.Classify([WindowForwarding.Flag, "7", WindowForwarding.Flag, "8"]).Should().Be(Program.Startup.Usage);
+        Program.Classify([CallerForwarding.Flag, "a", CallerForwarding.Flag, "b"]).Should().Be(Program.Startup.Usage);
+        Program.Classify([WindowForwarding.Flag + "=7"]).Should().Be(Program.Startup.Usage);
+        Program.Classify([WindowForwarding.Flag, "7", "--nonsense", "x"]).Should().Be(Program.Startup.Usage);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("-3")]
+    [InlineData("0")]
+    [InlineData("99999999999")]
+    [InlineData("")]
+    public void A_malformed_window_number_still_serves_and_names_no_window(string value)
+    {
+        // The Linux half sends digits; anything else is somebody else's argument list. It must not stop the server.
+        Program.Classify([WindowForwarding.Flag, value]).Should().Be(Program.Startup.Serve);
+        Program.ForwardedWindow([WindowForwarding.Flag, value]).Should().BeNull();
+    }
 }

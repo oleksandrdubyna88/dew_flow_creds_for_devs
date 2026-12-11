@@ -310,3 +310,12 @@ test('the_hosts_agent_socket_does_not_reach_the_ssh_of_e3s_two_roads', () => {
   assert.deepEqual(E3_INHERITED_DROP, { names: [AGENT_SOCKET_ENV], prefixes: ['CREDS_REF_'] });
   assert.equal(AGENT_SOCKET_ENV, 'SSH_AUTH_SOCK');
 });
+
+test('on_windows_a_program_that_is_neither_absolute_nor_a_bare_word_is_undefined_and_never_searched', () => {
+  const seen = recordingExists(() => true);
+  for (const program of ['.\\ssh.exe', 'tools\\ssh.exe', '..\\ssh.exe', '\\ssh.exe', 'C:ssh.exe', './ssh', 'sub/ssh.exe']) {
+    assert.equal(spawnableSshProgram(program, 'win32', WIN_PATH, seen.exists), undefined, program);
+  }
+  assert.deepEqual(seen.asked, [], 'a path relative to the current folder names a file there: it is not looked up, and it is not run');
+  assert.equal(spawnableSshProgram('ssh.exe', 'win32', 'C:\\bin', (candidate) => candidate === 'C:\\bin\\ssh.exe'), 'C:\\bin\\ssh.exe', 'a bare word with an extension is still a bare word');
+});
