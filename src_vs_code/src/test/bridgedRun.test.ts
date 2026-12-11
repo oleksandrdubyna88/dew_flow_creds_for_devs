@@ -395,7 +395,9 @@ test('T38 S4-9d: a disabled row whose value PowerShell would split does not stop
   const disabled: EntityMetadata = { ...ON_LAPTOP, id: 'off', command: 'psql.exe', commandArgs: [{ value: REF }, { value: 'creds://me@x.test/db2/password', disabled: true }] };
   const w = world([disabled], pwsh);
   w.trust(disabled.id, trustOf(disabled));
-  const ran = await w.terminal.run(ctxOf(w.terminal, disabled), {});
+  // Passing the check means a launch of pwsh.exe: a host without it (a Linux runner) answers ENOENT, which is
+  // still proof that nothing refused the line.
+  const ran = await w.terminal.run(ctxOf(w.terminal, disabled), {}).catch((error: unknown) => ({ launchFailed: String(error) }));
   assert.doesNotMatch(JSON.stringify(ran), sentence, 'the line reads only the first value, which holds no quote');
   assert.deepEqual(w.reads.sort(), ['db', 'db2'], 'both values are still read, so both are masked');
 
