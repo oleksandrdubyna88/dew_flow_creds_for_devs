@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.13.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.12.0...mcp-v0.13.0) (2026-12-12)
+
+The `creds_open_terminal` tool takes a tmux session: give `session` (and `sessionMode`, and for a new session `start` to run Claude Code) and the terminal that opens runs ssh itself and attaches that session on the host. `creds-mcp` asks the VS Code window that started the agent first (the extension's `CREDS_WINDOW`; in WSL the Linux half forwards it as `--window`), and says so when the window it reached is too old to know `session`, instead of telling the agent that a session is open. A call without `session` is exactly what it was. This release goes with extension 1.28.0.
+
+
+### Features
+
+* **extension:** creds_open_terminal attaches a tmux session; ssh is the terminal's process; security fixes for Windows argv quoting and terminals that carried secrets ([#445](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/445)) ([79f531e](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/79f531eca95ed64af5d283bd118f1479f48ed084))
+
 ## [0.12.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.11.1...mcp-v0.12.0) (2026-12-03)
 
 
