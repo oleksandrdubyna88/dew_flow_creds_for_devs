@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.12.0...mcp-v0.13.0) (2026-12-12)
+
+
+### Features
+
+* **extension:** creds_open_terminal attaches a tmux session; ssh is the terminal's process; security fixes for Windows argv quoting and terminals that carried secrets ([#445](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/445)) ([79f531e](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/79f531eca95ed64af5d283bd118f1479f48ed084))
+
 ## [0.12.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.11.1...mcp-v0.12.0) (2026-12-03)
 
 
