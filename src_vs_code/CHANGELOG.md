@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.28.0] — 2026-12-12 — Added — `creds_open_terminal` attaches a tmux session, with ssh as the terminal's process; `creds` inside WSL is set up by Set Up in WSL…; Changed — the green arrow on a Terminal folder opens a picker, Run in Folder…; Fixed — security: a typed line, a secret reference or a program lookup can no longer be broken out of by an entry field
+
 ### Added — an agent can open a terminal that attaches a tmux session, in the window that asked
 
 - **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 ASCII letters A-Z a-z, digits, `_` or `-`, and the name cannot start with `-`; a name in another alphabet is refused) and the terminal that opens
@@ -39,7 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `XDG_CONFIG_HOME`, with the `~/.config` copy for a program started without it — replaced whole, mode 0600, through programs
   started with arguments and a time limit, never a shell line. It then checks as an agent inside WSL would start
   `creds` — a login shell, no override, no path handed over — and says per distribution what works or what to fix.
-  A Linux `creds` too old to read the pointer is named; the pointer is written anyway. Remove `creds` offers to take
+  **`creds` inside WSL needs the next CLI release.** The newest published `creds` (0.6.1) does not read the pointer yet, so
+  after this update Set Up in WSL… installs that `creds`, writes the pointer and says in its report that the installed `creds` does not read it;
+  nothing that worked before changes (the pointer is a file the old `creds` never opens), and the same report says to run Set Up in WSL… again after
+  the next `creds` release (0.7.0, not out yet). A Linux `creds` too old to read the pointer is named; the pointer is written anyway. Remove `creds` offers to take
   the Linux half and the pointer out of each distribution it set up, and keeps both where another installation has
   rewritten the pointer since or where the pointer is there but cannot be read; **Remove from WSL…** in the Install
   menu asks again while any distribution is set up. Help: *The creds terminal CLI inside WSL*, in five languages.
