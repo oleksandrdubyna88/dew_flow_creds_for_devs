@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.28.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.27.0...extension-v1.28.0) (2026-12-12)
+
+
+### Features
+
+* **extension:** creds_open_terminal attaches a tmux session; ssh is the terminal's process; security fixes for Windows argv quoting and terminals that carried secrets ([#445](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/445)) ([79f531e](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/79f531eca95ed64af5d283bd118f1479f48ed084))
+* **extension:** Run in Folder… opens a picker — tick the sessions to start, remembered per folder and search; skip folders ignored ([#469](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/469)) ([1ef9dd6](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/1ef9dd62dcea14c9233ffeaa25f6aabac00a89c8))
+* **extension:** Set Up in WSL writes the pointer to creds.exe, so creds inside WSL works with no manual step (E2 of [#159](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/159)) ([#465](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/465)) ([1914b35](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/1914b356dad3222ca913501aec97e482ed17830c))
+
+
+### Bug Fixes
+
+* **security:** typed lines, secret references and program lookup can no longer be broken out of by an entry field ([#467](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/467)) ([3b84237](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/3b842371a44347de18eac7e80c1b89bc711b5efd))
+
 ## [1.27.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.26.0...extension-v1.27.0) (2026-12-06)
 
 
