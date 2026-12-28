@@ -10,7 +10,7 @@ import { test } from 'node:test';
  *
  * <p>The scan reads every shipped source file whole and fails on a template literal that composes a value with `/mnt`.
  * A help text that NAMES `/mnt/c` as an example is a plain string and is not matched. The companion proves the pattern
- * still finds a planted composition (`common/testing.md`, "A structural test that matches nothing").</p>
+ * still finds a planted composition.</p>
  */
 
 const SRC = path.join(__dirname, '..', '..', 'src');

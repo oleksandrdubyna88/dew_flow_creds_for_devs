@@ -9,7 +9,7 @@ import { escapeHtml } from './webviewHtml';
 import { ZOOM_CSS, zoomApplyScript, zoomButtonsScript, zoomControlHtml, zoomStyle } from './zoomControl';
 
 /**
- * The folder run picker's page (#463, `todo/PLAN_folder_run_picker.md` §1, D3 and D4): the pure half. The page is the person's
+ * The folder run picker's page (#463): the pure half. The page is the person's
  * consent for the lines a Run types, so:
  *
  * <ul>

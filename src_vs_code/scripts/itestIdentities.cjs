@@ -1,10 +1,10 @@
-// The record of identities of a real run (G1, E3.S2; decision 16 of `research/PLAN_person_roads_pin_host_key.md`, its setup *The identities*
+// The record of identities of a real run (G1, E3.S2; the setup *The identities*
 // and *The launch instrument*): what ran, by path, version and SHA-256, and every config text the run handed out, by SHA-256, beside the
 // commit of the tree and the answer of `git status --porcelain --untracked-files=no`. A result with no identity beside it is not a result
 // of its row, and a run from a tree with a modified tracked file is no run of its commit.
 //
 // The record is written as `identities.json` in the section's owned folder (it goes with that folder, as every file of the run) and
-// printed as ONE line, `identities <json>`, which is what a commit body and `research/module_tests.md` quote. Two kinds of fact stay
+// printed as ONE line, `identities <json>`, which is what a commit body quotes. Two kinds of fact stay
 // apart: what the run NAMED (the parameters, the helper programs its config lines name) and what the kernel ANSWERED (`/proc/<pid>/exe` of
 // each listener and of each process it forked for the master's session). A value that could not be read is `null`, never `0` or `''`.
 const crypto = require('crypto');
@@ -130,7 +130,6 @@ async function identitiesOf(rig, real) {
     record: 1,
     commit: await git(['rev-parse', 'HEAD']),
     trackedChanges: await git(['status', '--porcelain', '--untracked-files=no']),
-    conventions: await git(['rev-parse', 'HEAD:.agents/conventions']),
     parameters: { [EXECUTABLE_VARIABLE]: process.env[EXECUTABLE_VARIABLE] || null, [CONFIG_VARIABLE]: process.env[CONFIG_VARIABLE] || null },
     executables: await executablesOf(rig, real),
     configs: [...configs, ...handed, ...shimsOf(rig.dir)],
@@ -146,7 +145,7 @@ async function recordIdentities(check, rig, real, { tools = true, commands = tru
   fs.writeFileSync(path.join(rig.dir, 'identities.json'), `${JSON.stringify(record, null, 2)}\n`);
   console.log(`identities ${JSON.stringify(record)}`);
   check('the run is a run of its commit: git status --porcelain --untracked-files=no answered, and it is empty', record.trackedChanges === '', JSON.stringify(record.trackedChanges));
-  check('the record names the commit and the pin of the shared rules (git rev-parse HEAD and HEAD:.agents/conventions)', HEX40.test(record.commit ?? '') && HEX40.test(record.conventions ?? ''), JSON.stringify([record.commit, record.conventions]));
+  check('the record names the commit (git rev-parse HEAD)', HEX40.test(record.commit ?? ''), JSON.stringify(record.commit));
   const versions = record.executables.filter((one) => one.role.startsWith('sshd') || one.role.startsWith('ssh,'));
   const listeners = record.executables.filter((one) => one.role.startsWith('the program the listener'));
   check('the record of identities is whole: every executable has its path and SHA-256, the sshd and the client their version, and at least one listener was recorded', record.executables.every(whole) && versions.every((one) => one.version !== null) && listeners.length > 0, JSON.stringify(record.executables));

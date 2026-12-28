@@ -19,8 +19,8 @@ namespace CredVaultServer;
 /// <para><b>Secret keys are in the list on purpose.</b> The snapshot holds resolved values, secrets
 /// included, because that is the only thing that makes a restore onto a new host possible. It is also
 /// what makes the BACKUP KEY the highest-value secret in the system — higher than the KEK, which is
-/// inside the archive while the backup key is not. That is stated here, in
-/// <c>research/module_server.md</c>, and in the admin's own screen at the moment the key is shown.</para>
+/// inside the archive while the backup key is not. That is stated here
+/// and in the admin's own screen at the moment the key is shown.</para>
 /// </remarks>
 public static class ConfigKeys
 {

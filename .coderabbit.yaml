@@ -4,8 +4,7 @@
 # the CredsForDevs VS Code extension (src_vs_code, TypeScript; holds the secrets, does all the
 # cryptography, the only thing that sees plaintext) and the Cred Vault Server (src_minimalapi_server,
 # .NET 10 minimal API; a zero-knowledge blob store). Plus the CLI, the MCP server and the broker
-# client (.NET 10). The repository is public. The family's shared rules are a git submodule the
-# reviewer may not see, so the ones that matter are restated per path.
+# client (.NET 10). The repository is public. The rules a reviewer needs are restated per path below.
 language: "ru-RU"
 
 reviews:
@@ -62,8 +61,7 @@ reviews:
         must still validate.
     - path: "**/*.md"
       instructions: |
-        todo/ holds plans not yet done; research/ documents the system as it is; a plan carries a
-        status line on line 2-3. POST_DEPLOY.md is the checklist a deploy is verified against — a route
+        Tasks are tracked as GitHub issues; no plan or todo file belongs in the repository. POST_DEPLOY.md is the checklist a deploy is verified against — a route
         change without a matching line there is a defect. Do not flag the narrative style; do flag a
         doc that contradicts the code in the same PR.
     - path: ".github/workflows/*.yml"
@@ -94,4 +92,3 @@ knowledge_base:
       - "AGENTS.md"
       - ".agents/PROJECT.md"
       - ".agents/rules/**/*.md"
-      - ".agents/conventions/**/*.md"

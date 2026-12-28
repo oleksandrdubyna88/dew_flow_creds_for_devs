@@ -90,7 +90,7 @@ function names(body: Record<string, unknown> | undefined, field: string): body i
  * use: "that entry is in your list and you may not use it" is what lets an agent tell a person which
  * switch to turn on, and collapsing it into "not found" would make the product look broken at
  * exactly the moment it is working as designed. A node that the agent may NOT view and an id that does
- * not exist get ONE answer, `undefined` (rule A of `research/PLAN_agent_refusal_names_unlisted_entry.md`).</p>
+ * not exist get ONE answer, `undefined`.</p>
  */
 export type McpUseLookup =
   | { kind: 'usable'; target: McpUseTarget; preConsented?: boolean; rungs?: string; remembers?: boolean; quiet?: boolean }
@@ -106,8 +106,8 @@ export type McpUseLookup =
  * cannot ride in on a permission somebody granted for a read-only query.</p>
  *
  * <p>The same eight words as the ladder itself, and now the same TYPE: it was written out twice,
- * and the second copy would have gone stale the first time an eleventh rung was added — the open
- * proposal in `todo/PLAN_tails_2.md` is exactly that. `McpRung` is named where the ladder lives.</p>
+ * and the second copy would have gone stale the first time an eleventh rung was added — an open
+ * proposal is exactly that. `McpRung` is named where the ladder lives.</p>
  */
 export type NeededSwitch = McpRung;
 

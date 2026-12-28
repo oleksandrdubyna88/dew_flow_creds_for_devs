@@ -16,7 +16,7 @@
 # that port 80 is reachable from the internet. Those are properties of your network,
 # and no local harness can assert them.
 #
-# Who owns what it makes (rule common/test-leftovers.md). There is NO fixed project name: run.sh
+# Who owns what it makes. There is NO fixed project name: run.sh
 # makes an owned folder `testsToDelete-<owner>-creds-acme-<id>` and gives compose its lower-cased
 # name with `-p`, so two runs never share a project and one run never tears down another's stack.
 # Every container, the network and every volume carries the owner label, so the next run's janitor

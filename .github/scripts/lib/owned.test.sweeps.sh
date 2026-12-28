@@ -21,8 +21,8 @@ janitor_said() { # <label> <root>: when the janitor left something, say why (its
   if [ "$(count "$2")" != 0 ]; then echo "$1 the janitor said: $(head -n 3 "$CTL/janitor.err" | tr '\n' '|')"; fi
 }
 age() { local p; for p in "$@"; do touch -t 200001010000 "$p"; done; }
-# The shared janitor is run as its callers run it: `bash` from PATH (its shebang is `#!/usr/bin/env bash`, and acme's run.sh calls it so),
-# NOT with "$BASH". On macOS "$BASH" is /bin/bash 3.2, which cannot parse janitor.sh:132 (a `case … esac` inside `$( )` inside `${…:-…}`:
+# The janitor is run as its callers run it: `bash` from PATH (its shebang is `#!/usr/bin/env bash`, and acme's run.sh calls it so),
+# NOT with "$BASH". On macOS "$BASH" is /bin/bash 3.2, which cannot parse janitor.sh (a `case … esac` inside `$( )` inside `${…:-…}`:
 # "command substitution: line 132: syntax error"), while `bash` on the hosted macOS runner is Homebrew's bash 5. owned.sh itself stays
 # under "$BASH" (3.2 there): that is the point of this self-test. A `bash` older than 4 on PATH skips the janitor halves, visibly.
 # These cases are about claim FILES, so the janitor gets a `docker` that lists nothing (first on PATH). Without it the outcome
@@ -42,11 +42,11 @@ run_janitor() { # <root>; sets J_RC, files $CTL/janitor.out and .err
   (cd "$repo" && PATH="$shim:$PATH" JANITOR_MIN_AGE_MINUTES=10 TMPDIR="$1" bash "$janitor" --token creds > "$CTL/janitor.out" 2> "$CTL/janitor.err")
   J_RC=$?
 }
-janitor_usable() { # <label>: 0 when `bash` on PATH can run the shared janitor (bash 4 or later); else a visible skip and 1
+janitor_usable() { # <label>: 0 when `bash` on PATH can run the janitor (bash 4 or later); else a visible skip and 1
   local major
   major="$(bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null)"
   if [ "${major:-0}" -ge 4 ] 2>/dev/null; then return 0; fi
-  echo "NOTE $1: \`bash\` on PATH is version ${major:-unknown}; the shared janitor needs bash 4 or later, so its half of this case is skipped"
+  echo "NOTE $1: \`bash\` on PATH is version ${major:-unknown}; the janitor needs bash 4 or later, so its half of this case is skipped"
   skipped "$1 janitor" "bash on PATH older than 4"
   return 1
 }

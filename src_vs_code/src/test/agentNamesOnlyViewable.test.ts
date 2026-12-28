@@ -19,7 +19,7 @@ import { ACCOUNT, HIDDEN_ID, SecondOptions, SecondWorld, VISIBLE_NAME, secondEnt
 import { HIDDEN, HIDDEN_IDS, HIDDEN_NAMES, SOURCE, STORAGE, VISIBLE, madeUp, markerOf, proveFixture } from './unlistedWorld';
 
 /**
- * Part A of the class test of `research/PLAN_agent_refusal_names_unlisted_entry.md` (section 5.1): the ADDRESSED node, at the door.
+ * Part A of the class test of rule A: the ADDRESSED node, at the door.
  *
  * <p>The rule: when the agent may not view the node whose id a request carries, the answer is the answer of an id that does
  * not exist. The real broker runs over `unlistedWorld.ts`, a vault with one node for each reason an agent may not view a node.
@@ -325,8 +325,8 @@ function textLeaks(list: string, text: string): string[] {
 }
 
 /**
- * The four fields of the two list answers that held the name or the id of a node the agent may not view (N1, N4, N5 and N6 of
- * `research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`), each at the value that it holds now: a fixed word, an empty name or null.
+ * The four fields of the two list answers that held the name or the id of a node the agent may not view (N1, N4, N5 and N6),
+ * each at the value that it holds now: a fixed word, an empty name or null.
  */
 const FIELDS: readonly { readonly n: string; readonly list: 'entries' | 'folders'; readonly row: string; readonly field: string; readonly now: unknown }[] = [
   { n: 'N1', list: 'entries', row: VISIBLE.n1, field: 'dependsOn', now: [HIDDEN_DEPENDENCY] },
@@ -418,7 +418,7 @@ test('V1 (change 8.2, owed): an entry in scope that the agent may view and whose
 });
 
 /*
- * ---- Part B: a SECOND entry in a refusal (`research/PLAN_agent_refusal_names_unlisted_entry_E2.md` section 3; the parent's rule B) -------------------
+ * ---- Part B: a SECOND entry in a refusal (the parent's rule B) -------------------
  *
  * The rule: when an entry that an agent may view needs a second entry (a linked key, a jump host) and the second one stops the call, the
  * answer names that second entry only when the agent may view it. The REAL actions run over `secondEntryWorld.ts`, a vault in which the

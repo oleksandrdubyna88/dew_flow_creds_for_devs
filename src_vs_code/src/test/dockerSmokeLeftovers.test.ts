@@ -1,5 +1,5 @@
 // The image workflow's smoke starts two containers and two volumes on the hosted runner. Under the leftovers contract
-// (common/test-leftovers.md §5, detail §7) that is a carve-out with four parts, and this file reads `docker.yml` for each of them:
+// that is a carve-out with four parts, and this file reads `docker.yml` for each of them:
 //
 //   1. the names spell the runner's uid as a LITERAL (`testsToDelete-u1001-creds-…-${SMOKE_ID}`), and the step that makes the id
 //      checks that uid FIRST, before the image is built and before any container or volume exists (row E2.4-c);
@@ -9,7 +9,7 @@
 //      never decides the verdict the other way (row E2.4-k);
 //   4. a failed smoke stays failed: nothing in the job turns a failure green, and `Publish` carries no status function of its own.
 //
-// "A check that only runs during a release has never run" (testing.md): `docker.yml` never runs for a pull request, and this machine
+// "A check that only runs during a release has never run": `docker.yml` never runs for a pull request, and this machine
 // has no Docker. So the step bodies are RUN here, under the shell GitHub gives them (`bash -e {0}` for a step with no `shell:`,
 // `bash --noprofile --norc -eo pipefail {0}` for `shell: bash`), against a stub `docker` that keeps a small world of named resources. Every rule is then shown to be able to fail: each has a planted fault (a mutated copy of the real text) that
 // the same check must refuse. A check that cannot go red is not one.
@@ -17,9 +17,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { after, test, type TestContext } from 'node:test';
+import { after, test } from 'node:test';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
-import { guardOrSkip } from './mountedGuard';
 import { REPO } from './repoFiles';
 
 const scope = cleanupScope();
@@ -209,7 +208,7 @@ const REMOVER_CHECKS: Check[] = [
   }),
   onStep(REMOVER, (found) => {
     const bad = removalLines(found.run).find((line) => /["']/.test(line));
-    return unless(bad === undefined, `a removal with quotes (the guard does not read a quoted remover): ${bad}`);
+    return unless(bad === undefined, `a removal with quotes (a quoted remover cannot be read as one): ${bad}`);
   }),
   onStep(REMOVER, (found) => {
     const lines = removalLines(found.run);
@@ -224,7 +223,7 @@ const CHECK_CHECKS: Check[] = [
   onStep(CHECK, (found) => unless(keyOf(found, 'shell') === 'bash', 'the check has no `shell: bash`')),
   onStep(CHECK, (found) => unless(conditionOf(found) === 'always()', `the check's if is "${conditionOf(found)}", not always()`)),
   onStep(CHECK, (found) => unless(keyOf(found, 'continue-on-error') === undefined, 'the check has continue-on-error: it could never fail the job')),
-  onStep(CHECK, (found) => unless(!/\bdocker inspect\b/.test(found.run), 'the check uses `docker inspect`, which the guard reads as a reader after the remover')),
+  onStep(CHECK, (found) => unless(!/\bdocker inspect\b/.test(found.run), 'the check uses `docker inspect`, which is a reader after the remover')),
   onStep(CHECK, (found) => unless(removalLines(found.run).length === 0, 'the check removes something')),
   onStep(CHECK, (found) => {
     const missing = missingName((name) => found.run.includes(`name=^${name}$`));
@@ -637,49 +636,6 @@ test('every container and volume the smoke makes carries the owner label and an 
   assert.equal(makers.length, 4, 'two runs and two volume creates');
   for (const command of makers) assert.ok(command.includes('--label "testsToDelete.owner=$SMOKE_OWNER"'), `no owner label: ${command.split('\n')[0]}`);
   assert.doesNotMatch(live, /--name (?:cv|cv-refused)\b|\bcv-refused-(?:data|logs)\b(?!-\$)|\bdocker (?:logs|wait|cp|rm|exec) cv\b/);
-  assert.doesNotMatch(live, /-v\s+"[^"]*"[^\s"\\]/, 'a -v source alone in quotes: the guard reads it as a run that may drop --rm');
+  assert.doesNotMatch(live, /-v\s+"[^"]*"[^\s"\\]/, 'a -v source alone in quotes: it reads as a run that may drop --rm');
   for (const name of Object.values(names('0123abcd'))) assert.ok(name.length <= 53, `${name} is ${name.length} characters`);
-});
-
-// --- the shipped guard reads it ----------------------------------------------------------------------------------------------
-
-interface Guard {
-  readonly scan: (text: string) => Array<{ cls: string; line: number; text: string }>;
-}
-
-/** The mounted guard's `scanText` over a workflow, or `undefined` after the skip (a failure under CREDS_GUARD_TESTS_REQUIRED=1): see `mountedGuard.ts`. */
-async function loadGuard(t: TestContext): Promise<Guard | undefined> {
-  const guard = await guardOrSkip(t);
-  return guard === undefined ? undefined : { scan: (text) => guard.scanText(WORKFLOW, text) };
-}
-
-const classes = (guard: Guard, text: string): string[] => guard.scan(text).map((entry) => entry.cls).sort();
-
-test('the shipped guard reads docker.yml with no finding: the names are owner-form and the carve-out is complete', async (t) => {
-  const guard = await loadGuard(t);
-  if (guard === undefined) return;
-  assert.deepEqual(guard.scan(REAL), []);
-});
-
-test('the shipped guard refuses each plant of the carve-out: quoted remover names, a `-v` source alone in quotes, a reader after the remover', async (t) => {
-  const guard = await loadGuard(t);
-  if (guard === undefined) return;
-
-  const quoted = mutate(REAL, /(docker rm -f -v) (testsToDelete-u1001-creds-cv-\$\{SMOKE_ID\}) \|\| true/, '$1 "$2" || true').replace(/(docker rm -f -v) (testsToDelete-u1001-creds-refused-\$\{SMOKE_ID\}) \|\| true/, '$1 "$2" || true');
-  assert.deepEqual(classes(guard, quoted), ['docker-run', 'docker-run']);
-
-  const sourceAlone = mutate(REAL, '-v "testsToDelete-u1001-creds-refused-data-${SMOKE_ID}:/data"', '-v "testsToDelete-u1001-creds-refused-data-${SMOKE_ID}":/data');
-  assert.deepEqual(classes(guard, sourceAlone), ['docker-run']);
-
-  const unquoted = mutate(REAL, '-v "testsToDelete-u1001-creds-refused-data-${SMOKE_ID}:/data"', '-v testsToDelete-u1001-creds-refused-data-${SMOKE_ID}:/data');
-  assert.deepEqual(classes(guard, unquoted), [], 'a -v argument unquoted is allowed, as the real text quotes it WHOLE');
-
-  const inspect = mutate(REAL, 'out=$(docker ps -a -q --filter "name=^testsToDelete-u1001-creds-cv-${SMOKE_ID}$")\n          [ -z "$out" ] || left="$left cv"', 'docker inspect testsToDelete-u1001-creds-cv-${SMOKE_ID} || left="$left cv"');
-  assert.deepEqual(classes(guard, inspect), ['docker-run']);
-
-  const reader = mutate(REAL, `      - name: ${CHECK}`, `      - name: Read the logs after the remover\n        run: docker logs testsToDelete-u1001-creds-cv-\${SMOKE_ID}\n\n      - name: ${CHECK}`);
-  assert.deepEqual(classes(guard, reader), ['docker-run']);
-
-  const shortName = mutate(REAL, '--name "testsToDelete-u1001-creds-cv-${SMOKE_ID}"', '--name cv');
-  assert.ok(classes(guard, shortName).includes('docker-name'));
 });

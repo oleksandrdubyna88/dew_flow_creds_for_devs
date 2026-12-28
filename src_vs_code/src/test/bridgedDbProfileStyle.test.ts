@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 
 /**
- * The coding-style rule held by `bridgedDbProfile.ts` (`common/coding-style.md`: expected failures are values, not exceptions; never mutate an existing object),
+ * The coding-style rule held by `bridgedDbProfile.ts` (never mutate an existing object),
  * kept as a scan so a later edit cannot slide back. A refusal here is an expected outcome of reading a stored connection, so it travels as a value; and a field
  * object, a pairs array or a set is never written into after it is made. The scan runs over the code with its comments and string literals taken out, and a
  * companion test proves each shape still matches a known instance, so a reformat cannot leave the prohibition matching nothing.

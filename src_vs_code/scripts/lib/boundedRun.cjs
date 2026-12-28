@@ -1,6 +1,6 @@
 'use strict';
 // One program, bounded, for the CommonJS probes: exe + argv, a time limit, and a timeout that ends the program's WHOLE process tree (G1 E3.S10, the coai
-// code gate). It is the shared launcher of the conventions mount (`tools/lib/proc.mjs` `run`: a process group of its own, a tree kill, a typed outcome),
+// code gate). It is the repository's launcher (`tools/lib/proc.mjs` `run`: a process group of its own, a tree kill, a typed outcome),
 // loaded with `import()` because this file is CommonJS; the answer has the shape the probes already read.
 //
 // Why not `execFile` with `timeout`: that signals only the direct child (`.agents/PROJECT.md`, "a timed-out child process is a killed child process"). A
@@ -29,9 +29,9 @@ function endRunningWithScope() {
 }
 
 let launcher;
-/** The mount's `run`, loaded once. Throws (so a caller sees it) when the mount is absent. */
+/** The launcher's `run`, loaded once. Throws (so a caller sees it) when it cannot be loaded. */
 function launcherOf() {
-  launcher ??= import('../../../.agents/conventions/tools/lib/proc.mjs').then((module) => module.run);
+  launcher ??= import('../../../tools/lib/proc.mjs').then((module) => module.run);
   return launcher;
 }
 

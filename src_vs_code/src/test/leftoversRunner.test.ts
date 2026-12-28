@@ -242,9 +242,9 @@ test('the exit code is the child\'s own, 128 + the signal number, or 1 when the 
   assert.equal(exitCodeOf({ error: new Error('spawn ENOENT') }), 1);
 });
 
-test('without the mount the runner refuses before node --test starts, and names the command that restores it', (t) => {
-  // The runner and its two helpers copied into a tree that has no `.agents/conventions`.
-  const root = ownedDir(t, 'nomnt');
+test('without the reference in tools/ the runner refuses before node --test starts, and names the missing file', (t) => {
+  // The runner and its two helpers copied into a tree that has no `tools/`.
+  const root = ownedDir(t, 'notools');
   const scripts = path.join(root, 'src_vs_code', 'scripts');
   fs.mkdirSync(path.join(scripts, 'lib'), { recursive: true });
   for (const file of ['run-tests.mjs', path.join('lib', 'leftovers.cjs'), path.join('lib', 'processTree.mjs')]) {
@@ -263,7 +263,7 @@ test('without the mount the runner refuses before node --test starts, and names 
   const output = run.stderr;
 
   assert.equal(status, 1);
-  assert.match(output, /git submodule update --init \.agents\/conventions/);
+  assert.match(output, /^run-tests: Cannot find module .*owned\.mjs/);
   assert.equal(output.trim().split('\n').length, 1, 'one line');
   assert.equal(exists(path.join(root, 'ran')), false, 'node --test was never started');
 });

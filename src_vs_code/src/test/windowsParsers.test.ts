@@ -52,8 +52,8 @@ interface Ran {
 }
 
 /**
- * Every child this file starts goes through here: a timeout kills the WHOLE process tree, not just the child it started
- * (`common/reliability.md` § "A timed-out child process is a killed child process"). `cmd.exe`, `powershell.exe` and
+ * Every child this file starts goes through here: a timeout kills the WHOLE process tree, not just the child it started.
+ * `cmd.exe`, `powershell.exe` and
  * `pwsh` each start further processes, and a bare `spawnSync` timeout ends only the first one, leaving the rest holding
  * handles on a CI runner. On Windows `killChild` runs `taskkill /T /F`; elsewhere the child is its own process group
  * leader (`detached`) and the group gets SIGKILL. A program that does not exist is a `null` status with the reason in

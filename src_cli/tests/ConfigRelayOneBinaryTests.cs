@@ -7,7 +7,7 @@ namespace CredsCli.Tests;
 
 /// <summary>
 /// <c>creds config</c> inside WSL meets ONE Windows binary: the one whose help it probed is the one it feeds the key
-/// (todo/PLAN_creds_cli_reachable_from_every_caller_E1.md §4 and T10; F8 of the parent).
+/// (F8 of the parent).
 /// </summary>
 /// <remarks>
 /// With a pointer file behind the resolution, two resolutions could probe a new binary and feed an old one — and an

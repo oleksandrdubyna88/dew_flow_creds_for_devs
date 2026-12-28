@@ -51,8 +51,8 @@ branch is refused before a step runs. The dry run skips the version check agains
 release.
 
 **Never dispatch on a tag.** A dispatch whose ref is an `extension-v*` tag passes the same ref-only
-guard and can publish that tagged version. (An event-aware guard is proposed in the plan,
-`todo/PLAN_marketplace_entra_publish.md` §8; until it lands, this is a rule for people.) A repair is
+guard and can publish that tagged version. (An event-aware guard is proposed; until it
+lands, this is a rule for people.) A repair is
 *Re-run failed jobs* on the tag's run, never a new dispatch.
 
 At the end of a dry run the gallery gate prints what the gallery serves for the manifest's version. Its
@@ -286,7 +286,7 @@ repository, which is the right audience — but check that:
 - every relative link resolves (the Marketplace rewrites them against the `repository` +
   `directory` fields, which is why both are set);
 - there is at least one screenshot or GIF. There is none today, and it is the biggest gap in the
-  listing — see [research/PLAN_marketplace_listing.md](../../research/PLAN_marketplace_listing.md).
+  listing.
 
 ## Verifying what you are about to ship
 

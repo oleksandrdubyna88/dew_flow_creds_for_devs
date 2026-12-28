@@ -5,7 +5,7 @@
  * type: Google Authenticator exports only as a picture, and the enrolment QR a service draws is
  * often the only place the base32 is shown. So the seed field has to accept an image, and an
  * image means a QR decoder. The extension ships <b>zero runtime dependencies</b> — a property
- * stated in the README and in `research/module_extension.md` — and the owner chose to keep it
+ * stated in the README — and the owner chose to keep it
  * rather than take `jsqr`. This file and {@link ./qrSample} are the cost of that decision, and
  * they are written to be paid once.</p>
  *

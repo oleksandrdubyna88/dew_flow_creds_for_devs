@@ -7,7 +7,7 @@ import { ACCOUNT, fingerprintOf, marked, rig, serveUnderPin, servedFingerprint, 
 /**
  * #257: a key whose entry is deleted, trashed or given another key leaves the SSH agent, and a replacement is read again
  * as a NEW generation. The REAL storage and the REAL manager, joined by `wireSshAgent` as the extension joins them, so
- * every test drives a road a person or a door really takes (`research/module_extension.md`, the SSH agent table).
+ * every test drives a road a person or a door really takes (the SSH agent table).
  *
  * <p>"Signs nothing" always means the key OBJECT the server held before the write: a holder that kept the object (a
  * prompt open meanwhile) must not be able to sign with it, whatever happens to the entry.</p>

@@ -10,7 +10,7 @@ import { test } from 'node:test';
  * each match reported as `file:line` with the line's trimmed text.
  *
  * <p>A structural test must find what it is about: the companion at the end proves the patterns still match
- * (`common/testing.md`, "A structural test that matches nothing").</p>
+ * (a structural test that matches nothing proves nothing).</p>
  */
 
 const SRC = path.join(__dirname, '..', '..', 'src');

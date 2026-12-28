@@ -11,7 +11,7 @@ import { ACCOUNT, PIN, Sinks, carried, clickVscode, memoryStorage, seedEntry, si
 import { loadEachWithVscode } from './vscodeStub';
 
 /**
- * The owner's flow, end to end (entry-PIN plan §11; catalogued in `research/module_tests.md`):
+ * The owner's flow, end to end (entry-PIN plan §11):
  * *protect a card → view → edit the name → view → Remove PIN → view*, over the REAL `StorageManager`
  * with real wraps, through the commands a person runs — asserting the whole card at every step.
  *

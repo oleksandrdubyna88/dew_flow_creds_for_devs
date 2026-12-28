@@ -1,5 +1,5 @@
 'use strict';
-// The gallery gate of the extension release (todo/PLAN_marketplace_entra_publish_E1.md, E1.2): ONE VERSION IS ONE SET OF BYTES.
+// The gallery gate of the extension release: ONE VERSION IS ONE SET OF BYTES.
 //
 // `vsce publish --skip-duplicate` takes "this version already exists" as success, and a hand upload is a success nobody measured. Neither shows
 // WHICH package the Marketplace serves, and the GitHub release would then carry other bytes than the ones users install. So every path of the

@@ -28,10 +28,7 @@ src_service_defaults/tests/Leftovers/DarwinNativeTests.cs -text
 src_service_defaults/tests/Leftovers/ErrnoTests.cs -text
 src_service_defaults/tests/Leftovers/LayoutGateTests.cs -text
 src_service_defaults/tests/Leftovers/LeftoversAuditTests.cs -text
-src_service_defaults/tests/Leftovers/LeftoversGuardScriptsTests.cs -text
-src_service_defaults/tests/Leftovers/LeftoversGuardTests.cs -text
 src_service_defaults/tests/Leftovers/LeftoversJanitorTests.cs -text
-src_service_defaults/tests/Leftovers/LeftoversRepositoryGuardTests.cs -text
 src_service_defaults/tests/Leftovers/LeftoversSweepTests.cs -text
 src_service_defaults/tests/Leftovers/LivenessStateTests.cs -text
 src_service_defaults/tests/Leftovers/LivenessTests.cs -text
@@ -47,14 +44,6 @@ src_service_defaults/tests/Support/Leftovers/DirectoryLinks.cs -text
 src_service_defaults/tests/Support/Leftovers/Errno.cs -text
 src_service_defaults/tests/Support/Leftovers/LeftoversAudit.cs -text
 src_service_defaults/tests/Support/Leftovers/LeftoversAuditException.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuard.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardDocker.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardExemptions.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardFiles.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardLiterals.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardScripts.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardText.cs -text
-src_service_defaults/tests/Support/Leftovers/LeftoversGuardTokens.cs -text
 src_service_defaults/tests/Support/Leftovers/LeftoversSelfTest.cs -text
 src_service_defaults/tests/Support/Leftovers/LeftoversSweep.cs -text
 src_service_defaults/tests/Support/Leftovers/LeftoversSweepFixture.cs -text

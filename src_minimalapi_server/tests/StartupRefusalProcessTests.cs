@@ -7,8 +7,7 @@ namespace CredVaultServer.Tests;
 
 /// <summary>
 /// A server that refuses to start says why in its log file, and exits with a defined code — the BUILT
-/// binary, its real <c>Main</c>, the file an operator reads after a deploy
-/// (research/PLAN_server_startup_refusal_is_logged.md).
+/// binary, its real <c>Main</c>, the file an operator reads after a deploy.
 /// </summary>
 /// <remarks>
 /// <para>Measured before the fix on the published 0.11.0 image: a refusal was an unhandled exception, the

@@ -303,7 +303,7 @@ internal static class WslPump
     /// grace: its stdin is closed (again — a second close is harmless), and nobody is reading a reply any more.</para>
     /// <para><b>A signalled session gets no grace at all</b> (<see cref="GraceFor"/>): Claude Code 2.1.296 ends a
     /// server with SIGINT, SIGTERM 100 ms later and SIGKILL about half a second after that (measured through a
-    /// shim, 2026-10-10 — research/RESULTS_wsl_bridge_orphans.md). A wrapper that waited a grace would be killed
+    /// shim, 2026-10-10). A wrapper that waited a grace would be killed
     /// before it reached the kill, and a Windows half that ignores end-of-stream — a stale install still in defect
     /// A — would outlive the session exactly as before. So its stdin is closed and its tree stopped at once; the
     /// Windows half's own log then ends without an exit line, which is the truth of how it ended.</para>

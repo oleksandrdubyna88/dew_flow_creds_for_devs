@@ -1,5 +1,5 @@
 'use strict';
-// The measures of S0 (rows M2 to M5 of todo/PLAN_open_terminal_attaches_a_session.md), with the editor and the person passed in, so a unit test
+// The measures of S0, with the editor and the person passed in, so a unit test
 // runs this file against a fake editor. It opens terminals whose OWN process is a program (ssh, or node for the argument check), watches the close
 // event, and asks the person only what a program cannot see. It starts no creds program and reads no secret: the only text it reads back from a
 // terminal is the number of the window, and only whether it equals that number is kept.

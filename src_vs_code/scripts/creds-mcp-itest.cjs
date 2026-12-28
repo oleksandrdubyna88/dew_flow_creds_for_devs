@@ -616,8 +616,7 @@ function parsed(text) {
 }
 
 /**
- * Level 7 — an agent learns what a folder holds, and creates exactly that kind
- * (`research/PLAN_agent_creates_what_the_folder_holds.md`).
+ * Level 7 — an agent learns what a folder holds, and creates exactly that kind.
  *
  * <p>The case that produced it: an agent asked to store a PowerShell quota check in a Terminal
  * folder had a tool taking `host` and nothing a terminal entry is made of, so it stored the API
@@ -1381,7 +1380,7 @@ harnessScope.run(async (scope) => {
   check('an open entry can be used, end to end', usedText.includes('"rows":1'), usedText.slice(0, 200));
   check('and the human was asked, exactly once', consent.asked === 1, `asked ${consent.asked}`);
 
-  // ---- who is asking (research/PLAN_caller_identity_in_consent.md, T14) ---------------------
+  // ---- who is asking ---------------------
   // The clientInfo route proven end to end rather than assumed from the SDK's metadata: the name
   // the client sent in its handshake, and the session id the binary read from its environment,
   // both arrive on the window's audit line through the real binary.
@@ -1639,7 +1638,7 @@ harnessScope.run(async (scope) => {
     JSON.stringify(Object.keys(askedKind?.inputSchema?.properties ?? {})),
   );
 
-  // ---- level 5: folders (research/PLAN_agent_folder_ops_itest.md) ----------
+  // ---- level 5: folders ----------
   //
   // The seam this whole script exists for, over the SECOND object. Until 0.90.0 the folder
   // surface had never been driven end to end, and it did not work in a single release that
@@ -1774,7 +1773,7 @@ harnessScope.run(async (scope) => {
   );
   check('and nobody was asked about it', consent.asked === 0, String(consent.asked));
 
-  // H1 and H2 (rule A, `research/PLAN_agent_refusal_names_unlisted_entry.md` section 5.7): a folder nobody opened is no folder to an agent, as a
+  // H1 and H2 (rule A): a folder nobody opened is no folder to an agent, as a
   // destination and as a target, and the text is the text of an id that does not exist. Real hooks, real tree, real binary.
   const editOf = (id, folder, extra) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'creds_edit_folder', arguments: { folder, ...extra } } });
   const gone = await speak(folderEnv, [
@@ -1800,7 +1799,7 @@ harnessScope.run(async (scope) => {
 
   // 5. THE CHECK WITH TEETH — self-granted permissions, at BOTH layers that stop them.
   //
-  //    `research/PLAN_agent_folder_ops_itest.md` predicted one seam and named `readEdit`. Sabotage says
+  //    The plan of this leg predicted one seam and named `readEdit`. Sabotage says
   //    there are THREE, in series, and the plan named the weakest:
   //      - the tool's delegate declares `folder`, `name`, `parent`, `folderType` and nothing
   //        else, so the MCP SDK never hands `mcp` to the binary. A model is stopped here and

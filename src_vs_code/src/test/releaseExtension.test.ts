@@ -8,7 +8,7 @@ import { envOf, header, job, jobBlock, jobKey, jobsOf, needsOf, readWorkflow, ru
 import type { Step } from './workflowShape';
 
 /**
- * T0 of todo/PLAN_marketplace_entra_publish_E1.md (E1.1): the shape of the extension release.
+ * T0 of E1.1 (Marketplace publish): the shape of the extension release.
  *
  * <p>The extension's release is three jobs. `extension` builds, tests, packages and uploads the `.vsix`; `extension-marketplace` (in the
  * environment `marketplace`) is the ONLY place that publishes, and it ends at the gallery gate; `extension-release` makes the GitHub release
@@ -144,7 +144,7 @@ test('the stored PAT is read by the two `pat` steps only, in no other step, job 
 });
 
 test('the build job `extension` keeps its name, holds contents: read, uploads extension-vsix after Package, and publishes nothing', () => {
-  assert.equal(jobKey(upload, 'name'), 'publish extension', 'workflowMount.test.ts finds the job by this name');
+  assert.equal(jobKey(upload, 'name'), 'publish extension', 'workflowNodeSetup.test.ts finds the job by this name');
   assert.deepEqual(jobBlock(upload, 'permissions'), { contents: 'read' }, 'it no longer writes the release');
   assert.deepEqual(jobBlock(upload, 'outputs'), { version: '${{ steps.version.outputs.version }}' }, 'the title of the release reads this from another job');
   const built = stepsOf(upload);

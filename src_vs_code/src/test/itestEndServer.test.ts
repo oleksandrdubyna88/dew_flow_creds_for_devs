@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 
 /**
- * Item 5 of `todo/PLAN_pilot_check_side_findings.md`: `endServer` of `scripts/itestServing.cjs` ends the clients a leg recorded (a master
+ * A side finding of the pilot check: `endServer` of `scripts/itestServing.cjs` ends the clients a leg recorded (a master
  * connection), and answers only after they are gone. CI run 46742035117 (2026-12-01) saw the check "leg 0: the master, its session and K1
  * are gone" read a master that was still stopping: the SIGTERM went out, but the wait was for the listener's descendants alone.
  *

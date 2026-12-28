@@ -5,31 +5,23 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Local test runs take at most 8 workers, at lowered CPU priority — the shared rule
- * `common/local-cpu-budget.md`, pinned here so it cannot quietly fall out of the scripts.
+ * Local test runs take at most 8 workers, at lowered CPU priority — the local
+ * CPU budget, pinned here so it cannot quietly fall out of the scripts.
  *
  * <p>Measured 2026-10-10 on a 24-thread workstation: a plain `node --test` sized its pool from the
  * machine and started 23 test-file processes at normal priority, and every other session on the
- * machine lagged until the suite ended. The rule says that a repository which pins its own test
- * script pins the cap too; nothing here pinned the script, so this file is that pin.</p>
- *
- * <p>The preload is a VERBATIM copy of the conventions template with only its MOUNT line changed,
- * so a pin bump that changes the template turns this suite red until the copy follows. That one
- * comparison needs the mount, which CI does not check out, so there — and in a clone without
- * `git submodule update --init` — it is skipped and says so. Everything else holds without it.</p>
+ * machine lagged until the suite ended. Nothing here pinned the test script, so this
+ * file is that pin.</p>
  */
 
 const extensionRoot = path.join(__dirname, '..', '..');
 const repoRoot = path.join(extensionRoot, '..');
-const mountDir = path.join(repoRoot, '.agents', 'conventions');
+const toolPath = path.join(repoRoot, 'tools', 'low-priority.mjs');
 const preloadPath = path.join(extensionRoot, 'scripts', 'lower-priority.mjs');
-const templatePath = path.join(mountDir, 'tools', 'templates', 'lower-priority-preload.mjs');
 
 const PRELOAD = '--import ./scripts/lower-priority.mjs';
 const MAX_WORKERS = 8;
-const MOUNT_LINE = /^const MOUNT = new URL\("([^"]+)", import\.meta\.url\);$/gm;
 
-const lf = (text: string): string => text.replace(/\r\n/g, '\n');
 const scripts = (): Record<string, string> =>
   (JSON.parse(fs.readFileSync(path.join(extensionRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> })
     .scripts;
@@ -86,22 +78,12 @@ test('every scenario harness script runs through the same lowering preload', () 
   assert.deepEqual(unlowered, [], 'these harness scripts run at normal priority');
 });
 
-test('the preload has exactly one MOUNT line, and it points at the shared-rules submodule', () => {
-  const mounts = [...lf(fs.readFileSync(preloadPath, 'utf8')).matchAll(MOUNT_LINE)].map(match => match[1]);
-  assert.equal(mounts.length, 1, 'the preload must keep exactly one MOUNT line');
-  const resolved = new URL(mounts[0], pathToFileURL(preloadPath)).href;
-  assert.equal(resolved, pathToFileURL(mountDir + path.sep).href, 'MOUNT does not resolve to .agents/conventions/');
-});
-
-test('the preload is the conventions template with only the MOUNT line changed', t => {
-  if (!fs.existsSync(templatePath)) {
-    t.skip('the shared-rules mount is absent (CI, or git submodule update --init not run) — nothing to compare against');
-    return;
-  }
-  const ours = lf(fs.readFileSync(preloadPath, 'utf8'));
-  const template = lf(fs.readFileSync(templatePath, 'utf8'));
-  const mount = [...ours.matchAll(MOUNT_LINE)][0]?.[0] ?? '';
-  assert.equal(ours, template.replace(MOUNT_LINE, mount), 'the preload drifted from the template — copy it again and edit only MOUNT');
+test('the preload lowers this process through the repository\'s own tool', () => {
+  const preload = fs.readFileSync(preloadPath, 'utf8');
+  const [, specifier] = /^import \{ lowerOwnPriority \} from "([^"]+)";$/m.exec(preload) ?? [];
+  assert.equal(new URL(specifier ?? '.', pathToFileURL(preloadPath)).href, pathToFileURL(toolPath).href, 'the preload does not import tools/low-priority.mjs');
+  assert.ok(fs.existsSync(toolPath), 'tools/low-priority.mjs is not there');
+  assert.match(preload, /^lowerOwnPriority\(\);$/m, 'the preload imports the tool and never calls it');
 });
 
 test('the xUnit runners get at most 8 threads from one root xunit.runner.json', () => {

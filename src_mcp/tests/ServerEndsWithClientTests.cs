@@ -13,7 +13,7 @@ namespace CredsMcp.Tests;
 /// <remarks>
 /// <para>Before E2, ModelContextProtocol 2.2.0 waited after end-of-stream for every in-flight handler without
 /// cancelling one, and the listen handler ends only on cancellation — so this process lived until its WSL
-/// session or its machine did. Measured natively on Windows (research/RESULTS_wsl_bridge_orphans.md).</para>
+/// session or its machine did. Measured natively on Windows.</para>
 /// <para>The bound is 10 s against a design of 1 s drain + at most 5 s deadline: a slow CI runner must not
 /// turn a pass into a flake, and a server that never exits fails it by any margin.</para>
 /// </remarks>

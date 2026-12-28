@@ -1,7 +1,7 @@
 # RUNBOOK: measure how a terminal behaves when ssh is its own process
 
 For the owner. About 25 minutes in total. This is step S0 of
-[todo/PLAN_open_terminal_attaches_a_session.md](../../../todo/PLAN_open_terminal_attaches_a_session.md).
+named SSH sessions ([issue #486](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/486)).
 
 The tool opens a few terminals in VS Code. Each terminal runs `ssh` (or `node`) directly, with no shell.
 The tool records how each terminal ends. It writes a results draft. You answer a few short questions.

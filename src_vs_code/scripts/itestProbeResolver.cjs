@@ -1,5 +1,5 @@
 'use strict';
-// Probe P2 of E3.S3 (`research/PLAN_person_roads_pin_host_key_E3_S3_spec.md`): a resolver that the run owns, whose answer the client takes as secure, in a
+// Probe P2 of E3.S3: a resolver that the run owns, whose answer the client takes as secure, in a
 // container (M10). The brief's way: the counterpart, the client, the resolver and the harness of the roads all run INSIDE one container, because a port
 // that `wslc` publishes is on the Windows loopback only and the distro cannot reach it. Containers on this machine are `wslc`'s, never Docker's.
 //
@@ -50,7 +50,7 @@ async function gitFacts(repo) {
     const said = await runBounded('git', ['-C', repo, ...args], 10_000);
     return said.code === 0 ? said.stdout.replace(/\n$/, '') : null;
   };
-  return { commit: await git(['rev-parse', 'HEAD']), trackedChanges: await git(['status', '--porcelain', '--untracked-files=no']), conventions: await git(['rev-parse', 'HEAD:.agents/conventions']) };
+  return { commit: await git(['rev-parse', 'HEAD']), trackedChanges: await git(['status', '--porcelain', '--untracked-files=no']) };
 }
 
 /** Removes the container by its EXACT name; idempotent. Answers the text of what `wslc` said. */
@@ -113,7 +113,7 @@ async function runInContainer(ctx, insideArgs, what = 'P2.1') {
   const HEX40 = /^[0-9a-f]{40}$/;
   console.log(`identities-host ${JSON.stringify(facts)}`);
   ctx.check('the run is a run of its commit: git status --porcelain --untracked-files=no answered, and it is empty (answered on the host)', facts.trackedChanges === '', JSON.stringify(facts.trackedChanges));
-  ctx.check('the record names the commit and the pin of the shared rules (git rev-parse HEAD and HEAD:.agents/conventions) (answered on the host)', HEX40.test(facts.commit ?? '') && HEX40.test(facts.conventions ?? ''), JSON.stringify([facts.commit, facts.conventions]));
+  ctx.check('the record names the commit (git rev-parse HEAD) (answered on the host)', HEX40.test(facts.commit ?? ''), JSON.stringify(facts.commit));
   const before = await containerNames();
   ctx.check('wslc answers `wslc list -a` (the container runtime of this machine; Docker is not used)', before !== undefined);
   const tag = await imageTag(repo);

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The shared harness of the self-test of owned.sh (sourced by the area files; see owned.test.sh).
-# The self-test of owned.sh, the claim-first bash helper (rule common/test-leftovers.md section 2). It runs on Linux, on
+# The self-test of owned.sh, the claim-first bash helper. It runs on Linux, on
 # macOS with /bin/bash (3.2) and on Git for Windows' bash, from ci-clients.yml, and by hand:
 #
 #   .github/scripts/lib/owned.test.sh
@@ -9,10 +9,9 @@
 # with `wait`, and reads the folder only after the child is gone. The test makes its own private root with the helper
 # under test; each case has its own temp root below it, so a root listing shows only what that case made.
 #
-# Spec: todo/PLAN_test_leftovers_E2.4_S1_spec.md (section 6, T1 to T21). RED today: no owned.sh, so the source line
-# fails. The by-hand REDs of the spec are done with T_OWNED_SH: it names a changed copy of the helper.
+# The cases are numbered T1 to T21. The by-hand REDs are done with T_OWNED_SH: it names a changed copy of the helper.
 #
-# The janitor and the Node sweep of the shared rules also read this checkout's worktrees and branches and, where docker
+# The janitor and the Node sweep of tools/ also read this checkout's worktrees and branches and, where docker
 # answers, its containers, volumes and networks. Before each run the test asserts that none of them has a name of the
 # owner form with the creds token, so the only entries they can act on are in the private roots made here.
 # SC2329: test_cleanup runs through owned_trap. SC2016: the child scripts are in single quotes on purpose. SC2015: ok never fails.
@@ -24,8 +23,8 @@ set -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 T_OWNED="${T_OWNED_SH:-$here/owned.sh}"
-janitor="$repo/.agents/conventions/tools/janitor.sh"
-mount_lib="$repo/.agents/conventions/tools/lib"
+janitor="$repo/tools/janitor.sh"
+mount_lib="$repo/tools/lib"
 
 # T21: say which bash this leg runs. On macOS it must be /bin/bash 3.2, not Homebrew's bash 5.
 echo "bash: $BASH_VERSION"

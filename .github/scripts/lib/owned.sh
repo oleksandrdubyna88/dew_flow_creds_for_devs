@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # SC2329: the functions of a sourced library are used by the scripts that source it.
 # shellcheck disable=SC2329
-# owned.sh - the claim-first bash helper of this repository (rule common/test-leftovers.md, sections 1 to 4).
+# owned.sh - the claim-first bash helper of this repository.
 #
 # Source it, never run it:   source "$here/lib/owned.sh"
 #
@@ -75,9 +75,9 @@ owned_token() {
       if ! command -v node > /dev/null 2>&1; then
         why="node is not on PATH"
       else
-        dir="$(cd "$OWNED_HERE/../../../.agents/conventions/tools/lib" 2> /dev/null && { pwd -W 2> /dev/null || pwd; })"
+        dir="$(cd "$OWNED_HERE/../../../tools/lib" 2> /dev/null && { pwd -W 2> /dev/null || pwd; })"
         if [ -z "$dir" ] || [ ! -f "$dir/owned.mjs" ]; then
-          why="the shared rules are not mounted"
+          why="tools/lib/owned.mjs is missing"
         else
           # An empty TESTSTODELETE_OWNER is no value, so the override the reference could read is never read.
           if token="$(TESTSTODELETE_OWNER='' LIB_DIR="$dir" node --input-type=module -e "import url from 'node:url'; import path from 'node:path'; const m = await import(url.pathToFileURL(path.join(process.env.LIB_DIR, 'owned.mjs')).href); process.stdout.write(m.thisOwnerToken());" 2> /dev/null)"; then

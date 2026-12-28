@@ -5,7 +5,7 @@
 #   .github/scripts/start-server-and-wait.test.sh
 #   START_SERVER_CASES="a g" .github/scripts/start-server-and-wait.test.sh     # only the cases named
 #
-# Why it exists (research/PLAN_contract_suite_waits_for_a_built_server.md): the old inline wait ended silently when
+# Why it exists: the old inline wait ended silently when
 # nothing answered, so a cold build that took 67.3 s became 370 `ECONNREFUSED` contract failures on #240.
 #
 # The stand-ins are one node file with a mode, on a loopback port node itself found free:
@@ -25,7 +25,7 @@
 # Elapsed time in THIS test is read from the same monotonic clock (lib/clock.sh): a wall clock that steps made check d see
 # 3968 ms on a 4 s deadline (#471). Needs bash, node, curl and GNU date (the shim of case k wraps it). Its scratch folder is an owned folder (lib/owned.sh); the helper's exit trap
 # runs `cleanup`, which stops every pid this test recorded (only those — never anything by name), and then removes the
-# folder and its claim, however the test ends. Under Git Bash (Windows) the helper needs Node and the shared rules mount.
+# folder and its claim, however the test ends. Under Git Bash (Windows) the helper needs Node.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -273,8 +273,8 @@ fi
 # k. A wall clock that steps back (a time sync on the runner, #471): a `date` on PATH answers every `+%s%3N` read 100 ms
 # earlier than the one before. The script must still give up when the DEADLINE has passed on the real clock — if it
 # measured elapsed time with `date` it would see the deadline recede by 100 ms at every read and wait about twice as long.
-# The shim resolves the real `date` ONCE, here at install, outside its own folder, by real path, and bakes it in
-# (common/test-runner-bounds.md); it never looks `date` up at run time, so it cannot find itself.
+# The shim resolves the real `date` ONCE, here at install, outside its own folder, by real path, and bakes it in;
+# it never looks `date` up at run time, so it cannot find itself.
 if want k; then
   shim="$work/shim-k"
   mkdir "$shim"

@@ -5,7 +5,7 @@ import { isTrashFolder } from './trash';
 import { EntityMetadata, TreeNode } from './types';
 
 /**
- * The folder run picker's list (#463, `todo/PLAN_folder_run_picker.md` §2): the pure half. Which Terminal entries of a folder
+ * The folder run picker's list (#463): the pure half. Which Terminal entries of a folder
  * and of every subfolder the picker lists, in the order of the fully expanded tree, and which of them can run.
  *
  * <p>Whether a row can run is today's `planFolderRun`, per walked folder over that folder's UNFILTERED children with that

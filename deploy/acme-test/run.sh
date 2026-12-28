@@ -23,13 +23,13 @@
 #
 # Exit 0 only if all four hold.
 #
-# What it leaves behind: nothing (rule common/test-leftovers.md). The compose project is the name of
+# What it leaves behind: nothing. The compose project is the name of
 # an OWNED folder this run makes (`testsToDelete-<owner>-creds-acme-<id>`, lower-cased), every
 # resource carries the owner label, and the state is in named volumes of that project, so the one
 # exit clean-up (`down -v`, then the helper's removal of the folder) takes all of it. A run that is
 # killed with signal 9 leaves its project, its volumes and the folder with a dead owner; the NEXT
-# run's first act is the shared janitor, which collects them once they are 10 minutes old. On
-# Windows (Git Bash) the pinned janitor only does a dry run unless JANITOR_WINDOWS_E2E_GREEN is set,
+# run's first act is the janitor, which collects them once they are 10 minutes old. On
+# Windows (Git Bash) the janitor only does a dry run unless JANITOR_WINDOWS_E2E_GREEN is set,
 # so there it removes nothing: a killed run's project and folder wait for a person. An interrupt
 # (INT, TERM, HUP) ends the run with 128 + n and the same clean-up runs once.
 # An old deploy/acme-test/state/ from an earlier version of this script is no longer made, nor ignored by
@@ -113,13 +113,13 @@ echo "image under test: ${VAULT_IMAGE}"
 
 echo
 echo "-- 0. what a killed run left -----------------------------------"
-# The shared janitor collects the project, its volumes and the folder of a run that was killed more
+# The janitor collects the project, its volumes and the folder of a run that was killed more
 # than 10 minutes ago, and never touches a live run's. It is never a reason to stop this run.
 rc=0
-JANITOR_MIN_AGE_MINUTES=10 bash ../../.agents/conventions/tools/janitor.sh --token creds || rc=$?
+JANITOR_MIN_AGE_MINUTES=10 bash ../../tools/janitor.sh --token creds || rc=$?
 case "$rc" in
   0 | 3) ;;
-  127) echo "janitor: exit code 127 — the shared rules are not mounted: git submodule update --init .agents/conventions (the run goes on)" ;;
+  127) echo "janitor: exit code 127 — tools/janitor.sh, or a command it needs, was not found (the run goes on)" ;;
   *) echo "janitor: exit code $rc (the run goes on)" ;;
 esac
 

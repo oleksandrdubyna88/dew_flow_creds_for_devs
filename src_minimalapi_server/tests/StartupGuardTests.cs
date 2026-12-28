@@ -10,8 +10,8 @@ namespace CredVaultServer.Tests;
 /// </summary>
 /// <remarks>
 /// <para>Since 2026-10-12 a refusal is no longer an exception escaping <c>Program</c>: it is logged at
-/// Fatal, the file is flushed, and the entry point RETURNS the refusal code
-/// (research/PLAN_server_startup_refusal_is_logged.md). <c>WebApplicationFactory</c> has no exit code to
+/// Fatal, the file is flushed, and the entry point RETURNS the refusal code.
+///<c>WebApplicationFactory</c> has no exit code to
 /// show, so these read what an operator reads — the run's log file — and the exit code itself is
 /// <see cref="StartupRefusalProcessTests"/>' job.</para>
 /// <para><c>Log.Logger</c> is static and a refusal closes it; the next test's host builds a new one.

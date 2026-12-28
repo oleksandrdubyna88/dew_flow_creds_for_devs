@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// The one command that starts the session-terminal measures (S0 of todo/PLAN_open_terminal_attaches_a_session.md; see RUNBOOK.md):
+// The one command that starts the session-terminal measures (see RUNBOOK.md):
 //
 //   node start.cjs [--target NAME] [--remote-wsl Ubuntu]
 //

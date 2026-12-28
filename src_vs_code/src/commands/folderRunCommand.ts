@@ -48,7 +48,7 @@ import type { RunCommandsHost } from './runCommands';
 
 /**
  * `credSshManager.runFolder`: the `vscode` half of the folder run (parent `PLAN_terminal_folder_run.md` §3, and since #463
- * `todo/PLAN_folder_run_picker.md`); every decision and every sentence is `folderRun.ts`, `folderRunList.ts`,
+ * the folder run picker); every decision and every sentence is `folderRun.ts`, `folderRunList.ts`,
  * `folderRunMemory.ts` or `folderRunPickerPage.ts`.
  *
  * <p><b>The picker (#463).</b> The arrow lists the Terminal entries of the folder and of its subfolders (`folderRunScope`, the

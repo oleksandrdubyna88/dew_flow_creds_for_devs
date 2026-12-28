@@ -16,12 +16,12 @@ import { CONTEXT_1, wallWorld } from './bridgeWallWorld';
 import { loadBridgeModules } from './bridgeModules';
 
 /**
- * The list answers name no node that the agent may not view (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §6).
+ * The list answers name no node that the agent may not view.
  *
  * <p>Each row builds its own small vault and calls the product's own list function: no row reads a source file. A hidden node has a
  * name and an id that a plain text search finds, so a row that asserts "the body holds no hidden name" can fail. The pair rows (E1 to
  * E4) compare the two whole bodies of two vaults that differ in one thing: the second node is hidden in the first, and not there in
- * the second (rule A of `research/PLAN_agent_refusal_names_unlisted_entry.md`).</p>
+ * the second.</p>
  *
  * <p><b>What these rows do not prove</b> (§6.9): a real window with a real `creds-mcp` and a real agent (H1 runs the real binary over
  * a stub window, the class test runs the real broker over a test vault); free text (a command, a name or a host that a person typed can

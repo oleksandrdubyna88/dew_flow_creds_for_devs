@@ -7,7 +7,7 @@ import { DEFAULTS, decide, galleryUrl, run } from '../../scripts/gallery-identit
 import type { Clock, DecideOptions, FetchLike, RunIo } from '../../scripts/gallery-identity.cjs';
 
 /**
- * T3 of todo/PLAN_marketplace_entra_publish_E1.md (E1.2): the gallery gate, proven with no publish and no network.
+ * T3 of E1.2 (Marketplace publish): the gallery gate, proven with no publish and no network.
  *
  * <p>One version is one set of bytes. `vsce publish --skip-duplicate` takes "the version exists" as success and does not show which package
  * is published, so every path of the release ends at this gate: the SHA-256 of what the PUBLIC gallery serves for the exact tagged version

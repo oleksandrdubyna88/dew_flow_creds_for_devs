@@ -1,14 +1,14 @@
 // `npm test`: `node --test` with a worker cap that never RAISES a small machine — the shape the shared rule
-// common/local-cpu-budget.md asks of a runner script — wrapped in the lifecycle of common/test-leftovers.md.
+// the local CPU budget asks of a runner script — wrapped in the lifecycle of test leftovers.
 //
 //   node --import ./scripts/lower-priority.mjs scripts/run-tests.mjs "out/test/*.test.js"
 //
 // What this runner does, in order:
 //
-//   1. loads the leftovers helper (`scripts/lib/leftovers.cjs`, a wrapper over the MOUNTED reference). No mount, no run:
-//      one line naming `git submodule update --init .agents/conventions`, and `node --test` is never started;
+//   1. loads the leftovers helper (`scripts/lib/leftovers.cjs`, a wrapper over `tools/lib/`). If it cannot be loaded there is no run:
+//      one line says why, and `node --test` is never started;
 //   2. sweeps what a KILLED earlier run left (rule section 4), in BOTH roots when the socket root differs from the temp
-//      root; it reports and never changes the exit code. It is the MOUNTED reference's `sweepLeftovers` (F22, release cc24f9e) with
+//      root; it reports and never changes the exit code. It is the reference's `sweepLeftovers` (F22) with
 //      this repository's token bound AFTER the caller's options, so nothing can turn it onto another repository's folders; the
 //      module is loaded fail-closed — if it cannot be, one line says so and nothing is swept;
 //   3. exports the run's record ONCE, as `TESTSTODELETE_RUN=<record>` in the child's environment (rule section 3), and
@@ -88,7 +88,7 @@ export function exitCodeOf({ status, signal, error }) {
   return status ?? 1;
 }
 
-/** The helper and the tree policy, or the one line that says why neither can be had (a missing mount is a refusal, not a pass). */
+/** The helper and the tree policy, or the one line that says why neither can be had (a refusal, not a pass). */
 async function loadHelpers() {
   const helper = createRequire(import.meta.url)('./lib/leftovers.cjs');
   const tree = await import('./lib/processTree.mjs');
@@ -115,11 +115,11 @@ export function rootsOf(helper) {
 }
 
 /**
- * The mounted reference's sweep, loaded on its own so that a failure to load it is ONE line and no sweep, never a failed run and
- * never a fall back to anything else. `import()` by file URL: the runner itself imports nothing from the mount at load time.
+ * The reference's sweep, loaded on its own so that a failure to load it is ONE line and no sweep, never a failed run and
+ * never a fall back to anything else. `import()` by file URL: the runner itself imports nothing from `tools/` at load time.
  */
 export async function loadReferenceSweep(helper) {
-  const file = path.join(helper.REFERENCE_LIB, 'leftovers-sweep.mjs'); // the mount's location is the wrapper's, written once there [E2.1 code6 1]
+  const file = path.join(helper.REFERENCE_LIB, 'leftovers-sweep.mjs'); // the reference's location is the wrapper's, written once there [E2.1 code6 1]
   const { sweepLeftovers } = await import(pathToFileURL(file).href);
   if (typeof sweepLeftovers !== 'function') throw new Error(`${file} exports no sweepLeftovers`);
   return sweepLeftovers;

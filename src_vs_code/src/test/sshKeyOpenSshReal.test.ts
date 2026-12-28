@@ -291,7 +291,7 @@ function damagedFiles(ed: RigKey, rsa: RigKey, ec: RigKey): Record<string, strin
  * The rows where the agent is stricter than OpenSSH on purpose (plan D2): a real `ssh-keygen` may read the file, the agent
  * refuses it. A row the tool reads that is not here fails the test: it has to be decided first. A row here that this
  * `ssh-keygen` also refuses is no failure — versions differ — and the test prints what this one reads. OpenSSH 10.2p1
- * read five of them on 2026-12-06 (`research/module_tests.md` lists which).
+ * read five of them on 2026-12-06.
  */
 const STRICTER_ON_PURPOSE: readonly string[] = [
   'a byte after the private section',

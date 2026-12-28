@@ -6,8 +6,8 @@
 #
 # With no log root and no RUNNER_TEMP the log lives in an owned folder (lib/owned.sh) that is removed when the script
 # ends, whatever way it ends; pass a root to keep the log of a failed run.
-# Off CI under Git Bash (Windows) the owned folder needs Node and the shared rules mount (`git submodule update --init
-# .agents/conventions`); without them the script stops before it makes anything — pass a log root there.
+# Off CI under Git Bash (Windows) the owned folder needs Node;
+# without it the script stops before it makes anything — pass a log root there.
 #
 # Why a script rather than a workflow step: so the same check runs on a developer's machine against a
 # locally published binary before a tag, in `release.yml` on every runner that can execute what it built,
@@ -117,8 +117,8 @@ cat "$log"
 grep -q 'started: serve' "$log" || { echo "the log has no start line"; exit 1; }
 grep -Eq 'parent [1-9][0-9]*' "$log" || { echo "the log names no parent pid"; exit 1; }
 grep -q 'exited: code 0, reason clientClosed' "$log" || { echo "the log has no 'exited: code 0, reason clientClosed' line"; exit 1; }
-# With SMOKE_VERSION set (release.yml sets it to the tag's version), the start line must name exactly that version
-# (research/PLAN_release_binaries_carry_their_version.md: every release said 1.0.0 until this was checked). The FIRST
+# With SMOKE_VERSION set (release.yml sets it to the tag's version), the start line must name exactly that version.
+#The FIRST
 # start line is judged, never any line that happens to hold the text (code round 1); a literal comparison with the
 # trailing comma, so neither a `.` nor a longer `0.10.10` can match `0.10.1`.
 if [[ -n "${SMOKE_VERSION:-}" ]]; then

@@ -1,8 +1,8 @@
 // E2.4.S4 — the acme harness (`deploy/acme-test/run.sh` and its compose file) under the leftovers contract
-// (common/test-leftovers.md, detail §5 and §7). Five rules, each read from the real text AND run:
+// Five rules, each read from the real text AND run:
 //
 //   1. E2.4-h: the compose project is the owned folder's name, lower-cased, from nothing else (`PROJECT` is assigned once, from
-//      `${STATE##*/}`); a fixed project would let a second run tear down the first one's stack, and no guard can see it;
+//      `${STATE##*/}`); a fixed project would let a second run tear down the first one's stack;
 //   2. E2.4-f: the state is in NAMED volumes, and the owner label is on every service, the network and every volume (an unlabelled
 //      volume is kept by the janitor as `unmarked`); no bind mount of a state folder;
 //   3. the clean-up guards what is not made yet: a failure before `PROJECT` is set runs no `docker compose … down` against an empty name;
@@ -21,7 +21,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
-import { guardOrSkip, MOUNT } from './mountedGuard';
 import { REPO } from './repoFiles';
 
 const scope = cleanupScope();
@@ -285,7 +284,7 @@ function makeTree(text: string): { dir: string; script: string; tmp: string; stu
   const script = put(RUN, text, 0o755);
   put(COMPOSE, REAL_COMPOSE, 0o644);
   put('.github/scripts/lib/owned.sh', OWNED_SH, 0o644);
-  put(`${MOUNT}/tools/janitor.sh`, JANITOR, 0o644);
+  put('tools/janitor.sh', JANITOR, 0o644);
   for (const [name, body] of Object.entries({ docker: DOCKER, curl: CURL, openssl: OPENSSL, sleep: SLEEP })) put(`bin/${name}`, body, 0o755);
   fs.mkdirSync(path.join(dir, 'tmp'));
   return { dir, script, tmp: path.join(dir, 'tmp'), stub: path.dirname(put('stub/seen', '', 0o644)), calls: put('calls', '', 0o644) };
@@ -617,16 +616,16 @@ test('sc. 5 a failing run (no certificate is issued): non-zero, the project is t
   assertCleaned(run);
 });
 
-test('the janitor call: 0 and 3 are fine and silent; 127 names the command that mounts the rules; any other code is one line; the run goes on', () => {
+test('the janitor call: 0 and 3 are fine and silent; 127 names the janitor file; any other code is one line; the run goes on', () => {
   for (const code of ['0', '3']) {
     const run = runAcme(REAL_RUN, { STUB_JANITOR_RC: code });
     assert.equal(run.status, 0, `rc ${code}: ${run.output}`);
     assert.doesNotMatch(run.output, /janitor/i, `rc ${code} is fine and says nothing`);
   }
-  const unmounted = runAcme(REAL_RUN, { STUB_JANITOR_RC: '127' });
-  assert.equal(unmounted.status, 0, unmounted.output);
-  const hint = unmounted.output.split('\n').find((line) => line.includes('janitor: exit code 127'));
-  assert.ok(hint?.includes(`git submodule update --init ${MOUNT}`), `the 127 line names the mount command: ${hint ?? '(no such line)'}`);
+  const notFound = runAcme(REAL_RUN, { STUB_JANITOR_RC: '127' });
+  assert.equal(notFound.status, 0, notFound.output);
+  const hint = notFound.output.split('\n').find((line) => line.includes('janitor: exit code 127'));
+  assert.ok(hint?.includes('tools/janitor.sh'), `the 127 line names the janitor: ${hint ?? '(no such line)'}`);
   const other = runAcme(REAL_RUN, { STUB_JANITOR_RC: '2' });
   assert.equal(other.status, 0, other.output);
   assert.equal(other.output.split('\n').filter((line) => /janitor/i.test(line)).length, 1, other.output);
@@ -651,16 +650,4 @@ test('sc. 7 (c) SIGTERM during the first `compose up` ends the run with 143 and 
   const run = runAcme(REAL_RUN, { STUB_SIGNAL_ON: 'up', STUB_SIGNAL: 'TERM' });
   assert.equal(run.status, 143, run.output);
   assertCleaned(run);
-});
-
-// --- the shipped guard reads it ---------------------------------------------------------------------------------------------------
-
-/** The mounted guard, or `undefined` after the skip (a failure under CREDS_GUARD_TESTS_REQUIRED=1): see `mountedGuard.ts`. */
-const loadGuard = guardOrSkip;
-
-test('the shipped guard reads run.sh and the compose file with no finding', async (t) => {
-  const guard = await loadGuard(t);
-  if (guard === undefined) return;
-  assert.deepEqual(guard.scanText(RUN, REAL_RUN), []);
-  assert.deepEqual(guard.scanText(COMPOSE, REAL_COMPOSE), []);
 });

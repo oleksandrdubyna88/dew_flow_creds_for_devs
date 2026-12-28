@@ -11,7 +11,7 @@ keys). PINs, passwords, keys, and VPN configs never leave the machines.
 
 > Part of the [dew_flow_creds_for_devs](../README.md) monorepo. The client that talks to this API
 > is [`src_vs_code`](../src_vs_code); the one-command deployment is [`deploy/`](../deploy/README.md);
-> the endpoint-by-endpoint contract is [research/module_server.md](../research/module_server.md).
+> the endpoint-by-endpoint contract is exercised by the [`http/`](../http/README.md) suite.
 
 ## Why a server instead of a file share
 
@@ -118,8 +118,8 @@ no VSTest host here and it aborts with a `testhost.deps.json` error, which is a 
 not a test failure.
 
 ```bash
-# local runs: at most 8 workers, lowered (../.agents/conventions/common/local-cpu-budget.md)
-LP=../.agents/conventions/tools/low-priority.mjs
+# local runs: at most 8 workers, lowered
+LP=../tools/low-priority.mjs
 node $LP dotnet build ../dew_flow_creds_for_devs.slnx -m:4 --disable-build-servers
 node $LP ./tests/bin/Debug/net10.0/CredVaultServer.Tests.exe                    # Linux: drop the .exe
 node $LP ./tests/bin/Debug/net10.0/CredVaultServer.Tests.exe --filter-class "*SharingTests"

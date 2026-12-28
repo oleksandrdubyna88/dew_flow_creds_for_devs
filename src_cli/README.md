@@ -62,14 +62,13 @@ the `cli-v*` releases stay unsigned until the owner activates a signing provider
 Control can block `creds.exe` on a machine that has it on. While no provider is active, the repository variable
 `ALLOW_UNSIGNED_RELEASES=true` lets a release ship unsigned, with a warning and an `UNSIGNED RELEASE` banner on
 the run; it must not be removed outside the activation cutover. Once a release carries a signature, check it in
-PowerShell with `Get-AuthenticodeSignature .\creds.exe`. The plan is
-[todo/PLAN_windows_code_signing.md](../todo/PLAN_windows_code_signing.md).
+PowerShell with `Get-AuthenticodeSignature .\creds.exe`.
 
 ## Building and testing
 
 ```bash
-# from the repository root; local runs follow .agents/conventions/common/local-cpu-budget.md
-LP=.agents/conventions/tools/low-priority.mjs
+# from the repository root; local runs use at most 8 workers, at lowered CPU priority
+LP=tools/low-priority.mjs
 node $LP dotnet build   src_cli/src/CredsCli.csproj -m:4 --disable-build-servers
 node $LP dotnet build   src_cli/tests/CredsCli.Tests.csproj -m:4 --disable-build-servers
 node $LP ./src_cli/tests/bin/Debug/net10.0/CredsCli.Tests.exe      # run the executable, never `dotnet test`
@@ -217,7 +216,7 @@ socket is removed, with the shell's exit code `128 + n`. Before that, a relay wi
 If you set `CREDS_ENDPOINT_DIR` for a non-standard VS Code install, name it in `WSLENV`
 (`export WSLENV=CREDS_ENDPOINT_DIR/p`): environment variables do **not** cross from WSL into a
 Windows child on their own — measured, including from .NET's own process API.
-Design records: [`research/PLAN_headless_cli.md`](../research/PLAN_headless_cli.md) and
-[`research/PLAN_remote_broker_bridge.md`](../research/PLAN_remote_broker_bridge.md) and
-[`research/PLAN_wsl_agent_relay.md`](../research/PLAN_wsl_agent_relay.md), including
+Design records, kept in git history: [the headless CLI](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_headless_cli.md),
+[the remote broker bridge](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_remote_broker_bridge.md) and
+[the WSL agent relay](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_wsl_agent_relay.md), including
 what was deliberately NOT built and why.

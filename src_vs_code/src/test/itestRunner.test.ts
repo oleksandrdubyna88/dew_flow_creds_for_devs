@@ -372,7 +372,7 @@ test('[S1.7] pin: a harness that leaves a folder claimed with the run\'s record 
   assert.ok(fs.existsSync(left) && fs.existsSync(`${left}.owner`), 'the folder and its claim are still there: a harness\'s children may still be ending, so the runner audits nothing');
 });
 
-test('[S1.8] helpers that cannot be loaded: one line naming the submodule command, no harness starts, exit 1', async (t) => {
+test('[S1.8] helpers that cannot be loaded: one line saying why, no harness starts, exit 1', async (t) => {
   const { runHarnesses } = await itests();
   const dir = ownedDir(t, 'itest');
   const text: string[] = [];
@@ -384,7 +384,7 @@ test('[S1.8] helpers that cannot be loaded: one line naming the submodule comman
     harnesses: [harness(dir, 'quiet', 'process.exit(0);')],
     platform: 'linux',
     loadHelpers: async () => {
-      throw new Error('leftovers: the shared rules are not mounted (x/owned.mjs is missing) — run: git submodule update --init .agents/conventions');
+      throw new Error('the leftovers reference cannot be loaded (x/owned.mjs is missing)');
     },
     sweep: () => {
       sweeps += 1;
@@ -401,7 +401,7 @@ test('[S1.8] helpers that cannot be loaded: one line naming the submodule comman
   assert.equal(sweeps, 0, 'nothing was swept');
   const said = text.join('').split('\n').filter((line) => line !== '');
   assert.equal(said.length, 1, said.join(' | '));
-  assert.match(said[0], /^run-itests: .*git submodule update --init \.agents\/conventions/);
+  assert.match(said[0], /^run-itests: .*x\/owned\.mjs is missing/);
 });
 
 test('[S1.10] a SIGTERM while the first harness runs: it reaches the harness, the second never starts, the runner exits 143', posixOnly, async (t) => {
@@ -445,7 +445,7 @@ test('[S1.8] the same on the Windows branch: no `run` is made when the helpers c
     harnesses: [harness(dir, 'quiet', 'process.exit(0);')],
     platform: 'win32',
     loadHelpers: async () => {
-      throw new Error('leftovers: the shared rules are not mounted — run: git submodule update --init .agents/conventions');
+      throw new Error('the leftovers reference cannot be loaded (x/owned.mjs is missing)');
     },
     run: countingRun(events),
   });
@@ -698,11 +698,11 @@ test('[S1.20] a signal during a helper load that then fails still prints the sum
     signals,
     loadHelpers: async () => {
       signals.emit('SIGTERM');
-      throw new Error('leftovers: the shared rules are not mounted — run: git submodule update --init .agents/conventions');
+      throw new Error('the leftovers reference cannot be loaded (x/owned.mjs is missing)');
     },
   });
 
-  assert.match(text.join(''), /^run-itests: .*git submodule update --init/m, 'the refusal line is still written');
+  assert.match(text.join(''), /^run-itests: .*x\/owned\.mjs is missing/m, 'the refusal line is still written');
   assert.match(text.join(''), /===== summary =====/);
   assert.equal(code, 143);
 });

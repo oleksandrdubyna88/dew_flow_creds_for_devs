@@ -1,5 +1,5 @@
 'use strict';
-// The rows of G1's E3 that run OFF the rig (E3.S9; `research/PLAN_person_roads_pin_host_key_E3_S9_spec.md` §1.1): M10, M11 and M13, and the run of test 34 with the older client first on `PATH`. They are not in section 10 of
+// The rows of G1's E3 that run OFF the rig (E3.S9): M10, M11 and M13, and the run of test 34 with the older client first on `PATH`. They are not in section 10 of
 // `ssh-agent-itest.cjs`, and CI runs none of them: each needs an instrument that CI has no way to give (a `wslc` container with a resolver of its own, an unpacked OpenSSH 8.4p1, the owner's Windows `ssh.exe`).
 //
 //   node --import ./scripts/lower-priority.mjs scripts/itestOffRig.cjs <name> [--legs <a,b,...>]
@@ -201,7 +201,7 @@ async function m13(ctx) {
   fs.writeFileSync(path.join(dir, 'identities.json'), `${JSON.stringify(identities, null, 2)}\n`);
   console.log(`identities ${JSON.stringify(identities)}`);
   check('the run is a run of its commit: git status --porcelain --untracked-files=no answered, and it is empty', identities.trackedChanges === '', JSON.stringify(identities.trackedChanges));
-  check('the record names the commit and the pin of the shared rules (git rev-parse HEAD and HEAD:.agents/conventions)', HEX40.test(identities.commit ?? '') && HEX40.test(identities.conventions ?? ''), JSON.stringify([identities.commit, identities.conventions]));
+  check('the record names the commit (git rev-parse HEAD)', HEX40.test(identities.commit ?? ''), JSON.stringify(identities.commit));
 }
 
 /** Test 34 with the older client first on PATH: `run-tests.mjs out/test/pinWords.test.js` as ONE child, relayed as `unit | <line>`; its exit code is this run's. */

@@ -208,7 +208,7 @@ public static class WslInterop
     /// carries <c>PR_SET_PDEATHSIG(SIGKILL)</c>: when this Linux wrapper dies for any reason — a SIGKILL that runs no
     /// cleanup included — the kernel sends the proxy SIGKILL, and SIGKILL ends even a SIGSTOPped process, so a proxy a
     /// process-tree terminator left stopped-and-orphaned cannot sit forever failing to forward end-of-stream (defect D
-    /// of PLAN_wsl_bridge_outlives_its_client.md, §5.11; measured in research/RESULTS_wsl_bridge_orphans.md). Resolved
+    /// ; measured). Resolved
     /// once because it runs a probe process; a fresh wrapper process re-resolves, so a corrected environment recovers
     /// on the next session.
     /// </remarks>
@@ -333,7 +333,7 @@ public static class WslInterop
 /// <para><b>Why a dedicated thread.</b> <c>setpriv --pdeathsig KILL</c> arms <c>PR_SET_PDEATHSIG(SIGKILL)</c> on the
 /// proxy, and the kernel sends that signal when the proxy's PARENT THREAD — the one that forked it — terminates, not
 /// only when the whole process does (measured: a <c>.NET</c>-forked guarded child dies the moment its forking thread
-/// exits, research/RESULTS_wsl_bridge_orphans.md, *Defect D*). <c>Process.Start</c> forks on the calling thread, and
+/// exits). <c>Process.Start</c> forks on the calling thread, and
 /// the pump and the relay reach it on a thread-pool worker that retires after a few idle seconds — which would have
 /// the kernel SIGKILL the Windows half under a LIVE client, a regression worse than the leak. So every guarded fork
 /// runs on this one thread, which lives for the whole process; the signal then fires only at process exit, which is
@@ -522,7 +522,7 @@ public sealed record WindowsBridge(string DefaultBinary, string OverrideVariable
     /// interop proxy SIGKILL the instant this wrapper dies, which ends even a proxy a terminator left SIGSTOPped —
     /// defect D (§5.11). <c>setpriv</c> replaces itself in place (<c>execvp</c>), so the tracked pid is the proxy and
     /// <c>PR_SET_PDEATHSIG</c> survives the single <c>execve</c> into <c>/init</c> (measured: it is preserved across the
-    /// interop dispatch, and <c>/init</c> does not reparent the proxy — research/RESULTS_wsl_bridge_orphans.md).
+    /// interop dispatch, and <c>/init</c> does not reparent the proxy).
     /// </remarks>
     internal static (string FileName, IReadOnlyList<string> Arguments) WithParentDeath(
         string? setpriv, string binary, IReadOnlyList<string> args) =>

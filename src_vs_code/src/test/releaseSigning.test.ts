@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { header, job, jobBlock, jobKey, jobsOf, needsOf, readWorkflow, stepKey, stepNamed, stepsOf, uploadsOf, withKey } from './workflowShape';
 
 /**
- * The release pipeline is wired to sign the Windows binaries of `creds` and `creds-mcp`
- * (todo/PLAN_windows_code_signing.md, §6 T1–T5 and T7). Releases stay unsigned, with a warning,
+ * The release pipeline is wired to sign the Windows binaries of `creds` and `creds-mcp`.
+ *Releases stay unsigned, with a warning,
  * until the owner activates a signing provider.
  *
  * <p>This reads `release.yml` as text, through `workflowShape.ts` (the slicer it shares with `releaseExtension.test.ts`): `src_vs_code` has no YAML

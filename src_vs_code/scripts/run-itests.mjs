@@ -9,8 +9,8 @@
 // START for long enough that git history was the only way to date it. A person running nine
 // commands by hand can miss a crash among the passes; a runner that collects exit codes cannot.
 //
-// It does NOT replace CI. Four of these cannot run on the Ubuntu runner and the reasons are in
-// research/module_tests.md — this is the command for the machine that can run them.
+// It does NOT replace CI. Four of these cannot run on the Ubuntu runner and the reasons are beside
+// their CI steps — this is the command for the machine that can run them.
 //
 // Nothing is skipped silently: a harness whose prerequisites are missing prints its own SKIP line
 // with the command that fixes it, and that is reported as a skip rather than a pass. On Linux and macOS
@@ -18,10 +18,10 @@
 // on a socket looks identical to a hung one when its output is held back. On Windows the output appears
 // when the harness ends: the reference's `run` holds it so that it can end the whole job (below).
 //
-// The lifecycle of common/test-leftovers.md, in the order this runner does it:
+// The lifecycle of test leftovers, in the order this runner does it:
 //
-//   1. loads the helpers (`scripts/lib/leftovers.cjs`, `scripts/lib/processTree.mjs` and the mounted `proc.mjs`) fail-closed. No
-//      mount: one line naming `git submodule update --init .agents/conventions`, no harness started, exit 1;
+//   1. loads the helpers (`scripts/lib/leftovers.cjs`, `scripts/lib/processTree.mjs` and `tools/lib/proc.mjs`) fail-closed. If one
+//      cannot be loaded: one line says why, no harness started, exit 1;
 //   2. sweeps what a KILLED earlier run left, in BOTH roots (the temp root and the short socket root), through the wiring of
 //      `run-tests.mjs`. It reports and never changes the exit code (its lines start `run-itests:`). It is a start-of-run sweep: a
 //      single `itest:*` alias, or a harness started directly, does NOT sweep. A HARNESS makes and removes its own scratch through
@@ -337,12 +337,12 @@ function summarize(results, write) {
     failed.length === 0
       ? `\n${count('pass')} passed, ${count('skipped')} skipped, ${count('not-here')} not runnable here\n`
       : `\n${failed.length} harness(es) FAILED: ${failed.map((r) => r.name).join(', ')}\n` +
-          'their output is above, streamed as it ran — research/module_tests.md has the cleanup for each\n',
+          'their output is above, streamed as it ran\n',
   );
   return failed.length === 0 ? 0 : 1;
 }
 
-/** The helpers, loaded on their own so that a failure to load them is ONE line and no start: the wrapper, the tree policy and the reference's launcher. The mount is imported at load by the last two, so a static `import` would crash before any refusal line. */
+/** The helpers, loaded on their own so that a failure to load them is ONE line and no start: the wrapper, the tree policy and the reference's launcher. The reference is imported at load by the last two, so a static `import` would crash before any refusal line. */
 async function loadHelpers() {
   const helper = createRequire(import.meta.url)('./lib/leftovers.cjs');
   const tree = await import('./lib/processTree.mjs');

@@ -286,7 +286,7 @@ function sealShareLegacy(p: SharePayload, recipientKeyId: string, from: StoredAc
   };
 }
 
-// ---- the vault server transport (research/PLAN_server_share_format.md) ----
+// ---- the vault server transport ----
 
 /**
  * What `POST /api/shares` followed by `GET /api/shares` does to an item.

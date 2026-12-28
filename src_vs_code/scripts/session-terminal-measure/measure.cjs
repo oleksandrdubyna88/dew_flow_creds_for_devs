@@ -1,5 +1,5 @@
 'use strict';
-// The pure parts of the session-terminal measuring tool (S0 of todo/PLAN_open_terminal_attaches_a_session.md, rows M2 to M5 of its section 3).
+// The pure parts of the session-terminal measuring tool.
 // Nothing here starts a process or reads the editor: the case table, the checks, the redaction and the results draft are functions of their
 // arguments, so the unit tests (src/test/sessionTerminalMeasure.test.ts) hold them. The editor side is `driver.cjs`, with the editor passed in.
 //
@@ -281,7 +281,7 @@ function editorArgs(options, extDir, workspace) {
 function manifestFor(kind) {
   return {
     name: 'creds-session-measure', displayName: 'creds session measure (temporary, never published)', version: '0.0.1', publisher: 'creds-measure', private: true,
-    description: 'S0 of todo/PLAN_open_terminal_attaches_a_session.md. Started by start.cjs as a development extension; not part of the product.',
+    description: 'S0, the session-terminal measures. Started by start.cjs as a development extension; not part of the product.',
     engines: { vscode: '^1.93.0' }, main: './extension.cjs', activationEvents: ['onStartupFinished'],
     ...(kind === 'ui' ? { extensionKind: ['ui'] } : {}),
     capabilities: { untrustedWorkspaces: { supported: true } },

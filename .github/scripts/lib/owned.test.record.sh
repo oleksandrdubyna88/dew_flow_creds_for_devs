@@ -12,8 +12,8 @@ source "$here/owned.test.lib.sh" || exit 1
 # case T1 - the printed names start with the number
 name_has_the_owner_form_and_the_reference_token() {
   case_root t1
-  premise "T1 node runs and the mount's owned.mjs exists" test -f "$mount_lib/owned.mjs" || return 0
-  node_token="$(njs "const o = await lib('owned.mjs'); process.stdout.write(o.thisOwnerToken());")" || { bad "T1 premise" "node cannot read the mount"; return 0; }
+  premise "T1 node runs and tools/lib/owned.mjs exists" test -f "$mount_lib/owned.mjs" || return 0
+  node_token="$(njs "const o = await lib('owned.mjs'); process.stdout.write(o.thisOwnerToken());")" || { bad "T1 premise" "node cannot read tools/lib"; return 0; }
   child t1 << 'EOF'
 . "$T_OWNED_SH"
 owned_dir d x || exit 1

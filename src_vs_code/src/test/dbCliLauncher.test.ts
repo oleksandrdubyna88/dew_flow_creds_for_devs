@@ -206,7 +206,7 @@ test('the refusal names the escape, so the agent learns what not to do', () => {
 });
 
 /**
- * The gate against the client's own commands, row by row (todo/PLAN_query_refuses_client_commands.md §4.1).
+ * The gate against the client's own commands, row by row.
  *
  * Every refused input uses the sentinel ZQ9SENT where a command needs an argument, and
  * 127.0.0.2 where it names a host, so the last test can prove that a refusal repeats nothing

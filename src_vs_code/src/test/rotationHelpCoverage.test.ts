@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { HELP_LANGUAGES, HelpArticle, bodyFor, helpArticle } from '../helpContent';
 
 /**
- * Every language explains a rotation that lands while its entry is being protected
- * (`research/PLAN_rotation_quarantine.md` §7): the tree's own words, which every translation keeps in
+ * Every language explains a rotation that lands while its entry is being protected:
+ *the tree's own words, which every translation keeps in
  * English because the row does, in the PIN article — and the agent surface says where such a value is.
  * `bodyFor` marks a MISSING translation, never a STALE one; this is the check for the stale one.
  */
@@ -42,7 +42,7 @@ test('the English PIN article says an agent cannot rotate a one-use entry at all
 });
 
 /**
- * The waiting value beside an entry WITHOUT a PIN (`research/PLAN_waiting_rotation_visible.md`): the sentence that says
+ * The waiting value beside an entry WITHOUT a PIN: the sentence that says
  * its next use — a click or an agent's — stores it first, else the sweep within a minute, and that each time the
  * person is told. Translated, so each language is pinned by its own opening and its own "you are told"; a language
  * with no entry here fails rather than passing unchecked, so a sixth translation cannot slip past.

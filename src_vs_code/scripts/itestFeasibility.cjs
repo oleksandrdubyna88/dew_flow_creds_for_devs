@@ -1,6 +1,5 @@
 'use strict';
-// The feasibility probes of G1 (E3.S3, `research/PLAN_person_roads_pin_host_key_E3_S3_spec.md`; decision 18 of
-// `research/PLAN_person_roads_pin_host_key.md`): before any row of E3 is built, each instrument that is not known to work is asked, through the
+// The feasibility probes of G1 (E3.S3): before any row of E3 is built, each instrument that is not known to work is asked, through the
 // committed instrument of E3.S2 (`lib/sshdRun.cjs`, `itestServing.cjs`, `itestIdentities.cjs`), from a tree with no modified tracked file,
 // whether it can show what its rows need. A probe is NOT a row: it measures no pass criterion, and what it sees is "seen when it was probed".
 //
@@ -159,7 +158,7 @@ async function recordWithoutListener(ctx, rig, real, probe) {
   fs.writeFileSync(path.join(rig.dir, 'identities.json'), `${JSON.stringify(record, null, 2)}\n`);
   console.log(`identities ${JSON.stringify(record)}`);
   ctx.check('the run is a run of its commit: git status --porcelain --untracked-files=no answered, and it is empty', record.trackedChanges === '', JSON.stringify(record.trackedChanges));
-  ctx.check('the record names the commit and the pin of the shared rules (git rev-parse HEAD and HEAD:.agents/conventions)', HEX40.test(record.commit ?? '') && HEX40.test(record.conventions ?? ''), JSON.stringify([record.commit, record.conventions]));
+  ctx.check('the record names the commit (git rev-parse HEAD)', HEX40.test(record.commit ?? ''), JSON.stringify(record.commit));
   wholeProbe(ctx.check, probe);
 }
 

@@ -5,7 +5,7 @@ namespace CredVaultServer.Tests;
 
 /// <summary>
 /// The five startup refusals as one unit: each one's message, exactly — what an operator reads — and the
-/// order they are judged in (research/PLAN_server_startup_refusal_is_logged.md).
+/// order they are judged in.
 /// </summary>
 public sealed class StartupGuardsTests : IDisposable
 {

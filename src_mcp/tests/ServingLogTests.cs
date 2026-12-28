@@ -19,8 +19,7 @@ namespace CredsMcp.Tests;
 /// call's arguments. Then it greps the file. A grep that finds nothing proves nothing on its own — a file
 /// that was never written, or a pattern that cannot match, reads the same — so the same test first asserts
 /// the lines the file MUST hold: the start, the client, a method name, the exit.</para>
-/// <para>The 2025-06-18 handshake on purpose: with it the server ends on end-of-stream today (measured in
-/// research/RESULTS_wsl_bridge_orphans.md). The 2026-07-28 one with an open <c>subscriptions/listen</c>
+/// <para>The 2025-06-18 handshake on purpose: with it the server ends on end-of-stream today (measured). The 2026-07-28 one with an open <c>subscriptions/listen</c>
 /// does not, and that is defect A — epic E2's red test, not this one.</para>
 /// </remarks>
 public sealed class ServingLogTests : IDisposable

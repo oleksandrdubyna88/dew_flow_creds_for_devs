@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The self-test of owned.sh, the claim-first bash helper (rule common/test-leftovers.md section 2). It runs on Linux, on macOS with
+# The self-test of owned.sh, the claim-first bash helper. It runs on Linux, on macOS with
 # /bin/bash (3.2) and on Git for Windows' bash, from ci-clients.yml, and by hand:
 #
 #   .github/scripts/lib/owned.test.sh
@@ -9,7 +9,6 @@
 #   owned.test.exit.sh     the traps, the exit chain, the signals, the removal
 #   owned.test.sweeps.sh   the kills, and the shipped janitor and the mounted Node sweep over what they leave
 # Every case runs the helper in a REAL child bash (see owned.test.lib.sh). T_OWNED_SH names a changed copy of the helper (the by-hand REDs).
-# Spec: todo/PLAN_test_leftovers_E2.4_S1_spec.md (section 6, T1 to T21).
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 status=0
 for area in record exit sweeps; do

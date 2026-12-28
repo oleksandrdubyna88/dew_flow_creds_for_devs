@@ -7,8 +7,8 @@ import { test } from 'node:test';
  * The line the trash must not cross.
  *
  * <p>`deleteNodeRecursive` is the one real deletion — tombstone, every SecretStorage key, the
- * revision history — and three shipped features depend on it staying that way. Their promise, in
- * `research/PLAN_ephemeral_secrets.md`, is a real delete when the time comes, "never a flag that
+ * revision history — and three shipped features depend on it staying that way. Their promise
+ * is a real delete when the time comes, "never a flag that
  * leaves the secret in place". Route any of them through the trash and an entry that promised to
  * destroy itself instead moves to a folder and keeps working, while the UI still says it is
  * gone.</p>

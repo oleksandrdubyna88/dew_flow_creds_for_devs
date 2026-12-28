@@ -10,6 +10,8 @@ on:
     branches: [main]
     paths:
       - 'src_vs_code/**'
+      # The test helpers and harnesses load the leftovers reference, the process launcher and the priority preload from here.
+      - 'tools/**'
       - '.github/workflows/ci-extension.yml'
   pull_request:
     branches: [main]
@@ -35,14 +37,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The tests make their scratch through scripts/lib/leftovers.cjs, a WRAPPER over the shared
-      # rules' test-leftovers reference, and `npm test` sweeps and audits through the same mount.
-      # No mount, no helper, no test: the wrapper refuses with this very command. Only that ONE
-      # submodule, as docs.yml does, and from the working directory of the repository root.
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -51,14 +45,6 @@ jobs:
 
       - name: Install
         run: npm ci
-
-      # The shipped leftovers guard loads `yaml` from the mount's own node_modules, and three of the tests below read that guard
-      # (dockerSmokeLeftovers, acmeRunLeftovers, leftoversGuardFixtures, through mountedGuard.ts). With the modules missing they would
-      # SKIP, and a skip is green: so they are installed here, and the step that runs the tests sets CREDS_GUARD_TESTS_REQUIRED=1, which turns a
-      # guard that cannot load into a failure. --ignore-scripts: SonarCloud githubactions:S6505.
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
 
       - name: Typecheck
         run: npm run typecheck
@@ -80,8 +66,6 @@ jobs:
       # node:test over the compiled out/. Every module that needs a unit test is
       # written free of `vscode`, which is why no VS Code test harness is needed.
       - name: Test
-        env:
-          CREDS_GUARD_TESTS_REQUIRED: "1"
         run: npm test
 
       # Drives the REAL broker over real HTTP and spawns the real CLI as a subprocess — the
@@ -128,7 +112,7 @@ jobs:
       # which is the state `scenario-tests.md` was written about — and the same day, the WSL
       # relay harness turned out to have been unable to START for long enough that nobody could
       # say when. Nothing platform-specific here beyond the binary's name, so it runs on the
-      # Ubuntu runner beside the CLI. Catalogued in research/module_tests.md.
+      # Ubuntu runner beside the CLI.
       - name: Build the MCP server
         run: dotnet build ../src_mcp/src/CredsMcp.csproj
 
@@ -140,13 +124,13 @@ jobs:
       #
       # It runs the POSIX branch — a unix socket — and that is the whole of what a green here
       # means. The script's Windows half (a named pipe, and which of the several `ssh-add` binaries
-      # on a Windows PATH can reach it) is NOT covered by this job and never can be; that is the
-      # reason `module_tests.md` gave for leaving it out entirely, and it is a good reason for
+      # on a Windows PATH can reach it) is NOT covered by this job and never can be; that was once the
+      # reason for leaving it out entirely, and it is a good reason for
       # reading the result narrowly rather than for running nothing. What this protects is the
       # agent PROTOCOL — parse, load, list, sign — which no other job exercises against a real
       # client. It also runs a LIVE login: a real `ssh` against a user-mode `sshd -d` on loopback,
       # through the real manager, and the dialog must name the login with the server's host key
-      # (#197, E1.1). Catalogued in research/module_tests.md.
+      # (#197, E1.1).
       #
       # That section needs `sshd`. On CI the section FAILS without it — a skipped live login on the
       # runner proves nothing — so it is installed here when the image lacks it. The cost is one apt
@@ -169,20 +153,20 @@ jobs:
 
       # The bridged `ssh:exec` (E1.6, parent §4.9 and §7): a REAL `ssh` and a REAL `sshd -d` under the per-call file the product writes. It needs
       # the `sshd` installed above, and on this runner it also writes /etc/ssh/ssh_config (leg (i), put back by hash) and the account's default
-      # key (leg (n), removed), which is why those two legs run on CI only. A missing `sshd` FAILS here. Catalogued in research/module_tests.md.
+      # key (leg (n), removed), which is why those two legs run on CI only. A missing `sshd` FAILS here.
       - name: Integration test (bridged ssh)
         run: npm run itest:bridged-ssh
 
       # The scoped Remote Bridge on a real topology (change 11.1, S1): a REAL `ssh -R` into a REAL `sshd -d`, the note written by the product's
       # own one-shot ssh, then the `creds` and `creds-mcp` built above find the bridge by the note alone (an empty announcement folder). It needs
-      # the `sshd` installed above and both binaries; with CI=true a missing one FAILS. Catalogued in research/module_tests.md.
+      # the `sshd` installed above and both binaries; with CI=true a missing one FAILS.
       - name: Integration test (bridge note)
         run: npm run itest:bridge-note
 
       # The session terminal's ssh (PLAN_open_terminal_attaches_a_session.md §8): the argv the product builds, run by a REAL `ssh` in a pty
       # (util-linux `script`) against a REAL `sshd -d` and a REAL `tmux`: detach ends ssh with 0, attach-only on a missing name ends with a
       # code that is not 0, create-or-attach twice reaches one session, a killed connection ends ssh with 255. It needs the `sshd` installed
-      # above and `tmux` (installed here when the image lacks it); with CI=true a missing one FAILS. Catalogued in research/module_tests.md.
+      # above and `tmux` (installed here when the image lacks it); with CI=true a missing one FAILS.
       - name: Install tmux for the session terminal
         run: |
           command -v tmux >/dev/null || (sudo apt-get -o Acquire::Retries=3 update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends tmux)
@@ -270,10 +254,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -282,10 +262,6 @@ jobs:
 
       - name: Install
         run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
-
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
 
       - name: Install sshd for the live OpenSSH login
         run: |
@@ -322,10 +298,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -334,10 +306,6 @@ jobs:
 
       - name: Install
         run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
-
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
 
       # The clients the legs of THIS JOB ran, one JSON line per client, written by each harness when it prints its own builds line (scripts/lib/dbProbeClients.cjs, registerRan): the job's last line lists those
       # clients and no other, each by version and build tag. Each harness also prints the runner image it ran on (`ImageOS`, `ImageVersion`): `ubuntu-latest` moved between two jobs of the third run.
@@ -631,10 +599,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -695,10 +659,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -707,10 +667,6 @@ jobs:
 
       - name: Install
         run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
-
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
 
       - name: Compile
         run: npm run compile
@@ -805,10 +761,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -817,10 +769,6 @@ jobs:
 
       - name: Install
         run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
-
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
 
       - name: Compile
         run: npm run compile
@@ -873,10 +821,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -885,10 +829,6 @@ jobs:
 
       - name: Install
         run: npm ci
-
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
 
       - name: Compile
         run: npm run compile

@@ -29,10 +29,10 @@ on:
       # ... and reads its elapsed time from the monotonic clock helper (issue #471).
       - '.github/scripts/lib/clock.sh'
       - '.github/scripts/lib/clock.test.sh'
-      # The backup harness makes its scratch through the extension's leftovers wrapper and the mounted shared rules (E2.2), so a
-      # change to either re-runs this pipeline.
+      # The backup harness makes its scratch through the extension's leftovers wrapper, and the contract suite, the coverage
+      # check and the post-deploy checklist run from tools/, so a change to either re-runs this pipeline.
       - 'src_vs_code/scripts/lib/**'
-      - '.agents/conventions'
+      - 'tools/**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -53,11 +53,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # The backup harness below makes its scratch through src_vs_code/scripts/lib/leftovers.cjs, a WRAPPER over the shared rules'
-      # test-leftovers reference. No mount, no helper, no harness: the wrapper refuses with this very command.
-      - name: Fetch the shared rules
-        run: git submodule update --init --depth 1 .agents/conventions
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -83,7 +78,7 @@ jobs:
 
       # xUnit v3 on Microsoft Testing Platform: the test project builds into a
       # self-contained runner executable. `dotnet test` has no VSTest host here and
-      # would abort — never use it (.agents/conventions/common/testing.md).
+      # would abort — never use it.
       # No `.exe` suffix on Linux; the same binary is CredVaultServer.Tests.exe locally.
       - name: Test
         run: ./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests
@@ -121,8 +116,7 @@ jobs:
       # /v1/use/exportEnv unreachable in every released build while both sides' tests were green.
       #
       # It lives in THIS pipeline, on the server's own path filter, because it is the server's flow:
-      # a server-only change must be what re-runs it. Node 22 and the mounted rules, set up above.
-      # Catalogued in research/module_tests.md.
+      # a server-only change must be what re-runs it. Node 22, set up above.
       - name: Integration test (backup archive through the server binary)
         run: node src_minimalapi_server/scripts/backup-archive-itest.cjs
 
@@ -130,7 +124,7 @@ jobs:
   # wire against a running server — routing, the auth scheme, the status codes, the serialized
   # shape. Its first run found a 500 that 164 green tests could not see, because every envelope
   # they build happens to send the optional field a client may omit.
-  # See http/README.md and .agents/conventions/common/http-contracts.md.
+  # See http/README.md.
   contract:
     name: http · contract suite
     runs-on: ubuntu-latest
@@ -139,7 +133,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: git submodule update --init --depth 1 .agents/conventions
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -168,7 +161,7 @@ jobs:
 
       # The step that decides whether the suite may run at all is checked first, against stand-ins: one
       # that never listens, one that exits 78, one that listens late, one that answers 500, a usage error,
-      # and a URL something else already answers (research/PLAN_contract_suite_waits_for_a_built_server.md).
+      # and a URL something else already answers.
       - name: Self-test the start script
         run: |
           # E2.4.S2: the script runs with its own temp root, and the step fails when anything is left in it
@@ -233,7 +226,7 @@ jobs:
 
       - name: Run it
         run: |
-          node .agents/conventions/tools/http-run.mjs \
+          node tools/http-run.mjs \
             --require-env VAULT_LOCAL_SIGNING_KEY --env local --target http://127.0.0.1:5099
           # The REAL TypeScript client against the REAL server, over the wire — the check two green
           # suites agreeing with contract/backup-targets-v1.json is not. Same exit-code contract:
@@ -269,12 +262,12 @@ jobs:
       # Exit 1 while a route has no request. Every route has one today, so this starts armed
       # rather than as a warning — the state a repository earns by finishing its backfill.
       - name: Every route has a request
-        run: node .agents/conventions/tools/http-coverage.mjs --source src_minimalapi_server
+        run: node tools/http-coverage.mjs --source src_minimalapi_server
 
       # Shape only — no network, nothing executed. The items themselves run after a deploy,
       # from rsd-server-deploy.yml.
       - name: The post-deploy checklist is still well formed
-        run: node .agents/conventions/tools/post-deploy-check.mjs
+        run: node tools/post-deploy-check.mjs
 
   # The deployment stack ships with the server, so it is verified in the same
   # pipeline — a broken compose file or entrypoint is a server release defect.
