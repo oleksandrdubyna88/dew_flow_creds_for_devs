@@ -382,7 +382,7 @@ test('F5 and a plain Connect tells the same two targets apart', () => {
 const START_ID = '123e4567-e89b-12d3-a456-426614174000';
 
 /** The words of a new session: `line` run by the login shell (PLAN_session_start_login_shell.md D1). */
-const throughLogin = (line: string): string => `-- /bin/sh -c 'exec \${SHELL:-sh} -l -c '\\''${line}'\\'''`;
+const throughLogin = (line: string): string => `-- /bin/sh -c 's=\${SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '\\''${line}'\\'''`;
 
 test('a start request becomes the last word of the argv: new-session -A, the folder in single quotes, then claude and its id', () => {
   const w = world();

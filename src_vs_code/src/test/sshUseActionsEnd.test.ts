@@ -83,12 +83,25 @@ test('it ends the session of that whole name over ssh, opens no terminal, forwar
   assert.deepEqual(w.infos, [`An agent ended the tmux session "work" of "${CTX.entityName}".`], 'the caller need not be Claude Code');
 });
 
+test('an end call asks for no forwarding at all, whatever the entry holds and a config file says', async () => {
+  const portForwards = [{ kind: 'local' as const, bindPort: 8080, host: '127.0.0.1', hostPort: 80 }];
+  for (const entity of [ENTITY, { ...ENTITY, agentForward: true, portForwards } as EntityMetadata]) {
+    const { w } = await end({ source: KEY_SOURCE, entity });
+
+    const words = w.runs[0].argv.join(' ');
+    assert.ok(words.includes('-o ForwardAgent=no'), words);
+    assert.ok(!w.runs[0].argv.includes('-A') && !w.runs[0].argv.includes('-L'), words);
+  }
+});
+
 test("each way the command can end has one outcome, and the host's and ssh's words are not passed on", async () => {
   const cases: [string, NonNullable<Parts['ran']>, Record<string, unknown>][] = [
     ['no such session', { exitCode: 1, stderr: "can't find session: work\n" }, { outcome: 'not_there', exitCode: 1, reason: NOT_THERE }],
     ['no server', { exitCode: 1, stderr: 'no server running on /tmp/tmux-0/default\n' }, { outcome: 'not_there', exitCode: 1, reason: NOT_THERE }],
     ['no socket', { exitCode: 1, stderr: 'error connecting to /tmp/tmux-0/default (No such file or directory)\n' }, { outcome: 'not_there', exitCode: 1, reason: NOT_THERE }],
     ['another exit 1', { exitCode: 1, stderr: 'error connecting to /tmp/tmux-0/default (Permission denied)\n' }, { outcome: 'failed', exitCode: 1, reason: 'tmux could not end the session; it may still be running.' }],
+    ['a login file talks before tmux', { exitCode: 1, stderr: "bash: warning: setlocale: LC_ALL: cannot change locale\r\ncan't find session: work\r\n" }, { outcome: 'not_there', exitCode: 1, reason: NOT_THERE }],
+    ['a refusal after words that read like nothing there', { exitCode: 1, stderr: 'no server running here today\nerror connecting to /tmp/tmux-0/default (Permission denied)\n' }, { outcome: 'failed', exitCode: 1, reason: 'tmux could not end the session; it may still be running.' }],
     ['no tmux', { exitCode: 127, stderr: 'bash: tmux: command not found\n' }, { outcome: 'failed', exitCode: 127, reason: 'tmux was not found on the host.' }],
     ['ssh failed', { exitCode: 255, stderr: 'C:\\Users\\me\\key: Permission denied (publickey).\n' }, { outcome: 'unreachable', exitCode: 255, reason: 'ssh could not connect or authenticate.' }],
     ['the time limit', { exitCode: null, timedOut: true }, { outcome: 'unreachable', exitCode: null, reason: 'No answer in time; the session may or may not have ended.' }],

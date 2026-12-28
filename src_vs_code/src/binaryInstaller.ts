@@ -261,7 +261,8 @@ export async function performInstall(
 
 /** The install or removal is done whatever the sweep meets; a file it could not remove is said, and the next window start tries again. */
 async function sweepBeside(target: vscode.Uri): Promise<void> {
-  await sweepAside(path.dirname(target.fsPath)).catch((error: unknown) => {
+  // Only this program's: another one may still need its own back (a window that died in the middle of its update).
+  await sweepAside(path.dirname(target.fsPath), path.basename(target.fsPath)).catch((error: unknown) => {
     void vscode.window.showWarningMessage(`An old copy of a program could not be removed: ${describeError(error)}`);
   });
 }

@@ -47,8 +47,11 @@ export function endSessionSummary(session: string): string {
   return `end the tmux session "${session}" on the host (tmux kill-session): every program running in it stops; no terminal opens`;
 }
 
-/** What tmux says, with exit 1, when there is nothing of that name to end: no session, no server, no socket. */
-const NOTHING_THERE = /can't find session|no server running|error connecting to .*\(No such file or directory\)/;
+/** What tmux says, with exit 1, when there is nothing of that name to end: no session, no server, no socket. The whole line. */
+const NOTHING_THERE = /^(can't find session: .*|no server running on .*|error connecting to .*\(No such file or directory\))$/;
+
+/** tmux's own line is the last one: what a startup file of the host or ssh itself wrote stands before it and says nothing about the session. */
+const lastLine = (text: string): string => text.trimEnd().split('\n').slice(-1).join('').trim();
 
 type Outcome = Pick<EndSessionResponseBody, 'outcome' | 'reason'>;
 
@@ -65,7 +68,7 @@ const BY_CODE: ReadonlyMap<number, Outcome> = new Map([
 ]);
 
 /** Exit 1 is tmux's own refusal: what it wrote says whether there was anything to end. */
-const refusedByTmux = (stderr: string): Outcome => (NOTHING_THERE.test(stderr) ? NOT_THERE : NOT_ENDED);
+const refusedByTmux = (stderr: string): Outcome => (NOTHING_THERE.test(lastLine(stderr)) ? NOT_THERE : NOT_ENDED);
 
 const byCode = (code: number | null): Outcome => BY_CODE.get(code ?? -1) ?? UNFINISHED;
 

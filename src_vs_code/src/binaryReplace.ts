@@ -36,10 +36,7 @@ async function swapAside(staged: string, target: string, aside: string): Promise
   try {
     await fs.promises.rename(staged, target);
   } catch (error) {
-    // Put back only where nothing else has arrived meanwhile (another window's install).
-    if (!fs.existsSync(target)) {
-      await fs.promises.rename(aside, target);
-    }
+    await putBack(aside, target);
     throw error;
   }
 }
@@ -56,16 +53,42 @@ async function namesIn(folder: string): Promise<string[]> {
   }
 }
 
-/** Removes what earlier updates renamed aside. A file still in use refuses and stays for the next time. */
-export async function sweepAside(folder: string): Promise<void> {
-  for (const name of (await namesIn(folder)).filter((entry) => ASIDE.test(entry))) {
-    try {
-      await fs.promises.rm(path.join(folder, name), { force: true });
-    } catch (error) {
-      if (!IN_USE.has(codeOf(error))) {
-        throw error;
-      }
+/** Removes a file that may still be running: one in use refuses and stays for the next time. */
+async function removeUnlessInUse(file: string): Promise<void> {
+  try {
+    await fs.promises.rm(file, { force: true });
+  } catch (error) {
+    if (!IN_USE.has(codeOf(error))) {
+      throw error;
     }
+  }
+}
+
+/**
+ * Puts a renamed-aside file back where nothing is. A hard link (a copy, where the file system refuses links) never replaces a file, so
+ * what another window installed meanwhile stays: a check before a rename could not promise that.
+ */
+async function putBack(aside: string, target: string): Promise<void> {
+  try {
+    await fs.promises.link(aside, target).catch(() => fs.promises.copyFile(aside, target, fs.constants.COPYFILE_EXCL));
+  } catch (error) {
+    if (codeOf(error) === 'EEXIST') {
+      return;
+    }
+    throw error;
+  }
+  await removeUnlessInUse(aside);
+}
+
+const isAsideOf = (name: string, program: string | undefined): boolean => {
+  const match = ASIDE.exec(name);
+  return match !== null && (program === undefined || match[1] === program);
+};
+
+/** Removes what earlier updates renamed aside: of one program, or with none named, of all. */
+export async function sweepAside(folder: string, program?: string): Promise<void> {
+  for (const name of (await namesIn(folder)).filter((entry) => isAsideOf(entry, program))) {
+    await removeUnlessInUse(path.join(folder, name));
   }
 }
 
@@ -81,6 +104,6 @@ export async function restoreAside(target: string): Promise<void> {
   });
   const newest = [...asides].sort((left, right) => right.at - left.at)[0];
   if (newest !== undefined) {
-    await fs.promises.rename(path.join(folder, newest.name), target);
+    await putBack(path.join(folder, newest.name), target);
   }
 }

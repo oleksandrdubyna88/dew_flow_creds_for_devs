@@ -85,6 +85,19 @@ for (const outer of ['bash', 'zsh', 'fish', 'tcsh']) {
   });
 }
 
+// tcsh and csh take `-l` only as their sole flag, so for an account on one of them the login shell of a start is sh. The stand-in refuses as they do.
+for (const name of ['tcsh', 'csh']) {
+  test(`an account whose SHELL is ${name} still has claude started, through sh as the login shell`, { skip: POSIX_ONLY }, (t) => {
+    const fake = path.join(dirOf(t, name), name);
+    fs.writeFileSync(fake, '#!/bin/sh\necho "Unknown option: -l" >&2\nexit 1\n', { mode: 0o700 });
+
+    const result = host(t).run({ name: 'n' }, fake);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.calls.length, 1);
+  });
+}
+
 test('a host without claude ends with 127', { skip: POSIX_ONLY }, (t) => {
   assert.equal(host(t, false).run({}).status, 127);
   assert.equal(host(t, false).run({ sessionId: ID, resumeIfSaved: true }).status, 127);

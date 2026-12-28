@@ -18,6 +18,8 @@ export interface SshExecOptions {
    * and `-o ForwardAgent=no`. `true` or absent: today's argv.
    */
   ownAgent?: boolean;
+  /** A call that carries its command and forwards nothing of the person's: no `-A`, `-o ForwardAgent=no` over a config's yes, no port forward of the entry. */
+  noForwarding?: boolean;
   /**
    * A bridged call only (E1.6): the relative name of the per-call `-F` file, `c.conf`. The spawn's `cwd` is the folder that holds it. A bridged
    * call with no file is refused (`undefined`), like an unsafe host.
@@ -129,15 +131,15 @@ function agentForwardTakenAway(entity: EntityMetadata, options: SshExecOptions):
  * taken away, not out-voted.
  */
 function composedEntity(entity: EntityMetadata, options: SshExecOptions): EntityMetadata {
-  if (options.bridged === true) {
+  if (options.bridged === true || options.noForwarding === true) {
     return { ...entity, agentForward: false, portForwards: [] };
   }
   return agentForwardTakenAway(entity, options) ? { ...entity, agentForward: false } : entity;
 }
 
-/** `-o ForwardAgent=no` for a call whose `-A` was taken away, so a config's `ForwardAgent yes` does not forward the person's own agent (parent D17 (b)). A bridged call has it among its six. */
+/** `-o ForwardAgent=no` for a call that forwards nothing, and for one whose `-A` was taken away, so a config's `ForwardAgent yes` does not forward the person's own agent (parent D17 (b)). A bridged call has it among its six. */
 function ownAgentWords(entity: EntityMetadata, options: SshExecOptions): string[] {
-  return options.bridged !== true && agentForwardTakenAway(entity, options) ? ['-o', 'ForwardAgent=no'] : [];
+  return options.bridged !== true && (options.noForwarding === true || agentForwardTakenAway(entity, options)) ? ['-o', 'ForwardAgent=no'] : [];
 }
 
 /** The words that say how the host's key is trusted. On a bridge the pin is in the file's destination block, so no word names `UserKnownHostsFile`; off a bridge they are `hostKeyWords`'s (G1, §3.9). */

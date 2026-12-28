@@ -8,12 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — a session started with `start` finds `claude`; an update replaces a running program
 
-- **`claude` runs through your login shell on the host.** A new tmux session started with `start` ran `claude` in a shell that reads no
+- **`claude` runs through your login shell on the host** (through `sh` for a csh or tcsh account, which cannot take the two flags). A new tmux session started with `start` ran `claude` in a shell that reads no
   `~/.profile`, so a Claude Code installed in `~/.local/bin` (its default) was not found and the tab closed at once. A login file that replaces
   the shell, such as an unguarded `exec tmux`, now runs in front of `claude`.
 - **An update installs while the old program runs.** On Windows a running `creds-mcp.exe` or `creds.exe` could not be overwritten and the update
   did not happen. The old file is now renamed aside, the new one takes its place, you are told to restart the program that runs it, and the old file
-  is removed once nothing holds it.
+  is removed once nothing holds it. An old copy is never put back over a program that another window has installed meanwhile.
 
 ### Added — `start` can name and resume a conversation; an agent can end a session
 
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   otherwise starts a new conversation with it. Needs `creds-mcp` 0.14.0.
 - **`creds_end_session`.** Ends one tmux session on the host of an SSH entry (`tmux kill-session`): every program in it stops. No terminal opens; your
   consent setting for the entry applies and the dialog names the session. The answer says `ended`, `not_there`, `declined`, `unreachable` or
-  `failed`. Needs `creds-mcp` 0.14.0.
+  `failed`. It forwards neither your SSH agent nor the entry's ports. Needs `creds-mcp` 0.14.0.
 
 ### Changed — the title of a session terminal
 

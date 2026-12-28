@@ -313,6 +313,7 @@ function execArgv(
     ...connectionArgvOptions(pin, jump, ctx.bridge !== undefined),
     ownAgent: call.ownAgentOnly ? hasAgentSocket(socket) : undefined,
     noTty: call.noTty,
+    noForwarding: call.noForwarding,
   }) as string[]; // the host was checked by the caller
 }
 
@@ -511,7 +512,7 @@ export function sshEndSessionAction(deps: SshUseDeps): UseAction {
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
-      return inExecSlot(deps, ctx, entity, () => endOverSsh(deps, ctx, { ...entity, agentForward: false }, named.session));
+      return inExecSlot(deps, ctx, entity, () => endOverSsh(deps, ctx, entity, named.session));
     },
   };
 }
@@ -524,6 +525,7 @@ async function endOverSsh(deps: SshUseDeps, ctx: UseActionContext, entity: Entit
     remoteCommand: endSessionCommand(session),
     timeoutMs: END_SESSION_TIMEOUT_MS,
     ownAgentOnly: false,
+    noForwarding: true,
   });
   if (ran.status !== 200) {
     return ran;

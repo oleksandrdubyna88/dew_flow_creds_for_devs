@@ -243,11 +243,14 @@ export function loginShellCommand(inner: string): string {
 }
 
 /**
- * `/bin/sh -c '<loginShellCommand(inner)>'`, for a command that the account's shell reads before any `sh` does (the program a tmux
- * session starts): fish and csh do not know `${SHELL:-sh}`, and every family reads one single-quoted word the same way. It adds no `"`.
+ * `inner` in the account's login shell, for a command that the account's shell reads before any `sh` does (the program a tmux session
+ * starts): all of it is one single-quoted word of `/bin/sh -c`, which every family reads the same way (fish and csh do not know
+ * `${SHELL:-sh}`). csh and tcsh take `-l` only as their sole flag, so for an account on one of them the login shell is `sh`; the
+ * variable `SHELL` stays the account's own. It adds no `"`.
  */
 export function loginShellUnderSh(inner: string): string {
-  return `/bin/sh -c '${singleQuotedBody(loginShellCommand(inner))}'`;
+  const script = `s=\${SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '${singleQuotedBody(inner)}'`;
+  return `/bin/sh -c '${singleQuotedBody(script)}'`;
 }
 
 /**

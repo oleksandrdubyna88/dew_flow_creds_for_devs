@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { HELP_LANGUAGES, HelpLanguage, bodyFor, helpArticle } from '../helpContent';
 
@@ -9,7 +11,7 @@ import { HELP_LANGUAGES, HelpLanguage, bodyFor, helpArticle } from '../helpConte
  * for them: a translation that dropped one would no longer say what to type.
  */
 
-function section(language: HelpLanguage, part: 'usage' | 'whatCanGoWrong'): string {
+function section(language: HelpLanguage, part: 'whatItIs' | 'usage' | 'whatCanGoWrong'): string {
   const article = helpArticle('agent-surface');
   assert.ok(article !== undefined, 'no article agent-surface');
   const shown = bodyFor(article, language);
@@ -112,6 +114,15 @@ test('ending a session: every language names the tool once, with its five outcom
     for (const token of [END_COMMAND, '`ended`', '`not_there`', '`declined`', '`unreachable`', '`failed`']) {
       assert.ok((bullets[0] ?? '').includes(token), `${language}: the creds_end_session bullet does not hold ${token}`);
     }
+  }
+});
+
+test('the count of MCP tools the help states is the one the server ships, in every language', () => {
+  const contract = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'contract', 'mcp-tools-v1.json'), 'utf8');
+  const count = (JSON.parse(contract) as { tools: unknown[] }).tools.length;
+  for (const language of HELP_LANGUAGES) {
+    const stated = /(\d+) (MCP tools|MCP-Werkzeuge|herramientas MCP|инструментов MCP|інструментів MCP)/.exec(section(language, 'whatItIs'))?.[1];
+    assert.equal(stated, String(count), language);
   }
 });
 

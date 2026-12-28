@@ -269,7 +269,7 @@ test('the older refusals are still said first: the name, then the mode, then sta
 });
 
 /** `-- /bin/sh -c '…'`: what runs `line` through the account's login shell (PLAN_session_start_login_shell.md D1). No quote of its own in `line`. */
-const throughLogin = (line: string): string => `-- /bin/sh -c 'exec ${'$'}{SHELL:-sh} -l -c '\\''${line}'\\'''`;
+const throughLogin = (line: string): string => `-- /bin/sh -c 's=${'$'}{SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '\\''${line}'\\'''`;
 
 test('the remote command with start runs claude through the login shell, so that ~/.profile sets PATH', () => {
   const base = { session: 'work', mode: 'create-or-attach' } as const;
@@ -291,7 +291,7 @@ test('the remote command with start runs claude through the login shell, so that
 test('the whole command, written out once, byte for byte', () => {
   const command = sessionRemoteCommand({ session: 'work', mode: 'create-or-attach', start: { program: 'claude', sessionId: ID, name: 'work', folder: '/srv/app' } });
 
-  assert.equal(command, "tmux new-session -A -s work -c '/srv/app' -- /bin/sh -c 'exec ${SHELL:-sh} -l -c '\\''exec claude --session-id 123e4567-e89b-12d3-a456-426614174000 --name work'\\'''");
+  assert.equal(command, "tmux new-session -A -s work -c '/srv/app' -- /bin/sh -c 's=${SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '\\''exec claude --session-id 123e4567-e89b-12d3-a456-426614174000 --name work'\\'''");
 });
 
 // ---- name, sessionId, resumeIfSaved (PLAN_session_start_login_shell.md D3) ----------------------------------------------------------------

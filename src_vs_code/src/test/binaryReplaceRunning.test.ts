@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { CREDS_CLI, CREDS_MCP, CredsRid, ridFor } from '../credsInstall';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import { Failures, VERSION, hostIn, installerWorld, oldInstall, withDownload } from './binaryInstallWorld';
+import { restoreAside } from '../binaryReplace';
 
 /**
  * An update of a program that is RUNNING (PLAN_session_start_login_shell.md D5). Windows refuses a rename over a running executable and allows
@@ -147,6 +148,48 @@ test('a removal takes the renamed-aside files with it', async () => {
   fs.writeFileSync(`${target}.old-5-0.9.0`, 'OLDER');
   await subject.removeInstall(host, CREDS_CLI, RID);
   assert.deepEqual(bin(target), []);
+});
+
+test('installing or removing one program leaves what was renamed aside of another', async () => {
+  const { subject } = installerWorld(CREDS_CLI, RID);
+  const host = hostIn(ownedDir(scope, 'replaceOther'), '1.0.0');
+  const target = oldInstall(subject, host, CREDS_CLI, RID);
+  const other = path.join(path.dirname(target), 'creds-mcp.old-5-0.9.0');
+  fs.writeFileSync(other, 'MCP');
+  await withDownload(() => subject.performInstall(host, CREDS_CLI, RID, VERSION));
+  assert.equal(fs.existsSync(other), true, 'an install of the CLI keeps what the MCP server may need back');
+  await subject.removeInstall(host, CREDS_CLI, RID);
+  assert.deepEqual(bin(target), ['creds-mcp.old-5-0.9.0']);
+});
+
+/** A folder with one renamed-aside program and no program, as a window that died between the two renames leaves it. */
+function leftAside(name: string): string {
+  const target = path.join(ownedDir(scope, name), 'creds');
+  fs.writeFileSync(`${target}.old-5-0.1.0`, 'OLD');
+  return target;
+}
+
+test('a program another window installs while the old one is being put back is not replaced by it', async (t) => {
+  const target = leftAside('restoreRace');
+  const readdir = fs.promises.readdir;
+  const arriving = async (folder: string): Promise<string[]> => {
+    const names = await readdir(folder);
+    fs.writeFileSync(target, 'NEW');
+    return names;
+  };
+  t.mock.method(fs.promises, 'readdir', arriving as unknown as typeof fs.promises.readdir);
+  await restoreAside(target);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'NEW');
+});
+
+test('where the file system refuses a hard link, the old program is put back as a copy', async (t) => {
+  const target = leftAside('restoreNoLink');
+  t.mock.method(fs.promises, 'link', async () => {
+    throw Object.assign(new Error('no links here'), { code: 'EPERM' });
+  });
+  await restoreAside(target);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'OLD');
+  assert.deepEqual(bin(target), ['creds']);
 });
 
 test('a really running program is replaced, and the renamed-aside file goes once the program has ended', { skip: process.platform === 'win32' ? false : 'only Windows refuses a rename over a running program' }, async () => {

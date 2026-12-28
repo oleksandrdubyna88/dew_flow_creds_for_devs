@@ -166,4 +166,8 @@ the next install finds no target and installs afresh.
   own and rely on `TMUX_TMPDIR` of the rig's sshd, and that machine runs inside its owner's tmux server.
 - Two `ParentWatchProcessTests` fail on the WSL machine this was written on (the binary detects WSL and looks for
   `creds-mcp.exe`); CI runs them on a plain runner.
-- Not checked: a real VS Code window on Windows with a real `creds-mcp.exe`; a fish or tcsh account.
+- From the pull request's review: csh and tcsh refuse `-l` beside `-c` (run in a container, with `sh`, `bash`, `zsh` and `fish`, which
+  take the line), so for them the login shell of a start is `sh`; ending a session forwards nothing of the person's; "not there" is read
+  from the last line of the error output; a renamed-aside file is put back by a hard link or an exclusive copy, never over a file; an install
+  or a removal clears only its own program's aside files.
+- Not checked: a real VS Code window on Windows with a real `creds-mcp.exe`.

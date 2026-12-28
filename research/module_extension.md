@@ -6085,8 +6085,9 @@ flowchart LR
   syntax), so a login shell of any kind reads the words the same way. Since 2026-12-28 (plan [PLAN_session_start_login_shell.md](PLAN_session_start_login_shell.md))
   `claude` runs **through the account's login shell**, because an ssh remote command and a tmux pane are not login shells and read no `~/.profile`,
   where the default install of Claude Code puts itself on `PATH`: the command is
-  `tmux new-session -A -s <name> [-c '<folder>'] -- /bin/sh -c 'exec ${SHELL:-sh} -l -c '\''exec claude …'\'''` (`loginShellUnderSh` of
-  `remoteLaunch.ts`, the one quoting road; `/bin/sh` so that the words do not depend on the account's own shell). `start` also takes `name`
+  `tmux new-session -A -s <name> [-c '<folder>'] -- /bin/sh -c 's=${SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '\''exec claude …'\'''`
+  (`loginShellUnderSh` of `remoteLaunch.ts`, the one quoting road; `/bin/sh` so that the words do not depend on the account's own shell; a csh
+  or tcsh account logs in through `sh`, because those shells take `-l` only as their sole flag). `start` also takes `name`
   (`--name`, the alphabet of a session name, with or without `resume`), `sessionId` (`--session-id`, never with `resume`) and `resumeIfSaved: true`
   (only with `sessionId`: `claude --resume <id> || exec claude --session-id <id>`; `--resume` fails for an id never saved and `--session-id` refuses a
   saved one, so only a conversation that does not exist is ever created). ssh sends the command as one argument and the host's sshd gives that text to
@@ -6116,11 +6117,13 @@ flowchart LR
 - **Ending a session** (`creds_end_session`, action `endSession`; `sshEndSession.ts`, `sshEndSessionAction` in `sshUseActions.ts`; plan
   [PLAN_session_start_login_shell.md](PLAN_session_start_login_shell.md)). It runs `tmux kill-session -t '=<name>'` over the same road and slot as
   `creds_exec` (no terminal, 30 s), with the same switch, consent memory and Remote Bridge refusal as the rest of the entry's use; the dialog says that
-  every program of the session stops. The answer is `{ session, outcome, exitCode, reason? }`: `ended`; `not_there` only on tmux's own words for a
-  missing session or server; `unreachable` for ssh's 255 or no answer in time (`exitCode` null, and the session may or may not have ended);
+  every program of the session stops. The answer is `{ session, outcome, exitCode, reason? }`: `ended`; `not_there` only on tmux's own line for a
+  missing session or server, the last of the error output; `unreachable` for ssh's own failure (`exitCode` 255) and for no answer in time (`exitCode`
+  null, and the session may or may not have ended);
   `failed` otherwise (tmux not on the host: 127). It is a tool and an action of its own, not a `sessionMode`, so that a window older than it cannot
   read the call as an open. `creds-mcp` adds `declined` for a consent that was not given. A call that also carries `start` or `sessionMode` is
-  refused on both sides, and nothing is ended.
+  refused on both sides, and nothing is ended. The call forwards nothing of the person's (`noForwarding`: no `-A`, `-o ForwardAgent=no` over a
+  config's yes, no port forward of the entry).
 - **What VS Code may do with the terminal, and where it starts** (security review of 2026-12-06, F2, F4, F5). The terminal is created with
   `isTransient: true`: without it VS Code saves the launch config and the environment in the workspace storage when it closes (the askpass
   password of a password entry in plain text) and runs ssh again at the next start, without a dialog. The same flag is on every other

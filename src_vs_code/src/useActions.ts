@@ -149,6 +149,8 @@ export interface OverSshCall {
   readonly ownAgentOnly: boolean;
   /** Ask ssh for no remote pty (`-T` first, parent D16): only the agent's linked run says it; `ssh:exec` keeps today's argv. */
   readonly noTty?: boolean;
+  /** Forward nothing of the person's (`SshExecOptions.noForwarding`): ending a tmux session needs no agent and no port. */
+  readonly noForwarding?: boolean;
 }
 
 /**

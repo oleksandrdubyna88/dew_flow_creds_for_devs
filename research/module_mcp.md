@@ -88,7 +88,7 @@ flowchart TB
 - **Ending a session.** `creds_end_session` takes `entry` and `session` (the same name rule, refused before any post) and posts to the action
   `endSession`. The window's `outcome` is passed on as it came; a consent that was not given (`consent_timeout`, or `denied` with the window's own
   sentence `GrantNotAllowed`, held to `GRANT_NOT_ALLOWED` of the extension by a test) is the outcome `declined`; any other refusal is the error it
-  is, with the word that a window older than the tool may be the reason. A 200 that does not repeat the session is a failure that says the session
+  is; `denied` and `not_supported` carry the word that a window older than the tool may be the reason. A 200 that does not repeat the session is a failure that says the session
   may or may not have ended.
 - **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a terminal call with `session`
   (`UseTools.WindowFor`) and for `creds_end_session` only, `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps
