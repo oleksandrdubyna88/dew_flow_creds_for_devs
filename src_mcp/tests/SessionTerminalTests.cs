@@ -228,7 +228,7 @@ public sealed class SessionTerminalTests
     {
         SessionRule.StartNeedsSession.Should().Be("start needs session.");
         SessionRule.StartAttachOnly.Should().Be("start cannot be used with sessionMode \"attach-only\": a reconnect never starts anything.");
-        SessionRule.StartBadShape.Should().Be("start must be an object with the fields program, resume and folder only.");
+        SessionRule.StartBadShape.Should().Be("start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.");
         SessionRule.StartBadProgram.Should().Be("start.program must be \"claude\".");
         SessionRule.StartBadResume.Should().Be("start.resume must be a session id: 8-4-4-4-12 hexadecimal digits.");
         SessionRule.StartBadFolder.Should().Be("start.folder must be an absolute path on the host: it starts with \"/\", has 1 to 1024 characters, and uses only letters, digits, spaces and these characters: / . _ - + @");
@@ -352,7 +352,7 @@ public sealed class SessionTerminalTests
     [InlineData("""{"program":"claude","Program":"claude"}""")]
     [InlineData("""{"program":"claude","env":{}}""")]
     [InlineData("""{"program":"claude","":"x"}""")]
-    public void A_start_that_is_not_an_object_of_the_three_fields_is_refused(string start)
+    public void A_start_that_is_not_an_object_of_the_known_fields_is_refused(string start)
     {
         SessionRule.Refusal("work", null, Start(start)).Should().Be(SessionRule.StartBadShape);
     }

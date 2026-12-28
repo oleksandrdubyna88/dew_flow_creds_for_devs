@@ -192,11 +192,22 @@ export interface TerminalResponseBody {
   opened: boolean;
   session?: string;
   sessionMode?: 'create-or-attach' | 'attach-only';
-  /** What a new session was told to run, as the window checked it (`program`, and `resume` in lower case and `folder` when they were sent): the echo that `creds-mcp` compares. */
-  start?: { program: 'claude'; resume?: string; folder?: string };
+  /** What a new session was told to run, as the window checked it (`program`, and each other field that was sent, the ids in lower case): the echo that `creds-mcp` compares. */
+  start?: { program: 'claude'; resume?: string; folder?: string; name?: string; sessionId?: string; resumeIfSaved?: true };
   reused?: boolean;
   terminal?: string;
   window?: TerminalWindow;
+}
+
+/**
+ * The answer of `endSession` (PLAN_session_start_login_shell.md D4): what became of the tmux session, the exit code of the one command
+ * (`null` when it did not finish), and for every outcome but `ended` a fixed sentence. No word of the host's or of ssh's.
+ */
+export interface EndSessionResponseBody {
+  session: string;
+  outcome: 'ended' | 'not_there' | 'unreachable' | 'failed';
+  exitCode: number | null;
+  reason?: string;
 }
 
 /** `POST /v1/use/<action>` → the action name; anything else → undefined. */

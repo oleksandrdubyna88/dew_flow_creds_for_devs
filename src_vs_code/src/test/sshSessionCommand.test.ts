@@ -144,7 +144,7 @@ test('F6 a request that was built by hand never becomes a remote command: the na
 
 const START_NEEDS = 'start needs session.';
 const START_ATTACH_ONLY = 'start cannot be used with sessionMode "attach-only": a reconnect never starts anything.';
-const START_SHAPE = 'start must be an object with the fields program, resume and folder only.';
+const START_SHAPE = 'start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.';
 const START_PROGRAM = 'start.program must be "claude".';
 const START_RESUME = 'start.resume must be a session id: 8-4-4-4-12 hexadecimal digits.';
 const START_FOLDER = 'start.folder must be an absolute path on the host: it starts with "/", has 1 to 1024 characters, and uses only letters, digits, spaces and these characters: / . _ - + @';
@@ -243,7 +243,7 @@ test('start.folder: the payloads of the review are refused with the sentence of 
   }
 });
 
-test('start is an object with the three known fields and no other', () => {
+test('start is an object with the known fields and no other', () => {
   const notObjects: readonly unknown[] = [null, 'claude', 7, true, [], [{ program: 'claude' }]];
   for (const start of notObjects) {
     assert.deepEqual(parseSessionRequest('work', undefined, start), { ok: false, error: START_SHAPE }, JSON.stringify(start));
@@ -268,16 +268,82 @@ test('the older refusals are still said first: the name, then the mode, then sta
   assert.deepEqual(parseSessionRequest('work', undefined, { program: 'claude', resume: 'x', folder: 'x' }), { ok: false, error: START_RESUME });
 });
 
-test('the remote command with start is fixed text, the checked name, the checked id and the folder in single quotes', () => {
+/** `-- /bin/sh -c '…'`: what runs `line` through the account's login shell (PLAN_session_start_login_shell.md D1). No quote of its own in `line`. */
+const throughLogin = (line: string): string => `-- /bin/sh -c 'exec ${'$'}{SHELL:-sh} -l -c '\\''${line}'\\'''`;
+
+test('the remote command with start runs claude through the login shell, so that ~/.profile sets PATH', () => {
   const base = { session: 'work', mode: 'create-or-attach' } as const;
-  assert.equal(sessionRemoteCommand({ ...base, start: { program: 'claude' } }), 'tmux new-session -A -s work -- claude');
-  assert.equal(sessionRemoteCommand({ ...base, start: { program: 'claude', resume: ID } }), `tmux new-session -A -s work -- claude --resume ${ID}`);
-  assert.equal(sessionRemoteCommand({ ...base, start: { program: 'claude', folder: '/srv/my app' } }), "tmux new-session -A -s work -c '/srv/my app' -- claude");
+  const command = (start: Record<string, unknown>): string => sessionRemoteCommand({ ...base, start: { program: 'claude', ...start } });
+
+  assert.equal(command({}), `tmux new-session -A -s work ${throughLogin('exec claude')}`);
+  assert.equal(command({ resume: ID }), `tmux new-session -A -s work ${throughLogin(`exec claude --resume ${ID}`)}`);
+  assert.equal(command({ folder: '/srv/my app' }), `tmux new-session -A -s work -c '/srv/my app' ${throughLogin('exec claude')}`);
+  assert.equal(command({ sessionId: ID, name: 'work-1', folder: '/srv/x' }), `tmux new-session -A -s work -c '/srv/x' ${throughLogin(`exec claude --session-id ${ID} --name work-1`)}`);
+  assert.equal(command({ resume: ID, name: 'n' }), `tmux new-session -A -s work ${throughLogin(`exec claude --resume ${ID} --name n`)}`);
+  assert.equal(command({ name: 'n' }), `tmux new-session -A -s work ${throughLogin('exec claude --name n')}`);
   assert.equal(
-    sessionRemoteCommand({ ...base, start: { program: 'claude', resume: ID, folder: '/srv/x' } }),
-    `tmux new-session -A -s work -c '/srv/x' -- claude --resume ${ID}`,
+    command({ sessionId: ID, resumeIfSaved: true, name: 'n' }),
+    `tmux new-session -A -s work ${throughLogin(`claude --resume ${ID} --name n || exec claude --session-id ${ID} --name n`)}`,
   );
   assert.equal(sessionRemoteCommand(base), 'tmux new-session -A -s work', 'a call without start is the command it always was');
+});
+
+test('the whole command, written out once, byte for byte', () => {
+  const command = sessionRemoteCommand({ session: 'work', mode: 'create-or-attach', start: { program: 'claude', sessionId: ID, name: 'work', folder: '/srv/app' } });
+
+  assert.equal(command, "tmux new-session -A -s work -c '/srv/app' -- /bin/sh -c 'exec ${SHELL:-sh} -l -c '\\''exec claude --session-id 123e4567-e89b-12d3-a456-426614174000 --name work'\\'''");
+});
+
+// ---- name, sessionId, resumeIfSaved (PLAN_session_start_login_shell.md D3) ----------------------------------------------------------------
+
+const START_NAME = 'start.name must be 1 to 64 characters: letters, digits, "_" and "-", and it must not start with "-".';
+const START_SESSION_ID = 'start.sessionId must be a session id: 8-4-4-4-12 hexadecimal digits.';
+const START_IF_SAVED = 'start.resumeIfSaved must be true or false.';
+const START_IF_SAVED_NEEDS = 'start.resumeIfSaved needs start.sessionId.';
+const START_BOTH = 'start takes resume or sessionId, not both.';
+
+const refusalOf = (start: Record<string, unknown>): string => {
+  const parsed = parseSessionRequest('work', undefined, { program: 'claude', ...start });
+  return parsed.ok ? '' : parsed.error;
+};
+const startFrom = (start: Record<string, unknown>): unknown => {
+  const parsed = parseSessionRequest('work', undefined, { program: 'claude', ...start });
+  return parsed.ok ? parsed.request?.start : parsed.error;
+};
+
+test('start.name has the alphabet and the length of a session name', () => {
+  for (const name of ['a', 'work-1', '_x', 'Z'.repeat(64)]) {
+    assert.deepEqual(startFrom({ name }), { program: 'claude', name }, name);
+  }
+  for (const name of ['', '-x', 'a b', "a'b", 'a;b', '$(id)', 'a\n', 'a'.repeat(65), 'caf\u00e9', null, 7, ['a']]) {
+    assert.equal(refusalOf({ name }), START_NAME, JSON.stringify(name));
+  }
+});
+
+test('start.sessionId is one canonical id, sent in lower case; with resume it is refused', () => {
+  assert.deepEqual(startFrom({ sessionId: ID.toUpperCase() }), { program: 'claude', sessionId: ID });
+  for (const sessionId of ['', 'x', `${ID}\n`, `${ID};id`, ID.replace(/-/g, ''), null, 7]) {
+    assert.equal(refusalOf({ sessionId }), START_SESSION_ID, JSON.stringify(sessionId));
+  }
+  assert.equal(refusalOf({ resume: ID, sessionId: ID }), START_BOTH);
+  assert.deepEqual(startFrom({ resume: ID, name: 'n' }), { program: 'claude', resume: ID, name: 'n' }, 'name may stand beside resume');
+});
+
+test('start.resumeIfSaved is a boolean that needs sessionId; false is the same as not sent', () => {
+  assert.deepEqual(startFrom({ sessionId: ID, resumeIfSaved: true }), { program: 'claude', sessionId: ID, resumeIfSaved: true });
+  assert.deepEqual(startFrom({ sessionId: ID, resumeIfSaved: false }), { program: 'claude', sessionId: ID });
+  for (const resumeIfSaved of ['true', 1, null, {}]) {
+    assert.equal(refusalOf({ sessionId: ID, resumeIfSaved }), START_IF_SAVED, JSON.stringify(resumeIfSaved));
+  }
+  assert.equal(refusalOf({ resumeIfSaved: true }), START_IF_SAVED_NEEDS);
+  assert.equal(refusalOf({ resume: ID, resumeIfSaved: true }), START_IF_SAVED_NEEDS);
+});
+
+test('the new fields are judged after the folder, in the order name, sessionId, resumeIfSaved, both ids', () => {
+  assert.equal(refusalOf({ folder: 'x', name: '-' }), START_FOLDER);
+  assert.equal(refusalOf({ name: '-', sessionId: 'x' }), START_NAME);
+  assert.equal(refusalOf({ sessionId: 'x', resumeIfSaved: 'x' }), START_SESSION_ID);
+  assert.equal(refusalOf({ resume: ID, sessionId: ID, resumeIfSaved: 'x' }), START_IF_SAVED);
 });
 
 test('a Windows client is given no double quote by the remote command of start', () => {
@@ -297,6 +363,13 @@ test('a start that was built by hand never becomes a remote command: the program
     { program: 'claude', folder: '-x' },
     { program: 'claude', folder: '/tmp/a\nb' },
     { program: 'claude', args: ['--x'] },
+    { program: 'claude', name: "a'b" },
+    { program: 'claude', name: '-x' },
+    { program: 'claude', sessionId: 'x' },
+    { program: 'claude', sessionId: ID.toUpperCase() },
+    { program: 'claude', resume: ID, sessionId: ID },
+    { program: 'claude', resumeIfSaved: true },
+    { program: 'claude', sessionId: ID, resumeIfSaved: false },
     null,
     'claude',
   ];

@@ -159,7 +159,7 @@ const post = (route: string, body: (sent: string) => Record<string, unknown>) =>
 const HIDDEN_ENTRY_IDS: readonly string[] = Object.values(HIDDEN.entries);
 const HIDDEN_FOLDER_IDS: readonly string[] = Object.values(HIDDEN.folders);
 
-/** Each of the eight actions of the contract, and ONE verb that is not in its list. */
+/** Each of the nine actions of the contract, and ONE verb that is not in its list. */
 function useRows(): Row[] {
   const verbs = [...CONTRACT.mcpActions, 'frobnicate'];
   return verbs.map((verb) => ({
@@ -349,13 +349,13 @@ test('the list check (row L1): the two list bodies hold no hidden name and no hi
 test('completeness 1: every route of the contract has a row or a written reason, and the contract holds no route that nobody has seen', () => {
   assert.deepEqual(unnamedRoutes(CONTRACT, TABLE_PATHS), [], 'a route of contract/broker-v1.json has no row in part A');
   assert.deepEqual(strayRoutes(CONTRACT), []);
-  assert.equal(contractRoutes(CONTRACT).length, 35, 'the contract names 35 routes today');
+  assert.equal(contractRoutes(CONTRACT).length, 36, 'the contract names 36 routes today');
 });
 
 test('completeness 3: the /v1/mcp/ routes of the contract are the /v1/mcp/ routes of the bridge table', () => {
   const mcp = (paths: readonly string[]): string[] => [...new Set(paths.filter((p) => p.startsWith('/v1/mcp/')))].sort((a, b) => a.localeCompare(b));
   assert.deepEqual(mcp(contractRoutes(CONTRACT)), mcp(BRIDGE_ROUTES.map((route) => route.path)));
-  assert.equal(mcp(contractRoutes(CONTRACT)).length, 18);
+  assert.equal(mcp(contractRoutes(CONTRACT)).length, 19);
 });
 
 test('completeness 4, controls (a) and (b): a node that the agent MAY view is named, so the file of negative assertions can fail', async () => {

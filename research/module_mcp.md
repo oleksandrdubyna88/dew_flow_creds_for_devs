@@ -18,7 +18,7 @@ none** — no response shape here has a field a secret could travel in.
 
 Three things it does, and nothing else:
 
-1. **Serve the protocol here** — eighteen tools over the broker routes, with the client's name and the caller
+1. **Serve the protocol here** — nineteen tools over the broker routes, with the client's name and the caller
    record attached to every request (`ServeHereAsync`).
 2. **Carry the session across WSL** — inside a distribution it starts `creds-mcp.exe` through interop and pumps
    stdio both ways (`WslPump`), forwarding the caller record it computed as `--caller`.
@@ -53,7 +53,8 @@ flowchart TB
 | `LifetimeTimings` (record) | `Drain` 1 s, `Deadline` 5 s |
 | `Tools`, `UseTools`, `FolderTools` | The tool catalogue: descriptions, the body each verb composes field by field, refusals passed on in the window's words. `UseTools.Rotation` (record) is a rotation's request |
 | `Windows` | Finding live windows (announcement files + health probe) and the read/post walks over them, newest first. Since 2026-10-11 both walks read through `Endpoints.ReadLive`, so an announcement whose pid is gone is never dialled; `ReadAllInAsync` / `PostInAsync` take the folder, the seam the tests point at a folder of their own |
-| `SessionRule` | The tmux session name and mode as `creds_open_terminal` takes them: the alphabet (checked character by character, because a .NET end anchor matches before a final newline), the three refusal sentences, the old-window sentence, and `Echoes` (a 200 whose body does not repeat the session is an older window's plain shell). Since the change of 2026-12-06 also `start`: the six sentences, the folder and id checks (character by character), `Normalised` (the id in lower case, what goes on the wire) and `EchoesStart` (a 200 that does not carry `start` back is a window older than `start`, which has already opened the session without Claude Code). The window checks the same rule again |
+| `SessionRule` | The tmux session name and mode as `creds_open_terminal` takes them: the alphabet (checked character by character, because a .NET end anchor matches before a final newline), the three refusal sentences, the old-window sentence, and `Echoes` (a 200 whose body does not repeat the session is an older window's plain shell). Since the change of 2026-12-06 also `start`: its sentences, the folder, id and name checks (character by character), `Normalised` (the ids in lower case, what goes on the wire), `EchoesStart` (a 200 that does not carry `start` back is a window older than `start`, which has already opened the session without Claude Code) and `IsOlderThanTheFields` (the shipped shape sentence of a window that does not know `name`, `sessionId` or `resumeIfSaved`: nothing was opened). The window checks the same rule again |
+| `StartSchema` | What `tools/list` says of `start`: the parameter is a raw JSON node, so its fields are written onto the schema the SDK made, and a client can tell what this build takes before any call |
 | `WindowForwarding` | The window that asked: `CREDS_WINDOW` read from the environment, and `--window <pid>` for the Windows half behind the same kind of `--help` probe as `--caller` |
 | `CallerSource`, `CallerForwarding` | Who is asking: the record computed from this process's environment (or forwarded from the Linux half), the client's name from the handshake, the tab title per call |
 | `ClientNaming` | An incoming message filter: names the client once, logs method names at Debug — never a body |
@@ -84,8 +85,13 @@ flowchart TB
   call, byte for byte. With `start` (a `JsonNode`, so that the rule and not the SDK refuses a start that is no object) the body also carries `start`
   in its normalised form, and a 200 without the same `start` in it is `OldWindowStartError`. The tool's description (plan §6.5) is part of `contract/mcp-tools-v1.json`; it says that a name cannot begin with `-`, and that
   `opened` means the editor created the terminal, not that ssh started, connected or that tmux attached (a launch failure shows in that terminal; a later failure closes the tab with ssh's exit code).
-- **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a call with `session` only
-  (`UseTools.WindowFor`), `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps
+- **Ending a session.** `creds_end_session` takes `entry` and `session` (the same name rule, refused before any post) and posts to the action
+  `endSession`. The window's `outcome` is passed on as it came; a consent that was not given (`consent_timeout`, or `denied` with the window's own
+  sentence `GrantNotAllowed`, held to `GRANT_NOT_ALLOWED` of the extension by a test) is the outcome `declined`; any other refusal is the error it
+  is, with the word that a window older than the tool may be the reason. A 200 that does not repeat the session is a failure that says the session
+  may or may not have ended.
+- **The window that asked** (S6). The extension sets `CREDS_WINDOW=<its pid>` in its window's terminals. For a terminal call with `session`
+  (`UseTools.WindowFor`) and for `creds_end_session` only, `Windows.PostInAsync` puts the live announced window with that pid first (`Endpoints.Preferred`) and keeps
   the others in their order; `creds_list` and every other call walk as before. A missing, dead or malformed value (`Endpoints.WindowFrom`
   reads plain digits only) gives today's order, and the choice is no permission: a window that does not hold the entry answers
   `not_found` and the walk goes on. In WSL the Linux half reads the variable from its own environment and passes `--window <pid>` after one

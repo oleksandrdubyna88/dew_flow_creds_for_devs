@@ -113,15 +113,20 @@ internal static class UseTools
 
             `start` (optional) says what a NEW session runs. It is accepted only with `session`, and
             never with `sessionMode: "attach-only"`: a reconnect starts nothing. It is an object:
-            `program` is "claude" (the only program, required), `resume` (optional) is a Claude Code session id
-            of 8-4-4-4-12 hexadecimal digits, and `folder` (optional) is an absolute path on the host of at most
-            1024 letters, digits, spaces and the characters / . _ - + @. The terminal then runs
-            `tmux new-session -A -s <session> -c <folder> -- claude [--resume <resume>]`:
-            a new session starts Claude Code, and an existing session is only attached
-            (`start` does nothing then). When Claude Code is not installed on the host, the new session
-            ends at once and the tab closes. The answer echoes `start` as the window understood it.
-            A window older than `start` opens the session without Claude Code, and the call says so.
-            The person's approval shows what will start.
+            `program` is "claude" (the only program, required). The rest are optional: `resume` is the id of a Claude Code
+            conversation to resume (8-4-4-4-12 hexadecimal digits); `sessionId` is the id a new conversation gets
+            (`--session-id`), not together with `resume`; `resumeIfSaved: true`, with `sessionId`, resumes that conversation
+            when it was saved and otherwise starts a new one with that id; `name` (the alphabet of `session`) is the name
+            Claude Code shows for it (`--name`), with or without `resume`; `folder` is an absolute path on the host of at
+            most 1024 letters, digits, spaces and the characters / . _ - + @. The terminal then runs
+            `tmux new-session -A -s <session> [-c <folder>] --` followed by `claude` with those options, started through
+            the account's login shell so that `~/.profile` sets PATH. So a new session starts Claude Code, and
+            an existing session is only attached: `start` does nothing then, and an echoed `sessionId` or `name` is not
+            proof that Claude got it. When Claude Code is not installed on the host, the new session ends at once and the
+            tab closes.
+            The answer echoes `start` as the window understood it. A window older than `start` opens the session without
+            Claude Code; a window older than `name`, `sessionId` and `resumeIfSaved` opens nothing; the call says so.
+            The person's approval shows what will start. To end a session, use creds_end_session.
 
             The answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the
             tab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window
@@ -130,6 +135,23 @@ internal static class UseTools
 
             `opened` means the editor created the terminal. It does not mean that ssh started, that ssh connected or that tmux attached.
             A launch failure shows in that terminal; a later failure closes the tab with ssh's exit code.
+            """),
+        new(
+            "creds_end_session",
+            "endSession",
+            "End a tmux session on a host",
+            """
+            End one tmux session on an SSH host: every program running in it stops, and unsaved work in them is lost. Give the
+            entry's `id` from creds_list and the `session` name (1 to 64 letters, digits, "_" or "-", not beginning with "-").
+            The window runs `tmux kill-session` for exactly that name over ssh. No terminal opens, and a tab attached to the
+            session closes. Use it for a session you or the person no longer need. The person approves it when this entry's
+            consent setting asks, and the dialog names the session.
+
+            The answer is `session`, `outcome`, `exitCode` and, except for "ended", a `reason`. `outcome` is "ended";
+            "not_there" (no session of that name, or no tmux server); "declined" (the person said no, or nobody answered);
+            "unreachable" (ssh could not connect, or there was no answer in time, and then the session may or may not have
+            ended); or "failed" (tmux is not on the host, or could not end it: the session may still be running). A switch
+            that is off, or an entry that is not served, is an error instead.
             """),
         new(
             "creds_vpn_up",
@@ -367,6 +389,64 @@ internal static class UseTools
     }
 
     /// <summary>
+    /// <c>creds_end_session</c>: the body is the entry and the session, the answer is the window's outcome, and a consent that was not
+    /// given is the outcome <c>declined</c>. No terminal opens; the caller's own window is asked first, as for a session.
+    /// </summary>
+    internal static async Task<string> EndSessionAsync(
+        BrokerContract contract,
+        UseTool tool,
+        CallerRecord caller,
+        string entryId,
+        string? session,
+        CancellationToken ct = default,
+        int? window = null)
+    {
+        if (string.IsNullOrWhiteSpace(entryId))
+        {
+            return Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
+        }
+
+        if (session is null || !SessionRule.IsName(session))
+        {
+            return Failure(SessionRule.BadName, HintFor("invalid_request"));
+        }
+
+        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), EndSessionBody(contract, caller, entryId, session), ct, window);
+        return reply is null ? NoWindowFailure() : EndSessionAnswer(reply, session);
+    }
+
+    /// <summary>The body of an end call: the entry, the session, the caller. Its own method so the set of keys is a unit test.</summary>
+    internal static string EndSessionBody(BrokerContract contract, CallerRecord caller, string entryId, string session) =>
+        Bodies.Compose([new KeyValuePair<string, string>("entry", entryId), new KeyValuePair<string, string>("session", session)], caller, contract);
+
+    /// <summary>
+    /// The window's outcome as it came; a consent that was not given as the outcome <c>declined</c>; any other refusal as the error it is,
+    /// with the word that the window may be older when the refusal is one an older window gives an action it does not know.
+    /// </summary>
+    internal static string EndSessionAnswer(BrokerReply reply, string session)
+    {
+        if (reply.Status == 200)
+        {
+            return SessionRule.Echoes(reply.Body, session)
+                ? reply.Body
+                : Failure("The window did not say what became of the session; it may or may not have ended.", HintFor(null));
+        }
+
+        var error = ErrorOf(reply);
+        if (error?.Code == "consent_timeout" || (error?.Code == "denied" && error.Message == SessionRule.GrantNotAllowed))
+        {
+            return new JsonObject { ["session"] = session, ["outcome"] = "declined", ["reason"] = error.Message }.ToJsonString();
+        }
+
+        return error?.Code is "denied" or "not_supported"
+            ? Failure(error.Message ?? "The window refused the call.", $"{HintFor(error.Code)} {MayBeOlder}")
+            : Refused(reply);
+    }
+
+    private const string MayBeOlder =
+        "If the entry is already open for use, that window's CredsForDevs may be older than creds_end_session: ask the person to update the extension.";
+
+    /// <summary>
     /// The answer to a terminal call: a refusal in the window's words, an old window's plain shell named as one, a window that knows
     /// <c>session</c> and not <c>start</c> named as one, or the window's own body.
     /// </summary>
@@ -374,7 +454,9 @@ internal static class UseTools
     {
         if (reply.Status != 200)
         {
-            return Refused(reply);
+            return SessionRule.IsOlderThanTheFields(ErrorOf(reply)?.Message, start)
+                ? Failure(SessionRule.OldWindowFieldsError, SessionRule.OldWindowFieldsHint)
+                : Refused(reply);
         }
 
         if (session is not null && !SessionRule.Echoes(reply.Body, session))
@@ -615,12 +697,14 @@ internal static class UseTools
     /// </remarks>
     internal static string Refused(BrokerReply reply)
     {
-        var envelope = Windows.Parse(reply.Body, McpJsonContext.Default.BrokerErrorEnvelope);
-        var message = envelope?.Error?.Message;
+        var error = ErrorOf(reply);
         return Failure(
-            message is { Length: > 0 } ? message : $"The window refused the call (HTTP {reply.Status}).",
-            HintFor(envelope?.Error?.Code));
+            error?.Message is { Length: > 0 } message ? message : $"The window refused the call (HTTP {reply.Status}).",
+            HintFor(error?.Code));
     }
+
+    /// <summary>The code and the message of a refusal, or null when the body holds none.</summary>
+    private static BrokerErrorDetail? ErrorOf(BrokerReply reply) => Windows.Parse(reply.Body, McpJsonContext.Default.BrokerErrorEnvelope)?.Error;
 
     /// <summary>What to do about it — one sentence per refusal a person can actually act on.</summary>
     private static string HintFor(string? code) =>

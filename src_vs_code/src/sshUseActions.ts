@@ -6,6 +6,7 @@ import {
   ErrorCode,
   ExecResponseBody,
   TerminalResponseBody,
+  EndSessionResponseBody,
   TerminalWindow,
   clampExecTimeout,
   errorBody,
@@ -29,6 +30,7 @@ import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
 import { SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
+import { END_SESSION_TIMEOUT_MS, endSessionAnswer, endSessionCommand, endSessionNameOf, endSessionSummary } from './sshEndSession';
 import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
 import { WslRelayManager } from './wslRelayManager';
 import { EntityMetadata } from './types';
@@ -37,8 +39,8 @@ import { SecondEntry, agentRefusal } from './agentNaming';
 import { agentMayView } from './mcpEntries';
 
 /**
- * The two things an agent may do with an SSH grant: run a command, or open the
- * interactive terminal for the human. Registered into the use-action registry,
+ * The things an agent may do with an SSH grant: run a command, open the
+ * interactive terminal for the human, or end a tmux session. Registered into the use-action registry,
  * which is what a `db` or `vpn` kind will plug into later without the broker
  * learning anything new.
  *
@@ -445,16 +447,8 @@ export function sshExecAction(deps: SshUseDeps): UseAction {
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
-      const unusable = refusedBeforeSlot(deps, ctx, entity);
-      if (unusable !== undefined) {
-        return unusable;
-      }
-      const release = deps.acquireExecSlot();
-      if (release === undefined) {
-        return fail('too_many_requests', 'Too many SSH commands are already running.');
-      }
-      try {
-        return await execOverSsh(deps)(ctx, {
+      return inExecSlot(deps, ctx, entity, () =>
+        execOverSsh(deps)(ctx, {
           ssh: entity,
           // The chain is resolved AFTER the credential, as it always was for `ssh:exec`.
           jump: () => resolveJumpHops(entity, (id) => deps.storage.getNode(ctx.accountId, id)?.details),
@@ -463,12 +457,82 @@ export function sshExecAction(deps: SshUseDeps): UseAction {
           // The shipped road keeps today's argv and environment: the person's own agent may still be forwarded here. The plan that turns this to
           // `true` is todo/PLAN_ssh_exec_own_agent_forwarding.md; it needs the owner, because a person may rely on it today (parent D17).
           ownAgentOnly: false,
-        });
-      } finally {
-        release();
-      }
+        }),
+      );
     },
   };
+}
+
+/** One ssh run for an agent: the refusals that come before a slot, then the slot, released whatever `work` does. */
+async function inExecSlot(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, work: () => Promise<UseActionResult>): Promise<UseActionResult> {
+  const unusable = refusedBeforeSlot(deps, ctx, entity);
+  if (unusable !== undefined) {
+    return unusable;
+  }
+  const release = deps.acquireExecSlot();
+  if (release === undefined) {
+    return fail('too_many_requests', 'Too many SSH commands are already running.');
+  }
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/**
+ * `creds_end_session`: one tmux session of the entry's host ended (PLAN_session_start_login_shell.md D4). Its own action, so that an
+ * older window refuses it instead of reading it as a terminal to open. No terminal opens, and the agent is not forwarded.
+ */
+export function sshEndSessionAction(deps: SshUseDeps): UseAction {
+  return {
+    kind: 'ssh',
+    action: 'endSession',
+    mutatesSecrets: false,
+    asksAfterConsent: false,
+    verb: 'end a tmux session on',
+    describeOutcome(result) {
+      return (result.body as EndSessionResponseBody).outcome;
+    },
+    validate(body) {
+      const named = endSessionNameOf(body);
+      return named.ok ? { ok: true } : { ok: false, message: named.error };
+    },
+    summarize(body) {
+      const named = endSessionNameOf(body);
+      return named.ok ? endSessionSummary(named.session) : '';
+    },
+    async run(ctx, body): Promise<UseActionResult> {
+      const named = endSessionNameOf(body);
+      if (!named.ok) {
+        return fail('invalid_request', named.error);
+      }
+      const entity = entityFor(deps, ctx);
+      if (entity === undefined) {
+        return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
+      }
+      return inExecSlot(deps, ctx, entity, () => endOverSsh(deps, ctx, { ...entity, agentForward: false }, named.session));
+    },
+  };
+}
+
+/** The one command of an end call, and its answer. A road that never ran ssh answers its own refusal. */
+async function endOverSsh(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, session: string): Promise<UseActionResult> {
+  const ran = await execOverSsh(deps)(ctx, {
+    ssh: entity,
+    jump: () => resolveJumpHops(entity, (id) => deps.storage.getNode(ctx.accountId, id)?.details),
+    remoteCommand: endSessionCommand(session),
+    timeoutMs: END_SESSION_TIMEOUT_MS,
+    ownAgentOnly: false,
+  });
+  if (ran.status !== 200) {
+    return ran;
+  }
+  const answer = endSessionAnswer(session, ran.body as ExecResponseBody);
+  if (answer.outcome === 'ended') {
+    void vscode.window.showInformationMessage(`Claude Code ended the tmux session "${session}" of "${ctx.entityName}".`);
+  }
+  return { status: 200, body: answer };
 }
 
 export function sshTerminalAction(deps: SshUseDeps): UseAction {

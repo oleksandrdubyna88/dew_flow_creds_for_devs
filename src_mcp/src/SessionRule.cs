@@ -31,7 +31,23 @@ internal static class SessionRule
 
     internal const string StartNeedsSession = "start needs session.";
     internal const string StartAttachOnly = "start cannot be used with sessionMode \"attach-only\": a reconnect never starts anything.";
-    internal const string StartBadShape = "start must be an object with the fields program, resume and folder only.";
+    internal const string StartBadShape = "start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.";
+    internal const string StartBadName = "start.name must be 1 to 64 characters: letters, digits, \"_\" and \"-\", and it must not start with \"-\".";
+    internal const string StartBadSessionId = "start.sessionId must be a session id: 8-4-4-4-12 hexadecimal digits.";
+    internal const string StartBadResumeIfSaved = "start.resumeIfSaved must be true or false.";
+    internal const string StartResumeIfSavedNeedsId = "start.resumeIfSaved needs start.sessionId.";
+    internal const string StartBothIds = "start takes resume or sessionId, not both.";
+
+    /// <summary>What a window of 1.28.0 answers to a field of <c>start</c> it does not know, as it shipped.</summary>
+    private const string ShippedShape = "start must be an object with the fields program, resume and folder only.";
+
+    internal const string OldWindowFieldsError =
+        "Nothing was opened: that window's CredsForDevs is older than the start fields name, sessionId and resumeIfSaved.";
+
+    internal const string OldWindowFieldsHint = "Ask the person to update the CredsForDevs extension, then call again, or call without those fields.";
+
+    /// <summary>What the window says when the person did not allow a call (<c>GRANT_NOT_ALLOWED</c> of <c>brokerRequests.ts</c>; a test holds the two together).</summary>
+    internal const string GrantNotAllowed = "The human did not allow this grant.";
     internal const string StartBadProgram = "start.program must be \"claude\".";
     internal const string StartBadResume = "start.resume must be a session id: 8-4-4-4-12 hexadecimal digits.";
     internal const string StartBadFolder =
@@ -48,7 +64,19 @@ internal static class SessionRule
 
     private const string FolderKey = "folder";
 
+    private const string NameKey = "name";
+
+    private const string SessionIdKey = "sessionId";
+
+    private const string ResumeIfSavedKey = "resumeIfSaved";
+
     private const string ClaudeProgram = "claude";
+
+    /// <summary>The fields only a window newer than 1.28.0 knows.</summary>
+    private static readonly string[] NewKeys = [NameKey, SessionIdKey, ResumeIfSavedKey];
+
+    /// <summary>The fields of <c>start</c>, in the order of the window's own list and of the tool's schema.</summary>
+    private static readonly string[] Keys = [ProgramKey, ResumeKey, FolderKey, .. NewKeys];
 
     internal const string OldWindowHint = "Ask the person to update the CredsForDevs extension and to close that terminal, then call again.";
 
@@ -92,30 +120,44 @@ internal static class SessionRule
             return StartAttachOnly;
         }
 
-        return start is JsonObject fields && fields.All(pair => pair.Key is ProgramKey or ResumeKey or FolderKey) ? FieldsRefusal(fields) : StartBadShape;
+        return start is JsonObject fields && fields.All(pair => Keys.Contains(pair.Key, StringComparer.Ordinal)) ? FieldsRefusal(fields) : StartBadShape;
     }
 
-    private static string? FieldsRefusal(JsonObject fields)
+    /// <summary>Each field on its own, in the window's order, then the fields against each other.</summary>
+    private static string? FieldsRefusal(JsonObject fields) =>
+        TextOf(fields, ProgramKey) != ClaudeProgram
+            ? StartBadProgram
+            : SentRefusal(fields, ResumeKey, IsId, StartBadResume)
+                ?? SentRefusal(fields, FolderKey, IsFolder, StartBadFolder)
+                ?? SentRefusal(fields, NameKey, IsName, StartBadName)
+                ?? SentRefusal(fields, SessionIdKey, IsId, StartBadSessionId)
+                ?? (fields.ContainsKey(ResumeIfSavedKey) && FlagOf(fields, ResumeIfSavedKey) is null ? StartBadResumeIfSaved : null)
+                ?? TogetherRefusal(fields);
+
+    /// <summary>A field that was sent (a null counts as sent and wrong) must be text that passes its test.</summary>
+    private static string? SentRefusal(JsonObject fields, string key, Func<string?, bool> passes, string sentence) =>
+        !fields.ContainsKey(key) || passes(TextOf(fields, key)) ? null : sentence;
+
+    private static string? TogetherRefusal(JsonObject fields)
     {
-        if (TextOf(fields, ProgramKey) != ClaudeProgram)
+        if (FlagOf(fields, ResumeIfSavedKey) is true && !fields.ContainsKey(SessionIdKey))
         {
-            return StartBadProgram;
+            return StartResumeIfSavedNeedsId;
         }
 
-        if (fields.ContainsKey(ResumeKey) && !IsResumeId(TextOf(fields, ResumeKey)))
-        {
-            return StartBadResume;
-        }
-
-        return fields.ContainsKey(FolderKey) && !IsFolder(TextOf(fields, FolderKey)) ? StartBadFolder : null;
+        return fields.ContainsKey(ResumeKey) && fields.ContainsKey(SessionIdKey) ? StartBothIds : null;
     }
+
+    /// <summary>The flag of a field, or null when it is missing, null, or not a boolean.</summary>
+    private static bool? FlagOf(JsonObject fields, string key) =>
+        fields.TryGetPropertyValue(key, out var node) && node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 
     /// <summary>The text of a field, or null when it is missing, null, or not text.</summary>
     private static string? TextOf(JsonObject fields, string key) =>
         fields.TryGetPropertyValue(key, out var node) && node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     /// <summary>8-4-4-4-12 hexadecimal digits, ASCII only.</summary>
-    private static bool IsResumeId(string? text) =>
+    private static bool IsId(string? text) =>
         text is { Length: 36 }
         && text.Select((c, i) => i is 8 or 13 or 18 or 23 ? c == '-' : char.IsAsciiHexDigit(c)).All(ok => ok);
 
@@ -124,8 +166,8 @@ internal static class SessionRule
         text is { Length: >= 1 and <= FolderMax } && text[0] == '/' && text.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '_' or '+' or '@' or '/' or '-');
 
     /// <summary>
-    /// The start as it goes on the wire and as the window must echo it: the program, the id in lower case, the folder, each only when it was sent.
-    /// Call only after <see cref="Refusal"/> passed.
+    /// The start as it goes on the wire and as the window must echo it: the program, the ids in lower case, the other fields as sent, each
+    /// only when it was sent, and <c>resumeIfSaved</c> only when it is true. Call only after <see cref="Refusal"/> passed.
     /// </summary>
     internal static JsonObject? Normalised(JsonNode? start)
     {
@@ -135,21 +177,31 @@ internal static class SessionRule
         }
 
         var wire = new JsonObject { [ProgramKey] = ClaudeProgram };
-        if (TextOf(fields, ResumeKey) is { } resume)
+        foreach (var key in Keys.Where(key => key != ProgramKey))
         {
-            wire[ResumeKey] = resume.ToLowerInvariant();
+            if (TextOf(fields, key) is { } text)
+            {
+                wire[key] = key is ResumeKey or SessionIdKey ? text.ToLowerInvariant() : text;
+            }
         }
 
-        if (TextOf(fields, FolderKey) is { } folder)
+        if (FlagOf(fields, ResumeIfSavedKey) is true)
         {
-            wire[FolderKey] = folder;
+            wire[ResumeIfSavedKey] = true;
         }
 
         return wire;
     }
 
-    private static bool IsName(string text) =>
-        text.Length is >= 1 and <= NameMax
+    /// <summary>
+    /// Whether a refusal is the one of a window that does not know a field this call sent: 1.28.0 refuses it by its own shape sentence,
+    /// before anything opens.
+    /// </summary>
+    internal static bool IsOlderThanTheFields(string? message, JsonNode? start) =>
+        message == ShippedShape && start is JsonObject fields && NewKeys.Any(fields.ContainsKey);
+
+    internal static bool IsName(string? text) =>
+        text is { Length: >= 1 and <= NameMax }
         && text[0] != '-'
         && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
@@ -185,16 +237,11 @@ internal static class SessionRule
             using var doc = JsonDocument.Parse(body);
             return doc.RootElement.ValueKind == JsonValueKind.Object
                 && doc.RootElement.TryGetProperty("start", out var echoed)
-                && echoed.ValueKind == JsonValueKind.Object
-                && SameFields(echoed, sent);
+                && JsonNode.DeepEquals(JsonNode.Parse(echoed.GetRawText()), sent);
         }
         catch (JsonException)
         {
             return false;
         }
     }
-
-    private static bool SameFields(JsonElement echoed, JsonObject sent) =>
-        echoed.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(sent.Select(p => p.Key).Order())
-        && sent.All(pair => echoed.GetProperty(pair.Key) is { ValueKind: JsonValueKind.String } text && text.GetString() == pair.Value!.GetValue<string>());
 }

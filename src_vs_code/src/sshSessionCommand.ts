@@ -15,15 +15,22 @@
  * (built by hand, or changed after it was checked) must not reach a remote shell.</p>
  */
 
-import { SessionStart, isSessionStart, startOf, startRefusal, startWords } from './sshSessionStart';
+import { SESSION_NAME_MAX, SessionStart, isSessionName, isSessionStart, startOf, startRefusal, startWords } from './sshSessionStart';
 
 export {
+  SESSION_NAME_MAX,
   SESSION_START_ATTACH_ONLY_SENTENCE,
   SESSION_START_BAD_FOLDER_SENTENCE,
+  SESSION_START_BAD_NAME_SENTENCE,
   SESSION_START_BAD_PROGRAM_SENTENCE,
+  SESSION_START_BAD_RESUME_IF_SAVED_SENTENCE,
   SESSION_START_BAD_RESUME_SENTENCE,
+  SESSION_START_BAD_SESSION_ID_SENTENCE,
   SESSION_START_BAD_SHAPE_SENTENCE,
+  SESSION_START_BOTH_IDS_SENTENCE,
   SESSION_START_NEEDS_SESSION_SENTENCE,
+  SESSION_START_RESUME_IF_SAVED_NEEDS_ID_SENTENCE,
+  isSessionName,
 } from './sshSessionStart';
 export type { SessionStart } from './sshSessionStart';
 
@@ -42,11 +49,6 @@ export interface SessionRequest {
   readonly start?: SessionStart;
 }
 
-
-/** The longest name, and the one pattern: 1 to 64 characters, the first not a `-`. */
-export const SESSION_NAME_MAX = 64;
-const SESSION_NAME = /^\w[\w-]{0,63}$/;
-
 export const SESSION_BAD_NAME_SENTENCE =
   `session must be 1 to ${SESSION_NAME_MAX} characters: letters, digits, "_" and "-", and it must not start with "-".`;
 export const SESSION_BAD_MODE_SENTENCE = 'sessionMode must be "create-or-attach" or "attach-only".';
@@ -55,11 +57,6 @@ export const SESSION_MODE_NEEDS_SESSION_SENTENCE = 'sessionMode needs session.';
 export type SessionParse =
   | { readonly ok: true; readonly request: SessionRequest | undefined }
   | { readonly ok: false; readonly error: string };
-
-/** True for a text of the alphabet and the length: the one test of a name, used by the parse and again by the remote command. */
-export function isSessionName(value: unknown): value is string {
-  return typeof value === 'string' && SESSION_NAME.test(value);
-}
 
 function isSessionMode(value: unknown): value is SessionMode {
   return typeof value === 'string' && (SESSION_MODES as readonly string[]).includes(value);

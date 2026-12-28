@@ -199,6 +199,14 @@
     "status": 400,
     "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"Body must be a JSON object with an \\\"entry\\\" id.\"}}"
   },
+  "port POST /v1/mcp/use/endSession": {
+    "status": 400,
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"Body must be a JSON object with an \\\"entry\\\" id.\"}}"
+  },
+  "socket POST /v1/mcp/use/endSession": {
+    "status": 400,
+    "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"Body must be a JSON object with an \\\"entry\\\" id.\"}}"
+  },
   "port POST /v1/mcp/folder/create": {
     "status": 400,
     "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"Body must be a JSON object with a \\\"name\\\" for the new folder.\"}}"

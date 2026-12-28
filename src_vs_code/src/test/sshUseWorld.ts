@@ -70,6 +70,8 @@ export interface Parts {
   credentialThrows?: boolean;
   /** The journal will not take a line: `deps.note` throws (X3). */
   noteThrows?: boolean;
+  /** How the one ssh of the run ends; absent: exit 0 with `ok` on stdout. */
+  ran?: { exitCode: number | null; stderr?: string; timedOut?: boolean };
   /** What the window says about the session terminal it got, when a session call opens one: the stand-in reports it through `onSessionTerminal`. */
   landed?: { reused: boolean; label: string };
 }
@@ -137,7 +139,7 @@ function mocks(parts: Parts, storageDir: string, log: Log): Record<string, unkno
         log.runs.push({ argv, program: o.program, env: o.env, timeoutMs: o.timeoutMs });
         return parts.runFails === true
           ? Promise.reject(new Error('ssh is not installed'))
-          : Promise.resolve({ exitCode: 0, stdout: 'ok\n', stderr: '', timedOut: false });
+          : Promise.resolve({ exitCode: 0, stdout: 'ok\n', stderr: '', timedOut: false, ...parts.ran });
       },
     },
     './sshConnect': {

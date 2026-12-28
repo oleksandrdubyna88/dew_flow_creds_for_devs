@@ -472,6 +472,7 @@ export function switchForAction(action: string): McpRung {
 const KNOWN_USE_ACTIONS = new Set([
   'exec',
   'terminal',
+  'endSession',
   'query',
   'run',
   'exportEnv',

@@ -144,10 +144,10 @@ test('the_colour_never_changes_a_title', () => {
 });
 
 // PLAN_open_terminal_attaches_a_session.md §6.2: the tab of a session call, and the last part of it that the answer names (§6.3).
-test('a_session_terminal_names_its_session_in_square_brackets_after_the_entry', () => {
-  assert.equal(sshTerminalTitle(entryTerminalKey('vm-1', folder('f', 'ops')), 'work'), 'Creds SSH: ops / vm-1 [work]');
+test('a_session_terminal_names_its_entry_and_its_session_and_no_folder', () => {
+  assert.equal(sshTerminalTitle(entryTerminalKey('vm-1', folder('f', 'ops')), 'work'), 'Creds SSH: vm-1 [work]');
   assert.equal(sshTerminalTitle(entryTerminalKey('vm-1', undefined), 'work'), 'Creds SSH: vm-1 [work]');
-  assert.equal(sshTerminalTitle(entryTerminalKey('x', folder('f', 'a\tb')), 'w'), `Creds SSH: ${escapeControl('a\tb')} / x [w]`);
+  assert.equal(sshTerminalTitle(entryTerminalKey('x', folder('f', 'a\tb')), 'w'), 'Creds SSH: x [w]');
 });
 
 test('a_title_without_a_session_is_the_title_it_always_was', () => {
@@ -161,8 +161,7 @@ test('the_session_label_is_the_last_part_of_the_title_and_names_no_folder', () =
   const label = sshSessionLabel('vm-1', 'work');
 
   assert.equal(label, 'vm-1 [work]');
-  assert.ok(sshTerminalTitle(key, 'work').endsWith(` / ${label}`), 'the label is what follows the folder in the tab');
-  assert.ok(sshTerminalTitle(entryTerminalKey('vm-1', undefined), 'work').endsWith(`: ${label}`), 'and what follows the prefix when there is no folder');
+  assert.equal(sshTerminalTitle(key, 'work'), `Creds SSH: ${label}`, 'the label is all that follows the prefix in the tab');
   assert.doesNotMatch(label, /secret folder/);
 });
 

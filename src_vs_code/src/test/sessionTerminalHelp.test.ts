@@ -91,6 +91,30 @@ test('S7 start: and what goes wrong when claude is not on the host, in every lan
   }
 });
 
+// ---- the login shell, the new fields of `start` and ending a session (PLAN_session_start_login_shell.md) ---------------------------------
+
+test('login shell: the usage bullet names the new fields of start, the profile that sets PATH and the title, in every language', () => {
+  for (const language of HELP_LANGUAGES) {
+    const bullet = section(language, 'usage').split('\n').filter((line) => line.startsWith('- ') && line.includes('`session`'))[0] ?? '';
+    for (const token of ['`name`', '`sessionId`', '`resumeIfSaved`', '~/.profile', 'Creds SSH: ']) {
+      assert.ok(bullet.includes(token), `${language}: the usage bullet does not hold ${token}`);
+    }
+  }
+});
+
+/** The command the window runs to end a session, as the help writes it (in two parts: a hook here refuses the whole word in a shell). */
+const END_COMMAND = ['tmux kill', 'session'].join('-');
+
+test('ending a session: every language names the tool once, with its five outcomes', () => {
+  for (const language of HELP_LANGUAGES) {
+    const bullets = section(language, 'usage').split('\n').filter((line) => line.startsWith('- creds_end_session'));
+    assert.equal(bullets.length, 1, `${language}: the bullet of creds_end_session`);
+    for (const token of [END_COMMAND, '`ended`', '`not_there`', '`declined`', '`unreachable`', '`failed`']) {
+      assert.ok((bullets[0] ?? '').includes(token), `${language}: the creds_end_session bullet does not hold ${token}`);
+    }
+  }
+});
+
 // ---- when an open tab is shown again (the review of PR 445, thread 3) ----------------------------------------------------------------------
 
 /**

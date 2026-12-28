@@ -6082,17 +6082,25 @@ flowchart LR
   with `session` and only with `create-or-attach`. `program` is the one word `claude`; `resume` is an id of 8-4-4-4-12 hexadecimal digits (upper case
   becomes lower case); `folder` is an absolute path of ASCII letters, digits, spaces and `/ . _ - + @`, 1 to 1024 characters. Nothing of it is escaped: the
   alphabet leaves out every character a shell, tmux or an option reads (`#` is a tmux format in `-c`; `'`, `"`, `$`, a backtick and a backslash are shell
-  syntax), so a login shell of any kind reads the words the same way. The command is `tmux new-session -A -s <name> [-c '<folder>'] -- claude [--resume <id>]`:
-  ssh sends it as one argument and the host's sshd gives that text to the account's shell (`$SHELL -c`), which splits it; the folder stands in single
-  quotes only because of the space, and the text has no `"`, so the Windows command-line refusal never meets it. With `-A` on a session that exists tmux
-  attaches and runs nothing (the fake `claude` of `itest:session-terminal` starts once for two opens). `sessionRemoteCommand` checks `start` again and throws
-  for a hand-built one. The consent text says that a new session starts Claude Code (with the id and the folder); the answer echoes `start`, which is how
+  syntax), so a login shell of any kind reads the words the same way. Since 2026-12-28 (plan [PLAN_session_start_login_shell.md](PLAN_session_start_login_shell.md))
+  `claude` runs **through the account's login shell**, because an ssh remote command and a tmux pane are not login shells and read no `~/.profile`,
+  where the default install of Claude Code puts itself on `PATH`: the command is
+  `tmux new-session -A -s <name> [-c '<folder>'] -- /bin/sh -c 'exec ${SHELL:-sh} -l -c '\''exec claude …'\'''` (`loginShellUnderSh` of
+  `remoteLaunch.ts`, the one quoting road; `/bin/sh` so that the words do not depend on the account's own shell). `start` also takes `name`
+  (`--name`, the alphabet of a session name, with or without `resume`), `sessionId` (`--session-id`, never with `resume`) and `resumeIfSaved: true`
+  (only with `sessionId`: `claude --resume <id> || exec claude --session-id <id>`; `--resume` fails for an id never saved and `--session-id` refuses a
+  saved one, so only a conversation that does not exist is ever created). ssh sends the command as one argument and the host's sshd gives that text to
+  the account's shell (`$SHELL -c`), which splits it; the text has no `"`, so the Windows command-line refusal never meets it. With `-A` on a session
+  that exists tmux attaches and runs nothing (the fake `claude` of `itest:session-terminal` starts once for two opens). `sessionRemoteCommand` checks
+  `start` again and throws for a hand-built one. The consent text says that a new session starts Claude Code (with the ids, the name and the folder);
+  the answer echoes `start`, which is how
   `creds-mcp` knows the window is new enough. A tab that is already open is shown and nothing is started. The person's consent setting for the entry covers a
   start as it covers a session name: `start` adds no gate.
 - **A terminal's identity is (account, entry, session)** (`sshTerminalOwners.ts`). A plain Connect never finds a session terminal and a
   session call never finds a Connect terminal; the password road never closes one. A terminal with an exit status is never reused. The
   lookup and the creation of one identity are one turn (`runOnePerIdentity`), so two overlapping calls make one terminal. The title is
-  `Creds SSH: [<folder> / ]<entry> [<session>]` (`terminalTitles.ts`, `sshTerminalTitle(key, session)`); the answer carries the last part.
+  `Creds SSH: <entry> [<session>]`, without the folder since 2026-12-28 (`terminalTitles.ts`, `sshTerminalTitle(key, session)`); a plain Connect
+  tab keeps `Creds SSH: [<folder> / ]<entry>`. The answer carries the last part.
 - **The key file is written before the terminal and is forgotten at once in three cases**: when a live terminal was reused, when none was
   made, and when the open throws. Otherwise it is forgotten when THAT terminal closes (`holdKeyUntilSshEnds`, `whenSshEnds`); a close with
   an exit code that is not 0 says so in one notice (a tab the person closed has no code and says nothing) (`sessionEndedSentence`). Every road of the call keeps what it had: the WSL relay route
@@ -6105,6 +6113,13 @@ flowchart LR
   `opened`. `opened: true` means the editor created the terminal; it does not say that ssh started or connected or that tmux attached, and a launch failure shows in that terminal (owner, 2026-12-10). No gate changed: the entry's switches, the consent memory (keyed by account, entry and rungs, **not by session**, so inside a
   "once every 12 hours" window a second session name on the same entry is not asked again) and the refusal of `terminal` on a Remote Bridge by
   route path (`bridgeAllowList.ts`) stand.
+- **Ending a session** (`creds_end_session`, action `endSession`; `sshEndSession.ts`, `sshEndSessionAction` in `sshUseActions.ts`; plan
+  [PLAN_session_start_login_shell.md](PLAN_session_start_login_shell.md)). It runs `tmux kill-session -t '=<name>'` over the same road and slot as
+  `creds_exec` (no terminal, 30 s), with the same switch, consent memory and Remote Bridge refusal as the rest of the entry's use; the dialog says that
+  every program of the session stops. The answer is `{ session, outcome, exitCode, reason? }`: `ended`; `not_there` only on tmux's own words for a
+  missing session or server; `unreachable` for ssh's 255 or no answer in time (`exitCode` null, and the session may or may not have ended);
+  `failed` otherwise (tmux not on the host: 127). It is a tool and an action of its own, not a `sessionMode`, so that a window older than it cannot
+  read the call as an open. `creds-mcp` adds `declined` for a consent that was not given.
 - **What VS Code may do with the terminal, and where it starts** (security review of 2026-12-06, F2, F4, F5). The terminal is created with
   `isTransient: true`: without it VS Code saves the launch config and the environment in the workspace storage when it closes (the askpass
   password of a password entry in plain text) and runs ssh again at the next start, without a dialog. The same flag is on every other

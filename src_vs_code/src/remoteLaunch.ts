@@ -243,6 +243,14 @@ export function loginShellCommand(inner: string): string {
 }
 
 /**
+ * `/bin/sh -c '<loginShellCommand(inner)>'`, for a command that the account's shell reads before any `sh` does (the program a tmux
+ * session starts): fish and csh do not know `${SHELL:-sh}`, and every family reads one single-quoted word the same way. It adds no `"`.
+ */
+export function loginShellUnderSh(inner: string): string {
+  return `/bin/sh -c '${singleQuotedBody(loginShellCommand(inner))}'`;
+}
+
+/**
  * `line` run as ONE script by the remote shell's `-c`, then the failure said and a login shell started: `eval 'L'` with every `'` of the
  * line written `'\''`. The text holds NO `"` of its own (a double quote would meet the Windows PowerShell 5.1 refusal on every
  * launch), and a trailing `# comment` or `&` in the line ends with the eval, not the wrapper. `exit` in the line ends the session
