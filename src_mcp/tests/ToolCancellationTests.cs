@@ -133,7 +133,7 @@ public sealed class ToolCancellationTests : IDisposable
             .ToDictionary(tool => tool.ProtocolTool.Name, tool => tool.ProtocolTool.InputSchema.GetRawText());
 
         // Positive control: the schemas are the real ones, with the parameters a model fills in.
-        schemas.Should().HaveCount(18);
+        schemas.Should().HaveCount(19);
         schemas["creds_exec"].Should().Contain("\"entry\"").And.Contain("\"command\"");
         schemas.Values.Should().OnlyContain(
             schema => !schema.Contains("cancellation", StringComparison.OrdinalIgnoreCase),

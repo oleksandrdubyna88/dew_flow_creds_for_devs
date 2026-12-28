@@ -28,7 +28,7 @@ import { StorageManager } from './storageManager';
 import { SyncManager } from './syncManager';
 import { CredsAgentServer } from './credsAgentServer';
 import { UseActionRegistry } from './useActions';
-import { sshDepsFor, sshExecAction, sshRoadOf, sshTerminalAction } from './sshUseActions';
+import { sshDepsFor, sshEndSessionAction, sshExecAction, sshRoadOf, sshTerminalAction } from './sshUseActions';
 import { ShareInbox } from './shareInbox';
 import { SharingManager } from './sharingManager';
 import { TransportFactory } from './transportFactory';
@@ -625,7 +625,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const sshDeps = sshDepsFor({ storage, storageDir, agentServer, sshAgent, relays: wslRelay, log, onMutated: mutated });
   useActions.register(sshExecAction(sshDeps));
   useActions.register(sshTerminalAction(sshDeps));
-
+  useActions.register(sshEndSessionAction(sshDeps));
   // The other kinds ride the same registry — the broker's dispatch never learned about
   // any of them, which is what the (kind, action) seam was for.
   const agentDeps = {

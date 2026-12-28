@@ -14,7 +14,8 @@ import { share, world } from './brokerWorld';
  * (research/PLAN_remote_bridge_scoped_E1.md, "Scenarios that hold for the whole epic").
  *
  * <p>R3 was written FIRST and watched GREEN on untouched code: the expected answers below are
- * literals recorded from the broker before the third door existed, and no later story edits them.</p>
+ * literals recorded from the broker before the third door existed, and no later story edits them. A route the contract gains later
+ * adds its two rows (`endSession`: the answer every use action gives a body with no entry) and changes none.</p>
  */
 
 const repoRoot = path.join(__dirname, '..', '..', '..');

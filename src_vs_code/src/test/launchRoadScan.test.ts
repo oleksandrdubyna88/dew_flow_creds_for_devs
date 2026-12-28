@@ -308,7 +308,9 @@ const AGENT_COMMANDS_CALLS = 3;
 
 test('only_ssh_exec_still_sends_dash_a_without_our_agent', () => {
   const falses = wordSites(/\bownAgentOnly\s*:\s*false\b/g);
-  assert.deepEqual(falses.map((s) => s.where), ['sshUseActions.ts:sshExecAction'], `ownAgentOnly: false stands at: ${falses.map((s) => `${s.file}:${s.line}`).join(', ')}`);
+  // `endOverSsh` (the end of a tmux session) says `false` and sends no `-A` at all: its entry is passed with `agentForward: false`
+  // (sshUseActionsEnd.test.ts holds the argv). `false` there keeps the person's own agent for AUTHENTICATION, as the terminal has it.
+  assert.deepEqual(falses.map((s) => s.where), ['sshUseActions.ts:sshExecAction', 'sshUseActions.ts:endOverSsh'], `ownAgentOnly: false stands at: ${falses.map((s) => `${s.file}:${s.line}`).join(', ')}`);
   const trues = wordSites(/\bownAgentOnly\s*:\s*true\b/g);
   // The agent's linked run (E3.S2) and a Remote Bridge's run on its server (S4): neither may forward any agent but the extension's own.
   const OWN_AGENT_ONLY_FILES = ['agentUseActions.ts', 'bridgedRun.ts'];
@@ -322,8 +324,8 @@ test('only_ssh_exec_still_sends_dash_a_without_our_agent', () => {
 });
 
 test('the_ownAgent_scan_still_finds_its_sites', () => {
-  // A scan that matches nothing passes forever (testing.md): the one `false`, the three clicks, and the two calls that say it.
-  assert.equal(wordSites(/\bownAgentOnly\s*:\s*false\b/g).length, 1, 'the scan does not find the one ownAgentOnly: false');
+  // A scan that matches nothing passes forever (testing.md): the two `false`, the three clicks, and the two calls that say it.
+  assert.equal(wordSites(/\bownAgentOnly\s*:\s*false\b/g).length, 2, 'the scan does not find the two ownAgentOnly: false');
   const calls = execArgvCalls();
   assert.equal(calls.filter((call) => call.site.startsWith('commands/agentCommands.ts:')).length, AGENT_COMMANDS_CALLS, 'the scan does not find the three clicks');
   assert.ok(calls.some((call) => call.site.startsWith('sshUseActions.ts:') && call.names), 'the call of execOverSsh does not name ownAgent');

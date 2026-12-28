@@ -281,17 +281,19 @@ test('an MCP action route is not a use route and not an alias route', () => {
   assert.equal(isMcpEntriesRoute(path), false);
 });
 
-test('the MCP action list is the CLI verb set PLUS rotate, and says so', () => {
+test('the MCP action list is the CLI verb set PLUS rotate and endSession, and says so', () => {
   // Not the same set, and the difference is the point: the CLI has no `rotate`, because rotation
-  // is a thing an agent asks for with a placeholder and not a shape a terminal command has.
+  // is a thing an agent asks for with a placeholder and not a shape a terminal command has; nor has it `endSession`, which ends a
+  // tmux session on a host for `creds_end_session`.
   const { mcpActions, routes } = load();
   const cliActions = new Set(Object.values(routes).map((r) => r.replace('/v1/use/', '')));
 
   assert.ok(mcpActions.includes('rotate'));
+  assert.ok(mcpActions.includes('endSession'));
   for (const action of cliActions) {
     assert.ok(mcpActions.includes(action), action);
   }
-  assert.equal(mcpActions.length, cliActions.size + 1);
+  assert.equal(mcpActions.length, cliActions.size + 2);
 });
 
 test('the caller block matches the module the window parses with, field for field', () => {

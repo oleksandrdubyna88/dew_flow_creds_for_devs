@@ -381,12 +381,15 @@ test('F5 and a plain Connect tells the same two targets apart', () => {
 
 const START_ID = '123e4567-e89b-12d3-a456-426614174000';
 
+/** The words of a new session: `line` run by the login shell (PLAN_session_start_login_shell.md D1). */
+const throughLogin = (line: string): string => `-- /bin/sh -c 's=\${SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '\\''${line}'\\'''`;
+
 test('a start request becomes the last word of the argv: new-session -A, the folder in single quotes, then claude and its id', () => {
   const w = world();
 
   w.mod.openSshSessionTerminal(entity(), parts({ request: { ...WORK, start: { program: 'claude', resume: START_ID, folder: '/srv/my app' } } }), place());
 
-  assert.equal(w.created[0].shellArgs?.at(-1), `tmux new-session -A -s work -c '/srv/my app' -- claude --resume ${START_ID}`);
+  assert.equal(w.created[0].shellArgs?.at(-1), `tmux new-session -A -s work -c '/srv/my app' ${throughLogin(`exec claude --resume ${START_ID}`)}`);
   assert.deepEqual(w.created[0].sent, [], 'still nothing typed');
 });
 
@@ -405,5 +408,5 @@ test('a live tab for the same session is shown whatever start the second call ha
 
   assert.equal(again?.reused, true);
   assert.equal(w.created.length, 1);
-  assert.equal(w.created[0].shellArgs?.at(-1), 'tmux new-session -A -s work -- claude', 'the tab keeps the command it was opened with');
+  assert.equal(w.created[0].shellArgs?.at(-1), `tmux new-session -A -s work ${throughLogin('exec claude')}`, 'the tab keeps the command it was opened with');
 });

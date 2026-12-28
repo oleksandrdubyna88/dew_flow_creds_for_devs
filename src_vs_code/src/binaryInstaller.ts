@@ -1,8 +1,11 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { moveOver, restoreAside, sweepAside } from './binaryReplace';
+import { describeError } from './describeError';
 import {
+  CREDS_CLI,
+  CREDS_MCP,
   CredsAction,
   CredsProduct,
   CredsRid,
@@ -46,6 +49,9 @@ import { hasWslRecords } from './wslCliSetup';
  * both archives and is present on every platform the release matrix builds for: Windows 10 and
  * later ship bsdtar as `tar.exe`, which handles a zip. The alternative was a hand-written zip
  * reader in a credential manager, to save one process launch that happens once.</p>
+ *
+ * <p><b>A program that is running is replaced too</b> (`binaryReplace.ts`): Windows refuses to overwrite it, so it is renamed aside,
+ * the person is told to restart what runs it, and the aside file is removed once it is free.</p>
  */
 
 /** Where the extension remembers what it installed. Keyed per product. */
@@ -55,6 +61,11 @@ function stateKey(product: CredsProduct): string {
 
 interface InstallRecord {
   version: string;
+}
+
+/** What reading the install records takes of a memento. */
+interface RecordedInstalls {
+  get<T>(key: string): T | undefined;
 }
 
 export interface InstallHost {
@@ -79,7 +90,7 @@ export function binaryIn(storage: vscode.Uri, product: CredsProduct, rid: CredsR
  * <p>The stale WSL install check compares against it (plan §5.8): it is the Windows half the copied
  * WSL block points at, so it is what "current" means for a distribution.</p>
  */
-export function recordedVersion(state: Pick<vscode.Memento, 'get'>, product: CredsProduct): string {
+export function recordedVersion(state: RecordedInstalls, product: CredsProduct): string {
   return state.get<InstallRecord>(stateKey(product))?.version ?? '';
 }
 
@@ -104,6 +115,12 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
   }
 }
 
+/** Where an install put the program, and whether the old one was in use and had to be renamed aside. */
+interface Placed {
+  readonly target: vscode.Uri;
+  readonly replacedRunning: boolean;
+}
+
 /**
  * Download the asset, extract the one file, and put it where it belongs.
  *
@@ -115,7 +132,7 @@ async function download(
   product: CredsProduct,
   rid: CredsRid,
   version: string,
-): Promise<vscode.Uri> {
+): Promise<Placed> {
   const asset = assetNameFor(product, rid, version);
   const url = `https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/releases/download/${product.tagPrefix}${version}/${asset}`;
   const response = await fetch(url, { headers: { 'User-Agent': 'creds-for-devs' } });
@@ -146,7 +163,7 @@ async function download(
     await extract(archive, scratch);
 
     const extracted = vscode.Uri.joinPath(scratch, ...entryPathIn(product, rid, version).split('/'));
-    return await placed(extracted, binaryPath(host, product, rid));
+    return await placed(extracted, binaryPath(host, product, rid), recordedVersion(host.state, product));
   } finally {
     await vscode.workspace.fs.delete(scratch, { recursive: true, useTrash: false });
   }
@@ -157,7 +174,7 @@ async function download(
  * it, so a failed `chmod`, copy or rename leaves the old install working (and recorded as the version it was; CodeRabbit threads CVGIS, Czb8r). The
  * staged copy goes either way.
  */
-async function placed(extracted: vscode.Uri, target: vscode.Uri): Promise<vscode.Uri> {
+async function placed(extracted: vscode.Uri, target: vscode.Uri, oldVersion: string): Promise<Placed> {
   const staged = vscode.Uri.joinPath(target, '..', `.installing-${path.basename(target.fsPath)}`);
   await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(target, '..'));
   try {
@@ -165,8 +182,8 @@ async function placed(extracted: vscode.Uri, target: vscode.Uri): Promise<vscode
     await makeExecutable(staged.fsPath);
     // A plain rename over the old file: the editor's `rename(..., { overwrite: true })` deletes the target FIRST (VS Code 1.93, `FileService.doMoveCopy`), so a
     // rename that then failed would have lost the working install (CodeRabbit thread Czb8r). The bin folder is a local folder of the extension's own storage.
-    await fs.promises.rename(staged.fsPath, target.fsPath);
-    return target;
+    const replacedRunning = await moveOver(staged.fsPath, target.fsPath, oldVersion);
+    return { target, replacedRunning };
   } catch (error) {
     await vscode.workspace.fs.delete(staged, { useTrash: false }).then(undefined, () => undefined); // the staged copy may not exist; the install's own error is the one to report
     throw error;
@@ -231,9 +248,43 @@ export async function performInstall(
   rid: CredsRid,
   version: string,
 ): Promise<vscode.Uri> {
-  const target = await download(host, product, rid, version);
+  const { target, replacedRunning } = await download(host, product, rid, version);
   await host.state.update(stateKey(product), { version } satisfies InstallRecord);
+  if (replacedRunning) {
+    void vscode.window.showInformationMessage(
+      `${product.label} ${version} is installed. The old one was running and was renamed aside: restart the program that runs it (for the MCP server, your MCP client) to use the new one.`,
+    );
+  }
+  await sweepBeside(target);
   return target;
+}
+
+/** The install or removal is done whatever the sweep meets; a file it could not remove is said, and the next window start tries again. */
+async function sweepBeside(target: vscode.Uri): Promise<void> {
+  // Only this program's: another one may still need its own back (a window that died in the middle of its update).
+  await sweepAside(path.dirname(target.fsPath), path.basename(target.fsPath)).catch((error: unknown) => {
+    void vscode.window.showWarningMessage(`An old copy of a program could not be removed: ${describeError(error)}`);
+  });
+}
+
+/**
+ * At window start: a recorded program whose file is missing (the window died in the middle of an update) gets its renamed-aside file back,
+ * and then what earlier updates left aside is removed.
+ */
+export async function tidyInstalled(storageDir: string, state: RecordedInstalls, warn: (message: string) => void): Promise<void> {
+  const rid = ridFor(process.platform, process.arch);
+  if (rid === undefined) {
+    return;
+  }
+  const bin = path.join(storageDir, 'bin'); // plain paths: a window-start cleanup asks nothing of the editor
+  try {
+    for (const product of [CREDS_MCP, CREDS_CLI].filter((one) => recordedVersion(state, one) !== '')) {
+      await restoreAside(path.join(bin, binaryNameFor(product, rid)));
+    }
+    await sweepAside(bin);
+  } catch (error) {
+    warn(`could not tidy the installed programs: ${describeError(error)}`);
+  }
 }
 
 /** Take it away again, record included — a removal that left the record would read as installed. */
@@ -247,5 +298,6 @@ export async function removeInstall(
   } catch {
     // Already gone is the outcome asked for.
   }
+  await sweepBeside(binaryPath(host, product, rid));
   await host.state.update(stateKey(product), undefined);
 }

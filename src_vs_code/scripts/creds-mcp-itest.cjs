@@ -772,12 +772,15 @@ async function oldWindowLeg() {
 }
 
 /** How many checks {@link sessionTerminalLeg} owns before its own contribution assertion. */
-const EXPECTED_SESSION_CHECKS = 8;
+const EXPECTED_SESSION_CHECKS = 12;
 /** The same for {@link windowOrderLeg}. */
 const EXPECTED_WINDOW_CHECKS = 5;
 
-/** A fresh window for a session-terminal level: its own broker and storage folder, and a stub `terminal` action that records every body it runs with. */
-function sessionWindow() {
+/**
+ * A fresh window for a session-terminal level: its own broker and storage folder, and a stub `terminal` action that records every body it
+ * runs with. With `canEnd` it also has a stub `endSession`; without it, it is a window older than `creds_end_session`.
+ */
+function sessionWindow({ canEnd = true } = {}) {
   const { parseSessionRequest } = require(path.join(OUT, 'sshSessionCommand.js'));
   const storageDir = brokerDir();
   const seen = [];
@@ -800,6 +803,9 @@ function sessionWindow() {
       return Promise.resolve({ status: 200, body: { opened: true, ...echoed } });
     },
   });
+  if (canEnd) {
+    actions.register(endStub(seen));
+  }
   const server = new CredsAgentServer(actions, () => {}, {
     storageDir,
     listMcpEntries: () => Promise.resolve(ENTRIES),
@@ -807,7 +813,58 @@ function sessionWindow() {
   });
   const env = { CREDS_ENDPOINT_DIR: path.join(storageDir, 'endpoints') };
   const call = (id, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'creds_open_terminal', arguments: args } });
-  return { storageDir, seen, state, server, env, call };
+  const end = (id, session) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'creds_end_session', arguments: { entry: 'e-1', session } } });
+  return { storageDir, seen, state, server, env, call, end };
+}
+
+/** The window's `endSession`, stood in: the real consent text and the real name check of the compiled extension, no ssh. */
+function endStub(seen) {
+  const { endSessionNameOf, endSessionSummary } = require(path.join(OUT, 'sshEndSession.js'));
+  return {
+    kind: 'ssh',
+    action: 'endSession',
+    mutatesSecrets: false,
+    verb: 'end a tmux session on',
+    validate: (body) => (endSessionNameOf(body).ok ? { ok: true } : { ok: false, message: endSessionNameOf(body).error }),
+    summarize: (body) => endSessionSummary(body.session),
+    describeOutcome: () => 'ended',
+    run: (_ctx, body) => {
+      seen.push(body);
+      return Promise.resolve({ status: 200, body: { session: body.session, outcome: 'ended', exitCode: 0 } });
+    },
+  };
+}
+
+/** `creds_end_session` through the real binary and broker: the wire, a consent not given, and a window that has no such action. */
+async function endSessionChecks({ seen, server, env, end }) {
+  consent.answers = ['Allow'];
+  const firstModal = consent.messages.length;
+  const said = await speak(env, [...HANDSHAKE, end(106, 'work')]);
+  check(
+    'creds_end_session posts the entry, the session and the caller, the dialog names the session, and the outcome reaches the agent whole',
+    JSON.stringify(Object.keys(seen.at(-1) ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry', 'session'])
+      && consent.messages.slice(firstModal).some((m) => m.includes('end the tmux session "work"'))
+      && replyText(said, 106) === '{"session":"work","outcome":"ended","exitCode":0}',
+    `${JSON.stringify(seen.at(-1) ?? null).slice(0, 160)} -> ${replyText(said, 106).slice(0, 200)}`,
+  );
+  const ran = seen.length;
+  const askedBeforeBoth = consent.asked;
+  const both = await speak(env, [...HANDSHAKE, { jsonrpc: '2.0', id: 109, method: 'tools/call', params: { name: 'creds_end_session', arguments: { entry: 'e-1', session: 'work', start: { program: 'claude' } } } }]);
+  check('an end call that also asks for a start is refused by the binary: nothing ran and the person is not asked', replyText(both, 109).includes('starts none') && seen.length === ran && consent.asked === askedBeforeBoth, replyText(both, 109).slice(0, 240));
+  consent.answers = [];
+  const no = await speak(env, [...HANDSHAKE, end(107, 'work')]);
+  check('a dialog the person did not allow is the outcome "declined", and nothing ran', replyText(no, 107).includes('"outcome":"declined"') && seen.length === ran, replyText(no, 107).slice(0, 240));
+  server.dispose();
+  const older = sessionWindow({ canEnd: false });
+  try {
+    await older.server.share('a-1', 'e-1', 'vm-1', 'ssh');
+    consent.answers = ['Allow'];
+    const asked = consent.asked;
+    const refused = await speak(older.env, [...HANDSHAKE, older.end(108, 'work')]);
+    check('a window with no such action is named as possibly older, and asks the person nothing', replyText(refused, 108).includes('older than creds_end_session') && consent.asked === asked, replyText(refused, 108).slice(0, 300));
+  } finally {
+    older.server.dispose();
+  }
 }
 
 /**
@@ -822,7 +879,8 @@ function sessionWindow() {
  */
 async function sessionTerminalLeg() {
   const before = checksRun;
-  const { seen, state, server, env, call } = sessionWindow();
+  const window = sessionWindow();
+  const { seen, state, server, env, call } = window;
   try {
     await server.share('a-1', 'e-1', 'vm-1', 'ssh');
     consent.answers = ['Allow', 'Allow', 'Allow'];
@@ -845,6 +903,7 @@ async function sessionTerminalLeg() {
 
     const plain = await speak(env, [...HANDSHAKE, call(105, { entry: 'e-1' })]);
     check('a call without a session is the old call: the entry and the caller, and the answer { opened: true }', JSON.stringify(Object.keys(seen.at(-1) ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry']) && replyText(plain, 105) === '{"opened":true}', `${JSON.stringify(seen.at(-1) ?? null).slice(0, 200)} -> ${replyText(plain, 105).slice(0, 200)}`);
+    await endSessionChecks(window);
   } finally {
     server.dispose();
   }
@@ -935,7 +994,7 @@ function sessionRuleCases() {
 /** A start whose two keys differ only in case. */
 const SAME_KEY_TWICE = JSON.parse('{"program":"claude","Program":"claude"}');
 
-/** The parity cases of `start` (section 16 of the plan): the places it may stand, its shape, and each of its three fields by rule. */
+/** The parity cases of `start` (section 16 of the plan): the places it may stand, its shape, and each of its fields by rule. */
 function startCases(modes) {
   const good = { program: 'claude' };
   const id = '123e4567-e89b-12d3-a456-426614174000';
@@ -965,6 +1024,28 @@ function startCases(modes) {
   for (const folder of folders) {
     cases.push({ session: 'work', start: { program: 'claude', folder } });
   }
+  return [...cases, ...newFieldCases(id)];
+}
+
+/** The parity cases of `name`, `sessionId` and `resumeIfSaved`, each on its own and against `resume`. */
+function newFieldCases(id) {
+  const cases = [];
+  const add = (fields) => cases.push({ session: 'work', start: { program: 'claude', ...fields } });
+  for (const name of ['a', 'work-1', '_', '-x', '', 'a b', 'a.b', 'a;b', "a'b", 'a"b', '$(id)', 'a\n', 'a'.repeat(64), 'a'.repeat(65), 'é', '名前', null, 7, true, {}, ['a']]) {
+    add({ name });
+  }
+  for (const sessionId of [id, id.toUpperCase(), '', 'x', `${id}\n`, `${id};id`, id.replaceAll('-', ''), null, 7, true, {}, [id]]) {
+    add({ sessionId });
+    add({ sessionId, resume: id });
+  }
+  for (const resumeIfSaved of [true, false, 'true', 1, null, {}]) {
+    add({ resumeIfSaved });
+    add({ sessionId: id, resumeIfSaved });
+    add({ resume: id, resumeIfSaved });
+    add({ sessionId: 'x', name: '-', resumeIfSaved });
+  }
+  add({ resume: id, name: 'n' });
+  add({ sessionId: id, name: 'n', folder: '/a' });
   return cases;
 }
 
@@ -1026,7 +1107,7 @@ async function sessionRuleParityLeg() {
   check(`the window and creds-mcp decide the same for all ${cases.length} cases, with the same sentence`, differ.length === 0, `${differ.length} differ; first: ${differ[0] ?? ''}`.slice(0, 600));
   check('the cases are not all one verdict: some pass and some are refused', accepted >= 20 && refused >= 100, `${accepted} accepted, ${refused} refused`);
   const sentences = new Set(cases.map(decisionOfWindow).filter((s) => s !== null));
-  check('and all nine refusal sentences were exercised (three of the name and the mode, six of start)', sentences.size === 9, [...sentences].join(' | ').slice(0, 600));
+  check('and all fourteen refusal sentences were exercised (three of the name and the mode, eleven of start)', sentences.size === 14, [...sentences].join(' | ').slice(0, 600));
   const starts = cases.filter((c) => c.start !== undefined);
   const startAccepted = starts.filter((c) => decisionOfWindow(c) === null).length;
   check(`the ${starts.length} start cases are not one verdict either: some pass and some are refused`, startAccepted >= 10 && starts.length - startAccepted >= 150, `${startAccepted} accepted of ${starts.length}`);

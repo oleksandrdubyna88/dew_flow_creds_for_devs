@@ -18,9 +18,9 @@ test('the terminal action refuses a bad start with the sentences of the plan, as
   const refusals: [string, Record<string, unknown>, string][] = [
     ['start without a session', { start: { program: 'claude' } }, 'start needs session.'],
     ['start with attach-only', { session: 'work', sessionMode: 'attach-only', start: { program: 'claude' } }, 'start cannot be used with sessionMode "attach-only": a reconnect never starts anything.'],
-    ['start that is text', { session: 'work', start: 'claude' }, 'start must be an object with the fields program, resume and folder only.'],
-    ['start with null', { session: 'work', start: null }, 'start must be an object with the fields program, resume and folder only.'],
-    ['start with a field of its own', { session: 'work', start: { program: 'claude', args: ['--x'] } }, 'start must be an object with the fields program, resume and folder only.'],
+    ['start that is text', { session: 'work', start: 'claude' }, 'start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.'],
+    ['start with null', { session: 'work', start: null }, 'start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.'],
+    ['start with a field of its own', { session: 'work', start: { program: 'claude', args: ['--x'] } }, 'start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.'],
     ['another program', { session: 'work', start: { program: 'bash' } }, 'start.program must be "claude".'],
     ['no program', { session: 'work', start: {} }, 'start.program must be "claude".'],
     ['a resume that is not an id', { session: 'work', start: { program: 'claude', resume: '--x' } }, 'start.resume must be a session id: 8-4-4-4-12 hexadecimal digits.'],

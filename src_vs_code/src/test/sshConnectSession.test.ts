@@ -78,7 +78,7 @@ test('a session call opens a terminal whose own process is ssh, with the written
   assert.equal(opened, true);
   assert.equal(w.created.length, 1);
   const t = w.created[0];
-  assert.equal(t.name, `${SSH_TITLE} [work]`);
+  assert.equal(t.name, 'Creds SSH: prod [work]');
   assert.equal(t.shellPath, 'ssh');
   assert.deepEqual(t.shellArgs, ['-t', '-i', writtenCallKey(w), '--', 'prod.corp.com', 'tmux new-session -A -s work']);
   assert.deepEqual(t.sent, [], 'no line was typed');
@@ -197,7 +197,7 @@ test('overlapping calls for two different sessions of one entry make two termina
   await Promise.all([first, second]);
 
   assert.equal(w.created.length, 2);
-  assert.deepEqual(w.created.map((t) => t.name).sort(), [`${SSH_TITLE} [other]`, `${SSH_TITLE} [work]`]);
+  assert.deepEqual(w.created.map((t) => t.name).sort(), ['Creds SSH: prod [other]', 'Creds SSH: prod [work]']);
 });
 
 test('a call that fails does not hold the next call of its identity back', async () => {

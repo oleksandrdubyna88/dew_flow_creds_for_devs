@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a session started with `start` finds `claude`; an update replaces a running program
+
+- **`claude` runs through your login shell on the host** (through `sh` for a csh or tcsh account, which cannot take the two flags). A new tmux session started with `start` ran `claude` in a shell that reads no
+  `~/.profile`, so a Claude Code installed in `~/.local/bin` (its default) was not found and the tab closed at once. A login file that replaces
+  the shell, such as an unguarded `exec tmux`, now runs in front of `claude`.
+- **An update installs while the old program runs.** On Windows a running `creds-mcp.exe` or `creds.exe` could not be overwritten and the update
+  did not happen. The old file is now renamed aside, the new one takes its place, you are told to restart the program that runs it, and the old file
+  is removed once nothing holds it. An old copy is never put back over a program that another window has installed meanwhile.
+
+### Added — `start` can name and resume a conversation; an agent can end a session
+
+- **`start` takes `name`, `sessionId` and `resumeIfSaved`.** `name` is the name Claude Code shows for the conversation (`--name`), `sessionId`
+  is the id a new conversation gets (`--session-id`, not together with `resume`), and `resumeIfSaved: true` resumes that id when it was saved and
+  otherwise starts a new conversation with it. Needs `creds-mcp` 0.14.0.
+- **`creds_end_session`.** Ends one tmux session on the host of an SSH entry (`tmux kill-session`): every program in it stops. No terminal opens; your
+  consent setting for the entry applies and the dialog names the session. The answer says `ended`, `not_there`, `declined`, `unreachable` or
+  `failed`. It forwards neither your SSH agent nor the entry's ports. Needs `creds-mcp` 0.14.0.
+
+### Changed — the title of a session terminal
+
+- A terminal that attaches a tmux session is titled `Creds SSH: <entry> [<session>]`, without the folder of the entry. Connect tabs keep the folder.
+
 ## [1.28.0] — 2026-12-12 — Added — `creds_open_terminal` attaches a tmux session, with ssh as the terminal's process; `creds` inside WSL is set up by Set Up in WSL…; Changed — the green arrow on a Terminal folder opens a picker, Run in Folder…; Fixed — security: a typed line, a secret reference or a program lookup can no longer be broken out of by an entry field
 
 ### Added — an agent can open a terminal that attaches a tmux session, in the window that asked

@@ -74,7 +74,8 @@
     "exportEnv",
     "up",
     "down",
-    "rotate"
+    "rotate",
+    "endSession"
   ],
   "mcpFolderPrefix": "/v1/mcp/folder/",
   "mcpFolderActions": [

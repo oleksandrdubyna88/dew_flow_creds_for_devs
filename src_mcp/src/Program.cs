@@ -680,7 +680,7 @@ internal static class Program
     private static string? Word(bool? flag) => flag is null ? null : (flag.Value ? "true" : "false");
 
     private static McpServerTool UseTool(BrokerContract contract, UseTools.UseTool tool, CallerSource caller, int? window) =>
-        McpServerTool.Create(
+        StartSchema.Declare(tool.Action, McpServerTool.Create(
             ArgumentsFor(contract, tool, caller, window),
             new McpServerToolCreateOptions
             {
@@ -691,7 +691,7 @@ internal static class Program
                 Idempotent = false,
                 Destructive = true,
                 OpenWorld = true,
-            });
+            }));
 
     /// <summary>
     /// The delegate whose parameters become the tool's schema.
@@ -718,6 +718,10 @@ internal static class Program
             // nullable types: a parameter with no default is REQUIRED in the schema, and a plain call would fail to bind.
             "terminal" => async (string entry, string? session = null, string? sessionMode = null, JsonNode? start = null, CancellationToken cancellationToken = default) =>
                 Answer.From(await UseTools.TerminalAsync(contract, tool, caller.Current, entry, session, sessionMode, cancellationToken, window, start)),
+            "endSession" => async (string entry, string session, RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) =>
+                Answer.From(UseTools.EndSessionExtraRefusal(request.Params?.Arguments?.Keys) is { } refusal
+                    ? UseTools.Failure(refusal, "Call again with entry and session only.")
+                    : await UseTools.EndSessionAsync(contract, tool, caller.Current, entry, session, window, cancellationToken)),
             "rotate" => async (
                     string entry,
                     string statement,
@@ -864,8 +868,8 @@ internal static class Program
         creds-mcp.exe as `--caller <base64url json>`; the Windows half never recomputes it. It is a
         label the person sees, never a permission — the modal says so.
 
-        A call that opens a tmux session in a terminal (creds_open_terminal with `session`) asks the
-        window that asked first, when this process was started in one of its terminals: the extension
+        A call that opens a tmux session in a terminal (creds_open_terminal with `session`), or ends
+        one (creds_end_session), asks the window that asked first, when this process was started in one of its terminals: the extension
         sets CREDS_WINDOW there to the number of its announcement. Under WSL the Linux half passes it
         to creds-mcp.exe as `--window <pid>`. A missing, dead or wrong value changes nothing, and every
         other call keeps its order. It chooses which window is asked first and never what is allowed.
@@ -875,8 +879,8 @@ internal static class Program
         CREDS_MCP_NO_PARENT_WATCH=1 when a launcher starts it as a child and then exits.
 
         Tools: creds_list, creds_folders, creds_kinds and creds_kind_help, then creds_exec /
-        creds_query / creds_run / creds_open_terminal / creds_vpn_up / creds_vpn_down /
-        creds_export_env / creds_create, and the folder verbs creds_create_folder /
+        creds_query / creds_run / creds_open_terminal / creds_end_session / creds_vpn_up /
+        creds_vpn_down / creds_export_env / creds_create, and the folder verbs creds_create_folder /
         creds_edit_folder / creds_delete_folder — each gated by that
         entry or folder's own switch, and by the person's approval. How often they are asked is the
         consent setting of the ENTRY you are using: every time, once every 12 hours, or never.
