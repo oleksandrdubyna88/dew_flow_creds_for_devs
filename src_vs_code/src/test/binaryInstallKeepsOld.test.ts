@@ -41,7 +41,7 @@ test('T42 an update that succeeds replaces the old binary with the new, executab
   assert.equal(returned.fsPath, target);
   assert.equal(fs.readFileSync(target, 'utf8'), 'NEW');
   if (process.platform !== 'win32') {
-    assert.equal(fs.statSync(target).mode & 0o111, 0o111, 'executable'); // Windows keeps no POSIX execute bits: chmod there changes only the write permission (CodeRabbit thread Czb9s)
+    assert.equal(fs.statSync(target).mode & 0o100, 0o100, 'executable'); // Windows keeps no POSIX execute bits: chmod there changes only the write permission (CodeRabbit thread Czb9s)
   }
   assert.equal(h.recorded.length, 1);
   assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)]);

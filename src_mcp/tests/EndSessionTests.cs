@@ -33,7 +33,7 @@ public sealed class EndSessionTests
     [InlineData("-t")]
     public async Task A_bad_session_name_answers_the_sentence_and_posts_nothing(string? session)
     {
-        var answer = await UseTools.EndSessionAsync(BrokerContract.Current, Tool, Caller, "e-1", session, TestContext.Current.CancellationToken);
+        var answer = await UseTools.EndSessionAsync(BrokerContract.Current, Tool, Caller, "e-1", session, ct: TestContext.Current.CancellationToken);
 
         using var doc = JsonDocument.Parse(answer);
         doc.RootElement.GetProperty("error").GetString().Should().Be(SessionRule.BadName);

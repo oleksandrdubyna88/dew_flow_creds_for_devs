@@ -8,7 +8,7 @@ import * as path from 'node:path';
  */
 
 /** What a rename or a removal of a file in use fails with. */
-const IN_USE: readonly string[] = ['EPERM', 'EACCES', 'EBUSY'];
+const IN_USE: ReadonlySet<string> = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 /** A renamed-aside file: `<program>.old-<time of the rename>-<version it was>`. */
 const ASIDE = /^(.+)\.old-(\d+)-[^/\\]*$/;
@@ -23,7 +23,7 @@ export async function moveOver(staged: string, target: string, oldVersion: strin
     await fs.promises.rename(staged, target);
     return false;
   } catch (error) {
-    if (!IN_USE.includes(codeOf(error)) || !fs.existsSync(target)) {
+    if (!IN_USE.has(codeOf(error)) || !fs.existsSync(target)) {
       throw error;
     }
     await swapAside(staged, target, asideName(target, oldVersion));
@@ -62,7 +62,7 @@ export async function sweepAside(folder: string): Promise<void> {
     try {
       await fs.promises.rm(path.join(folder, name), { force: true });
     } catch (error) {
-      if (!IN_USE.includes(codeOf(error))) {
+      if (!IN_USE.has(codeOf(error))) {
         throw error;
       }
     }

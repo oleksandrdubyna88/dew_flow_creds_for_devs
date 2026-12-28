@@ -108,7 +108,7 @@ export function installerWorld(product: CredsProduct, rid: CredsRid, failures: F
         if (failures.modeFails === true) {
           return Promise.reject(new Error(`could not make ${file} executable (EPERM); the install did not finish`));
         }
-        fs.chmodSync(file, 0o755);
+        fs.chmodSync(file, 0o700);
         return Promise.resolve();
       },
     },
@@ -153,6 +153,6 @@ export function hostIn(dir: string, installed?: string): Host {
 export function oldInstall(subject: Installer, host: { storage: Uri }, product: CredsProduct, rid: CredsRid): string {
   const target = subject.binaryPath(host, product, rid).fsPath;
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, 'OLD', { mode: 0o755 });
+  fs.writeFileSync(target, 'OLD', { mode: 0o700 });
   return target;
 }

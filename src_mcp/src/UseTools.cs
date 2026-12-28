@@ -325,7 +325,7 @@ internal static class UseTools
     {
         if (string.IsNullOrWhiteSpace(entryId))
         {
-            return Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
+            return NoEntry();
         }
 
         var route = RouteFor(contract, tool);
@@ -377,7 +377,7 @@ internal static class UseTools
     {
         if (string.IsNullOrWhiteSpace(entryId))
         {
-            return Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
+            return NoEntry();
         }
 
         if (SessionRule.Refusal(session, sessionMode, start) is { } refusal)
@@ -406,12 +406,12 @@ internal static class UseTools
         CallerRecord caller,
         string entryId,
         string? session,
-        CancellationToken ct = default,
-        int? window = null)
+        int? window = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(entryId))
         {
-            return Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
+            return NoEntry();
         }
 
         if (session is null || !SessionRule.IsName(session))
@@ -425,7 +425,7 @@ internal static class UseTools
 
     /// <summary>The body of an end call: the entry, the session, the caller. Its own method so the set of keys is a unit test.</summary>
     internal static string EndSessionBody(BrokerContract contract, CallerRecord caller, string entryId, string session) =>
-        Bodies.Compose([new KeyValuePair<string, string>("entry", entryId), new KeyValuePair<string, string>("session", session)], caller, contract);
+        Bodies.Compose([new KeyValuePair<string, string>(EntryKey, entryId), new KeyValuePair<string, string>("session", session)], caller, contract);
 
     /// <summary>
     /// The window's outcome as it came; a consent that was not given as the outcome <c>declined</c>; any other refusal as the error it is,
@@ -488,7 +488,7 @@ internal static class UseTools
     /// </summary>
     internal static string TerminalBody(BrokerContract contract, CallerRecord caller, string entryId, string? session, string? sessionMode, JsonNode? start = null)
     {
-        var fields = new List<KeyValuePair<string, JsonNode>> { new("entry", JsonValue.Create(entryId)) };
+        var fields = new List<KeyValuePair<string, JsonNode>> { new(EntryKey, JsonValue.Create(entryId)) };
         if (session is not null)
         {
             fields.Add(new("session", JsonValue.Create(session)));
@@ -624,7 +624,7 @@ internal static class UseTools
     {
         if (string.IsNullOrWhiteSpace(rotation.EntryId))
         {
-            return Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
+            return NoEntry();
         }
 
         var reply = await Windows.PostAsync(
@@ -680,7 +680,7 @@ internal static class UseTools
         string? secretKind,
         IReadOnlyList<(string Key, string? Value)>? draw)
     {
-        var fields = new Dictionary<string, string> { ["entry"] = entryId, ["statement"] = statement };
+        var fields = new Dictionary<string, string> { [EntryKey] = entryId, ["statement"] = statement };
         Put(fields, "secretKind", secretKind);
         PutAll(fields, draw);
         return Bodies.Compose(fields, caller, contract);
@@ -692,7 +692,7 @@ internal static class UseTools
     /// </summary>
     internal static string Body(BrokerContract contract, CallerRecord caller, string entryId, string? extraName, string? extraValue)
     {
-        var fields = new Dictionary<string, string> { ["entry"] = entryId };
+        var fields = new Dictionary<string, string> { [EntryKey] = entryId };
         if (extraName is not null && extraValue is not null)
         {
             fields[extraName] = extraValue;
@@ -715,6 +715,10 @@ internal static class UseTools
             error?.Message is { Length: > 0 } message ? message : $"The window refused the call (HTTP {reply.Status}).",
             HintFor(error?.Code));
     }
+
+    private const string EntryKey = "entry";
+
+    private static string NoEntry() => Failure("No entry id was given.", "Call creds_list first and pass an entry's `id`.");
 
     /// <summary>The code and the message of a refusal, or null when the body holds none.</summary>
     private static BrokerErrorDetail? ErrorOf(BrokerReply reply) => Windows.Parse(reply.Body, McpJsonContext.Default.BrokerErrorEnvelope)?.Error;

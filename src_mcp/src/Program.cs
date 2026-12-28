@@ -721,7 +721,7 @@ internal static class Program
             "endSession" => async (string entry, string session, RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) =>
                 Answer.From(UseTools.EndSessionExtraRefusal(request.Params?.Arguments?.Keys) is { } refusal
                     ? UseTools.Failure(refusal, "Call again with entry and session only.")
-                    : await UseTools.EndSessionAsync(contract, tool, caller.Current, entry, session, cancellationToken, window)),
+                    : await UseTools.EndSessionAsync(contract, tool, caller.Current, entry, session, window, cancellationToken)),
             "rotate" => async (
                     string entry,
                     string statement,
