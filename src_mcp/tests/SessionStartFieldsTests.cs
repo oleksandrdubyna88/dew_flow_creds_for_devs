@@ -128,6 +128,10 @@ public sealed class SessionStartFieldsTests
 
         start.GetProperty("properties").EnumerateObject().Select(p => p.Name)
             .Should().Equal("program", "resume", "folder", "name", "sessionId", "resumeIfSaved");
+        start.GetProperty("properties").EnumerateObject().Select(p => p.Name)
+            .Should().Equal(SessionRule.Keys, "the schema offers exactly what the rule takes");
+        start.GetProperty("properties").GetProperty("name").GetProperty("pattern").GetString().Should().Contain($"{{0,{SessionRule.NameMax - 1}}}");
+        start.GetProperty("properties").GetProperty("folder").GetProperty("pattern").GetString().Should().Contain($"{{0,{SessionRule.FolderMax - 1}}}");
         start.GetProperty("required").EnumerateArray().Select(e => e.GetString()).Should().Equal("program");
         start.GetProperty("additionalProperties").GetBoolean().Should().BeFalse();
         start.GetProperty("properties").GetProperty("program").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).Should().Equal("claude");

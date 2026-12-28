@@ -40,6 +40,21 @@ public sealed class EndSessionTests
     }
 
     [Theory]
+    [InlineData("start")]
+    [InlineData("sessionMode")]
+    public void An_end_call_that_also_asks_for_a_start_is_refused(string argument)
+    {
+        UseTools.EndSessionExtraRefusal(["entry", "session", argument]).Should().Be(SessionRule.EndTakesNoStart);
+    }
+
+    [Fact]
+    public void An_end_call_with_its_own_two_arguments_is_not_refused()
+    {
+        UseTools.EndSessionExtraRefusal(["entry", "session"]).Should().BeNull();
+        UseTools.EndSessionExtraRefusal(null).Should().BeNull();
+    }
+
+    [Theory]
     [InlineData("""{"session":"work","outcome":"ended","exitCode":0}""")]
     [InlineData("""{"session":"work","outcome":"not_there","exitCode":1,"reason":"x"}""")]
     [InlineData("""{"session":"work","outcome":"unreachable","exitCode":null,"reason":"x"}""")]
@@ -69,7 +84,8 @@ public sealed class EndSessionTests
         var answer = UseTools.EndSessionAnswer(Refused(403, code, message), "work");
 
         using var doc = JsonDocument.Parse(answer);
-        doc.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("session", "outcome", "reason");
+        doc.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("session", "outcome", "exitCode", "reason");
+        doc.RootElement.GetProperty("exitCode").ValueKind.Should().Be(JsonValueKind.Null, "nothing ran");
         doc.RootElement.GetProperty("outcome").GetString().Should().Be("declined");
         doc.RootElement.GetProperty("reason").GetString().Should().Be(message);
     }

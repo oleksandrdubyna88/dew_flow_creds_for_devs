@@ -772,7 +772,7 @@ async function oldWindowLeg() {
 }
 
 /** How many checks {@link sessionTerminalLeg} owns before its own contribution assertion. */
-const EXPECTED_SESSION_CHECKS = 11;
+const EXPECTED_SESSION_CHECKS = 12;
 /** The same for {@link windowOrderLeg}. */
 const EXPECTED_WINDOW_CHECKS = 5;
 
@@ -848,6 +848,9 @@ async function endSessionChecks({ seen, server, env, end }) {
     `${JSON.stringify(seen.at(-1) ?? null).slice(0, 160)} -> ${replyText(said, 106).slice(0, 200)}`,
   );
   const ran = seen.length;
+  const askedBeforeBoth = consent.asked;
+  const both = await speak(env, [...HANDSHAKE, { jsonrpc: '2.0', id: 109, method: 'tools/call', params: { name: 'creds_end_session', arguments: { entry: 'e-1', session: 'work', start: { program: 'claude' } } } }]);
+  check('an end call that also asks for a start is refused by the binary: nothing ran and the person is not asked', replyText(both, 109).includes('starts none') && seen.length === ran && consent.asked === askedBeforeBoth, replyText(both, 109).slice(0, 240));
   consent.answers = [];
   const no = await speak(env, [...HANDSHAKE, end(107, 'work')]);
   check('a dialog the person did not allow is the outcome "declined", and nothing ran', replyText(no, 107).includes('"outcome":"declined"') && seen.length === ran, replyText(no, 107).slice(0, 240));

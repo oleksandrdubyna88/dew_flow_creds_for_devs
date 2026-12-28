@@ -680,7 +680,7 @@ internal static class Program
     private static string? Word(bool? flag) => flag is null ? null : (flag.Value ? "true" : "false");
 
     private static McpServerTool UseTool(BrokerContract contract, UseTools.UseTool tool, CallerSource caller, int? window) =>
-        McpServerTool.Create(
+        StartSchema.Declare(tool.Action, McpServerTool.Create(
             ArgumentsFor(contract, tool, caller, window),
             new McpServerToolCreateOptions
             {
@@ -691,8 +691,7 @@ internal static class Program
                 Idempotent = false,
                 Destructive = true,
                 OpenWorld = true,
-                SchemaCreateOptions = tool.Action == "terminal" ? StartSchema.Options : null,
-            });
+            }));
 
     /// <summary>
     /// The delegate whose parameters become the tool's schema.
@@ -719,8 +718,10 @@ internal static class Program
             // nullable types: a parameter with no default is REQUIRED in the schema, and a plain call would fail to bind.
             "terminal" => async (string entry, string? session = null, string? sessionMode = null, JsonNode? start = null, CancellationToken cancellationToken = default) =>
                 Answer.From(await UseTools.TerminalAsync(contract, tool, caller.Current, entry, session, sessionMode, cancellationToken, window, start)),
-            "endSession" => async (string entry, string session, CancellationToken cancellationToken = default) =>
-                Answer.From(await UseTools.EndSessionAsync(contract, tool, caller.Current, entry, session, cancellationToken, window)),
+            "endSession" => async (string entry, string session, RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) =>
+                Answer.From(UseTools.EndSessionExtraRefusal(request.Params?.Arguments?.Keys) is { } refusal
+                    ? UseTools.Failure(refusal, "Call again with entry and session only.")
+                    : await UseTools.EndSessionAsync(contract, tool, caller.Current, entry, session, cancellationToken, window)),
             "rotate" => async (
                     string entry,
                     string statement,

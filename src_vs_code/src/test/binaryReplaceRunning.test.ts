@@ -130,6 +130,16 @@ test('a window start with no bin folder is quiet, and a renamed-aside file still
   assert.deepEqual(warned, []);
 });
 
+test('a renamed-aside file that cannot be removed for another reason is told to the person, and the install stands', async () => {
+  const { subject, told } = installerWorld(CREDS_CLI, RID, { removalRefuses: (file) => (file.includes('.old-') ? 'EIO' : undefined) });
+  const host = hostIn(ownedDir(scope, 'replaceSweepFails'), '1.0.0');
+  const target = oldInstall(subject, host, CREDS_CLI, RID);
+  fs.writeFileSync(`${target}.old-5-0.9.0`, 'OLDER');
+  await withDownload(() => subject.performInstall(host, CREDS_CLI, RID, VERSION));
+  assert.equal(fs.readFileSync(target, 'utf8'), 'NEW');
+  assert.equal(told.filter((message) => message.includes('EIO')).length, 1, told.join(' | '));
+});
+
 test('a removal takes the renamed-aside files with it', async () => {
   const { subject } = installerWorld(CREDS_CLI, RID);
   const host = hostIn(ownedDir(scope, 'replaceRemove'), '1.0.0');

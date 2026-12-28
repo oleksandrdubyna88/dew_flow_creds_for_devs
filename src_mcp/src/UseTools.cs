@@ -147,7 +147,8 @@ internal static class UseTools
             session closes. Use it for a session you or the person no longer need. The person approves it when this entry's
             consent setting asks, and the dialog names the session.
 
-            The answer is `session`, `outcome`, `exitCode` and, except for "ended", a `reason`. `outcome` is "ended";
+            The answer is `session`, `outcome`, `exitCode` (null when the command did not run or did not end) and, except for
+            "ended", a `reason`. `outcome` is "ended";
             "not_there" (no session of that name, or no tmux server); "declined" (the person said no, or nobody answered);
             "unreachable" (ssh could not connect, or there was no answer in time, and then the session may or may not have
             ended); or "failed" (tmux is not on the host, or could not end it: the session may still be running). A switch
@@ -389,6 +390,13 @@ internal static class UseTools
     }
 
     /// <summary>
+    /// The refusal of an end call that also carries an argument of an opening call, by the names the client sent: the SDK drops an argument a
+    /// tool does not declare, so without this a call that meant to start something would end the session.
+    /// </summary>
+    internal static string? EndSessionExtraRefusal(IEnumerable<string>? arguments) =>
+        arguments?.Any(name => name is "start" or "sessionMode") is true ? SessionRule.EndTakesNoStart : null;
+
+    /// <summary>
     /// <c>creds_end_session</c>: the body is the entry and the session, the answer is the window's outcome, and a consent that was not
     /// given is the outcome <c>declined</c>. No terminal opens; the caller's own window is asked first, as for a session.
     /// </summary>
@@ -433,15 +441,20 @@ internal static class UseTools
         }
 
         var error = ErrorOf(reply);
-        if (error?.Code == "consent_timeout" || (error?.Code == "denied" && error.Message == SessionRule.GrantNotAllowed))
-        {
-            return new JsonObject { ["session"] = session, ["outcome"] = "declined", ["reason"] = error.Message }.ToJsonString();
-        }
+        return IsNotAllowed(error) ? Declined(session, error?.Message) : EndRefused(reply, error);
+    }
 
-        return error?.Code is "denied" or "not_supported"
+    /// <summary>The person said no, or nobody answered: the two refusals that are about consent and not about the entry.</summary>
+    private static bool IsNotAllowed(BrokerErrorDetail? error) =>
+        error is { Code: "consent_timeout" } or { Code: "denied", Message: SessionRule.GrantNotAllowed };
+
+    private static string Declined(string session, string? reason) =>
+        new JsonObject { ["session"] = session, ["outcome"] = "declined", ["exitCode"] = null, ["reason"] = reason }.ToJsonString();
+
+    private static string EndRefused(BrokerReply reply, BrokerErrorDetail? error) =>
+        error?.Code is "denied" or "not_supported"
             ? Failure(error.Message ?? "The window refused the call.", $"{HintFor(error.Code)} {MayBeOlder}")
             : Refused(reply);
-    }
 
     private const string MayBeOlder =
         "If the entry is already open for use, that window's CredsForDevs may be older than creds_end_session: ask the person to update the extension.";

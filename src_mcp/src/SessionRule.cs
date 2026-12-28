@@ -58,6 +58,8 @@ internal static class SessionRule
 
     internal const int FolderMax = 1024;
 
+    internal const string EndTakesNoStart = "creds_end_session takes entry and session only: it ends a session and starts none.";
+
     private const string ProgramKey = "program";
 
     private const string ResumeKey = "resume";
@@ -70,13 +72,22 @@ internal static class SessionRule
 
     private const string ResumeIfSavedKey = "resumeIfSaved";
 
-    private const string ClaudeProgram = "claude";
+    internal const string ClaudeProgram = "claude";
 
     /// <summary>The fields only a window newer than 1.28.0 knows.</summary>
     private static readonly string[] NewKeys = [NameKey, SessionIdKey, ResumeIfSavedKey];
 
-    /// <summary>The fields of <c>start</c>, in the order of the window's own list and of the tool's schema.</summary>
-    private static readonly string[] Keys = [ProgramKey, ResumeKey, FolderKey, .. NewKeys];
+    /// <summary>The fields of <c>start</c>, in the order of the window's own list and of the tool's schema, which is built from this list.</summary>
+    internal static readonly string[] Keys = [ProgramKey, ResumeKey, FolderKey, .. NewKeys];
+
+    /// <summary>The optional text fields with their test and sentence, in the order they are judged.</summary>
+    private static readonly (string Key, Func<string?, bool> Passes, string Sentence)[] TextRules =
+    [
+        (ResumeKey, IsId, StartBadResume),
+        (FolderKey, IsFolder, StartBadFolder),
+        (NameKey, IsName, StartBadName),
+        (SessionIdKey, IsId, StartBadSessionId),
+    ];
 
     internal const string OldWindowHint = "Ask the person to update the CredsForDevs extension and to close that terminal, then call again.";
 
@@ -125,14 +136,15 @@ internal static class SessionRule
 
     /// <summary>Each field on its own, in the window's order, then the fields against each other.</summary>
     private static string? FieldsRefusal(JsonObject fields) =>
-        TextOf(fields, ProgramKey) != ClaudeProgram
-            ? StartBadProgram
-            : SentRefusal(fields, ResumeKey, IsId, StartBadResume)
-                ?? SentRefusal(fields, FolderKey, IsFolder, StartBadFolder)
-                ?? SentRefusal(fields, NameKey, IsName, StartBadName)
-                ?? SentRefusal(fields, SessionIdKey, IsId, StartBadSessionId)
-                ?? (fields.ContainsKey(ResumeIfSavedKey) && FlagOf(fields, ResumeIfSavedKey) is null ? StartBadResumeIfSaved : null)
-                ?? TogetherRefusal(fields);
+        TextOf(fields, ProgramKey) != ClaudeProgram ? StartBadProgram : OptionalRefusal(fields) ?? TogetherRefusal(fields);
+
+    /// <summary>The optional fields one by one, in the window's order: the first that was sent and is wrong.</summary>
+    private static string? OptionalRefusal(JsonObject fields) =>
+        TextRules.Select(rule => SentRefusal(fields, rule.Key, rule.Passes, rule.Sentence)).FirstOrDefault(said => said is not null)
+        ?? FlagRefusal(fields);
+
+    private static string? FlagRefusal(JsonObject fields) =>
+        fields.ContainsKey(ResumeIfSavedKey) && FlagOf(fields, ResumeIfSavedKey) is null ? StartBadResumeIfSaved : null;
 
     /// <summary>A field that was sent (a null counts as sent and wrong) must be text that passes its test.</summary>
     private static string? SentRefusal(JsonObject fields, string key, Func<string?, bool> passes, string sentence) =>

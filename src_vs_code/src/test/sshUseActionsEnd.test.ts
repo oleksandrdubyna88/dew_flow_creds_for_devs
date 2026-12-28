@@ -46,6 +46,21 @@ test('a call with no session name, or a name outside the alphabet, is refused be
   assert.deepEqual(action.validate({ session: 'work' }, CTX), { ok: true });
 });
 
+test('an end call that also asks for a start is refused before any dialog and runs nothing', async () => {
+  const parts: Parts = { source: KEY_SOURCE };
+  const w = await world(parts);
+  const action = w.mod.sshEndSessionAction(deps(w, parts));
+  const sentence = 'creds_end_session takes entry and session only: it ends a session and starts none.';
+
+  for (const extra of [{ start: { program: 'claude' } }, { start: null }, { sessionMode: 'attach-only' }]) {
+    const body = { session: 'work', ...extra };
+    assert.deepEqual(action.validate(body, CTX), { ok: false, message: sentence }, JSON.stringify(body));
+  }
+  const { answer, w: ran } = await end({ source: KEY_SOURCE }, { session: 'work', start: { program: 'claude' } });
+  assert.equal(answer.status, 400);
+  assert.deepEqual(ran.runs, []);
+});
+
 test('a hand-built body never reaches the host: the name is checked again at the run', async () => {
   const { answer, w } = await end({ source: KEY_SOURCE }, { session: "a'; id; '" });
 
@@ -65,7 +80,7 @@ test('it ends the session of that whole name over ssh, opens no terminal, forwar
   assert.equal(w.tally.connected, 0, 'no terminal opens');
   assert.equal(w.tally.slotsHeld, 0, 'the exec slot is released');
   assert.ok(w.materialised.length > 0 && w.materialised.every((file) => !fs.existsSync(file)), 'the key file is removed');
-  assert.deepEqual(w.infos, [`Claude Code ended the tmux session "work" of "${CTX.entityName}".`]);
+  assert.deepEqual(w.infos, [`An agent ended the tmux session "work" of "${CTX.entityName}".`], 'the caller need not be Claude Code');
 });
 
 test("each way the command can end has one outcome, and the host's and ssh's words are not passed on", async () => {

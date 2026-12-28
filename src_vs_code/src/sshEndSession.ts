@@ -18,10 +18,20 @@ export const END_SESSION_TIMEOUT_MS = 30_000;
 
 export type SessionNameParse = { readonly ok: true; readonly session: string } | { readonly ok: false; readonly error: string };
 
+export const END_SESSION_TAKES_NO_START_SENTENCE = 'creds_end_session takes entry and session only: it ends a session and starts none.';
+
+/** The fields of an opening call. A body that carries one mixes the two, and ending is not what such a caller surely meant. */
+const OPENING_FIELDS: readonly string[] = ['start', 'sessionMode'];
+
+const fieldsOf = (body: unknown): Record<string, unknown> => (typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {});
+
 /** The `session` of an end call, from any JSON the client sent. It is required: there is no "the only session". */
 export function endSessionNameOf(body: unknown): SessionNameParse {
-  const session = typeof body === 'object' && body !== null ? (body as { session?: unknown }).session : undefined;
-  return isSessionName(session) ? { ok: true, session } : { ok: false, error: SESSION_BAD_NAME_SENTENCE };
+  const fields = fieldsOf(body);
+  if (OPENING_FIELDS.some((field) => field in fields)) {
+    return { ok: false, error: END_SESSION_TAKES_NO_START_SENTENCE };
+  }
+  return isSessionName(fields.session) ? { ok: true, session: fields.session } : { ok: false, error: SESSION_BAD_NAME_SENTENCE };
 }
 
 /** The remote command. Throws for a name that is not the checked kind: no hand-built request reaches a remote shell. */

@@ -93,7 +93,7 @@ the new fields by its own shape sentence before anything opens; `creds-mcp` reco
 | exit 255 | `unreachable` | 255 | ssh could not connect or authenticate |
 | the 30 s limit | `unreachable` | null | no answer in time; the session may or may not have ended |
 | anything else | `failed` | the code or null | the command did not finish successfully |
-| the person said no, or nobody answered | `declined` | absent | the window's sentence (made by `creds-mcp` from the refusal) |
+| the person said no, or nobody answered | `declined` | null | the window's sentence (made by `creds-mcp` from the refusal) |
 
 `creds-mcp` tells "declined" from a switch that is off by the fixed sentence of a refused grant (and the
 `consent_timeout` code); a test holds the two copies of the sentence together. An older window answers `not_supported`, or

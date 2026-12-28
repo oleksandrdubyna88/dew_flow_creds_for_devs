@@ -6119,7 +6119,8 @@ flowchart LR
   every program of the session stops. The answer is `{ session, outcome, exitCode, reason? }`: `ended`; `not_there` only on tmux's own words for a
   missing session or server; `unreachable` for ssh's 255 or no answer in time (`exitCode` null, and the session may or may not have ended);
   `failed` otherwise (tmux not on the host: 127). It is a tool and an action of its own, not a `sessionMode`, so that a window older than it cannot
-  read the call as an open. `creds-mcp` adds `declined` for a consent that was not given.
+  read the call as an open. `creds-mcp` adds `declined` for a consent that was not given. A call that also carries `start` or `sessionMode` is
+  refused on both sides, and nothing is ended.
 - **What VS Code may do with the terminal, and where it starts** (security review of 2026-12-06, F2, F4, F5). The terminal is created with
   `isTransient: true`: without it VS Code saves the launch config and the environment in the workspace storage when it closes (the askpass
   password of a password entry in plain text) and runs ssh again at the next start, without a dialog. The same flag is on every other

@@ -530,7 +530,7 @@ async function endOverSsh(deps: SshUseDeps, ctx: UseActionContext, entity: Entit
   }
   const answer = endSessionAnswer(session, ran.body as ExecResponseBody);
   if (answer.outcome === 'ended') {
-    void vscode.window.showInformationMessage(`Claude Code ended the tmux session "${session}" of "${ctx.entityName}".`);
+    void vscode.window.showInformationMessage(`An agent ended the tmux session "${session}" of "${ctx.entityName}".`);
   }
   return { status: 200, body: answer };
 }
