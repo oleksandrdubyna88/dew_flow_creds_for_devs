@@ -38,6 +38,18 @@ export function bridgeWallOf(vault: McpVaultSource, scopes: BridgeScopes, refSou
   };
 }
 
+/**
+ * The log line of each bridged alias listing (#505, F-M7-3: an alias turned on in another window was not served). It holds counts and
+ * whether the list changed since this window started, never a name. It goes when the cause is known.
+ */
+export function aliasListingTrace(aliases: () => unknown, log: (line: string) => void): (here: number, inScope: number) => void {
+  const atStart = JSON.stringify(aliases());
+  return (here, inScope) => {
+    const changed = JSON.stringify(aliases()) === atStart ? 'not changed' : 'changed';
+    log(`a bridged alias listing: ${here} alias(es) in this window, ${inScope} in the bridge's scope; the list has ${changed} since this window started`);
+  };
+}
+
 /** Where the owner locks of this machine's bridges live: one folder per bridge, shared by every window of the profile. */
 export const BRIDGE_OWNERS_DIR = 'bridge-owners';
 

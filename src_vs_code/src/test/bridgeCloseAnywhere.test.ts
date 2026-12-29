@@ -103,7 +103,7 @@ test('held elsewhere and the holder\'s lock cannot be read: no-answer, never clo
     }
     return nodeBoardFs().readFile(file);
   };
-  const r = rig('close-elsewhere-unreadable');
+  const r = rig('close-elsewhere-unread');
   await hold(r.folder);
   const outcome = await closeAnywhereOf({ ...r.deps, board: { io: { ...r.deps.board!.io, readFile: unreadable }, watch: r.deps.board!.watch } })('acct', 'node-1');
   assert.equal(outcome, 'no-answer');
@@ -112,7 +112,7 @@ test('held elsewhere and the holder\'s lock cannot be read: no-answer, never clo
 
 test('no entry on this window\'s board yet, but a fresh lock in the owner folder: held elsewhere all the same (asked by the lock\'s id, restore record dropped when it goes)', async () => {
   let asked: unknown;
-  const r = rig('close-fresh-lock-no-entry', {
+  const r = rig('close-fresh-no-entry', {
     sleep: async () => {
       asked = JSON.parse(await fsp.readFile(path.join(r.folder, REQUEST_FILE), 'utf8')) as unknown;
       await fsp.rm(r.folder, { recursive: true, force: true });
@@ -132,7 +132,7 @@ test('no entry on the board and the lock cannot be read: no-answer, this window 
     }
     return nodeBoardFs().readFile(file);
   };
-  const r = rig('close-no-entry-unreadable-lock', {}, false);
+  const r = rig('close-noentry-unread', {}, false);
   await hold(r.folder);
   const outcome = await closeAnywhereOf({ ...r.deps, board: { io: { ...r.deps.board!.io, readFile: unreadable }, watch: r.deps.board!.watch } })('acct', 'node-1');
   assert.equal(outcome, 'no-answer', 'whether another window holds it is not known: the bridge may well be open');
@@ -140,4 +140,31 @@ test('no entry on the board and the lock cannot be read: no-answer, this window 
   assert.deepEqual(r.log.removeOptIn, [], 'and the restore record of a bridge that may be open stays');
   assert.equal(r.log.polls, 1, 'the board is polled, so the row is drawn from what it says');
   assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false, 'nobody was asked: there is no holder to ask');
+});
+
+/** A lock whose holder went quiet past the TTL, with the process id its beats wrote. */
+async function holdQuiet(folder: string): Promise<void> {
+  await fsp.mkdir(folder, { recursive: true });
+  await fsp.writeFile(path.join(folder, HOLDER_FILE), JSON.stringify({ id: 'lock-7', at: T0 - 60_000, pid: 4242 }));
+}
+
+/** Closes with no entry on the board, where process 4242 runs or not. */
+function closeWhere(r: ReturnType<typeof rig>, alive: boolean): Promise<unknown> {
+  const board = r.deps.board!;
+  return closeAnywhereOf({ ...r.deps, board: { ...board, io: { ...board.io, alive: (pid) => alive && pid === 4242 } } })('acct', 'node-1');
+}
+
+test('a quiet lock whose holder\'s process still runs (a frozen window) that does not answer: no-answer, and the restore record stays, because its bridge comes back with it', async () => {
+  const r = rig('close-frozen-holder', {}, false);
+  await holdQuiet(r.folder);
+  assert.equal(await closeWhere(r, true), 'no-answer');
+  assert.deepEqual(r.log.closeHere, [], 'this window does not say closed for a bridge another window may still keep up');
+  assert.deepEqual(r.log.removeOptIn, []);
+});
+
+test('a quiet lock whose holder\'s process is gone (a crashed window) is this window\'s to close', async () => {
+  const r = rig('close-dead-holder', {}, false);
+  await holdQuiet(r.folder);
+  await closeWhere(r, false);
+  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
 });

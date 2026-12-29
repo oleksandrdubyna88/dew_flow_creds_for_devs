@@ -106,7 +106,7 @@ import { onPath } from './installFlow';
 import { setEnvCollection, sweepAgainstStoredBindings } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
-import { bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
+import { aliasListingTrace, bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
 import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
 import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
@@ -506,7 +506,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const useActions = new UseActionRegistry();
   // What the reference resolver reads, and a Remote Bridge's wall over this machine's scope store (change 11.1, S1).
   const refSource = vaultRefSource(storage);
-  const bridgeWall = bridgeWallOf(storage, bridgeScopesOf(storageDir), refSource);
+  const bridgeWall = { ...bridgeWallOf(storage, bridgeScopesOf(storageDir), refSource), traceAliases: aliasListingTrace(aliasMap, (line) => log.info('bridge', line)) };
   // Named rather than positional, and every one of them answered on the vault's side of the wall:
   // this class holds grants, not stored records, so it should no more read `burnPolicy` than it
   // reads a password. `brokerHooks.ts` carries the record of what the positional list cost.

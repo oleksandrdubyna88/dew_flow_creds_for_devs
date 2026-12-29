@@ -61,6 +61,8 @@ export interface BridgeWallSource {
    * refusal on whole, so `usable` writes it and drops the grant (E1.7 spec §S7.8).
    */
   entryRefusal(accountId: string, entityId: string): Refusal | undefined;
+  /** A diagnostic of each bridged alias listing (#505, F-M7-3), counts only: the aliases this window has, and those the scope keeps. */
+  traceAliases?(here: number, inScope: number): void;
 }
 
 /** Resolve an entry id for one action; the third argument is what a bridge's view adds. */
@@ -199,13 +201,22 @@ function usableIn(scope: Scope, found: Extract<McpUseLookup, { kind: 'usable' }>
   return { ...(scope.quiet ? found : { ...found, preConsented: false, rungs: '', remembers: false }), quiet: scope.quiet };
 }
 
+/** The listing cut by the scope, with its two counts told to the diagnostic. */
+function tracedAliases(wall: BridgeWallSource, rows: readonly AliasListEntry[], kept: AliasListEntry[]): AliasListEntry[] {
+  wall.traceAliases?.(rows.length, kept.length);
+  return kept;
+}
+
 function bridgedView(bridge: BridgeContext, wall: BridgeWallSource): DoorView {
   const scope = (): Scope => wall.scopes.read(bridge.accountId, bridge.serverEntityId);
   const server = { accountId: bridge.accountId, serverEntityId: bridge.serverEntityId };
   return {
     bridge,
     sources: (real, resolveAlias) => ({
-      aliases: () => aliasesIn(scope(), real.aliases?.() ?? [], resolveAlias),
+      aliases: () => {
+        const rows = real.aliases?.() ?? [];
+        return tracedAliases(wall, rows, aliasesIn(scope(), rows, resolveAlias));
+      },
       // The scope is read AFTER the listing comes back: a narrow that lands while the rows are being read is the scope they are cut by.
       mcpEntries: async () => {
         const rows = await wall.listEntriesOf(bridge.accountId);

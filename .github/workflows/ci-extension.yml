@@ -270,6 +270,11 @@ jobs:
       - name: Windows parsers (cmd.exe askpass, PowerShell 5.1 and 7 quoting), and what ssh.exe resolves for the extension's argvs (G2)
         run: node --test out/test/windowsParsers.test.js out/test/sshAskpass.test.js out/test/hostShell.test.js out/test/noConnectionSharing.test.js
 
+      # Windows refuses to rename a folder onto an existing one, and refuses it while any program has a file in it open, so there a claim is built
+      # aside and renamed into place (`windowLock.ts`, `placeDirOnWindows`). Linux never takes that road, so these run here too, on real files.
+      - name: The lock between windows, the write queue over it, and Close on Windows (#505)
+        run: node --test out/test/windowLock.test.js out/test/windowLockRace.test.js out/test/bridgeCloseAnywhere.test.js out/test/bridgeSessions.test.js out/test/bridgeBoardSessions.test.js
+
       # PW1 (the E1.6 spec §S6.14 Y0; parent §7's probe table): what the bridged environment does on a real Windows image, in a step of its own.
       # `ssh.exe -V` under `bridgedSshEnv(process.env, 'win32')` (WN1), the same without PROGRAMDATA, recorded and not asserted (WN2), a child of
       # node that prints the NAMES of its environment beside two names the parent holds (WN3), and `--version` of each database client the image

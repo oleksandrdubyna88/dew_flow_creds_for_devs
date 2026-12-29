@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — two VS Code windows that start together no longer both take the same lock
+
+- **One window writes at a time, also right after a crash or a restart.** A window that was closed hard leaves its lock behind. When two windows
+  started together, both could decide to clear it, and the second one could clear the lock the first had just taken, so both wrote the
+  vault's data at once. A window now checks what it cleared, and puts back a lock that was not the old one.
+- **On Windows, a lock is removed even while a virus scanner reads it.** A busy file is tried again for a moment instead of failing the action.
+
 ### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing
 
 - **`start` takes `greet: true`** (with `sessionId` only). A NEW conversation started with `--session-id` gets the fixed first message `Hello`;
