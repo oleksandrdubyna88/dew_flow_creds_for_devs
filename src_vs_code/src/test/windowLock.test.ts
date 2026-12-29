@@ -22,6 +22,22 @@ interface FakeFs extends LockFs {
   clock: number;
 }
 
+/** A folder moves with its files, as on a real filesystem: a stale lock's holder file must not be left for the claim that follows. */
+function moveFiles(files: Map<string, string>, from: string, to: string): void {
+  for (const [file, text] of [...files].filter(([name]) => name.startsWith(`${from}/`))) {
+    files.delete(file);
+    files.set(to + file.slice(from.length), text);
+  }
+}
+
+/**
+ * One spelling for every path the fake keeps. The lock joins its file names with `path.join`, which on Windows writes `\` for every
+ * separator, the leading one too, while the folder it was given keeps `/` (the CI job on `windows-latest`).
+ */
+function same(path: string): string {
+  return path.replace(/\\/g, '/');
+}
+
 function fakeFs(): FakeFs {
   const dirs = new Set<string>();
   const files = new Map<string, string>();
@@ -30,7 +46,8 @@ function fakeFs(): FakeFs {
     dirs,
     files,
     clock: 1_000_000,
-    mkdir: (dir) => {
+    mkdir: (raw) => {
+      const dir = same(raw);
       // The whole primitive: creating an existing directory is a FAILURE, never a success — and it
       // fails with a CODE, because only that code means contention. Anything else is a real
       // filesystem problem and must not be mistaken for a peer.
@@ -42,15 +59,18 @@ function fakeFs(): FakeFs {
       return Promise.resolve();
     },
     writeFile: (file, text) => {
-      files.set(file, text);
+      files.set(same(file), text);
       return Promise.resolve();
     },
-    rename: (from, to) => {
+    writeNew: (file, text) => (files.has(same(file)) ? Promise.reject(Object.assign(new Error('EEXIST'), { code: 'EEXIST' })) : io.writeFile(file, text)),
+    rename: (rawFrom, rawTo) => {
+      const [from, to] = [same(rawFrom), same(rawTo)];
       if (dirs.has(from)) {
         dirs.delete(from);
         dirs.add(to);
         made.set(to, made.get(from) ?? io.clock);
         made.delete(from);
+        moveFiles(files, from, to);
         return Promise.resolve();
       }
       const text = files.get(from);
@@ -61,14 +81,15 @@ function fakeFs(): FakeFs {
       files.set(to, text);
       return Promise.resolve();
     },
-    readFile: (file) => Promise.resolve(files.get(file)),
-    remove: (dir) => {
+    readFile: (file) => Promise.resolve(files.get(same(file))),
+    remove: (raw) => {
+      const dir = same(raw);
       dirs.delete(dir);
       made.delete(dir);
       [...files.keys()].filter((f) => f.startsWith(dir)).forEach((f) => files.delete(f));
       return Promise.resolve();
     },
-    createdAt: (dir) => Promise.resolve(made.get(dir)),
+    createdAt: (dir) => Promise.resolve(made.get(same(dir))),
     now: () => io.clock,
   };
   return io;
@@ -198,4 +219,15 @@ test('a filesystem problem is NOT another window — it is reported, not waited 
   };
 
   await assert.rejects(() => new WindowLock(DIR, broken, () => 'A').take(), /ENOENT/);
+});
+
+test('a window killed while it broke a stale lock does not lock the profile for ever', async () => {
+  const io = fakeFs();
+  await lock(io, 'dead').take();
+  io.clock += LOCK_TTL_MS;
+  await io.mkdir(`${DIR}.break`); // a window began to break the stale lock, and was killed there
+
+  assert.equal(await lock(io, 'A').take(), undefined, 'a break that has just begun is another window at work');
+  io.clock += LOCK_TTL_MS;
+  assert.equal((await lock(io, 'A').take())?.id, 'A', 'one that is as old as a dead lock is cleared, and the lock is free to take');
 });

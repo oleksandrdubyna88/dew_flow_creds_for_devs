@@ -28,14 +28,19 @@ import * as crypto from 'node:crypto';
  *
  * <h3>The residual race, stated here rather than in a plan</h3>
  *
- * <p>Breaking a stale lock is a RENAME and then a `mkdir`, and the rename is why the first version of
- * this paragraph described a race that no longer exists. Two windows can both decide a lock is stale;
- * only one rename can succeed, the losers remove nothing, and the winner deletes the directory it
- * renamed rather than whatever now stands in that name. What remains is smaller and worth stating: a
- * window can be broken while it is still working, if it went longer than the TTL without a heartbeat
- * — a host frozen for fifteen seconds, not a slow operation, since work does not block the beat. Then
- * two windows run, and the older one's `release` is fenced so it at least cannot remove the newer
- * one's lock.</p>
+ * <p>Two windows that start together after a crash can both decide that the lock left behind is stale. A
+ * rename moves whatever stands at the name WHEN it runs, so a window that acted on an old decision could
+ * move the claim the other had just made, and both would run (F-M7-7, #505). So a stale lock is broken
+ * under a second lock, {@link BREAK_SUFFIX}: one window at a time decides AND renames, and it decides again
+ * once it is the only one. The loser takes nothing. What remains:</p>
+ * <ul>
+ * <li>A window can be broken while it is still working, if it went longer than the TTL without a heartbeat:
+ *   a host frozen for fifteen seconds, not a slow operation, since work does not block the beat. Then two
+ *   windows run. The older one's `release` is fenced, so it cannot remove the newer one's lock, and a bridge
+ *   closes at its next beat (`bridgeSessions.ts`, `onLost`).</li>
+ * <li>A window killed inside the few milliseconds of a break leaves the second lock behind. It is cleared by
+ *   its age, without a third lock, so the old race is possible again for that one break.</li>
+ * </ul>
  *
  * <p>Pure of `vscode`: the filesystem arrives as a port, so the claim, the stale break and the fenced
  * release are unit tests rather than something only two real windows could show.</p>
@@ -48,6 +53,8 @@ export interface LockFs {
   /** Atomic within a directory: the destination is replaced, never briefly absent. */
   rename(from: string, to: string): Promise<void>;
   writeFile(file: string, text: string): Promise<void>;
+  /** Creates `file`: MUST reject with `code: 'EEXIST'` when it exists, and with `ENOENT` when its folder is gone. */
+  writeNew(file: string, text: string): Promise<void>;
   /** `undefined` when the file is not there — a claim between its `mkdir` and its write. */
   readFile(file: string): Promise<string | undefined>;
   remove(dir: string): Promise<void>;
@@ -69,6 +76,9 @@ export const LOCK_TTL_MS = 15_000;
 /** How often a holder refreshes its timestamp. Comfortably inside the TTL, and not chatty. */
 export const HEARTBEAT_MS = 4_000;
 
+/** The folder beside a lock that lets one window at a time break it. */
+const BREAK_SUFFIX = '.break';
+
 /** What a holder was given — the fencing id, unique to this ACQUISITION and not to the window. */
 export interface Holding {
   readonly id: string;
@@ -77,10 +87,13 @@ export interface Holding {
 interface Holder {
   readonly id: string;
   readonly at: number;
+  /** The holder's process: a Close from another window tells a frozen holder from a dead one by it (`bridgeBoard.ts`). */
+  readonly pid?: number;
 }
 
 export class WindowLock {
   private readonly holderFile: string;
+  private readonly breakDir: string;
 
   constructor(
     private readonly dir: string,
@@ -88,6 +101,7 @@ export class WindowLock {
     private readonly newId: () => string = () => crypto.randomUUID(),
   ) {
     this.holderFile = nodePath.join(dir, 'holder.json');
+    this.breakDir = dir + BREAK_SUFFIX;
   }
 
   /**
@@ -132,42 +146,86 @@ export class WindowLock {
 
   /** The atomic step. Success IS the lock; the holder file is bookkeeping written straight after. */
   private async claim(): Promise<Holding | undefined> {
+    // ONLY "it is already there" means another window has it. A missing parent directory, a
+    // read-only profile or a permission error are not contention, and treating them as such is an
+    // infinite poll behind a notice saying another window is writing — which is the shape a fresh
+    // install would have taken, since `globalStorageUri` is created lazily. (Code review, three
+    // findings.)
+    if (!(await this.made(this.dir))) {
+      return undefined;
+    }
+    return this.signed(this.newId());
+  }
+
+  /**
+   * The holder file of a fresh claim, as a NEW file. A window that stood still between its `mkdir` and this write for longer than the TTL
+   * finds its folder gone, or another window's holder in it: it has no claim, and must not write over the one that stands. A reader that
+   * sees the file half-written reads no holder, and falls back to the age of the folder, which is new.
+   */
+  private async signed(id: string): Promise<Holding | undefined> {
     try {
-      await this.io.mkdir(this.dir);
+      await this.io.writeNew(this.holderFile, this.holderText(id));
+      return { id };
     } catch (error) {
-      // ONLY "it is already there" means another window has it. A missing parent directory, a
-      // read-only profile or a permission error are not contention, and treating them as such is an
-      // infinite poll behind a notice saying another window is writing — which is the shape a fresh
-      // install would have taken, since `globalStorageUri` is created lazily. (Code review, three
-      // findings.)
-      if (!taken(error)) {
+      if (!lostClaim(error)) {
         throw error;
       }
       return undefined;
     }
-    const id = this.newId();
-    await this.write(id);
-    return { id };
   }
 
   /**
    * True when a lock was there, was too old to count, and has been taken out of the way.
    *
-   * <p><b>By RENAME, not by remove.</b> Remove-then-mkdir let two windows both decide a lock was
-   * stale: the first removed it and a third claimed the free directory, and then the second executed
-   * its already-decided remove and deleted that fresh claim — two windows running, which is the
-   * failure this class exists to prevent. A rename can only succeed for ONE of them; the losers get
-   * an error and never remove anything, and what the winner deletes is the directory it renamed and
-   * not whatever now stands in its place. (Code review, Blocking.)</p>
+   * <p>Judged twice: once to see whether there is anything to do, and again as the only window that may break it. The second look is the
+   * one that counts, because the lock judged first may be broken and claimed by another window since (#505).</p>
    */
   private async breakIfStale(): Promise<boolean> {
-    const age = await this.heldSince();
-    if (age === undefined || this.io.now() - age < LOCK_TTL_MS) {
+    if (!(await this.isStale()) || !(await this.takeBreak())) {
       return false;
     }
-    const aside = `${this.dir}.stale-${this.io.now()}-${this.newId()}`;
     try {
-      await this.io.rename(this.dir, aside);
+      return (await this.isStale()) && (await this.moveAside(this.dir));
+    } finally {
+      await this.io.remove(this.breakDir).catch(() => undefined);
+    }
+  }
+
+  private async isStale(): Promise<boolean> {
+    return this.isOld(await this.heldSince());
+  }
+
+  private isOld(since: number | undefined): boolean {
+    return since !== undefined && this.io.now() - since >= LOCK_TTL_MS;
+  }
+
+  /** The right to break this lock, for one window at a time. One left by a window that died inside a break is cleared by its age. */
+  private async takeBreak(): Promise<boolean> {
+    if (await this.made(this.breakDir)) {
+      return true;
+    }
+    const left = this.isOld(await this.io.createdAt(this.breakDir)) && (await this.moveAside(this.breakDir));
+    return left && this.made(this.breakDir);
+  }
+
+  /** `mkdir`, with "it is already there" as an answer. ONLY that: any other failure is a filesystem problem, and is thrown. */
+  private async made(dir: string): Promise<boolean> {
+    try {
+      await this.io.mkdir(dir);
+      return true;
+    } catch (error) {
+      if (!taken(error)) {
+        throw error;
+      }
+      return false;
+    }
+  }
+
+  /** Renamed, then removed: a folder removed in place is gone file by file, and another window could claim the name in the middle. */
+  private async moveAside(dir: string): Promise<boolean> {
+    const aside = `${dir}.stale-${this.io.now()}-${this.newId()}`;
+    try {
+      await this.io.rename(dir, aside);
     } catch {
       return false;
     }
@@ -203,8 +261,12 @@ export class WindowLock {
    */
   private async write(id: string): Promise<void> {
     const draft = `${this.holderFile}.${id}`;
-    await this.io.writeFile(draft, JSON.stringify({ id, at: this.io.now() } satisfies Holder));
+    await this.io.writeFile(draft, this.holderText(id));
     await this.io.rename(draft, this.holderFile);
+  }
+
+  private holderText(id: string): string {
+    return JSON.stringify({ id, at: this.io.now(), pid: process.pid } satisfies Holder);
   }
 
   /** A holder file that is absent, empty or not JSON is no holder — never a throw. */
@@ -226,6 +288,11 @@ function parseHolder(raw: string): Holder | undefined {
 /** "Already there" and nothing else. Anything else is a real filesystem problem, not a peer. */
 function taken(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'EEXIST';
+}
+
+/** The folder of a claim was broken before its holder was written: gone, or another window's by now. */
+function lostClaim(error: unknown): boolean {
+  return taken(error) || (error as { code?: string } | null)?.code === 'ENOENT';
 }
 
 function isHolder(value: unknown): value is Holder {
@@ -250,11 +317,36 @@ export function nodeLockFs(): LockFs {
       await fsp.mkdir(nodePath.dirname(dir), { recursive: true });
       await fsp.mkdir(dir);
     },
-    rename: (from, to) => fsp.rename(from, to),
+    rename: renameWhenFree,
     writeFile: (file, text) => fsp.writeFile(file, text, 'utf8'),
+    writeNew: (file, text) => fsp.writeFile(file, text, { encoding: 'utf8', flag: 'wx' }),
     readFile: (file) => fsp.readFile(file, 'utf8').then((text) => text as string | undefined, () => undefined),
-    remove: (dir) => fsp.rm(dir, { recursive: true, force: true }),
+    remove: (dir) => fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
     createdAt: (dir) => fsp.stat(dir).then((stat) => stat.birthtimeMs || stat.ctimeMs, () => undefined),
     now: () => Date.now(),
   };
+}
+
+/** The pauses between the tries of a refused {@link renameWhenFree}: under half a second in all. */
+const RENAME_PAUSES_MS = [25, 50, 100, 200] as const;
+
+const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/**
+ * A rename, tried again while Windows refuses it because some program (another window that reads the holder, a virus scanner) has a file
+ * of it open: `EPERM`, measured in VS Code's own Node 24. Without it, two windows that look at one stale lock could each stop the other
+ * from breaking it, and neither would hold it.
+ */
+async function renameWhenFree(from: string, to: string): Promise<void> {
+  for (const pause of RENAME_PAUSES_MS) {
+    const refused = await fsp.rename(from, to).then(() => undefined, (error: unknown) => error);
+    if (refused === undefined) {
+      return;
+    }
+    if (!BUSY.has(String((refused as { code?: unknown }).code))) {
+      throw refused;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+  await fsp.rename(from, to);
 }

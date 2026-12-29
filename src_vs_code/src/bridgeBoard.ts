@@ -47,6 +47,8 @@ export interface BoardFs {
   /** Whether `path` is there; `false` only when it is not, and a throw on any other error. */
   exists(path: string): Promise<boolean>;
   now(): number;
+  /** Whether process `pid` runs. Absent: no holder is known alive past its beat, and a stale one reads as dead. */
+  alive?(pid: number): boolean;
 }
 
 /** One bridge another window (or this one) holds, as the board shows it. */
@@ -92,10 +94,30 @@ function objectOf(raw: string | undefined): Record<string, unknown> | undefined 
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
 }
 
-/** The lock's holder `{ id, at }`, or `undefined` when the file is absent, empty or not that shape. */
-function holderOf(raw: string | undefined): { readonly id: string; readonly at: number } | undefined {
+/** The lock's holder, with its process where one is written; `undefined` when the file is absent, empty or not that shape. */
+interface HolderRecord {
+  readonly id: string;
+  readonly at: number;
+  readonly pid?: unknown;
+}
+
+function holderOf(raw: string | undefined): HolderRecord | undefined {
   const record = objectOf(raw);
-  return record !== undefined && typeof record.id === 'string' && typeof record.at === 'number' ? { id: record.id, at: record.at } : undefined;
+  return record !== undefined && typeof record.id === 'string' && typeof record.at === 'number' ? { id: record.id, at: record.at, pid: record.pid } : undefined;
+}
+
+/**
+ * Whether the window of `holder` may still have its bridge up: it beat within {@link LOCK_TTL_MS}, or its process still runs. The second is
+ * a frozen window (a debugger, a stall, a PC that slept): it may thaw and beat again, so a Close asks it like a live one (#505). A holder
+ * with no process id (an older build) that went quiet reads as dead. A process id that the system gave to another program reads as alive:
+ * the person is then told that the close is not confirmed, which is the safe answer.
+ */
+function mayStillServe(io: BoardFs, holder: HolderRecord): boolean {
+  return io.now() - holder.at < LOCK_TTL_MS || runs(io, holder.pid);
+}
+
+function runs(io: BoardFs, pid: unknown): boolean {
+  return Number.isInteger(pid) && (pid as number) > 0 && io.alive?.(pid as number) === true;
 }
 
 /** The holder of `folder` while it is fresh (it beat within {@link LOCK_TTL_MS}), else `undefined`. */
@@ -187,7 +209,7 @@ export type LockReading =
   | { readonly kind: 'held' }
   /** No live holder: the folder is gone, or `holder.json` names another acquisition that went stale. */
   | { readonly kind: 'released' }
-  /** Another acquisition holds it NOW (a reloaded window took it again): not closed. */
+  /** Another acquisition holds it NOW, or went quiet while its process still runs ({@link mayStillServe}): not closed. */
   | { readonly kind: 'taken'; readonly id: string }
   /** `holder.json` cannot be read, is not a holder, or is not written yet in a folder that is there (a take in progress): never a close. */
   | { readonly kind: 'unknown' };
@@ -200,7 +222,7 @@ export async function lockState(io: BoardFs, folder: string, id: string): Promis
   } catch {
     return { kind: 'unknown' };
   }
-  return raw === undefined ? folderReading(io, folder) : readingOf(holderOf(raw), id, io.now());
+  return raw === undefined ? folderReading(io, folder) : readingOf(io, holderOf(raw), id);
 }
 
 /** No `holder.json`: released only when the folder is gone too; a folder without it is a take between its `mkdir` and its write. */
@@ -210,14 +232,14 @@ async function folderReading(io: BoardFs, folder: string): Promise<LockReading> 
 }
 
 /** A holder read back, as a {@link LockReading}. The asked acquisition still named, even stale, is `held`: a frozen holder may wake. */
-function readingOf(holder: { readonly id: string; readonly at: number } | undefined, id: string, now: number): LockReading {
+function readingOf(io: BoardFs, holder: HolderRecord | undefined, id: string): LockReading {
   if (holder === undefined) {
     return { kind: 'unknown' };
   }
   if (holder.id === id) {
     return { kind: 'held' };
   }
-  return now - holder.at < LOCK_TTL_MS ? { kind: 'taken', id: holder.id } : { kind: 'released' };
+  return mayStillServe(io, holder) ? { kind: 'taken', id: holder.id } : { kind: 'released' };
 }
 
 /**
@@ -268,7 +290,18 @@ export function nodeBoardFs(): BoardFs {
     removeFile: (file) => fsp.rm(file, { force: true }),
     exists: (path) => fsp.stat(path).then(() => true, (error: unknown) => (absent(error) ? false : Promise.reject(error))),
     now: () => Date.now(),
+    alive: processRuns,
   };
+}
+
+/** `kill(pid, 0)` sends nothing and says whether the process is there; `EPERM` means it is, under another user. */
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: string } | null)?.code === 'EPERM';
+  }
 }
 
 /** The board as this window last read it: read every {@link BOARD_POLL_MS}, and `onChange` (a repaint) only when it changed. */

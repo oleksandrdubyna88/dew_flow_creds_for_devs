@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { BRIDGED_DB_PROFILES, type DbPlatform } from './bridgedDbProfile';
 import { SQLCMD_CONTAINERFILE, imageTagOf, sweepEnvFiles, wslcPath } from './containerDb';
+import type { AliasMap } from './cliAliases';
 import type { ContainerDeps } from './containerDbQuery';
 import type { BridgeWallSource } from './bridgeScope';
 import { BridgeScopes, SCOPES_DIR, SCOPES_LOCK_DIR, nodeScopeFs } from './bridgeScopeStore';
@@ -35,6 +36,21 @@ export function bridgeWallOf(vault: McpVaultSource, scopes: BridgeScopes, refSou
     scopes,
     refSource,
     ...wallSuppliersOf(vault, { profiles: BRIDGED_DB_PROFILES, platform: dbPlatformOf(process.platform) }),
+  };
+}
+
+/**
+ * The log line of each bridged alias listing (#505, F-M7-3: an alias turned on in another window was not served). It holds counts and
+ * whether the list is the one this window started with, never a name. It goes when the cause is known. Nothing is kept while the bridge flow is off.
+ */
+export function aliasListingTrace(flowOn: boolean, aliases: () => AliasMap, log: (line: string) => void): ((here: number, inScope: number) => void) | undefined {
+  if (!flowOn) {
+    return undefined;
+  }
+  const atStart = JSON.stringify(aliases());
+  return (here, inScope) => {
+    const compared = JSON.stringify(aliases()) === atStart ? 'the same as' : 'not the same as';
+    log(`a bridged alias listing: ${here} alias(es) in this window, ${inScope} in the bridge's scope; the list is ${compared} when this window started`);
   };
 }
 

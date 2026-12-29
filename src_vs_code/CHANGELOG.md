@@ -38,6 +38,14 @@ A window can be signed in to a Google and a Microsoft account with the same emai
 
 A Remote Bridge follows the same rule. (#506)
 
+### Fixed — two VS Code windows that start together no longer both take the same lock
+
+- **After a crash or a restart, two windows that start together no longer both clear the old lock.** A window that was closed hard leaves its lock
+  behind. Both windows could decide to clear it, and the second one could clear the lock the first had just taken, so both wrote the vault's
+  data at once. Now one window at a time may clear an old lock, and it checks again that the lock is old before it does. As before, a window
+  that stands still for more than 15 seconds can lose its lock while it is still working.
+- **On Windows, a lock that another program has open for a moment** (a virus scanner) is tried again for a moment before the action fails.
+
 ## [1.30.0] — 2026-12-29 — Added — an agent can start a new Claude Code conversation with the first message Hello, so the conversation is saved and can be resumed later
 
 ### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing

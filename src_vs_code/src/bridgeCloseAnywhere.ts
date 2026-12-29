@@ -56,8 +56,9 @@ async function whereHeld(deps: CloseAnywhereDeps, key: string): Promise<Where> {
 
 /**
  * The lock of `folder` when the board has no entry, read as `lockState` reads it for a close (no acquisition asked yet, so any live holder
- * is `taken`): a live holder is another window's; none (the folder gone, or a holder gone stale) is this window's to close; anything
- * else (a folder without `holder.json`, an empty or broken one, a read that failed) is unknown, and closes nothing.
+ * is `taken`): a live or frozen holder is another window's; none (the folder gone, or a holder gone stale whose process is gone too) is
+ * this window's to close; anything else (a folder without `holder.json`, an empty or broken one, a read that failed) is unknown, and
+ * closes nothing.
  */
 async function lockOf(board: Board, folder: string): Promise<Where> {
   const reading = await lockState(board.io, folder, '');
