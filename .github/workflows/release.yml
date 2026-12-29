@@ -41,6 +41,47 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # A MANUAL RUN DOES NOT PUBLISH A TAG AGAIN, AND PUBLISHES THE SERVER FROM `main` ONLY (owner 2026-12-29, #507).
+  #
+  # Without this, for the server, the cli and the mcp: a dispatch on one of their TAGS passes every ref guard below and publishes that tag
+  # again (`:latest`, the assets of its GitHub release), and a dispatch of `server` on any BRANCH pushes that branch's image as
+  # `:manual-<date>`. A dispatch of `cli` or `mcp` on a branch builds artifacts of the run and publishes nothing, so it stays allowed.
+  # THE EXTENSION IS NOT DECIDED HERE: its jobs carry their own guards, and what a dispatch may do on its tags is #500's.
+  #
+  # Every job of those three, and every suite, needs this one, itself or through the jobs it needs, and none has a status function in its
+  # `if:`: a refusal stops them before anything is built. No `if:` here, ever: a skipped job skips everything behind it, and a pushed tag
+  # would release nothing. scripts/release-gate.test.mjs checks the shape and runs this script.
+  # The limit: GitHub runs the workflow file OF THE CHOSEN REF, so a tag or a branch older than this job does not have it.
+  manual-ref:
+    name: a manual run may publish from here
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Refuse a manual run that would publish from the wrong ref
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          refuse() {
+            echo "::error title=release refused::$1 Nothing was published. Run it from main; to repair a tag's release, use Re-run failed jobs on that tag's own run."
+            exit 1
+          }
+          if [ "$EVENT $REF" = "workflow_dispatch refs/heads/main" ]; then echo "a manual run from main"; exit 0; fi
+          # From here without case: `startsWith` and `==` in the `if:` of the jobs below ignore it, so `CLI-v1.2.3` is a cli tag to them.
+          shopt -s nocasematch
+          case "$EVENT $REF" in
+            "push refs/tags/"*) echo "a pushed tag: $REF"; exit 0 ;;
+            "workflow_dispatch refs/tags/extension-v"*) ;;
+            "workflow_dispatch refs/tags/"*) refuse "A manual run on $REF would publish that release again." ;;
+            "workflow_dispatch "*) ;;
+            *) refuse "The event $EVENT on $REF is not one a release knows." ;;
+          esac
+          if [[ $TARGET == server ]]; then refuse "The server image is published by hand from main only, and this run is on $REF."; fi
+          echo "a manual run of $TARGET on $REF: this workflow publishes nothing of the server, the cli or the mcp from it"
+
+  # ---------------------------------------------------------------------------
   # EVERY SUITE, AT THE TAG, BEFORE ANYTHING IS PUBLISHED (owner 2026-12-29, #501; as coai #1178).
   #
   # Pull requests run no test suites; the full suites run before a store release. These three jobs run the three CI files whole
@@ -54,18 +95,21 @@ jobs:
   # names: the four products are built from the one commit.
   suites-extension:
     name: suites · extension
+    needs: manual-ref
     uses: ./.github/workflows/ci-extension.yml
     permissions:
       contents: read
 
   suites-server:
     name: suites · server
+    needs: manual-ref
     uses: ./.github/workflows/ci-server.yml
     permissions:
       contents: read
 
   suites-clients:
     name: suites · clients
+    needs: manual-ref
     uses: ./.github/workflows/ci-clients.yml
     permissions:
       contents: read
@@ -74,6 +118,7 @@ jobs:
   # runner of that architecture and a manifest job stitches the two digests together.
   server-image:
     name: server image (${{ matrix.arch }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/server-v') || inputs.target == 'server'
     strategy:
       matrix:
@@ -160,6 +205,7 @@ jobs:
   # Each builds on a machine of its own kind — AOT links with the host toolchain.
   server-binaries:
     name: server binary (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/server-v')
     strategy:
       fail-fast: false
@@ -347,6 +393,7 @@ jobs:
   # and the server version independently.
   cli-binaries:
     name: creds cli (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/cli-v') || inputs.target == 'cli'
     strategy:
       fail-fast: false
@@ -617,6 +664,7 @@ jobs:
   # terminal and `creds-mcp` for their agent, and neither release should move the other.
   mcp-binaries:
     name: creds-mcp (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/mcp-v') || inputs.target == 'mcp'
     strategy:
       fail-fast: false

@@ -104,9 +104,10 @@ release gate's own test) run on every pull request. Those workflows run FULL (ev
 a manual run, at the tag (`release.yml`'s `suites-extension`, `suites-server` and `suites-clients`), and in the nightly: `nightly.yml`
 runs them on `main` once a day while anything merged is not yet released, and keeps one issue labelled `nightly-full-run` open while they
 fail. Every job that makes a release visible waits for the three suites; `server-image` pushes the two platform images by DIGEST before
-that, untagged, and `server-manifest` tags them only after the suites passed. The `:edge` and `:sha-*` preview images of `docker.yml`
-follow a green FAST `ci · server` on `main`: a preview is not a release, and was not tested. `npm run itest:server` needs a server started
-by hand, runs in no workflow, and stays a manual check. Local test runs before a pull request are as the Definition of Done says.
+that, untagged, and `server-manifest` tags them only after the suites passed. The first job of `release.yml`, `manual-ref`, refuses a
+manual run on a `server-v*`, `cli-v*` or `mcp-v*` tag, and a manual run of `server` from any ref but `main`, before anything is built
+(#507). `npm run itest:server` needs a server started by hand, runs in no workflow, and stays a manual check. Local test runs before a
+pull request are as the Definition of Done says.
 
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call
@@ -126,9 +127,10 @@ nothing about the project's own version, so bumping one and not the other instal
 silently wrong; it drifted for fourteen releases, 0.98.0 against a shipped 1.7.0. No test checks this, so
 check both files by hand.
 
-**A push to `main` publishes nothing deployable.** `ci · server` green triggers `docker image`,
-which pushes `edge` and `sha-<commit>` — useful for a probe, but the deploy takes a **version**,
-so those tags never reach the host on their own.
+**A push to `main` publishes nothing.** `ci · server` green triggers `docker image`, which builds and smokes the image and
+pushes nothing. The previews `edge` and `sha-<commit>` are published by the nightly, after every suite passed on that commit, so
+`edge` moves once a day at most, or when a person runs the nightly by hand (#507) — useful for a probe, but the deploy takes a **version**, so those tags never reach the
+host on their own.
 
 **Deploying is a separate, manual step:** the `rsd server deploy` workflow (`workflow_dispatch`)
 takes a version — or `rollback` — and runs `deploy/update.sh` on the host, which rewrites

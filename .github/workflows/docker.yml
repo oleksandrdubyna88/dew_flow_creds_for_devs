@@ -1,10 +1,13 @@
 name: docker image
 
-# Pipeline 3 of 3. Only ever runs after `ci · server` has gone green. Since #501 a push
-# to `main` runs `ci · server` FAST (format, build, warnings, the compose scripts), not
-# its test suite: the `:edge` and `:sha-*` images published here are PREVIEWS of code
-# that built, not of code that passed its tests. A release image (`:latest`, `:X.Y.Z`)
-# is tagged by release.yml's `server-manifest` only after every suite passed on the tag.
+# TWO USES (#507):
+#   - After a green `ci · server` on a push to `main`, and on a manual run: BUILD AND SMOKE
+#     ONLY. Such a push runs no test suite (#501), so nothing is published from it; this is
+#     where an image that no longer builds or serves is found.
+#   - Called by nightly.yml with `publish: true`, once EVERY suite passed on that commit: the
+#     same build and smoke, then the previews `:sha-<commit>` and `:edge`. So `:edge` moves
+#     at most once a day (or when a person runs the nightly by hand).
+# A release image (`:latest`, `:X.Y.Z`) is release.yml's `server-manifest`, on the tag.
 #
 # `workflow_run` is what chains one workflow to another. Two consequences it is easy
 # to get wrong, and both are handled below:
@@ -18,27 +21,38 @@ on:
     workflows: ["ci · server"]
     types: [completed]
   workflow_dispatch:
-
-concurrency:
-  group: docker-${{ github.event.workflow_run.head_sha || github.ref }}
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      publish:
+        description: 'publish :sha-<commit> and :edge; only for a commit whose every suite passed'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   image:
-    name: build · smoke · publish
+    name: ${{ inputs.publish && 'build · smoke · publish' || 'build · smoke' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A publishing run has a group of its own and is never cancelled: a build-only run of the same ref must not stop it halfway, and
+    # two publishing runs must not race for a tag. On the job, so a call has it as surely as a run of this file.
+    concurrency:
+      group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}
+      cancel-in-progress: ${{ !inputs.publish }}
+    env:
+      # What every publishing step asks: the caller said so, AND this is main. A caller that forgot its own ref guard publishes nothing.
+      PUBLISH: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
     # A failed or cancelled server pipeline produces no image.
-    # Only a PUSH to main builds and publishes. `ci · server` also runs for pull requests, and a
+    # Of the chained runs only a PUSH to main builds. `ci · server` also runs for pull requests, and a
     # workflow_run chained to it would otherwise check out a pull request's head — from a fork,
-    # potentially — with packages:write in hand and build it into a published image (CodeQL
+    # potentially — with packages:write in hand and build it (CodeQL
     # actions/untrusted-checkout, 2026-09-05). A pull request is tested by its own workflows;
     # nothing it contains is published until it is merged and pushed.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
@@ -48,8 +62,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Build the commit that actually passed, not whatever main points at now.
-          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+          # Build the commit that actually passed, not whatever main points at now: a nightly's suites take a while, and main can move.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           # This job holds packages:write, so the token has no business staying in the local git
           # config where the checked-out build could reach it. The if: above already bounds WHAT is
           # checked out to a push on main; this bounds what it could do with what it finds.
@@ -131,24 +145,43 @@ jobs:
           docker volume ls --filter label=testsToDelete.owner --format '{{.Name}}' || true
 
       # ---------------------------------------------------------------------
-      # Publish, but only for main. A pull request must never be able to move a
-      # tag an operator might be pulling.
+      # Publish, but only when the caller says every suite passed on this commit
+      # (nightly.yml) and the ref is main. Every step below asks for `PUBLISH`:
+      # scripts/release-gate.test.mjs checks it.
       #
       # ghcr.io is GitHub's own container registry: no second account, no second
-      # credential, and GITHUB_TOKEN already carries `packages: write`. `:edge`
-      # tracks main; `:latest` moves only on a `server-v*` tag from release.yml,
-      # so pinning `:latest` never picks up an untagged commit.
+      # credential, and GITHUB_TOKEN already carries `packages: write`. `:latest`
+      # moves only on a `server-v*` tag from release.yml, so pinning `:latest`
+      # never picks up an untagged commit.
       # ---------------------------------------------------------------------
       - name: Log in to ghcr.io
-        if: github.event.workflow_run.head_branch == 'main' || github.ref == 'refs/heads/main'
+        if: env.PUBLISH == 'true'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish
-        if: github.event.workflow_run.head_branch == 'main' || github.ref == 'refs/heads/main'
+      # `:sha-<commit>` never changes once it exists (deploy/README.md): a second nightly of the same commit would push other bytes
+      # under the same name. Only "not found" of this very name means absent; any other answer of the registry is red, never a reason to push.
+      - name: Is this commit's preview already there
+        id: preview
+        if: env.PUBLISH == 'true'
+        env:
+          PREVIEW: ghcr.io/${{ github.repository_owner }}/cred-vault-server:sha-${{ github.sha }}
+        run: |
+          if said=$(docker buildx imagetools inspect "$PREVIEW" 2>&1); then
+            echo "$PREVIEW is already published and stays as it is"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -Fxq "ERROR: $PREVIEW: not found" <<< "$said"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::the registry could not say whether $PREVIEW exists: $said"
+            exit 1
+          fi
+
+      - name: Publish the commit's preview
+        if: env.PUBLISH == 'true' && steps.preview.outputs.exists == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -156,19 +189,29 @@ jobs:
           push: true
           # linux/arm64 covers the small ARM VPS this is likely to live on.
           platforms: linux/amd64,linux/arm64
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/cred-vault-server:edge
-            ghcr.io/${{ github.repository_owner }}/cred-vault-server:sha-${{ github.event.workflow_run.head_sha || github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/cred-vault-server:sha-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Summary
+      # `:edge` follows main and never goes back: a re-run of an older night, or a main that moved while the suites ran, leaves it to
+      # the nightly of the newer commit. It is pointed at the preview above, so both names are the same image.
+      - name: Point :edge at it, while it is still main's head
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/cred-vault-server
         run: |
+          # The BRANCH by its full ref: `commits/main` could answer for a tag of that name.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           {
-            echo "### Image published"
+            echo "### Preview published"
             echo
-            echo '```'
-            echo "ghcr.io/${{ github.repository_owner }}/cred-vault-server:edge"
-            echo "ghcr.io/${{ github.repository_owner }}/cred-vault-server:sha-${{ github.event.workflow_run.head_sha || github.sha }}"
-            echo '```'
+            echo "- \`$IMAGE:sha-$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::main is at $head now, so :edge is left to the nightly of that commit"
+            echo "- \`$IMAGE:edge\` was NOT moved: main is at $head now, and its own nightly moves it" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:edge" "$IMAGE:sha-$GITHUB_SHA"
+          echo "- \`$IMAGE:edge\`" >> "$GITHUB_STEP_SUMMARY"
