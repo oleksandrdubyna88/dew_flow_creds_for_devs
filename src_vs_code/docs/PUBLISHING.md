@@ -110,8 +110,15 @@ gh workflow run release.yml --ref main -f target=extension -R <owner>/<repo>
 ```
 
 The dry run must show the path `oidc` and *"The token exchange passed. Nothing was published."* If it is
-red, set the variable back to `pat` and compare the policy with the table. A green dry run proves the
-policy, not the right to upload: the first real release proves that.
+red, go back and compare the policy with the table. A green dry run proves the policy, not the right to
+upload: the first real release proves that.
+
+**Go back.** The variable belongs to the environment, so `--env marketplace` is needed: a repository
+variable of the same name changes nothing while the environment has one.
+
+```bash
+gh variable set MARKETPLACE_AUTH --env marketplace --body pat -R <owner>/<repo>
+```
 
 **Take the access away.** The switch only chooses the path. While the policy exists, the job
 `extension-marketplace` can get a Marketplace credential on every path. To stop that at once, delete the
@@ -143,8 +150,8 @@ timed out. Before any upload by hand, ask the gallery for that exact version (th
 answers with a zip, the version is published and *Re-run failed jobs* lets the gate decide.
 
 On the path `oidc`, a failed token exchange starts with `GitHub Actions OIDC token request failed` or
-`Marketplace OIDC token exchange failed`: compare the policy with the table above. To release now, set
-`MARKETPLACE_AUTH=pat` and select *Re-run failed jobs*, while the PAT works.
+`Marketplace OIDC token exchange failed`: compare the policy with the table above. To release now, go
+back to `pat` (above, with `--env marketplace`) and select *Re-run failed jobs*, while the PAT works.
 
 On the path `pat`, the log of *Publish to the Marketplace with the stored PAT* shows `Publishing 'remsoftdev.creds-for-devs
 v<version>'...` and then an `##[error]` line. These texts are read from the vsce 4.1.0 source, not yet

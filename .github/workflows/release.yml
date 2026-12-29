@@ -829,8 +829,8 @@ jobs:
   #   extension-release      writes the notes and makes release-please's draft public.     contents: write
   #
   # Only a PUSHED `extension-v*` tag releases. A `workflow_dispatch` of this file is a DRY RUN, on a branch and on a tag: it builds, tests and
-  # packages, checks the credential of the paths `oidc` and `pat`, and uploads nothing. The job `extension` decides that ONCE, as its output
-  # `releases`, from the event AND the ref. Every `vsce publish`, the dry checks, the gallery gate and the job `extension-release` read it, so
+  # packages, checks the credential of the paths `oidc` and `pat`, and publishes nothing. The job `extension` decides that ONCE, as its output
+  # `releases`, from the event AND the ref. Every `vsce publish`, the OIDC dry check, the gallery gate and the job `extension-release` read it, so
   # they cannot disagree: a gate that let the draft become public with nothing in the Marketplace would be worse than no gate.
   # A dispatch on a tag made BEFORE this rule runs THAT tag's file, which can still publish: dispatch on `main`.
   # A repair is *Re-run failed jobs* on the tag's run, which keeps the event `push`: it is safe (`--skip-duplicate`), and it is green only when
@@ -1002,16 +1002,25 @@ jobs:
       - name: The Marketplace accepts this job's OIDC token
         if: steps.mode.outputs.path == 'oidc' && needs.extension.outputs.releases != 'true'
         run: |
-          if ! node -e "
+          status=0
+          node -e "
             const { getOIDCCredential } = require('@vscode/vsce/out/oidc');
             getOIDCCredential(require('./package.json').publisher).then(
               () => console.log('The token exchange passed. Nothing was published.'),
-              (error) => { console.error(error.message); process.exitCode = 1; },
+              (error) => { console.error(error.message); process.exitCode = 3; },
             );
-          "; then
-            echo "::error::${OIDC_HINT}"
-            exit 1
-          fi
+          " || status=$?
+          case "${status}" in
+            0) ;;
+            3)
+              echo "::error::${OIDC_HINT}"
+              exit 1
+              ;;
+            *)
+              echo "::error::This check could not run: vsce no longer has getOIDCCredential in out/oidc, or did not load. The policy was not tested, and a release does not use this check."
+              exit 1
+              ;;
+          esac
 
       - name: Publish to the Marketplace with trusted publishing
         if: steps.mode.outputs.path == 'oidc' && needs.extension.outputs.releases == 'true'
@@ -1059,7 +1068,7 @@ jobs:
       # The gallery gate, on EVERY path, with no `if:` on the path and the last step: one version is one set of bytes. On a pushed tag the public
       # gallery must serve the EXACT tagged version, and that package must have the SHA-256 of this run's artifact; it never reads the newest
       # version of anything. On a dispatch nothing was published, so the step prints the gallery's answer for the manifest's version and
-      # asserts nothing: the flag is the negation of the publish steps' condition.
+      # asserts nothing: the flag is set whenever the output `releases` is not true.
       - name: The gallery serves this run's package
         timeout-minutes: 15
         env:
