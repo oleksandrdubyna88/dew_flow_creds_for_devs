@@ -37,12 +37,17 @@ function check(what, ok, extra) {
   }
 }
 
-/** A prerequisite that is missing: a SKIP (`SKIP — ` is the form `run-itests.mjs` reads). `true` when the run may go on. */
+/** A prerequisite that is missing: a FAIL on CI, a SKIP elsewhere (`SKIP — ` is the form `run-itests.mjs` reads). `true` when the run may go on. */
 function needs(what, present, fix) {
-  if (!present) {
+  if (present) {
+    return true;
+  }
+  if (process.env.CI === 'true') {
+    check(`${what} is there`, false, `${fix} - a skipped live check on the runner proves nothing`);
+  } else {
     console.log(`SKIP — ${what} is missing: ${fix}`);
   }
-  return present;
+  return false;
 }
 
 /** Whether a program of this name is on the PATH (a test of the file, never a run of it). */
