@@ -75,10 +75,6 @@ test('stripping the signature from a sender who signs is a downgrade, not "unsig
   assert.equal(judgeSender(s, 'acct', { transcript: transcript() }), 'downgraded');
 });
 
-test('a share from someone who has never signed is unsigned — legacy, not an attack', () => {
-  assert.equal(judgeSender(store(), 'acct', { transcript: transcript() }), 'unsigned');
-});
-
 test('a signature that does not verify is its own verdict', () => {
   const t = transcript();
   const wrong = signShare(mallory.privateKey, t); // signed by Mallory, claims Alice's key

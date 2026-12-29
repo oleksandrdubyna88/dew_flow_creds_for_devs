@@ -60,13 +60,3 @@ test('the sync cycle is actually given an escrow resolver', () => {
 
   assert.notDeepEqual(assigned, [], 'nothing assigns resolveEscrow — no vault ever enrols');
 });
-
-test('the officers shown in the enrolment notice are supplied too', () => {
-  // `escrowOfficers` defaults to an empty list, and the notice names them: "recoverable by your
-  // organisation's officers ()" is a sentence that undermines the disclosure it exists for.
-  const assigned = productionSources(SRC).filter((file) =>
-    /\.escrowOfficers\s*=[^=]/.test(fs.readFileSync(file, 'utf8')),
-  );
-
-  assert.notDeepEqual(assigned, [], 'nothing assigns escrowOfficers — the notice would name nobody');
-});

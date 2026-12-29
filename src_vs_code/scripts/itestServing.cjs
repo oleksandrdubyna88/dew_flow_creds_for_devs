@@ -1,14 +1,11 @@
-// The serving launcher of the real runs (G1, E3.S2; decision 16 of `research/PLAN_person_roads_pin_host_key.md`): the ONE starter of every
+// The serving launcher of the real runs (G1, E3.S2): the ONE starter of every
 // counterpart of a row of E3, moved here from `itestPinnedRoads.cjs` (section 10) so that every row file reaches it and its stops.
 //
 // `startServingSshd` starts one `sshd -D -e`, which serves EVERY connection, with the run's executable and config lines (`RUN` of
-// `itestSshd.cjs`, read from `lib/sshdRun.cjs`) and, after them, the caller's own lines. It records the program the listener runs
-// (`/proc/<pid>/exe`: path and SHA-256) in `program.json` beside the config, for the record of identities (`itestIdentities.cjs`).
-// Two ends: `stopListener` ends the LISTENER alone, by its own pid, and leaves alive what it forked for a session (a master connection
-// outlives it: the instrument of M3); `endServer` ends a server and everything it forked, and stays the end of a leg.
+// `itestSshd.cjs`, read from `lib/sshdRun.cjs`) and, after them, the caller's own lines. `endServer` ends a server and everything it
+// forked, and stays the end of a leg.
 //
 // Linux only: the process identities read `/proc`. Every pid is signalled only while its start time is the recorded one.
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('node:child_process');
@@ -16,7 +13,7 @@ const { SSHD, RUN, launch, endChild, freePort, listeningFailure } = require('./i
 const { within } = require('./itestNoSharing.cjs');
 const { servingConfig } = require('./lib/sshdRun.cjs');
 
-/** One start of the listener, waited for (10 s) by its "Server listening" line; once it listens, the program it runs is recorded. */
+/** One start of the listener, waited for (10 s) by its "Server listening" line. */
 async function startOnce(rig, dir, hostKey, given) {
   const { port, penalties, extra, logLevel } = given;
   const config = path.join(dir, 'sshd_config');
@@ -26,32 +23,7 @@ async function startOnce(rig, dir, hostKey, given) {
   const identity = { pid: sshd.child.pid, start: startOf(sshd.child.pid) };
   const listening = new RegExp(String.raw`Server listening on 127\.0\.0\.1 port ${port}`);
   const failure = await listeningFailure(sshd, listening, Date.now() + 10_000);
-  return { sshd, identity, port, failure, program: failure === undefined ? recordProgram(dir, identity) : undefined };
-}
-
-/**
- * The program a process runs, as the kernel answers it: the path of `/proc/<pid>/exe` and the SHA-256 of its bytes (read through that link, so
- * a wrapper that `exec`s sshd answers sshd). Only while `one` (`{ pid, start }`) is the same process, before the read and after it; else
- * `undefined`. Never throws.
- */
-function programOf(one) {
-  if (!alive(one)) {
-    return undefined;
-  }
-  try {
-    const exe = fs.readlinkSync(`/proc/${one.pid}/exe`);
-    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(`/proc/${one.pid}/exe`)).digest('hex');
-    return alive(one) ? { exe, sha256 } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The listener's program, written as `program.json` beside its config (the record of identities reads it), and answered. */
-function recordProgram(dir, identity) {
-  const program = { pid: identity.pid, start: identity.start, ...(programOf(identity) ?? { exe: null, sha256: null }) };
-  fs.writeFileSync(path.join(dir, 'program.json'), `${JSON.stringify(program)}\n`);
-  return program;
+  return { sshd, identity, port, failure };
 }
 
 /**
@@ -149,19 +121,6 @@ async function descendantsOfListener(server) {
 }
 
 /**
- * Ends the LISTENER of a serving sshd ALONE, by its own pid (`endChild`: SIGTERM, then SIGKILL after 5 s), never by its process group, and
- * leaves alive what it forked for a session: the session of a master connection outlives it (the plan's *The stop of the listener alone*, M3).
- * What it forked is listed FIRST, while it is still its descendant: afterwards nothing this run holds has it below it. Answers
- * `{ taken, stopped }`: `taken` is that `{ list, error }`, which the leg hands to `endServer` when it has read what it needs; `stopped` is
- * true when the listener exited and its pid is no longer the same process. Never throws.
- */
-async function stopListener(server) {
-  const taken = await descendantsOfListener(server);
-  await endChild(server.sshd);
-  return { taken, stopped: server.sshd.exited && !alive(server.identity) };
-}
-
-/**
  * Ends a serving sshd and everything it forked, bounded: (a) its descendants are listed now (`descendantsOfListener`: never the descendants
  * of a pid that sshd no longer has), beside `taken` (a list made earlier, before a client was ended: afterwards a remote command is no
  * descendant any more); (b) the clients still running are ended by their recorded pids;
@@ -187,4 +146,4 @@ async function endServer(server, clients, taken) {
   return { list, error };
 }
 
-module.exports = { startServingSshd, stopListener, endServer, startOf, alive, programOf, descendantsOfListener };
+module.exports = { startServingSshd, endServer, startOf, alive, descendantsOfListener };

@@ -9,6 +9,54 @@
 // a disable when the file shrinks below the limit is part of finishing the refactor (A1).
 import tseslint from 'typescript-eslint';
 
+// The describeError rule below, named once: a block that sets `no-restricted-syntax` for a file REPLACES the
+// rule there, so every such block repeats this selector.
+const DESCRIBE_ERROR = {
+  selector:
+    "ConditionalExpression[test.operator='instanceof'][test.right.name='Error'][consequent.property.name='message']",
+  message: "Use describeError(error) from './describeError' instead of spelling this inline.",
+};
+
+// Module boundaries that used to be source-reading unit tests (test triage, 2026-12-29). Each is one file's rule.
+const VSCODE = { name: 'vscode', message: 'This module is kept free of vscode so it stays pure and unit-testable.' };
+const BOUNDARIES = [
+  {
+    files: ['src/archiveExtract.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [
+        { name: 'node:child_process', message: 'Unpacking starts processes only through the one bounded launcher (sshExecRunner).' },
+        { name: 'child_process', message: 'Unpacking starts processes only through the one bounded launcher (sshExecRunner).' },
+      ] }],
+    },
+  },
+  { files: ['src/folderColors.ts', 'src/remoteLaunch.ts', 'src/terminalTitles.ts'], rules: { 'no-restricted-imports': ['error', { paths: [VSCODE] }] } },
+  {
+    files: ['src/wovenPicture.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [
+        { name: './phraseReassembly', message: 'The picture must not be able to name which value is the true one.' },
+        { name: './wovenSecret', message: 'The picture must not be able to name which value is the true one.' },
+      ] }],
+    },
+  },
+  {
+    files: ['src/agentNaming.ts'],
+    rules: { 'no-restricted-syntax': ['error', DESCRIBE_ERROR, { selector: 'ImportDeclaration', message: 'agentNaming.ts imports nothing.' }] },
+  },
+  {
+    files: ['src/bridgedDbProfile.ts'],
+    rules: { 'no-restricted-syntax': ['error', DESCRIBE_ERROR, { selector: 'ThrowStatement', message: 'A refusal here is a value the helpers return, never a throw.' }] },
+  },
+  {
+    files: ['src/trash.ts'],
+    rules: { 'no-restricted-syntax': ['error', DESCRIBE_ERROR, { selector: "Identifier[name='deleteNodeRecursive']", message: 'The trash is a move, never a delete.' }] },
+  },
+  {
+    files: ['src/burnOnUse.ts', 'src/entityExpiry.ts', 'src/ephemeralSweeper.ts'],
+    rules: { 'no-restricted-syntax': ['error', DESCRIBE_ERROR, { selector: "Identifier[name='moveToTrash']", message: 'Burning, expiry and the sweeper delete; they never route through the trash.' }] },
+  },
+];
+
 export default [
   // Fixtures MEANT not to compile — typedFixtures.test.ts compiles them, one program each.
   { ignores: ['src/test/fixtures/typed/**'] },
@@ -34,18 +82,12 @@ export default [
       // `describeError` exists so the next refinement to how an error reads happens
       // everywhere at once. That is only true while nothing spells the ternary inline —
       // the sweep that created it had already missed two call sites by the time it landed.
-      'no-restricted-syntax': [
-        'error',
-        {
-          // Only the MESSAGE form. `x instanceof Error ? x : new Error(String(x))` normalizes
-          // an unknown into an Error object, which is a different job and stays allowed.
-          selector:
-            "ConditionalExpression[test.operator='instanceof'][test.right.name='Error'][consequent.property.name='message']",
-          message: "Use describeError(error) from './describeError' instead of spelling this inline.",
-        },
-      ],
+      // Only the MESSAGE form. `x instanceof Error ? x : new Error(String(x))` normalizes
+      // an unknown into an Error object, which is a different job and stays allowed.
+      'no-restricted-syntax': ['error', DESCRIBE_ERROR],
     },
   },
+  ...BOUNDARIES,
   {
     // The one place the ternary belongs — it IS the rule the others must call.
     files: ['src/describeError.ts'],

@@ -10,8 +10,8 @@ namespace CredsForDevs.ServiceDefaults.Tests.Support;
 /// </summary>
 /// <remarks>
 /// <para><b>Why the ignore check exists.</b> A non-interactive shell starts background jobs with SIGINT set to
-/// ignore, so "SIGINT to a wrapper started with <c>&amp;</c>" measures nothing (research/RESULTS_wsl_bridge_orphans.md,
-/// the second trap). A test that sends SIGINT first proves, from <c>/proc/&lt;pid&gt;/status</c>, that the host it
+/// ignore, so "SIGINT to a wrapper started with <c>&amp;</c>" measures
+/// nothing. A test that sends SIGINT first proves, from <c>/proc/&lt;pid&gt;/status</c>, that the host it
 /// spawned would not ignore it — otherwise a pass says nothing about the handler.</para>
 /// <para>Only ever a pid the test obtained from a process it started itself; nothing here looks anything up by name.</para>
 /// </remarks>

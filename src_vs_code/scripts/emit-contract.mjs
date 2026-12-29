@@ -143,6 +143,8 @@ const mcpUsePrefix = '/v1/mcp/use/';
 const mcpActions = [
   ...new Set(Object.values(routes).map((route) => route.replace('/v1/use/', ''))),
   'rotate',
+  // Ending a tmux session is `creds_end_session`'s, a tool of the MCP server only: the CLI has no verb for it.
+  'endSession',
 ];
 
 // WHO is asking, as a client REPORTS it: an optional object in every body that performs

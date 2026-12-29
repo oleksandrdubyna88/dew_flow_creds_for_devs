@@ -86,6 +86,29 @@ export function isWindowsPowerShell51(shellPath: string | undefined): boolean {
   return base === 'powershell.exe' || base === 'powershell';
 }
 
+/**
+ * How a shell passes the arguments of a NATIVE program, as far as a line's meaning depends on it.
+ *
+ * <ul>
+ *   <li>`legacy`: EVERY PowerShell — Windows PowerShell 5.1, and PowerShell 7 of any version. Before 7.3 an argument with a space is wrapped in
+ *       `"…"`, no inner `"` is escaped and a trailing backslash is not doubled. From 7.3 the default (`$PSNativeCommandArgumentPassing`) quotes
+ *       correctly, but a PROFILE can set it back to `Legacy`, and neither the version nor any run of ours can see what a profile or a later line
+ *       sets in the terminal that will read the line. So no version is trusted: a PowerShell is treated as the old one, and the refusal says how to
+ *       get a line that does not depend on it (code gate of 2026-12-07).</li>
+ *   <li>`current`: anything else — a POSIX shell, cmd.</li>
+ * </ul>
+ */
+export type NativeArgumentMode = 'legacy' | 'current';
+
+export function nativeArgumentMode(shell: { readonly shellPath: string | undefined }): NativeArgumentMode {
+  return isWindowsPowerShell51(shell.shellPath) || basenameOf(shell.shellPath).startsWith('pwsh') ? 'legacy' : 'current';
+}
+
+/** Whether the shell is a PowerShell, whose reading of a native program's arguments is taken as the legacy one (`nativeArgumentMode`). */
+export function isLegacyPowerShell(shell: { readonly shellPath: string | undefined }): boolean {
+  return nativeArgumentMode(shell) === 'legacy';
+}
+
 function basenameOf(shellPath: string | undefined): string {
   const normalized = (shellPath ?? '').toLowerCase().split('\\').join('/');
   return normalized.split('/').pop() ?? '';
@@ -101,6 +124,26 @@ export interface HostShell {
 }
 
 /**
+ * The shell a composed line is typed into in a WSL window, which no probe from here can choose: the terminal runs on the Linux
+ * side, the extension on the Windows one. `/bin/sh` is the one POSIX shell every distribution has, and a composed line is words in
+ * single quotes and double quotes that it reads the same everywhere. Pinned, so the line is never typed into whatever the person's
+ * default profile is (fish, nushell, csh: each reads `$`, `!` and `'` its own way).
+ */
+export const WSL_COMPOSED_SHELL = '/bin/sh';
+
+/**
+ * The shell path to pin for a line composed for THIS window — or `undefined` for the window's default profile. A local window: the
+ * native shell. A WSL window: `WSL_COMPOSED_SHELL` (it used to be the default profile, so nothing was pinned there). Another
+ * computer's window (Remote-SSH, a container): the default profile, as SSH Connect refuses that window by itself.
+ */
+export function composedShellFor(kind: WindowKind, local: HostShell): string | undefined {
+  if (kind === 'local') {
+    return local.shellPath;
+  }
+  return kind === 'wsl' ? WSL_COMPOSED_SHELL : undefined;
+}
+
+/**
  * The native shell of this platform — what a line composed for it is typed into.
  *
  * <p>On Windows PowerShell 7 (`pwsh.exe`) when it is installed, else Windows PowerShell 5.1, which
@@ -110,7 +153,9 @@ export interface HostShell {
  */
 export function hostShell(platform: NodeJS.Platform, exists: (path: string) => boolean, hasPwsh?: boolean): HostShell {
   if (platform === 'win32') {
-    return { shellPath: hasPwsh === true ? 'pwsh.exe' : 'powershell.exe', family: 'powershell' };
+    return hasPwsh === true
+      ? { shellPath: 'pwsh.exe', family: 'powershell' }
+      : { shellPath: 'powershell.exe', family: 'powershell' };
   }
   return { shellPath: exists('/bin/bash') ? '/bin/bash' : '/bin/sh', family: 'posix' };
 }
@@ -119,7 +164,12 @@ export function hostShell(platform: NodeJS.Platform, exists: (path: string) => b
  * Every character PowerShell (5.1 and 7) reads as a single quote: the ASCII one and U+2018, U+2019, U+201A, U+201B
  * (Microsoft about_Quoting_Rules). Inside a single-quoted word each one is doubled, with ITSELF, to be literal.
  */
-const POWERSHELL_SINGLE_QUOTES = /['\u2018\u2019\u201A\u201B]/g;
+export const POWERSHELL_SINGLE_QUOTE_CHARS = "'\u2018\u2019\u201A\u201B";
+
+/** Every character PowerShell reads as a double quote: the ASCII one and U+201C, U+201D, U+201E. */
+export const POWERSHELL_DOUBLE_QUOTE_CHARS = '"\u201C\u201D\u201E';
+
+const POWERSHELL_SINGLE_QUOTES = new RegExp(`[${POWERSHELL_SINGLE_QUOTE_CHARS}]`, 'g');
 
 /** The same set without `g`: a global regex keeps `lastIndex` between `.test` calls, so the test below needs its own. */
 const POWERSHELL_SINGLE_QUOTE_ANY = new RegExp(POWERSHELL_SINGLE_QUOTES.source);

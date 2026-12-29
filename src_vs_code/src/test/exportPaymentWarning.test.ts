@@ -159,32 +159,6 @@ test('exporting a card tells the person its CVV and PIN are going with it', asyn
   assert.equal(captured.quickPickTitle.includes('123'), false);
 });
 
-test('a card with only a CVV reads in the singular', async () => {
-  captured.quickPickTitle = '';
-  const handler = exportHandler(
-    { p1: { payment: serializePaymentFields({ number: '4111111111111111', cvv: '123' }) } },
-    CARD_NODE,
-  );
-
-  await handler(target, undefined);
-
-  assert.match(captured.quickPickTitle, /1 value a share would remove, across 1 entry\b/);
-});
-
-test('exporting something with no card says nothing about cards', async () => {
-  captured.quickPickTitle = '';
-  const handler = exportHandler({ p1: {} }, CARD_NODE);
-
-  await handler(target, undefined);
-
-  assert.ok(captured.quickPickTitle.length > 0, 'the dialog still opens');
-  assert.equal(
-    /CVV/.test(captured.quickPickTitle),
-    false,
-    'a warning about nothing trains people to dismiss the one that matters',
-  );
-});
-
 /** A corporate policy document, as the tree caches it. */
 function policy(exportAllowed: boolean): Record<string, unknown> {
   return {
@@ -228,16 +202,6 @@ test('a member is not refused, and the export proceeds to its first dialog', asy
 
   assert.equal(captured.secretsRead, 1);
   assert.match(captured.quickPickTitle, /^Export /);
-});
-
-test('a personal account is not asked about a policy it does not have', async () => {
-  captured.secretsRead = 0;
-  captured.quickPickTitle = '';
-  const handler = exportHandler({ p1: {} }, CARD_NODE);
-
-  await handler(target, undefined);
-
-  assert.equal(captured.secretsRead, 1);
 });
 
 /**

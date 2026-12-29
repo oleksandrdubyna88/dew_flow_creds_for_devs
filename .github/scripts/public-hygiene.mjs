@@ -265,7 +265,7 @@ export function readTracked(file, digests = PRIVATE_NAME_DIGESTS, read = readFil
   try {
     return read(file);
   } catch (e) {
-    // EISDIR: a gitlink (the shared-rules submodule). ENOENT: deleted in the working tree.
+    // EISDIR: a gitlink (a submodule). ENOENT: deleted in the working tree.
     if (e.code === 'EISDIR' || e.code === 'ENOENT') return null;
     // The code only: a system message can carry the path, and the path may hold a name.
     const where = scanLine(file, digests).length ? `${MASKED_PATH})` : file;

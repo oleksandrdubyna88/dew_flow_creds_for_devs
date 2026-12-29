@@ -1,5 +1,5 @@
 import { compareVersions } from './credsInstall';
-import { bashInstall } from './installCommand';
+import { InstallTarget, bashInstall } from './installCommand';
 import { mcpServerBlock } from './mcpClientConfig';
 
 /**
@@ -38,9 +38,12 @@ export function wslPathArgv(distro: string, windowsPath: string): string[] {
   return [...distroArgv(distro), '-e', 'wslpath', '-a', windowsPath];
 }
 
-/** The argv that runs the published install one-liner inside a distribution. */
-export function installArgv(distro: string): string[] {
-  return [...distroArgv(distro), '-e', 'bash', '-lc', bashInstall('creds-mcp')];
+/**
+ * The argv that runs the published install one-liner inside a distribution — `creds-mcp` unless told otherwise; the
+ * terminal `creds` uses it too (E2 of `PLAN_creds_cli_reachable_from_every_caller.md`), widened rather than copied.
+ */
+export function installArgv(distro: string, target: InstallTarget = 'creds-mcp'): string[] {
+  return [...distroArgv(distro), '-e', 'bash', '-lc', bashInstall(target)];
 }
 
 /**
@@ -128,11 +131,11 @@ export function wslInstalledMessage(distro: string, linuxBinary: string): string
 }
 
 /** What went wrong, in a sentence naming the thing to fix. */
-export function installFailure(distro: string, output: string): string {
+export function installFailure(distro: string, output: string, what = 'the MCP server'): string {
   const where = distro.length > 0 ? `in ${distro}` : 'in your WSL distribution';
   const said = output.trim().split(/\r?\n/).filter((line) => line.trim().length > 0).slice(-2).join(' ');
   return (
-    `Could not install the MCP server ${where}. The distribution needs curl, tar and sha256sum, ` +
+    `Could not install ${what} ${where}. The distribution needs curl, tar and sha256sum, ` +
     `and a network path to GitHub.${said.length > 0 ? ` It said: ${said}` : ''}`
   );
 }

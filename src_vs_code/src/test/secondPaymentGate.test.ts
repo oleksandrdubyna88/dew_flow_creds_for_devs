@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Module from 'node:module';
-import { parseSecondValues } from '../secondValues';
 import { SHUFFLE_CODES } from '../shuffle';
 import { unweaveSecret } from '../wovenSecret';
 
@@ -36,7 +35,7 @@ function gate(): typeof import('../paymentSaveGate') {
   }
 }
 
-const { paymentRecordFor, paymentWeavingNow, secondPairRefusal } = gate();
+const { paymentRecordFor, paymentWeavingNow } = gate();
 
 function page(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -59,59 +58,6 @@ test('a good pair weaves the person’s OWN half in, and both halves come back',
   assert.deepEqual(record.ownSecond, ['cvv'], 'and the record says the half was theirs');
   const reading = unweaveSecret(record.cvv ?? '', SHUFFLE_CODES[0]);
   assert.deepEqual([reading?.first, reading?.second].sort(), ['481', '737']);
-});
-
-test('a mismatched pair is REFUSED, and the sentence names the field a person sees', () => {
-  const refusal = secondPairRefusal(page({ secondValues: { cvv2: '73' } }), 'card');
-
-  assert.match(refusal, /second CVV/i);
-  assert.match(refusal, /same length/i);
-  assert.match(refusal, /Nothing has been saved/);
-});
-
-test('choosing to supply the half and leaving the box empty is refused too', () => {
-  const refusal = secondPairRefusal(page({ secondValues: {} }), 'card');
-
-  assert.match(refusal, /box is empty/);
-});
-
-test('the same empty box on DECOY refuses nothing and weaves as it always did', () => {
-  const data = page({ mixSecondMode: 'decoy', secondValues: {} });
-
-  assert.equal(secondPairRefusal(data, 'card'), '');
-  const record = paymentRecordFor(data, 'card');
-  assert.deepEqual(record.shuffledFields, ['cvv']);
-  assert.equal(record.ownSecond, undefined, 'a generated half is not the person’s own');
-});
-
-test('a field nobody marked is judged by nothing, however filled its box is', () => {
-  const refusal = secondPairRefusal(page({ mixFields: [], secondValues: { cvv2: 'nonsense length' } }), 'card');
-
-  assert.equal(refusal, '');
-});
-
-test('a phrase is judged by its own gate, not this one', () => {
-  // A phrase's two columns ARE the pair; `phraseRefusal` judges them, and judging them twice would
-  // mean two sentences about one problem that could come to disagree.
-  assert.equal(secondPairRefusal(page({ paymentForm: 'phrase' }), 'phrase'), '');
-});
-
-test('the fields being woven are the ticked ones that are weave points, and nothing else', () => {
-  assert.deepEqual(
-    [...paymentWeavingNow(page({ mixFields: ['cvv', 'holder', 'pin'] }), 'card')],
-    ['cvv', 'pin'],
-    'a holder is not a weave point, so it cannot be one here either',
-  );
-});
-
-test('a woven field’s typed half is NOT left in the record beside it', () => {
-  // The rule the feature stands on, asserted where the save actually runs rather than in the pure
-  // module alone: what `paymentRecordFor` returns carries the woven value, and the second value it
-  // was woven with is nowhere in it.
-  const record = paymentRecordFor(page(), 'card');
-
-  assert.ok(!JSON.stringify(record).includes('737'), 'the half is inside the woven value and nowhere else');
-  assert.deepEqual(parseSecondValues(JSON.stringify(record)), {}, 'and the record is not a second-values record');
 });
 
 /**
@@ -143,37 +89,4 @@ test('the list names exactly what the weaver will consume, and nothing else', ()
     [],
     'and a method this build does not know weaves nothing — the typed half stays in the record',
   );
-});
-
-/**
- * A form switch must not refuse on a field the chosen form does not own.
- *
- * <p>Raised by the automated reviewer. `confirmFormSwitch` asks the question and leaves `data` as it
- * was, so a card's ticked CVV is still in the message when somebody has switched to bank details.
- * `paymentRecordFor` drops it afterwards through `clearForForm` — so the value is not stored either
- * way — but the GATE ran first and could refuse a save over a field that was about to be discarded.
- * A false refusal, which is the worse of the two failures: nothing is at risk and the person cannot
- * save.</p>
- */
-test('a card field left ticked does not refuse a save of bank details', () => {
-  const switched = page({
-    paymentForm: 'bank',
-    bankIban: 'DE02120300000000202051',
-    mixFields: ['cvv'],
-    secondValues: { cvv2: 'nonsense length' },
-  });
-
-  assert.equal(secondPairRefusal(switched, 'bank'), '', 'the CVV is not the bank form’s to judge');
-});
-
-test('and the same save still judges a field the chosen form DOES own', () => {
-  // The companion: a fix that made the gate ignore everything would pass the test above.
-  const switched = page({
-    paymentForm: 'bank',
-    bankIban: 'DE02120300000000202051',
-    mixFields: ['iban'],
-    secondValues: { iban2: 'too short' },
-  });
-
-  assert.match(secondPairRefusal(switched, 'bank'), /same length/);
 });

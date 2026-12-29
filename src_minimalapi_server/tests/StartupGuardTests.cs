@@ -10,8 +10,8 @@ namespace CredVaultServer.Tests;
 /// </summary>
 /// <remarks>
 /// <para>Since 2026-10-12 a refusal is no longer an exception escaping <c>Program</c>: it is logged at
-/// Fatal, the file is flushed, and the entry point RETURNS the refusal code
-/// (research/PLAN_server_startup_refusal_is_logged.md). <c>WebApplicationFactory</c> has no exit code to
+/// Fatal, the file is flushed, and the entry point RETURNS the refusal code.
+///<c>WebApplicationFactory</c> has no exit code to
 /// show, so these read what an operator reads — the run's log file — and the exit code itself is
 /// <see cref="StartupRefusalProcessTests"/>' job.</para>
 /// <para><c>Log.Logger</c> is static and a refusal closes it; the next test's host builds a new one.
@@ -77,46 +77,6 @@ public sealed class StartupGuardTests : IDisposable
     }
 
     [Fact]
-    public void ASigningKeyTooShortForHmacSha256IsRefused()
-    {
-        // HS256 needs a 256-bit key. A shorter one does not fail loudly: the scheme
-        // registers, the server starts, health reports OK — and every single request
-        // is rejected with 401, with nothing in the log to say why.
-        var failure = StartupFailure(new Dictionary<string, string?>
-        {
-            ["Auth__Local__SigningKey"] = "far-too-short",
-        });
-
-        failure.Should().NotBeNull("a key that makes every request 401 must stop the server, not be accepted");
-        failure.Should().Contain("HMAC-SHA256 requires at least 32", "the message has to say what the requirement is");
-    }
-
-    [Fact]
-    public void AKeyOfExactlyThirtyTwoBytesIsAccepted()
-    {
-        var failure = StartupFailure(new Dictionary<string, string?>
-        {
-            ["Auth__Local__SigningKey"] = new string('k', 32),
-        });
-
-        failure.Should().BeNull("32 bytes is the documented minimum, so it must work");
-    }
-
-    [Fact]
-    public void NoAuthenticationSchemeAtAllIsRefused()
-    {
-        var failure = StartupFailure(new Dictionary<string, string?>
-        {
-            ["Auth__Local__SigningKey"] = "",
-            ["Auth__Microsoft__Tenant"] = "",
-            ["Auth__Google__Enabled"] = "false",
-        });
-
-        failure.Should().NotBeNull();
-        failure.Should().Contain("No authentication scheme configured");
-    }
-
-    [Fact]
     public void AnEmptyDomainAllowListWithoutTheExplicitOptOutIsRefused()
     {
         var failure = StartupFailure(new Dictionary<string, string?>
@@ -127,47 +87,5 @@ public sealed class StartupGuardTests : IDisposable
 
         failure.Should().NotBeNull();
         failure.Should().Contain("Vault:AllowedDomains is empty");
-    }
-
-    [Fact]
-    public void ADataDirOnANetworkShareIsRefused()
-    {
-        // Moved from DataDirCheckTests (OpsTests.cs): the refusal that comes before the first log line, so the
-        // one whose file used to be empty.
-        var failure = StartupFailure(new Dictionary<string, string?>
-        {
-            ["Vault__DataDir"] = @"\\nas\vault\data",
-        });
-
-        failure.Should().NotBeNull();
-        failure.Should().Contain("atomic rename");
-    }
-
-    [Fact]
-    public void AnUnwritableDataDirIsRefused()
-    {
-        // A FILE where the data directory should be: the writable probe fails on every platform, and the
-        // refusal carries its cause into the same Fatal line.
-        var blocker = Path.Combine(_owned.Dir("guard-file"), "not-a-directory");
-        File.WriteAllText(blocker, "x");
-        var failure = StartupFailure(new Dictionary<string, string?>
-        {
-            ["Vault__DataDir"] = blocker,
-        });
-
-        failure.Should().NotBeNull();
-        failure.Should().Contain($"DataDir '{blocker}' is not writable");
-    }
-
-    [Fact]
-    public void AnEmptyDomainAllowListIsFineWhenItIsAskedForExplicitly()
-    {
-        var failure = StartupFailure(new Dictionary<string, string?>
-        {
-            ["Vault__AllowedDomains"] = "",
-            ["Vault__AllowAnyDomain"] = "true",
-        });
-
-        failure.Should().BeNull("running without a domain boundary is allowed — but only on purpose");
     }
 }

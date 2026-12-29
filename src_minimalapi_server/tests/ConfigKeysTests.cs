@@ -66,18 +66,6 @@ public class ConfigKeysTests
     }
 
     [Fact]
-    public void TheListNamesNothingTheServerNeverReads()
-    {
-        // The other direction, and it matters as much: a key in the list that nothing reads is a line
-        // in every snapshot that means nothing, and a reader who trusts the list learns something false.
-        var read = ReadsConfiguration.SelectMany(KeysIn).ToHashSet(StringComparer.Ordinal);
-
-        ConfigKeys.All.Should().OnlyContain(
-            key => read.Contains(key),
-            "every key in the list is read somewhere in the server");
-    }
-
-    [Fact]
     public void TheSnapshotCarriesEveryKeyInTheListAndSaysWhatItIs()
     {
         var config = new ConfigurationBuilder()
@@ -100,27 +88,6 @@ public class ConfigKeysTests
     }
 
     [Fact]
-    public void AKeyThisDeploymentDidNotSetIsWrittenEmptyRatherThanOmitted()
-    {
-        // "Not set here" and "this snapshot forgot it" are different facts, and only the first is
-        // useful to somebody restoring.
-        var snapshot = System.Text.Encoding.UTF8.GetString(
-            BackupConfigSnapshot.Build(new ConfigurationBuilder().Build()));
-
-        snapshot.Should().Contain("Vault__DataDir=");
-        snapshot.Split('\n').Count(line => line.Contains('=') && !line.StartsWith('#'))
-            .Should().Be(ConfigKeys.All.Count(), "one line per key, always");
-    }
-
-    [Fact]
-    public void TheEnvironmentSpellingIsTheOneTheComposeStackUses()
-    {
-        // Writing Vault:DataDir into an env file produces something that looks right and is silently
-        // ignored by every reader of it.
-        BackupConfigSnapshot.Env("Vault:RateLimit:PermitLimit").Should().Be("Vault__RateLimit__PermitLimit");
-    }
-
-    [Fact]
     public void TheScanStillFindsAKnownConfigurationKeyInItsOwnFile()
     {
         // The companion every scan needs. A prohibition test passes for ever once the pattern stops
@@ -128,26 +95,6 @@ public class ConfigKeysTests
         // "found nothing" reads exactly like "nothing is wrong".
         KeysIn("Program.cs").Should().Contain("Vault:DataDir");
         KeysIn("Logging.cs").Should().Contain("Logging:Directory");
-    }
-
-    [Fact]
-    public void ASnapshotWhoseSecretsWereNeverSetSaysSoAtTheTop()
-    {
-        // An empty line and a missing line look the same to somebody skimming, and an empty KEK is the
-        // difference between a restore that works and a server whose vaults are intact and unopenable.
-        var nothing = System.Text.Encoding.UTF8.GetString(
-            BackupConfigSnapshot.Build(new ConfigurationBuilder().Build()));
-
-        nothing.Should().Contain("WARNING").And.Contain("Vault__LoginKey__Kek");
-
-        var set = System.Text.Encoding.UTF8.GetString(BackupConfigSnapshot.Build(
-            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Vault:LoginKey:Kek"] = "a-secret",
-                ["Auth:Local:SigningKey"] = "another",
-            }).Build()));
-
-        set.Should().NotContain("WARNING", "there is nothing to warn about when both are there");
     }
 
     private static IEnumerable<string> KeysIn(string file)

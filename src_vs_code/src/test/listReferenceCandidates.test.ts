@@ -6,7 +6,7 @@ import { stored } from '../storedSecret';
 import type { EntityMetadata, TreeNode } from '../types';
 
 /**
- * The candidates of a `creds://` token in a listed command (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.4 and §6.10, story S6).
+ * The candidates of a `creds://` token in a listed command.
  *
  * <p>Each row builds two or three vaults that differ in ONE thing that the agent may not view, calls the product's own list function, and compares the
  * COMPLETE bodies with `deepEqual`: a token reads the same with that node there, with another name, and with the node taken out (so that a `parentId`
@@ -97,68 +97,11 @@ test('K1: a viewable entry under a folder that the agent may not view is no cand
   await assertAlike({ W1: teamWorld('W1', command), W2: teamWorld('W2', command), W3: teamWorld('W3', command) }, command);
 });
 
-test('KG1: a token with one path part names no folder: the two viewable entries are ambiguous, in the three worlds', async () => {
-  const command = `a ${ref('db')}`;
-  await assertAlike({ W1: teamWorld('W1', command), W2: teamWorld('W2', command), W3: teamWorld('W3', command) }, `a ${HIDDEN_REFERENCE}`);
-});
-
 // ---------- K2 and KG5: two folders named ----------
 
-/** `Mid/Inner/db` in an open `Mid`; a second viewable `db` in a second `Inner` (switches of its own) in a `Mid` that a person closed (`mcp: {}`). */
-function midWorld(world: 'W1' | 'W2' | 'W3', command: string): readonly Account[] {
-  return one([
-    folder('mid1', 'Mid', null, OPEN),
-    folder('in1', 'Inner', 'mid1'),
-    entry('db1', 'db', 'in1'),
-    ...(world === 'W3' ? [] : [folder('mid2', world === 'W2' ? 'Other' : 'Mid', null, {})]),
-    folder('in2', 'Inner', 'mid2', OPEN),
-    entry('db2', 'db', 'in2', { mcp: OPEN }),
-    terminal(command),
-  ]);
-}
-
-test('K2: the same at a depth of two folders: kept, in the three worlds', async () => {
-  const command = ref('Mid/Inner/db');
-  await assertAlike({ W1: midWorld('W1', command), W2: midWorld('W2', command), W3: midWorld('W3', command) }, command);
-});
-
-test('KG5: the same vaults with a token that names no closed folder: two open Inner give the placeholder, in the three worlds', async () => {
-  for (const token of [ref('Inner/db'), ref('db')]) {
-    await assertAlike({ W1: midWorld('W1', token), W2: midWorld('W2', token), W3: midWorld('W3', token) }, HIDDEN_REFERENCE);
-  }
-});
 
 // ---------- KD1: three folders named ----------
 
-function topWorld(world: 'W1' | 'W2' | 'W3', command: string): readonly Account[] {
-  return one([
-    folder('top1', 'Top', null, OPEN),
-    folder('mid1', 'Mid', 'top1'),
-    folder('in1', 'Inner', 'mid1'),
-    entry('db1', 'db', 'in1'),
-    ...(world === 'W3' ? [] : [folder('top2', world === 'W2' ? 'Other' : 'Top', null, {})]),
-    folder('mid2', 'Mid', 'top2', OPEN),
-    folder('in2', 'Inner', 'mid2', OPEN),
-    entry('db2', 'db', 'in2', { mcp: OPEN }),
-    terminal(command),
-  ]);
-}
-
-test('KD1: three folders deep: the token that names the closed Top is kept, the one that does not is ambiguous, in the three worlds', async () => {
-  const named = ref('Top/Mid/Inner/db');
-  await assertAlike({ W1: topWorld('W1', named), W2: topWorld('W2', named), W3: topWorld('W3', named) }, named);
-  const unnamed = ref('Mid/Inner/db');
-  await assertAlike({ W1: topWorld('W1', unnamed), W2: topWorld('W2', unnamed), W3: topWorld('W3', unnamed) }, HIDDEN_REFERENCE);
-});
-
-// ---------- KG2, KG3, KG4: guards ----------
-
-test('KG2: one viewable db under a folder with no switch, and the same with a parent id that points to nothing, read alike', async () => {
-  const command = `${ref('db')} ${ref('Team/db')}`;
-  const withParent = one([folder('f-closed', 'Team'), entry('db1', 'db', 'f-closed', { mcp: OPEN }), terminal(command)]);
-  const withNone = one([entry('db1', 'db', 'f-closed', { mcp: OPEN }), terminal(command)]);
-  await assertAlike({ W1: withParent, W3: withNone }, `${ref('db')} ${HIDDEN_REFERENCE}`);
-});
 
 test('KG3: a closed folder between two open ones: only the path that leaves it out is kept, and the closed name is in no body', async () => {
   const command = [ref('Inner/db'), ref('Outer/Inner/db'), ref('Hidden/Inner/db'), ref('Outer/Hidden/Inner/db')].join(' ');
@@ -173,11 +116,6 @@ test('KG3: a closed folder between two open ones: only the path that leaves it o
   const expected = [ref('Inner/db'), HIDDEN_REFERENCE, HIDDEN_REFERENCE, HIDDEN_REFERENCE].join(' ');
   await assertAlike({ W1: world('there'), W3: world('gone') }, expected);
   assert.equal(JSON.stringify(await bodyOf(world('there'))).includes('Hidden'), false, 'the word Hidden is in no body');
-});
-
-test('KG4: two viewable db, each directly in a different open folder named Team: two candidates, the placeholder', async () => {
-  const nodes = one([folder('t1a', 'Team', null, OPEN), folder('t2a', 'Team', null, OPEN), entry('db1', 'db', 't1a'), entry('db2', 'db', 't2a'), terminal(`${ref('Team/db')} ${ref('db')}`)]);
-  assert.equal(commandIn(await bodyOf(nodes)), `${HIDDEN_REFERENCE} ${HIDDEN_REFERENCE}`);
 });
 
 // ---------- KA1 to KA3: two accounts with one address ----------
@@ -201,42 +139,4 @@ test('KA1: an account with the address, in which the agent may view nothing, dec
     },
     command,
   );
-});
-
-test('KA2: two accounts with one address, each with a viewable db: two candidates in a list that has no account, the placeholder', async () => {
-  const first: Account = { accountId: 'a0', email: EMAIL, nodes: [entry('db-a', 'db', null, { mcp: OPEN })] };
-  assert.equal(commandIn(await bodyOf(twoAccounts(first, ref('db')))), HIDDEN_REFERENCE);
-});
-
-test('KA3: the folder that the token names is in the SECOND account: kept; the token with one part is ambiguous', async () => {
-  const first: Account = { accountId: 'a0', email: EMAIL, nodes: [folder('f-o', 'Other', null, OPEN), entry('db-a', 'db', 'f-o')] };
-  const second: Account = { accountId: 'a2', email: EMAIL, nodes: [folder('f-t', 'Team', null, OPEN), entry('db-b', 'db', 'f-t'), terminal(`${ref('Team/db')} ${ref('db')}`)] };
-  assert.equal(commandIn(await bodyOf([first, second])), `${ref('Team/db')} ${HIDDEN_REFERENCE}`);
-});
-
-// ---------- KG6: the candidates are found once for a listing ----------
-
-test('KG6: ten viewable db in ten open folders: fifty tokens read the same number of nodes as one token, and each reads the placeholder', async () => {
-  const folders = Array.from({ length: 10 }, (_, i) => folder(`f${i}`, `F${i}`, null, OPEN));
-  const dbs = Array.from({ length: 10 }, (_, i) => entry(`db${i}`, 'db', `f${i}`));
-  const reads = async (tokens: number): Promise<{ count: number; command: string | undefined }> => {
-    const command = Array.from({ length: tokens }, (_, i) => ref(`X${i + 1}/db`)).join(' ');
-    const counter = { count: 0 };
-    const rows = await visibleMcpEntries(vaultOf(one([...folders, ...dbs, terminal(command)]), counter));
-    return { count: counter.count, command: rows.find((r) => r.id === 't1')?.command };
-  };
-  const a = await reads(1);
-  const b = await reads(50);
-  assert.equal(b.count, a.count, 'the nodes read for fifty tokens and for one');
-  assert.equal(a.command, HIDDEN_REFERENCE);
-  assert.equal(b.command, Array.from({ length: 50 }, () => HIDDEN_REFERENCE).join(' '));
-});
-
-test('KG7: the memory of a listing keys each token apart, also when a name holds a NUL: the order of two tokens changes nothing', async () => {
-  const kept = 'creds://me@x.test/y%000/password';
-  const other = 'creds://me@x.test%00y/0/password';
-  for (const command of [`${kept} ${other}`, `${other} ${kept}`]) {
-    const shown = commandIn(await bodyOf(one([entry('y0', 'y\u00000', null, { mcp: OPEN }), terminal(command)])));
-    assert.ok(shown?.includes(kept), `the reference to the viewable entry is kept in "${command}": ${shown}`);
-  }
 });

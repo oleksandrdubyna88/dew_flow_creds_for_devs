@@ -29,7 +29,7 @@
  * `main` — which is every repository here but one. A file that names `branches` maps each branch to
  * its OWN body, every one of them is checked, and the exit code is the worst of them, because
  * answering 0 on the strength of the branch that happened to be fine is the lie these codes exist to
- * prevent. `dew_flow_conventions` is why: its `release` ref is moved by a workflow pushing directly,
+ * prevent. a sibling repository is why: its `release` ref is moved by a workflow pushing directly,
  * so it cannot carry `main`'s pull-request requirement and needs a body of its own.</p>
  *
  * <p>The JSON is exactly the PUT body the API takes, so `--apply` sends the file and nothing
@@ -150,7 +150,7 @@ export function wanted(file) {
  * this family but one, so the common shape stays a plain PUT body with no wrapper. A repository
  * with more says so under `branches`, a map from branch name to its own body.</p>
  *
- * <p><b>A map rather than a list of names sharing one body</b>, and measuring `dew_flow_conventions`
+ * <p><b>A map rather than a list of names sharing one body</b>, and measuring a sibling repository
  * is what settled that. Its `release` ref cannot carry `main`'s protection: `main` requires a pull
  * request, and `release` is moved by `promote-release.yml` pushing `&lt;sha&gt;:refs/heads/release`
  * directly — a pull-request requirement there would break the only supported way to move it. The two

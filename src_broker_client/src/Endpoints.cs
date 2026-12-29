@@ -91,6 +91,30 @@ public static class Endpoints
         return found;
     }
 
+    /// <summary>The variable the extension puts into its window's terminals: the number of that window's announcement.</summary>
+    public const string WindowVariable = "CREDS_WINDOW";
+
+    /// <summary>
+    /// The window number in a variable's text, or null when the text is not one. Plain digits only, and a positive number
+    /// that fits an <see cref="int"/>: a sign, a space, a newline, a hexadecimal or exponent form and a digit of another
+    /// script all read as no value — a wrong value must change nothing (PLAN_open_terminal_attaches_a_session.md section 5).
+    /// </summary>
+    public static int? WindowFrom(string? text) =>
+        text is { Length: >= 1 and <= 10 } && text.All(c => c is >= '0' and <= '9') && int.TryParse(text, out var pid) && pid > 0
+            ? pid
+            : null;
+
+    /// <summary>
+    /// These announcements with the window that asked first, the others in the order they came. A pure reorder
+    /// over a list already found: a pid the list does not hold (unknown, gone, none) gives the list as it was, so a wrong
+    /// value is never worse than no value, and a dead window cannot come back through here.
+    /// </summary>
+    /// <remarks>It decides nothing about who may answer: the entry's switches and the consent dialog stay with the window that answers.</remarks>
+    public static IReadOnlyList<Endpoint> Preferred(IReadOnlyList<Endpoint> endpoints, int? pid) =>
+        pid is { } wanted && endpoints.Any(endpoint => endpoint.Pid == wanted)
+            ? [.. endpoints.Where(endpoint => endpoint.Pid == wanted), .. endpoints.Where(endpoint => endpoint.Pid != wanted)]
+            : endpoints;
+
     /// <summary>The announcements a walk should probe: <see cref="Read"/>, minus the windows whose process is provably gone.</summary>
     public static IReadOnlyList<Endpoint> ReadLive(string? directory) => Live(Read(directory));
 
@@ -98,7 +122,7 @@ public static class Endpoints
     /// These announcements, minus the windows whose process is provably gone — in the same order. Never touches a file.
     /// </summary>
     /// <remarks>
-    /// <para>Measured on the reporting machine (research/PLAN_stale_endpoint_files_slow_every_refusal.md §3): 33 of 35
+    /// <para>Measured on the reporting machine: 33 of 35
     /// announcements named a pid that no longer existed, and every walk dialled each one. A pid that is gone cannot be a
     /// live window, so it costs no probe here. Every other announcement is left for the health probe to decide, exactly
     /// as before — a REUSED pid (one of the 35 was) is still probed, and the probe still refuses a port that is not ours.</para>

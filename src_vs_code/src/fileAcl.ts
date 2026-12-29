@@ -1,3 +1,4 @@
+import { system32Tool } from './programLookup';
 /**
  * Locking a written secret file down to its owner.
  *
@@ -28,7 +29,7 @@ export function restrictToOwnerArgv(
   }
   // /inheritance:r drops the inherited SYSTEM + Administrators entries; /grant:r replaces
   // any existing entry for this principal rather than adding a second one.
-  return ['icacls', filePath, '/inheritance:r', '/grant:r', `${principal}:F`];
+  return [system32Tool('icacls', platform), filePath, '/inheritance:r', '/grant:r', `${principal}:F`];
 }
 
 /** The principal to grant — the logged-on user, as Windows itself names them. */

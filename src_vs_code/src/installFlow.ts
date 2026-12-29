@@ -1,11 +1,14 @@
 /* eslint-disable complexity -- moved verbatim out of extension.ts (roadmap A1, 2026-08-28):
    the ceilings are a boundary for NEW code here; each function meets them when it is next touched for a reason of its own. */
 import { InstallHost } from './binaryInstaller';
+import { system32Tool } from './programLookup';
 import { CredsProduct } from './credsInstall';
 import { CredsRid } from './credsInstall';
 import * as vscode from 'vscode';
 import { performInstall } from './binaryInstaller';
-import { CREDS_MCP } from './credsInstall';
+import { CREDS_CLI, CREDS_MCP } from './credsInstall';
+import { REMOVE_FROM_WSL_CHOICE, SET_UP_IN_WSL } from './wslCliInstall';
+import { offerCliInWsl, offerWslCleanup, setUpCliInWsl } from './wslCliSetup';
 import { offerMcpClientConfig } from './mcpInstallTarget';
 import { describeError } from './describeError';
 import { CredsAction } from './credsInstall';
@@ -40,6 +43,8 @@ export async function runInstall(
     if (product !== CREDS_MCP) {
       await vscode.env.clipboard.writeText(target.fsPath);
       void vscode.window.showInformationMessage(`${product.label} ${version} installed at ${target.fsPath} — path copied.`);
+      // E2: the same binary, offered to WSL — a pick on Windows with a distribution, nothing elsewhere.
+      await offerCliInWsl(target.fsPath, host.state);
       return;
     }
     await offerMcpClientConfig(target.fsPath, { storageDir: host.storage.fsPath, state: host.state });
@@ -61,9 +66,21 @@ export async function applyInstallChoice(
   action: CredsAction,
   picked: string,
 ): Promise<void> {
+  // Before the `Remove` prefix below, which it shares: this one leaves the Windows half alone.
+  if (picked === REMOVE_FROM_WSL_CHOICE) {
+    await offerWslCleanup(host.state);
+    return;
+  }
   if (picked.startsWith('Remove')) {
     await removeInstall(host, product, rid);
     void vscode.window.showInformationMessage(`${product.label} removed.`);
+    if (product === CREDS_CLI) {
+      await offerWslCleanup(host.state);
+    }
+    return;
+  }
+  if (picked === SET_UP_IN_WSL) {
+    await setUpCliInWsl(binaryPath(host, product, rid).fsPath, host.state);
     return;
   }
   if (picked === 'Forget it') {
@@ -91,7 +108,7 @@ export async function copyInstalledPath(
 export function onPath(name: string): boolean {
   try {
     childProcess.execFileSync(
-      process.platform === 'win32' ? 'where' : 'which',
+      process.platform === 'win32' ? system32Tool('where') : 'which',
       [name],
       { stdio: 'ignore', timeout: 3_000 },
     );

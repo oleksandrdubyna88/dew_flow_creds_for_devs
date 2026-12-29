@@ -152,7 +152,7 @@ function withoutAFolder(
 }
 
 /** `vscode-remote://wsl+ubuntu/home/me` → `ubuntu`; anything else → `''`. */
-function distroOfAuthority(authority: string): string {
+export function distroOfAuthority(authority: string): string {
   return authority.startsWith(WSL_AUTHORITY) ? authority.slice(WSL_AUTHORITY.length) : '';
 }
 

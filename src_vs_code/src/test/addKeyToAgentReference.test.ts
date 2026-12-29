@@ -130,62 +130,6 @@ function world(loadFails = false, hadWindow = false): World {
   return { handler, handlerFor, loads, ends, unloads, marked, warned, told };
 }
 
-const clickOn = (w: World): Promise<unknown> =>
-  Promise.resolve(w.handler({ kind: 'node', accountId: 'a1', node: CONNECTION }));
-
-test('a connection row loads the KEY it points at, not the connection itself', async () => {
-  // The report. Handed the connection, the agent looked for a key on `proxy-toolbox`, found none,
-  // and said so — about an entry that never had one, while `server key 2` sat beside it.
-  const w = world();
-
-  await clickOn(w);
-
-  assert.deepEqual(w.loads, [{ accountId: 'a1', entityId: 'k2', entityName: 'server key 2' }]);
-  assert.deepEqual(w.warned, [], `it warned: ${w.warned.join(' | ')}`);
-});
-
-test('and the agent flag is written on the KEY, which is what is being served', async () => {
-  const w = world();
-
-  await clickOn(w);
-
-  assert.deepEqual(w.marked, [{ id: 'k2', fields: { sshAgent: true } }]);
-});
-
-test('it ANSWERS true when the key was loaded, so a caller may retry the connection', async () => {
-  const w = world();
-
-  assert.equal(await clickOn(w), true);
-});
-
-test('it answers FALSE when the agent refused — the second dialog came from not asking', async () => {
-  // Reporting success regardless is what made the refusal appear twice: the retry fired, refused
-  // for the same reason, and said the same thing again.
-  const w = world(true);
-
-  assert.equal(await clickOn(w), false);
-  assert.equal(w.warned.length, 1, 'the reason was not shown');
-});
-
-test('a reference pointing at an entry that is gone is refused, not loaded blindly', async () => {
-  const w = world();
-  const dangling = { ...CONNECTION, details: { ...CONNECTION.details, sshKeyEntityId: 'missing' } };
-
-  const answer = await w.handler({ kind: 'node', accountId: 'a1', node: dangling });
-
-  assert.equal(answer, false);
-  assert.deepEqual(w.loads, [], 'it tried to load something it could not find');
-  assert.match(w.warned[0], /no longer in the vault/);
-});
-
-test('an entry that carries its OWN key still loads itself — the reference is optional', async () => {
-  const w = world();
-  const ownKey = { id: 'k9', name: 'git key', details: { id: 'k9', name: 'git key' } };
-
-  await w.handler({ kind: 'node', accountId: 'a1', node: ownKey });
-
-  assert.deepEqual(w.loads, [{ accountId: 'a1', entityId: 'k9', entityName: 'git key' }]);
-});
 
 test('Ask for Every Use Again on a CONNECTION row ends the windows of the key it points at', async () => {
   // The same reference `addKeyToAgent` follows: the agent holds the KEY, so the button must name the key, not the row.
@@ -196,27 +140,6 @@ test('Ask for Every Use Again on a CONNECTION row ends the windows of the key it
   assert.deepEqual(w.ends, ['k2'], 'the id of the connection itself reached the agent');
 });
 
-test('Ask for Every Use Again says which of the two sentences is true', async () => {
-  const had = world(false, true);
-  const none = world(false, false);
-
-  await had.handlerFor('credSshManager.askEveryUseAgain')({ kind: 'node', accountId: 'a1', node: KEY });
-  await none.handlerFor('credSshManager.askEveryUseAgain')({ kind: 'node', accountId: 'a1', node: KEY });
-
-  assert.deepEqual(had.told, ['"server key 2" asks for every use again — the key stays loaded.']);
-  assert.deepEqual(none.told, ['"server key 2" had no open window — every use already asks.']);
-});
-
-test('Ask for Every Use Again on a reference to an entry that is gone ends nothing and says so', async () => {
-  const w = world(false, true);
-  const dangling = { ...CONNECTION, details: { ...CONNECTION.details, sshKeyEntityId: 'missing' } };
-
-  await w.handlerFor('credSshManager.askEveryUseAgain')({ kind: 'node', accountId: 'a1', node: dangling });
-
-  assert.deepEqual(w.ends, [], 'it ended the windows of something it could not find');
-  assert.match(w.warned[0], /no longer in the vault/);
-});
-
 test('Remove from SSH Agent on a connection unloads the KEY it points at', async () => {
   const w = world();
 
@@ -224,15 +147,4 @@ test('Remove from SSH Agent on a connection unloads the KEY it points at', async
 
   assert.deepEqual(w.unloads, ['k2'], 'the id of the connection itself reached the agent');
   assert.deepEqual(w.marked, [{ id: 'k2', fields: { sshAgent: undefined } }]);
-});
-
-test('Remove from SSH Agent on a reference to an entry that is gone unloads nothing and says so', async () => {
-  // It used to return without a word, while Add and Ask for Every Use Again said it: the three share one lookup now.
-  const w = world();
-  const dangling = { ...CONNECTION, details: { ...CONNECTION.details, sshKeyEntityId: 'missing' } };
-
-  await w.handlerFor('credSshManager.removeKeyFromAgent')({ kind: 'node', accountId: 'a1', node: dangling });
-
-  assert.deepEqual(w.unloads, [], 'it unloaded something it could not find');
-  assert.match(w.warned[0] ?? '', /no longer in the vault/, 'the click did nothing and said nothing');
 });

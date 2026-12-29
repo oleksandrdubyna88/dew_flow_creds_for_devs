@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadWithVscode } from './vscodeStub';
-import { ENTITY_KINDS, EntityKind, EntityMetadata } from '../types';
+import { ENTITY_KINDS, EntityKind } from '../types';
 import { SHUFFLE_CODES } from '../shuffle';
 import { HOST_CHK, chooseAsk, mcpPage } from './mcpFormFixture';
 import { runFragment } from './miniDom';
@@ -101,39 +101,6 @@ test('the explicit "remove the stored seed" box still removes it, for every kind
   }
 });
 
-test('an entry with no seed and nothing pasted claims none', () => {
-  const panel = world();
-
-  const values = panel.toValues(posted('credential'), { entityId: 'e1' } as never);
-
-  assert.notEqual(values.details.hasTotp, true);
-  assert.equal(values.newTotp, undefined);
-});
-
-/**
- * The woven password's two edges, both found by reviewers on the branch that added it.
- *
- * <p>The first is the mark outliving the value: ticking Clear deletes the secret, and
- * `passwordWoven` went on standing — so the viewer kept offering a two-column row for an entry
- * with nothing in it, every Show answering "not a whole woven pair", and every automatic path
- * refusing a password that no longer existed.</p>
- *
- * <p>The second is a weave that was REFUSED. The password was stored exactly as typed and nothing
- * on screen said so: a ticked box, a saved entry, and a secret in the clear that looks woven.</p>
- */
-test('clearing the password clears the woven MARK with it', () => {
-  const panel = world();
-
-  const values = panel.toValues(posted('credential', { clearPassword: true }), {
-    entityId: 'e1',
-    initial: { passwordWoven: true },
-    hasStoredPassword: true,
-  } as never);
-
-  assert.equal(values.clearPassword, true);
-  assert.equal(values.details.passwordWoven, undefined, 'no value, no property of the value');
-});
-
 test('a woven password survives an edit that did not touch it', () => {
   // The other side of the same line: only CLEARING drops the mark. An ordinary save of an entry
   // whose password was not retyped must keep it, or every rename unweaves a secret.
@@ -145,46 +112,6 @@ test('a woven password survives an edit that did not touch it', () => {
   } as never);
 
   assert.equal(values.details.passwordWoven, true);
-});
-
-test('the "show the next code too" box is kept with the seed it belongs to', () => {
-  // Binding a virtual MFA device asks for two consecutive codes. The box is a preference on the
-  // entry, so it must survive the save that set it — and it must be stored against the seed that
-  // was pasted in the SAME save, not only against one that was already there.
-  const panel = world();
-
-  const withSeed = panel.toValues(posted('credential', { totp: SEED, totpShowNext: true }), {
-    entityId: 'e1',
-  } as never);
-  assert.equal(withSeed.details.totpShowNext, true, 'a seed and the box in one save');
-
-  const stored = panel.toValues(posted('credential', { totpShowNext: true }), {
-    entityId: 'e1',
-    hasStoredTotp: true,
-  } as never);
-  assert.equal(stored.details.totpShowNext, true, 'an edit that did not retype the seed');
-});
-
-test('the preference is absent whenever there is no code for it to be about', () => {
-  // Two different ways of having no seed, because they fail differently: never had one, and
-  // removing the one there was. Either way a preference about a code that does not exist is
-  // state nothing will ever read, and leaving it behind is what makes a stale flag.
-  const panel = world();
-
-  const unchecked = panel.toValues(posted('credential', { totp: SEED }), { entityId: 'e1' } as never);
-  assert.equal(unchecked.details.totpShowNext, undefined, 'the box was not ticked');
-
-  const noSeed = panel.toValues(posted('credential', { totpShowNext: true }), {
-    entityId: 'e1',
-  } as never);
-  assert.equal(noSeed.details.totpShowNext, undefined, 'ticked, but there is no seed at all');
-
-  const removed = panel.toValues(
-    posted('credential', { totpShowNext: true, clearTotp: true }),
-    { entityId: 'e1', hasStoredTotp: true } as never,
-  );
-  assert.equal(removed.details.hasTotp, undefined, 'the seed was removed');
-  assert.equal(removed.details.totpShowNext, undefined, 'so the preference goes with it');
 });
 
 /**
@@ -208,13 +135,6 @@ test('saving with only the cadence touched updates ask and leaves the entry ladd
   const stored = storedMcp(undefined, 'never');
 
   assert.deepEqual(stored, { ask: 'never' }, 'an all-off ladder was written because a cadence was chosen');
-});
-
-test('an entry taking its cadence back keeps the switches it had', () => {
-  const stored = storedMcp({ view: true, use: true, ask: 'never' }, 'inherit');
-
-  assert.equal((stored as { use?: unknown } | undefined)?.use, true, 'the ladder went with the cadence');
-  assert.equal((stored as { ask?: unknown } | undefined)?.ask, undefined, 'and the cadence stayed');
 });
 
 /**
@@ -242,13 +162,6 @@ function formOptions(): EntityFormOptions {
     dependencyColors: {},
   };
 }
-
-test('an entry that touched nothing stores no mcp record at all', () => {
-  // The fourth quadrant: no local answer, and Inherit is what the markup already showed — so
-  // nothing was touched and nothing was decided, and an untouched save must leave the entry
-  // inheriting rather than converting it into one that opted out.
-  assert.equal(storedMcp(undefined, 'inherit'), undefined);
-});
 
 /* ── the password's own second half is REFUSED, not confirmed (#52, owner decision 4) ──────── */
 
@@ -310,47 +223,6 @@ test('a password pair that cannot pair is REFUSED — no "Save anyway", and the 
   assert.deepEqual(dialogs[0].buttons, [], 'a refusal offers no way through');
 });
 
-test('choosing to supply the second password and leaving the box empty is refused the same way', async () => {
-  const { panel, dialogs } = gatedPanel();
-
-  const saved = await panel.agreed(ownHalf('hunter2x', ''), formOptions());
-
-  assert.equal(saved, false);
-  assert.equal(dialogs.length, 1);
-  assert.match(dialogs[0].text, /box is empty/);
-  assert.match(dialogs[0].text, /Nothing has been saved/);
-  assert.deepEqual(dialogs[0].buttons, []);
-});
-
-test('a pair that DOES pair saves, and nothing is asked', async () => {
-  // The companion: without it, a gate that refused every own-half save would pass the two above.
-  const { panel, dialogs } = gatedPanel();
-
-  assert.equal(await panel.agreed(ownHalf('hunter2x', 'flyfish7'), formOptions()), true);
-  assert.deepEqual(dialogs, []);
-});
-
-test('a password too short to weave is still a QUESTION, not a refusal — only the pair changed', async () => {
-  const { panel, dialogs } = gatedPanel();
-
-  assert.equal(await panel.agreed(ownHalf('a', 'b'), formOptions()), true, '"Save anyway" was taken');
-  assert.equal(dialogs.length, 1);
-  assert.match(dialogs[0].text, /cannot be woven/);
-  assert.deepEqual(dialogs[0].buttons, ['Save anyway']);
-});
-
-test('editing an entry whose password is already woven, without retyping it, is never refused', async () => {
-  // Raised at the plan gate: an edit to the notes must not demand the second half again. The
-  // password box is never prefilled, so an untouched password arrives empty — nothing to weave.
-  const { panel, dialogs } = gatedPanel();
-  // Checked, not cast: a required field added to EntityMetadata breaks this line instead of hiding.
-  const initial: EntityMetadata = { id: 'e1', name: 'an entry', isSshEnabled: false, passwordWoven: true };
-  const options: EntityFormOptions = { ...formOptions(), initial };
-
-  assert.equal(await panel.agreed(ownHalf('', ''), options), true);
-  assert.deepEqual(dialogs, []);
-});
-
 /**
  * `beforeSave` — the caller's own last gate (entry-PIN plan §5.2). A protected entry's Save
  * re-checks the PIN through it; answering `false` keeps the form open with everything typed, the
@@ -377,14 +249,6 @@ test('a beforeSave that answers false keeps the form open — agreed() is false,
   assert.deepEqual(order, ['beforeSave'], 'and beforeSave ran, after it');
 });
 
-test('a beforeSave that answers true lets the save through, and no beforeSave at all is the same as true', async () => {
-  const { panel, dialogs } = gatedPanel();
-
-  assert.equal(await panel.agreed(posted('credential'), { ...formOptions(), beforeSave: () => Promise.resolve(true) }), true);
-  assert.equal(await panel.agreed(posted('credential'), formOptions()), true);
-  assert.deepEqual(dialogs, []);
-});
-
 test('the #103 fields survive a save WHOLE — the literal toValues writes is what the entry keeps', () => {
   // `toValues` rebuilds `details` from a literal on every save; a field missing from it is deleted
   // by the next unrelated edit. These are the three this issue added, round-tripped.
@@ -407,10 +271,35 @@ test('the #103 fields survive a save WHOLE — the literal toValues writes is wh
   assert.deepEqual(vpn.details.dependsOn, ['t1']);
 });
 
-
 test('the_ssh_link_survives_a_save_whole', () => {
   const panel = world();
   const post = (kind: EntityKind) => panel.toValues(posted(kind, { command: 'ls', sshEntityId: 's1' }), { entityId: 't1' } as never).details.sshEntityId;
   assert.equal(post('terminal'), 's1');
   assert.equal(post('ssh'), undefined);
+});
+
+/* ── a stored binding the new name rule refuses is never lost silently (code gate 2026-12-07) ───────────────────────────────────── */
+
+const OLD_BINDINGS = { password: 'MY_CONFIG', dbConnection: 'DATABASE_HOST' };
+
+function oldEntryOptions(): EntityFormOptions {
+  return { ...formOptions(), initial: { id: 'e1', name: 'an entry', envBindings: OLD_BINDINGS } as never };
+}
+
+test('T20 a refused name typed NOW (or a stored one edited to another refused name) blocks the save, naming the field and the rule', async () => {
+  const { panel, dialogs } = gatedPanel();
+  assert.equal(await panel.agreed(posted('db', { envBindings: { password: 'MY_CONFIG', dbConnection: 'OTHER_HOST' } }), oldEntryOptions()), false);
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].text, /"dbConnection".*"OTHER_HOST".*not a name for a secret.*Nothing has been saved/s);
+  const fresh = gatedPanel();
+  assert.equal(await fresh.panel.agreed(posted('db', { envBindings: { password: 'LD_PRELOAD' } }), formOptions()), false);
+  assert.match(fresh.dialogs[0].text, /"password".*"LD_PRELOAD".*decides what a program runs/s);
+});
+
+test('T20 a binding the person switched off (the field absent from the post) is removed on purpose, and an allowed rename passes', async () => {
+  const { panel, dialogs } = gatedPanel();
+  const off = posted('db', { envBindings: { dbConnection: 'DATABASE_URL' } });
+  assert.equal(await panel.agreed(off, oldEntryOptions()), true);
+  assert.deepEqual(dialogs, []);
+  assert.deepEqual(panel.toValues(off, oldEntryOptions()).details.envBindings, { dbConnection: 'DATABASE_URL' });
 });

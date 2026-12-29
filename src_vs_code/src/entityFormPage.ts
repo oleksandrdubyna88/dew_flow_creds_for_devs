@@ -19,6 +19,7 @@ import { initialDependencyRows } from './depGraph';
 import { accessMask, answersLadder, answersPolicy, normalizeMcpAccess } from './mcpAccess';
 import { MCP_SWITCHES, mcpAskHtml, mcpBarHtml, mcpSetSentence } from './mcpSwitches';
 import { FORM_SECTIONS } from './formSections';
+import { FORWARD_WINDOWS_HINT_HTML } from './sshAgentTexts';
 
 /**
  * The read-only footer under the MCP switches (T24b): every OTHER way an agent can reach this
@@ -82,7 +83,7 @@ import {
   lifetimeId,
 } from './entityExpiry';
 import { SCRIPT_LANGUAGES } from './scriptRender';
-import { BindableField } from './envBinding';
+import { BindableField, nameRefusal } from './envBinding';
 import { fileAccept, imageAccept } from './attachment';
 import {
   DB_TYPES,
@@ -227,6 +228,7 @@ function envRow(field: BindableField, d: EntityMetadata | undefined): string {
            style="margin-left:8px; ${bound === undefined ? 'display:none;' : ''}"
            value="${escapeHtml(value)}" placeholder="ENV_NAME">
   </div>
+  ${bound !== undefined && nameRefusal(bound, field) !== undefined ? `<p class="hint refusedBinding">This stored name is REFUSED and is not set in any terminal: ${escapeHtml(nameRefusal(bound, field) ?? '')} It stays stored until you rename or remove it.</p>` : ''}
   <p class="hint">${ENV_ROW_HINT}</p>
   <hr class="fieldDivider">`;
 }
@@ -344,7 +346,7 @@ export function renderHtml(options: EntityFormOptions): string {
     <p class="hint">Space-separated labels, shown on the row and matched by the filter.</p>
     <div class="check"><input id="agentForward" type="checkbox" ${d?.agentForward === true ? 'checked' : ''}>
       <label for="agentForward">Forward the SSH agent (<code>-A</code>)</label></div>
-    <p class="hint">Lets the remote host use your keys through the agent — needed to <code>git clone</code> from there. It also means anyone with root on that host can ask your agent to sign while you are connected; with this extension's agent, each such request still asks you.</p>
+    <p class="hint">Lets the remote host use your keys through the agent — needed to <code>git clone</code> from there. It also means anyone with root on that host can ask your agent to sign while you are connected. With this extension's agent each request asks you, except inside an allow window, where it signs without asking: ${FORWARD_WINDOWS_HINT_HTML}.</p>
     ${
       options.hasStoredHostKey
         ? `<label>Pinned host key</label>

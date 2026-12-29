@@ -31,8 +31,8 @@ internal static class Program
     /// </remarks>
     internal const string CliAgent = "creds CLI";
 
-    private static void Note(string message) =>
-        Console.Error.WriteLine($"[creds-for-devs] {message}");
+    /// <summary>One diagnostic line on stderr, in the form the broker client's own notes use (<see cref="StderrNote"/>).</summary>
+    private static void Note(string message) => StderrNote.Write(message);
 
     /// <summary>
     /// This login's Remote Bridge is the only endpoint, and it did not answer as a CredsForDevs window: its door refused the key the note
@@ -43,6 +43,23 @@ internal static class Program
     {
         Note("the Remote Bridge of this server did not accept the call: it was closed or reopened since this login learned of it. Open the Remote Bridge to this server again in VS Code.");
         return contract.Exit("brokerUnreachable");
+    }
+
+    /// <summary>
+    /// The general WSL relay: the whole call goes to the Windows binary. One that cannot be started is a missing tool, and
+    /// the note says where the extension keeps creds.exe (#196) — the same sentence as <c>creds config</c>'s.
+    /// </summary>
+    internal static int RelayToWindows(Func<IReadOnlyList<string>, int> relay, string[] args, BrokerContract contract, Action<string> note)
+    {
+        try
+        {
+            return relay(args);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            note(WslInterop.CredsCouldNotStart(e.Message));
+            return contract.Exit("toolMissing");
+        }
     }
 
     private static async Task<int> Main(string[] args)
@@ -65,17 +82,7 @@ internal static class Program
 
         if (!staysHere && WslInterop.ShouldRelayHere())
         {
-            try
-            {
-                return WslInterop.Creds.Relay(args);
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-            {
-                Note(
-                    $"this looks like WSL, but the Windows binary could not be started ({e.Message}). "
-                        + $"Put creds.exe on the PATH, or set {WslInterop.BinaryOverrideVariable} to its full path.");
-                return contract.Exit("toolMissing");
-            }
+            return RelayToWindows(WslInterop.Creds.Relay, args, contract, Note);
         }
 
         // Who is asking, for the window's consent modal and audit line: this binary's own label,

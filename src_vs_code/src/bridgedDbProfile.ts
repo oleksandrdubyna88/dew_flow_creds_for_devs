@@ -51,7 +51,7 @@ const SYSTEMS: readonly DbPlatform[] = ['linux', 'win32', 'darwin', 'container']
  * The ODBC `sqlcmd` 17.12.0001.1 with the driver 17.12.1.1 on ubuntu-22.04 (the image 20261129.378.1 ships it and no 17.11): run 47119036568 at 9064e8c7, every ODBC leg green on it
  * (the owner's decision, 2026-12-03). It replaces the build 17.11.0001.1 with 17.11.1.1 of run 45390171118.
  * The ODBC driver 18.7.2.1 under the same `sqlcmd` (Microsoft's repository moved to it): run 46769962967 at 6fec3c19, the ubuntu-24.04 and ubuntu-latest jobs, every ODBC leg
- * green on it (the owner's decision, 2026-12-02; `research/PLAN_ci_go_sqlcmd_ps1_8_stop.md`). From then on the 24.04 job installs the driver 18.7.1.1 by its package version.
+ * green on it (the owner's decision, 2026-12-02). From then on the 24.04 job installs the driver 18.7.1.1 by its package version.
  * The ODBC `sqlcmd` in the container ({@link CONTAINER_SQLCMD_ROW}): run 45893005996 at a9311e09.
  */
 const SERVED_HOSTS: readonly DbProfileRow[] = [
@@ -117,7 +117,7 @@ type Built = Extract<BridgedDbConnection, { ok: true }>;
 type Pair = readonly [string, string];
 
 /**
- * A refusal as a value (`common/coding-style.md`: expected failures are values, not exceptions): the journal sentence of the rule a stored connection broke. Every rule
+ * A refusal as a value: the journal sentence of the rule a stored connection broke. Every rule
  * below answers its result or one of these, and the first one in the rules' order is what the one door, `bridgedDbConnection`, answers as `{ ok: false }`.
  */
 interface Refusal {

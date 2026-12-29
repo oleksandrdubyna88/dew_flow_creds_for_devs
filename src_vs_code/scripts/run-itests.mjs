@@ -9,8 +9,8 @@
 // START for long enough that git history was the only way to date it. A person running nine
 // commands by hand can miss a crash among the passes; a runner that collects exit codes cannot.
 //
-// It does NOT replace CI. Four of these cannot run on the Ubuntu runner and the reasons are in
-// research/module_tests.md — this is the command for the machine that can run them.
+// It does NOT replace CI. Four of these cannot run on the Ubuntu runner and the reasons are beside
+// their CI steps — this is the command for the machine that can run them.
 //
 // Nothing is skipped silently: a harness whose prerequisites are missing prints its own SKIP line
 // with the command that fixes it, and that is reported as a skip rather than a pass. On Linux and macOS
@@ -18,10 +18,10 @@
 // on a socket looks identical to a hung one when its output is held back. On Windows the output appears
 // when the harness ends: the reference's `run` holds it so that it can end the whole job (below).
 //
-// The lifecycle of common/test-leftovers.md, in the order this runner does it:
+// The lifecycle of test leftovers, in the order this runner does it:
 //
-//   1. loads the helpers (`scripts/lib/leftovers.cjs`, `scripts/lib/processTree.mjs` and the mounted `proc.mjs`) fail-closed. No
-//      mount: one line naming `git submodule update --init .agents/conventions`, no harness started, exit 1;
+//   1. loads the helpers (`scripts/lib/leftovers.cjs`, `scripts/lib/processTree.mjs` and `tools/lib/proc.mjs`) fail-closed. If one
+//      cannot be loaded: one line says why, no harness started, exit 1;
 //   2. sweeps what a KILLED earlier run left, in BOTH roots (the temp root and the short socket root), through the wiring of
 //      `run-tests.mjs`. It reports and never changes the exit code (its lines start `run-itests:`). It is a start-of-run sweep: a
 //      single `itest:*` alias, or a harness started directly, does NOT sweep. A HARNESS makes and removes its own scratch through
@@ -78,19 +78,10 @@ const HARNESSES = [
   { name: 'git', script: 'git-transport-itest.cjs', needs: 'git', windows: false },
   { name: 'cli', script: 'creds-cli-itest.cjs', needs: 'the .NET CLI built — dotnet build src_cli/src/CredsCli.csproj -m:4', windows: false },
   { name: 'mcp', script: 'creds-mcp-itest.cjs', needs: 'creds-mcp built — dotnet build src_mcp/src/CredsMcp.csproj -m:4', windows: false },
-  { name: 'masked-run', script: 'masked-run-itest.cjs', needs: 'nothing', windows: false },
-  { name: 'bridged-ps1', script: 'bridged-ps1-itest.cjs', needs: 'the PS1 rigs: a CI runner with BRIDGED_DB_SYSTEM_RIG=1 (a SQL Server container or Express, go-sqlcmd, the ODBC sqlcmd); elsewhere the legs print UNMEASURED', windows: false },
-  { name: 'bridged-pk1', script: 'bridged-pk1-itest.cjs', needs: 'the PK1 rigs: a CI runner with BRIDGED_DB_SYSTEM_RIG=1 (Kerberos realm, PostgreSQL server, the clients); elsewhere the legs print UNMEASURED', windows: false },
   { name: 'bridged-ssh', script: 'bridged-ssh-itest.cjs', needs: 'OpenSSH with sshd (POSIX only; CI installs it)', windows: false },
   { name: 'bridge-note', script: 'bridge-note-itest.cjs', needs: 'OpenSSH with sshd, and the CLI and creds-mcp built (POSIX only; CI installs sshd)', windows: false },
-  { name: 'bridged-mysql', script: 'bridged-mysql-itest.cjs', needs: "Oracle's mysql and MariaDB's client (Linux; CI installs them)", windows: false },
-  { name: 'bridged-psql', script: 'bridged-psql-itest.cjs', needs: "PostgreSQL's psql (Linux; CI installs postgresql-client)", windows: false },
-  { name: 'bridged-db-pe1', script: 'bridged-db-pe1-itest.cjs', needs: 'PostgreSQL server binaries (initdb), mysqld, and (optional) a MariaDB image named by PE1_MARIADB_IMAGE (Linux)', windows: false },
-  { name: 'bridged-db-pp1', script: 'bridged-db-pp1-itest.cjs', needs: 'PostgreSQL server binaries (initdb) and mysqld; the MySQL half needs the default socket folder, which only a CI run with BRIDGED_DB_SYSTEM_RIG=1 makes (Linux)', windows: false },
-  { name: 'bridged-db-pa1', script: 'bridged-db-pa1-itest.cjs', needs: 'the database clients this machine has (a record harness: a missing one is printed as UNMEASURED; CI installs them)', windows: false },
-  { name: 'bridged-psql-assert', script: 'bridged-psql-assert-itest.cjs', needs: "leg (u) of the E1.7 spec: PostgreSQL's psql, and on a CI runner whose step sets BRIDGED_DB_SYSTEM_RIG=1 the Kerberos realm and the real server; elsewhere the road legs print UNMEASURED and the candidate run prints BLOCKING (Linux)", windows: false },
-  { name: 'bridged-mysql-assert', script: 'bridged-mysql-assert-itest.cjs', needs: "leg (v) of the E1.7 spec: Oracle's mysql and MariaDB's client, the Kerberos realm, mysqld and a MariaDB image named by PE1_MARIADB_IMAGE; elsewhere the legs print UNMEASURED and the candidate run prints BLOCKING (Linux)", windows: false },
-  { name: 'bridged-sqlcmd', script: 'bridged-sqlcmd-itest.cjs', needs: 'leg (w) of the E1.7 spec: the PS1 rigs (a SQL Server container or Express, go-sqlcmd, the ODBC sqlcmd) on a CI runner with BRIDGED_DB_SYSTEM_RIG=1; elsewhere the legs print UNMEASURED and the candidate run prints BLOCKING (Linux and Windows)', windows: false },
+  { name: 'session-terminal', script: 'session-terminal-itest.cjs', needs: 'OpenSSH with sshd, tmux and util-linux script (POSIX only; CI installs sshd and tmux)', windows: false },
+  { name: 'bridged-sqlcmd', script: 'bridged-sqlcmd-itest.cjs', needs: 'leg (w) of the E1.7 spec: the PS1 rig (a SQL Server container, go-sqlcmd as its administrator, the ODBC sqlcmd under test) on a Linux CI runner with BRIDGED_DB_SYSTEM_RIG=1; elsewhere the legs print UNMEASURED', windows: false },
   { name: 'bridged-container-sqlcmd', script: 'bridged-container-sqlcmd-itest.cjs', needs: 'the container row (change 11.1, S3): docker, the PS1 rig Q (a SQL Server container), PK1\'s realm and go-sqlcmd on a Linux CI runner with BRIDGED_DB_SYSTEM_RIG=1; elsewhere it prints UNMEASURED and the candidate run prints BLOCKING', windows: false },
   {
     // The one harness outside this directory: it drives the SERVER binary, so it lives in the
@@ -336,12 +327,12 @@ function summarize(results, write) {
     failed.length === 0
       ? `\n${count('pass')} passed, ${count('skipped')} skipped, ${count('not-here')} not runnable here\n`
       : `\n${failed.length} harness(es) FAILED: ${failed.map((r) => r.name).join(', ')}\n` +
-          'their output is above, streamed as it ran — research/module_tests.md has the cleanup for each\n',
+          'their output is above, streamed as it ran\n',
   );
   return failed.length === 0 ? 0 : 1;
 }
 
-/** The helpers, loaded on their own so that a failure to load them is ONE line and no start: the wrapper, the tree policy and the reference's launcher. The mount is imported at load by the last two, so a static `import` would crash before any refusal line. */
+/** The helpers, loaded on their own so that a failure to load them is ONE line and no start: the wrapper, the tree policy and the reference's launcher. The reference is imported at load by the last two, so a static `import` would crash before any refusal line. */
 async function loadHelpers() {
   const helper = createRequire(import.meta.url)('./lib/leftovers.cjs');
   const tree = await import('./lib/processTree.mjs');

@@ -1,6 +1,8 @@
+import { PICKS_KEY } from '../folderRunMemory';
 import { siblingOrder } from '../stateKeys';
 import { EntityMetadata, TreeNode } from '../types';
 import { registerRunWorld } from './arrowWorld';
+import { FakePanel, fakePicker } from './fakePicker';
 import { WrittenChange } from './folderColorStorage';
 import { LogLine, colouringStorage, recordingLog } from './liveColourStorage';
 import { FakeTerminal, HeldDialog, World, WorldOptions, hostOs, memoryTrust, seedTrusted, titleIn, until, world } from './vpnWorld';
@@ -48,12 +50,24 @@ export interface FolderWorldOptions extends WorldOptions {
   slowTrust?: boolean;
   /** Every write to the store rejects. */
   failTrust?: boolean;
+  /** Every write of the folder run picker's memory rejects; the trust list still saves (#463). */
+  failPicks?: boolean;
+  /** Runs while each write of the picker's memory is pending, before it settles (#463, the code review). */
+  duringPicksWrite?: () => void;
+  /** Runs while each write of the trust list is pending (#463, the security review's lock before typing). */
+  duringTrustWrite?: () => void;
   /** Modules to stand in for, by the request string their importer writes. */
   mocks?: Record<string, unknown>;
   /** The person's road host (`SshRoad`), as `registerRunCommands` receives it (E2.S2). */
   sshRoad?: unknown;
   /** Storage's first folder-colour write rejects with this error (a storage that cannot save). */
   colourWriteFails?: Error;
+  /** More nodes, as given (subfolders at any depth and the entries in them, #463). */
+  more?: readonly TreeNode[];
+  /** The tree's search box; the fake tree shows a folder always and an entry whose name holds it. */
+  search?: string;
+  /** `manual`: the picker's page is the test's to answer (`panels`); by default it is answered as the old question was. */
+  picker?: 'manual';
 }
 
 export interface FolderWorld extends World {
@@ -73,6 +87,16 @@ export interface FolderWorld extends World {
   logged: LogLine[];
   /** How many times the host's tree repaint (`onMutated`) was called. */
   refreshed: { count: number };
+  /** The picker panels made, oldest first (#463). */
+  panels: FakePanel[];
+  /** Lock the vault, as the idle timer does: `isLocked` turns true, then every `onDidLock` listener fires. */
+  lock(): void;
+  /** Unlock the vault: `isLocked` turns false; nothing fires. */
+  unlock(): void;
+  /** *Sign Out / Remove Account*: the account leaves storage, whose profile then changes as a whole (`{ whole: true }`). */
+  signOut(): void;
+  /** The tree's search box, which a test may change while a picker is open. */
+  search: { query: string };
 }
 
 function trustStore(o: FolderWorldOptions): ReturnType<typeof memoryTrust> {
@@ -80,6 +104,23 @@ function trustStore(o: FolderWorldOptions): ReturnType<typeof memoryTrust> {
   if (o.failTrust === true) {
     return { get: store.get, update: () => Promise.reject(new Error('the store is down')) };
   }
+  if (o.failPicks === true) {
+    return { get: store.get, update: (k, v) => (k === PICKS_KEY ? Promise.reject(new Error('the memory is full')) : store.update(k, v)) };
+  }
+  return pendingOn(pendingOn(slowOrNot(o, store), PICKS_KEY, o.duringPicksWrite), TRUSTED_COMMANDS_KEY, o.duringTrustWrite);
+}
+
+const TRUSTED_COMMANDS_KEY = 'credSshManager.trustedCommands';
+
+/** A write under `key` settles a turn later, and `during` changes the world while it is pending; no `during`, no change. */
+function pendingOn(store: ReturnType<typeof memoryTrust>, key: string, during: (() => void) | undefined): ReturnType<typeof memoryTrust> {
+  if (during === undefined) {
+    return store;
+  }
+  return { get: store.get, update: (k, v) => (k === key ? new Promise<void>((resolve) => setImmediate(() => (during(), void store.update(k, v).then(resolve)))) : store.update(k, v)) };
+}
+
+function slowOrNot(o: FolderWorldOptions, store: ReturnType<typeof memoryTrust>): ReturnType<typeof memoryTrust> {
   return o.slowTrust === true
     ? { get: store.get, update: (k, v) => new Promise<void>((resolve) => setImmediate(() => void store.update(k, v).then(resolve))) }
     : store;
@@ -100,7 +141,26 @@ function treeOf(entries: readonly EntityMetadata[], o: FolderWorldOptions): Tree
     ...entries.map(entity('f')),
     ...(o.outside ?? []).map(entity(null)),
     ...(o.trash === true ? [trashNode] : []),
+    ...moreOf(o),
   ];
+}
+
+const moreOf = (o: FolderWorldOptions): readonly TreeNode[] => o.more ?? [];
+
+const searchOf = (o: FolderWorldOptions): string => o.search ?? '';
+
+/** Whether the fake tree draws `node` under `parent` for `query`: every folder, and an entry whose name holds the query. */
+function drawnUnder(parent: TreeNode | null, query: string): (node: TreeNode) => boolean {
+  const parentId = parent?.id ?? null;
+  return (node) => (node.parentId ?? null) === parentId && (node.type === 'folder' || node.name.includes(query.trim()));
+}
+
+/** The fake tree as the person sees it; no query is no search. */
+function shownTreeOf(nodes: readonly TreeNode[], search: { query: string }): unknown {
+  return {
+    query: () => search.query,
+    childrenOf: (_account: string, parent: TreeNode | null) => nodes.filter(drawnUnder(parent, search.query)).sort(siblingOrder),
+  };
 }
 
 export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOptions = {}): FolderWorld {
@@ -124,16 +184,27 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
   }
   const { log, lines: logged } = recordingLog();
   const refreshed = { count: 0 };
+  const panels = fakePicker(w, o.picker !== 'manual');
+  const lockListeners: (() => void)[] = [];
+  const profileListeners: ((change: { readonly whole?: true }) => void)[] = [];
+  const vault = { locked: false };
+  const account = { signedIn: true };
+  const search = { query: searchOf(o) };
   const handlers = registerRunWorld(w, {
+    lockListeners,
+    profileListeners,
+    locked: () => vault.locked,
+    shownTree: shownTreeOf(nodes, search),
     log,
     onMutated: () => {
       refreshed.count += 1;
     },
     store,
     storage: {
-      getNode: (_account: string, id: string) => nodes.find((n) => n.id === id),
+      getNode: (_account: string, id: string) => (account.signedIn ? nodes.find((n) => n.id === id) : undefined),
       getChildren: (_account: string, parent: string | null) => nodes.filter((n) => (n.parentId ?? null) === parent).sort(siblingOrder),
       getHistory: () => Promise.resolve([]),
+      getAccounts: () => (account.signedIn ? [{ accountId: 'a1' }] : []),
       getNodes: colouring.getNodes,
       updateNodeFields: colouring.updateNodeFields,
     },
@@ -155,6 +226,19 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
     colourWrites: colouring.written,
     logged,
     refreshed,
+    panels,
+    lock: () => {
+      vault.locked = true;
+      [...lockListeners].forEach((listener) => listener());
+    },
+    unlock: () => {
+      vault.locked = false;
+    },
+    signOut: () => {
+      account.signedIn = false;
+      [...profileListeners].forEach((listener) => listener({ whole: true }));
+    },
+    search,
   };
 }
 

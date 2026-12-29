@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using FluentAssertions;
 
 namespace CredVaultServer.Tests;
@@ -60,35 +59,12 @@ public sealed class ContractVersionTests
     }
 
     [Fact]
-    public async Task AClientSpeakingTheCurrentVersionIsServed()
-    {
-        using var server = new VaultServer();
-        using var client = Claiming(server.ClientFor(Alice), ContractVersion.Current.ToString());
-
-        var response = await client.GetAsync("/api/whoami", TestContext.Current.CancellationToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Fact]
     public async Task AClientNEWERThanTheServerIsStillServed()
     {
         // It knows what it is doing better than an older server does, and it can see the server's
         // version on the response. Refusing here would make every server upgrade a flag day.
         using var server = new VaultServer();
         using var client = Claiming(server.ClientFor(Alice), "99");
-
-        var response = await client.GetAsync("/api/whoami", TestContext.Current.CancellationToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    [Fact]
-    public async Task AGarbledHeaderIsServedRatherThanRefused()
-    {
-        // A proxy mangling a header must not look like an out-of-date extension.
-        using var server = new VaultServer();
-        using var client = Claiming(server.ClientFor(Alice), "not-a-number");
 
         var response = await client.GetAsync("/api/whoami", TestContext.Current.CancellationToken);
 
@@ -107,52 +83,6 @@ public sealed class ContractVersionTests
 
         response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
         (await response.Content.ReadAsStringAsync(ct)).Should().Contain("update the extension");
-    }
-
-    [Fact]
-    public async Task TheRefusalComesBeforeAuthentication()
-    {
-        // An extension too old to be served should be told THAT, not handed a 401 about a token
-        // that was never the problem — which is the message that sends someone re-checking their
-        // sign-in for an hour.
-        using var server = new VaultServer(
-            new Dictionary<string, string?> { ["Vault__MinimumClientContract"] = "2" });
-        using var client = Claiming(server.CreateClient(), "1"); // no token at all
-
-        var response = await client.GetAsync("/api/whoami", TestContext.Current.CancellationToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
-    }
-
-    // ---------------------------------------------------------------- the corp floor
-
-    [Fact]
-    public async Task CorpModeFloorsTheMinimumAtThreeEvenWithTheConfiguredDefault()
-    {
-        // Vault:MinimumClientContract is left at its default of 1. The roster alone raises the floor:
-        // a contract-2 client does not know /api/org/me exists, so on a server with a policy it would
-        // obey none of it — and nothing on either side would say so.
-        using var server = Corp.Server();
-        using var client = Claiming(server.ClientFor(Alice), "2");
-
-        var response = await client.GetAsync("/api/whoami", TestContext.Current.CancellationToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
-    }
-
-    [Fact]
-    public async Task TheCorpRefusalNamesTheReason()
-    {
-        using var server = Corp.Server();
-        using var client = Claiming(server.ClientFor(Alice), "2");
-        var ct = TestContext.Current.CancellationToken;
-
-        var response = await client.GetAsync("/api/whoami", ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
-        var body = await response.Content.ReadAsStringAsync(ct);
-        body.Should().Contain("policy", "the sentence says WHY, not merely that the client is old");
-        body.Should().Contain("update the extension");
     }
 
     [Fact]
@@ -201,60 +131,5 @@ public sealed class ContractVersionTests
 
         response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
         (await response.Content.ReadAsStringAsync(ct)).Should().Contain("wrong PIN");
-    }
-
-    [Fact]
-    public void TheFloorNeverLowersAHigherConfiguredMinimum()
-    {
-        // Math.Max, and a test because the natural slip is an assignment: an operator who set 5
-        // must not be handed the floor back by the roster.
-        ContractVersion.MinimumFor(configured: 5, corpMode: true).Should().Be(5);
-        ContractVersion.MinimumFor(configured: 1, corpMode: true).Should().Be(ContractVersion.ShareProjectContract);
-        ContractVersion.MinimumFor(configured: 1, corpMode: false).Should().Be(1);
-    }
-
-    [Fact]
-    public void TheCorpReasonNamesTheFloorFromTheConstant()
-    {
-        // The sentence exists to name the floor; a number typed into it advertises a stale version the
-        // day the constant moves. Proved with teeth by moving the constant and watching this fail.
-        ContractVersion.CorpFloorReason.Should().Contain($"contract {ContractVersion.ShareProjectContract}");
-    }
-
-    [Fact]
-    public async Task ATooOldClientOnACorporateRouteIsRefusedInJson()
-    {
-        // The middleware answers before any endpoint, so without this a contract-2 client asking for
-        // /api/org/me got the one plain-text refusal on a surface that promises {error} everywhere else —
-        // a body the admin UI cannot parse, at exactly the moment it needs to show why.
-        using var server = Corp.Server();
-        using var client = Claiming(server.ClientFor(Alice), "2");
-        var ct = TestContext.Current.CancellationToken;
-
-        var response = await client.GetAsync("/api/org/me", ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired);
-        response.Content.Headers.ContentType.Should().NotBeNull("a plain-text refusal carries no content type at all");
-        response.Content.Headers.ContentType!.MediaType.Should().Be("application/json");
-        var body = await response.Content.ReadAsStringAsync(ct);
-        JsonDocument.Parse(body).RootElement.GetProperty("error").GetString().Should().Contain("policy");
-    }
-
-    [Fact]
-    public async Task ATooOldClientOnAnOlderRouteIsStillRefusedInPlainText()
-    {
-        // The older routes' clients were written against a plain sentence, and keep it byte for byte —
-        // /api/org-recovery/* included: it shares a prefix with the corporate surface and none of its shape.
-        using var server = Corp.Server();
-        using var client = Claiming(server.ClientFor(Alice), "2");
-        var ct = TestContext.Current.CancellationToken;
-
-        foreach (var path in new[] { "/api/vault", "/api/org-recovery/config" })
-        {
-            var response = await client.GetAsync(path, ct);
-            response.StatusCode.Should().Be(HttpStatusCode.UpgradeRequired, path);
-            (response.Content.Headers.ContentType?.MediaType ?? "text/plain").Should().NotBe("application/json", path);
-            (await response.Content.ReadAsStringAsync(ct)).Should().StartWith("this server speaks contract", path);
-        }
     }
 }

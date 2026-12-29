@@ -54,7 +54,7 @@ export interface McpEntry {
   vpnType?: string;
   /**
    * The command a terminal entry runs. Not a secret: it is what the person typed — but each `creds://` token that is not a reference to things the
-   * agent may view is shown as `HIDDEN_REFERENCE` (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.4).
+   * agent may view is shown as `HIDDEN_REFERENCE`.
    */
   command?: string;
   scriptLanguage?: string;
@@ -68,7 +68,7 @@ export interface McpEntry {
   codeAccessEnabled?: boolean;
   /**
    * The names of the entries this one needs to be usable that the agent may view, so an agent can bring up a VPN first; when it needs one
-   * that it may not view, or an id that no node has, the list ends with ONE `HIDDEN_DEPENDENCY` (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.2).
+   * that it may not view, or an id that no node has, the list ends with ONE `HIDDEN_DEPENDENCY`.
    */
   dependsOn: string[];
   /** What may be done with it, from the ladder — beyond `view`, which it evidently has. */
@@ -261,8 +261,8 @@ export async function visibleMcpEntries(source: McpVaultSource): Promise<readonl
  *
  * <p>The search goes on for each account that has no VISIBLE config with the id, as `findUsableEntry` and `findFolder`
  * go on past a node that they may not show. A hidden node in an earlier account therefore answers as an id that
- * the account does not hold, and so does a visible node that is not a config (D1 of
- * `research/PLAN_agent_small_truths_n8_n9_n2.md`): the answer never depends on what an earlier account holds under the id.
+ * the account does not hold, and so does a visible node that is not a config (D1):
+ * the answer never depends on what an earlier account holds under the id.
  * The first account with a visible config wins, in the order of `getAccounts`.</p>
  */
 export function visibleConfigDetails(
@@ -307,7 +307,7 @@ async function entryIfVisible(
 /**
  * The one function that decides a `creds://` token in a listed command, built once for a listing: the product's own locator, given the candidates of §2.4 (the entries
  * that the agent may view, of each account with the token's address, whose folders that the token names exist and are open: `agentMayView` and `isOpenFolder`), and
- * `agentMayView` again, in the account of the entry that is found, as the second lock (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.4).
+ * `agentMayView` again, in the account of the entry that is found, as the second lock.
  */
 function referenceKeeper(source: McpVaultSource): (token: string) => boolean {
   const nodes = { nodeOf: (accountId: string, id: string): TreeNode | undefined => source.getNode(accountId, id) };
@@ -328,7 +328,7 @@ function shown(node: TreeNode, resolved: ResolvedMcpAccess): boolean {
  *
  * <p>It reads the node in that account only and resolves the tree with a lookup bound to that account, so a folder walk
  * never leaves it. A missing node answers `false`. It has no reader in the lookups of rule A (they ask `shown` through
- * `verdictFor`); a refusal that is about a SECOND entry asks it (rule B of `research/PLAN_agent_refusal_names_unlisted_entry.md`).</p>
+ * `verdictFor`); a refusal that is about a SECOND entry asks it.</p>
  */
 export function agentMayView(source: Pick<McpVaultSource, 'getNode'>, accountId: string, entityId: string): boolean {
   const byId = (id: string): TreeNode | undefined => source.getNode(accountId, id);
@@ -338,7 +338,7 @@ export function agentMayView(source: Pick<McpVaultSource, 'getNode'>, accountId:
 
 /**
  * The name of the folder that the access came from, when the agent may view that folder (`isOpenFolder`); in each other case `''`, which is also
- * the answer for an entry at the root and for a parent id that points to no node (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.3).
+ * the answer for an entry at the root and for a parent id that points to no node.
  */
 function folderNameOf(resolved: ResolvedMcpAccess & { folder?: TreeNode }, byId: (id: string) => TreeNode | undefined): string {
   const folder = resolved.folder;
@@ -472,6 +472,7 @@ export function switchForAction(action: string): McpRung {
 const KNOWN_USE_ACTIONS = new Set([
   'exec',
   'terminal',
+  'endSession',
   'query',
   'run',
   'exportEnv',
@@ -563,7 +564,7 @@ function granted(access: McpAccess, needed: McpRung, node: TreeNode): boolean {
  * resolves ids is the vault it is not allowed to enumerate. A name is what appears in the
  * consent modal it will trigger next, so the two halves of the conversation match.</p>
  *
- * <p><b>A dependency that the agent may not view is not named</b> (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.2): an entry with no
+ * <p><b>A dependency that the agent may not view is not named</b>: an entry with no
  * switch, a PIN of its own or in the Trash, and a folder, are not `shown`. They give ONE `HIDDEN_DEPENDENCY`, at the end, for any number,
  * so the list does not tell how many or where. <b>An id that no node has gives it too</b> (D2): if it stayed dropped, an agent could tell a
  * hidden dependency from a deleted one, and rule A says it must not. The wall is `agentMayView`, the account-aware question that the references of a command ask too, in the entry's own account.</p>

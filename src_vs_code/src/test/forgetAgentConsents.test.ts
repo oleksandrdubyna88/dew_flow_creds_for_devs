@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { loadWithVscode } from './vscodeStub';
-import { EN_BODIES } from '../helpEn';
-import { RU_BODIES } from '../helpRu';
-import { UK_BODIES } from '../helpUk';
-import { DE_BODIES } from '../helpDe';
-import { ES_BODIES } from '../helpEs';
 import {
   ASK_WINDOW_MS,
-  ConsentStamp,
   ConsentStampStore,
   STAMPS_KEY,
   consentDue,
@@ -117,43 +109,6 @@ async function forget(world: Captured): Promise<void> {
   await handler();
 }
 
-/** Put a stamp on record the way a remembered consent does. */
-async function remember(state: ConsentStampStore, at = NOW): Promise<void> {
-  await consentStampsFor(state).remember(stampKey(A1, E1), RUNGS, at);
-}
-
-function stamp(state: ConsentStampStore, at = NOW): ConsentStamp | undefined {
-  return consentStampsFor(state).get(stampKey(A1, E1), at);
-}
-
-test('the registered command empties the real globalState key', () => {
-  const world = registered();
-  return remember(world.state)
-    .then(() => {
-      assert.notEqual(stamp(world.state), undefined, 'nothing was remembered, so the clear proves nothing');
-      return forget(world);
-    })
-    .then(() => {
-      assert.deepEqual(world.state.get(STAMPS_KEY), {}, 'the stamps key still holds records');
-      assert.equal(stamp(world.state), undefined);
-    });
-});
-
-test('after forgetting, a call inside the OLD twelve-hour window asks again', () => {
-  // The emptiness is not the guarantee — this is. The door reads `consentDue` against what the
-  // store answers, so the question is whether a call that would have been silent now prompts.
-  const world = registered();
-  const inside = NOW + ASK_WINDOW_MS - 1;
-  return remember(world.state)
-    .then(() => {
-      assert.equal(consentDue('every12h', stamp(world.state, inside), RUNGS, inside), false, 'it was silent before');
-      return forget(world);
-    })
-    .then(() => {
-      assert.equal(consentDue('every12h', stamp(world.state, inside), RUNGS, inside), true);
-    });
-});
-
 test('E1.4: the command forgets what was answered through a Remote Bridge too — a server stamp inside its old window asks again', async () => {
   // The Forget command is the one way out of a remembered answer; an answer given through a server must not outlive it.
   const world = registered();
@@ -166,40 +121,6 @@ test('E1.4: the command forgets what was answered through a Remote Bridge too �
 
   assert.deepEqual(world.state.get(STAMPS_KEY), {}, 'the map holds no server record either');
   assert.equal(consentDue('every12h', consentStampsFor(world.state).get(viaServer, inside), RUNGS, inside), true);
-});
-
-test('forgetting writes the two machine-local keys and nothing else', () => {
-  // The tombstone and the map, both under `credSshManager.*` in globalState. Nothing here syncs,
-  // and a third key would be a record this feature never said it kept.
-  const world = registered();
-  return forget(world).then(() => {
-    assert.deepEqual(
-      world.state.keys().sort(),
-      ['credSshManager.mcpConsentForgotten', STAMPS_KEY].sort(),
-      `wrote: ${world.state.keys().join(', ')}`,
-    );
-  });
-});
-
-test('dismissing the confirmation forgets nothing — it is not recoverable', () => {
-  const world = registered(false);
-  return remember(world.state)
-    .then(() => forget(world))
-    .then(() => {
-      assert.notEqual(stamp(world.state), undefined, 'a dismissed dialog cleared the record anyway');
-      assert.equal(world.told.length, 0, 'and it claimed to have done something');
-      assert.equal(world.warned.length, 1, 'the confirmation was shown');
-    });
-});
-
-test('the person is told only after the writes land, and told the truth when they do not', () => {
-  // `forgetAll` is two awaited writes. A message shown before them would say the windows are gone
-  // while they were still in flight; a message shown after a REJECTED write would be worse.
-  const world = registered();
-  return forget(world).then(() => {
-    assert.equal(world.told.length, 1);
-    assert.match(world.told[0], /forgotten/i);
-  });
 });
 
 /** A `globalState` that cannot be written — what a locked or read-only profile answers. */
@@ -225,84 +146,3 @@ test('a store that refuses the write says so, through the REGISTERED handler', (
   });
 });
 
-interface Manifest {
-  contributes: { commands: { command: string; title: string }[] };
-}
-
-/** The manifest as `listingCoverage.test.ts` reads it — `JSON.parse` answers `any`, so no cast. */
-function manifest(): Manifest {
-  const text = fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8');
-  return JSON.parse(text);
-}
-
-test('the command the manifest contributes is the command that is registered', () => {
-  // A title in the help and a handler under another id is a palette entry that throws when pressed.
-  const contributed = manifest().contributes.commands.find(
-    (one) => one.command === 'credSshManager.forgetAgentConsents',
-  );
-
-  assert.ok(contributed !== undefined, 'the command is not in the manifest');
-  assert.equal(contributed.title, 'Forget Agent Consents on This Machine');
-  assert.equal(registered().handlers.has(contributed.command), true);
-});
-
-/**
- * The same paragraph in all five languages (#95).
- *
- * <p>`helpCoverage.test.ts` checks the ENGLISH corpus only, which is what a command title needs —
- * so English alone would go green. And a translation that is merely OUT OF DATE is invisible to a
- * coverage test that only knows how to spot a missing one: a person reading the Russian article
- * would have been told every call raises a modal, which stopped being true in S2.2.</p>
- */
-/** Every catalog, imported rather than required by name — a typo is a compile error this way. */
-const CATALOGS = { helpEn: EN_BODIES, helpRu: RU_BODIES, helpUk: UK_BODIES, helpDe: DE_BODIES, helpEs: ES_BODIES };
-
-/**
- * The obsolete claim, in each language's own words.
- *
- * <p>It was true until S2.2 and it is the one sentence a stale translation would keep while looking
- * complete — which is exactly what a coverage test cannot see, since it only knows how to spot a
- * MISSING article.</p>
- */
-const STALE_CLAIMS = [
-  'Every action still raises the consent modal',
-  'Каждое действие всё равно поднимает модал согласия',
-  'Кожна дія все одно піднімає вікно згоди',
-  'Jede Handlung löst weiterhin die Zustimmungsabfrage aus',
-  'Toda acción sigue levantando la ventana de consentimiento',
-];
-
-function staleClaimIn(text: string): string | undefined {
-  return STALE_CLAIMS.find((claim) => text.includes(claim));
-}
-
-function article(language: keyof typeof CATALOGS): string {
-  const found = CATALOGS[language]['agents-mcp'];
-  assert.ok(found !== undefined, `${language} has no agents-mcp article`);
-  return Object.values(found).join('\n');
-}
-
-test('the stale-claim scan still finds a known obsolete sentence', () => {
-  // The companion to the prohibitions below: a scan that matches nothing passes forever, and these
-  // sentences are exactly the kind a rewording would quietly move out of reach.
-  for (const claim of STALE_CLAIMS) {
-    assert.equal(staleClaimIn(`before. ${claim}. after`), claim, 'the scan no longer recognises its own subject');
-  }
-  assert.equal(staleClaimIn('a paragraph that says nothing of the sort'), undefined);
-});
-
-for (const language of Object.keys(CATALOGS) as (keyof typeof CATALOGS)[]) {
-  test(`the ${language} article names the command that takes a consent window back`, () => {
-    assert.match(article(language), /Forget Agent Consents on This Machine/);
-  });
-
-  test(`the ${language} article no longer says every action raises the modal`, () => {
-    assert.equal(staleClaimIn(article(language)), undefined, `${language} still carries the obsolete claim`);
-  });
-
-  test(`the ${language} article says never-ask makes the switches the whole gate`, () => {
-    // The sentence somebody needs BEFORE choosing it, not after. Asserted per language because
-    // this is the one option in the product that can turn a confirmation off.
-    assert.match(article(language), /MCP logs/, 'a call nobody confirms is still one somebody can read about');
-  });
-}

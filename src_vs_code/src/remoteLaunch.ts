@@ -3,18 +3,19 @@ import { EntityMetadata, TreeNode } from './types';
 import { commandRefusal, resolveCommand } from './commandLine';
 import { resolveKind } from './entityKind';
 import { CheckedPin, checkExistingPin } from './hostKeyPin';
-import { HostShell, asOsName, isWindowsPowerShell51, quoteFor } from './hostShell';
+import { commandTrustText } from './commandTrust';
+import { HostShell, asOsName, hasOs, isWindowsPowerShell51, nativeArgumentMode, quoteFor } from './hostShell';
 import type { PinClient } from './pinClient';
 import { buildSshExecArgv } from './sshExecCommand';
 import { RefPlan, rewriteRefs } from './runPlan';
 import { shortValuesCaveat } from './outputMask';
-import { SshCommandOptions, buildSshCommand, isSafeSshTarget, noHostSentence, portArgv, sshDestination, withAcceptNew } from './sshCommand';
+import { SshCommandOptions, buildSshCommand, isSafeSshTarget, noHostSentence, portArgv, sshDestination, whyNoLine, withAcceptNew } from './sshCommand';
 import { resolveJumpChain, sshOptionArgv } from './sshOptions';
 import { isInTrash } from './trash';
 
 /**
- * The ONE road from a Terminal entry and its SSH link to a launch (E1.S2 of PLAN_terminal_command_over_ssh.md; spec
- * `research/PLAN_terminal_command_over_ssh_E1_S2_spec.md`). Pure (it imports no editor API), so every row of the decision tables is a unit
+ * The ONE road from a Terminal entry and its SSH link to a launch (E1.S2 of the terminal command over SSH).
+ * Pure (it imports no editor API), so every row of the decision tables is a unit
  * test, and `launchRoadScan.test.ts` pins who may reach a terminal or a child without it.
  *
  * <p>Three questions, asked in this order by every road that runs a Terminal entry:</p>
@@ -167,6 +168,8 @@ export type LaunchPlan =
       readonly sshName: string;
       /** The Terminal entry's name, for a sentence that must name it (`typedLine` row T1). */
       readonly entryName: string;
+      /** The system the entry records (`Runs on`), when it records one: it is part of the trust line (`trustLineFor`). */
+      readonly terminalOs?: string;
       /** The person's line, `{name}` filled — what the trust line quotes. */
       readonly line: string;
       /** The ONE remote argument: the bare line or the stay-open wrapper, run by the server's login shell (`loginShellCommand`). */
@@ -192,10 +195,12 @@ function lineBreakRefusal(name: string, line: string): string | undefined {
 
 function planRemote(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' }>, line: string, options: PlanOptions): LaunchPlan {
   const reason = windowsRefusal(entry) ?? lineBreakRefusal(entry.name, line);
-  if (reason !== undefined) {
-    return { kind: 'refused', reason };
-  }
-  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, line, remoteCommand: loginShellCommand(options.stayOpen ? stayOpenWrapper(line) : line) };
+  return reason === undefined ? remotePlanOf(entry, link, line, options) : { kind: 'refused', reason };
+}
+
+function remotePlanOf(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' }>, line: string, options: PlanOptions): LaunchPlan {
+  const os = hasOs(entry.terminalOs) ? { terminalOs: entry.terminalOs } : {};
+  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, ...os, line, remoteCommand: loginShellCommand(options.stayOpen ? stayOpenWrapper(line) : line) };
 }
 
 function planReady(entry: LaunchEntry, link: SshLink, line: string, options: PlanOptions): LaunchPlan {
@@ -238,6 +243,17 @@ export function loginShellCommand(inner: string): string {
 }
 
 /**
+ * `inner` in the account's login shell, for a command that the account's shell reads before any `sh` does (the program a tmux session
+ * starts): all of it is one single-quoted word of `/bin/sh -c`, which every family reads the same way (fish and csh do not know
+ * `${SHELL:-sh}`). csh and tcsh take `-l` only as their sole flag, so for an account on one of them the login shell is `sh`; the
+ * variable `SHELL` stays the account's own. It adds no `"`.
+ */
+export function loginShellUnderSh(inner: string): string {
+  const script = `s=\${SHELL:-sh}; case $s in *csh) s=sh;; esac; exec $s -l -c '${singleQuotedBody(inner)}'`;
+  return `/bin/sh -c '${singleQuotedBody(script)}'`;
+}
+
+/**
  * `line` run as ONE script by the remote shell's `-c`, then the failure said and a login shell started: `eval 'L'` with every `'` of the
  * line written `'\''`. The text holds NO `"` of its own (a double quote would meet the Windows PowerShell 5.1 refusal on every
  * launch), and a trailing `# comment` or `&` in the line ends with the eval, not the wrapper. `exit` in the line ends the session
@@ -259,7 +275,13 @@ export function stayOpenWrapper(line: string): string {
  * prefix are NOT in it: it is the approval key (`commandFingerprint(terminalEntry.id, trustLine)`), and what the person
  * approves is where the command runs and what it is. `jump` is the resolved `-J` value, or undefined.
  */
-export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line: string): string {
+export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line: string, terminalOs?: string): string {
+  // The system the entry records is part of what is approved, as on the local roads: a synced change of it asks again.
+  return commandTrustText(sshLineOf(ssh, jump, line), terminalOs);
+}
+
+/** The ssh line itself, posix-quoted: what a person may copy and paste. The approval text is this plus the facts of `commandTrustText`, which a paste must never carry. */
+function sshLineOf(ssh: EntityMetadata, jump: string | undefined, line: string): string {
   return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
 }
 
@@ -294,9 +316,13 @@ export type RemotePlan = Extract<LaunchPlan, { kind: 'remote' }>;
  * ends with `'` (`loginShellCommand`), so a line that ends in `\` is safe to type, and a check for it could never fire.
  */
 function powerShell51Refusal(plan: RemotePlan, localShell: HostShell): string | undefined {
-  return plan.remoteCommand.includes('"') && isWindowsPowerShell51(localShell.shellPath)
+  const mode = plan.remoteCommand.includes('"') ? nativeArgumentMode(localShell) : 'current';
+  if (mode === 'current') {
+    return undefined;
+  }
+  return isWindowsPowerShell51(localShell.shellPath)
     ? `This terminal is Windows PowerShell 5.1, which cannot pass a double quote to ssh correctly. Install PowerShell 7 (pwsh) and run "${plan.entryName}" again.`
-    : undefined;
+    : `This terminal is PowerShell, which may pass a double quote to ssh wrongly (before 7.3 it always does, and a profile can set the old mode in a newer one). Nothing was typed. Run "${plan.entryName}" in a terminal that is not PowerShell, or change the entry so its command holds no double quote.`;
 }
 
 /**
@@ -308,9 +334,10 @@ export function typedLine(plan: RemotePlan, prepared: PreparedForTyping, localSh
   if (reason !== undefined) {
     return { kind: 'refused', reason };
   }
-  const command = buildSshCommand(prepared.entity, prepared.platform, { ...prepared.options, remote: { command: plan.remoteCommand, tty: true } });
+  const lineOptions = { ...prepared.options, remote: { command: plan.remoteCommand, tty: true } };
+  const command = buildSshCommand(prepared.entity, prepared.platform, lineOptions);
   return command === undefined
-    ? { kind: 'refused', reason: noHostSentence(plan.sshName) }
+    ? { kind: 'refused', reason: whyNoLine({ ...prepared.entity, name: plan.sshName }, prepared.platform, lineOptions) }
     : { kind: 'typed', line: (prepared.prefix ?? '') + withAcceptNew(command, prepared.acceptNew) };
 }
 
@@ -411,7 +438,7 @@ export function secretsStdin(env: Readonly<Record<string, string>>, line: string
  */
 export function shownTrustLine(plan: RemotePlan, lookup: NodeLookup): { kind: 'shown'; line: string } | { kind: 'refused'; reason: string } {
   const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
-  return chain.ok ? { kind: 'shown', line: trustLineFor(plan.ssh, chain.value, plan.line) } : { kind: 'refused', reason: chain.reason };
+  return chain.ok ? { kind: 'shown', line: trustLineFor(plan.ssh, chain.value, plan.line, plan.terminalOs) } : { kind: 'refused', reason: chain.reason };
 }
 
 /** What every copy of a linked line says beside it (parent §4.4 "Copy Command / viewer"). */
@@ -436,7 +463,7 @@ export function copiedLineOf(entry: LaunchEntry, lookup: NodeLookup): CopiedLine
 function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): CopiedLine {
   switch (plan.kind) {
     case 'remote':
-      return copyOfTrustLine(shownTrustLine(plan, lookup));
+      return copyOfSshLine(plan, lookup);
     case 'refused':
       return { kind: 'refused', reason: refusalSaid(entry, plan.reason) };
     default:
@@ -444,8 +471,10 @@ function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): C
   }
 }
 
-function copyOfTrustLine(shown: ReturnType<typeof shownTrustLine>): CopiedLine {
-  return shown.kind === 'shown' ? { kind: 'linked', line: shown.line, note: COPY_NOTE } : { kind: 'refused', reason: shown.reason };
+/** The copy of a linked line: the ssh line ALONE (a pasted approval suffix is a line a shell rejects, and a recorded system is data that was never checked to be one line). */
+function copyOfSshLine(plan: RemotePlan, lookup: NodeLookup): CopiedLine {
+  const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
+  return chain.ok ? { kind: 'linked', line: sshLineOf(plan.ssh, chain.value, plan.line), note: COPY_NOTE } : { kind: 'refused', reason: chain.reason };
 }
 
 /**

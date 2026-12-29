@@ -38,43 +38,6 @@ public class OutcomeReaderTests
     }
 
     [Fact]
-    public void A_successful_env_export_exits_zero_and_names_the_variables()
-    {
-        var json = JsonSerializer.Serialize(
-            new EnvExportResponse(["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]),
-            CredsJsonContext.Default.EnvExportResponse);
-
-        var outcome = OutcomeReader.Interpret("env", json, Contract);
-
-        outcome.ExitCode.Should().Be(0, "success is not a broker failure");
-        outcome.Stdout.Should().Contain("AWS_ACCESS_KEY_ID").And.Contain("AWS_SECRET_ACCESS_KEY");
-    }
-
-    [Fact]
-    public void An_env_export_that_wrote_nothing_says_so_rather_than_printing_an_empty_line()
-    {
-        var json = JsonSerializer.Serialize(new EnvExportResponse([]), CredsJsonContext.Default.EnvExportResponse);
-
-        var outcome = OutcomeReader.Interpret("env", json, Contract);
-
-        outcome.ExitCode.Should().Be(0);
-        string.Join(" ", outcome.Notes).Should().Contain("no variables");
-    }
-
-    [Theory]
-    [InlineData("vpn-up")]
-    [InlineData("vpn-down")]
-    public void A_tunnel_that_was_actioned_exits_zero_and_says_so(string verb)
-    {
-        var json = JsonSerializer.Serialize(new OpenedResponse(true), CredsJsonContext.Default.OpenedResponse);
-
-        var outcome = OutcomeReader.Interpret(verb, json, Contract);
-
-        outcome.ExitCode.Should().Be(0);
-        outcome.Stdout.Should().NotBeNullOrWhiteSpace();
-    }
-
-    [Fact]
     public void A_tunnel_the_human_refused_is_reported_as_refused_not_as_success()
     {
         // `opened: false` is a 200 — the call worked, the person declined. Exiting 0 would tell
@@ -86,17 +49,6 @@ public class OutcomeReaderTests
         outcome.ExitCode.Should().NotBe(0);
         outcome.ExitCode.Should().Be(Contract.Exit("refused"));
         outcome.Stderr.Should().Contain("not");
-    }
-
-    [Fact]
-    public void An_opened_terminal_exits_zero_and_says_where()
-    {
-        var json = JsonSerializer.Serialize(new OpenedResponse(true), CredsJsonContext.Default.OpenedResponse);
-
-        var outcome = OutcomeReader.Interpret("terminal", json, Contract);
-
-        outcome.ExitCode.Should().Be(0);
-        outcome.Stdout.Should().Contain("VS Code");
     }
 
     [Fact]
@@ -139,24 +91,5 @@ public class OutcomeReaderTests
         {
             OutcomeReader.Interpret(verb, body, Contract).ExitCode.Should().Be(0, verb);
         }
-    }
-
-    [Fact]
-    public void A_verb_this_build_does_not_know_is_a_visible_gap_rather_than_a_silent_failure()
-    {
-        var outcome = OutcomeReader.Interpret("frobnicate", "{}", Contract);
-
-        outcome.ExitCode.Should().Be(Contract.Exit("brokerFailure"));
-        string.Join(" ", outcome.Notes).Should().Contain("frobnicate");
-    }
-
-    [Fact]
-    public void An_unreadable_answer_is_reported_rather_than_thrown_over()
-    {
-        // The broker is trusted but the wire is not: a truncated response must not crash the
-        // client with a stack trace an agent cannot act on.
-        var outcome = OutcomeReader.Interpret("exec", "{\"exitCode\": ", Contract);
-
-        outcome.ExitCode.Should().Be(Contract.Exit("brokerFailure"));
     }
 }

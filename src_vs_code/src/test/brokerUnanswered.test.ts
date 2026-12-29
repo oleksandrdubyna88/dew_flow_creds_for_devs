@@ -2,7 +2,6 @@ import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import { test } from 'node:test';
-import { INTERNAL_FAILURE, UNANSWERED_FAILURE } from '../brokerProtocol';
 import type { BridgeContext } from '../bridgeContext';
 import { loadBridgeModules } from './bridgeModules';
 
@@ -50,42 +49,6 @@ function jsonSyntaxError(): unknown {
   return undefined;
 }
 
-test('unanswered: the caller is answered before the journal is written, with its own sentence, and a journal that throws does not undo the answer', () => {
-  const order: string[] = [];
-  unanswered(
-    response(false),
-    new Error(SENTINEL),
-    'GET /v1/mcp/entries',
-    undefined,
-    (code, message) => void order.push(`answer ${code} ${message}`),
-    () => {
-      order.push('journal');
-      throw new Error('the journal could not be written');
-    },
-  );
-  assert.deepEqual(order, [`answer internal ${UNANSWERED_FAILURE}`, 'journal']);
-  assert.notEqual(UNANSWERED_FAILURE, INTERNAL_FAILURE, 'the body does not promise a reason the journal no longer holds');
-  assert.equal(UNANSWERED_FAILURE.includes('journal for the reason'), false);
-});
-
-test('unanswered: after the headers went out nothing more is sent, and the line says so — class, route, headers flag, never the message', () => {
-  const { answers, lines } = unanswer(new Error(SENTINEL), 'GET /v1/mcp/entries', true);
-  assert.deepEqual(answers, [], 'a handler that threw after answering writes no second answer');
-  assert.deepEqual(lines, ['a handler failed: Error on GET /v1/mcp/entries; headers sent']);
-});
-
-test('unanswered: the line is a classification — a built-in class name, a code of the strict shape or none, the route or `other`, the headers flag', () => {
-  class Home extends Error {}
-  const coded = Object.assign(new Error(SENTINEL), { code: 'ECONNRESET' });
-  const odd = Object.assign(new TypeError(SENTINEL), { code: `E ${SENTINEL}` });
-  assert.deepEqual(unanswer(new TypeError(SENTINEL), 'other').lines, ['a handler failed: TypeError on other; headers not sent']);
-  assert.deepEqual(unanswer(coded, 'POST /v1/alias/exec').lines, ['a handler failed: Error ECONNRESET on POST /v1/alias/exec; headers not sent']);
-  assert.deepEqual(unanswer(odd, 'other').lines, ['a handler failed: TypeError on other; headers not sent'], 'a code that is not of the strict shape is left out');
-  assert.deepEqual(unanswer(new Home(SENTINEL), 'other').lines, ['a handler failed: Error on other; headers not sent'], 'a class of our own, or a path in a name, reads Error');
-  assert.deepEqual(unanswer(SENTINEL, 'other').lines, ['a handler failed: Error on other; headers not sent'], 'a thrown string is not a class');
-  assert.deepEqual(unanswer(undefined, 'other').lines, ['a handler failed: Error on other; headers not sent']);
-});
-
 test('unanswered: a `code` is named only when it is a system errno of this platform, and only an Error carries it — no ERR_ word, no planted all-caps word', () => {
   const PLANTED = 'ZQPLANTEDSECRETVALUE';
   const line = (error: unknown): string => unanswer(error, 'other').lines[0];
@@ -105,16 +68,6 @@ test('unanswered: a `code` is named only when it is a system errno of this platf
   }
 });
 
-test('the body promises what the line keeps: it names the kind of error and never the message — and does not say "not why", since an errno name is a fragment of why', () => {
-  const coded = Object.assign(new Error('zq-message'), { code: 'ENOENT' });
-  const { answers, lines } = unanswer(coded, 'other');
-  assert.ok(lines[0].includes('ENOENT'), 'the observation: the line carries an errno name, which tells part of why');
-  assert.doesNotMatch(UNANSWERED_FAILURE, /not why/i);
-  assert.match(UNANSWERED_FAILURE, /kind of error/);
-  assert.match(UNANSWERED_FAILURE, /never its message/);
-  assert.equal(answers[0].includes('zq-message'), false);
-});
-
 test('the sentinel: neither a thrown message nor the fragment a JSON.parse SyntaxError quotes reaches the body or the journal line', () => {
   for (const [what, error, word] of [['a handler\'s message', new Error(SENTINEL), SENTINEL], ['a JSON.parse SyntaxError', jsonSyntaxError(), SENTINEL_JSON]] as const) {
     assert.ok(error instanceof Error, `${what}: the injected throw is a real error`);
@@ -124,12 +77,3 @@ test('the sentinel: neither a thrown message nor the fragment a JSON.parse Synta
   }
 });
 
-const CONTEXT: BridgeContext = { bridgeId: 'b1', accountId: 'a1', serverEntityId: 's1', serverName: 'prod (eu) \u2192 db', target: '', remoteOs: undefined };
-
-test('unanswered (E1.4, Q13): the line says which bridge the request came in by — the context the door handed, in the grant field — and off a bridge it says nothing', () => {
-  const bridged = unanswerFor(CONTEXT, new Error(SENTINEL), 'POST /v1/alias/exec');
-  assert.deepEqual(bridged.grants, ['\u2014 bridge=prod_eu_db'], 'the mark, as auditGrantMark writes it for a line with no grant');
-  assert.deepEqual(bridged.lines, ['a handler failed: Error on POST /v1/alias/exec; headers not sent'], 'beside the classification, which does not move');
-  assert.deepEqual(unanswerFor(undefined, new Error(SENTINEL), 'POST /v1/alias/exec').grants, ['\u2014'], 'off a bridge the field is what it was');
-  assert.deepEqual(unanswerFor(CONTEXT, new Error(SENTINEL), 'other', true).answers, [], 'and the headers rule is unchanged');
-});

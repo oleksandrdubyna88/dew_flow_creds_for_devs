@@ -15,10 +15,8 @@ import {
   FilterMemo,
   NodeJudge,
   accountMatches,
-  filterChildren,
-  matchesTerms,
-  nodeHaystack,
   searchTerms,
+  shownChildren,
 } from './treeSearch';
 import { entityKey } from './entityFlags';
 import { waitingHint } from './rotationWaiting';
@@ -162,6 +160,9 @@ export class CredTreeDataProvider
   /** Entries offered *Open Site in Browser* (#104) — filled by the same walk; a hint, re-judged on use. */
   readonly urlIds = new Set<string>();
 
+  /** Credentials offered *Copy Login* (#242) — the same walk and the same read as `urlIds`; a hint, re-read on use. */
+  readonly loginIds = new Set<string>();
+
   /** Configs whose stored body does not parse. Why it marks the LABEL: `markInvalid` says. */
   readonly invalidConfigIds = new Set<string>();
 
@@ -192,6 +193,7 @@ export class CredTreeDataProvider
   /** Whether a CLI alias points at this entry — filled by the extension (T23). */
   hasCliAlias: ((accountId: string, nodeId: string) => boolean) | undefined;
   signWindowLabel: (accountId: string, nodeId: string) => string = () => ''; // set by sshAgentWiring.ts (E2.2)
+  promptsPaused: (accountId: string, nodeId: string) => boolean = () => false; // set by sshAgentWiring.ts (#260)
 
   constructor(
     private readonly storage: StorageManager,
@@ -278,6 +280,11 @@ export class CredTreeDataProvider
   /** The judged query for one account — lives in providerSearch.ts, where it is documented. */
   private judge(accountId: string): NodeJudge {
     return buildJudge(this.query, accountId, this.storage, this.hasCliAlias);
+  }
+
+  /** The nodes the filtered tree shows under `parent` (`null`: the root), as `getChildren` draws them; the folder run's picker reads it. */
+  shownChildrenOf(accountId: string, parent: TreeNode | null): readonly TreeNode[] {
+    return shownChildren(this.storage, accountId, parent, this.judge(accountId), this.terms(), this.filterMemo);
   }
 
   /** The filter row — built in providerSearch.ts, which owns everything about the query. */
@@ -443,19 +450,9 @@ export class CredTreeDataProvider
         : revisions;
     }
     const accountId = element.kind === 'account' ? element.account.accountId : element.accountId;
-    const parentId = element.kind === 'account' ? null : element.node.id;
-    // A folder that matched by its own NAME opens in full: the answer to "show me
-    // Passwords" is its contents, not an empty folder.
-    const parentMatched =
-      element.kind === 'node' && matchesTerms(nodeHaystack(element.node), terms);
-    const children: TreeElement[] = filterChildren(
-      this.storage,
-      accountId,
-      parentId,
-      this.judge(accountId),
-      parentMatched,
-      this.filterMemo,
-    ).map((node) => ({ kind: 'node' as const, accountId, node }));
+    // A folder that matched by its own NAME opens in full (`shownChildren`, the one copy of the rule).
+    const children: TreeElement[] = this.shownChildrenOf(accountId, element.kind === 'account' ? null : element.node)
+      .map((node) => ({ kind: 'node' as const, accountId, node }));
     // The corporate sections — the deployment, then the people on it. Each account carries ITS OWN
     // team (the people on its NAS folder), and only an administrator gets a Server section.
     if (element.kind === 'account') {
@@ -629,9 +626,8 @@ export class CredTreeDataProvider
     // `label` and `iconPath` are both given explicitly below — a resourceUri only supplies
     // those two when they are absent.
     item.resourceUri = depUri(accountId, node.id);
-    const signWindow = this.signWindowLabel(accountId, node.id);
-    // Capability flags drive the context menu: only actions that are
-    // actually possible for THIS entity are offered.
+    const [signWindow, paused] = [this.signWindowLabel(accountId, node.id), this.promptsPaused(accountId, node.id)];
+    // Capability flags drive the context menu: only actions that are actually possible for THIS entity are offered.
     item.contextValue = entityContextValue(
       details,
       this.hasPassword(accountId, node.id),
@@ -639,6 +635,8 @@ export class CredTreeDataProvider
       isInTrash(node, (id) => this.storage.getNode(accountId, id)),
       this.urlIds.has(entityKey(accountId, node.id)),
       signWindow !== '',
+      this.loginIds.has(entityKey(accountId, node.id)),
+      paused,
     );
     // Both the kind glyph and — where an agent may reach this entry — the access ladder, because
     // a row has exactly one icon slot. See `entityIcon` for what that costs and why.
@@ -650,7 +648,7 @@ export class CredTreeDataProvider
     );
     // The description (`entityDescription`, `treeRowText.ts`): its join and why it is not a second tint.
     const waiting = waitingHint(node.details, this.waitingIds.has(entityKey(accountId, node.id)));
-    item.description = withBridgeDot(entityDescription(node, Date.now(), waiting.description, signWindow), this.bridgeSource?.stateOf(accountId, node.id));
+    item.description = withBridgeDot(entityDescription(node, Date.now(), waiting.description, signWindow, paused), this.bridgeSource?.stateOf(accountId, node.id));
     item.tooltip = buildTooltip(node, waiting.tooltip);
     // Single click only selects (the handler ignores it); a DOUBLE click
     // opens the read-only viewer. Actions live in the context menu.

@@ -71,9 +71,6 @@ public static partial class Owned
     // which takes Unicode digits): a token of "u1\n" must be refused, and Arabic-Indic digits are not an owner.
     public static readonly Regex OwnerGrammar = new(@"^[uw][0-9]{1,10}\z", RegexOptions.CultureInvariant);
 
-    /// <summary>What a sweep of the OLD form lists: this repository's token straight after the prefix.</summary>
-    public static readonly Regex LegacyPattern = new($"^teststodelete[-_]{OwnedToken.RepoToken}[-_]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     /// <summary>The part of every name of this repository that is not <c>what</c> or the id: <c>testsToDelete-u1000-mcp-</c>.</summary>
     public static string NameBase => Prefix + OwnerToken.This + "-" + OwnedToken.RepoToken + "-";
 

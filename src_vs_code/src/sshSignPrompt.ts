@@ -1,10 +1,8 @@
 import * as vscode from 'vscode';
-import { SignPurpose, describePurpose, describeServerLine, MAX_DISPLAY, displayText } from './sshAgentProtocol';
-import { localRequestTimeLine } from './requestTime';
-import { LongerItem, listPlaceholder, listTitle, timeLeftText } from './sshAgentTexts';
+import { LongerItem, SigningPrompt, listPlaceholder, listTitle, signingText, windowLabel } from './sshAgentTexts';
 import { describeError } from './describeError';
 import { AgentKey } from './sshAgentServer';
-import { ALLOW_LONGER, ListPick, LongerOffer, SIGNING_BUTTONS } from './agentConsent';
+import { ALLOW_LONGER, ListPick, SIGNING_BUTTONS } from './agentConsent';
 
 /**
  * The dialogs in front of a signature no open window covers (#197, E3.1: moved out of `sshAgentManager.ts`, where it
@@ -27,58 +25,22 @@ import { ALLOW_LONGER, ListPick, LongerOffer, SIGNING_BUTTONS } from './agentCon
  * <p><b>Two dialogs, one turn.</b> *Allow longer…* authorises nothing by itself: the manager decides whether it may be
  * honoured (`longerOffer`, asked again before the list and again at the pick) and only then calls {@link pickLength}.
  * Nothing here knows the vault's state or the auto-lock setting — it shows what it is handed.</p>
+ *
+ * <p><b>Which window (#284).</b> Every VS Code window runs its own agent and shows its own prompts, and a process outside
+ * VS Code can reach any window's agent — so the modal and the list both NAME their window, read from VS Code each time
+ * (`thisWindow`: the name changes when a folder is opened or added). The words are `sshAgentTexts.ts`; only the read is here.</p>
  */
 
-/** What the modal needs: the request, the time it has left and whether the longer window may be offered. */
-export interface SigningPrompt {
-  readonly key: AgentKey;
-  readonly purpose: SignPurpose;
-  readonly asked: Date;
-  readonly leftMs: number;
-  readonly offer: LongerOffer;
+/** The label of THIS window: `workspace.name` through `windowLabel` — safe to show, a plain fallback for a window with no folder. */
+function thisWindow(): string {
+  return windowLabel(vscode.workspace.name);
 }
 
 export function askSigning(prompt: SigningPrompt, log: (message: string) => void): Promise<string | undefined> {
   const buttons = prompt.offer.offer ? SIGNING_BUTTONS : SIGNING_BUTTONS.filter((button) => button !== ALLOW_LONGER);
-  const modal = vscode.window.showWarningMessage(signingText(prompt), { modal: true }, ...buttons);
+  const modal = vscode.window.showWarningMessage(signingText(prompt, thisWindow()), { modal: true }, ...buttons);
   // A modal that REJECTS (the window closing under it) is a dismissal — said in the log, never swallowed.
   return Promise.resolve(modal).catch((error: unknown) => dialogFailed('prompt', error, log));
-}
-
-/** What the modal says: the key, the request, who asked and when, what each answer does, and the time left. */
-function signingText({ key, purpose, asked, leftMs, offer }: SigningPrompt): string {
-  return (
-    `Use the SSH key "${displayText(key.name, MAX_DISPLAY)}" to sign ${describePurpose(purpose)}?\n${localRequestTimeLine(asked)}\n\n` +
-    `${key.fingerprint}\n\n` +
-    serverParagraph(purpose) +
-    `The key itself never leaves this window. ${offerSentence(offer)}\n\n` +
-    `${WINDOW_RISK}\n\nUnanswered, it is refused after ${timeLeftText(leftMs)}.`
-  );
-}
-
-/**
- * Who a window lets through, and what ends every one — said in the prompt that opens it. Any process of the person's
- * that reaches the agent signs without asking while a window is open; the lock ends windows of THIS VS Code window
- * only (the owner's decision, #197 Q-B).
- */
-const WINDOW_RISK =
-  'While a window is open, any process running as you that reaches this agent — an AI agent in a terminal, a script, ' +
-  'WSL, a host you forwarded the agent to — uses this key without asking. Locking the vault in this VS Code window ' +
-  'ends every window, and so does "Ask for Every Use Again" on the key\'s row.';
-
-const TEN_MINUTES = 'allow every use of this key for 10 minutes — long enough for a push that signs and authenticates in one go';
-
-/** The answers on offer; when the longer window may not be offered, the reason takes its place (no trailing period in `why`). */
-function offerSentence(offer: LongerOffer): string {
-  return offer.offer
-    ? `Allow once; ${TEN_MINUTES}; or allow SSH logins with this key for longer, up to 12 hours — logins include git push and fetch over SSH.`
-    : `Allow once, or ${TEN_MINUTES}. ${offer.why}.`;
-}
-
-/** The server line of a login prompt as a paragraph of its own — nothing for a request that names no server. */
-function serverParagraph(purpose: SignPurpose): string {
-  const line = describeServerLine(purpose);
-  return line === '' ? '' : `${line}\n\n`;
 }
 
 /** A dialog dismissed by a failure, not by a person: logged, refused, and never counted as presence. */
@@ -111,7 +73,7 @@ export async function pickLength(
   const cancel = (): void => source.cancel();
   turn.addEventListener('abort', cancel, { once: true });
   try {
-    const options = { title: listTitle(key.name), placeHolder: listPlaceholder(leftMs), ignoreFocusOut: true };
+    const options = { title: listTitle(key.name, thisWindow()), placeHolder: listPlaceholder(leftMs), ignoreFocusOut: true };
     const item = await vscode.window.showQuickPick([...items], options, source.token);
     return item === undefined ? ESCAPED : { kind: 'picked', ms: item.ms };
   } catch (error) {

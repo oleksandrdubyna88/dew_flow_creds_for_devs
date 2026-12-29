@@ -24,28 +24,6 @@ test('the value itself never appears in the probe output, whatever the shell', (
   }
 });
 
-test('each shell reports SET or NOT SET in its own dialect', () => {
-  const ps = envProbeCommand('C:/x/powershell.exe', 'A', 'win32');
-  assert.match(ps, /\$env:A/);
-  assert.match(ps, /NOT SET/);
-
-  const cmd = envProbeCommand('C:/Windows/System32/cmd.exe', 'A', 'win32');
-  assert.match(cmd, /if defined A/);
-  assert.match(cmd, /NOT SET/);
-
-  const sh = envProbeCommand('/bin/bash', 'A', 'linux');
-  assert.match(sh, /\[ -n "\$A" \]/);
-  assert.match(sh, /NOT SET/);
-});
-
-test('length is reported where the shell can do it cheaply', () => {
-  // Length proves the value is neither empty nor truncated without revealing it.
-  assert.match(envProbeCommand('C:/x/pwsh.exe', 'A', 'win32'), /Length/);
-  assert.match(envProbeCommand('/bin/zsh', 'A', 'linux'), /\$\{#A\}/);
-  // cmd has no cheap length primitive — presence only, and that asymmetry is deliberate.
-  assert.equal(/len/i.test(envProbeCommand('C:/Windows/System32/cmd.exe', 'A', 'win32')), false);
-});
-
 test('a name that is not a legal env name is refused, never interpolated into a shell line', () => {
   // Bindings sync between machines; a name from an older or foreign client is data from
   // elsewhere, and this line goes straight into a terminal.

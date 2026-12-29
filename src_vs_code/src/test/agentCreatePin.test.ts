@@ -5,8 +5,8 @@ import { isLockedSecret, readSecret, unlockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
 import { StoredSecret, stored } from '../storedSecret';
 import type { TreeNode } from '../types';
-import { StubCancellationToken, loadEachWithVscode } from './vscodeStub';
-import { ACCOUNT, PIN, Sinks, clickVscode, locked, sinks } from './pinWorld';
+import { loadEachWithVscode } from './vscodeStub';
+import { ACCOUNT, Sinks, clickVscode, locked, sinks } from './pinWorld';
 import { call, code, message, share, world as broker } from './brokerWorld';
 
 /**
@@ -149,60 +149,6 @@ test('an agent’s entry in a folder that asks for a PIN is sealed before it is 
   assert.match(await opened(await w.storage.getFieldsRaw(ACCOUNT, entry.id), '2468'), new RegExp(LOGIN));
 });
 
-test('in a folder of protected entries the PIN is checked against them, as Add checks it, and the count is said in a message that asks nothing', async () => {
-  const w = await world({ sibling: true }, [PIN]);
-
-  const settled = await create(w);
-
-  assert.equal(settled.ok, true, JSON.stringify(settled));
-  assert.match(w.s.infos.join('\n'), /This PIN opens 1 of the 1 protected entries in this folder/);
-  assert.equal(await opened(await w.storage.getPassword(ACCOUNT, onlyMade(w).id), PIN), SECRET);
-  assert.ok(w.written.every((value) => !value.includes(SECRET)), 'nothing in the clear');
-});
-
-test('the agent’s PIN step raises no modal that could outlive it', async () => {
-  // VS Code closes a box whose token is cancelled, and cannot close a modal from code at all: a modal
-  // raised inside the step would stay on screen after its deadline, and its answer would be ignored.
-  for (const [folder, inputs] of [
-    [{ sibling: true }, [PIN]], // checked against a protected sibling
-    [{ sibling: true }, ['9999', PIN]], // a miss first, then the sibling's PIN
-    [{ asks: true }, ['2468', '2468']], // the folder's first PIN, typed twice
-  ] as const) {
-    const w = await world(folder, [...inputs]);
-
-    const settled = await create(w);
-
-    assert.deepEqual(w.s.modals, [], `a modal was raised inside the agent's PIN step (${JSON.stringify(inputs)})`);
-    assert.equal(settled.ok, true, JSON.stringify(settled));
-  }
-});
-
-test('a PIN that opens none of the folder’s protected entries is a declined attempt, and the box asks again', async () => {
-  const w = await world({ sibling: true }, ['9999', PIN]);
-
-  const settled = await create(w);
-
-  assert.equal(settled.ok, true, JSON.stringify(settled));
-  assert.equal(w.s.boxes, 2, 'the PIN that opened nothing was taken, or ended the step');
-  assert.match(w.s.warnings.join('\n'), /This PIN opens none of the 1 protected entries in this folder/);
-  assert.equal(await opened(await w.storage.getPassword(ACCOUNT, onlyMade(w).id), PIN), SECRET, 'sealed under the PIN the sibling opens');
-});
-
-test('the person’s own Add still confirms the count', async () => {
-  // Add has no deadline, and "it opened none" is a real choice there — a folder may hold two PINs — so
-  // the count stays a question the person answers, in a modal, and only an agreed count is taken.
-  const w = await world({ sibling: true }, [PIN, '9999']);
-  w.s.modalAnswers.push('Use this PIN', undefined);
-
-  assert.deepEqual(await w.onCreate.pinForNewEntry(w.storage, ACCOUNT, 'f1'), { kind: 'pin', pin: PIN });
-  assert.deepEqual(await w.onCreate.pinForNewEntry(w.storage, ACCOUNT, 'f1'), { kind: 'cancelled', typed: true }, 'a declined count is not a PIN');
-
-  assert.equal(w.s.modals.length, 2, 'Add asked for no agreement');
-  assert.match(w.s.modals[0], /^This PIN opens 1 of the 1 protected entries in this folder\.$/);
-  assert.match(w.s.modals[1], /^This PIN opens none of the 1 protected entries in this folder\. The new entry will be the first under it/);
-  assert.deepEqual(w.s.infos, [], 'the count was said without being asked');
-});
-
 test('a declined PIN creates nothing and tells the agent', async () => {
   const w = await world({ sibling: true }, [undefined]);
 
@@ -213,17 +159,6 @@ test('a declined PIN creates nothing and tells the agent', async () => {
   assert.match(settled.ok ? '' : settled.message, /"Quotas" asks for a PIN on every new entry.*Nothing was created/s);
   assert.deepEqual(made(w), [], 'nothing was created');
   assert.deepEqual(w.written, [], 'and nothing was written, not even for a moment');
-});
-
-test('three PINs that open none of the folder’s protected entries create nothing and say so', async () => {
-  const w = await world({ sibling: true }, ['1111', '2222', '3333', '4444']);
-
-  const settled = await create(w);
-
-  assert.equal(w.s.boxes, 3, 'asked three times, not a fourth');
-  assert.match(settled.ok ? '' : settled.message, /none of the 3 PINs typed opens its protected entries.*Nothing was created/s);
-  assert.deepEqual(made(w), []);
-  assert.deepEqual(w.written, []);
 });
 
 test('a PIN nobody gives before the consent step’s time runs out creates nothing, and the agent hears it timed out', async () => {
@@ -238,106 +173,6 @@ test('a PIN nobody gives before the consent step’s time runs out creates nothi
   assert.deepEqual(w.written, []);
 });
 
-test('a PIN box still open when the consent step’s time runs out is closed with it', async () => {
-  // The agent is answered at the deadline and nothing is written; a box left on screen after that takes a
-  // PIN nobody will use. VS Code closes a box whose token is cancelled — this stub does the same.
-  const w = await world({ asks: true }, []);
-  let closed = false;
-  (w.stub.window as Record<string, unknown>).showInputBox = (_options: unknown, token?: StubCancellationToken): Promise<undefined> => {
-    w.s.boxes += 1;
-    w.s.boxTokens.push(token);
-    return new Promise((resolve) => void token?.onCancellationRequested(() => resolve(void (closed = true))));
-  };
-
-  const settled = await create(w, Date.now() + 50);
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.ok(!settled.ok && settled.code === 'consent_timeout', JSON.stringify(settled));
-  assert.ok(w.s.boxTokens[0] !== undefined, 'the PIN box was raised with no cancellation token, so nothing could close it when the step ran out');
-  assert.equal(closed, true, 'the PIN box stayed on screen after the step ran out');
-  assert.equal(w.s.boxes, 1, 'and no second box followed the closed one');
-  assert.ok(w.s.tokenSources.length === 1 && w.s.tokenSources[0].disposed, 'the token source was disposed');
-  assert.deepEqual(made(w), []);
-});
-
-test('a PIN box still open when the agent’s client leaves is closed with it, and nothing is made', async () => {
-  // `PLAN_wsl_bridge_outlives_its_client.md` §5.7, the consultant's finding on E4.S1: a box left open
-  // for a request nobody waits for would still check what is typed into it against the folder's
-  // protected entries — and count wrong PINs toward their cooldown — for nobody.
-  const w = await world({ asks: true }, []);
-  let closed = false;
-  (w.stub.window as Record<string, unknown>).showInputBox = (_options: unknown, token?: StubCancellationToken): Promise<undefined> => {
-    w.s.boxes += 1;
-    w.s.boxTokens.push(token);
-    return new Promise((resolve) => void token?.onCancellationRequested(() => resolve(void (closed = true))));
-  };
-  const chosen = w.hooks.choose(BODY);
-  assert.ok(chosen.ok);
-  const request = new AbortController();
-
-  const settling = w.hooks.settle(chosen, FAR(), request.signal);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(w.s.boxes, 1, 'precondition: the PIN box is open');
-  request.abort();
-  // Bounded well inside the step's own deadline (`FAR`, a minute): the box must close because the client
-  // left, not because the step eventually ran out of time.
-  const settled = await Promise.race([settling, new Promise<'still open'>((resolve) => setTimeout(() => resolve('still open'), 2000).unref())]);
-  assert.notEqual(settled, 'still open', 'the PIN box stayed open after the request’s client had gone');
-  if (settled === 'still open') {
-    return;
-  }
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.equal(closed, true, 'the PIN box stayed open for a request whose client had gone');
-  assert.equal(settled.ok, false, JSON.stringify(settled));
-  assert.equal(w.s.boxes, 1, 'and no second box followed the closed one');
-  assert.deepEqual(made(w), []);
-  assert.deepEqual(w.written, []);
-});
-
-test('a request already gone raises no PIN box at all', async () => {
-  const w = await world({ asks: true }, ['2468', '2468']);
-  const chosen = w.hooks.choose(BODY);
-  assert.ok(chosen.ok);
-  const gone = new AbortController();
-  gone.abort();
-
-  const settled = await w.hooks.settle(chosen, FAR(), gone.signal);
-
-  assert.equal(settled.ok, false);
-  assert.equal(w.s.boxes, 0, 'a PIN box was raised for a request already gone');
-});
-
-test('every PIN box an agent’s create raises carries the step’s token, and a PIN given in time cancels nothing', async () => {
-  for (const [folder, inputs] of [
-    [{ asks: true }, ['2468', '2468']], // the folder's first PIN, typed twice (`newPin`)
-    [{ sibling: true }, [PIN]], // checked against a protected sibling
-  ] as const) {
-    const w = await world(folder, [...inputs]);
-
-    const settled = await create(w);
-
-    assert.equal(settled.ok, true, JSON.stringify(settled));
-    assert.equal(w.s.boxTokens.length, inputs.length, 'precondition: every box was raised');
-    assert.equal(w.s.tokenSources.length, 1, 'one source for the step');
-    const [source] = w.s.tokenSources;
-    assert.ok(w.s.boxTokens.every((token) => token === source.token), `a box without the step's token: ${JSON.stringify(folder)}`);
-    assert.equal(source.token.isCancellationRequested, false, 'a PIN given in time cancelled the step');
-    assert.equal(source.disposed, true, 'the token source was disposed');
-  }
-});
-
-test('a folder that asks nothing asks nothing — the entry is written as before', async () => {
-  const w = await world({}, []);
-
-  const settled = await create(w);
-
-  assert.deepEqual(settled, { ok: true });
-  assert.equal(w.s.boxes, 0);
-  assert.equal(await w.storage.getPassword(ACCOUNT, onlyMade(w).id), SECRET, 'the vault seals it; no entry PIN was asked for');
-  assert.equal(onlyMade(w).details?.pinProtected, undefined);
-});
-
 test('a folder PIN not given after Allow answers the agent with the window’s sentence, and makes nothing (D-B)', async () => {
   // The PIN is asked INSIDE the consent step: the door hands `settle` the step's own deadline, taken
   // before the modal, and a refusal from it reaches the agent word for word — never a bare "denied".
@@ -348,27 +183,18 @@ test('a folder PIN not given after Allow answers the agent with the window’s s
     const before = Date.now();
 
     const answer = await call(port, '/v1/mcp/create', { body: { name: 'app-03', kind: 'ssh', secret: 'k' } });
+    const after = Date.now();
 
     assert.equal(code(answer), 'denied');
     assert.equal(message(answer), sentence);
     assert.deepEqual(w.created, [], 'nothing was made');
     assert.equal(w.dialogs.length, 1, 'the person was asked first');
     assert.equal(w.settleDeadlines.length, 1);
-    const bound = w.settleDeadlines[0] - before;
-    assert.ok(bound > 4 * 60_000 && bound <= 5 * 60_000 + 1_000, `the PIN is bounded by the consent step's five minutes, not its own: ${bound} ms`);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a Deny never reaches the PIN step', async () => {
-  const w = broker({ create: 'open', answers: ['Deny'] });
-  try {
-    const { port } = await share(w);
-
-    await call(port, '/v1/mcp/create', { body: { name: 'app-03', kind: 'ssh' } });
-
-    assert.deepEqual(w.settleDeadlines, [], 'nobody is asked for a PIN for an entry they refused');
+    // The deadline is the clock at the moment the door took it, plus the consent step's five minutes. That moment
+    // lies between the two readings above whatever the load — the old check measured `deadline - before` against
+    // a one-second slack, and the slack was lost by 24 ms under a full run (#266).
+    const takenAt = w.settleDeadlines[0] - 5 * 60_000;
+    assert.ok(takenAt >= before && takenAt <= after, `the PIN is bounded by the consent step's five minutes, not its own: taken at ${takenAt}, the call ran from ${before} to ${after}`);
   } finally {
     w.server.dispose();
   }

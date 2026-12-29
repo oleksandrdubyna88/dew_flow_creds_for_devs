@@ -32,7 +32,7 @@ export interface FolderView {
   name: string;
   /**
    * The id of the folder above it, when that folder is one that the agent may view; `null` when the agent may not view the parent (or the id points to no node), and at the
-   * root — so a `null` parent does not say that the folder is at the top of the vault (a folder under a closed folder under an open one gets `null` too) (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.5).
+   * root — so a `null` parent does not say that the folder is at the top of the vault (a folder under a closed folder under an open one gets `null` too).
    */
   parent: string | null;
   folderType?: FolderType;
@@ -203,7 +203,7 @@ export type MoveRefusal = 'no_such_destination' | 'destination_closed' | 'into_i
  *
  * <p><b>A destination that the agent may not view is no folder.</b> Missing, not a folder, the Trash, in the Trash and
  * a folder with no `view` get one answer, `no_such_destination`; `destination_closed` is for a folder that the agent may
- * view and may not move into (rule A of `research/PLAN_agent_refusal_names_unlisted_entry.md`).</p>
+ * view and may not move into.</p>
  *
  * <p>Into itself is refused here rather than left to storage. Storage does refuse it, by leaving
  * the tree alone — which reaches an agent as a call that succeeded and changed nothing.</p>

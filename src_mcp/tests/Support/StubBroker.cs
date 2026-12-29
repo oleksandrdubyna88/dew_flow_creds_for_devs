@@ -19,6 +19,8 @@ namespace CredsMcp.Tests.Support;
 /// </remarks>
 internal sealed class StubBroker : IAsyncDisposable
 {
+    private static readonly TimeSpan StoppedWithin = TimeSpan.FromSeconds(30);
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _postArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -46,6 +48,18 @@ internal sealed class StubBroker : IAsyncDisposable
         File.WriteAllText(
             Path.Combine(directory, "window-stub.json"),
             $$"""{"pid":{{Environment.ProcessId}},"port":{{Port}},"socket":null,"startedAt":"2026-10-10T00:00:00.000Z"}""");
+    }
+
+    /// <summary>A pid that is live on every machine this runs on and is not the test process: init, or the Windows System process.</summary>
+    internal static int AnotherLivePid => OperatingSystem.IsWindows() ? 4 : 1;
+
+    /// <summary>The announcement of a second window: its own file, its own pid and its own start time, so a test can order several stubs.</summary>
+    internal void Announce(string directory, string name, int pid, string startedAt)
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(
+            Path.Combine(directory, $"window-{name}.json"),
+            $$"""{"pid":{{pid}},"port":{{Port}},"socket":null,"startedAt":"{{startedAt}}"}""");
     }
 
     /// <summary>The endpoint the announcement names, for an in-process caller that skips the directory.</summary>
@@ -144,8 +158,18 @@ internal sealed class StubBroker : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
-        _listener.Stop();
-        await _accepting;
-        _stop.Dispose();
+        try
+        {
+            // The loop ends first: a TcpListener stopped under a running loop answers "Not listening" (or, inside its
+            // own accept, a NullReferenceException) when the loop starts its next accept after the stop (#234, #302,
+            // PR #472). The bound turns an accept that cancelling did not end into a loud timeout, not a job dying
+            // silently at its time limit.
+            await _accepting.WaitAsync(StoppedWithin);
+        }
+        finally
+        {
+            _listener.Stop();
+            _stop.Dispose();
+        }
     }
 }

@@ -213,6 +213,23 @@ export function filterChildren(
   return memo === undefined ? compute() : memo.children(accountId, parentId, compute);
 }
 
+/**
+ * What the tree SHOWS under `parent` (`null`: the account's root) for a query: the rule of the tree's own `getChildren`, so
+ * every reader of "what the filtered tree shows" — the tree and the folder run's picker (#463) — calls it and none copies
+ * it. A folder whose own text matches the terms opens in full (`parentMatched`); the shortcut reads the DIRECT parent only.
+ */
+export function shownChildren(
+  source: TreeSource,
+  accountId: string,
+  parent: TreeNode | null,
+  judge: NodeJudge,
+  terms: readonly string[],
+  memo?: FilterMemo,
+): readonly TreeNode[] {
+  const parentMatched = parent !== null && matchesTerms(nodeHaystack(parent), terms);
+  return filterChildren(source, accountId, parent?.id ?? null, judge, parentMatched, memo);
+}
+
 /** What the memo keys a judgement by. The matcher's identity is carried by `matcherKey`. */
 function memoKey(judge: NodeJudge): readonly string[] {
   return judge.matcher === undefined ? judge.terms : [...judge.terms, judge.matcherKey ?? '#pred'];

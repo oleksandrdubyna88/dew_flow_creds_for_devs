@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { EnvApplyResult, envAppliedNotice } from './envApplyNotice';
+import { boundFieldsOf, sweepEnvCollection, sweptNotice } from './envCollectionSweep';
+import type { TreeNode } from './types';
 
 /**
  * The window's environment-variable collection, kept where every command module can reach it.
@@ -18,6 +20,25 @@ let windowRemoteName: string | undefined;
 export function setEnvCollection(value: vscode.GlobalEnvironmentVariableCollection, remoteName?: string): void {
   collection = value;
   windowRemoteName = remoteName;
+  // A variable an earlier build left under a name this one refuses is cleared and said, once (re-check 2026-12-06, finding M9).
+  sayDropped(sweepEnvCollection(value));
+}
+
+/**
+ * The second half of the sweep, once the stored entries can be read: a name an entry binds is judged by the field that binds it, so a
+ * value an earlier build wrote under a name its own field refuses (a `FOO_URL` for a password) does not wait for the next apply to leave
+ * the terminals the window opens (code review of 2026-12-07).
+ */
+export function sweepAgainstStoredBindings(storage: { getAccounts(): readonly { accountId: string }[]; getNodes(accountId: string): readonly TreeNode[] }): void {
+  if (collection !== undefined) {
+    sayDropped(sweepEnvCollection(collection, boundFieldsOf(storage.getAccounts().flatMap((account) => storage.getNodes(account.accountId)))));
+  }
+}
+
+function sayDropped(swept: readonly string[]): void {
+  if (swept.length > 0) {
+    void vscode.window.showWarningMessage(sweptNotice(swept));
+  }
 }
 
 export function envCollection(): vscode.GlobalEnvironmentVariableCollection {

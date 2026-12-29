@@ -29,11 +29,13 @@
  * destination, so ssh reads nothing after it as an option.</p>
  */
 
+import * as fs from 'fs';
 import { EntityMetadata } from './types';
+import { hasControlCharacter } from './controlCharacters';
 import { canConnectSsh } from './entityKind';
 import { quoteFor } from './hostShell';
 import { sshOptionArgv } from './sshOptions';
-import { PathProbe, openSshProgram } from './sshProgram';
+import { NO_SSH_TO_SPAWN, PathProbe, openSshProgram, spawnableSshProgram } from './sshProgram';
 
 export const DEFAULT_SSH_PORT = 22;
 
@@ -152,22 +154,51 @@ function bareOrSingleQuoted(word: string): string {
 }
 
 /**
+ * A bare POSIX word that needs no quoting: letters, digits and the punctuation a host, a login, a port, a jump value, a
+ * forward or an option name is made of. Everything else — `$`, the backtick, `!`, `*`, `[`, `~`, `;`, a space, a quote, a
+ * backslash — goes to single quotes: a POSIX word is bare only when a shell cannot read anything into it.
+ */
+const POSIX_BARE_SAFE = /^[A-Za-z0-9._:@/=+,%-]+$/;
+
+/**
+ * What a double-quoted POSIX word may hold, so that an ordinary path keeps the `"…"` spelling it always had: the bare set,
+ * a space and `~` (not expanded inside quotes). Nothing else: inside double quotes a shell still expands `$` and the backtick,
+ * ends the word at `"`, and — in an INTERACTIVE shell, which is where a typed line goes — runs history expansion on `!`,
+ * which a backslash does not stop (bash 5.3: `echo "a!#;touch m;#"` ran `touch`, and `\!` keeps its backslash). A single
+ * quote is the only spelling that none of them reads (security review 2026-12-06, finding 1).
+ */
+const POSIX_DOUBLE_QUOTE_SAFE = /^[A-Za-z0-9 ._:@/=+,%~-]+$/;
+
+/**
+ * THE one POSIX word rule — the mirror of `windowsWord`: the line is typed into a POSIX shell, so every word it carries is
+ * decided here. Bare (`ordinary: 'bare'`) or double-quoted (`'double-quoted'`, the spelling a path has always had) when
+ * nothing in it is read by the shell, and ONE single-quoted word (`hostShell.quoteFor`) otherwise. `keyPrefix` is the
+ * `Name=` of a key-value option: it stays outside the quotes of an ordinary path and goes inside the single quotes when the
+ * value needs them, so `=` never splits the word.
+ */
+function posixWord(value: string, ordinary: WindowsOrdinary, keyPrefix = ''): string {
+  if (!POSIX_SAFE[ordinary].test(value)) {
+    return quoteFor('posix', `${keyPrefix}${value}`);
+  }
+  return `${keyPrefix}${POSIX_SPELLING[ordinary](value)}`;
+}
+
+const POSIX_SAFE: Record<WindowsOrdinary, RegExp> = { bare: POSIX_BARE_SAFE, 'double-quoted': POSIX_DOUBLE_QUOTE_SAFE };
+const POSIX_SPELLING: Record<WindowsOrdinary, (value: string) => string> = { bare: (value) => value, 'double-quoted': (value) => `"${value}"` };
+
+/**
  * Quote a value for the integrated terminal's shell. On Windows shells
  * (PowerShell/cmd) backslashes are path separators, not escapes.
  *
- * <p>On win32 the word comes from `windowsWord` (see there). On POSIX shells escape the characters that are special
- * inside double quotes.</p>
+ * <p>On win32 the word comes from `windowsWord`, on POSIX from `posixWord` (see there).</p>
  */
 function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'win32') {
-    return windowsWord(value, 'double-quoted');
-  }
-  return `"${value.replace(/([\\"$`])/g, '\\$1')}"`;
+  return platform === 'win32' ? windowsWord(value, 'double-quoted') : posixWord(value, 'double-quoted');
 }
 
-/** One argument the options composer made, as the line must carry it: on win32 through the one word rule. */
+/** One argument the options composer made, as the line must carry it: on win32 through the one word rule, else the POSIX one. */
 function lineWord(word: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? windowsWord(word, 'bare') : word;
+  return platform === 'win32' ? windowsWord(word, 'bare') : posixWord(word, 'bare');
 }
 
 /** `user@host`, or `host` without a login: the one spelling of a destination, for the line, the title and the trust text. */
@@ -182,7 +213,12 @@ export function sshDestination(entity: EntityMetadata): string {
  * line word. A POSIX word stays bare: `typeGuards.ts` refuses a non-number port on every sync, import and sealed read.
  */
 export function portArgv(port: number | undefined, platform: NodeJS.Platform): string[] {
-  return port !== undefined && port !== DEFAULT_SSH_PORT ? ['-p', lineWord(String(port), platform)] : [];
+  return portWords(port).map((word) => lineWord(word, platform));
+}
+
+/** The words of `portArgv` before any shell spelling: the one decision (empty and default are left out), shared by the line and the argv. */
+function portWords(port: number | undefined): string[] {
+  return port !== undefined && port !== DEFAULT_SSH_PORT ? ['-p', String(port)] : [];
 }
 
 /** The sentence for an entry whose host is missing or refused: no road starts ssh for it. */
@@ -204,6 +240,81 @@ export function describeSshTarget(entity: EntityMetadata): string | undefined {
 }
 
 /**
+ * Whether a word of a line typed into Windows PowerShell holds a space and ends in a backslash. PowerShell 5.1 (and 7 before 7.3)
+ * wraps an argument with a space in `"…"` and does not double a trailing backslash, so `C:\my keys\` reaches ssh.exe as `"C:\my keys\"`,
+ * whose last `\"` the client reads as a literal quote: the word swallows the arguments after it. A path of Windows that ends in a
+ * backslash names a folder, never a key, so a refusal costs nothing real (security review 2026-12-06, finding 6).
+ */
+export function endsInBackslashAfterSpace(word: string): boolean {
+  return word.endsWith('\\') && /\s/.test(word);
+}
+
+/** Every word the line is made of that a person or a synced entry chose. */
+function chosenWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
+  return [text(entity.sshKeyPath), text(options.knownHostsFile), ...sshOptionArgv(entity, options.jump), sshDestination(entity), text(options.remote?.command)];
+}
+
+function text(word: string | undefined): string {
+  return word ?? '';
+}
+
+/** The words of a win32 line a person's PowerShell reads: the key path, the pin file, the options, the destination and the remote command. */
+function hasBackslashEndedWord(entity: EntityMetadata, options: SshCommandOptions): boolean {
+  return chosenWords(entity, options).some(endsInBackslashAfterSpace);
+}
+
+/**
+ * The one text a terminal is FOUND by for its target: the login, the host and the port words as three values of a JSON array, so no two
+ * targets share one. `describeSshTarget` is for people to read and is not a key: `deploy@2001:db8::1:2222` is a host with a port and also a
+ * host that ends in `:2222`, and the two reach different machines. `undefined` for a target no road would use.
+ */
+export function sshTargetKey(entity: EntityMetadata): string | undefined {
+  return isSafeSshTarget(entity) ? JSON.stringify([entity.user ?? '', entity.host, portWords(entity.port)]) : undefined;
+}
+
+/**
+ * Whether the program is a Windows client: on win32 always, and from another platform a program that is an .exe or lives under `/mnt`
+ * (the Windows client reached through WSL interop). A Windows client is started with ONE command-line text that the platform builds from the
+ * words, and that text is split again by the client; a word with a double quote in it does not survive the round trip (F1 of the review of
+ * 2026-12-06). The argv form is built in `terminalManager.openSshSessionTerminal`, which hands the words to `createTerminal({ shellPath, shellArgs })`.
+ */
+function startsWindowsClient(entity: EntityMetadata, platform: NodeJS.Platform, options: SshCommandOptions): boolean {
+  if (platform === 'win32') {
+    return true;
+  }
+  const named = options.program ?? openSshProgram('ssh', entity.agentForward === true, platform);
+  return /\.exe$/iu.test(named) || /^\/mnt\/[A-Za-z]\//u.test(named);
+}
+
+/** The words of an entry that stand in the command line of every kind: the key path, the options (jump, forwards), the pin file and the destination. */
+function entryWords(entity: EntityMetadata, options: SshCommandOptions): string[] {
+  return [entity.sshKeyPath ?? '', ...sshOptionArgv(entity, options.jump), options.knownHostsFile ?? '', sshDestination(entity)];
+}
+
+/**
+ * True when a Windows client would be given a double quote that is part of a word of the entry (or, with `withRemote`, of the remote
+ * command). The ssh client splits the command line at its quotes: a key path of `"a" -oProxyCommand=x -i "` becomes extra options, and
+ * ProxyCommand runs a local file. A path of Windows cannot hold a quote, so a refusal costs nothing real.
+ */
+function hasCommandLineQuote(entity: EntityMetadata, platform: NodeJS.Platform, options: SshCommandOptions, withRemote: boolean): boolean {
+  if (!startsWindowsClient(entity, platform, options)) {
+    return false;
+  }
+  const words = withRemote && options.remote !== undefined ? [...entryWords(entity, options), options.remote.command] : entryWords(entity, options);
+  return words.some((word) => word.includes('"'));
+}
+
+/** The sentence for a double quote in a word that a Windows client would split. */
+export function commandLineQuoteSentence(name: string): string {
+  return `"${name}" has a double quote in its key path, jump host, known-hosts file or remote command, and a Windows ssh client would split it into more options — cannot start SSH.`;
+}
+
+/** Why `buildSshCommand` gave no line: a double quote that a Windows client would split, else no host (or a host that must not be given). */
+export function whyNoLine(entity: EntityMetadata, platform: NodeJS.Platform, options: SshCommandOptions): string {
+  return hasCommandLineQuote(entity, platform, options, false) ? commandLineQuoteSentence(entity.name) : noHostSentence(entity.name);
+}
+
+/**
  * Build the ssh command line for an entity:
  * `ssh -i "<sshKeyPath>" -p <port> <user>@<host>`
  * `-i` is omitted when no key path is set, `-p` when the port is empty or 22.
@@ -215,7 +326,14 @@ export function buildSshCommand(
   platform: NodeJS.Platform = process.platform,
   options: SshCommandOptions = {},
 ): string | undefined {
-  if (!isSafeSshTarget(entity) || options.remote?.command === '') {
+  if (!isSafeSshTarget(entity) || options.remote?.command === '' || hasCommandLineQuote(entity, platform, options, false)) {
+    return undefined;
+  }
+  // On every platform: a control character is acted on by the terminal's line editor, whatever the quoting (finding H1).
+  if (chosenWords(entity, options).some(hasControlCharacter)) {
+    return undefined;
+  }
+  if (platform === 'win32' && hasBackslashEndedWord(entity, options)) {
     return undefined;
   }
   // Not always the bare word: a connection that forwards the agent needs a client that can
@@ -306,14 +424,14 @@ function quotedDestination(destination: string, platform: NodeJS.Platform): stri
     // PowerShell expands `$` in a bare word: a login may hold one (`isSafeSshUser`), a machine account ends in it.
     return lineWord(destination, platform);
   }
-  return /[\\"$`]/.test(destination) ? shellQuote(destination, platform) : destination;
+  return posixWord(destination, 'bare');
 }
 
 /** The `UserKnownHostsFile=<path>` word: on win32 a key-value word of the one word rule, `=` included in a quoted one. */
 function knownHostsOption(file: string, platform: NodeJS.Platform): string {
   return platform === 'win32'
     ? windowsWord(file, 'double-quoted', 'UserKnownHostsFile=')
-    : `UserKnownHostsFile=${shellQuote(file, platform)}`;
+    : posixWord(file, 'double-quoted', 'UserKnownHostsFile=');
 }
 
 function hostKeyArgv(knownHostsFile: string | undefined, platform: NodeJS.Platform): string[] {
@@ -327,6 +445,111 @@ function hostKeyArgv(knownHostsFile: string | undefined, platform: NodeJS.Platfo
     return [];
   }
   return ['-o', 'StrictHostKeyChecking=yes', '-o', knownHostsOption(knownHostsFile, platform)];
+}
+
+/** What `buildSshArgv` takes beyond the typed line's options: the same `-o StrictHostKeyChecking=accept-new` as `withAcceptNew`, and the two seams of the program lookup. */
+export interface SshArgvOptions extends SshCommandOptions {
+  /** `-o StrictHostKeyChecking=accept-new` after the program, as `withAcceptNew(line, true)` writes it into a line. */
+  readonly acceptNew?: boolean;
+  /** The `PATH` value that a bare `ssh` is looked up in on win32. Default: this process's. Injected by tests only. */
+  readonly pathValue?: string;
+  /** Whether a file exists, for that lookup. Default: the file system. Injected by tests only. */
+  readonly exists?: (candidate: string) => boolean;
+}
+
+/** The program and the arguments of an `ssh` that a terminal starts as its own process, or the sentence why none starts. */
+export type SshArgv =
+  | { readonly ok: true; readonly program: string; readonly args: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
+
+function refusedArgv(reason: string): SshArgv {
+  return { ok: false, reason };
+}
+
+/** Why an entry's target is not one ssh may be given: no host at all, or a host or login that `isSafeSshTarget` refuses. */
+function badTargetSentence(entity: EntityMetadata): string {
+  return entity.host ? `"${entity.name}" has a host or login that ssh must not be given — cannot start SSH.` : noHostSentence(entity.name);
+}
+
+/** The sentence for a program that `spawnableSshProgram` did not make absolute: a relative path (`.\\ssh.exe`, `tools/ssh`, `C:ssh.exe`) or no client at all. */
+function noProgramSentence(named: string): string {
+  return /[\\/:]/.test(named) ? `The ssh program "${named}" is not a full path, so it is not started from this computer.` : NO_SSH_TO_SPAWN;
+}
+
+/** The word the line would name for the program: the caller's, or the built-in client when forwarding needs it (`openSshProgram`). */
+function namedProgram(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): string {
+  return options.program ?? openSshProgram('ssh', entity.agentForward === true, platform, options.builtInExists, options.pathProbe);
+}
+
+/**
+ * The program an argv names: the caller's, or the one the line would name; on win32 made absolute by `spawnableSshProgram`
+ * (never the current folder, CWE-426). A refusal sentence when it cannot be: no client found, or a relative path.
+ */
+function argvProgram(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): { program: string } | { reason: string } {
+  const named = namedProgram(entity, platform, options);
+  const program = spawnableSshProgram(named, platform, options.pathValue ?? process.env.PATH, options.exists ?? fs.existsSync);
+  return program === undefined ? { reason: noProgramSentence(named) } : { program };
+}
+
+const EMPTY_REMOTE_SENTENCE = 'The remote command is empty, so ssh would open a login shell and not the command that was meant.';
+
+/** Why no argv: the target is not one ssh may be given, or a remote command was passed and is empty (a login shell is not what the caller meant). */
+function argvRefusal(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): string | undefined {
+  return isSafeSshTarget(entity) ? wordRefusal(entity, platform, options) : badTargetSentence(entity);
+}
+
+/** The refusals of the words themselves: a double quote that a Windows client would split, and an empty remote command. */
+function wordRefusal(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): string | undefined {
+  if (hasCommandLineQuote(entity, platform, options, true)) {
+    return commandLineQuoteSentence(entity.name);
+  }
+  return options.remote?.command === '' ? EMPTY_REMOTE_SENTENCE : undefined;
+}
+
+/** The words after the program, in the order of the line: accept-new, `-t`, `-i`, `-p`, the connection options, the pin, then `--`, the destination and the command. */
+function argvWords(entity: EntityMetadata, options: SshArgvOptions): string[] {
+  return [
+    ...leadWords(options),
+    ...(entity.sshKeyPath ? ['-i', entity.sshKeyPath] : []),
+    ...portWords(entity.port),
+    ...sshOptionArgv(entity, options.jump),
+    ...pinWords(options.knownHostsFile),
+    ...destinationWords(sshDestination(entity), options.remote),
+  ];
+}
+
+/** The words right after the program: `-o StrictHostKeyChecking=accept-new` when asked (as `withAcceptNew` puts it into a line), then `-t` when the remote command wants a terminal. */
+function leadWords(options: SshArgvOptions): string[] {
+  const acceptNew = options.acceptNew === true ? ['-o', 'StrictHostKeyChecking=accept-new'] : [];
+  return options.remote?.tty === true ? [...acceptNew, '-t'] : acceptNew;
+}
+
+/** The pin's words, raw: `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<file>`, or none without a pin (`hostKeyArgv` writes the same words for the line). */
+function pinWords(knownHostsFile: string | undefined): string[] {
+  return knownHostsFile === undefined ? [] : ['-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${knownHostsFile}`];
+}
+
+/** The tail: the destination alone, or `--`, the destination and the remote command as ONE word. */
+function destinationWords(destination: string, remote: SshCommandOptions['remote']): string[] {
+  return remote === undefined ? [destination] : ['--', destination, remote.command];
+}
+
+/**
+ * The argv form of `buildSshCommand`: the SAME words, for a terminal whose own process is ssh (`createTerminal({ shellPath, shellArgs })`),
+ * so no shell parses them and **no quote is added** — every word is the value itself. A test reads the typed line back, quotes off, and
+ * holds the two equal for a table of entries (`sshArgv.test.ts`); the line and the argv cannot reach a host by different routes.
+ *
+ * <p>The program is the one place the argv may differ from the line, and only where it must: on win32 a bare `ssh` becomes an absolute path
+ * (a terminal's `shellPath` is resolved like `CreateProcess` resolves a name, the current folder first), and when no absolute client exists
+ * the answer is a refusal, never a bare name.</p>
+ */
+export function buildSshArgv(entity: EntityMetadata, platform: NodeJS.Platform, options: SshArgvOptions): SshArgv {
+  const refusal = argvRefusal(entity, platform, options);
+  if (refusal !== undefined) {
+    return refusedArgv(refusal);
+  }
+  const chosen = argvProgram(entity, platform, options);
+  return 'reason' in chosen ? refusedArgv(chosen.reason) : { ok: true, program: chosen.program, args: argvWords(entity, options) };
 }
 
 /**

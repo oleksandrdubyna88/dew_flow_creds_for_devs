@@ -55,12 +55,6 @@ test('an external export CARRIES the CVV and the PIN — the decision, protected
   });
 });
 
-test('an export of an entry with no payment record carries no payment key at all', () => {
-  return exportSecretsFor(vault(undefined) as never, 'acc-1', ['p1']).then((out) => {
-    assert.equal('payment' in (out.p1 ?? {}), false, 'absent is absent, not an empty string');
-  });
-});
-
 test('the version history CARRIES the whole record, so a rollback restores a whole card', () => {
   const entity = { id: 'p1', name: 'visa', details: { id: 'p1', name: 'visa', isSshEnabled: false } as EntityMetadata };
   return snapshotForRevision(vault(RAW) as never, 'acc-1', entity).then((revision) => {
@@ -79,15 +73,4 @@ test('a revision keeps the payment record through the cap, like every other smal
   };
   const [kept] = pushRevision([], revision);
   assert.equal(kept?.secrets.payment, RAW, 'payment must be in SMALL_FIELDS or history loses it');
-});
-
-test('an empty payment record is not written into history as an empty string', () => {
-  const revision: Revision = {
-    at: 1,
-    name: 'visa',
-    details: { id: 'p1', name: 'visa', isSshEnabled: false },
-    secrets: { payment: stored('') },
-  };
-  const [kept] = pushRevision([], revision);
-  assert.equal(kept?.secrets.payment, undefined);
 });

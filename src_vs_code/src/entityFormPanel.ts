@@ -1,4 +1,5 @@
 import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavingNow, switchNoticeFor } from './paymentSaveGate';
+import { firstControlCharacter } from './controlCharacters';
 import { FormMessage } from './formMessage';
 import { hasMixedField } from './mixedFieldGuard';
 import { readDependsOnRows, readForwardRows } from './formRowReaders';
@@ -18,7 +19,7 @@ import { flagOf, parseCommandLine } from './commandParse';
 import { highlightScript } from './scriptRender';
 import { describeFlag, isProbeSafe } from './helpText';
 import { readHelpText } from './helpLookup';
-import { BINDABLE_FIELDS, isValidEnvName } from './envBinding';
+import { BindableField, isBindableEnvName, nameRefusal, postedBindings } from './envBinding';
 import { parseTotpSecret } from './totp';
 import { kindCarriesTotp } from './formSections';
 import { readPastedQr } from './qrPaste';
@@ -260,6 +261,8 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
   // and a list reads as what the comment above says — every gate, in order, the first refusal ends it.
   const gates: readonly (() => boolean | Promise<boolean>)[] = [
     () => passwordPairAccepted(data),
+    () => keyPathAccepted(data),
+    () => envBindingsAccepted(data, options),
     () => paymentGates(data, options),
     () => confirmInvalidSave(data, options),
     () => confirmUnwovenSave(data, options),
@@ -281,6 +284,35 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
  */
 function beforeSaveAgreed(data: Record<string, unknown>, options: EntityFormOptions): Promise<boolean> {
   return options.beforeSave === undefined ? Promise.resolve(true) : options.beforeSave(toValues(data, options));
+}
+
+/**
+ * A binding name typed NOW that this build refuses is refused before anything is saved, naming the field and how to rename it. One the entry
+ * already stored (and the person left as it was) is not asked about again: it stays stored and the form shows it as refused.
+ */
+function envBindingsAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
+  const stored = options.initial?.envBindings;
+  const refusal = postedBindings(data.envBindings).map(([field, name]) => bindingRefusal(field, name, stored)).find((one) => one !== undefined);
+  if (refusal !== undefined) {
+    refuse(refusal);
+  }
+  return refusal === undefined;
+}
+
+/** The sentence for one posted name this build refuses and the entry did not already store — or `undefined`. */
+function bindingRefusal(field: BindableField, name: string, stored: Record<string, string> | undefined): string | undefined {
+  const why = stored?.[field] === name ? undefined : nameRefusal(name, field);
+  return why === undefined ? undefined : `The variable name for "${field}" cannot be saved. ${why.replace(/ Nothing was written\.?$/, '')} Nothing has been saved.`;
+}
+
+/** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */
+function keyPathAccepted(data: Record<string, unknown>): boolean {
+  const control = firstControlCharacter(str(data, 'sshKeyPath'));
+  if (control === undefined) {
+    return true;
+  }
+  refuse(`The key path holds a control character (${control}), which a terminal acts on instead of typing. Remove it and save again.`);
+  return false;
 }
 
 /**
@@ -503,20 +535,11 @@ function readScriptVars(data: Record<string, unknown>): CommandArg[] | undefined
   return rows.length > 0 ? rows : undefined;
 }
 
-// eslint-disable-next-line complexity
-function readEnvBindings(data: Record<string, unknown>): Record<string, string> | undefined {
-  const raw = data.envBindings;
-  if (typeof raw !== 'object' || raw === null) {
-    return undefined;
-  }
-  const out: Record<string, string> = {};
-  for (const field of BINDABLE_FIELDS) {
-    const name = (raw as Record<string, unknown>)[field];
-    if (typeof name === 'string' && isValidEnvName(name.trim())) {
-      out[field] = name.trim();
-    }
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
+function readEnvBindings(data: Record<string, unknown>, stored: Record<string, string> | undefined): Record<string, string> | undefined {
+  // A binding this build refuses is KEPT when the person did not touch it (the entry stores it, the run refuses it, and the form names it):
+  // saving the notes of an old entry must never delete a stored binding silently. A refused name that was typed now is refused before the save.
+  const kept = postedBindings(data.envBindings).filter(([field, name]) => isBindableEnvName(name, field) || stored?.[field] === name);
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 }
 
 /**
@@ -531,7 +554,7 @@ function readEnvBindings(data: Record<string, unknown>): Record<string, string> 
 // eslint-disable-next-line complexity, max-lines-per-function
 export function toValues(data: Record<string, unknown>, options: EntityFormOptions): EntityFormValues {
   const kind = (options.lockedKind ?? str(data, 'entityType')) as EntityKind;
-  const envBindings = readEnvBindings(data);
+  const envBindings = readEnvBindings(data, options.initial?.envBindings);
   // `keep` and anything unrecognised leave the existing lifetime exactly as it was: renaming
   // an entry must never move the moment it dies.
   const lifetime = applyLifetime(str(data, 'lifetime'), Date.now(), options.initial ?? {});

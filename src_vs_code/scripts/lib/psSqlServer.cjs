@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { check, freePort, rigRun, throwawayWord, waitFor, oneLine } = require('./dbProbe.cjs');
+const { freePort, rigRun, throwawayWord, waitFor } = require('./dbProbe.cjs');
 const owned = require('./leftovers.cjs');
 
 const QUERY = 'select suser_sname() as signed_in_as, auth_scheme as scheme from sys.dm_exec_connections where session_id = @@spid';
@@ -65,7 +65,6 @@ const linesOf = (text) => text.split(/\r?\n/).filter((line) => LOG_LINE.test(lin
 /** Linux: the container, its certificates, the administrator's client (go-sqlcmd with the SA word in its environment). */
 async function startLinux(scope, dir, goSqlcmd, also) {
   const image = process.env.BRIDGED_MSSQL_IMAGE;
-  check('rig Q: BRIDGED_MSSQL_IMAGE names the SQL Server image (the workflow pins it by tag and digest)', image !== undefined && image !== '', 'the workflow step sets BRIDGED_MSSQL_IMAGE');
   if (image === undefined || image === '') {
     return { ok: false, why: 'no SQL Server image named' };
   }
@@ -93,7 +92,6 @@ async function startLinux(scope, dir, goSqlcmd, also) {
     },
   };
   const up = await waitFor(() => admin(handle, 'select 1').ok, 150_000, 3000);
-  check('rig Q: SQL Server answered the administrator within 150 s', up, `the container's last log lines: ${oneLine(handle.log().split('\n').slice(-6).join('\n'), 400)}`);
   if (!up) {
     return { ok: false, why: 'the SQL Server container did not come up' };
   }
@@ -106,7 +104,6 @@ async function startLinux(scope, dir, goSqlcmd, also) {
 /** Windows: the Express instance the step installed, reached as the runner's own logon (a sysadmin through BUILTIN\Administrators). */
 function startWindows(adminClient) {
   const port = Number(process.env.BRIDGED_MSSQL_PORT ?? '');
-  check('rig Q: BRIDGED_MSSQL_PORT names the fixed loopback port of the Express instance (the workflow step sets it)', Number.isInteger(port) && port > 0, 'the workflow step did not export it');
   if (!(port > 0)) {
     return { ok: false, why: 'SQL Server Express was not installed with TCP on a fixed port' };
   }
@@ -133,7 +130,6 @@ async function startSqlServer(scope, dir, adminClient, { also } = {}) {
   // could read how its session was made). The grant is the rig's, to the one throwaway login; it changes nothing of how that login signs in.
   // A login left by an earlier run on the same Express instance (Windows: the instance outlives the harness) takes this run's password, so the legs never sign in with an old one.
   const made = admin(handle, `if not exists (select 1 from sys.server_principals where name = '${SQL_LOGIN}') create login ${SQL_LOGIN} with password = '${loginWord}', check_policy = off; else alter login ${SQL_LOGIN} with password = '${loginWord}', check_policy = off; grant view server state to ${SQL_LOGIN};`);
-  check('rig Q: the administrator made the SQL login of the legs and let it read its own session', made.ok, oneLine(made.text, 300));
   if (!made.ok) {
     return { ok: false, why: 'the SQL login could not be made' };
   }

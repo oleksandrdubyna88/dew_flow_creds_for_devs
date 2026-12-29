@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.6.0...cli-v0.6.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **cli:** the WSL relay says where the extension keeps creds.exe ([#196](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/196)) ([#428](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/428)) ([2952cd8](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/2952cd842b4bcddb0f647ddc407db90567de0b22))
+
 ## [0.6.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.5.0...cli-v0.6.0) (2026-12-03)
 
 

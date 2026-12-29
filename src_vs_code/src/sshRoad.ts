@@ -219,7 +219,7 @@ function hold(terminal: vscode.Terminal, ready: Pick<ReadySsh, 'cleanup'>): void
  * (PowerShell 5.1). Reads the snapshot only (one snapshot). The folder run and the chain both call it.
  */
 export function recheckedLine(remote: RemotePlan, ready: ReadySsh, shownLine: string, changedReason: string, passwordReason?: string): TypedLine {
-  if (trustLineFor(ready.entity, ready.jump, remote.line) !== shownLine) {
+  if (trustLineFor(ready.entity, ready.jump, remote.line, remote.terminalOs) !== shownLine) {
     return { kind: 'refused', reason: changedReason };
   }
   if (passwordReason !== undefined && ready.env !== undefined) {
@@ -284,7 +284,7 @@ async function typedAfterGates(sessions: OwnedSessions, ready: ReadySsh, plan: R
   if (typed.kind === 'refused') {
     return said(typed.reason);
   }
-  return (await gates(trustLineFor(ready.entity, ready.jump, plan.line))) ? sentAndHandedOver(sessions, ready, typed.line, key) : false;
+  return (await gates(trustLineFor(ready.entity, ready.jump, plan.line, plan.terminalOs))) ? sentAndHandedOver(sessions, ready, typed.line, key) : false;
 }
 
 /** The guarded send; a typed line hands the session to the terminal it went into. */

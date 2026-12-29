@@ -1,4 +1,5 @@
 import { AGENT_FIELD_MAX_BYTES, AGENT_KINDS, AgentField, allowedFieldsSentence } from './agentKindFields';
+import { firstControlCharacter } from './controlCharacters';
 import { normalizeArgs } from './commandLine';
 import { EntityFields } from './entityFields';
 import { normalizeTags } from './sshOptions';
@@ -140,8 +141,14 @@ function readString(raw: unknown, field: AgentField): Read {
   if (typeof raw !== 'string') {
     return { ok: false, why: 'must be a string' };
   }
-  if (raw.trim().length === 0) {
-    return { ok: true, value: undefined };
+  return raw.trim().length === 0 ? { ok: true, value: undefined } : readNonBlank(raw, field);
+}
+
+/** A non-blank string: one line unless the field is a body, then its words (tags) or its kept-or-trimmed text. */
+function readNonBlank(raw: string, field: AgentField): Read {
+  const control = field.multiline === true ? undefined : firstControlCharacter(raw);
+  if (control !== undefined) {
+    return { ok: false, why: `must be one line: it holds a control character (${control}), which a terminal acts on instead of typing` };
   }
   return field.name === 'tags' ? readTags(raw) : { ok: true, value: keptOrTrimmed(raw, field) };
 }

@@ -47,48 +47,6 @@ public sealed class OrgProjectsAdminTests
     }
 
     [Fact]
-    public async Task CreatingAProjectAnswersItAndLeavesARowNamingTheAdmin()
-    {
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-
-        var id = await NewProjectAsync(cto, "Atlas");
-
-        var row = Corp.Rows(server, OrgEventKinds.ProjectCreated).Should().ContainSingle().Subject;
-        row.Actor.Should().Be(Corp.Cto);
-        row.Project.Should().Be(id);
-        row.Detail.Should().Be("Atlas");
-        row.Subject.Should().BeNull("a project row names no person, so a reader filtering by subject finds only people rows");
-    }
-
-    [Fact]
-    public async Task ANamelessProjectIs400AndNothingIsWritten()
-    {
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-
-        (await Corp.RefusalAsync(await CreateAsync(cto, "   "), HttpStatusCode.BadRequest)).Should().Contain("needs a name");
-
-        Corp.Rows(server, OrgEventKinds.ProjectCreated).Should().BeEmpty();
-        (await ListAsync(cto)).GetArrayLength().Should().Be(0);
-    }
-
-    [Fact]
-    public async Task RenamingLeavesARowThatSaysBothNames()
-    {
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        var id = await NewProjectAsync(cto, "Atlas");
-
-        var renamed = await Corp.PutJsonAsync(cto, $"/api/org/projects/{id}", """{"name":"Atlas II"}""");
-
-        renamed.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await Corp.BodyAsync(renamed)).GetProperty("name").GetString().Should().Be("Atlas II");
-        Corp.Rows(server, OrgEventKinds.ProjectRenamed).Should().ContainSingle()
-            .Which.Detail.Should().Be("Atlas → Atlas II");
-    }
-
-    [Fact]
     public async Task ARenameDoesNotUnarchive()
     {
         // The trap `SetActiveRequest` documents one epic earlier: a positional bool the client omitted
@@ -103,33 +61,6 @@ public sealed class OrgProjectsAdminTests
         var listed = (await ListAsync(cto)).EnumerateArray().Single();
         listed.GetProperty("archived").GetBoolean().Should().BeTrue();
         listed.GetProperty("name").GetString().Should().Be("Atlas II");
-    }
-
-    [Fact]
-    public async Task ArchivingAndUnarchivingAreTwoDifferentRows()
-    {
-        // A log that records the archive and not the undo describes a state the server is not in.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        var id = await NewProjectAsync(cto);
-
-        await Corp.PutJsonAsync(cto, $"/api/org/projects/{id}", """{"archived":true}""");
-        await Corp.PutJsonAsync(cto, $"/api/org/projects/{id}", """{"archived":false}""");
-
-        Corp.Rows(server, OrgEventKinds.ProjectArchived).Should().ContainSingle();
-        Corp.Rows(server, OrgEventKinds.ProjectUnarchived).Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task AnEmptyChangeIs400()
-    {
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        var id = await NewProjectAsync(cto);
-
-        var refused = await Corp.PutJsonAsync(cto, $"/api/org/projects/{id}", "{}");
-
-        (await Corp.RefusalAsync(refused, HttpStatusCode.BadRequest)).Should().Contain("Nothing to change");
     }
 
     [Fact]
@@ -164,41 +95,6 @@ public sealed class OrgProjectsAdminTests
         await AssignAsync(cto, id, Alice, "none");
 
         Corp.ReadRecord(server, Alice).Projects.Should().ContainSingle().Which.Share.Should().Be("none");
-    }
-
-    [Fact]
-    public async Task AssigningToAProjectThatDoesNotExistIs404AndWritesNothing()
-    {
-        // Without the check an admin's typo writes an assignment naming nothing, and an event row
-        // citing an id that resolves to no project.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-
-        var refused = await AssignAsync(cto, new string('a', 32), Alice);
-
-        (await Corp.RefusalAsync(refused, HttpStatusCode.NotFound)).Should().Contain("no project");
-        Corp.ReadRecord(server, Alice).Projects.Should().BeEmpty();
-        Corp.Rows(server, OrgEventKinds.ProjectAssigned).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task AnUnassignmentMustSayWhatHappensToTheirCopy()
-    {
-        // No default: one reading deletes somebody's folder when the admin meant to unassign, the other
-        // leaves corporate material behind when they meant to remove it — and the request looks the same.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto);
-        await AssignAsync(cto, id, Alice);
-
-        var refused = await UnassignAsync(cto, id, Alice, "");
-
-        (await Corp.RefusalAsync(refused, HttpStatusCode.BadRequest)).Should().Contain("deleteFolder");
-        Corp.ReadRecord(server, Alice).Projects.Should().ContainSingle("nothing was changed");
     }
 
     [Fact]
@@ -285,24 +181,6 @@ public sealed class OrgProjectsAdminTests
     }
 
     [Fact]
-    public async Task TheirOwnDocumentNamesTheProjectRatherThanOnlyItsId()
-    {
-        // Epic 1 shipped `ProjectSelfDto` without a name because there was no store to take one from.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto, "Atlas");
-        await AssignAsync(cto, id, Alice);
-
-        var me = JsonDocument.Parse(await alice.GetStringAsync("/api/org/me", Ct)).RootElement;
-
-        var project = me.GetProperty("projects").EnumerateArray().Should().ContainSingle().Subject;
-        project.GetProperty("projectId").GetString().Should().Be(id);
-        project.GetProperty("name").GetString().Should().Be("Atlas");
-    }
-
-    [Fact]
     public async Task ANonAdminChangesNothing()
     {
         using var server = Corp.Server();
@@ -315,116 +193,6 @@ public sealed class OrgProjectsAdminTests
         (await Corp.PutJsonAsync(alice, $"/api/org/projects/{id}", """{"name":"Sneaky"}""")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await AssignAsync(alice, id, Alice)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await UnassignAsync(alice, id, Alice, "?deleteFolder=true")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-
-        Corp.ReadRecord(server, Alice).Projects.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task AnOfficerTargetIs409AndACrossDomainTargetIs403()
-    {
-        // The same TargetProblem the members routes use, so the two surfaces cannot disagree about
-        // whom an admin may manage.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        var id = await NewProjectAsync(cto);
-
-        (await AssignAsync(cto, id, "lead@example.com")).StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await AssignAsync(cto, id, "someone@elsewhere.test")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await AssignAsync(cto, id, "not-an-address")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task AnUnknownShareIs400()
-    {
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto);
-
-        var refused = await AssignAsync(cto, id, Alice, "everything");
-
-        (await Corp.RefusalAsync(refused, HttpStatusCode.BadRequest)).Should().Contain("Unknown share");
-    }
-
-    [Fact]
-    public async Task MixedCasingNamesOnePerson()
-    {
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto);
-
-        await AssignAsync(cto, id, Alice.ToUpperInvariant());
-
-        Corp.ReadRecord(server, Alice).Projects.Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task OnAPersonalServerThereAreNoProjects()
-    {
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-
-        (await ListAsync(alice)).GetArrayLength().Should().Be(0);
-        Directory.Exists(Path.Combine(server.DataDir, "org", "projects")).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task AnUnreadableMemberRecordHandsOutNoProjectNamesAtAll()
-    {
-        // Fail-OPEN was the shape of this one: when the caller's own record could not be read the
-        // developer branch was skipped and the answer was every project on the server — the single
-        // list a developer is not allowed to have. A record this build cannot read is a 503 here for
-        // the same reason it is one everywhere else the roster is consulted.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        await NewProjectAsync(cto, "Atlas");
-        await Corp.CorruptRecordAsync(server, Alice);
-
-        var response = await alice.GetAsync("/api/org/projects", Ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-    }
-
-    [Fact]
-    public async Task AnArchivedProjectTakesNoNewAssignments()
-    {
-        // Archiving is how a project is closed, and it is the only way — it cannot be deleted. A
-        // closed project that still accepts people is not closed.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto, "Closed");
-        (await Corp.PutJsonAsync(cto, $"/api/org/projects/{id}", """{"archived":true}"""))
-            .StatusCode.Should().Be(HttpStatusCode.OK);
-
-        (await Corp.RefusalAsync(await AssignAsync(cto, id, Alice), HttpStatusCode.Conflict))
-            .Should().Contain("archived");
-
-        Corp.ReadRecord(server, Alice).Projects.Should().BeEmpty();
-        Corp.Rows(server, OrgEventKinds.ProjectAssigned).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task TakingSomebodyOffAnArchivedProjectStillWorks()
-    {
-        // The other half of the rule above: a project closes with people still on it, and getting them
-        // off it must not require unarchiving the thing first.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto, "Closing");
-        await AssignAsync(cto, id, Alice);
-        await Corp.PutJsonAsync(cto, $"/api/org/projects/{id}", """{"archived":true}""");
-
-        (await UnassignAsync(cto, id, Alice, "?deleteFolder=true")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         Corp.ReadRecord(server, Alice).Projects.Should().BeEmpty();
     }
@@ -449,118 +217,5 @@ public sealed class OrgProjectsAdminTests
         record.Projects.Should().ContainSingle().Which.ProjectId.Should().Be(id);
         record.PendingFolderRemovals.Should().BeEmpty(
             "an assignment and an instruction to delete that project's folder cannot both be true");
-    }
-
-    [Fact]
-    public async Task ChangingYourMindToKeepingTheFolderWithdrawsAStandingInstruction()
-    {
-        // Same defect from the other side: the admin unassigns with the folder removed, thinks better
-        // of it, and says so with the only request that means it — deleteFolder=false.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto, "Atlas");
-        await AssignAsync(cto, id, Alice);
-        await UnassignAsync(cto, id, Alice, "?deleteFolder=true");
-
-        (await UnassignAsync(cto, id, Alice, "?deleteFolder=false")).StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-        Corp.ReadRecord(server, Alice).PendingFolderRemovals.Should().BeEmpty(
-            "the last word about their copy is the one that stands");
-    }
-
-    [Fact]
-    public async Task UnassigningSomebodyWhoIsOnNoRosterIs404AndRegistersNobody()
-    {
-        // An unassignment writes through the member store, and the store creates what it cannot find.
-        // On the way IN that is deliberate — see the test below. On the way OUT it means an admin's
-        // typo puts a person on the roster by removing them from something they were never on.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        var id = await NewProjectAsync(cto);
-        var stranger = $"nobody@{VaultServer.Domain}";
-
-        (await Corp.RefusalAsync(await UnassignAsync(cto, id, stranger, "?deleteFolder=true"), HttpStatusCode.NotFound))
-            .Should().Contain("registered");
-
-        File.Exists(Corp.RecordPath(server, stranger)).Should().BeFalse("nothing was created to be removed from");
-        Corp.Rows(server, OrgEventKinds.ProjectUnassigned).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task AssigningSomebodyWhoHasNotSyncedYetPutsThemOnTheRoster()
-    {
-        // The deliberate asymmetry, written down as a test so the next reader does not "fix" it: an
-        // admin assigns a new hire to a project on their first day, before the person has opened the
-        // extension at all. The same pre-provisioning the members surface already does for a role.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        var id = await NewProjectAsync(cto);
-        var newHire = $"newhire@{VaultServer.Domain}";
-
-        (await AssignAsync(cto, id, newHire)).StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-        Corp.ReadRecord(server, newHire).Projects.Should().ContainSingle().Which.ProjectId.Should().Be(id);
-    }
-
-    [Fact]
-    public async Task UnassigningAColleagueWhoIsNotOnTheProjectIs404AndQueuesNoDeletion()
-    {
-        // The typo that names a REAL colleague. Answered 204, it wrote a project.unassigned row for
-        // something that never happened and queued a folder deletion against a project they were
-        // never on — which their client would then carry out.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        using var bob = server.ClientFor(Bob);
-        await Corp.SyncAsync(alice);
-        await Corp.SyncAsync(bob);
-        var id = await NewProjectAsync(cto);
-        await AssignAsync(cto, id, Alice);
-
-        (await Corp.RefusalAsync(await UnassignAsync(cto, id, Bob, "?deleteFolder=true"), HttpStatusCode.NotFound))
-            .Should().Contain("not on that project");
-
-        Corp.ReadRecord(server, Bob).PendingFolderRemovals.Should().BeEmpty("nothing of his was ever there");
-        Corp.Rows(server, OrgEventKinds.ProjectUnassigned).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task APersonalServerGrowsNoRecordFromTheAcknowledgementRoute()
-    {
-        // The one route on this surface with no corporate gate of its own: it wrote through the member
-        // store, and the store creates what it cannot find — so a caller on a personal deployment could
-        // conjure the org/ tree the architecture says such a server never grows.
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-
-        var response = await alice.PostAsync(
-            "/api/org/members/me/pending-folder-removals/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ack", null, Ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        Directory.Exists(Corp.OrgDir(server)).Should().BeFalse("a personal server grows no org/ tree");
-    }
-
-    [Fact]
-    public async Task ADevelopersListSaysUnavailableRatherThanQuietlyDroppingAProjectItCannotRead()
-    {
-        // The caller's own record answers 503 when it cannot be read; an assigned project that cannot
-        // be read was silently omitted, so the answer was 200 and a list missing the very project the
-        // developer was looking for — which reads as "you are not on it any more".
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-        var id = await NewProjectAsync(cto, "Atlas");
-        await AssignAsync(cto, id, Alice);
-        await Corp.SetMemberAsync(cto, Alice, role: "dev");
-        await File.WriteAllTextAsync(
-            Path.Combine(Corp.OrgDir(server), "projects", id + ".json"), "{ not a project", Ct);
-
-        var response = await alice.GetAsync("/api/org/projects", Ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
     }
 }

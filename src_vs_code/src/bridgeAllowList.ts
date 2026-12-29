@@ -15,11 +15,11 @@ import type { Refusal } from './brokerRequests';
  * serves the reads, and `exec`, `query` and `run` on the three prefixes (token, alias, MCP) behind the scope wall of
  * `bridgeScope.ts`. A stored command or script (`run`) runs where `decideRunSite` says for that entry: on the server, over the bridge's own
  * SSH entry, or on this computer with its `creds://` values kept here, or not at all (parent §4.6; change 11.1, S4); `terminal` opens a window an
- * agent on a server cannot type into; `up` and `down` act on the laptop's VPN; `rotate`, delete, create, the folder
+ * agent on a server cannot type into; `up` and `down` act on the laptop's VPN; `rotate`, `endSession`, delete, create, the folder
  * verbs and the config read are the person's alone (parent plan §4.2).</p>
  */
 
-/** A route the table NAMES and refuses (terminal, rotate, delete, create, the folder verbs, the config read): a person can do these in the window. */
+/** A route the table NAMES and refuses (terminal, rotate, endSession, delete, create, the folder verbs, the config read): a person can do these in the window. */
 export const BRIDGE_NOT_SERVED = 'A Remote Bridge does not serve this request. A person can do it in the VS Code window.';
 
 /** A path the table does not know at all: nothing exists for a person to do, so the sentence promises nothing (parent §4.2). */
@@ -96,6 +96,7 @@ export const BRIDGE_ROUTES: readonly BridgeRoute[] = Object.freeze([
   ...READS,
   ...USE_PREFIXES.flatMap((prefix) => USE_ACTIONS.map((action) => useRoute(prefix, action))),
   refused(`${MCP_USE_PREFIX}rotate`, 'replaces a stored secret; on the edit rung, and the person\'s alone'),
+  refused(`${MCP_USE_PREFIX}endSession`, 'ends programs on a host; no plan serves it, and default deny decides'),
   ...FIXED_POSTS,
 ]);
 

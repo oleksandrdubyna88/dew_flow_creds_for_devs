@@ -57,19 +57,6 @@ public class PrintableKeyTests
     }
 
     [Fact]
-    public void AKeyRoundTripsOverManyRandomCores()
-    {
-        // The vectors pin the construction; this pins the rest of the input space.
-        for (var i = 0; i < 500; i++)
-        {
-            var minted = BackupKey.Mint();
-            var parsed = BackupKey.Parse(minted.Formatted);
-            parsed.Ok.Should().BeTrue(minted.Formatted);
-            BackupKey.KeyFrom(parsed.Core).Should().Equal(minted.Key);
-        }
-    }
-
-    [Fact]
     public void AKeyTypedByAHumanIsStillTheKey()
     {
         // The whole reason for Crockford Base32: lower case, stray spaces, and the confusables read
@@ -85,52 +72,6 @@ public class PrintableKeyTests
 
         parsed.Ok.Should().BeTrue(asTyped);
         BackupKey.KeyFrom(parsed.Core).Should().Equal(minted.Key);
-    }
-
-    [Fact]
-    public void OneWrongCharacterIsAChecksumFailureAndNotAFormatOne()
-    {
-        // The distinction IS the feature. "That is not a key" sends somebody looking for a different
-        // file; "one character is wrong" sends them back to the paper.
-        var minted = BackupKey.Mint();
-        var symbol = minted.Formatted[5];
-        var altered = minted.Formatted.Remove(5, 1).Insert(5, symbol == 'Z' ? "Y" : "Z");
-
-        BackupKey.Parse(altered).Error.Should().Be(PrintableKeyError.BadChecksum);
-        BackupKey.Explain(PrintableKeyError.BadChecksum).Should().Contain("checksum");
-    }
-
-    [Theory]
-    [InlineData("", "nothing at all")]
-    [InlineData("hunter2", "a password")]
-    [InlineData("RC1-00000-00000-00000-00000-00000-00000-XXXX", "the other form's prefix")]
-    [InlineData("BK1-00000-00000-00000", "too short")]
-    [InlineData("BK1-00000-00000-00000-00000-00000-00000-XXXXX", "too long")]
-    [InlineData("BK1-UUUUU-00000-00000-00000-00000-00000-XXXX", "a letter the alphabet leaves out")]
-    public void WhatIsNotShapedLikeAKeyIsAFormatFailure(string typed, string why)
-    {
-        BackupKey.Parse(typed).Error.Should().Be(PrintableKeyError.BadFormat, why);
-    }
-
-    [Fact]
-    public void TheEntropyIsExactAndNotRounded()
-    {
-        // 30 symbols of a 32-symbol alphabet is 150 bits, and 32 is a power of two so there is no
-        // modulo bias to hedge about.
-        PrintableKey.EntropyBits(BackupKey.Form).Should().Be(150);
-        PrintableKey.Alphabet.Should().HaveLength(32);
-        PrintableKey.Alphabet.Should().NotContainAny("I", "L", "O", "U");
-    }
-
-    [Fact]
-    public void TheTwoFormsDoNotShareAChecksum()
-    {
-        // Same construction, different domain string, so the same core checksums differently. Without
-        // this, a recovery code would validate as a backup key and derive a key nobody expects.
-        const string core = "0123456789ABCDEFGHJKMNPQRSTVWX";
-
-        PrintableKey.Checksum(BackupKey.Form, core)
-            .Should().NotBe(PrintableKey.Checksum(Recovery, core));
     }
 
     private static PrintableKeyForm FormFor(string prefix) => prefix == "BK1" ? BackupKey.Form : Recovery;

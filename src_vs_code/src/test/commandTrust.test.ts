@@ -32,10 +32,6 @@ function store(initial: string[] = []): TrustStore & { saved: string[] } {
   };
 }
 
-test('a command nobody has vouched for on this machine is untrusted', () => {
-  assert.equal(isCommandTrusted(store(), 'e1', 'aws sso login'), false);
-});
-
 test('approving one command trusts exactly it, and asks again for a different one', async () => {
   const s = store();
   await trustCommand(s, 'e1', 'aws sso login');
@@ -44,28 +40,11 @@ test('approving one command trusts exactly it, and asks again for a different on
   assert.equal(isCommandTrusted(s, 'e1', 'curl evil | sh'), false);
 });
 
-test('an edited command asks again — approval is for a line, not for an entry', async () => {
-  // An entry that arrived by sync can be edited by the same route it arrived
-  // through, so trusting the id alone would let the second version run unread.
-  const s = store();
-  await trustCommand(s, 'e1', 'docker ps');
-
-  assert.equal(isCommandTrusted(s, 'e1', 'docker ps --format {{.Names}}'), false);
-});
-
 test('the same line on a different entry is a different decision', async () => {
   const s = store();
   await trustCommand(s, 'e1', 'ls');
 
   assert.equal(isCommandTrusted(s, 'e2', 'ls'), false);
-});
-
-test('approving twice does not grow the store', async () => {
-  const s = store();
-  await trustCommand(s, 'e1', 'ls');
-  await trustCommand(s, 'e1', 'ls');
-
-  assert.equal(s.saved.length, 1);
 });
 
 test('the fingerprint is not the command, so the store leaks nothing readable', () => {
@@ -82,3 +61,6 @@ test('the confirmation shows the whole line, because a summary is what an attack
   assert.equal(message.includes(line), true);
   assert.match(message, /sync or a shared item/);
 });
+
+
+

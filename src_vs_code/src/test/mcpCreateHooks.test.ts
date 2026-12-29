@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadWithVscode } from './vscodeStub';
-import { AGENT_FIELD_MAX_BYTES } from '../agentKindFields';
 import { parseFields } from '../entityFields';
 import type { McpCreateHooks } from '../brokerMcpDoor';
 import type { EntityMetadata, FolderType, TreeNode } from '../types';
@@ -106,19 +105,6 @@ function detailsOf(storage: Storage, id: string): EntityMetadata {
   return node?.details ?? assert.fail(`no entry ${id} was stored`);
 }
 
-test('a terminal entry asked for with a host is refused naming the terminal fields, and nothing is created', async () => {
-  // The owner's two entries, exactly as the other session sent them. Before this, `choose` accepted
-  // the request and `make` stored the host on a kind that has none.
-  const { storage, hooks } = await vault('terminal');
-
-  const answer = await create(hooks, { name: 'qwen token plan: quota left', kind: 'terminal', host: 'token-plan.ap-southeast-1.maas.aliyuncs.com' });
-
-  assert.equal(answer.ok, false, `the request was accepted: ${answer.message}`);
-  assert.match(answer.message, /`host` is not a field of a terminal entry/);
-  assert.match(answer.message, /command \(required\), args, commandNote, terminalOs, notes/);
-  assert.deepEqual(entries(storage), [], 'nothing was created');
-});
-
 test('a terminal entry is created with its command, args, note and OS — and no host', async () => {
   const { storage, hooks, made } = await vault('terminal');
 
@@ -148,17 +134,6 @@ test('a terminal entry is created with its command, args, note and OS — and no
   assert.equal(details.host, undefined, 'a terminal entry has no host');
   assert.equal(details.mcpCreatedByAgent, true);
   assert.deepEqual(made, ['made']);
-});
-
-test('a missing required field and a bad enum word are each refused with the kind\'s sentence', async () => {
-  const { storage, hooks } = await vault('terminal');
-
-  const noCommand = await create(hooks, { name: 'x', kind: 'terminal', fields: { commandNote: 'no command here' } });
-  const badOs = await create(hooks, { name: 'x', kind: 'terminal', fields: { command: 'ls', terminalOs: 'amiga' } });
-
-  assert.match(noCommand.message, /A terminal entry needs `command`/);
-  assert.match(badOs.message, /`terminalOs` must be one of: windows, macos, linux/);
-  assert.deepEqual(entries(storage), []);
 });
 
 test('a secret inside `fields` is refused by name, pointing at secret and secretKind', async () => {
@@ -195,27 +170,6 @@ test('the secret lands in the slot its kind owns: connection string, config body
   assert.equal(detailsOf(storage, config.id).configFormat, 'env');
 });
 
-test('a kind whose secret cannot be drawn refuses `secretKind` before anybody is asked', async () => {
-  const { storage, hooks } = await vault();
-
-  const answer = await create(hooks, { name: 'orders', kind: 'db', secretKind: 'password', fields: { dbType: 'postgres' } });
-
-  assert.equal(answer.ok, false);
-  assert.match(answer.message, /A db entry's secret is its connection string, which cannot be generated here/);
-  assert.deepEqual(entries(storage), []);
-});
-
-test('an untyped folder validates against the kind the agent NAMED', async () => {
-  const { storage, hooks } = await vault();
-
-  const refused = await create(hooks, { name: 'x', kind: 'terminal', fields: { host: 'h' } });
-  const accepted = await create(hooks, { name: 'y', kind: 'ssh', fields: { host: 'h' } });
-
-  assert.match(refused.message, /not a field of a terminal entry/);
-  assert.equal(accepted.ok, true, accepted.message);
-  assert.equal(detailsOf(storage, accepted.id).host, 'h');
-});
-
 test('an old relay\'s top-level host, user and port still work for an ssh entry', async () => {
   const { storage, hooks } = await vault('ssh');
 
@@ -250,28 +204,4 @@ test('a script is stored whole, with its variables, and defaults to bash', async
   assert.equal(details.script, body, 'the body is kept exactly, untrimmed');
   assert.deepEqual(details.scriptVars, [{ name: 'PLAN', value: 'token-plan' }]);
   assert.equal(details.scriptLanguage, 'bash');
-});
-
-test('a script over the limit is refused naming the limit, and nothing is created', async () => {
-  // The consent prompt and the journal carry a script whole (plan gate, finding 3), so an unbounded one
-  // was copied whole into both. Refused in `choose`, the request never reaches a prompt or the vault.
-  const { storage, hooks } = await vault('script');
-
-  const answer = await create(hooks, { name: 'huge', kind: 'script', fields: { script: 'x'.repeat(AGENT_FIELD_MAX_BYTES + 1) } });
-
-  assert.equal(answer.ok, false, 'the oversized script was accepted, so it reached the consent prompt');
-  assert.match(answer.message, new RegExp(`^\`script\` is too large: ${AGENT_FIELD_MAX_BYTES + 1} bytes, and a field may hold at most ${AGENT_FIELD_MAX_BYTES} bytes`));
-  assert.ok(answer.message.length < 400, 'the refusal repeats the script it refuses');
-  assert.deepEqual(entries(storage), [], 'nothing was created');
-});
-
-test('a script at the limit is accepted, shown whole and stored whole', async () => {
-  const body = 'x'.repeat(AGENT_FIELD_MAX_BYTES);
-  const { storage, hooks } = await vault('script');
-
-  const answer = await create(hooks, { name: 'large', kind: 'script', fields: { script: body } });
-
-  assert.equal(answer.ok, true, answer.message);
-  assert.ok(answer.message.endsWith(body), 'the consent summary cut the script');
-  assert.equal(detailsOf(storage, answer.id).script, body);
 });

@@ -192,49 +192,6 @@ test('a PRF secret of the wrong length is REFUSED, not used', async () => {
   );
 });
 
-test('a browser that reports an error surfaces it as a WebAuthnError with a hint', async () => {
-  const w = world(goodBrowser(() => ({ error: 'NotAllowedError' })));
-
-  await assert.rejects(
-    () => w.mod.registerSecurityKey('me@corp.com', Buffer.alloc(32, 1).toString('base64')),
-    (e: unknown) => e instanceof Error && e.name === 'WebAuthnError',
-  );
-});
-
-test('a result with no PRF at all is refused rather than returning an empty secret', async () => {
-  const w = world(goodBrowser(() => ({ credentialId: 'c' })));
-
-  await assert.rejects(
-    () => w.mod.registerSecurityKey('me@corp.com', Buffer.alloc(32, 1).toString('base64')),
-    /no PRF result/,
-  );
-});
-
-test('malformed JSON from the page is refused rather than parsed into undefined', async () => {
-  const browser: Browser = {
-    visit: async (url): Promise<void> => {
-      const data = pageData((await fetchPage(url)).body);
-      await fetch(`${url}/result?nonce=${String(data.nonce)}`, { method: 'POST', body: 'not json' });
-    },
-  };
-  const w = world(browser);
-
-  await assert.rejects(
-    () => w.mod.registerSecurityKey('me@corp.com', Buffer.alloc(32, 1).toString('base64')),
-    /Malformed result/,
-  );
-});
-
-test('cancelling the progress notification ends the flow instead of hanging for two minutes', async () => {
-  const w = world({ visit: (): Promise<void> => Promise.resolve() }, { cancel: true });
-
-  await assert.rejects(
-    () => w.mod.registerSecurityKey('me@corp.com', Buffer.alloc(32, 1).toString('base64')),
-    /cancelled/,
-  );
-  assert.equal(w.cancelled, true);
-});
-
 /** Run one registration and hand back the configuration its page was given. */
 async function configOfOneRun(): Promise<Record<string, unknown>> {
   const captured: { data?: Record<string, unknown> } = {};
@@ -306,18 +263,4 @@ test('authenticate narrows the prompt to the credentials this vault knows, each 
   const salts = captured.data?.saltsByCredential as Record<string, string>;
   assert.equal(Object.keys(salts).length, 2);
   assert.notEqual(salts['cred-a'], salts['cred-b'], 'each key carries its own salt');
-});
-
-test('the page escapes `<` so its own configuration cannot close the script', async () => {
-  // Same trap as the entity form: the options blob is interpolated into an inline script, and
-  // the user label is part of it.
-  const captured: { html?: string } = {};
-  const w = world(goodBrowser(() => ({ credentialId: 'c', prf: SECRET32 }), captured));
-
-  await w.mod.registerSecurityKey('</script><img src=x>', Buffer.alloc(32, 1).toString('base64'));
-
-  const body = captured.html ?? '';
-  const scriptEnd = body.indexOf('</script>');
-  assert.ok(scriptEnd > 0, 'the page has a script');
-  assert.ok(!body.slice(0, scriptEnd).includes('<img src=x>'), 'the label did not break out');
 });

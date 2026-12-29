@@ -298,6 +298,33 @@
       }
     },
     {
+      "name": "creds_end_session",
+      "title": "End a tmux session on a host",
+      "description": "End one tmux session on an SSH host: every program running in it stops, and unsaved work in them is lost. Give the\nentry's `id` from creds_list and the `session` name (1 to 64 letters, digits, \"_\" or \"-\", not beginning with \"-\").\nThe window runs `tmux kill-session` for exactly that name over ssh. No terminal opens, and a tab attached to the\nsession closes. Use it for a session you or the person no longer need. The person approves it when this entry's\nconsent setting asks, and the dialog names the session.\n\nThe answer is `session`, `outcome`, `exitCode` (null when the command did not run or did not end) and, except for\n\"ended\", a `reason`. `outcome` is \"ended\";\n\"not_there\" (no session of that name, or no tmux server); \"declined\" (the person said no, or nobody answered);\n\"unreachable\" (ssh could not connect, or there was no answer in time, and then the session may or may not have\nended); or \"failed\" (tmux is not on the host, or could not end it: the session may still be running). A switch\nthat is off, or an entry that is not served, is an error instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "session"
+        ]
+      },
+      "annotations": {
+        "title": "End a tmux session on a host",
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "creds_exec",
       "title": "Run a command on a host",
       "description": "Run a shell command on an SSH host from the person's vault. Give the entry's `id` from\ncreds_list and the `command` to run; you get its stdout, stderr and exit code back.\n\nYou never receive the key or the password — the window connects with it. When a dialog\nis due the person is shown the entry and the exact command and must approve it; how\noften that happens is this entry's consent setting — every time, once every 12 hours,\nor never. Assume a few seconds of waiting whenever one is due, and do not batch: on the\ndefault setting twenty calls is twenty prompts.",
@@ -421,12 +448,74 @@
     {
       "name": "creds_open_terminal",
       "title": "Open a terminal for the person",
-      "description": "Open an interactive terminal on an SSH host, in the person's editor, connected with\nthe stored credential. Give the entry's `id` from creds_list.\n\nThis is for THEM, not for you: you get back only whether it opened. You cannot read\nwhat happens in it or type into it. Use it when the next step needs a human at a\nprompt — and the person approves the opening whenever this entry’s consent setting\nasks for one.",
+      "description": "Open an interactive terminal on an SSH host, in the person's editor, connected with\nthe stored credential. Give the entry's `id` from creds_list.\n\nThis is for THEM, not for you: you cannot read what happens in it or type into it. Use it\nwhen the next step needs a human at a prompt — and the person approves the opening whenever\nthis entry's consent setting asks for one.\n\n`session` (optional) names a tmux session on the host: 1 to 64 letters, digits, \"_\" or \"-\",\nand it cannot begin with \"-\". The terminal then runs `tmux new-session -A -s <session>`: it attaches the session, and\ncreates it when it is not there. With `sessionMode: \"attach-only\"` it only attaches, and the\nterminal ends at once when the host has no such session. With `session`, ssh is the\nterminal's own process: the tab closes when ssh ends, and a call after that opens a new one.\nWhile a tab for the same entry and session is open, and the entry's host, login and port are still the ones it was opened with,\na call shows that tab and opens nothing; after one of them is edited, a new tab opens and the old one stays.\n\n`start` (optional) says what a NEW session runs. It is accepted only with `session`, and\nnever with `sessionMode: \"attach-only\"`: a reconnect starts nothing. It is an object:\n`program` is \"claude\" (the only program, required). The rest are optional: `resume` is the id of a Claude Code\nconversation to resume (8-4-4-4-12 hexadecimal digits); `sessionId` is the id a new conversation gets\n(`--session-id`), not together with `resume`; `resumeIfSaved: true`, with `sessionId`, resumes that conversation\nwhen it was saved and otherwise starts a new one with that id; `greet: true`, with `sessionId`, gives only a NEW\nconversation the fixed first message `Hello` (the last word of the `--session-id` command), so Claude Code saves it\nonce it has read that message and a later `resume` finds it (the echo confirms the launch, not the message); `name` (the alphabet of `session`) is the name\nClaude Code shows for it (`--name`), with or without `resume`; `folder` is an absolute path on the host of at\nmost 1024 letters, digits, spaces and the characters / . _ - + @. The terminal then runs\n`tmux new-session -A -s <session> [-c <folder>] --` followed by `claude` with those options, started through\nthe account's login shell so that `~/.profile` sets PATH. So a new session starts Claude Code, and\nan existing session is only attached: `start` does nothing then, and an echoed `sessionId` or `name` is not\nproof that Claude got it. When Claude Code is not installed on the host, the new session ends at once and the\ntab closes.\nThe answer echoes `start` as the window understood it. A window older than `start` opens the session without\nClaude Code; a window older than `name`, `sessionId` and `resumeIfSaved` opens nothing; the call says so. A\nwindow older than `greet` is asked once more without it (it refused before any dialog): its echo of `start` then\nhas no `greet`, and the answer adds `greetSkipped`, a sentence saying Claude Code got no first message (a new, empty\nconversation is then saved only once the person types in it; a resumed one needs nothing).\nThe person's approval shows what will start. To end a session, use creds_end_session.\n\nThe answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the\ntab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window\nis one where CredsForDevs runs and holds the entry. It can be another window than yours, and\nit is never a window in Restricted Mode. Tell the person which window it is.\n\n`opened` means the editor created the terminal. It does not mean that ssh started, that ssh connected or that tmux attached.\nA launch failure shows in that terminal; a later failure closes the tab with ssh's exit code.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "entry": {
             "type": "string"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "sessionMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "start": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What a NEW tmux session runs; needs `session`, never with attach-only.",
+            "properties": {
+              "program": {
+                "type": "string",
+                "enum": [
+                  "claude"
+                ]
+              },
+              "resume": {
+                "type": "string",
+                "description": "The id of the conversation to resume.",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              },
+              "folder": {
+                "type": "string",
+                "description": "An absolute path on the host to start in.",
+                "pattern": "^/[A-Za-z0-9 ._+@/-]{0,1023}$"
+              },
+              "name": {
+                "type": "string",
+                "description": "The name Claude Code shows for the conversation (--name); allowed with resume.",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$"
+              },
+              "sessionId": {
+                "type": "string",
+                "description": "The id a new conversation gets (--session-id); not together with resume.",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              },
+              "resumeIfSaved": {
+                "type": "boolean",
+                "description": "With sessionId: resume that conversation when it was saved, else start a new one with that id."
+              },
+              "greet": {
+                "type": "boolean",
+                "description": "With sessionId: a NEW conversation is started with the fixed first message Hello, so Claude Code saves it once it has read that message; a resumed one never gets it."
+              }
+            },
+            "required": [
+              "program"
+            ],
+            "additionalProperties": false,
+            "default": null
           }
         },
         "required": [

@@ -62,14 +62,13 @@ the `cli-v*` releases stay unsigned until the owner activates a signing provider
 Control can block `creds.exe` on a machine that has it on. While no provider is active, the repository variable
 `ALLOW_UNSIGNED_RELEASES=true` lets a release ship unsigned, with a warning and an `UNSIGNED RELEASE` banner on
 the run; it must not be removed outside the activation cutover. Once a release carries a signature, check it in
-PowerShell with `Get-AuthenticodeSignature .\creds.exe`. The plan is
-[todo/PLAN_windows_code_signing.md](../todo/PLAN_windows_code_signing.md).
+PowerShell with `Get-AuthenticodeSignature .\creds.exe`.
 
 ## Building and testing
 
 ```bash
-# from the repository root; local runs follow .agents/conventions/common/local-cpu-budget.md
-LP=.agents/conventions/tools/low-priority.mjs
+# from the repository root; local runs use at most 8 workers, at lowered CPU priority
+LP=tools/low-priority.mjs
 node $LP dotnet build   src_cli/src/CredsCli.csproj -m:4 --disable-build-servers
 node $LP dotnet build   src_cli/tests/CredsCli.Tests.csproj -m:4 --disable-build-servers
 node $LP ./src_cli/tests/bin/Debug/net10.0/CredsCli.Tests.exe      # run the executable, never `dotnet test`
@@ -124,6 +123,40 @@ Inside **WSL** the Linux binary hands the call to the Windows one through intero
 to configure and nothing new listening anywhere. On a **Remote-SSH** host, *Open Remote Bridge*
 holds an `ssh -R` open and `CREDS_BROKER_SOCKET` points this binary at the forwarded socket —
 the credential stays on your laptop, the consent prompt appears there, and only output comes back.
+
+**Where the Windows `creds.exe` is, inside WSL.** The Linux binary looks in three places, in this order, at every
+launch:
+
+1. `CREDS_WINDOWS_BINARY`, when it is set. Nothing else is read then.
+2. **The pointer file** `creds/windows-binary` below `XDG_CONFIG_HOME`, or below `~/.config` when that variable is
+   unset, empty or not an absolute path. It holds one line: the absolute path of `creds.exe` as WSL sees it. It is
+   your own file, needs no `sudo`, and is read by every process of yours — a terminal, or an MCP server something
+   else started — with no variable in anybody's environment.
+3. The name `creds.exe` on the interop `PATH`.
+
+The extension's *Install `creds` (terminal CLI)…* puts `creds.exe` in its own storage
+(`%APPDATA%\Code\User\globalStorage\remsoftdev.creds-for-devs\bin\creds.exe`; Code - Insiders and VSCodium use their
+own folder), which is **not** on the `PATH`. So write the pointer once: run this line in the distribution as it
+stands. It asks for the Windows path of `creds.exe` — type or paste it and press Enter:
+
+```sh
+( case "${XDG_CONFIG_HOME:-}" in /*) d=$XDG_CONFIG_HOME ;; *) case "${HOME:-}" in /*) d=$HOME/.config ;; *) echo 'creds: neither XDG_CONFIG_HOME nor HOME is an absolute path; nothing was written' >&2; exit 1 ;; esac ;; esac; printf '%s' 'Windows path of creds.exe: ' >&2; IFS= read -r w; case "$w" in \"*\") w=${w#\"}; w=${w%\"} ;; esac; [ -n "$w" ] || { echo 'creds: no path was given; nothing was written' >&2; exit 1; }; p=$(wslpath -u -- "$w") || exit 1; case "$p" in /*) ;; *) echo 'creds: wslpath did not answer an absolute path; nothing was written' >&2; exit 1 ;; esac; d=$d/creds; mkdir -p "$d" && t=$(mktemp "$d/windows-binary.XXXXXX") || exit 1; if printf '%s\n' "$p" > "$t" && mv -f "$t" "$d/windows-binary"; then :; else rm -f "$t"; exit 1; fi )
+```
+
+The path is read from what you type, never from the line itself, so nothing in it — an apostrophe
+(a folder named `O'Brien`), a space, a `$` — is read as shell; double quotes around it (Explorer's *Copy as path* adds
+them) are dropped. The line asks `wslpath` first and replaces the file only with a complete answer, so a pointer
+that works is never left empty by a run that failed. A Linux `creds` that reads the pointer names it in its `--help`
+(`creds/windows-binary`), which shows this same line, as the sentence below does; an older one does not, and needs
+the variable. The extension does not write this file yet.
+
+**A pointer that is there and cannot serve is ignored, and says so once on stderr:** it is not a regular file, it
+cannot be read, its first line is not an absolute path, or what it names does not exist, is not a regular file (a
+folder, a FIFO, a device) or may not be executed by you. The note names the pointer file and the reason, never what
+the file holds, and the search goes on to the `PATH`. No pointer at all is silent.
+
+When `creds.exe` cannot be started the Linux binary exits 99 and prints the line above. It does not look for the
+file itself: a path guessed from Linux would be a guess.
 
 ## The SSH agent inside WSL — `creds relay`
 
@@ -183,7 +216,7 @@ socket is removed, with the shell's exit code `128 + n`. Before that, a relay wi
 If you set `CREDS_ENDPOINT_DIR` for a non-standard VS Code install, name it in `WSLENV`
 (`export WSLENV=CREDS_ENDPOINT_DIR/p`): environment variables do **not** cross from WSL into a
 Windows child on their own — measured, including from .NET's own process API.
-Design records: [`research/PLAN_headless_cli.md`](../research/PLAN_headless_cli.md) and
-[`research/PLAN_remote_broker_bridge.md`](../research/PLAN_remote_broker_bridge.md) and
-[`research/PLAN_wsl_agent_relay.md`](../research/PLAN_wsl_agent_relay.md), including
+Design records, kept in git history: [the headless CLI](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_headless_cli.md),
+[the remote broker bridge](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_remote_broker_bridge.md) and
+[the WSL agent relay](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_wsl_agent_relay.md), including
 what was deliberately NOT built and why.

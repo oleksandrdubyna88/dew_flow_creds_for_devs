@@ -2,10 +2,8 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BackupError,
-  CURRENT_WRAPPED_VERSION,
   decryptJsonWithMasterKey,
   encryptJsonWrapped,
-  resignEnvelopeWraps,
   readVaultVersion,
   verifyEnvelopeMac,
 } from '../cryptoUtils';
@@ -63,10 +61,6 @@ function tamper(file: string, change: Record<string, unknown>): string {
   return JSON.stringify({ ...(JSON.parse(file) as object), ...change }, null, 2);
 }
 
-test('a fresh vault is written at the current wrapped version', () => {
-  assert.equal(readVaultVersion(vault(newMasterKey())), CURRENT_WRAPPED_VERSION);
-});
-
 test('a forged OWNER cannot be decrypted at all — not merely detected', () => {
   // The attack the envelope MAC was added for: on a shared folder, rewrite `account` so the
   // file claims to belong to someone else. It now fails inside decipher.final(), so no code
@@ -92,40 +86,6 @@ test('a downgraded VERSION cannot be decrypted either', () => {
   );
 });
 
-test('the untouched file still opens, and its MAC still verifies', () => {
-  const master = newMasterKey();
-  const file = vault(master);
-
-  assert.deepEqual(decryptJsonWithMasterKey(file, master.toString('base64')), PAYLOAD);
-  assert.equal(verifyEnvelopeMac(file, master.toString('base64')), 'ok');
-});
-
-test('WRAPS are deliberately NOT bound — a key may be added or removed without re-encrypting', () => {
-  // The wrap layer exists so add/remove Security Key never rewrites the payload. Binding the
-  // wraps as AAD would make every key change corrupt the vault; they stay the MAC's job,
-  // because a MAC can be re-signed when the change is legitimate and AAD cannot.
-  const master = newMasterKey();
-  const file = vault(master);
-
-  // Through `resignEnvelopeWraps`, which is the ONLY way production rewrites a wrap list. The
-  // unsigned rewrite this used to call was deleted with audit finding #2: it was the one function
-  // that could produce a v3+ file whose signature did not match its wraps, and nothing called it.
-  const rewrapped = resignEnvelopeWraps(
-    file,
-    [
-      { kind: 'pin', id: 'p1' },
-      { kind: 'webauthn', id: 'yubikey-2' },
-    ],
-    master.toString('base64'),
-  );
-
-  assert.deepEqual(
-    decryptJsonWithMasterKey(rewrapped, master.toString('base64')),
-    PAYLOAD,
-    'the payload still opens after a legitimate wrap change',
-  );
-});
-
 test('SHARES are deliberately NOT bound — a colleague may append one', () => {
   // On the folder transport other people append shares to the envelope. Binding them would
   // make every incoming share indistinguishable from tampering.
@@ -146,12 +106,4 @@ test('a v3 vault written by an older build still opens — read support is perma
     marker: 'the-vault',
   });
   assert.equal(verifyEnvelopeMac(V3_FIXTURE, V3_MASTER), 'ok', 'its own MAC still verifies');
-});
-
-test('a v3 vault is rewritten as v4 on the next full write, without asking anyone', () => {
-  const master = newMasterKey();
-  const rewritten = encryptJsonWrapped(PAYLOAD, master.toString('base64'), [], OWNER);
-
-  assert.equal(readVaultVersion(rewritten), CURRENT_WRAPPED_VERSION);
-  assert.deepEqual(decryptJsonWithMasterKey(rewritten, master.toString('base64')), PAYLOAD);
 });

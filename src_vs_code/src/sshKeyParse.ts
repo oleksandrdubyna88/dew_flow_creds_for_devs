@@ -1,35 +1,35 @@
 import { describeError } from './describeError';
 import * as crypto from 'node:crypto';
-import { ByteReader, encodeString, keyFingerprintOf } from './sshAgentProtocol';
+import { encodeString, keyFingerprintOf } from './sshAgentProtocol';
+import { notServedReason, readOpenSshPrivateKey } from './sshKeyOpenSsh';
+import { rsaKeyRefusal } from './sshRsaBounds';
 
 /**
  * Reading a stored private key into something that can sign, and deriving the public blob the
  * agent protocol advertises.
  *
- * <p>`crypto.createPrivateKey` reads PKCS#8 and PKCS#1 PEM. What it will NOT give us is the SSH
- * wire-format public key, which is what an agent must publish, so that is derived here from the
- * key's own numbers.</p>
+ * <p><b>One road, two formats.</b> `readPrivateKey` is the only place key text becomes a key. A PEM
+ * key (PKCS#8, PKCS#1, SEC1) goes to `crypto.createPrivateKey`. A key in the OpenSSH format — what
+ * `ssh-keygen` writes by default, so the format most keys are in — goes to the reader in
+ * `sshKeyOpenSsh.ts`, and that reader's answer is final: the library reads that format nowhere
+ * (measured in the extension host, which is BoringSSL, and in plain Node), so a text the reader
+ * refuses is never handed on to it.</p>
  *
- * <p><b>It does NOT read `openssh-key-v1`, and this file used to say it did.</b> That sentence was
- * wrong and cost an evening: `ssh-keygen` has written that format BY DEFAULT since OpenSSH 7.8, so
- * the claim amounted to "the agent serves the keys people actually have" while it served none of
- * them. Measured 2026-09-17 in the extension host itself — Electron, which is BoringSSL, not the
- * OpenSSL a plain `node` has:</p>
+ * <p><b>One check on every key the road yields</b> (#443). Whatever reader made the key, `readPrivateKey` holds an RSA key
+ * to the bounds of `sshRsaBounds.ts` — length, exponent, primes, and numbers that belong together — read from the
+ * key's own JWK, so the answer does not depend on the format. Before #443 a PEM key had none of them, and on Node a
+ * PEM key whose exponents are 1 signed with the bare padded hash, which anyone can make.</p>
  *
- * <pre>
- *   -----BEGIN OPENSSH PRIVATE KEY-----  FAIL  PEM routines:OPENSSL_internal:NO_START_LINE
- *   -----BEGIN RSA PRIVATE KEY-----      OK    rsa
- * </pre>
+ * <p>What neither gives is the SSH wire-format public key, which is what an agent must publish, so
+ * that is derived here from the key's own numbers. For an OpenSSH-format key the derived blob must
+ * be byte-equal to the public key in the file's header, or the key is refused: `ssh-keygen -lf` and
+ * `ssh -i` read the header, and a file whose halves differ would show one fingerprint there and
+ * another here. Only the derived blob is ever published.</p>
  *
- * <p>Plain Node 24 refuses it too, with a different sentence (`DECODER routines::unsupported`), so
- * this is not an Electron quirk — it is simply not supported anywhere. The refusal below says so
- * and gives the one command that converts a copy, instead of surfacing an OpenSSL error code.</p>
- *
- * <p><b>A passphrase-protected key is refused, with the reason.</b> OpenSSH encrypts its own
- * format with bcrypt_pbkdf, which Node does not implement, and a credential manager guessing at
- * a KDF is the wrong kind of clever. The vault already encrypts the key at rest, so the honest
- * instruction is to store it unencrypted here — and the refusal says exactly that instead of
- * failing as "unsupported key".</p>
+ * <p><b>A key under its own passphrase is refused, with what to do.</b> OpenSSH encrypts its format
+ * with bcrypt_pbkdf, which Node does not implement, and only a click could ask for a passphrase
+ * while the agent also loads keys with no person there. The vault encrypts the key at rest and an
+ * entry PIN adds a secret of its own, so the refusal says how to store a copy without the passphrase.</p>
  *
  * <p>Pure and `vscode`-free.</p>
  */
@@ -81,29 +81,6 @@ function encodeMpint(value: Buffer): Buffer {
   }
   const trimmed = value.subarray(start);
   return encodeString(trimmed[0] & 0x80 ? Buffer.concat([Buffer.from([0]), trimmed]) : trimmed);
-}
-
-/** The container `ssh-keygen` writes by default, which `crypto.createPrivateKey` cannot read. */
-export function isOpenSshFormat(text: string): boolean {
-  return text.includes('OPENSSH PRIVATE KEY');
-}
-
-export function isEncryptedOpenSsh(text: string): boolean {
-  if (!text.includes('OPENSSH PRIVATE KEY')) {
-    return false;
-  }
-  // The header of an unencrypted openssh-key-v1 names the cipher "none"; anything else is
-  // encrypted. Decoding just the first block is enough to read it.
-  const body = text
-    .replace(/-----[^-]+-----/g, '')
-    .replace(/\s+/g, '');
-  try {
-    const raw = Buffer.from(body, 'base64');
-    const reader = new ByteReader(raw.subarray('openssh-key-v1\0'.length));
-    return reader.readString()?.toString('utf8') !== 'none';
-  } catch {
-    return false;
-  }
 }
 
 interface PublicJwk {
@@ -167,34 +144,43 @@ function algorithmOf(key: crypto.KeyObject): SshKeyAlgorithm | undefined {
 // re-exported so `hostKeyPin.ts` and the tests keep their import.
 export { keyFingerprintOf };
 
-const OPENSSH_FORMAT_REASON =
-  'it is stored in the OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), which this agent ' +
-  'cannot read — `ssh-keygen` has written that format by default since OpenSSH 7.8, so most keys ' +
-  'are in it. `ssh -i` with a key FILE is unaffected; only the agent needs this. To convert a ' +
-  'copy: save the key to a file, run `ssh-keygen -p -m PKCS8 -N "" -f <file>`, and paste the ' +
-  'result back into this entry with Edit. It will then begin `-----BEGIN PRIVATE KEY-----`';
+/** What names the OpenSSH format in a key text. A text that holds it is the reader's, whatever else it holds. */
+const OPENSSH_FORMAT_MARK = 'OPENSSH PRIVATE KEY';
 
-const PASSPHRASE_REASON =
-  'the key is protected by its own passphrase, which this agent cannot open (OpenSSH uses ' +
-  'bcrypt_pbkdf, and Node has no implementation of it). Store the key without a passphrase — ' +
-  'the vault already encrypts it at rest — or decrypt it with: ssh-keygen -p -N "" -f <file>';
+const HEADER_MISMATCH_REASON =
+  'the public key in the file does not belong to the private key in it. Do not use this file — ' +
+  'export the key again where it was made';
 
-/** The parsed key, or the reason the crypto layer would not read it. */
-function readPrivateKey(text: string): { ok: true; key: crypto.KeyObject } | { ok: false; reason: string } {
-  if (isEncryptedOpenSsh(text)) {
-    return { ok: false, reason: PASSPHRASE_REASON };
-  }
-  // Checked BEFORE `createPrivateKey`, which answers this case with `NO_START_LINE` — an accurate
-  // sentence that tells a person nothing they can act on, about the format their key is most
-  // likely to be in.
-  if (isOpenSshFormat(text)) {
-    return { ok: false, reason: OPENSSH_FORMAT_REASON };
+/** The key, with the public blob of the file's header when the format has one, or the reason it was not read. */
+type PrivateKeyRead = { ok: true; key: crypto.KeyObject; headerBlob?: Buffer } | { ok: false; reason: string };
+
+/** The key a reader makes of the text: the OpenSSH format's own reader, or the library for PEM. Only `readPrivateKey` calls it. */
+function keyOfText(text: string): PrivateKeyRead {
+  // Decided BEFORE `createPrivateKey`, which answers this format with `NO_START_LINE`. The reader's
+  // answer is final: a refused OpenSSH text is not offered to the library as something else.
+  if (text.includes(OPENSSH_FORMAT_MARK)) {
+    return readOpenSshPrivateKey(text);
   }
   try {
     return { ok: true, key: crypto.createPrivateKey(text) };
   } catch (error) {
     return { ok: false, reason: `the key could not be read: ${describeError(error)}` };
   }
+}
+
+/** The one road from key text to a key: every key, whichever reader made it, is held to the RSA bounds before anything signs with it. */
+function readPrivateKey(text: string): PrivateKeyRead {
+  const read = keyOfText(text);
+  const refusal = read.ok ? rsaKeyRefusal(read.key) : undefined;
+  return refusal === undefined ? read : { ok: false, reason: refusal };
+}
+
+/** The header's public key must be, byte for byte, the blob derived from the private key — the one the agent publishes. */
+function agreeingWithHeader(described: KeyParseResult, headerBlob: Buffer | undefined): KeyParseResult {
+  if (!described.ok || headerBlob === undefined || headerBlob.equals(described.key.publicBlob)) {
+    return described;
+  }
+  return { ok: false, reason: HEADER_MISMATCH_REASON };
 }
 
 /** Read a stored private key. The result carries the reason on failure — it reaches the user. */
@@ -204,12 +190,11 @@ export function parseSshPrivateKey(content: string, comment = ''): KeyParseResul
     return { ok: false, reason: 'the stored key is empty' };
   }
   const read = readPrivateKey(text);
-  return read.ok ? describeKey(read.key, comment) : read;
+  return read.ok ? agreeingWithHeader(describeKey(read.key, comment), read.headerBlob) : read;
 }
 
 function unsupportedReason(key: crypto.KeyObject): string {
-  const named = key.asymmetricKeyType ?? 'that';
-  return `${named} keys are not supported by this agent (Ed25519, RSA and ECDSA P-256/384/521 are)`;
+  return notServedReason(key.asymmetricKeyType ?? 'that');
 }
 
 /** Everything the agent publishes about a key it can serve, or why it cannot serve this one. */

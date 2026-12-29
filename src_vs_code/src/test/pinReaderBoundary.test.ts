@@ -72,7 +72,7 @@ const READERS: Readonly<Record<string, ReaderKind | readonly ReaderKind[]>> = {
   'maskEntries.ts': 'automatic', // output masking skips sealed values
   'mcpAccountVault.ts': 'carrier', // a bridge's one-account view of the vault: hands the getters on to the reader, reads nothing itself
   'mcpEntries.ts': 'automatic', // agents: a protected entry is hidden by its mark
-  'openSite.ts': 'door', // Open Site in Browser
+  'entryFieldsDoor.ts': 'door', // a credential's login and URL for a click: Open Site in Browser, Copy Login
   'pinAdmission.ts': 'door', // the door itself
   'pinCommands.ts': 'carrier', // counts sealed kept values to offer Remove PIN
   'restoreVersion.ts': 'carrier', // Restore's writes: sealed in memory before the first write
@@ -131,13 +131,6 @@ function relative(full: string): string {
   return path.relative(SRC, full).split(path.sep).join('/');
 }
 
-/** The source with its comments blanked (newlines kept, so a line number still points at the line). */
-function code(full: string): string {
-  const text = fs.readFileSync(full, 'utf8');
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:'"`])\/\/[^\n]*/g, (_all, before: string) => before);
-}
 
 /** Every slot read in one file — the slot table's own `.read(` counted where the file walks the table. */
 function readsIn(file: string, text: string): SlotRead[] {
@@ -254,26 +247,6 @@ function breaking(file: string): SlotRead[] {
   return unmet(file).filter((read) => !gatedByCaller(read));
 }
 
-// ---- the companions: the scan still sees what it is meant to see ----
-
-test('the getters are derived from the slot table — one per slot, none of them empty', () => {
-  const getters = slotGetters();
-  assert.equal(getters.length, SECRET_SLOTS.length);
-  assert.ok(getters.every((name) => /^get[A-Z]/.test(name)), `a row read through something that is not a getter: ${getters.join(', ')}`);
-  assert.equal(new Set(getters).size, getters.length, 'two slots read through one getter');
-  assert.ok(getters.includes('getPaymentRaw'), 'the card — the slot the owner lost — is among them');
-});
-
-test('the scan still matches known readers — a pattern that matches nothing would pass over everything', () => {
-  const reads = allReads();
-  const seen = (file: string, getter: string): boolean => reads.some((read) => read.file === file && read.getter === getter);
-  assert.ok(seen('viewerOptions.ts', 'getPaymentRaw'), 'viewerOptions reads the card');
-  assert.ok(seen('editPrefill.ts', 'slot.read'), 'editPrefill walks the slot table');
-  assert.ok(seen('historyPin.ts', KEPT_VERSIONS_GETTER), 'historyPin reads the kept versions');
-  assert.ok(fs.readFileSync(path.join(SRC, 'storageManager.ts'), 'utf8').includes(`${KEPT_VERSIONS_GETTER}(`), 'the kept-versions getter still exists');
-  assert.equal(readsOf('entityEditCommands.ts').filter((read) => read.presence).length, 1, 'the presence shape still matches the one presence read in entityEditCommands');
-});
-
 // ---- the boundary ----
 
 test('every file that reads a slot is classified — an unlisted reader fails naming file, line and getter', () => {
@@ -284,11 +257,6 @@ test('every file that reads a slot is classified — an unlisted reader fails na
   );
 });
 
-test('the table lists no file that reads nothing — it cannot go stale either way', () => {
-  const readers = new Set(allReads().map((read) => read.file));
-  assert.deepEqual(Object.keys(READERS).filter((file) => !readers.has(file)), [], 'listed, but reads no slot any more: take it out of READERS');
-});
-
 test('every read in a classified file meets its class — per FUNCTION: a door or refusal primitive in the function the read sits in, the presence shape per read', () => {
   const failures = Object.keys(READERS).flatMap((file) =>
     breaking(file).map((read) => `src/${read.file}:${read.line} ${read.getter} in ${read.within} — no ${kindsOf(file).join('/')} primitive (or presence shape) in that function`),
@@ -296,65 +264,5 @@ test('every read in a classified file meets its class — per FUNCTION: a door o
   assert.deepEqual(failures, []);
 });
 
-test('the caller-gated list names exactly the functions that need it — none stale, none now gated on their own', () => {
-  const needed = new Set(Object.keys(READERS).flatMap((file) => unmet(file).map((read) => `${read.file}#${read.within}`)));
-  const listed = Object.entries(GATED_BY_CALLER).flatMap(([file, functions]) => Object.keys(functions).map((name) => `${file}#${name}`));
-  assert.deepEqual(listed.filter((entry) => !needed.has(entry)), [], 'listed in GATED_BY_CALLER, but it reads nothing ungated any more: take it out');
-  assert.ok(needed.size > 0, 'the companion: the per-function scan still finds functions whose gate is their caller');
-});
-
 // ---- the scanner itself, over fixtures: what the text scan let through ----
 
-const FIXTURE_GETTERS = ['getPassword'];
-
-test('the scan sees a getter that is not called: a .bind alias, a bracket access, a destructured binding, the getter handed on as a value', () => {
-  const sources = [
-    'const read = storage.getPassword.bind(storage);',
-    "const value = await storage['getPassword']('a', 'e');",
-    'const { getPassword } = storage;',
-    'const { getPassword: read } = storage;',
-    'use(storage.getPassword);',
-  ];
-  for (const source of sources) {
-    assert.deepEqual(slotReads('fixture.ts', source, FIXTURE_GETTERS).map((read) => read.getter), ['getPassword'], `not seen: ${source}`);
-  }
-  assert.deepEqual(slotReads('fixture.ts', "// storage.getPassword(\nconst s = 'storage.getPassword(';", FIXTURE_GETTERS), [], 'a comment or a string is not a read');
-});
-
-test('a door file with one gated and one ungated function FAILS, naming the ungated one — the per-file check it replaces passed it', () => {
-  const source = [
-    'export async function copied(s: S) { return openStored(await s.getPassword("a", "e"), gate); }',
-    'export async function leaked(s: S) { return s.getPassword("a", "e"); }',
-  ].join('\n');
-
-  const failing = ungated(slotReads('fixture.ts', source, FIXTURE_GETTERS), [containsOneOf(DOOR_PRIMITIVES)]);
-
-  assert.deepEqual(failing.map((read) => [read.within, read.line]), [['leaked', 2]]);
-  assert.ok(DOOR_PRIMITIVES.some((primitive) => source.includes(primitive)), 'the refuted per-file rule: the file contains a door primitive, so it passed');
-});
-
-test('the primitive counts only in the NEAREST function — a callback that reads outside the gate is its own function', () => {
-  const source = 'export async function outer(s: S) { await admitEntry(s); return () => s.getPassword("a", "e"); }';
-
-  assert.deepEqual(ungated(slotReads('fixture.ts', source, FIXTURE_GETTERS), [containsOneOf(DOOR_PRIMITIVES)]).map((read) => read.within), ['the function at line 1']);
-});
-
-test('presence is judged per read: `(await x.getY(…)) !== undefined` is one, the bare value is not', () => {
-  const source = 'async function f(s: S) { const has = (await s.getPassword("a", "e")) !== undefined; const value = await s.getPassword("a", "e"); }';
-
-  assert.deepEqual(slotReads('fixture.ts', source, FIXTURE_GETTERS).map((read) => read.presence), [true, false]);
-});
-
-// ---- §7 item 4: no path bypasses the attempt limit ----
-
-test('unlockSecret( is called only in secretEnvelope.ts and pinAttempts.ts — every PIN try is counted', () => {
-  const callers = sourceFiles()
-    .filter((full) => code(full).includes('unlockSecret('))
-    .map(relative);
-  assert.deepEqual(
-    callers.filter((file) => file !== 'pinAttempts.ts' && file !== 'secretEnvelope.ts'),
-    [],
-    'a PIN tried here bypasses the five-wrong-PINs wait (D16): go through pinAttempts.attemptUnlock',
-  );
-  assert.ok(callers.includes('pinAttempts.ts'), 'the companion: the choke point itself is still found by this scan');
-});

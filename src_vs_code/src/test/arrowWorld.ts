@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { FieldReading } from '../fieldReading';
 import type { EnvDrop } from '../sshProgram';
 import { EntityMetadata, TreeNode } from '../types';
@@ -78,6 +79,43 @@ export interface RunWorldHost {
   log?: DiagnosticWriter;
   /** The tree repaint `registerRunCommands` is given. Default: one that does nothing. */
   onMutated?: () => void;
+  /** The vault's lock listeners (`vaultKeys.onDidLock`) are pushed here: a test fires them to lock. */
+  lockListeners?: (() => void)[];
+  /** The tree as the person sees it (#463). Default: no search. */
+  shownTree?: unknown;
+  /** Whether the vault is locked (`vaultKeys.isLocked`). Default: never. */
+  locked?: () => boolean;
+  /** Storage's profile listeners (`onDidChangeProfile`) are pushed here when the world's storage has none of its own. */
+  profileListeners?: ((change: { readonly whole?: true }) => void)[];
+}
+
+/** Storage as the run commands see it: the world's, with a profile event when it brings none (#463, the picker closes on a sign-out). */
+function storageOf(host: RunWorldHost): unknown {
+  if ('onDidChangeProfile' in host.storage) {
+    return host.storage;
+  }
+  const onDidChangeProfile = (listener: (change: { readonly whole?: true }) => void): (() => void) => {
+    host.profileListeners?.push(listener);
+    return () => undefined;
+  };
+  return { ...host.storage, onDidChangeProfile };
+}
+
+/** The tree of a world that was given none: no search, so nothing reads its children. */
+const NO_SEARCH = { query: (): string => '', childrenOf: (): never => assert.fail('a world with no search drew a filtered tree') };
+
+const shownTreeOf = (host: RunWorldHost): unknown => host.shownTree ?? NO_SEARCH;
+
+/** `vaultKeys` as the run commands use it: the idle clock's input, and the lock event (#463, the picker closes on a lock). */
+function vaultKeysOf(host: RunWorldHost): unknown {
+  return {
+    noteUserActivity: () => host.onActivity?.(),
+    isLocked: () => host.locked?.() === true,
+    onDidLock: (listener: () => void) => {
+      host.lockListeners?.push(listener);
+      return { dispose: () => undefined };
+    },
+  };
 }
 
 /** The road host of a world that has none: reaching it is the test's failure, not a silent pass. */
@@ -115,12 +153,13 @@ export function registerRunWorld(w: World, host: RunWorldHost): Record<string, H
     register: (command: string, handler: Handler) => {
       handlers[command] = handler;
     },
-    storage: host.storage,
+    storage: storageOf(host),
     storageDir: host.storageDir ?? '/storage',
-    vaultKeys: { noteUserActivity: () => host.onActivity?.() },
+    vaultKeys: vaultKeysOf(host),
     sshRoad: roadOf(host),
     log: logOf(host),
     onMutated: repaintOf(host),
+    shownTree: shownTreeOf(host),
   });
   return handlers;
 }

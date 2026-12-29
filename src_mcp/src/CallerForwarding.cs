@@ -66,7 +66,7 @@ internal static class CallerForwarding
         return [];
     }
 
-    private static async Task<string?> ProbeAsync(Func<Task<string?>> probeHelp, TimeSpan timeout)
+    internal static async Task<string?> ProbeAsync(Func<Task<string?>> probeHelp, TimeSpan timeout)
     {
         try
         {

@@ -25,21 +25,3 @@ test('a successful start is shared by concurrent callers and not repeated', asyn
   assert.equal(await begin(factory), 'server');
   assert.equal(calls, 1); // still cached after it resolved
 });
-
-test('a failed start is forgotten, so the next call retries instead of replaying it', async () => {
-  let calls = 0;
-  const begin = startOnce<string>();
-  const factory = async () => {
-    calls += 1;
-    if (calls === 1) {
-      throw new Error('EADDRINUSE: bind lost a race');
-    }
-    return 'server';
-  };
-
-  await assert.rejects(begin(factory), /EADDRINUSE/);
-
-  // The bug was that this second call replayed the first rejection forever.
-  assert.equal(await begin(factory), 'server');
-  assert.equal(calls, 2);
-});

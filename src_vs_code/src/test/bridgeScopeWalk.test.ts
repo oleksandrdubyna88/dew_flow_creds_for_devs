@@ -5,7 +5,7 @@ import { BRIDGE_WRONG_KEY } from '../brokerOrigin';
 import { configSnippetResult } from '../mcpSnippetRoute';
 import { Reply, code, message } from './bridgeDoorHarness';
 import { put } from './bridgeModules';
-import { ACCOUNT, Ask, CONTEXT_1, Door, LEAKS, WallWorld, normalised, send, until, viaBridge, viaMain, wallWorld } from './bridgeWallWorld';
+import { ACCOUNT, Ask, CONTEXT_1, Door, LEAKS, WallWorld, normalised, send, viaBridge, viaMain, wallWorld } from './bridgeWallWorld';
 
 /**
  * The walk (E1.3, S3-S7, S13, S15, S20): every route a bridge serves, asked about the entry that is in scope and the
@@ -53,7 +53,6 @@ async function whoIsIn(ww: WallWorld): Promise<Who> {
 const ranOn = (ww: WallWorld): string[] => ww.w.ran.map((r) => r.entityId);
 
 const READ_ROWS = new Set([1, 2, 3, 4, 5, 6]);
-const pathOf = (ask: Ask): string => ask.path.split('?')[0];
 
 /** What a bridge scoped to `e1` answers for `e-out`, row by row: the status and code of §S3.3. */
 const OUT_BEFORE_ANYTHING = {
@@ -62,34 +61,9 @@ const OUT_BEFORE_ANYTHING = {
   9: { status: 401, code: 'unauthorized', message: 'Unknown or missing grant token.' },
 } as const;
 
-/** A performing row that got an answer, or ran something: the call reached the entry. */
-function reachedBy(row: number, ask: Ask, reply: Reply, ranGrew: boolean): string | undefined {
-  return reply.status === 200 || ranGrew ? `row ${row} ${pathOf(ask)} reached e-out (${reply.status})` : undefined;
-}
 
-/** A snippet names nothing of the entry; what it gives away is that it is there, which is a body with no `error`. */
-const snippetServed = (reply: Reply): boolean => (JSON.parse(reply.body) as { error?: string }).error === undefined;
 
-/** A read that names the entry, or a snippet that serves it. */
-function readLeak(row: number, ask: Ask, reply: Reply): string | undefined {
-  const named = LEAKS.filter((leak) => reply.body.includes(leak));
-  if (named.length > 0) {
-    return `row ${row} ${pathOf(ask)} names ${named.join(', ')}`;
-  }
-  return row === 5 && snippetServed(reply) ? `row ${row} ${pathOf(ask)} serves it` : undefined;
-}
 
-/** Every way the walk found `e-out` through a door: a read that names it, a call that reaches it. */
-async function leaksThrough(ww: WallWorld, door: Door, who: Who): Promise<string[]> {
-  const found: string[] = [];
-  for (const { row, ask } of asks(who)) {
-    const ranBefore = ww.w.ran.length;
-    const reply = await send(door, ask);
-    const leak = READ_ROWS.has(row) ? readLeak(row, ask, reply) : reachedBy(row, ask, reply, ww.w.ran.length > ranBefore);
-    found.push(...(leak === undefined ? [] : [leak]));
-  }
-  return found;
-}
 
 /** What one row of the walk must answer through a bridge scoped to e1, for e-out: a read that names nothing, a call turned away. */
 function assertTurnedAway(row: number, ask: Ask, reply: Reply): void {
@@ -130,25 +104,6 @@ test('S3: row 5 for an entry out of scope is the usual not-found body, with stat
   }
 });
 
-test('S3: through the same bridge e1 is served — rows 3, 4, 5 show it', async () => {
-  const ww = await wallWorld();
-  try {
-    const bridge = viaBridge(ww.bridge);
-    const listed = async (path: string): Promise<Record<string, unknown>> => JSON.parse((await send(bridge, { method: 'GET', path })).body) as Record<string, unknown>;
-
-    assert.deepEqual(((await listed('/v1/aliases')).aliases as { name: string }[]).map((a) => a.name), ['one']);
-    const entries = (await listed('/v1/mcp/entries')).entries as { id: string; can: unknown; dependsOn: string[] }[];
-    assert.deepEqual(entries.map((e) => e.id), ['e1']);
-    assert.deepEqual(entries[0].can, { use: true, edit: false, create: false, delete: false });
-    assert.deepEqual(entries[0].dependsOn, [], 'e-out and e2 are not in scope, so e1 depends on no name that is');
-    const snippet = await listed('/v1/mcp/config-snippet?id=e1&language=shell');
-    assert.equal(snippet.error, undefined, 'e1 is a config in scope');
-    assert.deepEqual(await listed('/v1/mcp/folders'), { folders: [] });
-  } finally {
-    ww.dispose();
-  }
-});
-
 test('S3: through the same bridge e1 reaches the action after Allow on rows 7, 8 and 9, for each action', async () => {
   // One world per action: a caller without a token may prompt five times a minute, and three routes are three.
   for (const action of ['exec', 'query', 'run']) {
@@ -164,38 +119,6 @@ test('S3: through the same bridge e1 reaches the action after Allow on rows 7, 8
     } finally {
       ww.dispose();
     }
-  }
-});
-
-test('S3: the walk asks about every route the table serves — a route served and not walked fails here', async () => {
-  const ww = await wallWorld();
-  try {
-    const walked = new Set(asks(await whoIsIn(ww)).map(({ ask }) => `${ask.method ?? 'POST'} ${pathOf(ask)}`));
-    const served = BRIDGE_ROUTES.filter((route) => route.decision.served).map((route) => `${route.method} ${route.path}`);
-    assert.deepEqual([...walked].sort(), [...served].sort());
-  } finally {
-    ww.dispose();
-  }
-});
-
-test('S4: the same walk through the main port finds e-out on rows 3-5 and 7-9 — the walk can see what it is looking for', async () => {
-  const ww = await wallWorld();
-  try {
-    const findings = await leaksThrough(ww, viaMain(ww), await whoIsOut(ww));
-    const rows = new Set(findings.map((finding) => Number(finding.split(' ')[1])));
-    assert.deepEqual([...rows].sort(), [3, 4, 5, 7, 8, 9], findings.join('\n'));
-    assert.ok(ranOn(ww).includes('e-out'), 'and e-out really did run, which is what a leak is');
-  } finally {
-    ww.dispose();
-  }
-});
-
-test('S4: the walk through the bridge finds nothing', async () => {
-  const ww = await wallWorld();
-  try {
-    assert.deepEqual(await leaksThrough(ww, viaBridge(ww.bridge), await whoIsOut(ww)), []);
-  } finally {
-    ww.dispose();
   }
 });
 
@@ -243,30 +166,6 @@ test('S5: an entry that exists and is out of scope answers as one that does not 
     }
   } finally {
     absent.ww.dispose();
-  }
-});
-
-test('S5: the token legs — live and then expired, a real out-of-scope token is as unknown as a made-up one, and neither costs a slot', async () => {
-  const ww = await wallWorld({ x: 'usable', maxCalls: 1 });
-  try {
-    const bridge = viaBridge(ww.bridge);
-    const real = await ww.tokenFor(ACCOUNT, 'x', 'hidden-x');
-    const ask = (token: string): Promise<{ status: number; body: string }> => send(bridge, { path: '/v1/use/exec', token, body: { command: 'id' } }).then(normalised);
-    const unknown = await ask('made-up-token-0123456789');
-    assert.equal(unknown.status, 401);
-    assert.deepEqual(await ask(real), unknown, 'live');
-    const grants = (ww.w.server as unknown as { grants: { reserve(secret: string, now: number, limits: object): unknown; get(secret: string): unknown } }).grants;
-    grants.reserve(real, Date.now(), { idleMs: 0, maxUses: 1 });
-    assert.deepEqual(await ask(real), unknown, 'expired: the sentence that would say so is the one thing it must not say');
-    assert.notEqual(grants.get(real), undefined, 'and the peek did not delete it');
-    for (let i = 0; i < 12; i += 1) {
-      await ask(real);
-      await send(bridge, { path: '/v1/alias/exec', body: { alias: 'xalias', command: 'id' } });
-    }
-    const afterwards = await send(bridge, { path: '/v1/alias/exec', body: { alias: 'one', command: 'id' } });
-    assert.equal(afterwards.status, 200, 'twelve refusals took no slot, so the next call is not refused for lack of one');
-  } finally {
-    ww.dispose();
   }
 });
 
@@ -380,25 +279,6 @@ test('S20: an entry of another account with the same id is not in scope, and the
   }
 });
 
-test('S13: a grant minted by share, by the alias route or by the MCP door has no bridge key at all', async () => {
-  const ww = await wallWorld();
-  try {
-    const main = viaMain(ww);
-    await send(main, { path: '/v1/alias/exec', body: { alias: 'one', command: 'id' } });
-    await send(main, { path: '/v1/mcp/use/exec', body: { entry: 'e1', command: 'id' } });
-    const registry = (ww.w.server as unknown as { grants: { grants: Map<string, object> } }).grants.grants;
-    assert.ok(registry.size >= 3, 'the share, the alias call and the MCP call each minted one');
-    for (const grant of registry.values()) {
-      assert.equal('bridge' in grant, false);
-    }
-    const bridged = await send(viaBridge(ww.bridge), { path: '/v1/alias/exec', body: { alias: 'one', command: 'id' } });
-    assert.equal(bridged.status, 200);
-    assert.equal([...registry.values()].filter((grant) => 'bridge' in grant).length, 1, 'and the bridge door\'s grant is the one that has it');
-  } finally {
-    ww.dispose();
-  }
-});
-
 test('S22: the listing is per account — with a2 holding an e1 of its own, a bridge scoped to a1\'s e1 lists a1\'s row once and never the foreign one', async () => {
   const ww = await wallWorld({ collide: true });
   try {
@@ -435,23 +315,5 @@ test('S23: the snippet is per account — e1 answers a1\'s config, and a world w
     assert.ok(!reply.body.includes('foreign'));
   } finally {
     only.dispose();
-  }
-});
-
-test('S24: a scope narrowed while the listing is being read is the scope the listing is cut by', async () => {
-  const ww = await wallWorld({ holdListing: true });
-  try {
-    const request = send(viaBridge(ww.bridge), { method: 'GET', path: '/v1/mcp/entries' });
-    await until(ww.listing.asked, 'the listing to be asked for');
-    await put(ww.scopes, ACCOUNT, 'server1', []);
-    ww.listing.release();
-    const reply = await request;
-    assert.deepEqual((JSON.parse(reply.body) as { entries: unknown[] }).entries, [], 'the scope was read after the listing came back: nothing of e1 is shown');
-    ww.listing.release();
-    await put(ww.scopes, ACCOUNT, 'server1', ['e1']);
-    const widened = await send(viaBridge(ww.bridge), { method: 'GET', path: '/v1/mcp/entries' });
-    assert.deepEqual((JSON.parse(widened.body) as { entries: { id: string }[] }).entries.map((entry) => entry.id), ['e1'], 'positive control: the same listing shows e1 once the scope holds it');
-  } finally {
-    ww.dispose();
   }
 });

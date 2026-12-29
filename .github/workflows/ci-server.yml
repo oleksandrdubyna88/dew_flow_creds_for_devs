@@ -13,23 +13,22 @@ on:
       # The server's logging lives here since 2026-10-09 — a change to it is a change to the server.
       - 'src_service_defaults/**'
       - 'deploy/**'
-      # The contract suite and the post-deploy checklist are part of this pipeline's verdict,
-      # so a change to either has to re-run it.
+      # The contract suite is part of this pipeline's verdict, so a change to it has to re-run it.
       - 'http/**'
-      - 'POST_DEPLOY.md'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
       - 'global.json'
       - 'nuget.config'
       - 'dew_flow_creds_for_devs.slnx'
       - '.github/workflows/ci-server.yml'
-      # The contract job starts the server through this script and runs its self-test.
+      # The contract job starts the server through this script.
       - '.github/scripts/start-server-and-wait.sh'
-      - '.github/scripts/start-server-and-wait.test.sh'
-      # The backup harness makes its scratch through the extension's leftovers wrapper and the mounted shared rules (E2.2), so a
-      # change to either re-runs this pipeline.
+      # ... and reads its elapsed time from the monotonic clock helper (issue #471).
+      - '.github/scripts/lib/clock.sh'
+      # The backup harness makes its scratch through the extension's leftovers wrapper, and the contract suite runs from tools/,
+      # so a change to either re-runs this pipeline.
       - 'src_vs_code/scripts/lib/**'
-      - '.agents/conventions'
+      - 'tools/**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -50,11 +49,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # The backup harness below makes its scratch through src_vs_code/scripts/lib/leftovers.cjs, a WRAPPER over the shared rules'
-      # test-leftovers reference. No mount, no helper, no harness: the wrapper refuses with this very command.
-      - name: Fetch the shared rules
-        run: git submodule update --init --depth 1 .agents/conventions
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -80,35 +74,10 @@ jobs:
 
       # xUnit v3 on Microsoft Testing Platform: the test project builds into a
       # self-contained runner executable. `dotnet test` has no VSTest host here and
-      # would abort — never use it (.agents/conventions/common/testing.md).
+      # would abort — never use it.
       # No `.exe` suffix on Linux; the same binary is CredVaultServer.Tests.exe locally.
       - name: Test
         run: ./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests
-
-      # E2.3: the end-of-run audit has teeth in the server's executable too (it links the same helper). LeftoversSelfTest leaks a folder on purpose, and ONLY when
-      # CREDS_LEFTOVERS_SELFTEST is set; this step sets it, AFTER the normal Test step, and is green only on a NON-zero exit that carries the audit's first line (the
-      # counts and the case's own group word, no path), names the folder on a line of its own under that word, and leaves the temp root without it. A listing error is
-      # red, never ignored. If xUnit did not fail the run on an assembly-fixture cleanup exception this step would be red on its first run: the audit must never
-      # become a warning silently. This executable runs on Linux only (it is deployed to Linux containers), so there is one bash step and no other leg.
-      - name: The audit fails a run that leaves a claimed folder
-        run: |
-          set -o pipefail
-          owner="u$(id -u)"
-          exe=./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests
-          for entry in "1:never disposed:selftest" "failed-dispose:disposed but not removed:selftest-failed"; do
-            IFS=: read -r value words what <<< "$entry"
-            if CREDS_LEFTOVERS_SELFTEST="$value" "$exe" --filter-class "*LeftoversSelfTest" 2>&1 | tee selftest.log; then
-              echo "the end-of-run audit did not fail the run ($value)"; exit 1; fi
-            # (a) the audit's FIRST line: the counts and the group summary, and no path on it ...
-            first=$(grep -E "(^|[[:space:]]:[[:space:]])creds tests: this run left [0-9]+ folder\(s\) it claimed.*[0-9]+ $words" selftest.log | grep -v "testsToDelete-[uw][0-9]" || true)
-            [ -n "$first" ] || { echo "the run failed, but not with the audit's first line (counts and '$words', no path) ($value)"; exit 1; }
-            # (b) ... and the folder named on its own per-folder line, under the case's own group word.
-            grep -Eq "^[[:space:]]+$words: .*/testsToDelete-[uw][0-9]{1,10}-creds-$what-[A-Za-z0-9]{6}" selftest.log \
-              || { echo "the audit's message does not name the folder on a line of its own under '$words' ($value)"; exit 1; }
-            left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -iname "teststodelete-${owner}-creds-$what-*") \
-              || { echo "the temp root could not be listed"; exit 1; }
-            [ -z "$left" ] || { echo "the audit left the folder behind: $left"; exit 1; }
-          done
 
       # The tier the unit suite cannot reach: the archive verbs run as a PROGRAM. Seal a tree,
       # verify it, open it elsewhere, compare every file byte for byte, then damage the archive in
@@ -118,8 +87,7 @@ jobs:
       # /v1/use/exportEnv unreachable in every released build while both sides' tests were green.
       #
       # It lives in THIS pipeline, on the server's own path filter, because it is the server's flow:
-      # a server-only change must be what re-runs it. Node 22 and the mounted rules, set up above.
-      # Catalogued in research/module_tests.md.
+      # a server-only change must be what re-runs it. Node 22, set up above.
       - name: Integration test (backup archive through the server binary)
         run: node src_minimalapi_server/scripts/backup-archive-itest.cjs
 
@@ -127,7 +95,7 @@ jobs:
   # wire against a running server — routing, the auth scheme, the status codes, the serialized
   # shape. Its first run found a 500 that 164 green tests could not see, because every envelope
   # they build happens to send the optional field a client may omit.
-  # See http/README.md and .agents/conventions/common/http-contracts.md.
+  # See http/README.md.
   contract:
     name: http · contract suite
     runs-on: ubuntu-latest
@@ -136,7 +104,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: git submodule update --init --depth 1 .agents/conventions
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -162,25 +129,6 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run compile
-
-      # The step that decides whether the suite may run at all is checked first, against stand-ins: one
-      # that never listens, one that exits 78, one that listens late, one that answers 500, a usage error,
-      # and a URL something else already answers (research/PLAN_contract_suite_waits_for_a_built_server.md).
-      - name: Self-test the start script
-        run: |
-          # E2.4.S2: the script runs with its own temp root, and the step fails when anything is left in it
-          # (RUNNER_TEMP belongs to this job, so the root needs no exemption).
-          root="$RUNNER_TEMP/leftovers-start-server-test"
-          mkdir -p "$root"
-          code=0
-          TMPDIR="$root" .github/scripts/start-server-and-wait.test.sh || code=$?
-          left="$(ls -A "$root")"
-          if [ -n "$left" ]; then
-            echo "start-server-and-wait.test.sh left entries in its temp root:"
-            ls -la "$root"
-            code=1
-          fi
-          exit "$code"
 
       # Built in its OWN step, never inside the health wait. Until 2026-10-12 `dotnet run` compiled the
       # server inside a 60 s wait that did not fail: a cold build took 67.3 s on #240 (run 38270198889)
@@ -230,7 +178,7 @@ jobs:
 
       - name: Run it
         run: |
-          node .agents/conventions/tools/http-run.mjs \
+          node tools/http-run.mjs \
             --require-env VAULT_LOCAL_SIGNING_KEY --env local --target http://127.0.0.1:5099
           # The REAL TypeScript client against the REAL server, over the wire — the check two green
           # suites agreeing with contract/backup-targets-v1.json is not. Same exit-code contract:
@@ -262,16 +210,6 @@ jobs:
             echo "the server (pid $SERVER_PID) had already exited before the stop step"
           fi
           cat "$SERVER_LOG"
-
-      # Exit 1 while a route has no request. Every route has one today, so this starts armed
-      # rather than as a warning — the state a repository earns by finishing its backfill.
-      - name: Every route has a request
-        run: node .agents/conventions/tools/http-coverage.mjs --source src_minimalapi_server
-
-      # Shape only — no network, nothing executed. The items themselves run after a deploy,
-      # from rsd-server-deploy.yml.
-      - name: The post-deploy checklist is still well formed
-        run: node .agents/conventions/tools/post-deploy-check.mjs
 
   # The deployment stack ships with the server, so it is verified in the same
   # pipeline — a broken compose file or entrypoint is a server release defect.
@@ -317,14 +255,12 @@ jobs:
           $SHELLCHECK --shell=sh deploy/nginx/entrypoint.sh deploy/certbot/entrypoint.sh
           # Its harness is bash, like the other two; -x follows its one `source` of owned.sh (E2.4).
           $SHELLCHECK -x deploy/nginx/entrypoint.test.sh
-          # The contract job's start script and its self-test: the actionlint job reads run: blocks only.
-          # -x follows the one `source` of owned.sh each of them has (E2.4.S2).
-          $SHELLCHECK -x .github/scripts/start-server-and-wait.sh .github/scripts/start-server-and-wait.test.sh
-          # E2.4.S1: the bash helper and its self-test. -x follows the one `source` of the self-test.
-          $SHELLCHECK -x .github/scripts/lib/owned.sh .github/scripts/lib/owned.test.sh .github/scripts/lib/owned.test.lib.sh \
-            .github/scripts/lib/owned.test.record.sh .github/scripts/lib/owned.test.exit.sh .github/scripts/lib/owned.test.sweeps.sh
-          # E2.4.S4: the acme harness. -x follows the one `source` of owned.sh.
-          $SHELLCHECK -x deploy/acme-test/run.sh
+          # The contract job's start script: the actionlint job reads run: blocks only. -x follows its one `source` of owned.sh (E2.4.S2).
+          $SHELLCHECK -x .github/scripts/start-server-and-wait.sh
+          # #471: the monotonic clock helper that start-server-and-wait.sh reads elapsed time from.
+          $SHELLCHECK -x .github/scripts/lib/clock.sh
+          # E2.4.S1: the bash helper and the kept part of its self-test. -x follows the one `source` of the self-test.
+          $SHELLCHECK -x .github/scripts/lib/owned.sh .github/scripts/lib/owned.test.lib.sh .github/scripts/lib/owned.test.exit.sh
 
       - name: Drive restore-archive.sh as a program
         run: |

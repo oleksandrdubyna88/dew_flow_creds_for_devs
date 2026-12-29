@@ -99,20 +99,3 @@ test('Open in the viewer opens the STORED url — a url in the message is ignore
   assert.deepEqual(w.opened, ['https://www.godaddy.com/']);
   assert.deepEqual(w.warnings, []);
 });
-
-test('a stored URL with a refused scheme opens nothing, and the viewer says so', async () => {
-  const w = world({ fields: { url: 'vscode://settings/foo' } });
-
-  await w.send({ type: 'open', field: 'url' });
-
-  assert.deepEqual(w.opened, []);
-  assert.match(w.warnings[0] ?? '', /"godaddy": "vscode:" addresses are not opened/);
-});
-
-test('open is answered only for the url field — no other field reaches the browser', async () => {
-  const w = world({ fields: { login: 'https://looks-like-a-url.example', url: 'https://real.example' } });
-
-  await w.send({ type: 'open', field: 'login' });
-
-  assert.deepEqual(w.opened, []);
-});

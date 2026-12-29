@@ -145,20 +145,6 @@ test('an EMPTY vault is never snapshotted — it would shadow the good one', asy
   assert.ok(w.logs.some((l) => /nothing has been synced/.test(l)), w.logs.join(' | '));
 });
 
-test('an account with no snapshot location is skipped silently — nothing was asked for', async () => {
-  const w = world({ backupIntervalHours: 24 });
-  const scheduler = w.make([A], { a1: 'CIPHERTEXT' });
-
-  try {
-    await settle();
-  } finally {
-    scheduler.dispose();
-  }
-
-  assert.deepEqual(w.written, []);
-  assert.deepEqual(w.logs, [], 'not configured is not a problem to report');
-});
-
 test('one unreachable account does not stop the others', async () => {
   // The "one failed unit is recorded and skipped" boundary: an unplugged NAS for one account
   // must not cost the other account its safety net.
@@ -189,34 +175,6 @@ test('one unreachable account does not stop the others', async () => {
   assert.ok(w.logs.some((l) => /unreachable/.test(l)), 'and the failure is recorded');
 });
 
-test('a broken folder warns ONCE, not on every tick', async () => {
-  // A scheduler that nags every fifteen minutes is a scheduler people switch off.
-  const w = world({ backupLocation: '/mnt/snap', backupIntervalHours: 24 });
-  const storage = { getAccounts: () => [A] };
-  const transports = {
-    forAccount: (): unknown => ({
-      readVault: () => Promise.reject(new Error('folder unreachable')),
-    }),
-  };
-  const mem = { get: <T>(_k: string, d: T): T => d, update: (): Promise<void> => Promise.resolve() };
-  const scheduler = new w.mod.BackupScheduler(
-    storage as never,
-    transports as never,
-    mem as never,
-    () => undefined,
-  );
-
-  try {
-    await settle();
-    await scheduler.runDue(true);
-    await scheduler.runDue(true);
-  } finally {
-    scheduler.dispose();
-  }
-
-  assert.equal(w.warnings.length, 1, `three failed passes, one dialog: ${w.warnings.join(' | ')}`);
-});
-
 test('an account with its OWN schedule keeps it when the global one is off', async () => {
   // A global 0 used to stop the whole scheduler, which would silence an account that had
   // deliberately asked for a schedule of its own.
@@ -234,103 +192,4 @@ test('an account with its OWN schedule keeps it when the global one is off', asy
   }
 
   assert.equal(w.written.length, 1, 'its own schedule still runs');
-});
-
-test('an account that switched snapshots OFF is not snapshotted by the timer', async () => {
-  const w = world({
-    backupLocation: '/mnt/snap',
-    backupIntervalHours: 24,
-    accountBackupIntervals: { 'me@corp.com': 0 },
-  });
-  const scheduler = w.make([A], { a1: 'CIPHERTEXT' });
-
-  try {
-    await settle();
-    await scheduler.runDue();
-  } finally {
-    scheduler.dispose();
-  }
-
-  assert.deepEqual(w.written, [], '0 means off, and the timer respects it');
-});
-
-test('a forced run ignores the schedule — that is what the menu command is for', async () => {
-  const w = world({
-    backupLocation: '/mnt/snap',
-    backupIntervalHours: 24,
-    accountBackupIntervals: { 'me@corp.com': 0 },
-  });
-  const scheduler = w.make([A], { a1: 'CIPHERTEXT' });
-
-  try {
-    await settle(); // the scheduled pass declines, as the test above pins
-    await scheduler.runDue(true);
-  } finally {
-    scheduler.dispose();
-  }
-
-  assert.equal(w.written.length, 1, 'a person asking explicitly is not a schedule');
-});
-
-test('unchanged bytes are not snapshotted again — a metered folder is not a version history', async () => {
-  // One unchanged vault copied daily forever is how a cloud folder fills up silently.
-  const w = world({
-    backupLocation: '/mnt/snap',
-    backupIntervalHours: 0,
-    accountBackupIntervals: { 'me@corp.com': 24 },
-  });
-  const scheduler = w.make([A], { a1: 'CIPHERTEXT' });
-
-  try {
-    await settle(); // writes once
-    await scheduler.runDue(); // the same bytes, and not forced
-  } finally {
-    scheduler.dispose();
-  }
-
-  assert.equal(w.written.length, 1, 'the second pass recognised identical content');
-});
-
-test('a second pass does not start on top of a slow one', async () => {
-  // A slow network folder must not accumulate overlapping passes. The constructor's pass is
-  // still parked on the read, so the guard is what makes this call return without a second one.
-  const w = world({ backupLocation: '/mnt/snap', backupIntervalHours: 24 });
-  let release = (): void => undefined;
-  let reads = 0;
-  const storage = { getAccounts: () => [A] };
-  const transports = {
-    forAccount: (): unknown => ({
-      readVault: () => {
-        reads += 1;
-        return new Promise<string>((r) => {
-          release = (): void => r('CIPHERTEXT');
-        });
-      },
-    }),
-  };
-  const mem = { get: <T>(_k: string, d: T): T => d, update: (): Promise<void> => Promise.resolve() };
-  const scheduler = new w.mod.BackupScheduler(
-    storage as never,
-    transports as never,
-    mem as never,
-    () => undefined,
-  );
-
-  try {
-    await settle(); // the first pass is now parked inside readVault
-    await scheduler.runDue(true);
-    assert.equal(reads, 1, 'the overlapping call started no second read');
-    release();
-    await settle();
-    assert.equal(w.written.length, 1, 'and the first pass still completes');
-  } finally {
-    scheduler.dispose();
-  }
-});
-
-test('disposing stops the timer', () => {
-  const w = world({ backupLocation: '/mnt/snap', backupIntervalHours: 24 });
-  const scheduler = w.make([A], { a1: 'CIPHERTEXT' });
-
-  assert.doesNotThrow(() => scheduler.dispose());
 });

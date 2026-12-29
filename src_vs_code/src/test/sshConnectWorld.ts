@@ -40,6 +40,9 @@ export interface Terminal {
   env?: Record<string, string>;
   /** The `color` the terminal was created with; the property is absent when the options carried none. */
   color?: { id: string };
+  /** A session terminal's own process (S3): present only when the terminal was created with a `shellPath`. */
+  shellPath?: string;
+  shellArgs?: readonly string[];
   disposed: boolean;
   exitStatus?: unknown;
 }
@@ -106,6 +109,8 @@ export interface Parts {
   duringHostKey?: () => void;
   /** Runs while a refusal's modal is open, before the person's button is read (E4.S4). */
   duringRefusal?: () => void;
+  /** What the refusal's modal answers, when the person has not pressed anything yet: a promise a test settles itself. Absent = answered at once. */
+  refusalAnswer?: Promise<string | undefined>;
   /** Runs while the distribution is asked to translate a path — the last await before a late refusal (E4.S4). */
   duringTranslate?: () => void;
   /** More of the `vscode` stub, merged over the connect path's own (a test that loads a command module needs `workspace`). */
@@ -276,9 +281,10 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
   return {
     window: {
       terminals: w.existing,
-      createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string } }): Terminal => {
+      createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string }; shellPath?: string; shellArgs?: readonly string[] }): Terminal => {
         throwsAt(parts, 'createTerminal');
         const t: Terminal = { name: o.name, env: o.env, sent: [], disposed: false, ...('color' in o ? { color: o.color } : {}) };
+        Object.assign(t, ownProcess(parts, o));
         Object.assign(t, {
           show: (): void => undefined,
           sendText: (line: string): void => {
@@ -303,6 +309,9 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
         // The client can leave while the modal sits open; the person's button is read after that.
         parts.duringRefusal?.();
         // `chooseButton` presses the offered button, so the remedy-and-retry path is drivable.
+        if (parts.refusalAnswer !== undefined) {
+          return parts.refusalAnswer;
+        }
         return Promise.resolve(parts.chooseButton === true ? labels[0] : undefined);
       },
       showErrorMessage: (m: string): Promise<undefined> => {
@@ -323,6 +332,11 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
       },
     },
   };
+}
+
+/** A session terminal's own process (`shellPath` and `shellArgs`), recorded only under `realTerminal` and only when the options carry an argv. */
+function ownProcess(parts: Parts, o: { shellPath?: string; shellArgs?: readonly string[] }): Partial<Terminal> {
+  return parts.realTerminal === true && o.shellArgs !== undefined ? { shellPath: o.shellPath, shellArgs: o.shellArgs } : {};
 }
 
 /** Throws the world's `terminalFault` when it names `at` — and only under `realTerminal`, which no older test sets with a fault. */

@@ -1,6 +1,6 @@
 import * as childProcess from 'node:child_process';
-import * as path from 'node:path';
 import { killChild } from './childKill';
+import { system32Tool } from './programLookup';
 import { withTimeout } from './withTimeout';
 import { wslPathArgv } from './wslMcpInstall';
 import { SOCKET_ALIVE, parseDistros, socketAliveArgv } from './wslRelay';
@@ -34,11 +34,12 @@ import { SOCKET_ALIVE, parseDistros, socketAliveArgv } from './wslRelay';
  * machine with no `wsl.exe` in System32 has no WSL, and pointing `spawn` at a path that is not there
  * produces an `error` event, which every caller in this module already answers with "it said
  * nothing". `SystemRoot` is read rather than hard-coded, and `windir` after it, because a Windows
- * that is not on C: is unusual and not impossible.</p>
+ * that is not on C: is unusual and not impossible. The root is taken from the environment only when it names a drive or a
+ * share (`system32Tool`, the one road for a System32 program; re-check of 2026-12-06, finding L12): a `SystemRoot` of `\tools` or an
+ * empty one is ignored, so it can never make the launcher a path that depends on the current folder or drive.</p>
  */
 export function wslBinary(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.SystemRoot ?? env.windir ?? 'C:\\Windows';
-  return path.win32.join(root, 'System32', 'wsl.exe');
+  return system32Tool('wsl', 'win32', env);
 }
 
 /** Text out of a WSL child, with whatever it wrote to stdin first. Empty when it could not run. */
@@ -86,10 +87,32 @@ export function runWslRaw(args: readonly string[]): Promise<Buffer> {
  * a hang test that could only run on a Windows machine with WSL installed is a test that never
  * runs. Both defaults below are the real thing.</p>
  */
-export type WslSpawner = (args: readonly string[]) => childProcess.ChildProcess;
+export type WslSpawner = (args: readonly string[], io?: WslStepIo) => childProcess.ChildProcess;
 
-const spawnWsl: WslSpawner = (args) =>
-  childProcess.spawn(wslBinary(), [...args], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+/**
+ * What a step hands its child besides argv (E2.1 of `PLAN_creds_cli_reachable_from_every_caller_E2.md`).
+ *
+ * <p>`input` goes to stdin and stdin is then closed: it is how data reaches a program inside a distribution without
+ * ever being part of a command line (the WSL pointer write). `withoutWslenv` spawns with the extension host's
+ * environment minus `WSLENV`, so no Windows variable crosses into the distribution — the probes of the CLI setup must
+ * start `creds` as a client inside the distribution would, which inherits nothing from the editor.</p>
+ */
+export interface WslStepIo {
+  readonly input?: string;
+  readonly withoutWslenv?: boolean;
+}
+
+/** The host's environment with `WSLENV` taken out: a new object, the host's own left as it is. */
+export function withoutWslenv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'WSLENV'));
+}
+
+const spawnWsl: WslSpawner = (args, io = {}) =>
+  childProcess.spawn(wslBinary(), [...args], {
+    stdio: [io.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    ...(io.withoutWslenv === true ? { env: withoutWslenv(process.env) } : {}),
+  });
 
 /**
  * `runWsl` with a deadline, and a child that is actually killed when the deadline passes.
@@ -139,7 +162,31 @@ export async function runWslOutcome(
     : { kind: 'exited', code: outcome.code, stdout: outcome.bytes.toString('utf8') };
 }
 
-type ByteOutcome = { kind: 'timeout' } | { kind: 'exited'; code: number | null; bytes: Buffer };
+type ByteOutcome = { kind: 'timeout' } | { kind: 'exited'; code: number | null; bytes: Buffer; errBytes: Buffer };
+
+/** How a bounded step ended, stderr kept — the CLI setup names what a program inside the distribution said. */
+export type WslStepOutcome = { kind: 'timeout' } | { kind: 'exited'; code: number | null; stdout: string; stderr: string };
+
+/**
+ * The bounded run with stdin and stderr (E2.1): the same spawn, deadline, tree kill and output cap as
+ * `runWslOutcome`, through the same core — one launcher, widened, not a second one beside it.
+ */
+export async function runWslStep(
+  args: readonly string[],
+  ms: number,
+  io: WslStepIo = {},
+  spawn: WslSpawner = spawnWsl,
+): Promise<WslStepOutcome> {
+  const outcome = await runWslBytes(args, ms, spawn, io);
+  return outcome.kind === 'timeout'
+    ? outcome
+    : {
+        kind: 'exited',
+        code: outcome.code,
+        stdout: outcome.bytes.toString('utf8'),
+        stderr: outcome.errBytes.toString('utf8'),
+      };
+}
 
 /**
  * How much of a child's stdout is kept — the rest is read and dropped (code round, finding 2).
@@ -151,9 +198,29 @@ type ByteOutcome = { kind: 'timeout' } | { kind: 'exited'; code: number | null; 
 export const OUTPUT_CAP_BYTES = 64 * 1024;
 
 /** The one bounded spawn under both readings: text (above) and the UTF-16 a listing answers in (below). */
-async function runWslBytes(args: readonly string[], ms: number, spawn: WslSpawner): Promise<ByteOutcome> {
-  const child = spawn(args);
-  const answered = await withTimeout(collect(child), ms);
+async function runWslBytes(
+  args: readonly string[],
+  ms: number,
+  spawn: WslSpawner,
+  io: WslStepIo = {},
+): Promise<ByteOutcome> {
+  const child = spawn(args, io);
+  const answered = withTimeout(collect(child), ms);
+  feed(child, io.input);
+  return finish(child, await answered);
+}
+
+/** Write the step's input and close stdin; a step with none got no stdin pipe. */
+function feed(child: childProcess.ChildProcess, input: string | undefined): void {
+  if (input === undefined || child.stdin === null) {
+    return;
+  }
+  // A child that exits before reading closes the pipe: EPIPE is its answer, read from its exit, not a crash here.
+  child.stdin.on('error', () => undefined);
+  child.stdin.end(input);
+}
+
+function finish(child: childProcess.ChildProcess, answered: ByteOutcome | undefined): ByteOutcome {
   if (answered === undefined) {
     killChild(child, { tree: true });
     return { kind: 'timeout' };
@@ -170,19 +237,26 @@ async function runWslBytes(args: readonly string[], ms: number, spawn: WslSpawne
  */
 function collect(child: childProcess.ChildProcess): Promise<ByteOutcome> {
   return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let kept = 0;
-    child.stdout?.on('data', (chunk: Buffer | string) => {
-      const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
-      const room = OUTPUT_CAP_BYTES - kept;
-      if (room > 0) {
-        chunks.push(bytes.subarray(0, room));
-        kept += Math.min(room, bytes.length);
-      }
-    });
-    child.on('error', () => resolve({ kind: 'exited', code: null, bytes: Buffer.alloc(0) }));
-    child.on('close', (code: number | null) => resolve({ kind: 'exited', code, bytes: Buffer.concat(chunks) }));
+    const out = cappedSink(child.stdout);
+    const err = cappedSink(child.stderr);
+    child.on('error', () => resolve({ kind: 'exited', code: null, bytes: Buffer.alloc(0), errBytes: Buffer.alloc(0) }));
+    child.on('close', (code: number | null) => resolve({ kind: 'exited', code, bytes: out(), errBytes: err() }));
   });
+}
+
+/** Read a stream to its end, keeping the first `OUTPUT_CAP_BYTES` — the rest is read and dropped, so the child never blocks. */
+function cappedSink(stream: NodeJS.ReadableStream | null | undefined): () => Buffer {
+  const chunks: Buffer[] = [];
+  let kept = 0;
+  stream?.on('data', (chunk: Buffer | string) => {
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+    const room = OUTPUT_CAP_BYTES - kept;
+    if (room > 0) {
+      chunks.push(bytes.subarray(0, room));
+      kept += Math.min(room, bytes.length);
+    }
+  });
+  return () => Buffer.concat(chunks);
 }
 
 /** How long listing the running distributions may take. */
@@ -211,6 +285,11 @@ export type RunningList = { kind: 'listed'; distros: string[] } | { kind: 'faile
  */
 export async function listRunning(ms: number = LIST_TIMEOUT_MS, spawn: WslSpawner = spawnWsl): Promise<RunningList> {
   return listingOf(await runWslBytes(['-l', '--running', '-q'], ms, spawn));
+}
+
+/** Every installed distribution, bounded the same way (E2.6's pick): a hang or a failure is `failed`, not "none". */
+export async function listInstalled(ms: number = LIST_TIMEOUT_MS, spawn: WslSpawner = spawnWsl): Promise<RunningList> {
+  return listingOf(await runWslBytes(['-l', '-q'], ms, spawn));
 }
 
 function listingOf(outcome: ByteOutcome): RunningList {
@@ -243,7 +322,8 @@ export async function translateWindowsPath(
   return onlyAbsolutePath(await runWslBounded(wslPathArgv(distro, windowsPath), ms, spawn));
 }
 
-function onlyAbsolutePath(text: string): string {
+/** One absolute POSIX line or `''` — the parse `translateWindowsPath` applies, shared with the CLI setup (E2.3). */
+export function onlyAbsolutePath(text: string): string {
   const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
   const only = lines.length === 1 ? lines[0] : '';
   return only.startsWith('/') ? only : '';

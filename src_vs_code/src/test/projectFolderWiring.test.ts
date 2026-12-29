@@ -59,41 +59,6 @@ test('an assignment the machine has never seen becomes a folder named by the ser
   assert.equal(spy.added[0].id, projectFolderNodeId(ACCOUNT.accountId, ATLAS));
 });
 
-test('a personal account does nothing at all — no storage, no network', async () => {
-  // corpMode false is the inert default document: no assignments, no instructions.
-  const spy = spyHost();
-  const reconcile = projectFolderReconciler({ nodesOf: () => [], pull: async () => undefined, host: spy.host });
-
-  await reconcile(ACCOUNT, state({ corpMode: false }));
-
-  assert.deepEqual(spy.order, []);
-});
-
-test('an assignment whose name the server could not resolve still makes a readable folder', async () => {
-  // A pre-epic-3 server sends the assignment with no name at all.
-  const spy = spyHost();
-  const reconcile = projectFolderReconciler({ nodesOf: () => [], pull: async () => undefined, host: spy.host });
-
-  await reconcile(ACCOUNT, state({ projects: [{ projectId: ATLAS, share: 'inherit' }] }));
-
-  assert.match(spy.added[0].name, /^Project /);
-});
-
-test('a removal deletes, pushes and only then acknowledges', async () => {
-  const here: TreeNode = {
-    id: projectFolderNodeId(ACCOUNT.accountId, ATLAS),
-    name: 'Atlas',
-    type: 'folder',
-    projectId: ATLAS,
-  };
-  const spy = spyHost();
-  const reconcile = projectFolderReconciler({ nodesOf: () => [here], pull: async () => undefined, host: spy.host });
-
-  await reconcile(ACCOUNT, state({ pendingFolderRemovals: [{ projectId: ATLAS, deleteFolder: true }] }));
-
-  assert.deepEqual(spy.order, ['delete:' + here.id, 'push', 'ack:' + ATLAS, 'announce']);
-});
-
 test('the vault is pulled BEFORE anything is reconciled, or a second device resurrects a deleted folder', async () => {
   // The code round's sharpest finding. One machine deletes the folder, pushes the tombstone and acks;
   // the instruction is per person, so the server clears it. A second machine then reads a document

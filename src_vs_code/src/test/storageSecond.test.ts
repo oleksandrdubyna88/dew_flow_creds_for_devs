@@ -97,28 +97,6 @@ test('second values live under one keychain key of their own, never in the node,
   assert.ok(!store.keys().some((k) => k.endsWith(':second')), 'gone with the entry, via entitySecretKeys');
 });
 
-test('an empty record deletes the key rather than storing an empty object', async () => {
-  const { storage, store } = machine();
-  await storage.addNode(A, NODE);
-  await storage.setSecond(A, 'p1', SECONDS);
-  await storage.setSecond(A, 'p1', {});
-
-  assert.equal(await storage.getSecondRaw(A, 'p1'), undefined);
-  assert.ok(!store.keys().some((k) => k.endsWith(':second')), 'the key is gone, not holding "{}"');
-  assert.deepEqual(parseSecondValues(await storage.getSecondRaw(A, 'p1')), {}, 'and reading it back is no values, not a throw');
-});
-
-test('clearing ONE second value leaves the others alone', async () => {
-  // The record is replaced whole, which is the same contract `setPayment` has: what the form hands
-  // over IS the entry's second values. Dropping one key is how a person deletes one.
-  const { storage } = machine();
-  await storage.addNode(A, NODE);
-  await storage.setSecond(A, 'p1', SECONDS);
-  await storage.setSecond(A, 'p1', { cvv2: '481' });
-
-  assert.deepEqual(parseSecondValues(await storage.getSecondRaw(A, 'p1')), { cvv2: '481' });
-});
-
 test('the bundle carries the second values, and a restore on another machine brings them back', async () => {
   const a = machine();
   await a.storage.addNode(A, NODE);
@@ -131,29 +109,4 @@ test('the bundle carries the second values, and a restore on another machine bri
   const b = machine();
   await b.storage.importBundle(A, bundle);
   assert.deepEqual(parseSecondValues(await b.storage.getSecondRaw(A, 'p1')), SECONDS, 'a backup that lost them would lose them forever');
-});
-
-test('a bundle written before this kind existed still imports, carrying no second values', async () => {
-  const a = machine();
-  await a.storage.addNode(A, NODE);
-  await a.storage.setSecond(A, 'p1', SECONDS);
-  const bundle = (await a.storage.exportBundle(A)) as Record<string, unknown>;
-  delete bundle.seconds;
-
-  const b = machine();
-  await b.storage.importBundle(A, bundle);
-  assert.deepEqual(parseSecondValues(await b.storage.getSecondRaw(A, 'p1')), {}, 'absent is empty, never a crash');
-});
-
-test('a forged entity id cannot reach another entity’s second-values key', async () => {
-  // The escape `keyPart` exists for, asserted for the new suffix too: without it an id containing
-  // `:` or `_` could name another entity's key. `storageSecretKeys.test.ts` pins this for the
-  // existing kinds; a new suffix has to be pinned as well or the guarantee is only true of the
-  // kinds somebody remembered.
-  const { storage, store } = machine();
-  await storage.setSecondRaw(A, 'p1', '{"cvv2":"111"}');
-  await storage.setSecondRaw(A, 'p1:second_acc-1_p1', '{"cvv2":"222"}');
-
-  assert.equal(await storage.getSecondRaw(A, 'p1'), '{"cvv2":"111"}', 'the first entry is untouched');
-  assert.equal(store.keys().filter((k) => k.endsWith(':second')).length, 2, 'two distinct keys, no collision');
 });

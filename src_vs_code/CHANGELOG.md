@@ -6,6 +6,312 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing
+
+- **`start` takes `greet: true`** (with `sessionId` only). A NEW conversation started with `--session-id` gets the fixed first message `Hello`;
+  Claude Code saves the conversation once it has read that message, so a later `--resume` of that id finds it even when nobody typed in the
+  session. The answer confirms the launch, not that Claude read the message. The `--resume` command never
+  gets it, the word is a constant (no text of the caller reaches the command), and the consent dialog names it. Needs `creds-mcp` 0.15.0.
+
+### Fixed — a session started with `start` finds `claude`; an update replaces a running program
+
+- **`claude` runs through your login shell on the host** (through `sh` for a csh or tcsh account, which cannot take the two flags). A new tmux session started with `start` ran `claude` in a shell that reads no
+  `~/.profile`, so a Claude Code installed in `~/.local/bin` (its default) was not found and the tab closed at once. A login file that replaces
+  the shell, such as an unguarded `exec tmux`, now runs in front of `claude`.
+- **An update installs while the old program runs.** On Windows a running `creds-mcp.exe` or `creds.exe` could not be overwritten and the update
+  did not happen. The old file is now renamed aside, the new one takes its place, you are told to restart the program that runs it, and the old file
+  is removed once nothing holds it. An old copy is never put back over a program that another window has installed meanwhile.
+
+### Added — `start` can name and resume a conversation; an agent can end a session
+
+- **`start` takes `name`, `sessionId` and `resumeIfSaved`.** `name` is the name Claude Code shows for the conversation (`--name`), `sessionId`
+  is the id a new conversation gets (`--session-id`, not together with `resume`), and `resumeIfSaved: true` resumes that id when it was saved and
+  otherwise starts a new conversation with it. Needs `creds-mcp` 0.14.0.
+- **`creds_end_session`.** Ends one tmux session on the host of an SSH entry (`tmux kill-session`): every program in it stops. No terminal opens; your
+  consent setting for the entry applies and the dialog names the session. The answer says `ended`, `not_there`, `declined`, `unreachable` or
+  `failed`. It forwards neither your SSH agent nor the entry's ports. Needs `creds-mcp` 0.14.0.
+
+### Changed — the title of a session terminal
+
+- A terminal that attaches a tmux session is titled `Creds SSH: <entry> [<session>]`, without the folder of the entry. Connect tabs keep the folder.
+
+## [1.28.0] — 2026-12-12 — Added — `creds_open_terminal` attaches a tmux session, with ssh as the terminal's process; `creds` inside WSL is set up by Set Up in WSL…; Changed — the green arrow on a Terminal folder opens a picker, Run in Folder…; Fixed — security: a typed line, a secret reference or a program lookup can no longer be broken out of by an entry field
+
+### Added — an agent can open a terminal that attaches a tmux session, in the window that asked
+
+- **`creds_open_terminal` takes `session`.** Give a tmux session name (1 to 64 ASCII letters A-Z a-z, digits, `_` or `-`, and the name cannot start with `-`; a name in another alphabet is refused) and the terminal that opens
+  runs ssh itself and attaches that session on the host: it creates the session when the host has none, or, with
+  `sessionMode: "attach-only"`, only attaches. Because ssh is the terminal's own process, the tab closes when ssh ends and a call after that
+  opens a new one; a call while the tab is still open shows that tab and opens nothing, but only while the entry's host, login and port are the ones the tab was opened with: after one of them is edited, a new tab opens and the old one stays. The consent dialog names the session. The answer
+  says `opened`, `session`, `sessionMode`, `reused`, `terminal` (the last part of the tab's title, `<entry> [<session>]`, without the folder) and `window` (the process id and remote kind of the
+  window that opened it). `opened` means the editor created the terminal; it does not mean that ssh started or connected or that tmux attached, and a launch failure shows in that terminal. A call without `session` is exactly what it was.
+- **The window that asked.** The extension sets `CREDS_WINDOW` in its window's terminals, and `creds-mcp` asks that window first for a call
+  with `session` (in WSL the Linux half passes it on as `--window`). It works for an agent started in an integrated terminal opened after the
+  update; an agent started from a panel or a desktop app has no number and gets the order it always had. It chooses which window is asked first,
+  never what is allowed.
+- **Older windows.** A window that predates this ignores `session` and opens a plain shell. `creds-mcp` now says so instead of telling the agent
+  that a tmux session is open; update the extension and close that terminal.
+- The help article *What an agent can and cannot do* has the new bullets in all five languages.
+- **`start`: a new session starts Claude Code.** `creds_open_terminal` also takes `start`, with `session` and `create-or-attach` only:
+  `{ "program": "claude", "resume": "<session id>", "folder": "/absolute/path" }`. A NEW session runs
+  `tmux new-session -A -s <name> -c '<folder>' -- claude [--resume <id>]`; an existing session is only attached and nothing is started. `program`
+  must be `claude`, `resume` an id of 8-4-4-4-12 hexadecimal digits, `folder` an absolute path of ASCII letters, digits, spaces and `/ . _ - + @`
+  (no quote, `$`, `#` or backslash, so no shell or tmux can read more into it). The consent dialog says that a new session starts Claude Code, and the
+  answer echoes `start`. A window older than this opens the session without Claude Code, and `creds-mcp` says so. If `claude` is not installed on
+  the host, the new session ends at once and the tab closes.
+
+### Added
+
+- **`creds` works inside WSL without a symlink, a variable or a hand-typed line** (#159, #196). After Install `creds`,
+  on Windows with WSL, the extension asks *Also make creds work inside WSL?*; the Install menu of an installed `creds`
+  gains **Set Up in WSL…**. For each picked distribution (a Remote-WSL window's own is ticked already) it installs the
+  Linux `creds`, asks that distribution's `wslpath` for the Windows `creds.exe`, and writes the pointer file
+  `~/.config/creds/windows-binary` — at `$XDG_CONFIG_HOME/creds/windows-binary` when a login shell sets an absolute
+  `XDG_CONFIG_HOME`, with the `~/.config` copy for a program started without it — replaced whole, mode 0600, through programs
+  started with arguments and a time limit, never a shell line. It then checks as an agent inside WSL would start
+  `creds` — a login shell, no override, no path handed over — and says per distribution what works or what to fix.
+  **`creds` inside WSL needs the next CLI release.** The newest published `creds` (0.6.1) does not read the pointer yet, so
+  after this update Set Up in WSL… installs that `creds`, writes the pointer and says in its report that the installed `creds` does not read it;
+  nothing that worked before changes (the pointer is a file the old `creds` never opens), and the same report says to run Set Up in WSL… again after
+  the next `creds` release (0.7.0, not out yet). A Linux `creds` too old to read the pointer is named; the pointer is written anyway. Remove `creds` offers to take
+  the Linux half and the pointer out of each distribution it set up, and keeps both where another installation has
+  rewritten the pointer since or where the pointer is there but cannot be read; **Remove from WSL…** in the Install
+  menu asks again while any distribution is set up. Help: *The creds terminal CLI inside WSL*, in five languages.
+
+### Fixed
+
+- **Security review of 2026-12-06: six ways a synced or shared entry could run a command, closed.** Each was measured before it was fixed.
+  - **A `!` in a key path ran a command in the typed `ssh` line.** The line was typed into an interactive shell, where `!` is history expansion even inside double quotes (`ssh -i "a!#;curl …|sh;#"` ran the `curl` in bash). A word of the line is now bare or double-quoted only when it holds letters, digits and `. _ : @ / = + , % -` (a path also a space and `~`); anything else is one single-quoted word, which no shell reads anything into. The same rule covers the pin file, the jump value, the forwards and the destination, so a login or a bind address with `$`, `*`, `[` or `;` is quoted too: a bracketed IPv6 destination now appears as `'deploy@[2001:db8::1]'`, and a Windows key path read by a Windows client from WSL as `-i 'C:\…'`. A jump host whose login holds `$` or a backslash is refused ("its login holds …"); the destination's own login may still hold them.
+  - **A script variable could set `PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PATH` or `LD_PRELOAD`.** A variable of a script, or an env binding, with such a name made every program started after it run what its writer chose, under an approval of the body alone. A script row now reaches the environment only when it is enabled, its name is a plain identifier, no start-up variable uses it, and the body's text holds `${NAME}` (a comment or a string counts too); one list of reserved names serves the scripts and the env bindings (a binding with such a name is withheld with its reason). What a person approves for a script is now the body, its language and the names of the variables that reach the environment (never a value), and for a terminal entry that records a system, that system, so a synced change of any of them asks again. A script that has no variable and no language keeps its approval; every other script, and every entry with a *Runs on*, asks once more.
+  - **A secret read by *Run with Secrets* could break out of its argument.** A reference written inside double quotes (`"Bearer creds://…"`) became `"Bearer "$X""`, so a value with a space, `;` or `*` was split or globbed by the shell; it is now `"Bearer ${X}"`; a reference inside single quotes, a here-document, backticks, `$'…'` or `$(( … ))` is refused (see below). A command whose shell is cmd.exe is refused when its line holds a reference, because cmd expands `%X%` before it parses the line (`x&calc.exe&rem ` ran a program): set *Runs on* to Windows, or use PowerShell. PowerShell passes an argument that holds a double quote (or a space and a final backslash) as several, in Windows PowerShell 5.1 and in 7 before 7.3, and a profile can set the old mode back in a newer one, so a run whose value holds one is refused with the reason for every PowerShell (see *Every PowerShell is read as the old one* below).
+  - **A composed line in a WSL window is typed into `/bin/sh`**, not into whatever the default profile is (fish, nushell, csh).
+  - **Second review round (eight threads).** A WSL chain that holds an ssh step and any other step is refused, so a local bash step is never typed into `/bin/sh` under an approval written for another shell. A binding is judged by its own field when it is written, and reported written only when it was. The activation sweep reads the stored entries' bindings, so a `FOO_URL` an earlier build wrote for a password goes. *Copy Command* on an ssh entry copies the ssh line alone, never the approval text. A `case` statement or a `)` inside `${…}` in a `$( )` with a reference is refused. The command and its arguments are joined first and judged and rewritten as the one line the shell gets. A line that starts more than one program is refused for a secret with cmd syntax.
+  - **Third review round (nineteen more threads).**
+    - **Reading a script's references.** `cat <<< hello` no longer swallows the next command as a here-document body; a delimiter with quotes inside the word (`<<E"OF"`) ends where bash ends it; `a\ #b` keeps its `#b` in the word, so a reference after it is read; `$((1+2))` no longer refuses a reference written elsewhere (one inside the arithmetic still is); a very long `$( … )` with no closing brace is scanned once, not once per character.
+    - **Which values are judged.** The double-quote and `.cmd` checks look only at the references that stand in the line that runs, never at a disabled row; a PowerShell-language script is judged by its interpreter (`pwsh`), not by the shell the window pins, and so is one run by the Remote Bridge on this computer; `cmd.exe` itself is refused a secret with cmd syntax whatever its path (it re-reads its arguments); a PowerShell call operator before one static program path (`& "C:\Program Files\x\tool.exe"`) names that program.
+    - **cmd.exe as the default profile.** The refusal now sits on the local road only: a linked entry runs over ssh (a POSIX shell reads it), and a command with no reference says "no reference" as it does anywhere.
+    - **The activation sweep ran before the sealed tree could be opened**, so an account with a sealed slot read as empty with a cached fault. It now runs after `storage.init()`. A stored binding under a key this build does not know is ignored by it.
+    - **A failed `chmod` left the old tool replaced.** The update copies the new file beside the old one, makes it executable and renames it into place; the old install stays, and its recorded version with it, when any step fails.
+    - **The folder picker shows what Run approves.** A local line is shown with the system it is approved for (`--- creds: runs on: Windows`); what is typed is still the line alone.
+    - **Help and wording.** A script variable reaches the environment when `${NAME}` appears anywhere in the body, a comment or a string included (five languages); the entries above no longer promise that a reference in single quotes is read, that a PowerShell version is checked, or that a `PATH` which lists the working folder is never searched.
+  - **Fourth review round (thirteen more threads).**
+    - **A quoted program name hid its real name from the `.exe` check (security).** `& 'C:\Tools\good.exe''.cmd' creds://…` names `C:\Tools\good.exe'.cmd` (PowerShell reads two apostrophes in a single-quoted word as one), but the check took the text up to the first closing quote for the name, saw an `.exe`, and let a secret holding `&` reach a `.cmd`, which Windows runs through cmd.exe. The program word is now read by PowerShell's own quoting rules (a doubled quote of either kind, the curly quotes too, one module: `powerShellProgram.ts`), and a name it cannot read exactly is refused with its own sentence: an expansion (`$`), a backtick, two different quote characters side by side, a quote joined to more text, an unterminated quote, a bare word holding `; & | ( ) { } , @` or a quote, a computed target. A plain `& 'C:\Tools\good.exe' …` and `'it''s.exe'` stay allowed. A `;`, `|` or `&` INSIDE a quoted argument (`--label 'a;b'`) is data and no longer counts as a second program; outside quotes, in `"$( … )"`, in a here-string or after a quote that never closes it still does.
+    - **A comment or a `--%` line could hide a second command from the same check (security).** The scan of what follows a PowerShell program took the apostrophe of a `#` comment (`tool.exe # '` then a line `npm.cmd x creds://… # '`) or of the rest of a `--%` line as an opening quote and skipped the line break and the second command with it. Now any line break anywhere in the line (CR, LF, NEL, LS, PS) is refused as another program, `--%` and `<#` outside quotes are refused as not followed, and a `#` that starts a comment ends the scan, so what follows it opens no quote.
+    - **Reading a script's references.** A `#` right after the `)` of a group or a `case` pattern starts a comment (an apostrophe in it no longer opens a quote), and after the `)` of `$( )`, `a=( )` or `<( )` it is a character; a here-document declared before a multi-line `"$( … )"` takes its body after the line, not from the first newline inside the substitution; a backslash and newline inside a here-document delimiter is a line continuation (`<<E\` + `OF` is `EOF`); and a reference is looked for only where the text starts the way every reference does (thousands of references over a long text cost millions of comparisons).
+    - **Which references stand in a line or a script.** A disabled reference that is the start of an active one (`…/db/password` and `…/db/password/archive/password`) is no longer judged for the line, and a PowerShell line, a PowerShell or JavaScript script is no longer rewritten with the shorter reference eating the start of the longer (another secret's value plus `/archive/password` went to the program): the judgement and every rewrite use one longest-match rule. A disabled variable of a PowerShell script is no longer judged against the argument rules, in Run with Secrets and on the bridge's laptop road.
+    - **A Windows window that has not said which shell it uses.** An empty `vscode.env.shell` was read as PowerShell (`$env:NAME`) but started by cmd.exe, so the program got the literal text. A line with a reference is now refused with a sentence (open a terminal and run again, or set "Runs on" to Windows); a line with no reference runs as before.
+    - **An update's rename no longer deletes the working tool first.** The editor's `rename` with overwrite deletes the target before it renames, so a failed rename lost the install; the new file is renamed over the old one with the file system's own rename.
+    - **Tests.** The install test checks execute bits only where Windows keeps them; the quoting test tells one empty argument from none.
+  - **On Windows, a line word with a space that ends in a backslash** (`C:\my keys\`) is refused: PowerShell 5.1 does not double the backslash, and ssh read the closing quote as part of the word.
+  - **A program started by name on Windows is no longer looked for in the working folder first** (CWE-426). Every child that `runBounded` starts without a shell (`git` with a repository as its working folder, `psql`, `mysql`, `sqlcmd` with a password in their environment, `ssh-keyscan`) is now started by its absolute path out of the absolute folders of `PATH`, never a `git.exe` or `psql.exe` found only because it lies in the folder the child is run in (a relative entry such as `.` is skipped; a `PATH` that lists that folder by an absolute path is the person's own choice and is honoured).
+  - **The archive of a downloaded tool is unpacked by the system's own `tar`**, by its absolute path (`System32` on Windows, `/usr/bin` or `/bin` elsewhere), never a `tar` found earlier on `PATH`; the file mode is set by Node itself.
+  - **A changed *Runs on* alone asks again on every road that runs a line.** Run All in Folder, a dependency chain step, a VPN launcher, the agent's terminal job on the laptop road and an SSH-linked entry approved the line alone, so a synced change of the recorded system (which picks the shell that reads the line) was not noticed. They now approve the line together with the system, as *Run*, *Run Script* and *Run with Secrets* did; an entry with no recorded system keeps its old approval.
+  - **Every PowerShell is read as the old one for a double quote or a final backslash in an argument.** A profile can set `$PSNativeCommandArgumentPassing` back to `Legacy` in PowerShell 7.3 and newer, and neither the version nor a run of ours can see it, so no version is trusted: a line whose meaning depends on how PowerShell passes a double quote or a final backslash is refused for every `pwsh` and `powershell`, with a sentence that says what to change, and nothing runs. A plain line still runs. This replaces the version probe (the unreadable-version refusal of the same release).
+  - **A binding names a secret, not an arbitrary variable.** An env binding is window-wide, so its name must be the default one (`ENV_…`) or end like the name of a secret (`_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PW`, `_USER`, and `_URL` for a connection string), and must not be a start-up hook or hold `OPTIONS`, `PRELOAD`, `COMMAND`, `PROXY` and the like. A binding that an earlier version stored under another name is **reported by name and writes nothing**; it is never dropped silently. Rename it in *Edit*.
+  - **Code gate of 2026-12-07, five more findings.**
+    - **The bridged laptop road refused nothing for cmd.exe.** A saved terminal line run on the laptop by the Remote Bridge read its `creds://` references for `cmd.exe`, which expands `%X%` before it parses. The refusal (`cmdReaderRefusal`) now sits in one function, `runPlan.commandReaderRefusal`, that both roads which resolve a command's references ask before any value is read or any process starts (Run with Secrets and the bridge's laptop command); the shell asked is the one the line really runs in (cmd.exe when the entry records no system on Windows).
+    - **The unpacking of a download and the version probe started their own processes.** `tar` now goes through the one bounded launcher (timeout, whole tree killed). The version probe is gone (see PowerShell above).
+    - **A failed `chmod` of an installed tool was swallowed.** The install now fails with the file and the reason instead of reporting success on a binary that cannot run.
+    - **Saving an entry silently dropped a stored binding that the name rule refuses** (for example `MY_CONFIG`). It is kept as it was, the form shows it as refused with the rule and how to rename it, and a refused name typed now (or a stored one changed to another refused name) blocks the save, naming the field.
+    - **Lint** of the functions this branch added now passes with no new `eslint-disable`: the long ones were split into named functions (the POSIX reference scan is its own module, `posixRefScan.ts`, one small handler per case).
+  - **When `/bin/sh` does not start in a WSL window**, the terminal says which distribution and which shell, and offers *Retry* (the password session; the key session shows the message).
+  - **Independent re-check of the same day, thirteen more findings.**
+    - **A control character in a typed word ran commands.** A key path such as `x<Ctrl-U>touch m #` is acted on by the terminal's line editor (Ctrl-U erases what was typed, ESC DEL and Ctrl-A/K edit it) in bash and dash alike, whatever the quoting. A word of an ssh line (key path, pin file, option, destination, remote command) that holds a control character, DEL, a C1 control or U+2028/2029 now gives no line on every platform; a line typed by any road may not hold an editing control character; an agent's one-line fields and the form's key path refuse one by name.
+    - **A reference inside single quotes, a here-document, backticks, `$'…'`, `$(( ))` or right after a backslash** (`sh -c '… creds://…'`) is refused with its own sentence instead of being closed-and-reopened into the inner program. The reading of the quote state follows comments, here-documents, `$'…'` and `$( )` (a level of its own), so `# don't`, a heredoc body or `"$(cmd creds://…)"` no longer lose the place.
+    - **A secret handed to a `.cmd`/`.bat` program** (`az`, `npm`, `gcloud`) from PowerShell is re-read by cmd.exe: a value with `& | < > ^ % " ( ) !` or a line break is refused unless the program is provably an `.exe`/`.com`.
+    - **Run with Secrets started `pwsh.exe`/`powershell.exe`/cmd by a bare name in the workspace folder** (CWE-426): a shell is now started by its absolute path out of `PATH`. `taskkill`, `icacls` and `where` use their `System32` paths; a rooted `\tools` is no longer taken for absolute; a block with both `Path` and `PATH` reads `Path` first.
+    - **A chain with ssh steps in a WSL window** opens its terminal with `/bin/sh` (the line is written for Linux), and a chain that also holds a Windows step is refused with a sentence.
+    - **The viewer's *ENV* button wrote any stored name.** The one road into the collection (`exposeEnv`) now judges the name. More hook and routing names are reserved (`GIT_EDITOR`, `TAR_OPTIONS`, `MAKEFLAGS`, `PYTHONWARNINGS`, `BROWSER`, proxies, trust roots, cloud and cluster configuration, temporary folders and the like). At start-up a persisted variable under a name that is now refused is cleared and **said by name**.
+    - **No PowerShell version is trusted or read** (see the PowerShell bullet above): every PowerShell is held to the legacy argument rules, in the Run with Secrets roads, PowerShell-language scripts and the bridge's laptop road alike.
+    - **A line that reads like the facts of another approval** (`Get-Date\n\n--- creds: runs on: Windows`) no longer keys the same as the shorter line with that system: the marker is made unforgeable; an ordinary line keeps its old approval.
+- **The WSL agent relay finds `creds.exe` in a distribution that mounts drives elsewhere.** Each distribution's own
+  `wslpath` now translates the path; it was composed as `/mnt/<drive>/…`, which a `root` in `/etc/wsl.conf` moves.
+
+### Changed
+
+- **The green arrow on a Terminal folder opens a picker: *Run in Folder…*** (#463). It was *Run All in Folder*, which
+  typed every entry directly in the folder after one native question, asked in parts of 32 lines when the folder was
+  bigger. Now a page lists every Terminal entry of the folder and of its subfolders, at any depth, in the order of the
+  fully expanded tree; a subfolder named exactly `skip` is left out with everything in it. While the tree's search box
+  holds a search, only the entries the tree shows for it are listed. Tick the sessions to start and press **Run**. The
+  ticks are remembered on this computer, per folder and search, at **Run** only (*Cancel* saves nothing), and are not
+  synced; a row new since the last **Run** is marked green and *new* until the next **Run**. A remembered tick of a line
+  not approved here waits through a **Run** of other rows for its approval. Rows are collapsed until opened (*Expand all* opens them all); a line not approved for
+  its entry on this machine comes back unticked, marked *not approved*, and opens itself when ticked. At **Run** each
+  ticked entry is read again, and one changed, moved, deleted or trashed while the page was open is not typed and is
+  named in the report. **Close Open Terminals and Run** closes only the terminals of the ticked entries. The page has a
+  strict content policy and a nonce; it sends back only row numbers, and locking the vaults or signing out closes it. A
+  lock after **Run**, even one undone before the first line, a sign-out or the folder trashed meanwhile types none of the
+  ticked lines, and no dependency step starts after it, also while the chain asks for approval (a step already typed is
+  not taken back). Each ticked entry's chain is checked again right before the dependencies start, so one moved into a
+  `skip` folder or the Trash after **Run** stops its entry. A subfolder named `skip` is left out (the picked folder itself is listed even when named so), and no
+  dependency in a `skip` folder or the Trash runs: an entry whose *Depends on* chain would run one, or whose chain is
+  deeper than the chain's own bound, cannot be ticked. A
+  zero-width or other invisible character, or a space that is not a plain space, is written out as a code on the page,
+  so a folder that only looks like `skip` is seen to be another one. The question in parts, its *Next* and its 99-part
+  limit are gone; a list of more than 2000 entries opens no page.
+
+## [1.27.0] — 2026-12-06 — Added — the agent serves OpenSSH-format keys; prompts pause past six in ten minutes; Changed — a lock in any VS Code window of this profile ends the signing windows of its other windows on this computer; a long login window never covers a login marked as forwarded (ssh -A, OpenSSH 8.9+); Fixed — weak RSA keys refused in every format; a lock forgets entry PINs; certificate logins; Sync Now says what already went out; a key trashed in another window leaves the agent
+
+### Added
+
+- **The SSH agent stops asking after 6 prompts for one key in 10 minutes.** Any process that reaches the agent could send
+  request after request, each one a new signing prompt, until a tired person allowed one. Now a key shows at most 6 prompts
+  in a sliding 10 minutes; past that, its requests are refused without a prompt, and one log line and one notice say so. The
+  notice's **Resume Prompts** button lets the key ask again; once the notice is closed, the key's row says *prompts paused*
+  and **Resume SSH Agent Prompts** (on that row, or in the Command Palette) does the same. Prompts also come back once nothing has asked for 10 minutes
+  (a request refused meanwhile restarts those minutes), or when the key is removed from the agent and added again. A lock
+  does not end the pause. Every prompt shown counts, whatever the answer; a request a window covers is never counted or
+  refused, so *Allow for 10 minutes* and a login window work as before (#260).
+- **The SSH agent serves keys in the format `ssh-keygen` writes** (#440). A private key that begins
+  `-----BEGIN OPENSSH PRIVATE KEY-----` — the default of `ssh-keygen`, so the format most keys are in — was refused by
+  *Add to SSH Agent*. It is now read, for Ed25519, RSA and ECDSA P-256/384/521 keys stored without a passphrase; a PEM key
+  works as before. The reader is strict: it takes one whole key and nothing around it, and it refuses a file whose public
+  half does not belong to its private half. An RSA key in this format is served when it is 1024 to 16384 bits long —
+  the lengths `ssh-keygen` itself makes — and its numbers are those of a real key: a file with a public exponent of 1,
+  with one of more than 33 bits, or with one very small prime is refused. A refusal says what to do. The comment inside the key file is not used:
+  `ssh-add -l` and the public line show the entry's name, as they do for a PEM key. An entry under an entry PIN works the
+  same way, after its PIN.
+
+### Changed
+
+- **The advice for a key under its own passphrase works on a copy** (#440). The agent still refuses such a key, because it
+  never asks for a passphrase. The message used to name the key file itself in `ssh-keygen -p -N "" -f <file>`, and that
+  command rewrites the file it is given. It now says to copy the file first and to delete the copy afterwards, and it
+  shows the command as `ssh-keygen -p -f "id_ed25519-copy"`: with a quoted example path, because `<file>` pasted into a
+  shell is a redirection, and without `-N ""`, because Windows PowerShell 5.1 drops an empty argument and `ssh-keygen`
+  then ends with its usage text. So `ssh-keygen` asks, and the message says what to answer: the old passphrase, then
+  Enter twice to leave the new one empty.
+
+### Removed
+
+- **The advice to convert a key with `ssh-keygen -p -m PKCS8`** (#440), which the agent gave for every OpenSSH-format key.
+  For an Ed25519 key that command ends without an error and leaves the file in the OpenSSH format (measured with
+  OpenSSH 10.2p1 and with OpenSSH for Windows 9.5p2), so the step changed nothing. No conversion is needed now.
+
+### Changed
+
+- **Locking the vault in one VS Code window ends the SSH signing windows of every window.** Until now a lock ended only the
+  windows of the VS Code window it was made in: after you locked one window, a window opened in another with *Allow for
+  10 minutes* or *Allow longer…* (up to 12 hours) still signed without asking. Now every lock — *Lock Vaults*, idle
+  auto-lock, an administrator's deactivation — ends them in every VS Code window of the same profile on this computer.
+  The next signature there asks again, and a request a window had already allowed is refused when its last check,
+  made just before the signature, sees the lock. The idle auto-lock counts in each window by itself, so a window you
+  left alone can end the signing windows of the one you are working in. The other window says so once, and an answer given across the lock is allowed once and opens no window. The other
+  windows' vaults are not locked, and the keys stay in the agent. **After this update, reload every VS Code window:** a
+  window still running the older version neither tells the others nor hears them. Limits: a request whose last check had
+  already begun when the lock was made may still complete; the promise is for VS Code's storage folder on a local
+  disk — on a network or synced one another window may notice a lock late, and nothing bounds how late; *Ask for Every Use Again* still ends a key's windows only in
+  the window where you press it; and another VS Code profile or another VS Code build (Insiders) is separate. A window
+  that cannot tell the others in any way shows an error saying that they may still sign, and what to do; one that
+  cannot read the shared signal says so and keeps no signing window open. A program that runs as you and can write VS
+  Code's storage folder is not what this protects against (#270).
+- **A long login window no longer covers a login that comes through a forwarded agent.** With *Allow longer…* open for a key
+  (1 to 12 hours) and the agent forwarded to a remote host (`ssh -A`), anyone with root on that host could log in with the key,
+  wherever it is accepted, without a prompt for the whole window. The agent now reads the mark that `ssh` sends when it
+  passes on a request from a remote host: such a login asks again, its prompt says *Forwarded request* and offers no longer
+  window, and the log names it. A connection that sends such a mark in a form the agent cannot read is asked the same
+  way, and its prompt says *Unreadable session mark* instead. Answer it once, or with **Allow for 10 minutes**, which still covers forwarded requests
+  as before. **What this does not cover:** the mark is written by OpenSSH 8.9 or newer on this computer, and only for its own
+  agent forwarding. An older `ssh`, another client, and an agent socket passed on by other means (`ssh -R` of the socket,
+  a container mount, `socat`) send no mark, so a long window still covers a login that arrives that way. A login with an
+  OpenSSH certificate (below) follows the same rule: marked as forwarded, it asks. The hint under
+  *Forward the SSH agent* and the help say the same (#271).
+
+### Fixed
+
+- **The SSH agent refuses a weak RSA key in every format, not only in the OpenSSH format.** A PEM key
+  (`-----BEGIN PRIVATE KEY-----` or `-----BEGIN RSA PRIVATE KEY-----`) whose public exponent was 1 was read and signed
+  with, and its signature could be forged by anyone; a PEM key of 512 bits was served too. Now every RSA key the agent
+  reads, whatever its format, is held to one check: 1024 to 16384 bits long, a public exponent that is odd, at least 3 and
+  below 2^33, two primes of about half the length each, and numbers that belong together. A key that fails is not loaded,
+  and the agent says why in one sentence that names the entry — also for a key your vault already holds (#443).
+- **Locking the vaults now forgets the PINs you typed for protected entries.** After a PIN opened an entry protected
+  with **Protect with a PIN…**, this window remembered it, and a lock did not forget it: after the next unlock the entry
+  opened again without asking. Now every lock forgets every such PIN — **Lock Vaults**, the idle lock and a lock by your
+  organization — and so does **Sign Out / Remove Account**, also when another window removed the account; the entry asks
+  for its PIN again. A PIN typed into a box that was still open when the vault locked or the account was removed opens
+  nothing, seals nothing and is not remembered: the copy, view, save or other action stops. A removal that fails
+  part-way forgets the PINs too, and this window checks for a removal made in another window before it uses a PIN
+  it remembers. The help says a typed PIN lasts until the vault locks or this window closes, in all five languages
+  (#446).
+- **An SSH login with an OpenSSH user certificate is named as a login, and a login window covers it.** When your servers
+  trust a certificate authority and you log in with a certificate for a key in the agent, the prompt said *a signature whose
+  purpose this build does not recognise*, offered no **Allow longer…**, and a login window never covered the next login. Now
+  the agent reads the certificate: when it is a user certificate of the very key that is signing — its key fields equal that
+  key's, for a key type the agent can hold, read to its exact end — and the algorithm fits that key, the request is the SSH
+  login it is: the prompt says *an SSH login as "…" (ssh-connection) with an OpenSSH certificate*, and the windows cover it as
+  they cover a plain-key login. A host certificate is not a login. The agent does not check the certificate's authority,
+  principals or dates; the server does. An RSA certificate login that asks for SHA-1 is still never covered by a long window
+  (#279).
+- **Sync Now no longer reads as "nothing was synced" after a change that already went out.** You unticked an entry's agent-access
+  switch and saved; the icon changed and the agent lost the entry, and Sync Now then said *pulled changes for 0 profile(s), pushed the
+  vault for 0 profile(s)*. The change had been synced: with auto-sync on, a save is pushed a few seconds later without a message, and
+  your click found nothing left to do. The agent-access switches are part of the vault and sync like any other field. Sync Now now
+  says *Already in sync — nothing to pull or push.* and, when a push was recorded, names the last recorded one (the record is shared by every window of the profile) — when it was, how long ago
+  and what made it (Sync Now, background sync, or a command such as adding an account). A cycle that could not look at a vault (locked,
+  tampered, unreadable, no sync location) is no longer reported as in sync, and when every vault failed it prints no *finished* line
+  after the failure messages, and a manual Sync Now shows a failure, a paused-sync notice, a failed-integrity-check warning, the locked-vault offer and an administrator's refusal (a deactivated account, an offline period that ran out) even when background sync already showed them (#160). The rest of the plan for this issue — a click during a running cycle is queued rather than lost,
+  and a quiet status-bar line after a background push — is not in this change.
+- **A key moved to the Trash or deleted in another VS Code window leaves this window's SSH agent when this window looks
+  again.** *Refresh* showed the entry in the Trash, but the agent kept listing the key (`ssh-add -l`). Only a signature
+  request let the key go, and it did so without a word. Now this window looks for what other windows wrote at the next
+  key listing (`ssh-add -l`) or signature request, on *Refresh*, and at the start of every sync cycle (also one that stops
+  at a locked vault). The key goes at whichever comes first, with a notice, and is never listed or used after that. This
+  needs no *Refresh* and no auto-sync. An account removed in another window takes its keys with it the same way, with
+  the account-removal notice. An unrelated change made in another window unloads nothing (#439).
+
+## [1.26.0] — 2026-12-05 — Added — Copy Login; Fixed — a deleted, trashed or replaced key leaves the SSH agent; a folder run asks in parts; the Allow longer list times out cleanly; every lock closes the entry forms; the -A hint; the signing prompt names its window
+
+### Added
+
+- **Copy Login in the entry's right-click menu** (#242). When an entry has a login, its row offers *Copy Login*, next to
+  *Copy Password*. It covers a credential (its stored login), an SSH entry (its user) and a VPN entry (its login). It puts the login
+  on the clipboard as plain text and does not clear it later: a login is not a secret. A PIN-protected credential asks for its
+  PIN first, as *Open Site in Browser* does. The command is not in the Command Palette, because it acts on the row you
+  right-clicked.
+
+### Fixed
+
+- **Run on a terminal folder no longer refuses a folder with many or long lines.** It was refused before anything ran when its
+  question went over 4000 characters or 32 lines, so a folder of long `claude …` lines or of a hundred sessions started nothing
+  (#430). Now every line is shown in full, as before, in as many questions as the two limits need — `Run the entries of "wsl"?
+  (part 1 of 4)` — and nothing is typed, trusted or closed until every part is accepted; *Cancel* on any part types nothing. The
+  earlier parts offer *Next*, and *Run* or *Close Open Terminals and Run* is chosen on the last. A folder that fits one question
+  is asked exactly as before. A line too long for any one question is not run (the question and the report name it and say to
+  shorten it) while the other entries run. A run takes at most 99 parts; a folder that needs more is refused before the first
+  question, with its entry count and the advice to move some entries into a subfolder. Approving a big folder now saves its
+  trusted lines in one write, not one rewrite of the whole list per line.
+- **A request waiting behind the *Allow longer…* list is no longer refused when the list times out.** When the five
+  minutes ran out while the length list was open, the SSH agent refused every request waiting for that key and said
+  "A signing prompt … is still open from an earlier request — answer or close it", although the list is meant to go away
+  by itself. Now the timeout asks VS Code to close the list, the next request is asked once the list has ended, and no
+  notice appears; if the list is still there after two seconds, the old refusal and notice apply. A prompt that cannot be
+  closed (the first dialog) behaves as before, and nothing is ever signed by the request that timed out (#280).
+- **A deleted, trashed or replaced SSH key no longer stays in the SSH agent.** The agent kept serving the old key from memory,
+  with its allow window, until *Remove from SSH Agent* or a window reload, even after its entry was deleted or given another key.
+  Now deleting a key entry, moving it to the Trash, removing its account, or a sync or restore that removes it unloads it at
+  once; saving a key into an entry the agent already serves serves it afresh with none of the old key's allow window, the same
+  key again included, so the next signature asks (any other entry still needs *Add to SSH Agent*); a new key that cannot be served without asking (cleared, not a key, protected by the entry's PIN) is
+  removed from the agent and you are told. A sync that did not change a key leaves it served, a PIN-protected key included.
+  A trashed key also loses its *Add to SSH Agent* mark, and a key that was trashed on another machine is no longer served at
+  the next start. A trash move made in another VS Code window is noticed at the next sync poll, and at the latest when a
+  signature is asked of the key, and again right before it is made, so a key trashed while its prompt is open signs nothing.
+  The notice for a key let go now says what to do: fix the key, or try *Add to SSH Agent* again (#257).
+- **Every vault lock closes the open entry forms.** When a corporate server deactivated the account, the vaults were locked
+  but any open entry form stayed on screen with its text, secret included. Now every lock closes the open forms: the idle
+  timer, *Lock Vaults*, a deactivation and any other. The *Lock Vaults* message still says how many forms it closed (#258).
+- **The *Forward the SSH agent (-A)* hint no longer says every request asks you.** Inside an allow window the agent signs without
+  asking, so the hint now says that the remote host can ask your agent to sign while you are connected, and that inside an allow
+  window it does so without asking: for 10 minutes for any signature, up to 12 hours for SSH logins (#259). The agent cannot yet
+  tell a forwarded request from a local one (#271), so a forwarded request rides the same windows.
+- **The SSH signing prompt now names its VS Code window (#284).** Every VS Code window runs its own SSH agent and shows its own
+  signing prompts, and a process outside VS Code (WSL, a script, an AI agent) can reach any window's agent, so a prompt could open in
+  a window you were not looking at, with a vault and allow-windows that were not the ones in front of you. The prompt now has a line
+  *VS Code window: <name>* (the folder or workspace name; *(no folder open)* for a window with none), and the list that
+  **Allow longer…** opens carries it in its title. The name is made safe first: control characters and line breaks become `?`, and
+  it is cut at 64 characters, so a crafted folder name cannot add lines to the prompt.
+
 ## [1.25.0] — 2026-12-03 — Changed — the idle auto-lock is 12 hours; a green account icon while unlocked; Decline All; a new Remote Bridge flow, built and kept off
 
 ### Not on in this release — a new Remote Bridge flow, built and kept off by a switch
@@ -112,7 +418,7 @@ What this costs: a person who keeps a vault on one computer on purpose sees the 
 
 `creds_list` and `creds_folders` named, in four fields, a node that the agent may not view, or gave its id. Each field now holds a fixed value in the place of such a node, the same
 value for a hidden node and for an id that points to nothing. No route, status, error code, field name or field type changes. See
-[PLAN_agent_list_fields_hidden_n1_n4_n6.md](../research/PLAN_agent_list_fields_hidden_n1_n4_n6.md).
+[PLAN_agent_list_fields_hidden_n1_n4_n6.md](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_agent_list_fields_hidden_n1_n4_n6.md).
 
 | The answer | Before | After |
 |---|---|---|
@@ -4505,7 +4811,7 @@ inside it. Both numbers name their unit now.
 
 > A security, leak and performance pass over everything the MCP work added. Six findings, one of
 > them serious, all fixed and each reproduced before it was. The full write-up is
-> [research/SECURITY_REVIEW_2026-08-27.md](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/main/research/SECURITY_REVIEW_2026-08-27.md).
+> [research/SECURITY_REVIEW_2026-08-27.md](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/SECURITY_REVIEW_2026-08-27.md).
 
 ### Fixed
 

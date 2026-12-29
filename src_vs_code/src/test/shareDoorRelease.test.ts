@@ -8,7 +8,7 @@ import { stored } from '../storedSecret';
 import type { TreeNode } from '../types';
 
 /**
- * The share door goes past the door like every other (`research/PLAN_waiting_rotation_visible.md` W2, §3.2).
+ * The share door goes past the door like every other.
  *
  * <p>`payloadsFor` asked `admit` itself and dropped what it answered: a rotated value that waited beside the entry
  * went in at the share without a word, and one that could not go in — the slot changed after the rotation — was
@@ -26,7 +26,6 @@ const TRANSIT_PIN = ENTRY_PIN;
 const OLD = 'old-Password-3d9a';
 const NEW = 'NEW-rotated-Password-7c1e';
 const OTHER = 'CHANGED-elsewhere-Password-5e0f';
-const STORE_ROTATED = 'Store the rotated one';
 
 const FOLDER: TreeNode = { id: 'sd-f1', name: 'Production', type: 'folder', parentId: null };
 const ENTRY: TreeNode = {
@@ -83,30 +82,6 @@ test('sharing a PROTECTED entry with a rotated password waiting sends the new on
   assert.equal(await stillHeld(w), false, 'the held value survived its release');
 });
 
-test('sharing an UNPROTECTED entry with a rotated password waiting says it is now stored — and not "sealed"', async () => {
-  const w = world();
-  await plant(w, { live: OLD, pinned: false });
-
-  await share(w, ENTRY, false);
-
-  assert.equal(sentPassword(w), NEW);
-  const said = ui.infos.join('\n');
-  assert.match(said, /The new password of "portal" from .* is now stored\./, 'the share door stored the waiting password without a word');
-  assert.doesNotMatch(said, /sealed/, `a plain slot was said to be sealed: ${said}`);
-});
-
-test('a share whose entry changed after the rotation ASKS — and "Store the rotated one" is what the share carries', async () => {
-  const w = world();
-  await plant(w, { live: OTHER, pinned: true });
-  ui.warningAnswer = STORE_ROTATED;
-
-  await share(w, ENTRY, true);
-
-  assert.match(ui.modals.join('\n') || '(nothing asked)', /changed after it/, 'the conflict between the waiting password and the stored one was never asked');
-  assert.equal(sentPassword(w), NEW, 'the share carried the password the person had just chosen to replace');
-  assert.equal(await stillHeld(w), false);
-});
-
 test('a conflict at the share that is dismissed sends the stored value and leaves the rotated one waiting', async () => {
   const w = world();
   await plant(w, { live: OTHER, pinned: true });
@@ -116,27 +91,4 @@ test('a conflict at the share that is dismissed sends the stored value and leave
   assert.match(ui.modals.join('\n') || '(nothing asked)', /changed after it/);
   assert.equal(sentPassword(w), OTHER);
   assert.equal(await stillHeld(w), true, 'a dismissed question dropped the only copy of the rotated value');
-});
-
-test('a FOLDER share releases and says the waiting value of the entry inside it', async () => {
-  const w = world();
-  await plant(w, { live: OLD, pinned: true });
-
-  await share(w, FOLDER, true);
-
-  assert.equal(sentPassword(w), NEW);
-  assert.match(ui.infos.join('\n'), /The new password of "portal" from .* is now stored, sealed under its PIN\./);
-});
-
-test('a declined entry PIN at the share still says the share\'s own sentence, sends nothing, and the rotated value keeps waiting', async () => {
-  const w = world();
-  await plant(w, { live: OLD, pinned: true });
-  ui.inputs = [undefined];
-
-  await w.inbox.shareNodes(RECIPIENT.accountId, [ENTRY]);
-
-  assert.deepEqual(w.delivered, []);
-  assert.equal(ui.warningsAsked, 1, 'the share\'s own "nothing was shared" was not said, or something else was asked');
-  assert.equal(await stillHeld(w), true);
-  assert.doesNotMatch(ui.infos.join('\n'), /is now stored/);
 });

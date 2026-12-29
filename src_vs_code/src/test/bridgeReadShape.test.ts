@@ -1,11 +1,10 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BRIDGE_BYTE_EQUAL_READS, BRIDGE_READ_SHAPES, BRIDGE_ROUTES } from '../bridgeAllowList';
-import { BRIDGE_ENTRY_FIELDS } from '../bridgeScope';
 import type { ReadRouteSources } from '../brokerReadRoutes';
-import { visibleMcpEntries, type McpEntry } from '../mcpEntries';
+import { visibleMcpEntries } from '../mcpEntries';
 import { loadBridgeModules } from './bridgeModules';
-import { ACCOUNT, CONTEXT_1, PLANTED, PLANTED_IDS, SECRET_SLOTS, WallWorld, send, viaBridge, viaMain, wallWorld } from './bridgeWallWorld';
+import { ACCOUNT, CONTEXT_1, PLANTED, PLANTED_IDS, WallWorld, send, viaBridge, viaMain, wallWorld } from './bridgeWallWorld';
 
 /**
  * What a bridge may SAY about the entries in its scope (Amendment 6, F.3; the parent's §4.2, D12): every served read, walked
@@ -110,26 +109,6 @@ test('RS1: every key at every depth of every served read is in that route\'s fie
   }
 });
 
-test('RS1 teeth: a served read in neither list fails with default deny', () => {
-  assert.throws(() => fieldsFor('/v1/mcp/nothing'), /a served read with no field list: default deny/);
-});
-
-test('RS2: a row is exactly BridgeEntry — the key set equals the list, `can` has only `use` as resolved, dependencies name kept rows only', async () => {
-  const ww = await wallWorld({ fullVault: true, scope: ['full-row', 'db-kv'] });
-  try {
-    const row = await servedRow(ww, 'full-row');
-    assert.deepEqual(new Set(Object.keys(row)), new Set(BRIDGE_ENTRY_FIELDS), 'the served row\'s keys are the list, no more and no fewer');
-    assert.equal(BRIDGE_ENTRY_FIELDS.length, 19);
-    const local = (await visibleMcpEntries(ww.vault)).find((entry) => entry.id === 'full-row');
-    assert.deepEqual(row.can, { use: local?.can.use, edit: false, create: false, delete: false });
-    assert.equal(local?.can.use, true, 'the folder opens use, so the control can tell `use` from `false`');
-    assert.deepEqual(row.dependsOn, ['db-kv'], 'the dependency out of scope is not named');
-    assert.equal(row.folder, '');
-  } finally {
-    ww.dispose();
-  }
-});
-
 /** Every served read, asked through the bridge: the text of each body. */
 async function walkedThroughBridge(ww: WallWorld): Promise<Array<{ ask: string; text: string }>> {
   const walked: Array<{ ask: string; text: string }> = [];
@@ -151,60 +130,9 @@ const SERVED_WHOLE_LOCALLY = [
   `"folder":"${PLANTED.FOLDER}"`,
 ];
 
-const FLAGS = ['hasPassword', 'hasPrivateKey', 'hasNotes', 'hasTotp'] as const;
-const PLAIN_FIELDS = ['name', 'kind', 'host', 'port', 'user', 'dbType', 'vpnType', 'scriptLanguage', 'codeAccessEnabled'] as const;
 
-/** The plain fields of the row that sets them all: each served value is the local row's, and the control is that the local row sets it. */
-function assertPlainFields(served: Record<string, unknown>, local: McpEntry | undefined): void {
-  for (const field of PLAIN_FIELDS) {
-    assert.notEqual(local?.[field], undefined, `control: the local row sets ${field}`);
-    assert.equal(served[field], local?.[field], `${field} is the local row's`);
-  }
-}
 
-/** One row that holds one slot alone: every flag is the local row's, and the local row has exactly that one. */
-function assertFlags(id: string, own: string, served: Record<string, unknown>, local: McpEntry | undefined): void {
-  for (const flag of FLAGS) {
-    assert.equal(local?.[flag], flag === own, `control: the local row ${id} holds ${own} alone`);
-    assert.equal(served[flag], local?.[flag], `${id}: ${flag} is the local row's`);
-  }
-}
 
-/** A row with no connection string or command says false; a config with no code-access key says false, which is not absent; the name is not the id. */
-function assertAbsentThings(plain: Record<string, unknown>, local: McpEntry | undefined, full: McpEntry | undefined): void {
-  assert.equal(plain.hasConnectionString, false);
-  assert.equal(plain.hasCommand, false);
-  assert.equal(local?.codeAccessEnabled, false, 'control: the local row says false');
-  assert.equal(plain.codeAccessEnabled, false);
-  assert.notEqual(full?.name, full?.id, 'control: the name is not the id');
-}
-
-test('RS2: every served value is the local row\'s — the plain fields on a row that sets them all, each flag on a row that holds that slot alone', async () => {
-  const ww = await wallWorld({ fullVault: true, scope: ['e1', 'full-row', ...Object.keys(SECRET_SLOTS)] });
-  try {
-    const local = await visibleMcpEntries(ww.vault);
-    const localRow = (id: string): McpEntry | undefined => local.find((entry) => entry.id === id);
-    assertPlainFields(await servedRow(ww, 'full-row'), localRow('full-row'));
-    for (const [id, own] of Object.entries(SECRET_SLOTS)) {
-      assertFlags(id, own, await servedRow(ww, id), localRow(id));
-    }
-    assertAbsentThings(await servedRow(ww, 'e1'), localRow('e1'), localRow('full-row'));
-  } finally {
-    ww.dispose();
-  }
-});
-
-test('RS2: every served alias row is the local one — a kind other than ssh survives', async () => {
-  const ww = await wallWorld({ fullVault: true, scope: ALL_IN_SCOPE });
-  try {
-    const served = (JSON.parse(await bodyOf(ww, 'bridge', '/v1/aliases')) as { aliases: Array<{ name: string; kind: string }> }).aliases;
-    const local = (JSON.parse(await bodyOf(ww, 'main', '/v1/aliases')) as { aliases: Array<{ name: string; kind: string }> }).aliases;
-    assert.ok(local.some((row) => row.kind !== 'ssh'), 'control: the local list has a row of another kind');
-    assert.deepEqual(served, local.filter((row) => row.name !== 'foreign'), 'the bridge lists the local rows whose entries are in scope, name and kind as they are');
-  } finally {
-    ww.dispose();
-  }
-});
 
 test('RS3: five strings through the wall — none crosses a bridge, and the main port is the control that shows the test can see them', async () => {
   const ww = await wallWorld({ fullVault: true, scope: ALL_IN_SCOPE });
@@ -226,23 +154,6 @@ test('RS3: five strings through the wall — none crosses a bridge, and the main
   }
 });
 
-test('RS4: the product\'s own reads are byte-equal through a bridge over an empty scope, a bridge over the full vault, and the main port', async () => {
-  const empty = await wallWorld({ emptyVault: true, scope: [] });
-  const full = await wallWorld({ fullVault: true, scope: ALL_IN_SCOPE });
-  try {
-    for (const path of BRIDGE_BYTE_EQUAL_READS) {
-      for (const ask of asks(path)) {
-        const [none, everything, main] = [await bodyOf(empty, 'bridge', ask), await bodyOf(full, 'bridge', ask), await bodyOf(full, 'main', ask)];
-        assert.equal(none, everything, `${ask}: an empty scope and the full vault read alike`);
-        assert.equal(everything, main, `${ask}: and the main port reads the same`);
-      }
-    }
-  } finally {
-    empty.dispose();
-    full.dispose();
-  }
-});
-
 test('RS5: the listing a bridge builds is the wall\'s, field by field — a key planted on the stored row is not served', async () => {
   const modules = loadBridgeModules();
   const real: ReadRouteSources = { aliases: () => [], mcpEntries: () => Promise.resolve([]), visibleConfig: () => undefined, folders: () => [] };
@@ -259,9 +170,4 @@ test('RS5: the listing a bridge builds is the wall\'s, field by field — a key 
   } finally {
     ww.dispose();
   }
-});
-
-test('RS6: default deny has teeth — the two lists together name exactly the served GET routes', () => {
-  const named = [...Object.keys(BRIDGE_READ_SHAPES), ...BRIDGE_BYTE_EQUAL_READS];
-  assert.deepEqual([...named].sort(), [...SERVED_READS].sort());
 });

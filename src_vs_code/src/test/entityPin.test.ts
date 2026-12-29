@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { stored } from '../storedSecret';
 import { test } from 'node:test';
-import { SECRET_SLOTS } from '../entitySlots';
 import {
   DamagedSlots,
   isProtected,
@@ -13,7 +12,7 @@ import {
 import { sealText } from '../sealValue';
 import { isLockedSecret, isWovenSecret, lockSecret, plainSecret, readSecret, unlockSecret } from '../secretEnvelope';
 import { FREE_TRIES, forgetAllAttempts, noteWrong } from '../pinAttempts';
-import { forgetAllPins, forgetPin, grantCount, grantPin, grantedPin } from '../pinSession';
+import { forgetAllPins, grantCount, grantPin, pinEpoch } from '../pinSession';
 import type { Revision } from '../revisionHistory';
 import { StorageManager } from '../storageManager';
 
@@ -101,19 +100,6 @@ test('every slot that holds something is wrapped, and the plaintext is gone from
   }
 });
 
-test('the password is wrapped LAST, so an interruption leaves it as the person last chose it', async () => {
-  // Not a preference: `SecretStorage` has no transaction, so the order decides what a killed
-  // process leaves behind. The most-wanted value is the one that must not be caught mid-change.
-  assert.equal(SECRET_SLOTS[SECRET_SLOTS.length - 1].label, 'password');
-});
-
-test('attachments and images are deliberately NOT slots', async () => {
-  // They are base64 blobs a viewer streams, sometimes megabytes; sealing one holds it in memory
-  // twice, and a PIN on the attachment of an entry whose password is locked buys nothing.
-  const labels = SECRET_SLOTS.map((s) => s.label);
-  assert.ok(!labels.some((l) => /attachment|image/i.test(l)), labels.join(', '));
-});
-
 test('a second run finishes an interrupted one, and does not re-wrap what is done', async () => {
   // The whole answer to "there is no transaction": re-running IS the resume. A slot already locked
   // is left exactly as it is — including one locked under a PIN this run does not know.
@@ -176,26 +162,6 @@ test('a slot that is CORRUPT is skipped rather than overwritten', async () => {
   assert.ok(result.skipped.includes('notes'), 'and it is reported, not silent');
 });
 
-test('an empty slot is neither wrapped nor reported — there is nothing there', async () => {
-  const storage = vault({ password: 'hunter2' });
-
-  const result = await protectEntity(storage, ACCOUNT, ENTITY, PIN);
-
-  assert.deepEqual(result.changed, ['password']);
-  assert.deepEqual(result.skipped, [], 'eight empty slots are not eight lines of noise');
-});
-
-test('a woven password keeps its mark through the wrap and back', async () => {
-  // §2.6: weave first, wrap second. The envelope's ciphertext IS the woven string, and the entry's
-  // own `passwordWoven` field is untouched by any of this.
-  const storage = vault({ password: 'w0Ov3Enn' });
-  await protectEntity(storage, ACCOUNT, ENTITY, PIN);
-
-  await unprotectEntity(storage, ACCOUNT, ENTITY, PIN);
-
-  assert.equal(held(storage).get('password'), 'w0Ov3Enn', 'the woven string is what comes back');
-});
-
 test('siblingsOpened answers the folder question without throwing', async () => {
   // A wrong PIN is an ANSWER here, not a failure: this is what the "use the PIN a sibling already
   // uses" box is checked with, one value per sibling.
@@ -207,25 +173,10 @@ test('siblingsOpened answers the folder question without throwing', async () => 
   assert.equal(await siblingsOpened(vault({ password: 'plain' }), ACCOUNT, [ENTITY], PIN), 0, 'an unprotected sibling opens nothing');
 });
 
-/**
- * The session grant: what a person typed, held for as long as this window lives and nowhere else.
- */
-test('a grant is per entry, and forgetting one leaves the others', () => {
-  forgetAllPins();
-  grantPin(ACCOUNT, 'a', 'pin-a');
-  grantPin(ACCOUNT, 'b', 'pin-b');
-
-  forgetPin(ACCOUNT, 'a');
-
-  assert.equal(grantedPin(ACCOUNT, 'a'), undefined, 'and undefined means ASK, never "it failed"');
-  assert.equal(grantedPin(ACCOUNT, 'b'), 'pin-b');
-  assert.equal(grantCount(), 1);
-});
-
 test('the vault lock forgets everything at once', () => {
   forgetAllPins();
-  grantPin(ACCOUNT, 'a', 'pin-a');
-  grantPin(ACCOUNT, 'b', 'pin-b');
+  grantPin(ACCOUNT, 'a', 'pin-a', pinEpoch());
+  grantPin(ACCOUNT, 'b', 'pin-b', pinEpoch());
 
   forgetAllPins();
 

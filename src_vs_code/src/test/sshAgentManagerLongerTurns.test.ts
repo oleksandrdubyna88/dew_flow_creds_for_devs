@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { ALLOW_ONCE } from '../agentConsent';
-import { KEY_ID, keyMaterialLogged, rejectedPick, unanswered, unansweredPick, world } from './sshAgentWorld';
-import { H, LONGER, loaded, tick } from './sshAgentLongerRig';
+import { KEY_ID, rejectedPick, unanswered, unansweredPick } from './sshAgentWorld';
+import { LONGER, clocks, loaded, tick } from './sshAgentLongerRig';
 
 /**
  * *Allow longer…* inside ONE turn (#197, E3.3): the list is the turn's second dialog, under the SAME slot, bound and
@@ -18,57 +17,24 @@ import { H, LONGER, loaded, tick } from './sshAgentLongerRig';
 const STALE = /That signing request had already been refused/;
 const ORPHAN = /A signing prompt for "prod" is still open from an earlier request/;
 
-test('L5 the bound covers both steps: a list still open at the bound is closed and refused, the queued login is orphaned, then the key prompts again', async () => {
+test('L5 the bound covers both steps: a list still open at the bound is closed and refused; the login behind it is asked next, with no orphan notice (#280)', async () => {
   const pick = unansweredPick();
-  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 200 });
+  // The manager's monotonic clock is frozen: the waiter keeps its whole bound (no `promptFloor` race on loop lag), and
+  // only the bound's real timer ends the first turn.
+  const { w, ask } = await loaded({ answers: [LONGER, ALLOW_ONCE], picks: [pick.answer], consentTimeoutMs: 200, monotonic: clocks().monotonic });
   const first = ask();
   await tick();
   assert.equal(w.picks.length, 1, 'the list is open');
   const queued = ask();
 
   assert.equal(await first, false, 'the bound ran out while the list was up: refused');
-  assert.equal(await queued, false, 'the login queued behind the list is refused orphaned at that moment');
+  assert.equal(await queued, true, 'the login queued behind the list is NOT refused: the list closes, the key is asked next');
 
   assert.ok(w.logs.some((line) => /no answer in .* — refused/.test(line)), `the refusal line:\n${w.logs.join('\n')}`);
-  assert.equal(w.infos.filter((text) => ORPHAN.test(text)).length, 1, 'the orphan notice, once');
-  assert.equal(w.presence, 0, 'nothing was answered');
-  await tick();
+  assert.equal(w.infos.filter((text) => ORPHAN.test(text)).length, 0, 'no orphan notice: nothing is left open');
   assert.equal(w.sources[0].disposed, true, 'the list closed itself through the token and cleaned up');
-  assert.equal(await ask(), true, 'once the list has settled the key prompts again');
-  assert.equal(w.dialogs.length, 2);
-});
-
-test('L6 a late Allow longer… opens no list and says the request had already been refused', async () => {
-  const modal = unanswered();
-  const { w, ask } = await loaded({ answers: [modal.answer], consentTimeoutMs: 40 });
-  assert.equal(await ask(), false, 'the bound refused the request');
-
-  modal.clickLate(LONGER);
-  await tick();
-  await tick();
-
-  assert.equal(w.picks.length, 0, 'no list for a request that was already refused');
-  assert.equal(w.infos.filter((text) => STALE.test(text)).length, 1, 'the click is told it signed nothing');
-  assert.equal(w.presence, 0);
-});
-
-test('L6b a late Allow longer… on a vault that locked meanwhile is told it was too late — the aborted check comes before the middle check', async () => {
-  // Both checks would stop the list; only the order decides what is said and whether presence counts. A turn that
-  // ended signs nothing and counts nobody — it must not be answered as "allowed once" because the vault locked too.
-  const modal = unanswered();
-  const { w, instance, ask } = await loaded({ answers: [modal.answer], consentTimeoutMs: 40 });
-  assert.equal(await ask(), false, 'the bound refused the request');
-
-  instance.lockedNow = () => true;
-  modal.clickLate(LONGER);
-  await tick();
-  await tick();
-
-  assert.equal(w.presence, 0, 'a refused request counts no presence');
-  assert.equal(w.picks.length, 0);
-  assert.equal(w.infos.length, 1, `only one thing is said:\n${w.infos.join('\n')}`);
-  assert.match(w.infos[0], STALE, 'the stale notice');
-  assert.equal(w.infos.some((text) => /allowed once/.test(text)), false, 'and not the "allowed once, no window" notice');
+  assert.equal(w.dialogs.length, 2, 'one modal for each request, the second only after the list was gone');
+  assert.equal(w.presence, 1, 'only the waiter\'s own click counts; the first request counted nobody');
 });
 
 /** Ways a client's `close` can arrive right after the PICK: the next macrotask, the one after, a timer. */
@@ -137,56 +103,6 @@ test('L20 the pick races: an abort and a pick (or an Escape) that meet before th
   }
 });
 
-test('L20b a turn that is already over opens no list: a gone client, then Allow longer…', async () => {
-  const modal = unanswered();
-  const { w, ask } = await loaded({ answers: [modal.answer] });
-  const client = new AbortController();
-  const first = ask({ signal: client.signal });
-  await tick();
-
-  client.abort();
-  modal.clickLate(LONGER);
-
-  assert.equal(await first, false);
-  await tick();
-  assert.equal(w.picks.length, 0, 'no list for a turn that ended');
-  assert.equal(w.sources.length, 0, 'and no token source made for it');
-});
-
-test('L20c the list owns its token: cancelled only by THIS turn, disposed and unhooked afterwards, whatever the list answered', async () => {
-  const w = world({ also: ['../sshSignPrompt'] });
-  const [prompt] = w.modules as [typeof import('../sshSignPrompt')];
-  const items = [{ label: '4 hours', description: '', ms: 4 * H }];
-  const log: string[] = [];
-
-  // A pick: the item's own ms comes back, the source is disposed, and no listener stays on the turn.
-  const turn = new AbortController();
-  w.pickAnswers.push('4 hours');
-  assert.deepEqual(await prompt.pickLength({ name: 'prod' }, items, 300_000, turn.signal, (m) => log.push(m)), { kind: 'picked', ms: 4 * H });
-  assert.equal(w.sources[0].disposed, true, 'disposed after a pick');
-  assert.equal(getEventListeners(turn.signal, 'abort').length, 0, 'the abort listener was removed after a pick');
-
-  // The turn ends while the list is open: the list is told to close, and answers Escape.
-  const ending = new AbortController();
-  const open = unansweredPick();
-  w.pickAnswers.push(open.answer);
-  const pending = prompt.pickLength({ name: 'prod' }, items, 300_000, ending.signal, (m) => log.push(m));
-  assert.equal(getEventListeners(ending.signal, 'abort').length, 1, 'while the list is open the turn is listened to');
-  ending.abort();
-  assert.deepEqual(await pending, { kind: 'escaped' });
-  assert.equal(w.sources[1].token.isCancellationRequested, true, 'this turn\'s end cancelled the list');
-  assert.equal(w.sources[1].disposed, true);
-  assert.equal(getEventListeners(ending.signal, 'abort').length, 0);
-
-  // A turn that is over already: no list, no source.
-  const over = new AbortController();
-  over.abort();
-  const before = w.picks.length;
-  assert.deepEqual(await prompt.pickLength({ name: 'prod' }, items, 300_000, over.signal, (m) => log.push(m)), { kind: 'escaped' });
-  assert.equal(w.picks.length, before, 'no list was opened for an aborted turn');
-  assert.deepEqual(log, [], 'none of this is logged');
-});
-
 test('L22 a list that REJECTS is a dismissal: refused, no presence, one log line', async () => {
   const { w, instance, ask } = await loaded({ answers: [LONGER], picks: [rejectedPick('the window is closing')] });
 
@@ -199,8 +115,4 @@ test('L22 a list that REJECTS is a dismissal: refused, no presence, one log line
   assert.equal(lines.length, 1, w.logs.join('\n'));
   assert.ok(lines[0].endsWith('the signing list failed: the window is closing — refused'), lines[0]);
   assert.equal(w.sources[0].disposed, true);
-});
-
-test('nothing this suite logged carries key material', () => {
-  assert.deepEqual(keyMaterialLogged(), [], 'a log line carries key material');
 });

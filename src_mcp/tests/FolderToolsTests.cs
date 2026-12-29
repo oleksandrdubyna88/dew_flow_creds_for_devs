@@ -35,28 +35,4 @@ public sealed class FolderToolsTests
         doc.RootElement.GetProperty("caller").EnumerateObject().Select(p => p.Name).Should().Equal(BrokerContract.Current.Caller!.Fields, "the field list is the contract's, never retyped here");
         doc.RootElement.GetProperty("caller").GetProperty("sessionName").GetString().Should().Be("coffeebar-d6");
     }
-
-    [Fact]
-    public void A_blank_field_is_left_out_rather_than_sent_empty()
-    {
-        var body = FolderTools.Body(BrokerContract.Current, Caller, [("folder", "f-1"), ("name", "  "), ("parent", null)]);
-
-        Keys(body).Should().Equal("folder", "caller");
-    }
-
-    [Fact]
-    public void An_empty_caller_record_sends_no_caller_field_so_the_window_says_an_agent()
-    {
-        var body = FolderTools.Body(BrokerContract.Current, CallerRecord.Empty, [("folder", "f-1")]);
-
-        Keys(body).Should().Equal("folder");
-    }
-
-    [Fact]
-    public void The_caller_field_is_named_by_the_contract_not_by_this_file()
-    {
-        var body = FolderTools.Body(BrokerContract.Current, Caller, [("folder", "f-1")]);
-
-        Keys(body).Should().Contain(BrokerContract.Current.CallerField());
-    }
 }

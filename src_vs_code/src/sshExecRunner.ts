@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { MAX_STREAM_BYTES } from './brokerProtocol';
 import { notStarted } from './requestLife';
+import { spawnProgram } from './programLookup';
+import { killChild } from './childKill';
 
 /**
  * Running one `ssh` for an agent. The part that cannot be unit tested honestly
@@ -19,8 +21,6 @@ import { notStarted } from './requestLife';
  * `shell` on Windows for `.cmd` shims. `ssh` is a native binary; it needs no
  * shell, and adding one would reopen local injection.</p>
  */
-
-const KILL_GRACE_MS = 2_000;
 
 export interface SshExecOptions {
   env: NodeJS.ProcessEnv;
@@ -129,9 +129,16 @@ export function runBounded(
       return;
     }
     const startedAt = Date.now();
+    // CWE-426: a bare program name started without a shell is looked for in the CURRENT folder first on Windows, so it becomes its
+    // absolute path out of PATH here, once, for every caller (`programLookup.spawnProgram`); never the bare name.
+    const program = spawnProgram(command, shell, options.env);
+    if ('missing' in program) {
+      reject(Object.assign(new Error(`spawn ${program.missing} ENOENT: it is not in a folder of PATH`), { code: 'ENOENT' }));
+      return;
+    }
     let child;
     try {
-      child = spawn(command, args, {
+      child = spawn(program.program, args, {
         shell,
         env: options.env,
         cwd: options.cwd,
@@ -149,11 +156,8 @@ export function runBounded(
     let timedOut = false;
     let settled = false;
 
-    const kill = (): void => {
-      child.kill('SIGTERM');
-      const escalate = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
-      (escalate as unknown as { unref?: () => void }).unref?.();
-    };
+    // The whole tree, then SIGTERM, then SIGKILL (`childKill`): a child started through a shell has the real program as a grandchild.
+    const kill = (): void => killChild(child, { tree: shell });
 
     const timer = setTimeout(() => {
       timedOut = true;

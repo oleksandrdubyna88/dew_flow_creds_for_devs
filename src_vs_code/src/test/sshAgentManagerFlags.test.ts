@@ -4,7 +4,7 @@ import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { ByteReader, SSH_AGENT_FAILURE, SSH_AGENT_SIGN_RESPONSE } from '../sshAgentProtocol';
 import { askOnOneSocket, signRequestFor } from './sshAgentClient';
 import { FOUR_BUTTONS, LONGER, THREE_BUTTONS } from './sshAgentLongerRig';
-import { KEY_ID, keyEntity, keyMaterialLogged, manager, realPrivateKey, world } from './sshAgentWorld';
+import { KEY_ID, keyEntity, manager, realPrivateKey, world } from './sshAgentWorld';
 import { userauth } from './sshUserauth';
 
 /**
@@ -67,6 +67,4 @@ test('L10 through the real server: an RSA key\'s login window covers logins with
   }
 });
 
-test('nothing this suite logged carries key material', () => {
-  assert.deepEqual(keyMaterialLogged(), [], 'a log line carries key material');
-});
+

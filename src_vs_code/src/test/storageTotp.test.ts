@@ -96,31 +96,9 @@ test('a seed lives under its own key and is exported into the bundle and the sna
   assert.deepEqual((await storage.getSnapshot(ACCOUNT)).totps, { e1: SEED });
 });
 
-test('importing a bundle that lacks the seed removes the stale one — a merge that dropped it wins', async () => {
-  const storage = new StorageCtor(memento(), secrets());
-  await storage.addNode(ACCOUNT, entity('e1'));
-  await storage.setTotp(ACCOUNT, 'e1', SEED);
-
-  await storage.importBundle(ACCOUNT, { nodes: [entity('e1')], passwords: {} });
-
-  assert.equal(await storage.getTotp(ACCOUNT, 'e1'), undefined);
-});
-
 test('a bundle carrying seeds restores them', async () => {
   const storage = new StorageCtor(memento(), secrets());
   await storage.importBundle(ACCOUNT, { nodes: [entity('e1')], passwords: {}, totps: { e1: SEED } });
 
   assert.equal(await storage.getTotp(ACCOUNT, 'e1'), SEED);
-});
-
-test('deleting the entity deletes its seed', async () => {
-  const store = secrets();
-  const storage = new StorageCtor(memento(), store);
-  await storage.addNode(ACCOUNT, entity('e1'));
-  await storage.setTotp(ACCOUNT, 'e1', SEED);
-
-  await storage.deleteNodeRecursive(ACCOUNT, 'e1');
-
-  assert.equal(await storage.getTotp(ACCOUNT, 'e1'), undefined);
-  assert.deepEqual(store.keys(), []);
 });

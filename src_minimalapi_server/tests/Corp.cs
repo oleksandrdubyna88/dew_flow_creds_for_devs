@@ -200,16 +200,6 @@ internal static class Corp
     }
 
     /// <summary>
-    /// Make the event log unwritable before anything has written to it: a file where <c>org/events</c>
-    /// should be a directory, which no append can create under, on any file system.
-    /// </summary>
-    public static void BlockTheEventLog(VaultServer server)
-    {
-        Directory.CreateDirectory(OrgDir(server));
-        File.WriteAllText(Path.Combine(OrgDir(server), "events"), "a file where the folder should be");
-    }
-
-    /// <summary>
     /// Make one record impossible to delete, the way the OS at hand refuses a delete. Windows refuses to
     /// unlink a file another handle holds exclusively, so the handle is held — story 1's own trick for a
     /// failing read. Unix unlinks an open file happily and refuses only when the DIRECTORY is not
@@ -265,20 +255,6 @@ internal static class Corp
 
     private static string Spoken(TimeSpan budget) =>
         budget == DefaultBudget ? "five seconds" : $"{budget.TotalSeconds:0} seconds";
-
-    /// <summary>
-    /// Wait until <paramref name="condition"/> holds or <paramref name="atMost"/> passes — and assert
-    /// nothing: for the moments a test must give an asynchronous abort time to land without being able
-    /// to say which way it will go.
-    /// </summary>
-    public static async Task Within(TimeSpan atMost, Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + atMost;
-        while (!condition() && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10, Ct);
-        }
-    }
 
     /// <summary>The rows of one kind, in the order they were appended.</summary>
     public static IReadOnlyList<OrgEventDto> Rows(VaultServer server, string kind) =>

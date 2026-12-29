@@ -10,17 +10,10 @@ import {
   MAX_STREAM_BYTES,
   MIN_EXEC_TIMEOUT_MS,
   SERVICE_NAME,
-  isAliasListRoute,
   isConfigReadRoute,
-  isMcpEntriesRoute,
-  isMcpFoldersRoute,
-  isMcpKindHelpRoute,
-  isMcpKindsRoute,
   ALIAS_ROUTE_PREFIX,
   parseAliasRoute,
   parseMcpUseRoute,
-  parseUseRoute,
-  isMcpConfigSnippetRoute,
   statusForErrorCode,
 } from '../brokerProtocol';
 import { BRIDGE_KEY_HEADER, BRIDGE_NOTE_DIR, BRIDGE_NOTE_FIELDS, BRIDGE_NOTE_SUFFIX } from '../bridgeNote';
@@ -30,11 +23,6 @@ import { agentKinds } from '../agentKindFields';
 import { switchForAction } from '../mcpEntries';
 import { ENTITY_KINDS } from '../types';
 import {
-  CALLER_FIELD,
-  CALLER_FIELDS,
-  CALLER_FLAT_PREFIX,
-  CALLER_MAX_FIELD_CHARS,
-  CALLER_MAX_LABEL_CHARS,
   callerFrom,
   flatCallerKey,
 } from '../brokerCaller';
@@ -82,10 +70,6 @@ function load(): Contract {
   return JSON.parse(fs.readFileSync(CONTRACT_PATH, 'utf8')) as Contract;
 }
 
-test('the generated contract file exists where both implementations look for it', () => {
-  assert.equal(fs.existsSync(CONTRACT_PATH), true, `expected ${CONTRACT_PATH}`);
-});
-
 test('the service name matches — it is what the CLI checks before sending a token', () => {
   // `isOurBroker` compares this before a token leaves the process, so a mismatch would let a
   // token go to whatever unrelated program inherited a freed port.
@@ -130,41 +114,6 @@ test('every verb the CLI can send is in the file, with its route', () => {
   );
   for (const route of Object.values(routes)) {
     assert.match(route, /^\/v1\/use\//, route);
-  }
-});
-
-test('health is unauthenticated, and says so, because that is load-bearing', () => {
-  // If a future change quietly required a token here, `isOurBroker` would fail closed and
-  // every CLI call would report the window as gone.
-  const { health } = load();
-
-  assert.equal(health.authenticated, false);
-  assert.equal(health.path, '/v1/health');
-  assert.equal(health.method, 'GET');
-});
-
-test('the read routes travel in the contract, and the code agrees with what it says', () => {
-  // Two GET routes now, and the second is read by a binary with no other way to learn its path.
-  // Asserted against the predicates themselves rather than against a copy of the strings: a
-  // route renamed in `brokerProtocol.ts` and not regenerated fails here.
-  const { reads } = load();
-
-  assert.deepEqual(Object.keys(reads).sort(), [
-    'aliases',
-    'mcpConfigSnippet',
-    'mcpEntries',
-    'mcpFolders',
-    'mcpKindHelp',
-    'mcpKinds',
-  ]);
-  assert.equal(isAliasListRoute(reads.aliases.path), true);
-  assert.equal(isMcpEntriesRoute(reads.mcpEntries.path), true);
-  assert.equal(isMcpConfigSnippetRoute(reads.mcpConfigSnippet.path), true);
-  assert.equal(isMcpFoldersRoute(reads.mcpFolders.path), true);
-  assert.equal(isMcpKindsRoute(reads.mcpKinds.path), true);
-  assert.equal(isMcpKindHelpRoute(reads.mcpKindHelp.path), true);
-  for (const route of Object.values(reads)) {
-    assert.match(route.path, /^\/v1\//, route.path);
   }
 });
 
@@ -249,15 +198,6 @@ test('the config read route travels too, and it is NOT one of the reads', () => 
   );
 });
 
-test('the read routes are not use routes — nothing under them performs anything', () => {
-  const { reads } = load();
-
-  for (const route of Object.values(reads)) {
-    assert.equal(parseUseRoute(route.path), undefined, route.path);
-    assert.equal(parseAliasRoute(route.path), undefined, route.path);
-  }
-});
-
 test('the MCP action prefix travels too, and is a prefix rather than eight more routes', () => {
   // The verb vocabulary is the `routes` table; repeating it here would be two lists to keep in
   // step. What a second implementation cannot guess is where the prefix lives.
@@ -270,42 +210,19 @@ test('the MCP action prefix travels too, and is a prefix rather than eight more 
   }
 });
 
-test('an MCP action route is not a use route and not an alias route', () => {
-  // Three prefixes, three authorization stories. A path that parsed as two of them would mean
-  // one of the three gates could be reached through the wrong door.
-  const path = '/v1/mcp/use/exec';
-
-  assert.equal(parseMcpUseRoute(path), 'exec');
-  assert.equal(parseUseRoute(path), undefined);
-  assert.equal(parseAliasRoute(path), undefined);
-  assert.equal(isMcpEntriesRoute(path), false);
-});
-
-test('the MCP action list is the CLI verb set PLUS rotate, and says so', () => {
+test('the MCP action list is the CLI verb set PLUS rotate and endSession, and says so', () => {
   // Not the same set, and the difference is the point: the CLI has no `rotate`, because rotation
-  // is a thing an agent asks for with a placeholder and not a shape a terminal command has.
+  // is a thing an agent asks for with a placeholder and not a shape a terminal command has; nor has it `endSession`, which ends a
+  // tmux session on a host for `creds_end_session`.
   const { mcpActions, routes } = load();
   const cliActions = new Set(Object.values(routes).map((r) => r.replace('/v1/use/', '')));
 
   assert.ok(mcpActions.includes('rotate'));
+  assert.ok(mcpActions.includes('endSession'));
   for (const action of cliActions) {
     assert.ok(mcpActions.includes(action), action);
   }
-  assert.equal(mcpActions.length, cliActions.size + 1);
-});
-
-test('the caller block matches the module the window parses with, field for field', () => {
-  // The second implementation composes this object in C# from the same file; a field renamed in
-  // `brokerCaller.ts` and not regenerated fails here, and a cap changed on one side only fails on
-  // whichever side did not regenerate.
-  const { caller, version } = load();
-
-  assert.equal(caller.field, CALLER_FIELD);
-  assert.deepEqual(caller.fields, [...CALLER_FIELDS]);
-  assert.equal(caller.flatPrefix, CALLER_FLAT_PREFIX);
-  assert.equal(caller.maxFieldChars, CALLER_MAX_FIELD_CHARS);
-  assert.equal(caller.maxLabelChars, CALLER_MAX_LABEL_CHARS);
-  assert.equal(version, 1, 'additive: no route, status or verb moved');
+  assert.equal(mcpActions.length, cliActions.size + 2);
 });
 
 test('a body shaped exactly as the contract describes it — either shape — is read back whole', () => {

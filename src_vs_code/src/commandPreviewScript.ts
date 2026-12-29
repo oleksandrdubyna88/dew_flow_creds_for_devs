@@ -10,7 +10,7 @@ import { jsonForScript } from './webviewHtml';
  * never `innerHTML`. The name is trimmed as the save trims it (`str(data, 'name').trim()`).</p>
  *
  * <p>No backtick, `$` followed by a brace, or script end tag may appear in the fragment, comments included:
- * it sits inside a template literal that becomes a script (`typescript/doctrine.md` §1 and §2).</p>
+ * it sits inside a template literal that becomes a script.</p>
  */
 export function commandPreviewScript(): string {
   return `function previewNameAccepted(name) {

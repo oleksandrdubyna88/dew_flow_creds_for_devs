@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { isAbsoluteWindows } from './programLookup';
 import * as path from 'path';
 import type { EntityMetadata } from './types';
 
@@ -28,7 +29,7 @@ import type { EntityMetadata } from './types';
  * forwards nothing. That is how this survived a review: there is no error to notice, and the
  * unit test asserting `-A` is in the argv was green the entire time. It proved the flag was
  * SENT. Whether anything received it is a fact about a different process. See the shared rule
- * <i>A delegated control is a request until observed</i> (`common/one-road-in.md`).</p>
+ * <i>A delegated control is a request until observed</i>.</p>
  *
  * <p><b>Both substitutions happen only when the entity asks for agent forwarding</b>, because
  * that is the only case where either is load-bearing and both cost something elsewhere: the
@@ -351,10 +352,6 @@ export const NO_SSH_TO_SPAWN =
   'No ssh client was found to start: no absolute folder of PATH holds ssh.exe, and C:\\Windows\\System32\\OpenSSH\\ssh.exe is not there. ' +
   'Nothing was run: install the OpenSSH client, then run this again.';
 
-/** A Windows path that names its own drive or share: a drive letter, or a `\\` (two backslashes) prefix. `.`, `tools` and `\dir` are relative to something. */
-function isAbsoluteWindows(candidate: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(candidate) || candidate.startsWith('\\\\');
-}
 
 /**
  * The program to SPAWN for Run with Secrets over SSH, from the one `openSshBinary` chose: never a bare name on Windows (CWE-426).
@@ -367,6 +364,9 @@ function isAbsoluteWindows(candidate: string): boolean {
  * built-in OpenSSH when it exists, else `undefined` (the caller says `NO_SSH_TO_SPAWN`). That keeps the client a bare spawn would
  * find, minus the current folder, as `openSshBinary`'s doc wants. Off Windows the program is kept: `execvp` searches `PATH`, not
  * the current folder. The caller also gives the child a folder of its own, which closes the same hole on POSIX with a `.` in `PATH`.</p>
+ *
+ * <p>A program that is neither absolute nor a bare word (`.\\ssh.exe`, `tools/ssh`, `C:ssh.exe`) names a file relative to the current folder, which
+ * is the hole itself: the answer is `undefined`, and nothing is looked up. The argv form of the typed line (`buildSshArgv`) takes its program from here.</p>
  */
 export function spawnableSshProgram(
   program: string,
@@ -377,6 +377,11 @@ export function spawnableSshProgram(
   if (platform !== 'win32' || isAbsoluteWindows(program)) {
     return program;
   }
+  return /[\\/:]/.test(program) ? undefined : searchedSshProgram(pathValue, exists); // a place relative to the current folder (`.\\ssh.exe`, `tools/ssh`, `C:ssh.exe`) is not a name to look up
+}
+
+/** The first `ssh.exe` in an ABSOLUTE folder of `PATH`, else the built-in client when it is there, else nothing. */
+function searchedSshProgram(pathValue: string | undefined, exists: (candidate: string) => boolean): string | undefined {
   const found = pathDirsOf(pathValue, ';')
     .filter(isAbsoluteWindows)
     .map((dir) => path.win32.join(dir, 'ssh.exe'))

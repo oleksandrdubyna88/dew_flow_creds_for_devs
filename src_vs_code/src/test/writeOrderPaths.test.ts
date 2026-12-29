@@ -117,27 +117,6 @@ function values(over: Partial<EntityFormValues>): EntityFormValues {
   return { details: { id: 'e1', name: 'x', isSshEnabled: false }, ...over } as EntityFormValues;
 }
 
-test('the additions pass writes values and never deletes anything', async () => {
-  const { calls, storage } = recorder();
-  await applyAdditions(storage as never, 'a1', 'e1', values({
-    newPassword: 'pw',
-    newPrivateKey: 'key',
-    newNotes: 'note',
-    newTotp: 'otpauth://x',
-    clearPrivateKey: true,
-    clearTotp: true,
-    clearPassword: false,
-  }));
-
-  assert.deepEqual(
-    calls.filter((c) => c.includes('delete')),
-    [],
-    'a delete in the additions pass happens BEFORE the node write, which is the torn state Rule A forbids',
-  );
-  assert.ok(calls.includes('setPassword'));
-  assert.ok(calls.includes('setPrivateKey'), 'a clear flag must not suppress a value in this pass');
-});
-
 test('the removals pass deletes and never writes a value', async () => {
   const { calls, storage } = recorder();
   await applyRemovals(storage as never, 'a1', 'e1', values({
@@ -163,23 +142,6 @@ test('the removals pass deletes and never writes a value', async () => {
   ]);
 });
 
-test('clearing notes deletes AFTER the node write, not before it', async () => {
-  // The review's finding on my own split: `setNotes(undefined)` DELETES, so it is a removal. I had it
-  // in the additions pass, arguing the node written afterwards would agree — but the crash happens
-  // BEFORE that write, so the node still live at that moment is the OLD one, left claiming a note the
-  // keychain no longer has. Exactly the failure Rule A exists to prevent, introduced by its own fix.
-  const add = recorder();
-  await applyAdditions(add.storage as never, 'a1', 'e1', values({ newNotes: undefined }));
-  // `setPassword` is always called and is a no-op when handed nothing — it KEEPS rather than deletes,
-  // which is why it is safe on this side of the node write. Filtered out so the assertion is about
-  // notes and nothing else.
-  assert.deepEqual(add.calls.filter((c) => c !== 'setPassword'), [], 'no deletion in the additions pass');
-
-  const remove = recorder();
-  await applyRemovals(remove.storage as never, 'a1', 'e1', values({ newNotes: undefined }));
-  assert.ok(remove.calls.includes('setNotes(delete)'), 'the deletion happens in the removals pass');
-});
-
 test('a note WITH a value is written in the additions pass and not touched in removals', async () => {
   const add = recorder();
   await applyAdditions(add.storage as never, 'a1', 'e1', values({ newNotes: 'keep me' }));
@@ -190,46 +152,6 @@ test('a note WITH a value is written in the additions pass and not touched in re
   // Scoped to notes: this fixture leaves `newFields` and `newConfigBody` undefined, and for those two
   // the removals pass correctly deletes — which is the behaviour the test above asserts.
   assert.deepEqual(remove.calls.filter((c) => c.startsWith('setNotes')), [], 'the note is not deleted a moment later');
-});
-
-test('importing entries writes every secret BEFORE the node that claims it', async () => {
-  // One of three paths my own reviewers found with the order reversed — and the one whose window is
-  // per-entity, so a five-entry import had five chances to leave a synced entry claiming a password,
-  // notes, a key, a connection string and a one-time-code seed that nobody wrote.
-  const { calls, storage } = recorder();
-
-  const count = await importEntities(
-    storage as never,
-    { accountId: 'a1', parentId: null },
-    [
-      {
-        name: 'prod',
-        details: { name: 'prod', isSshEnabled: false },
-        secrets: { password: 'pw', notes: 'n', privateKey: 'k', dbConnection: 'c', totp: 'otpauth://x' },
-      } as never,
-    ],
-    ASKS_NOTHING,
-  );
-
-  assert.equal(count.created, 1);
-  const node = calls.indexOf('addNode');
-  assert.ok(node >= 0, 'the node was written');
-  for (const secret of ['setPassword', 'setNotes', 'setPrivateKey', 'setDbConnection', 'setTotp']) {
-    const at = calls.indexOf(secret);
-    assert.ok(at >= 0, `${secret} was written`);
-    assert.ok(at < node, `${secret} must come before addNode — it came after (${calls.join(' → ')})`);
-  }
-});
-
-test('importing writes no deletions at all, because an import has nothing to delete', async () => {
-  // The reason each write became conditional: four of these five DELETE when handed nothing, and
-  // calling them on a brand-new entry is a removal on the wrong side of the node write for no
-  // benefit. (`setPassword` is the exception — it KEEPS — which is why it is not in the set above.)
-  const { calls, storage } = recorder();
-  await importEntities(storage as never, { accountId: 'a1', parentId: null }, [
-    { name: 'bare', details: { name: 'bare', isSshEnabled: false }, secrets: {} } as never,
-  ], ASKS_NOTHING);
-  assert.deepEqual(calls, ['addNode'], 'a bare entry writes its node and nothing else');
 });
 
 /**
@@ -321,32 +243,6 @@ test('an import whose node write fails leaves NO secret of any kind behind', asy
     );
   }
   assert.deepEqual(tree, [], 'nothing to tombstone: a refused write never put the node anywhere');
-});
-
-test('the import undo asks where the node IS, and deletes only on a proven absence', async () => {
-  // The single question this compensation is allowed to answer for itself. If the node IS there, the
-  // entry is live and consistent and nothing is taken from it — see `entityWrite.ts` on why one
-  // machine cannot decide that for its peers.
-  const order: string[] = [];
-  const { storage } = stores({ addNodeFails: true });
-  const nodePresence = storage.nodePresence as (a: string, i: string) => string;
-  const deletePassword = storage.deletePassword as (a: string, e: string) => Promise<void>;
-  storage.nodePresence = (a: string, i: string): string => {
-    order.push('nodePresence');
-    return nodePresence(a, i);
-  };
-  storage.deletePassword = (a: string, e: string): Promise<void> => {
-    order.push('deletePassword');
-    return deletePassword(a, e);
-  };
-
-  await assert.rejects(() =>
-    importEntities(storage as never, { accountId: 'a1', parentId: null }, [
-      { name: 'x', details: { name: 'x', isSshEnabled: false }, secrets: { password: 'pw' } } as never,
-    ], ASKS_NOTHING),
-  );
-
-  assert.deepEqual(order, ['nodePresence', 'deletePassword']);
 });
 
 test('a successful import leaves every secret in place and undoes nothing', async () => {

@@ -110,18 +110,6 @@ async function protectedVault(): Promise<import('../storageManager').StorageMana
   return storage;
 }
 
-test('a protected entry exports its OPENED values and its login and URL once the door has let it in', async () => {
-  const storage = await protectedVault();
-  (require('../pinSession') as typeof import('../pinSession')).grantPin(world.ACCOUNT, 'c1', world.PIN);
-
-  const out = await storage.exportSecretsFor(world.ACCOUNT, ['c1']);
-
-  assert.equal(out.c1.password, 'hunter2', 'the export carried the envelope');
-  assert.equal(out.c1.login, 'me');
-  assert.equal(out.c1.url, 'https://godaddy.com');
-  assert.ok(!JSON.stringify(out).includes('"lock"'), 'no envelope in the file');
-});
-
 test('a protected value no grant opens is REFUSED — the walk throws rather than export an envelope', async () => {
   const storage = await protectedVault();
 

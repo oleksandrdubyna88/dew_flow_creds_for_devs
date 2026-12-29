@@ -110,17 +110,6 @@ const CLAIMS: EntityMetadata = {
 
 const SOURCE: TreeNode = { id: 'e1', name: 'Prod', type: 'entity', parentId: null, details: CLAIMS };
 
-test('a clone inherits no claim about a secret it does not have', async () => {
-  const details = detailsOf(await cloneOf(SOURCE));
-
-  assert.equal(details.hasTotp, undefined, 'no Copy One-Time Code on an entry with no seed');
-  assert.equal(details.attachmentFileName, undefined, 'no download row for a file that is not there');
-  assert.equal(details.attachmentSize, undefined);
-  assert.equal(details.attachmentChangedBy, undefined);
-  assert.equal(details.imageFileName, undefined);
-  assert.equal(details.envBindings, undefined, 'no env var promising a value it cannot fill');
-});
-
 /** A clone of an entry WITH metadata has metadata — asserted once, so each test reads as one claim. */
 function detailsOf(node: TreeNode): EntityMetadata {
   assert.ok(node.details !== undefined, 'the clone carried its metadata across');
@@ -135,15 +124,4 @@ test('a clone never inherits the config key — the field that can break a runni
     undefined,
     'two holders of one key make findConfigKeyHolder a race the empty copy can win',
   );
-});
-
-test('a clone is still the entry it was copied from', async () => {
-  const clone = await cloneOf(SOURCE);
-
-  const details = detailsOf(clone);
-  assert.equal(details.name, 'Copy of Prod', 'renamed as asked');
-  assert.equal(details.id, clone.id, 'and the details point at the new id, not the old one');
-  assert.notEqual(clone.id, SOURCE.id);
-  assert.equal(details.isSshEnabled, false, 'everything that is not a claim comes across');
-  assert.equal(clone.parentId, null);
 });

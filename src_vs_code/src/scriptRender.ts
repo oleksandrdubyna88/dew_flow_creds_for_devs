@@ -1,5 +1,7 @@
 import { escapeHtmlForHighlighting as escapeHtml } from './webviewHtml';
+import { trustSafe } from './trustMarker';
 import { CommandArg } from './types';
+import { isValidEnvName } from './envBinding';
 
 /**
  * Scripts: a big body with the CHANGEABLE parts pulled out into `${NAME}` variables,
@@ -165,18 +167,61 @@ const READS_ENV: Record<string, (name: string) => string> = {
   python: (name) => "os.environ.get('" + name + "', '')",
 };
 
+/** Every `${NAME}` the body reads: the only way a row of the table reaches the child, so the only rows worth exporting. */
+function referencedNames(body: string): ReadonlySet<string> {
+  return new Set([...body.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((match) => match[1]));
+}
+
+/**
+ * The rows of the table that reach the child's environment, as NAME -> value — and the ONE decision of which (security review
+ * 2026-12-06, finding 2). A name comes from the vault (sync, import and share write it), and the environment decides what a
+ * child runs, so a row is exported only when it is enabled, its name is a plain identifier that no variable of the process
+ * start-up uses (`isValidEnvName`: not `PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PATH`, `LD_PRELOAD`, …), AND the body reads it
+ * as `${NAME}`. The same list the env bindings read.
+ */
+function exportedVars(body: string, vars: readonly CommandArg[] | undefined): Record<string, string> {
+  const referenced = referencedNames(body);
+  const env: Record<string, string> = {};
+  for (const v of vars ?? []) {
+    if (isExported(v, referenced)) {
+      env[v.name as string] = v.value;
+    }
+  }
+  return env;
+}
+
+/** A row reaches the environment only when it is enabled, plainly named, and read as `${NAME}` by the body. */
+function isExported(v: CommandArg, referenced: ReadonlySet<string>): boolean {
+  return v.name !== undefined && v.disabled !== true && referenced.has(v.name) && isValidEnvName(v.name);
+}
+
+/** What a script's approval says besides the body: its language when it has one, and the names of the variables that reach the environment. */
+function trustFacts(language: string | undefined, names: readonly string[]): string[] {
+  const said = language === undefined || language === 'other' ? [] : [`language: ${language}`];
+  return names.length === 0 ? said : [...said, `variables read from the environment: ${names.join(', ')}`];
+}
+
+/**
+ * What a person approves when they allow a stored script, and the text the approval is keyed on: the body, verbatim and first,
+ * then — only when there is something to say — the language that reads it and the NAMES of the variables that reach the
+ * environment (never a value). The body alone was the key before, and a synced change of the language or an added row then ran
+ * under an approval that had never seen it (security review 2026-12-06, finding 2). A script with no variable and no language
+ * keeps the text it always had, so what a person already allowed stays allowed.
+ */
+export function scriptTrustText(body: string, vars: readonly CommandArg[] | undefined, language: string | undefined): string {
+  const names = Object.keys(exportedVars(body, vars)).sort((left, right) => Number(left > right) - Number(left < right));
+  const facts = trustFacts(language, names);
+  const text = trustSafe(body);
+  return facts.length === 0 ? text : `${text}\n\n--- creds: ${facts.join('; ')}`;
+}
+
 // eslint-disable-next-line complexity
 export function resolveScriptEnv(
   body: string,
   vars: readonly CommandArg[] | undefined,
   language: string,
 ): ScriptEnvPlan {
-  const env: Record<string, string> = {};
-  for (const v of vars ?? []) {
-    if (v.name !== undefined && v.name.length > 0 && v.disabled !== true) {
-      env[v.name] = v.value;
-    }
-  }
+  const env = exportedVars(body, vars);
 
   const read = READS_ENV[language];
   if (read === undefined) {

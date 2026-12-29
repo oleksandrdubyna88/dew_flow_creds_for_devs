@@ -351,17 +351,22 @@ export function storageOf(
 }
 
 export function memoryTrust() {
-  let trusted: string[] = [];
-  const update = (_k: string, v: string[]): Promise<void> => {
-    trusted = v;
+  // By key, as a Memento is: the trust list and the folder run picker's memory (#463) live side by side in `globalState`.
+  const values = new Map<string, unknown>([[TRUSTED_KEY, []]]);
+  const update = (k: string, v: unknown): Promise<void> => {
+    values.set(k, v);
     return Promise.resolve();
   };
-  return { get: () => trusted, update };
+  const get = (k: string = TRUSTED_KEY): string[] => values.get(k) as string[];
+  return { get, update };
 }
+
+/** The key `commandTrust.ts` keeps the vouched lines under. */
+const TRUSTED_KEY = 'credSshManager.trustedCommands';
 
 /** Vouch for [entityId, line] pairs in `store`. A store that rejects its writes (a test's own doing) simply stays empty. */
 export function seedTrusted(store: ReturnType<typeof memoryTrust>, pairs: readonly (readonly [string, string])[]): void {
-  store.update('trusted', pairs.map(([id, line]) => commandFingerprint(id, line))).catch(() => undefined);
+  store.update(TRUSTED_KEY, pairs.map(([id, line]) => commandFingerprint(id, line))).catch(() => undefined);
 }
 
 export function terminalNamed(w: World, name: string): FakeTerminal {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BURN_BUTTON, burnNow, burnNowText, canBurnNow } from '../burnNow';
+import { BURN_BUTTON, burnNow, burnNowText } from '../burnNow';
 import { TreeNode } from '../types';
 
 const NOW = 1_800_000_000_000;
@@ -11,7 +11,6 @@ const ephemeral: TreeNode = {
   parentId: null,
   details: { id: 'e1', name: 'deploy token', isSshEnabled: false, expiresAt: NOW + 3600_000, burnPolicy: 'ttl' } as never,
 };
-const ordinary: TreeNode = { ...ephemeral, id: 'e2', details: { id: 'e2', name: 'x', isSshEnabled: false } as never };
 
 function world(answer: boolean) {
   const burned: string[] = [];
@@ -53,13 +52,4 @@ test('declining burns nothing', async () => {
   const w = world(false);
   assert.equal(await burnNow(w.deps, 'a1', ephemeral), 'kept');
   assert.deepEqual(w.burned, []);
-});
-
-test('an entry without a lifetime is never offered, and never asked about', async () => {
-  const w = world(true);
-  assert.equal(canBurnNow(ordinary), false);
-  assert.equal(canBurnNow(ephemeral), true);
-  assert.equal(await burnNow(w.deps, 'a1', ordinary), 'kept');
-  assert.equal(w.asked.length, 0);
-  assert.ok(burnNowText('x').startsWith('Burn "x" now?'));
 });

@@ -2,9 +2,11 @@ import { DEFAULT_SSH_PORT } from './sshCommand';
 import { describeRemaining, hasLifetime } from './entityExpiry';
 import { clockUntil } from './requestTime';
 import type { ScopeWindows, WindowScope } from './allowWindows';
+import { PROMPTS_PAUSED_ROW } from './sshAgentTexts';
 import { normalizeTags } from './sshOptions';
 import { EntityMetadata, FolderType, TreeNode } from './types';
 import { canConnectSsh } from './entityKind';
+import { plainLogin } from './entryLogin';
 import { hostIsAField } from './agentKindFields';
 import { canStartVpn } from './vpnLauncher';
 
@@ -80,13 +82,13 @@ export function signWindowLabel(windows: ScopeWindows, now: number, offsetMinute
 
 /**
  * The whole grey description of an entity row: what it points at, then — for a short-lived entry — how long it
- * has, then a rotated value that is waiting, then an open SSH window.
+ * has, then a rotated value that is waiting, then an open SSH window, then *prompts paused* (#260).
  *
  * <p>Deliberately in the description rather than as a second icon tint: the tint already means "has previous
  * versions", and one channel carrying two meanings tells you neither. Same separator the account row uses.</p>
  */
-export function entityDescription(node: TreeNode, now: number, waitingDescription: string, signWindow: string): string {
-  return [describeTarget(node), describeRemaining(node, now), waitingDescription, signWindow].filter(Boolean).join('  ·  ');
+export function entityDescription(node: TreeNode, now: number, waitingDescription: string, signWindow: string, promptsPaused = false): string {
+  return [describeTarget(node), describeRemaining(node, now), waitingDescription, signWindow, promptsPaused ? PROMPTS_PAUSED_ROW : ''].filter(Boolean).join('  ·  ');
 }
 
 /**
@@ -159,24 +161,26 @@ function noExportToken(details: EntityMetadata | undefined): string {
 }
 
 /**
- * The two tokens that come from the KEYCHAIN rather than the record — both through the flag walk's
+ * The tokens that come from the KEYCHAIN rather than the record — both through the flag walk's
  * caches, since a row cannot read a secret while it is drawn: `:pwd` (*Copy Password*) and, since
- * issue #104, `:url` (*Open Site in Browser*).
+ * issue #104, `:url` (*Open Site in Browser*) — plus, since issue #242, `:login` (*Copy Login*), which a
+ * credential's stored login earns through the walk and an SSH or VPN entry's `user` earns off the record.
  */
-function secretTokens(hasPassword: boolean, hasUrl: boolean): string {
-  return (hasPassword ? ':pwd' : '') + (hasUrl ? ':url' : '');
+function secretTokens(hasPassword: boolean, hasUrl: boolean, hasLogin: boolean): string {
+  return (hasPassword ? ':pwd' : '') + (hasUrl ? ':url' : '') + (hasLogin ? ':login' : '');
 }
 
 /**
- * An SSH key row's tokens: `:key`, then `:agenton` or `:agentoff`, then `:signwindow` while a window is open.
+ * An SSH key row's tokens: `:key`, then `:agenton` or `:agentoff`, then `:signwindow` while a window is open, then
+ * `:promptspaused` while the agent has paused the key's prompts (#260).
  *
  * <p>Two tokens for the agent rather than one, so Add and Remove are each offered only when they mean something —
  * the same shape the VPN start/stop pair uses. `:signwindow` is only there while a window is open: the menu offers
  * *Ask for Every Use Again* exactly then, and an open window is not a thing the record knows — the manager's book
  * does, so it comes in as live state, like `:bridged`.</p>
  */
-function keyTokens(details: EntityMetadata, signWindowOpen: boolean): string {
-  return `:key${details.sshAgent === true ? ':agenton' : ':agentoff'}${signWindowOpen ? ':signwindow' : ''}`;
+function keyTokens(details: EntityMetadata, signWindowOpen: boolean, promptsPaused: boolean): string {
+  return `:key${details.sshAgent === true ? ':agenton' : ':agentoff'}${signWindowOpen ? ':signwindow' : ''}${promptsPaused ? ':promptspaused' : ''}`;
 }
 
 // eslint-disable-next-line complexity -- one branch per capability; moved verbatim from treeDataProvider
@@ -194,6 +198,8 @@ export function entityContextValue(
    * Live state like `:bridged`, never the persisted `:agenton`.
    */
   signWindowOpen: boolean = false,
+  /** A credential's stored login, per the flag walk (#242) — `:login`, *Copy Login*; an SSH or VPN `user` needs no flag. */ hasLogin: boolean = false,
+  /** The agent paused this key's prompts (#260) — `:promptspaused`, *Resume SSH Agent Prompts*; live, like `:signwindow`. */ promptsPaused: boolean = false,
 ): string {
   let contextValue = trashed ? 'entity:trashed' : 'entity';
   // One named predicate instead of two spellings of "is this SSH?" — the tree used to ask
@@ -211,7 +217,7 @@ export function entityContextValue(
     contextValue += bridged ? ':bridged' : ':nobridge';
   }
   if (details?.isSshKey) {
-    contextValue += keyTokens(details, signWindowOpen);
+    contextValue += keyTokens(details, signWindowOpen, promptsPaused);
   }
   if (details?.isVpn) {
     contextValue += ':vpn';
@@ -238,18 +244,16 @@ export function entityContextValue(
   if (details?.isPayment) {
     contextValue += ':payment';
   }
-  contextValue += secretTokens(hasPassword, hasUrl);
+  contextValue += secretTokens(hasPassword, hasUrl, hasLogin || plainLogin(details) !== undefined);
   // From the plaintext flag, never from SecretStorage: the seed's presence is metadata,
   // the seed is not.
   if (details?.hasTotp === true) {
     contextValue += ':totp';
   }
-  contextValue += mixedToken(details);
-  contextValue += noExportToken(details);
   // Two tokens, the shape the agent/VPN/bridge pairs use: the menu offers *Protect with a PIN…* or
   // *Remove PIN Protection…*, never both. Read from the METADATA mirror, never from the keychain —
   // a tree row is drawn hundreds of times and a secret read per row per draw is not a tree.
-  contextValue += details?.pinProtected === true ? ':pinon' : ':pinoff';
+  contextValue += mixedToken(details) + noExportToken(details) + (details?.pinProtected === true ? ':pinon' : ':pinoff');
   if (hasLifetime(details ?? {})) {
     // Burn Now… is offered on exactly these rows (the owner, 2026-08-28).
     contextValue += ':burnable';

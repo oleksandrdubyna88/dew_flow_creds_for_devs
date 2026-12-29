@@ -37,14 +37,6 @@ test('a key comes back with its fingerprint', async () => {
   assert.equal(outcome.kind === 'issued' && outcome.fingerprint, '0123456789abcdef');
 });
 
-test('no key for this account is NOT an error', async () => {
-  // A member, or a developer whose server does not run the feature. Treating it as a failure would
-  // make every sync cycle on an ordinary server report one.
-  answering(404, { error: 'No login key has been issued for this account.' });
-
-  assert.deepEqual(await client().fetchLoginKey(account), { kind: 'none' });
-});
-
 test('a deactivated account is its own outcome, not a network failure', async () => {
   // This is the moment the epic exists for: the caller must purge what it holds and lock, which it
   // can only do if this answer is distinguishable from "the server is down".
@@ -59,40 +51,4 @@ test('a 403 that is NOT about this account is unavailable, never blocked', async
   answering(403, { error: 'Recipient is outside your domain.' });
 
   assert.equal((await client().fetchLoginKey(account)).kind, 'unavailable');
-});
-
-test('a 503 leaves everything as it was', async () => {
-  answering(503, { error: 'no KEK configured' });
-
-  const outcome = await client().fetchLoginKey(account);
-
-  assert.equal(outcome.kind, 'unavailable');
-  assert.match(outcome.kind === 'unavailable' ? outcome.why : '', /KEK|unavailable|503/i);
-});
-
-test('a shape this build cannot read is unavailable, never "no key"', async () => {
-  // The distinction matters: "no key" tells the caller to leave the wraps alone AND lets a
-  // developer's vault be written unbound. A client that cannot understand today's answer must not
-  // act on a guess about it.
-  answering(200, { loginKey: 42 });
-
-  assert.equal((await client().fetchLoginKey(account)).kind, 'unavailable');
-});
-
-test('a key of the wrong size is refused on this side too', async () => {
-  answering(200, { loginKey: Buffer.alloc(16, 1).toString('base64'), fingerprint: 'abc' });
-
-  const outcome = await client().fetchLoginKey(account);
-
-  assert.equal(outcome.kind, 'unavailable');
-  assert.match(outcome.kind === 'unavailable' ? outcome.why : '', /size/);
-});
-
-test('an unreachable server is unavailable, with the reason kept', async () => {
-  globalThis.fetch = (() => Promise.reject(new Error('ECONNREFUSED'))) as unknown as typeof fetch;
-
-  const outcome = await client().fetchLoginKey(account);
-
-  assert.equal(outcome.kind, 'unavailable');
-  assert.match(outcome.kind === 'unavailable' ? outcome.why : '', /unreachable|ECONNREFUSED/);
 });

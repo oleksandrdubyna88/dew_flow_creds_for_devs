@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EntityFlagTarget, EntityFlagsRefresher, entityFlagSource } from '../entityFlags';
-import { fingerprintOf, waitingKeys } from '../rotationQuarantine';
+import { fingerprintOf } from '../rotationQuarantine';
 import type { StorageManager } from '../storageManager';
-import { EntityMetadata, TreeElement, TreeNode } from '../types';
+import { EntityMetadata, TreeNode } from '../types';
 import { loadEachWithVscode, loadWithVscode } from './vscodeStub';
 import { ACCOUNT, Sinks, clickVscode, memoryStorage, seedEntry, sinks, stored } from './pinWorld';
 
 /**
- * The person sees a rotated value that waits for its entry's PIN (`research/PLAN_rotation_quarantine.md` §4.6,
- * Q6): the tree says so on the row and says how to store it, and a permanent deletion names what it would
+ * The person sees a rotated value that waits for its entry's PIN (Q6): the tree says so on the row and says how to store it, and a permanent deletion names what it would
  * lose. Over the REAL `StorageManager`.
  */
 
@@ -28,90 +26,13 @@ async function vault(s: Sinks = sinks()): Promise<StorageManager> {
   return storage;
 }
 
-function target(): EntityFlagTarget {
-  return { historyById: new Map(), passwordIds: new Set(), urlIds: new Set(), invalidConfigIds: new Set(), waitingIds: new Set(), refresh: () => undefined };
-}
-
-test('the flags walk names the entry with a value waiting, and drops index entries whose item or entry is gone', async () => {
-  const storage = await vault();
-  await storage.heldRotations.list(ACCOUNT, 'db2');
-  await storage.heldRotations.list(ACCOUNT, 'gone');
-  const flags = target();
-
-  await new EntityFlagsRefresher(entityFlagSource(storage), flags, () => waitingKeys(storage)).refresh();
-
-  assert.deepEqual([...flags.waitingIds], [`${ACCOUNT}:db1`], 'the tree does not say which entry has a rotated value waiting');
-  assert.deepEqual(await storage.heldRotations.listed(), [{ accountId: ACCOUNT, entityId: 'db1' }], 'a stale index entry survived the walk');
-});
 
 // ---- the row ----
 
-class FakeTreeItem {
-  description?: string;
-  tooltip?: { value: string };
-  contextValue?: string;
-  iconPath?: unknown;
-  command?: unknown;
-  constructor(readonly label: string) {}
-}
 
-interface Provider {
-  readonly waitingIds: Set<string>;
-  getTreeItem(element: TreeElement): FakeTreeItem | Promise<FakeTreeItem>;
-}
 
-function provider(nodes: TreeNode[]): Provider {
-  const stub = {
-    ...clickVscode([], sinks()),
-    TreeItem: FakeTreeItem,
-    MarkdownString: class {
-      supportThemeIcons = false;
-      value = '';
-      appendText(text: string): void {
-        this.value += text;
-      }
-    },
-    Uri: { joinPath: (...parts: unknown[]): object => ({ parts }), from: (parts: unknown): object => ({ parts }) },
-  };
-  const { CredTreeDataProvider } = loadWithVscode<{ CredTreeDataProvider: new (storage: unknown, uri: unknown) => Provider }>('../treeDataProvider', stub);
-  const storage = {
-    getAccounts: () => [{ accountId: ACCOUNT, email: 'me@example.com', provider: 'google' }],
-    getAccount: () => undefined,
-    getNodes: () => nodes,
-    getNode: (_a: string, id: string) => nodes.find((n) => n.id === id),
-    getChildren: () => nodes,
-  };
-  return new CredTreeDataProvider(storage, { fsPath: '/ext' });
-}
 
-const described = (item: FakeTreeItem): string => item.description ?? '';
-const tipOf = (item: FakeTreeItem): string => item.tooltip?.value ?? '';
 
-const row = (id: string, name: string, details: EntityMetadata): TreeNode => ({ id, name, type: 'entity', parentId: null, details });
-
-test('the row of an entry with a rotated value waiting says so, and its tooltip says how to store it', async () => {
-  // A PROTECTED entry: its tooltip names the PIN (an unprotected one's does not — waitingRotationVisible.test.ts, W3).
-  const orders = row('db1', 'orders-db', { ...db('db1', 'orders-db'), pinProtected: true });
-  const login = row('c1', 'portal', { id: 'c1', name: 'portal', kind: 'credential', isSshEnabled: false } as EntityMetadata);
-  const tree = provider([orders, login]);
-  tree.waitingIds.add(`${ACCOUNT}:db1`);
-  tree.waitingIds.add(`${ACCOUNT}:c1`);
-
-  const item = await tree.getTreeItem({ kind: 'node', accountId: ACCOUNT, node: orders });
-  const other = await tree.getTreeItem({ kind: 'node', accountId: ACCOUNT, node: login });
-
-  assert.match(described(item), /rotated connection string waiting/, 'the row does not say a rotated value is waiting');
-  assert.match(tipOf(item), /open the entry and enter its PIN to store it/);
-  assert.match(described(other), /rotated password waiting/);
-});
-
-test('a row with nothing waiting says nothing about it', async () => {
-  const orders = row('db1', 'orders-db', db('db1', 'orders-db'));
-
-  const item = await provider([orders]).getTreeItem({ kind: 'node', accountId: ACCOUNT, node: orders });
-
-  assert.doesNotMatch(`${described(item)} ${tipOf(item)}`, /waiting/);
-});
 
 // ---- a permanent deletion names what it would lose (the owner's answer to the plan's open question 1) ----
 

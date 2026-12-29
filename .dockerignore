@@ -22,6 +22,4 @@ deploy/certbot/
 logs/
 
 # Docs.
-research/
-todo/
 *.md

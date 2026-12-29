@@ -3,9 +3,7 @@ import { NO_URL, siteUrlToOpen } from './siteUrl';
 import { describeError } from './describeError';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
-import { parseFields } from './entityFields';
-import { openedText } from './pinAdmission';
-import { admitEntry } from './pinPrompt';
+import { openedEntryFields } from './entryFieldsDoor';
 
 /**
  * Open an entry's stored URL in the default browser (issue #104) — the `vscode` half, and the ONE
@@ -36,12 +34,8 @@ export async function openSite(entryName: string, raw: string | undefined): Prom
  * so, and an entry that turns out to have no URL says that instead of doing nothing.
  */
 export async function openEntrySite(storage: StorageManager, accountId: string, details: EntityMetadata): Promise<boolean> {
-  const gate = await admitEntry(storage, accountId, details.id, details.name);
-  if (gate === undefined) {
-    return false;
-  }
-  const fields = parseFields(await openedText(await storage.getFieldsRaw(accountId, details.id), gate));
-  return openSite(details.name, fields.url);
+  const fields = await openedEntryFields(storage, accountId, details);
+  return fields === undefined ? false : openSite(details.name, fields.url);
 }
 
 /** `"godaddy" has no URL.` reads like its sibling, `"godaddy" has no stored password.`; the rest name the entry first. */

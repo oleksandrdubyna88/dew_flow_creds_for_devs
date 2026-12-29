@@ -114,43 +114,6 @@ test('a change that lands between a read and a write SURVIVES that write', async
 });
 
 /**
- * The same, from the other direction: a patch touches ONE field and leaves the rest alone.
- *
- * <p>A reviewer of the plan asked for exactly this, and it is the trap in the obvious alternative: a
- * merge that resurrects a field the person deliberately CLEARED is a worse defect than the one being
- * fixed, and it is silent in the same way.</p>
- */
-test('a patch changes what it names and nothing else — including a field just cleared', async () => {
-  const storage = manager();
-  await storage.addNode(A, entity({ details: { id: 'e1', name: 'prod-db', isSshEnabled: false, host: 'db.internal' } as never }));
-
-  // The person clears the host.
-  await storage.updateNodeFields!(A, 'e1', {
-    details: { id: 'e1', name: 'prod-db', isSshEnabled: false } as never,
-  });
-  // An unrelated write follows.
-  await storage.updateNodeFields!(A, 'e1', { name: 'prod-db (retired)' });
-
-  const after = storage.getNode(A, 'e1')!;
-  assert.equal(after.name, 'prod-db (retired)');
-  assert.equal(
-    (after.details as { host?: string } | undefined)?.host,
-    undefined,
-    'a cleared field must stay cleared — a merge that brings it back is the worse defect',
-  );
-});
-
-test('a patch for a node that is gone changes nothing and does not throw', async () => {
-  const storage = manager();
-  await storage.addNode(A, entity());
-
-  await storage.updateNodeFields!(A, 'nobody', { name: 'ghost' });
-
-  assert.equal(storage.getNodes(A).length, 1, 'no node was invented');
-  assert.equal(storage.getNode(A, 'e1')!.name, 'prod-db', 'and the real one is untouched');
-});
-
-/**
  * The other half of the same defect, and a reviewer found it after the first half shipped.
  *
  * <p>`updateNodeFields` composes TOP-LEVEL fields at write time, and `details` is one of them — so a

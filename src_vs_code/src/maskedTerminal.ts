@@ -1,4 +1,5 @@
 import { describeError } from './describeError';
+import { shellProgram, spawnProgram } from './programLookup';
 import * as childProcess from 'node:child_process';
 import * as vscode from 'vscode';
 import { SecretMasker } from './outputMask';
@@ -301,14 +302,30 @@ export function launchOf(options: MaskedRunOptions): Launch {
   return { program: options.commandLine, args: [], shell: shellOption(options.shell), cwd: workingDirectory(options.cwd) };
 }
 
+/** The program and shell a launch starts, each resolved to an absolute path (`programLookup`), or the name that was not found. */
+function trustedStart(launch: Launch, env: NodeJS.ProcessEnv): { program: string; shell: string | boolean } | { missing: string } {
+  if (launch.shell === false) {
+    const program = spawnProgram(launch.program, false, env);
+    return 'missing' in program ? program : { program: program.program, shell: false };
+  }
+  const shell = shellProgram(launch.shell, env);
+  return 'missing' in shell ? shell : { program: launch.program, shell: shell.shell };
+}
+
 /** Start the child through the shell the caller named — the same one the rewrite used — or by argv. */
 function spawnChild(options: MaskedRunOptions): SpawnResult {
   try {
     const launch = launchOf(options);
-    const child = childProcess.spawn(launch.program, launch.args, {
-      shell: launch.shell,
+    const env = { ...envWithout(process.env, options.withoutEnv ?? NOTHING_DROPPED, process.platform), ...options.env };
+    // CWE-426 (finding H5): the shell and a bare program are started by absolute path, never found in the working folder.
+    const started = trustedStart(launch, env);
+    if ('missing' in started) {
+      return { ok: false, reason: `Could not find ${started.missing} in a folder of PATH; nothing was started.` };
+    }
+    const child = childProcess.spawn(started.program, launch.args, {
+      shell: started.shell,
       cwd: launch.cwd,
-      env: { ...envWithout(process.env, options.withoutEnv ?? NOTHING_DROPPED, process.platform), ...options.env },
+      env,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     }) as childProcess.ChildProcessWithoutNullStreams;

@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as path from 'node:path';
 import { after } from 'node:test';
 import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/leftovers.cjs';
+import type { SignOrigin } from '../sshAgentProtocol';
 import { EntityMetadata, TreeNode } from '../types';
 import { StubCancellationToken, StubCancellationTokenSource, StubEventEmitter, loadEachWithVscode } from './vscodeStub';
 
@@ -31,7 +32,8 @@ export interface FakeServer {
   listening: boolean;
   /**
    * `data`, `signal` and `flags` default inside the world (an empty buffer, a never-aborted signal, flags `0` — the
-   * flag-less request that RSA signs with SHA-1): no call site changes.
+   * flag-less request that RSA signs with SHA-1): no call site changes. `origin` defaults to `unmarked`, what a
+   * connection with no bind is (#271) — said here, in the rig, because the real server's parameter is required.
    */
   confirm(
     key: { entityId: string; name: string; fingerprint: string },
@@ -39,8 +41,13 @@ export interface FakeServer {
     data?: Buffer,
     signal?: AbortSignal,
     flags?: number,
+    origin?: SignOrigin,
   ): Promise<boolean>;
+  /** The same call with the gate's own answer: the APPROVAL it gives for a yes (#270), `undefined` for a no. `origin` as in `confirm`. */
+  approval(key: { entityId: string; name: string; fingerprint: string }, purpose: unknown, data?: Buffer, origin?: SignOrigin): Promise<object | undefined>;
   keys(): unknown[];
+  /** The gate's last word, as the real server asks it in the step of the signature (#270), about the approval `confirm` gave: `true` when the manager set none. */
+  stillAllowed(key: { entityId: string; name: string; fingerprint: string }, approval: object): boolean;
   dispose(): void;
 }
 
@@ -52,8 +59,21 @@ export interface World {
   /** Modal answers, consumed in order; undefined means dismissed, a pending promise means unanswered. */
   answers: (string | undefined | Promise<string>)[];
   dialogs: string[];
+  /** The warnings shown that are NOT a modal — no button, no answer (#270: the lock signal could not be written or read). */
+  warnings: string[];
+  /** The ERROR messages shown (#270: a lock that could not be told to the other VS Code windows by any step). */
+  errors: string[];
   /** The information messages shown, in order — what a person is TOLD (E2.3). */
   infos: string[];
+  /** The buttons each information message offered, in order (`[]` for a plain one) — #260's notice has one. */
+  infoButtons: string[][];
+  /**
+   * What an information message WITH buttons answers, consumed in order (a plain message consumes nothing): a label, or
+   * `undefined` (closed without a click); a pending promise is a notice the test "clicks" later (`unanswered()`).
+   */
+  infoAnswers: (string | undefined | Promise<string>)[];
+  /** The commands registered through the stub (`wireSshAgent` registers *Resume SSH Agent Prompts*, #260), by id. */
+  commands: Map<string, (...args: unknown[]) => unknown>;
   /** The buttons each dialog offered, in order — what the prompt really lets a person answer. */
   buttons: string[][];
   env: Record<string, string>;
@@ -73,8 +93,12 @@ export interface World {
   pickAnswers: PickAnswer[];
   /** Every `CancellationTokenSource` the manager made, so a test can see that it was disposed. */
   sources: StubCancellationTokenSource[];
+  /** What `vscode.workspace.name` reads — `undefined`, like a window with no folder open, until a test names it. */
+  windowName: string | undefined;
   /** The settings a `workspace.getConfiguration().get` reads, by bare key; unset reads the caller's fallback. */
   settings: Record<string, unknown>;
+  /** Set by a test to hold the stub socket's `listen()` open: called when it is reached, and the socket opens when it settles. */
+  listenHeld?: () => Promise<void>;
   /** Change a setting and tell every `onDidChangeConfiguration` listener, as VS Code does. */
   changeSetting(key: string, value: unknown): void;
 }
@@ -157,8 +181,11 @@ type ConfigListener = (event: { affectsConfiguration(section: string): boolean }
  * The `workspace` a real `VaultKeys` and the auto-lock reader see: `settings` is what `get` reads (unset: the caller's
  * fallback) and `onDidChangeConfiguration` registers a listener (the world's `changeSetting` is VS Code telling them).
  */
-function workspaceStub(w: { settings: Record<string, unknown> }, listeners: Set<ConfigListener>): Record<string, unknown> {
+function workspaceStub(w: { settings: Record<string, unknown>; windowName: string | undefined }, listeners: Set<ConfigListener>): Record<string, unknown> {
   return {
+    get name(): string | undefined {
+      return w.windowName;
+    },
     getConfiguration: () => ({ get: <T>(key: string, fallback: T): T => (key in w.settings ? (w.settings[key] as T) : fallback) }),
     onDidChangeConfiguration: (listener: ConfigListener) => {
       listeners.add(listener);
@@ -184,6 +211,29 @@ function outputChannelStub(w: World): unknown {
   };
 }
 
+/** What the manager hands the server it builds — the stub server's view of `SshAgentServerOptions`. */
+interface StubServerOptions {
+  socketPath: string;
+  keys: () => unknown[];
+  confirm: GateConfirm;
+  stillAllowed?: (key: { entityId: string; name: string; fingerprint: string }, approval: object) => boolean;
+  log: (m: string) => void;
+}
+
+/**
+ * `showWarningMessage` of the stub. A MODAL is a prompt: it is recorded with its buttons and takes the next answer. A
+ * plain warning (#270) is only recorded: nobody answers it, and it must not take the answer a prompt is waiting for.
+ */
+function warningShown(w: World, message: string, shown: { modal?: boolean } | undefined, buttons: string[]): Promise<string | undefined> {
+  if (shown?.modal !== true) {
+    w.warnings.push(message);
+    return Promise.resolve(undefined);
+  }
+  w.dialogs.push(message);
+  w.buttons.push(buttons);
+  return Promise.resolve(w.answers.shift());
+}
+
 export type KeyType = 'ed25519' | 'rsa';
 
 export function realPrivateKey(type: KeyType = 'ed25519'): string {
@@ -195,6 +245,19 @@ export function realPrivateKey(type: KeyType = 'ed25519'): string {
   } as never) as unknown as { privateKey: string };
   return privateKey;
 }
+
+/** The gate as the manager hands it to its server: every argument given, the origin included (#271); its yes is an approval (#270). */
+type GateConfirm = (
+  key: { entityId: string; name: string; fingerprint: string },
+  purpose: unknown,
+  data: Buffer,
+  signal: AbortSignal,
+  flags: number,
+  origin: SignOrigin,
+) => Promise<object | undefined>;
+
+/** A request a test gave no origin is one whose connection sent no bind. */
+const originOr = (origin: SignOrigin | undefined): SignOrigin => origin ?? 'unmarked';
 
 export function world(options: {
   keys?: Record<string, string | undefined>;
@@ -213,7 +276,12 @@ export function world(options: {
     server: (): FakeServer | undefined => server,
     answers: [...(options.answers ?? [])],
     dialogs: [],
+    warnings: [],
+    errors: [],
     infos: [],
+    infoButtons: [],
+    infoAnswers: [],
+    commands: new Map(),
     buttons: [],
     env: {},
     envDescription: '',
@@ -224,6 +292,7 @@ export function world(options: {
     picks: [],
     pickAnswers: [],
     sources: [],
+    windowName: undefined,
     settings: {},
     changeSetting: (key, value) => {
       w.settings[key] = value;
@@ -237,30 +306,24 @@ export function world(options: {
     readonly socketPath: string;
     listening = false;
     readonly confirm: FakeServer['confirm'];
+    readonly approval: FakeServer['approval'];
     readonly keys: () => unknown[];
+    readonly stillAllowed: FakeServer['stillAllowed'];
 
-    constructor(o: {
-      socketPath: string;
-      keys: () => unknown[];
-      confirm: (
-        key: { entityId: string; name: string; fingerprint: string },
-        purpose: unknown,
-        data: Buffer,
-        signal: AbortSignal,
-        flags: number,
-      ) => Promise<boolean>;
-      log: (m: string) => void;
-    }) {
+    constructor(o: StubServerOptions) {
       this.socketPath = o.socketPath;
-      this.confirm = (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0) =>
-        o.confirm(key, purpose, data, signal, flags);
+      // The gate's yes is an approval (#270); the tests that only ask "was it allowed?" get the boolean they always had.
+      this.confirm = async (key, purpose, data = Buffer.alloc(0), signal = new AbortController().signal, flags = 0, origin) =>
+        (await o.confirm(key, purpose, data, signal, flags, originOr(origin))) !== undefined;
+      this.approval = (key, purpose, data = Buffer.alloc(0), origin) => o.confirm(key, purpose, data, new AbortController().signal, 0, originOr(origin));
       this.keys = o.keys;
+      this.stillAllowed = (key, approval) => o.stillAllowed?.(key, approval) ?? true;
       server = this as unknown as FakeServer;
     }
 
     listen(): Promise<void> {
-      this.listening = true;
-      return Promise.resolve();
+      const opened = (): void => void (this.listening = true);
+      return w.listenHeld === undefined ? Promise.resolve(opened()) : w.listenHeld().then(opened);
     }
 
     dispose(): void {
@@ -282,22 +345,25 @@ export function world(options: {
           w.sources.push(this);
         }
       },
+      commands: {
+        registerCommand: (id: string, handler: (...args: unknown[]) => unknown): { dispose(): void } => {
+          w.commands.set(id, handler);
+          return { dispose: () => void w.commands.delete(id) };
+        },
+      },
       window: {
         showQuickPick: (items: PickItem[], options: World['picks'][number]['options'], token: StubCancellationToken): Promise<PickItem | undefined> => {
           w.picks.push({ items, options });
           return answerPick(items, w.pickAnswers.shift(), token);
         },
-        showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
+        showErrorMessage: (m: string): Promise<undefined> => Promise.resolve(void w.errors.push(m)),
         showInputBox: (): Promise<string | undefined> => Promise.resolve(options.typed),
-        showInformationMessage: (m: string): Promise<undefined> => {
+        showInformationMessage: (m: string, ...buttons: string[]): Promise<string | undefined> => {
           w.infos.push(m);
-          return Promise.resolve(undefined);
+          w.infoButtons.push(buttons);
+          return Promise.resolve(buttons.length === 0 ? undefined : w.infoAnswers.shift());
         },
-        showWarningMessage: (m: string, _options?: unknown, ...buttons: string[]): Promise<string | undefined> => {
-          w.dialogs.push(m);
-          w.buttons.push(buttons);
-          return Promise.resolve(w.answers.shift());
-        },
+        showWarningMessage: (m: string, shown?: { modal?: boolean }, ...buttons: string[]) => warningShown(w, m, shown, buttons),
         createOutputChannel: (): unknown => outputChannelStub(w),
       },
     },
@@ -371,18 +437,38 @@ function hooked(
   }
 }
 
+/** A plain entry of the vault. */
+const entityFor = (id: string): TreeNode => ({ id, name: id, type: 'entity', parentId: null });
+
+/** The entry a test gave the vault under this id: the nodes it listed — or, when it listed none, a plain entity for each key it gave. NOTHING for any other id. */
+function listed(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }, id: string): TreeNode | undefined {
+  return options.nodes === undefined ? forGivenKey(options.keys, id) : options.nodes.find((one) => one.id === id);
+}
+
+function forGivenKey(keys: Record<string, string | undefined> | undefined, id: string): TreeNode | undefined {
+  return Object.hasOwn(keys ?? {}, id) ? entityFor(id) : undefined;
+}
+
 /** The vault side of the agent: the keys it may open, the one account, and the nodes that ask to be served. */
 export function agentStorage(options: { keys?: Record<string, string | undefined>; nodes?: TreeNode[] }): {
   getPrivateKey(accountId: string, id: string): Promise<string | undefined>;
   getAccounts(): unknown[];
+  getAccount(accountId: string): unknown;
   getNodes(): TreeNode[];
+  getNode(accountId: string, id: string): TreeNode | undefined;
+  onDidChangeProfile(listener: (change: object) => void): () => void;
 } {
   Object.values(options.keys ?? {}).forEach((pem) => pem !== undefined && watchSecret(pem));
   return {
     getPrivateKey: (_a: string, id: string): Promise<string | undefined> =>
       Promise.resolve(options.keys?.[id]),
     getAccounts: (): unknown[] => [{ accountId: 'a1', email: 'me@corp.com', provider: 'google' }],
+    getAccount: (accountId: string): unknown => (accountId === 'a1' ? { accountId, email: 'me@corp.com', provider: 'google' } : undefined),
     getNodes: (): TreeNode[] => options.nodes ?? [],
+    // `load` serves only what is still in the vault (#257), so an entry the test never listed is NOT there: each test gives
+    // its entries — `nodes`, or a plain entity for every id of `keys` (`entityFor`).
+    getNode: (_a: string, id: string): TreeNode | undefined => listed(options, id),
+    onDidChangeProfile: (): (() => void) => () => undefined,
   };
 }
 

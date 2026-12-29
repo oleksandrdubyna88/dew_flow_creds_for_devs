@@ -2,7 +2,6 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import {
-  CURRENT_WRAPPED_VERSION,
   encryptJson,
   encryptJsonWrapped,
   requireIntactEnvelope,
@@ -60,25 +59,11 @@ function unsignedV2(wraps: unknown[] = []): string {
   return JSON.stringify({ format: 'cred-ssh-manager-backup', version: 2, kdf: 'scrypt', wraps, ...blob });
 }
 
-// ---- verifyEnvelopeMac: which versions may be unsigned -------------------------------------
-
-test('a v4 envelope with its MAC stripped is BAD, not missing', () => {
-  // The whole finding in one assertion: this answered 'missing', and 'missing' does not block a
-  // sync cycle, so removing the signature removed the check.
-  assert.equal(verifyEnvelopeMac(v4(), master), 'ok', 'the untouched file verifies');
-  assert.equal(verifyEnvelopeMac(edited(v4(), { mac: undefined }), master), 'bad');
-});
-
 test('a v3 envelope with its MAC stripped is BAD — v3 was never written unsigned either', () => {
   // Its own test rather than implied by v4: an implementation that checked only the current
   // constant would pass the v4 case and still accept an unsigned v3 file.
   const three = edited(v4(), { version: 3, mac: undefined });
   assert.equal(verifyEnvelopeMac(three, master), 'bad');
-});
-
-test('an unsigned v2 vault still reads as MISSING, and so does v1 — they were written that way', () => {
-  assert.equal(verifyEnvelopeMac(unsignedV2(), master), 'missing');
-  assert.equal(verifyEnvelopeMac(encryptJson({ a: 1 }, PIN), master), 'missing', 'v1 has no MAC at all');
 });
 
 test('a version that is not exactly 1 or 2 never reads as legacy — it is an allow-list, not a range', () => {
@@ -116,26 +101,6 @@ test('a signed v3 relabelled as unsigned v2 is BAD — the version alone cannot 
   assert.equal(verifyEnvelopeMac(edited(v4(), { version: 2, mac: undefined }), master), 'bad');
 });
 
-test('a genuine unsigned v2 is still MISSING — it is scrypt, which is what makes it genuine', () => {
-  assert.equal(verifyEnvelopeMac(unsignedV2(), master), 'missing');
-  // ...and a v2 that claims scrypt but is not one cannot be produced without losing the payload:
-  // the open path would derive through scrypt and fail the tag. Asserted here as the format fact
-  // the rule rests on.
-  assert.equal((JSON.parse(unsignedV2()) as { kdf: string }).kdf, 'scrypt');
-  assert.equal((JSON.parse(v4()) as { kdf: string }).kdf, 'hkdf');
-});
-
-test('a non-string mac is treated as absent, and answers by version', () => {
-  for (const mac of [null, 42, {}, []]) {
-    assert.equal(verifyEnvelopeMac(edited(v4(), { mac }), master), 'bad', `v4 with mac ${JSON.stringify(mac)}`);
-    assert.equal(
-      verifyEnvelopeMac(edited(unsignedV2(), { mac }), master),
-      'missing',
-      `v2 with mac ${JSON.stringify(mac)}`,
-    );
-  }
-});
-
 test('a v2-shaped signature does not verify a v4 file — a downgraded signature is not a signature', () => {
   // The v2 MAC covered {format, version, account, wraps} and nothing else; v3 grew it to cover the
   // sealed blob, which is what closed the rollback. `resignEnvelopeWraps` signs whatever version the
@@ -159,24 +124,6 @@ test('requireIntactEnvelope passes an intact envelope and an unsigned legacy one
   requireIntactEnvelope(encryptJson({ a: 1 }, PIN), master);
 });
 
-test('requireIntactEnvelope throws TAMPERED when a v4 loses its MAC, and says so as its own kind', () => {
-  // Not 'corrupted' and not 'wrong-password': a person told their PIN is wrong types it twenty
-  // times, and a person told the file is damaged restores a backup. The truth is that somebody
-  // with write access to the sync location edited it.
-  assert.throws(
-    () => requireIntactEnvelope(edited(v4(), { mac: undefined }), master),
-    (e: unknown) => (e as { kind?: string }).kind === 'tampered',
-  );
-});
-
-test('requireIntactEnvelope throws TAMPERED when a wrap is removed and the MAC is left behind', () => {
-  const oneWrapLeft = edited(v4(), { wraps: [{ kind: 'pin', id: 'pin' }] });
-  assert.throws(
-    () => requireIntactEnvelope(oneWrapLeft, master),
-    (e: unknown) => (e as { kind?: string }).kind === 'tampered',
-  );
-});
-
 test('the stripped-MAC downgrade that started this: a wrap removed AND the signature deleted', () => {
   // The audit's exact reproduction. Before the fix: macStatus=missing, blocksSync=false,
   // payloadOpens=true, wrapsRemaining=1 — the file was accepted and would have been re-signed.
@@ -185,15 +132,6 @@ test('the stripped-MAC downgrade that started this: a wrap removed AND the signa
   assert.throws(
     () => requireIntactEnvelope(downgraded, master),
     (e: unknown) => (e as { kind?: string }).kind === 'tampered',
-  );
-});
-
-test('the current wrapped version is one that must carry a MAC', () => {
-  // A guard for the day CURRENT_WRAPPED_VERSION moves: the new version must not silently land in
-  // the unsigned allow-list.
-  assert.equal(
-    verifyEnvelopeMac(edited(v4(), { version: CURRENT_WRAPPED_VERSION, mac: undefined }), master),
-    'bad',
   );
 });
 

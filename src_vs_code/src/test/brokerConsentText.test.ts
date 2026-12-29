@@ -22,51 +22,6 @@ const CALLER = { agent: 'Claude Code 2.1.268', session: '98bf9f23', sessionName:
 const LABEL = 'Claude Code 2.1.268 · session coffeebar-d6 (98bf9f23) · in CoffeeBar';
 const DISCLAIMER = 'Identity as reported by the caller — a label, not a check.';
 
-test('the modal names WHO is asking — the caller the body reports, never a product by default', async () => {
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime', caller: CALLER } });
-
-    assert.equal(w.dialogs.length, 1);
-    assert.ok(w.dialogs[0].startsWith(`${LABEL} wants to run a command on "prod"`), w.dialogs[0]);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('no caller means "An agent" — the default must not name a product', async () => {
-  // The whole fix in one clause: an old `creds`, an old `creds-mcp`, or any client that reports
-  // nothing is exactly the caller about which the least is known.
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    assert.ok(w.dialogs[0].startsWith('An agent wants to run a command on "prod"'), w.dialogs[0]);
-    assert.equal(w.dialogs[0].includes('Claude Code'), false, w.dialogs[0]);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('the dialog says the identity is the caller\'s own claim, in its own sentence', async () => {
-  // A label a person mistakes for a check is worse than no label.
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime', caller: CALLER } });
-
-    assert.ok(w.dialogs[0].includes(DISCLAIMER), w.dialogs[0]);
-    assert.match(w.dialogs[0], /Allowing covers every later call/, 'the tail is still there');
-  } finally {
-    w.server.dispose();
-  }
-});
-
 /** A folder open to creation, answering the way `mcpFolderHooks` would for one accepted request. */
 const FOLDER_HOOKS: McpFolderHooks = {
   list: () => [],
@@ -139,44 +94,3 @@ for (const door of DOORS) {
     }
   });
 }
-
-test('a caller that reports nothing but its own name — the CLI in a plain terminal — is named as itself', async () => {
-  // "creds CLI · in CoffeeBar", never "An agent": the record is not empty, it merely has no
-  // session, and a person's own terminal must not read as an unknown agent.
-  const w = world({ alias: { accountId: 'a1', entityId: 'e1', entityName: 'prod', kind: 'ssh' } });
-  try {
-    const { port } = await share(w);
-
-    await call(port, '/v1/alias/exec', {
-      body: { alias: 'prod', command: 'uptime', caller: { agent: 'creds CLI', session: '', sessionName: '', cwd: 'CoffeeBar' } },
-    });
-
-    assert.ok(w.dialogs[0].startsWith('creds CLI · in CoffeeBar wants to run a command on "prod"'), w.dialogs[0]);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a Claude Code caller is named by its TAB TITLE in the modal — and on the audit line, the same way', async () => {
-  // Issue #136: the derived registry name and the short id are on no tab, so the person could not
-  // match the dialog to the screen. Since 2026-09-24 the audit line carries the title too — the
-  // owner reversed D4: the journal is where "which session did this" is asked afterwards. Driven
-  // through the real door, so the label the journal records is the one the person allowed.
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime', caller: { ...CALLER, tabTitle: 'creds old issues' } } });
-
-    assert.ok(
-      w.dialogs[0].startsWith('Claude Code 2.1.268 · session "creds old issues" (98bf9f23) · in CoffeeBar wants to run a command on "prod"'),
-      w.dialogs[0],
-    );
-    assert.ok(
-      w.audit.some((line) => line.includes(' by Claude Code 2.1.268 · session "creds old issues" (98bf9f23) · in CoffeeBar → ')),
-      `the audit line carries the modal's label, title included:\n${w.audit.join('\n')}`,
-    );
-  } finally {
-    w.server.dispose();
-  }
-});

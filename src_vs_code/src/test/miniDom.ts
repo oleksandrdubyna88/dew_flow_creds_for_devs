@@ -27,6 +27,12 @@ export class MiniElement {
   className = '';
   checked = false;
   hidden = false;
+  /** A `<details>` element's state: closed until a script or a person opens it, as in a browser (#463). */
+  open = false;
+  /** A button's or an input's state: enabled until a script turns it off, as in a browser (#463). */
+  disabled = false;
+  /** Whether `focus()` was called on this element: the harness has no focus order, only the call (#463). */
+  focused = false;
   value = '';
   parent: MiniElement | undefined = undefined;
   private ownText = '';
@@ -76,6 +82,11 @@ export class MiniElement {
     const forType = this.listeners[type] ?? [];
     forType.push(handler);
     this.listeners[type] = forType;
+  }
+
+  /** Records the call; a page script moves the focus with it, and a test reads `focused`. */
+  focus(): void {
+    this.focused = true;
   }
 
   /** Fires what a person's click or keystroke would fire, so a test can drive the real handler. */

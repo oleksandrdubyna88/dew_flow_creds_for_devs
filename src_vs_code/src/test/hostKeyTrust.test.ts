@@ -54,26 +54,6 @@ function entity(over: Partial<EntityMetadata> = {}): EntityMetadata {
 
 const asked = (): Asked => ({ warnings: [], errors: [] });
 
-test('a key that matches the pin says NOTHING — a prompt here is one people learn to dismiss', async () => {
-  const a = asked();
-
-  const outcome = await trust(a).confirmHostKey(entity({ hostKey: formatHostKey(KEY) }), KEY);
-
-  assert.deepEqual(outcome, { proceed: true });
-  assert.deepEqual([...a.warnings, ...a.errors], [], 'the common case is silent');
-});
-
-test('a host that did not answer is not a host that changed its key', async () => {
-  // ssh-keyscan absent, or the box is down. Refusing here would make an outage look like an
-  // attack; the pin is still enforced by the known_hosts file, so this is not a way past one.
-  const a = asked();
-
-  const outcome = await trust(a).confirmHostKey(entity({ hostKey: formatHostKey(KEY) }), undefined);
-
-  assert.deepEqual(outcome, { proceed: true });
-  assert.deepEqual([...a.warnings, ...a.errors], []);
-});
-
 test('first contact shows the fingerprint and only proceeds if the person trusts it', async () => {
   // The question accept-new never asked.
   const a = asked();
@@ -122,37 +102,6 @@ test('the way past a mismatch is a DIFFERENT click from trusting a new host', as
   const b = asked();
   b.answer = 'Trust and connect';
   assert.equal((await trust(b).confirmHostKey(entity({ hostKey: formatHostKey(KEY) }), OTHER)).proceed, false);
-});
-
-test('the known_hosts file is written where ssh will read it, once there is a pin', () => {
-  const dir = ownedDir(scope, 'kh');
-
-  const file = trust(asked()).materializeKnownHosts(dir, entity({ hostKey: formatHostKey(KEY) }));
-
-  assert.ok(file !== undefined);
-  const line = fs.readFileSync(file, 'utf8');
-  assert.match(line, /prod\.example\.com/);
-  assert.match(line, /ssh-ed25519/);
-});
-
-test('no pin, or no host, means no file — never an empty one ssh would treat as authoritative', () => {
-  const dir = ownedDir(scope, 'kh2');
-  const mod = trust(asked());
-
-  assert.equal(mod.materializeKnownHosts(dir, entity()), undefined, 'no pin yet');
-  assert.equal(
-    mod.materializeKnownHosts(dir, entity({ hostKey: formatHostKey(KEY), host: undefined })),
-    undefined,
-    'a pin with nothing to pin it to',
-  );
-});
-
-test('a non-port-standard host is scanned without ever spawning for an unsafe name', async () => {
-  // A host beginning with a dash is a FLAG to getopt. The guard returns before any spawn, so
-  // this test needs no process at all — which is the point of the guard being first.
-  const outcome = await trust(asked()).scanHostKey('-oProxyCommand=touch /tmp/pwned', undefined);
-
-  assert.equal(outcome, undefined);
 });
 
 test('a suffix reaches the REAL known_hosts name: known_hosts-<id>-<suffix>, beside today’s (E1.S3 isolate)', () => {

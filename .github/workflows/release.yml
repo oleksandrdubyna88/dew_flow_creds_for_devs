@@ -8,7 +8,7 @@ name: release
 #
 # The Windows zips of `creds` and `creds-mcp` go through `dew_flow_release_signing`'s
 # `sign-windows.yml` (jobs `cli-sign`, `mcp-sign`) before the release jobs run. Until the owner
-# activates a signing provider (todo/PLAN_windows_code_signing.md §3.4), the repository variable
+# activates a signing provider, the repository variable
 # `ALLOW_UNSIGNED_RELEASES` lets a tag ship them unsigned, as before, with an `UNSIGNED RELEASE`
 # banner.
 #
@@ -205,9 +205,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # ONE publish, after the WHOLE matrix — the rule from
-  # .agents/conventions/common/development-workflow.md, applied here because this workflow was the
-  # thing it warns about. Every leg used to run `gh release create … || true` and upload its own
+  # ONE publish, after the WHOLE matrix, because this workflow was the
+  # thing that rule warns about. Every leg used to run `gh release create … || true` and upload its own
   # asset, so the release went public the moment the FIRST leg finished and every later one added to
   # it. A leg that failed, or sat queued on a retired runner image, therefore left a PUBLISHED release
   # with a partial asset set and nothing anywhere reporting a problem.
@@ -356,14 +355,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      # E2.3: the test-leftovers tests in CredsForDevs.ServiceDefaults.Tests read the mounted shared rules (the owner vectors, the `## Tokens` table, the
-      # janitor) and a missing file FAILS them: an uninitialised submodule is a broken setup, not a clean one. Only that ONE submodule, as ci-server.yml does.
-      # workflowMount.test.ts keeps every job that runs a C# test executable honest. (A release runs only on a tag: the first real run of this step is the
-      # next release - testing.md: a check that only runs during a release has never run. The text test above is the check a pull request has.)
-      - name: Fetch the shared rules
-        run: git submodule update --init --depth 1 .agents/conventions
-
-      # The same executable starts `node` (the guard's script classifier, the Windows handoff test), and the shared rules' reference is an ES module loaded
+      # The same executable starts `node` (the Windows handoff test), and the extension's leftovers reference (tools/lib/owned.mjs) is an ES module loaded
       # with require(): Node 20.19 or 22.12 and later do that. The same pin as ci-server.yml, so the image's own Node does not decide.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -395,7 +387,7 @@ jobs:
 
       # The version is the TAG's, stamped as the server's is (`server-binaries` above). Until 2026-10-11
       # this publish passed no -p:Version, so every `creds` release logged `version 1.0.0`, the SDK
-      # default (research/PLAN_release_binaries_carry_their_version.md). A workflow_dispatch trial has no
+      # default. A workflow_dispatch trial has no
       # tag — GITHUB_REF_NAME is a branch, and `-p:Version=main` fails the build — so it says 0.0.0.
       # bash for both steps: the Windows legs default to pwsh, where ${VAR#prefix} does not exist.
       - name: Version
@@ -429,7 +421,7 @@ jobs:
         shell: bash
         run: .github/scripts/version-smoke.sh cli ./out/creds${{ runner.os == 'Windows' && '.exe' || '' }} "$VERSION"
 
-      # The published binary writes its own log (research/PLAN_wsl_bridge_outlives_its_client.md, E1.S3).
+      # The published binary writes its own log.
       # `relay-pipe` is the serving verb a runner can drive with nothing behind it: no window announces
       # an agent here, so it ends at once with brokerUnreachable — and must say so in a file. The root
       # comes from `pwd -W` on Windows so .NET and `find` read the same path.
@@ -506,7 +498,6 @@ jobs:
   # signs them (Azure Artifact Signing); until then it packs them unsigned. Either way it uploads the
   # FINAL zip and its checksum as `cli-win-<arch>`.
   # These are the only jobs of this workflow that may ask for an identity token (releaseSigning.test.ts).
-  # todo/PLAN_windows_code_signing.md
   #
   # `required` forces the signing decision: a tag does, and so does a dispatch with `required: true`
   # (a trial of the tag path). `allow-unsigned-release` is read from the REPOSITORY variable
@@ -529,8 +520,8 @@ jobs:
       allow-unsigned-release: ${{ vars.ALLOW_UNSIGNED_RELEASES == 'true' }}
 
   # Same shape as server-release, and here for the same reason: the defect was at all three sites,
-  # so the fix is at all three. Fixing only the one that was noticed is the failure
-  # .agents/conventions/common/one-road-in.md ("A decision lives on one road in") names: a measure applied at only SOME of its sites.
+  # so the fix is at all three. Fixing only the one that was noticed is the failure where
+  # a measure is applied at only SOME of its sites.
   cli-release:
     name: publish cli release
     needs: [cli-binaries, cli-sign]
@@ -634,14 +625,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      # E2.3: the test-leftovers tests in CredsForDevs.ServiceDefaults.Tests read the mounted shared rules (the owner vectors, the `## Tokens` table, the
-      # janitor) and a missing file FAILS them: an uninitialised submodule is a broken setup, not a clean one. Only that ONE submodule, as ci-server.yml does.
-      # workflowMount.test.ts keeps every job that runs a C# test executable honest. (A release runs only on a tag: the first real run of this step is the
-      # next release - testing.md: a check that only runs during a release has never run. The text test above is the check a pull request has.)
-      - name: Fetch the shared rules
-        run: git submodule update --init --depth 1 .agents/conventions
-
-      # The same executable starts `node` (the guard's script classifier, the Windows handoff test), and the shared rules' reference is an ES module loaded
+      # The same executable starts `node` (the Windows handoff test), and the extension's leftovers reference (tools/lib/owned.mjs) is an ES module loaded
       # with require(): Node 20.19 or 22.12 and later do that. The same pin as ci-server.yml, so the image's own Node does not decide.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -692,7 +676,7 @@ jobs:
 
       # The published binary serves a real Claude Code session start — `server/discover`,
       # `subscriptions/listen` held open, `tools/list` answered — and ends within 10 s of the client's
-      # end-of-stream, writing its own log (research/PLAN_wsl_bridge_outlives_its_client.md: E1.S3's log
+      # end-of-stream, writing its own log (E1.S3's log
       # smoke, with E2's ending — the listen that once kept the server alive for ever, defect A). The
       # check is a script so it runs on a developer's machine against a locally published binary before
       # a tag; its 60 s guard bounds a regression that would otherwise hold the leg for its full half hour.
@@ -761,7 +745,6 @@ jobs:
   # signs them (Azure Artifact Signing); until then it packs them unsigned. Either way it uploads the
   # FINAL zip and its checksum as `mcp-win-<arch>`.
   # These are the only jobs of this workflow that may ask for an identity token (releaseSigning.test.ts).
-  # todo/PLAN_windows_code_signing.md
   #
   # The same `required` and `allow-unsigned-release` rules as `cli-sign` above.
   mcp-sign:
@@ -838,7 +821,7 @@ jobs:
         shell: bash
         run: gh release edit "$GITHUB_REF_NAME" --draft=false
 
-  # The extension's release is three jobs (todo/PLAN_marketplace_entra_publish.md, 3.3), split along the line it always had, so that the
+  # The extension's release is three jobs, split along the line it always had, so that the
   # .vsix is an artifact BEFORE anything publishes (a late failure no longer loses it) and each job holds only what it needs:
   #
   #   extension              builds, tests, packages, uploads `extension-vsix`.            contents: read
@@ -867,12 +850,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # `npm test` below makes its scratch through the leftovers wrapper over the shared rules'
-      # mount and sweeps and audits through it; without the mount the wrapper refuses.
-      - name: Fetch the shared rules
-        working-directory: .
-        run: git submodule update --init --depth 1 .agents/conventions
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.x
@@ -881,19 +858,9 @@ jobs:
 
       - run: npm ci
 
-      # The shipped leftovers guard loads `yaml` from the mount's own node_modules, and three of the tests below read that guard
-      # (dockerSmokeLeftovers, acmeRunLeftovers, leftoversGuardFixtures, through mountedGuard.ts). With the modules missing they would
-      # SKIP, and a skip is green: so they are installed here, and the step that runs the tests sets CREDS_GUARD_TESTS_REQUIRED=1, which turns a
-      # guard that cannot load into a failure. --ignore-scripts: SonarCloud githubactions:S6505.
-      - name: The leftovers guard's dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts --prefix .agents/conventions
-
       # Never publish something that has not passed its own tests.
       - run: npm run typecheck
       - run: npm test
-        env:
-          CREDS_GUARD_TESTS_REQUIRED: "1"
 
       - name: Refuse to publish with a placeholder publisher
         run: |
@@ -1006,7 +973,7 @@ jobs:
             ""|pat) chosen=pat ;;
             manual) chosen=manual ;;
             entra)
-              echo "::error::MARKETPLACE_AUTH is entra, but the Entra path is not built yet (todo/PLAN_marketplace_entra_publish.md, S2). Unset it, or set pat or manual."
+              echo "::error::MARKETPLACE_AUTH is entra, but the Entra path is not built yet. Unset it, or set pat or manual."
               exit 1
               ;;
             *)

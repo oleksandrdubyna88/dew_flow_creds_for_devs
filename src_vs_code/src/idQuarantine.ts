@@ -174,3 +174,31 @@ export function quarantineUnsafeIds(
     ? { bundle, renamed }
     : { bundle: remapBundle(bundle, renamed), renamed };
 }
+
+/** Per account: the id an imported entity ARRIVED with -> the id it was given here. */
+const IMPORTED_IDS_KEY = 'credSshManager.importedIds';
+
+/** The two memento calls `rememberedQuarantine` makes — a `vscode.Memento` satisfies it. */
+export interface RenameMemory {
+  get<T>(key: string, fallback: T): T;
+  update(key: string, value: unknown): PromiseLike<void>;
+}
+
+/**
+ * Rename any entity whose id could break a key or a path, remembering what it was called (moved out of
+ * `StorageManager`, which the size ratchet holds at its size).
+ *
+ * <p>The memory is per account and local, exactly like `shareOrigin`'s: it is what makes a
+ * SECOND import of the same file update the entity it created the first time rather than add
+ * a duplicate beside it. Nothing is written when nothing had to be renamed, so the ordinary
+ * path costs one regex per node and no state.</p>
+ */
+export async function rememberedQuarantine(memory: RenameMemory, accountId: string, bundle: BackupBundle, mint: () => string): Promise<BackupBundle> {
+  const all = memory.get<Record<string, Record<string, string>>>(IMPORTED_IDS_KEY, {});
+  const known = all[accountId] ?? {};
+  const result = quarantineUnsafeIds(bundle, known, mint);
+  if (Object.keys(result.renamed).length > 0) {
+    await memory.update(IMPORTED_IDS_KEY, { ...all, [accountId]: { ...known, ...result.renamed } });
+  }
+  return result.bundle;
+}

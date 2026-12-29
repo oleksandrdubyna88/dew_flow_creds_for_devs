@@ -26,11 +26,4 @@ internal static class SocketSites
     internal static string Folder((string What, string File) site) => HostProcess.TempDirectory(site.What, parent: OwnedCreds.ShortSocketRoot);
 
     internal static int Bytes(string path) => Encoding.UTF8.GetByteCount(path);
-
-    /// <summary>The longest path such a site can have under <paramref name="root"/>: the longest owner token (<c>u</c> or <c>w</c> and ten digits), the longest id.</summary>
-    internal static string Longest(string root, string what, string file)
-    {
-        var name = Owned.NameFor(what).Replace("-" + OwnerToken.This + "-", "-u4294967295-", StringComparison.Ordinal);
-        return System.IO.Path.Combine(root, name, file);
-    }
 }

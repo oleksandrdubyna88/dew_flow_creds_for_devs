@@ -39,6 +39,12 @@ export interface EntityFlagTarget {
    * command re-reads and re-judges the URL when it runs.
    */
   readonly urlIds: Set<string>;
+  /**
+   * Credentials whose *Copy Login* is offered (#242): a stored login, or a PIN-protected record, whose login cannot be read
+   * without the PIN. The same availability HINT as `urlIds`, from the same read; an SSH or VPN entry's login is on the record
+   * and needs no walk.
+   */
+  readonly loginIds: Set<string>;
   /** Config entries whose stored body does not parse as what it claims to be. */
   readonly invalidConfigIds: Set<string>;
   /** Entries with a rotated value waiting beside them for the PIN (`rotationQuarantine.ts`). */
@@ -70,9 +76,9 @@ function formatOf(details: EntityMetadata | undefined): ConfigFormat {
 }
 
 /** The caches that are plain sets of entity keys, swapped in together. */
-type FlagSet = 'passwordIds' | 'invalidConfigIds' | 'urlIds' | 'waitingIds';
+type FlagSet = 'passwordIds' | 'invalidConfigIds' | 'urlIds' | 'loginIds' | 'waitingIds';
 
-const FLAG_SETS: readonly FlagSet[] = ['passwordIds', 'invalidConfigIds', 'urlIds', 'waitingIds'];
+const FLAG_SETS: readonly FlagSet[] = ['passwordIds', 'invalidConfigIds', 'urlIds', 'loginIds', 'waitingIds'];
 
 function replaceAll(target: Set<string>, source: Set<string>): void {
   target.clear();
@@ -129,43 +135,51 @@ export class EntityFlagsRefresher {
     const withPassword = new Set<string>();
     const invalidConfigs = new Set<string>();
     const withUrl = new Set<string>();
+    const withLogin = new Set<string>();
     for (const [accountId, node] of this.entities()) {
       await this.read(accountId, node, history, withPassword);
       await this.readConfigVerdict(accountId, node, invalidConfigs);
-      await this.readUrl(accountId, node, withUrl);
+      await this.readFieldHints(accountId, node, withUrl, withLogin);
     }
     // A hint that cannot be read is a hint not given — never a walk that publishes nothing.
     const waiting = new Set(await this.waiting().catch(() => new Set<string>()));
-    this.swapIn(history, { passwordIds: withPassword, invalidConfigIds: invalidConfigs, urlIds: withUrl, waitingIds: waiting });
+    this.swapIn(history, { passwordIds: withPassword, invalidConfigIds: invalidConfigs, urlIds: withUrl, loginIds: withLogin, waitingIds: waiting });
   }
 
   /**
-   * Would *Open Site in Browser* do anything for this entry? Read for credentials only — the one
+   * Would *Open Site in Browser* or *Copy Login* do anything for this entry? Read for credentials only — the one
    * kind whose save writes the login-and-URL record — so the walk pays one keychain read per
-   * credential, the order of cost it already pays for the password. A PIN-protected credential is
-   * offered unread: its URL is sealed, and the command asks for the PIN the way the viewer does.
+   * credential, for both hints, the order of cost it already pays for the password. A PIN-protected credential is
+   * offered both unread: its record is sealed, and the command asks for the PIN the way the viewer does.
    */
-  private async readUrl(accountId: string, node: FlagNode, withUrl: Set<string>): Promise<void> {
-    if (resolveKind(node.details) === 'credential' && (await this.urlOpens(accountId, node))) {
+  private async readFieldHints(accountId: string, node: FlagNode, withUrl: Set<string>, withLogin: Set<string>): Promise<void> {
+    if (resolveKind(node.details) !== 'credential') {
+      return;
+    }
+    const hints = await this.fieldHints(accountId, node);
+    if (hints.url) {
       withUrl.add(entityKey(accountId, node.id));
     }
+    if (hints.login) {
+      withLogin.add(entityKey(accountId, node.id));
+    }
   }
 
   /**
-   * A sealed (PIN-protected) record counts as "may open"; an open one is judged by `siteUrl.ts`.
-   * Sealed by the mark OR by the envelope: an envelope parsed as login/URL is `{}`, so a record whose
-   * mark was lost read "no URL" (found by the per-function reader scan, review of 2026-09-30).
+   * A sealed (PIN-protected) record counts as "may open" and "may copy"; an open one is judged by `siteUrl.ts` and by
+   * whether it holds a login. Sealed by the mark OR by the envelope: an envelope parsed as login/URL is `{}`, so a record
+   * whose mark was lost read "no URL" (found by the per-function reader scan, review of 2026-09-30).
    */
-  private async urlOpens(accountId: string, node: FlagNode): Promise<boolean> {
+  private async fieldHints(accountId: string, node: FlagNode): Promise<FieldHints> {
     if (node.details?.pinProtected === true) {
-      return true;
+      return { url: true, login: true };
     }
     try {
-      return judgedUrlOpens(await this.storage.getFieldsRaw(accountId, node.id));
+      return judgedFieldHints(await this.storage.getFieldsRaw(accountId, node.id));
     } catch {
       // A HINT that cannot be read is a hint not given — it must not stop the walk publishing every
       // other flag (gate code round, #18). The command reads again, and says what it finds.
-      return false;
+      return { url: false, login: false };
     }
   }
 
@@ -256,10 +270,20 @@ export function entityFlagSource(storage: StorageManager): EntityFlagSource {
  * is not judged. Both read through `secretOpener.unsealedText`, which answers nothing for a sealed
  * value and the stored text for anything else — what these hints have always judged.
  */
-function judgedUrlOpens(raw: StoredSecret | undefined): boolean {
+function judgedFieldHints(raw: StoredSecret | undefined): FieldHints {
   const text = unsealedText(raw);
-  // Present and nothing to judge is SEALED — a record that "may open", as it always counted.
-  return (raw !== undefined && text === undefined) || siteUrlToOpen(parseFields(text).url).ok;
+  // Present and nothing to judge is SEALED — a record that "may open" and "may copy", as it always counted.
+  if (raw !== undefined && text === undefined) {
+    return { url: true, login: true };
+  }
+  const fields = parseFields(text);
+  return { url: siteUrlToOpen(fields.url).ok, login: fields.login !== undefined };
+}
+
+/** What a credential's login-and-URL record offers the menu: *Open Site in Browser*, *Copy Login*. */
+interface FieldHints {
+  readonly url: boolean;
+  readonly login: boolean;
 }
 
 function judgedText(body: StoredSecret | undefined): string {

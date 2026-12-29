@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { typedLineRefusal } from './controlCharacters';
 import { ShellFamily } from './hostShell';
 import { EntryLookup, findEntryTerminal, findSshTerminal, openEntryTerminal, openSshEntryTerminal, sshReaderShell } from './pinnedTerminal';
 import { activityOf, noteSent } from './terminalActivityTracker';
@@ -96,7 +97,12 @@ function shownAndTyped(terminal: vscode.Terminal, line: string): GuardedSend {
 }
 
 /** `noteSent` BEFORE `sendText`: the evidence is void before the keystrokes leave, and a late end cannot restore it. */
-function typed(terminal: vscode.Terminal, line: string, earlierEnded = false): Extract<GuardedSend, { kind: 'typed' }> {
+function typed(terminal: vscode.Terminal, line: string, earlierEnded = false): Extract<GuardedSend, { kind: 'typed' | 'refused' }> {
+  // Before anything is noted or typed (finding H1): a control character is acted on by the line editor, not typed.
+  const refusal = typedLineRefusal(line);
+  if (refusal !== undefined) {
+    return { kind: 'refused', reason: refusal };
+  }
   noteSent(terminal);
   terminal.sendText(line, true);
   return { kind: 'typed', terminal, earlierEnded };

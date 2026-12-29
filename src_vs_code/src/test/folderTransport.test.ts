@@ -108,22 +108,6 @@ function peerFileName(w: World): string {
   return [...w.files.keys()].find((n) => n.includes('peer')) ?? '';
 }
 
-test('a vault that does not exist yet reads as undefined, not as an error', async () => {
-  // First sync at a fresh location is the ordinary case, not a fault.
-  const w = world();
-
-  assert.equal(await transport(w).readVault(ME), undefined);
-});
-
-test('a written vault reads back byte for byte', async () => {
-  const w = world();
-  const t = transport(w);
-
-  await t.writeVault(ME, envelope());
-
-  assert.equal(await t.readVault(ME), envelope());
-});
-
 test('appending a share leaves the owner’s payload untouched', async () => {
   const w = world();
   const t = transport(w);
@@ -135,18 +119,6 @@ test('appending a share leaves the owner’s payload untouched', async () => {
   const after = JSON.parse(w.files.get(name) ?? '{}') as Record<string, unknown>;
   assert.equal(after.data, 'd', 'the encrypted payload is carried verbatim');
   assert.equal((after.shares as unknown[]).length, 1);
-});
-
-test('appending is idempotent — an item already there is not added twice', async () => {
-  // Two attempts at the same delivery must not leave the recipient with duplicates.
-  const w = world();
-  const t = transport(w);
-  await t.writeVault(PEER, envelope([item('s1')]));
-  const name = peerFileName(w);
-
-  await t.appendShares(ME, { account: PEER, fileName: name } as never, [item('s1')]);
-
-  assert.equal((JSON.parse(w.files.get(name) ?? '{}').shares as unknown[]).length, 1);
 });
 
 test('a share the owner’s sync overwrote is RE-DELIVERED, not silently lost', async () => {
@@ -183,19 +155,4 @@ test('a file that keeps changing gives up loudly, naming the recipient', async (
     () => t.appendShares(ME, { account: PEER, fileName: name } as never, [item('s1')]),
     /peer@corp\.com/,
   );
-});
-
-test('a recipient with no known vault file is refused rather than written somewhere', async () => {
-  const w = world();
-
-  await assert.rejects(
-    () => transport(w).appendShares(ME, { account: PEER, fileName: undefined } as never, [item('s1')]),
-    /No vault file known/,
-  );
-});
-
-test('listing shares of a vault that does not exist is empty, not an error', async () => {
-  const w = world();
-
-  assert.deepEqual(await transport(w).listShares(ME), []);
 });

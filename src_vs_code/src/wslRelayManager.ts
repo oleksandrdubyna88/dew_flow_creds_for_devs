@@ -59,6 +59,8 @@ export const DEFAULT_DISTRO = '';
 export interface RelayStartRefusal {
   readonly ok: false;
   readonly reason: string;
+  /** Refused because the manager was disposed: the window is closing, and nobody needs telling. */
+  readonly disposed?: true;
 }
 
 /** One distribution's relay and what we know about it. */
@@ -87,7 +89,8 @@ export class WslRelayManager {
   private readonly failures = new Map<string, number>();
 
   /** What the caller asked for, so a relay that dies on its own can be brought back. */
-  private wanted: { command: string; distros: readonly string[]; windowsBinary: string } | undefined;
+  private wanted: { command: string; distros: readonly string[]; windowsBinaries: ReadonlyMap<string, string> } | undefined;
+  private disposed = false;
 
   constructor(
     private readonly spawn: RelaySpawner,
@@ -127,14 +130,22 @@ export class WslRelayManager {
    * <p>Replacing rather than merging: the caller has just chosen, and a distribution they left out
    * of that choice should stop being served rather than linger because it was picked last time.</p>
    */
-  start(command: string, distros: readonly string[], windowsBinary = ''): { ok: true } | RelayStartRefusal {
+  start(
+    command: string,
+    distros: readonly string[],
+    windowsBinaries: ReadonlyMap<string, string> = new Map(),
+  ): { ok: true } | RelayStartRefusal {
+    // A start that awaited its translations can arrive after dispose: nothing would ever stop what it spawned.
+    if (this.disposed) {
+      return { ok: false, reason: 'the relay is disposed — this window is closing', disposed: true };
+    }
     const refusal = refuse(command, distros);
     if (refusal !== undefined) {
       return { ok: false, reason: refusal };
     }
     this.stop();
     this.failures.clear();
-    this.wanted = { command, distros: [...distros], windowsBinary };
+    this.wanted = { command, distros: [...distros], windowsBinaries };
     distros.forEach((distro) => this.launch(distro));
     return { ok: true };
   }
@@ -147,6 +158,7 @@ export class WslRelayManager {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stop();
   }
 
@@ -155,7 +167,7 @@ export class WslRelayManager {
     if (wanted === undefined) {
       return;
     }
-    const child = this.spawn(relayArgv(wanted.command, distro, wanted.windowsBinary));
+    const child = this.spawn(relayArgv(wanted.command, distro, wanted.windowsBinaries.get(distro) ?? ''));
     this.open.set(distro, { child, socket: '', startedAt: this.now(), adopted: false });
     child.onLine((line) => this.readSocket(distro, child, line));
     void child.exited.then((code) => this.onExit(distro, child, code));

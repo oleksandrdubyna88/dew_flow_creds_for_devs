@@ -256,7 +256,7 @@ const LOGIN_KEY_BIND_INFO = Buffer.from('cred-ssh-manager/dev-login-key-bind');
  * <p><b>What this does not claim.</b> S is one factor of two: the server never sees the PIN and never
  * sees the master key, so an operator holding S and a stolen file can attack the PIN offline — which
  * they could already do against an unbound wrap. What changes is that the FILE alone stops being
- * enough. See `research/architecture.md` §The trust boundary.</p>
+ * enough.</p>
  */
 export function bindWithLoginKey(baseKey: Buffer, loginKey: Buffer): Buffer {
   // Defence in depth, and the failure it prevents is the one nobody can diagnose: a key of the wrong

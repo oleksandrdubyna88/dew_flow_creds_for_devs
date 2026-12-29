@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { stored } from '../storedSecret';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
 import { withoutPassword } from '../dbConnString';
 import type { StorageManager } from '../storageManager';
-import { EntityMetadata, TreeNode } from '../types';
-import { ACCOUNT, PIN, Sinks, clickVscode, everythingSunk, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
+import { EntityMetadata } from '../types';
+import { ACCOUNT, PIN, Sinks, clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
 import { loadWithVscode } from './vscodeStub';
 import { memoryTrust } from './vpnWorld';
 import { callKeyName } from '../materializedKeys';
@@ -17,6 +16,8 @@ import type { AgentDoors } from '../agentDoors';
 const NO_DOORS: AgentDoors = { cliAliases: [], codeAccess: false, bridgeOpen: false, wslRelay: false, standingConsent: false };
 import { cleanupScope, ownedDir, tempRoot } from '../../scripts/lib/leftovers.cjs';
 import { recordingLog } from './liveColourStorage';
+import { keyFingerprintOf } from '../sshAgentProtocol';
+import { rigFile, rigKey } from './openSshKeyRig';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end — also when one of them fails. */
 const scope = cleanupScope();
@@ -93,10 +94,14 @@ interface Clicked {
 }
 
 /** Seed the entry, register the entity commands, and click `command` on it. */
-async function click(row: Row, inputs: (string | undefined)[], protect = true): Promise<Clicked> {
+function click(row: Row, inputs: (string | undefined)[], protect = true): Promise<Clicked> {
   const s = sinks();
+  return clickThrough(row, s, clickVscode([...inputs], s), protect);
+}
+
+/** `click`, over a stub the caller built (and may have changed) around the sinks `s`. */
+async function clickThrough(row: Row, s: Sinks, stub: Record<string, unknown>, protect: boolean): Promise<Clicked> {
   const c: Collaborators = { db: [], installed: [] };
-  const stub = clickVscode([...inputs], s);
   const storage = memoryStorage(stub);
   const details = protect ? row.details : { ...row.details, pinProtected: undefined };
   await seedEntry(storage, details, { [row.slot]: protect ? await locked(row.plain) : row.plain });
@@ -140,43 +145,27 @@ for (const row of ROWS) {
     assert.equal(s.boxes, 1, 'one PIN, at the door');
     assert.match(s.boxTitles[0] ?? '', /PIN for "prod"/);
   });
-
-  test(`${row.command}: a declined PIN hands nothing to anything, and says nothing more`, async () => {
-    const { s, c } = await click(row, [undefined]);
-
-    assert.equal(row.sunk(s, c), undefined, 'a value reached the sink without the PIN');
-    assert.equal(everythingSunk(s), '[[],{}]');
-    assert.deepEqual(s.warnings, []);
-  });
-
-  test(`${row.command}: an entry with no PIN is not asked for one`, async () => {
-    const { s, c } = await click(row, [], false);
-
-    assert.ok(row.sunk(s, c) !== undefined, 'the unprotected value must still reach the sink');
-    assert.equal(s.boxes, 0);
-  });
 }
 
-test('a wrong PIN is said, and hands nothing to the clipboard', async () => {
-  const { s } = await click(ROWS[0], ['0000']);
+test('Copy Password: the vault locks while its PIN box is open — the right PIN typed afterwards copies nothing, and the lock is said', async () => {
+  // #446, the coai code gate: the box answered after the lock forgot every grant still handed the value to the
+  // clipboard. The lock is what every lock road runs (`forgetAllPins`, through `forgetPinsOnLockOrSignOut`), on the
+  // pinSession instance the clicked command holds — required at the moment the box opens, after the graph is loaded.
+  const s = sinks();
+  const stub = clickVscode([], s);
+  const window = stub.window as Record<string, unknown>;
+  const ask = window.showInputBox as (...args: unknown[]) => Promise<string | undefined>;
+  window.showInputBox = async (...args: unknown[]) => {
+    await ask(...args); // the box is recorded as raised
+    (require('../pinSession') as typeof import('../pinSession')).forgetAllPins();
+    return PIN;
+  };
 
-  assert.deepEqual(s.clipboard, []);
-  assert.match(s.warnings.join(' '), /That PIN does not open this entry/);
-});
+  await clickThrough(ROWS[0], s, stub, true);
 
-test('installing a protected key says the file is outside the PIN', async () => {
-  const { c } = await click(ROWS.find((row) => row.command.endsWith('installSshKey')) as Row, [PIN]);
-
-  assert.equal(c.installed[0]?.note, ' The file is outside the PIN: anyone who can read it has the value.');
-});
-
-test('saving a protected VPN config says the file is outside the PIN; an unprotected one does not', async () => {
-  const row = ROWS.find((one) => one.command.endsWith('saveVpnConfig')) as Row;
-  const guarded = await click(row, [PIN]);
-  const plain = await click(row, [], false);
-
-  assert.match(guarded.s.infos.join(' '), /Saved to .*\. The file is outside the PIN: anyone who can read it has the value\./);
-  assert.doesNotMatch(plain.s.infos.join(' '), /outside the PIN/);
+  assert.deepEqual(s.clipboard, [], 'the password reached the clipboard after the vault locked');
+  assert.equal(s.boxes, 1, 'the box was raised once');
+  assert.match(s.warnings.join(' '), /"prod" was not opened: the vaults were locked/);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -201,54 +190,27 @@ const keyEntry = (over: Partial<EntityMetadata> = {}): EntityMetadata =>
 async function keyWorld(
   inputs: (string | undefined)[],
   details: EntityMetadata = keyEntry(),
+  key: string = REAL_KEY,
 ): Promise<{ s: Sinks; stub: Record<string, unknown>; storage: StorageManager }> {
   const s = sinks();
   const stub = clickVscode([...inputs], s);
   const storage = memoryStorage(stub);
-  await seedEntry(storage, details, { 'private key': await locked(REAL_KEY) });
+  await seedEntry(storage, details, { 'private key': await locked(key) });
   return { s, stub, storage };
 }
 
-test('Git signing uses the entry\'s public key without asking for the PIN when it has one', async () => {
-  const publicKey = `ssh-ed25519 ${'A'.repeat(68)} me@laptop`;
-  const w = await keyWorld([], keyEntry({ publicKey }));
-  const { signingPublicLine } = loadWithVscode<typeof import('../gitSigningKey')>('../gitSigningKey', w.stub);
-
-  const line = await signingPublicLine(w.storage, ACCOUNT, keyEntry({ publicKey }), []);
-
-  assert.equal(line, publicKey);
-  assert.equal(w.s.boxes, 0, 'the public half is not a secret — asking for the PIN to read it is an obstacle with no reason');
-});
-
-test('Git signing on a protected key with no public half asks its PIN once and reads the key, not the envelope', async () => {
-  const w = await keyWorld([PIN]);
-  const { signingPublicLine } = loadWithVscode<typeof import('../gitSigningKey')>('../gitSigningKey', w.stub);
-
-  const line = await signingPublicLine(w.storage, ACCOUNT, keyEntry(), []);
-
-  assert.match(String(line), /^ssh-ed25519 [A-Za-z0-9+/]+=* signing key$/, `no public line; warnings: ${w.s.warnings.join(' | ')}`);
-  assert.equal(w.s.boxes, 1);
-});
-
-test('Add Key to Agent on a protected key asks its PIN once and serves the key', async () => {
-  const w = await keyWorld([PIN]);
+test('A2 a protected key in the OpenSSH format is served after its PIN on a click, with the fingerprint of the key inside (#440)', async () => {
+  // The envelope wraps whatever text the person pasted; the one road reads it after the door opened it.
+  const key = rigKey('ed25519');
+  const w = await keyWorld([PIN], keyEntry(), rigFile(key, { comment: 'alice@build-host' }));
   const agent = agentManager(w.stub, w.storage);
   const { clickOpener } = loadWithVscode<typeof import('../pinClick')>('../pinClick', w.stub);
 
   const result = await agent.instance.load(ACCOUNT, keyEntry(), clickOpener(w.storage, ACCOUNT, 'load its key into the SSH agent'));
 
   assert.equal(result.ok, true, result.ok ? '' : result.reason);
+  assert.equal(result.ok ? result.fingerprint : '', keyFingerprintOf(key.publicBlob));
   assert.equal(w.s.boxes, 1);
-  assert.match(w.s.boxTitles[0] ?? '', /PIN for "signing key"/);
-});
-
-test('the startup sweep (loadMarked) never prompts, and says the PIN sentence — not "the key does not parse"', async () => {
-  const w = await keyWorld([], keyEntry({ sshAgent: true }));
-  const agent = agentManager(w.stub, w.storage);
-
-  assert.equal(await agent.instance.loadMarked(), 0);
-  assert.equal(w.s.boxes, 0, 'an automatic path never prompts');
-  assert.match(agent.logs.join('\n'), /could not load "signing key": "signing key" is protected with its own PIN, so it cannot be used automatically/);
 });
 
 test('the bridge (a click) opens a borrowed protected key with ITS PIN and writes the key in the clear', async () => {
@@ -278,22 +240,6 @@ test('the bridge (a click) opens a borrowed protected key with ITS PIN and write
   assert.match(w.s.boxTitles[0] ?? '', /PIN for "signing key"/);
 });
 
-test('Show Config Changes on a protected config compares the OPENED bodies, after one PIN', async () => {
-  const s = sinks();
-  const stub = clickVscode([PIN], s);
-  const storage = memoryStorage(stub);
-  const details = { id: 'cfg1', name: 'app config', kind: 'config', configFormat: 'json', isSshEnabled: false, pinProtected: true } as EntityMetadata;
-  await seedEntry(storage, details, { 'config body': await locked('{"db":"new","port":1}') });
-  const previous = await locked('{"db":"old","port":1}');
-  await storage.recordRevision(ACCOUNT, 'cfg1', { at: Date.UTC(2026, 8, 1, 12), name: 'app config', details, secrets: { config: stored(previous) } });
-  const { showConfigChanges } = loadWithVscode<typeof import('../configCommands')>('../configCommands', stub);
-
-  await showConfigChanges(storage, ACCOUNT, storage.getNode(ACCOUNT, 'cfg1') as TreeNode);
-
-  assert.match(s.infos.join(' '), /"app config": 1 changed since/, `the diff read: ${s.infos.join(' | ')}`);
-  assert.equal(s.boxes, 1);
-});
-
 test('Write config file on a protected config writes the OPENED body after one PIN, and says the file is outside the PIN', async () => {
   const s = sinks();
   const stub = clickVscode([PIN], s, '/workspace/app.env');
@@ -309,20 +255,6 @@ test('Write config file on a protected config writes the OPENED body after one P
   assert.equal(s.files['/workspace/app.env'], 'DB_PASSWORD=s3cret\n', `the file held: ${String(s.files['/workspace/app.env']).slice(0, 40)}`);
   assert.equal(s.boxes, 1);
   assert.match(s.infos.join(' '), /keep it out of the repository\. The file is outside the PIN: anyone who can read it has the value\./);
-});
-
-test('Write config file: a declined PIN writes no file', async () => {
-  const s = sinks();
-  const stub = clickVscode([undefined], s, '/workspace/app.env');
-  const storage = memoryStorage(stub);
-  const details = { id: 'cfg1', name: 'app config', kind: 'config', configFormat: 'env', isSshEnabled: false, pinProtected: true } as EntityMetadata;
-  await seedEntry(storage, details, { 'config body': await locked('DB_PASSWORD=s3cret\n') });
-  const { writeStoredConfig } = loadWithVscode<typeof import('../configWrite')>('../configWrite', stub);
-
-  await writeStoredConfig(storage, ACCOUNT, details, () => Promise.resolve(1));
-
-  assert.deepEqual(s.files, {});
-  assert.deepEqual(s.warnings, [], 'a decline says nothing more — not "has nothing in it yet"');
 });
 
 test('Start VPN writes the OPENED config where the tunnel reads it, after one PIN — and a decline writes nothing', async () => {

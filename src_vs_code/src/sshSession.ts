@@ -5,7 +5,7 @@ import { describeError } from './describeError';
 import { EntityMetadata } from './types';
 import { StorageManager } from './storageManager';
 import { askpassEnv } from './sshAskpass';
-import { noHostSentence } from './sshCommand';
+import { whyNoLine } from './sshCommand';
 import { buildSshCommand, describeSshTarget } from './terminalManager';
 import { sshClientPresent } from './sshProgram';
 import { offerToInstall } from './toolEnsure';
@@ -158,6 +158,11 @@ export interface ReadySsh {
   readonly platform: NodeJS.Platform;
   /** `env SSH_AUTH_SOCK='…' ` on the relay route; `undefined` on every other route. */
   readonly prefix: string | undefined;
+  /**
+   * The socket path of the WSL agent relay on the relay route, or `undefined`. `prefix` is the same socket spelled as an
+   * `env` word for a typed line; a session terminal's own process has no line to prefix, so it takes this as its environment.
+   */
+  readonly relaySocket: string | undefined;
   /** The askpass environment — ONLY for a password credential. It holds the password. Never logged. */
   readonly env: Record<string, string> | undefined;
   /** Add `-o StrictHostKeyChecking=accept-new`: true for a password credential WITHOUT a pinned host key. */
@@ -228,6 +233,7 @@ interface Staged extends Composed {
 interface Parts {
   readonly entity: EntityMetadata;
   readonly prefix?: string;
+  readonly relaySocket?: string;
   readonly env?: Record<string, string>;
   readonly acceptNew?: boolean;
   readonly materializedKeyPath?: string;
@@ -415,7 +421,7 @@ async function relayBranch(s: Staged, socketPath: string): Promise<PreparedSsh> 
     giveBack(s);
     return stopped('request-gone');
   }
-  return ready(s, { entity: { ...s.ssh, sshKeyPath: undefined }, prefix });
+  return ready(s, { entity: { ...s.ssh, sshKeyPath: undefined }, prefix, relaySocket: socketPath });
 }
 
 /** Rows 17-23. */
@@ -491,7 +497,7 @@ function passwordBranch(s: Staged, password: string): PreparedSsh {
   // the defect the whole change is about, and leaving one copy of it behind is how it comes back.
   const command = buildSshCommand(s.ssh, s.platform, s.options);
   if (command === undefined || describeSshTarget(s.ssh) === undefined) {
-    void vscode.window.showWarningMessage(noHostSentence(s.ssh.name));
+    void vscode.window.showWarningMessage(whyNoLine(s.ssh, s.platform, s.options));
     giveBack(s);
     return stopped('no-host');
   }
@@ -535,6 +541,7 @@ function ready(s: Staged, parts: Parts): ReadySsh {
     options: s.options,
     platform: s.platform,
     prefix: parts.prefix,
+    relaySocket: parts.relaySocket,
     env: parts.env,
     acceptNew: parts.acceptNew === true,
     jump: s.options.jump,

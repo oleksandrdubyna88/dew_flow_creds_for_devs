@@ -99,7 +99,7 @@ function methodProblem(typed: string, method: string): string {
  * Why this save must NOT happen because of the other half, in the sentence a payment field refuses
  * with — or `''`.
  *
- * <p>Owner decision 4 of `research/PLAN_second_values.md`: a mismatched pair is REFUSED, not
+ * <p>Owner decision 4 on second values: a mismatched pair is REFUSED, not
  * confirmed. The payment fields have done that since #52 shipped (`paymentSaveGate.confirmSecondPairs`);
  * the password put the same problem to the person as "Save the password in the clear?", which is a
  * way through a refusal — under a sentence that already ended "Nothing has been saved".</p>

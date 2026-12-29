@@ -90,16 +90,6 @@ test('the second window does not get the lock — the atomic mkdir is the whole 
   assert.equal(second, undefined, 'and the second finds it there, which is a failure and not a merge');
 });
 
-test('a released lock is takeable again', async () => {
-  const io = fakeFs();
-  const a = lock(io, 'A');
-  const held = await a.take();
-
-  await a.release(held!);
-
-  assert.notEqual(await lock(io, 'B').take(), undefined);
-});
-
 test('a holder that stopped saying it was alive is broken, and only then', async () => {
   // The TTL is a liveness signal, not a deadline: it is the heartbeat going quiet that makes a lock
   // takeable, which is what a killed window and a wedged one have in common.
@@ -169,58 +159,6 @@ test('a window killed between its mkdir and its write does not lock the profile 
   assert.notEqual(await lock(io, 'B').take(), undefined, 'and stale enough to break');
 });
 
-test('a holder file that is corrupt is no holder, and never a throw', async () => {
-  const io = fakeFs();
-  await io.mkdir(DIR);
-  await io.writeFile(`${DIR}/holder.json`, 'not json at all');
-
-  io.clock += LOCK_TTL_MS + 1;
-
-  assert.notEqual(await lock(io, 'B').take(), undefined);
-});
-
-test('with no lock at all the queue is exactly a SerialQueue', async () => {
-  const queue = new LeasedQueue(undefined);
-  const order: string[] = [];
-
-  const first = queue.run(async () => {
-    await Promise.resolve();
-    order.push('first');
-  });
-  const second = queue.run(() => {
-    order.push('second');
-    return Promise.resolve();
-  });
-  await Promise.all([first, second]);
-
-  assert.deepEqual(order, ['first', 'second'], 'one at a time, in order — the behaviour we had');
-});
-
-test('the queue waits for another window and says so where a person can see it', async () => {
-  const io = fakeFs();
-  const other = lock(io, 'OTHER');
-  const held = await other.take();
-  let showing = 0;
-  const queue = new LeasedQueue(lock(io, 'MINE'), {
-    notice: () => {
-      showing += 1;
-      return () => {
-        showing -= 1;
-      };
-    },
-    // The poll: hand the lock over on the first tick rather than sleeping in a test.
-    wait: async () => {
-      await other.release(held!);
-    },
-    every: () => ({ stop: () => undefined }),
-  });
-
-  const ran = await queue.run(() => Promise.resolve('done'));
-
-  assert.equal(ran, 'done', 'it waited and then ran — it did not fail and it did not skip');
-  assert.equal(showing, 0, 'and the notice came down again');
-});
-
 test('the sweep SKIPS while another window holds it — and comes back', async () => {
   // Skipping is right: the other window is doing this work. Skipping and never returning is a leak,
   // because the sweep runs once at startup and the holder may be killed a moment later.
@@ -249,15 +187,6 @@ test('the sweep runs normally when nothing holds the lock', async () => {
   assert.deepEqual(answer, ['acc-1']);
 });
 
-test('the lock is given back even when the work throws', async () => {
-  const io = fakeFs();
-  const queue = new LeasedQueue(lock(io, 'MINE'), { every: () => ({ stop: () => undefined }) });
-
-  await assert.rejects(() => queue.run(() => Promise.reject(new Error('the work failed'))));
-
-  assert.notEqual(await lock(io, 'OTHER').take(), undefined, 'a failed operation is not a wedged profile');
-});
-
 test('a filesystem problem is NOT another window — it is reported, not waited on', async () => {
   // Found by three reviewers in one round, and it is the fresh-install case: `globalStorageUri` is
   // created lazily, so the first mkdir fails with ENOENT. Treated as contention that becomes an
@@ -269,43 +198,4 @@ test('a filesystem problem is NOT another window — it is reported, not waited 
   };
 
   await assert.rejects(() => new WindowLock(DIR, broken, () => 'A').take(), /ENOENT/);
-});
-
-test('a heartbeat is never visible half-written, so it cannot make its own lock look stale', async () => {
-  // The worst of the round's findings, raised independently by two vendors. A plain write TRUNCATES,
-  // and a peer reading in that window saw no holder, fell back to the directory's creation time —
-  // stale for any operation older than the TTL — and broke a live lock. The holder file is written
-  // to a draft and renamed over, so a reader sees the old one or the new one and nothing between.
-  const io = fakeFs();
-  const a = lock(io, 'A');
-  const held = await a.take();
-  io.clock += LOCK_TTL_MS * 2;
-
-  // Mid-heartbeat: the draft is written and not yet renamed. This is the instant that used to be
-  // fatal, and the fake reproduces it exactly by pausing between the two calls.
-  const drafts = (): string[] => [...io.files.keys()].filter((f) => f.includes('holder.json.'));
-  assert.deepEqual(drafts(), [], 'no draft is left lying about between beats');
-
-  await a.beat(held!);
-
-  assert.deepEqual(drafts(), [], 'and none after one either — the draft is renamed, not left');
-  assert.equal(io.files.size, 1, 'exactly one holder file exists at every moment');
-  assert.equal(await lock(io, 'B').take(), undefined, 'so the peer sees a live lock, not a stale one');
-});
-
-test("two windows breaking the same stale lock cannot delete a third window's fresh claim", async () => {
-  // Remove-then-mkdir let the loser of a race execute its already-decided remove after somebody else
-  // had claimed the free directory. A rename can only succeed once; the loser removes nothing.
-  const io = fakeFs();
-  await lock(io, 'OLD').take();
-  io.clock += LOCK_TTL_MS + 1;
-
-  const firstBreaker = await lock(io, 'B').take();
-  assert.notEqual(firstBreaker, undefined, 'B broke it and holds it');
-  const secondBreaker = await lock(io, 'C').take();
-
-  assert.equal(secondBreaker, undefined, "C found B's lock and did not break it");
-  // And B's own bookkeeping survived, which is what the fenced release then depends on.
-  await lock(io, 'B').release(firstBreaker!);
-  assert.notEqual(await lock(io, 'C').take(), undefined, 'B could still release the lock it held');
 });

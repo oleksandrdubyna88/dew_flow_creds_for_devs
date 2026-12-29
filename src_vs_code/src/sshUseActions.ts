@@ -6,6 +6,8 @@ import {
   ErrorCode,
   ExecResponseBody,
   TerminalResponseBody,
+  EndSessionResponseBody,
+  TerminalWindow,
   clampExecTimeout,
   errorBody,
   statusForErrorCode,
@@ -26,8 +28,10 @@ import { notStarted } from './requestLife';
 import { E3_INHERITED_DROP, envWithout, hasAgentSocket, sshSpawnLaunch } from './sshProgram';
 import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
-import { RemoteWindowDeps, connectEntity } from './sshConnect';
-import { remedyRunner, remoteWindowDeps } from './remoteConnectHost';
+import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
+import { SESSION_GREETING, SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
+import { END_SESSION_TIMEOUT_MS, endSessionAnswer, endSessionCommand, endSessionNameOf, endSessionSummary } from './sshEndSession';
+import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
 import { WslRelayManager } from './wslRelayManager';
 import { EntityMetadata } from './types';
 import { AGENT_FORWARD_REFUSED, BRIDGE_USE_REFUSED } from './bridgeScope';
@@ -35,8 +39,8 @@ import { SecondEntry, agentRefusal } from './agentNaming';
 import { agentMayView } from './mcpEntries';
 
 /**
- * The two things an agent may do with an SSH grant: run a command, or open the
- * interactive terminal for the human. Registered into the use-action registry,
+ * The things an agent may do with an SSH grant: run a command, open the
+ * interactive terminal for the human, or end a tmux session. Registered into the use-action registry,
  * which is what a `db` or `vpn` kind will plug into later without the broker
  * learning anything new.
  *
@@ -101,6 +105,11 @@ export interface SshUseDeps {
    * (`NO_PIN_CLIENT`), so no pinned `ssh` runs unasked and no test world starts a real `ssh -V` by leaving it out. An unpinned call is never asked.
    */
   pinClient?: PinClientAsk;
+  /**
+   * The window the answer of a session call names (PLAN_open_terminal_attaches_a_session.md §6.3): the number of its announcement and its remote kind.
+   * Production's is `windowInfoOf` (`sshDepsFor`); absent reads as this process's pid and no remote, which is every test that does not care.
+   */
+  windowInfo?: () => TerminalWindow;
 }
 
 export type { BridgedSshConfigWriter };
@@ -304,6 +313,7 @@ function execArgv(
     ...connectionArgvOptions(pin, jump, ctx.bridge !== undefined),
     ownAgent: call.ownAgentOnly ? hasAgentSocket(socket) : undefined,
     noTty: call.noTty,
+    noForwarding: call.noForwarding,
   }) as string[]; // the host was checked by the caller
 }
 
@@ -438,30 +448,93 @@ export function sshExecAction(deps: SshUseDeps): UseAction {
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
-      const unusable = refusedBeforeSlot(deps, ctx, entity);
-      if (unusable !== undefined) {
-        return unusable;
-      }
-      const release = deps.acquireExecSlot();
-      if (release === undefined) {
-        return fail('too_many_requests', 'Too many SSH commands are already running.');
-      }
-      try {
-        return await execOverSsh(deps)(ctx, {
+      return inExecSlot(deps, ctx, entity, () =>
+        execOverSsh(deps)(ctx, {
           ssh: entity,
           // The chain is resolved AFTER the credential, as it always was for `ssh:exec`.
           jump: () => resolveJumpHops(entity, (id) => deps.storage.getNode(ctx.accountId, id)?.details),
           remoteCommand: String((body as { command: string }).command),
           timeoutMs: clampExecTimeout((body as { timeoutMs?: unknown }).timeoutMs),
-          // The shipped road keeps today's argv and environment: the person's own agent may still be forwarded here. The plan that turns this to
-          // `true` is todo/PLAN_ssh_exec_own_agent_forwarding.md; it needs the owner, because a person may rely on it today (parent D17).
+          // The shipped road keeps today's argv and environment: the person's own agent may still be forwarded here. Turning this to
+          // `true` needs the owner, because a person may rely on it today (parent D17).
           ownAgentOnly: false,
-        });
-      } finally {
-        release();
-      }
+        }),
+      );
     },
   };
+}
+
+/** One ssh run for an agent: the refusals that come before a slot, then the slot, released whatever `work` does. */
+async function inExecSlot(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, work: () => Promise<UseActionResult>): Promise<UseActionResult> {
+  const unusable = refusedBeforeSlot(deps, ctx, entity);
+  if (unusable !== undefined) {
+    return unusable;
+  }
+  const release = deps.acquireExecSlot();
+  if (release === undefined) {
+    return fail('too_many_requests', 'Too many SSH commands are already running.');
+  }
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/**
+ * `creds_end_session`: one tmux session of the entry's host ended (PLAN_session_start_login_shell.md D4). Its own action, so that an
+ * older window refuses it instead of reading it as a terminal to open. No terminal opens, and the agent is not forwarded.
+ */
+export function sshEndSessionAction(deps: SshUseDeps): UseAction {
+  return {
+    kind: 'ssh',
+    action: 'endSession',
+    mutatesSecrets: false,
+    asksAfterConsent: false,
+    verb: 'end a tmux session on',
+    describeOutcome(result) {
+      return (result.body as EndSessionResponseBody).outcome;
+    },
+    validate(body) {
+      const named = endSessionNameOf(body);
+      return named.ok ? { ok: true } : { ok: false, message: named.error };
+    },
+    summarize(body) {
+      const named = endSessionNameOf(body);
+      return named.ok ? endSessionSummary(named.session) : '';
+    },
+    async run(ctx, body): Promise<UseActionResult> {
+      const named = endSessionNameOf(body);
+      if (!named.ok) {
+        return fail('invalid_request', named.error);
+      }
+      const entity = entityFor(deps, ctx);
+      if (entity === undefined) {
+        return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
+      }
+      return inExecSlot(deps, ctx, entity, () => endOverSsh(deps, ctx, entity, named.session));
+    },
+  };
+}
+
+/** The one command of an end call, and its answer. A road that never ran ssh answers its own refusal. */
+async function endOverSsh(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, session: string): Promise<UseActionResult> {
+  const ran = await execOverSsh(deps)(ctx, {
+    ssh: entity,
+    jump: () => resolveJumpHops(entity, (id) => deps.storage.getNode(ctx.accountId, id)?.details),
+    remoteCommand: endSessionCommand(session),
+    timeoutMs: END_SESSION_TIMEOUT_MS,
+    ownAgentOnly: false,
+    noForwarding: true,
+  });
+  if (ran.status !== 200) {
+    return ran;
+  }
+  const answer = endSessionAnswer(session, ran.body as ExecResponseBody);
+  if (answer.outcome === 'ended') {
+    void vscode.window.showInformationMessage(`An agent ended the tmux session "${session}" of "${ctx.entityName}".`);
+  }
+  return { status: 200, body: answer };
 }
 
 export function sshTerminalAction(deps: SshUseDeps): UseAction {
@@ -472,40 +545,113 @@ export function sshTerminalAction(deps: SshUseDeps): UseAction {
     asksAfterConsent: true,
     verb: 'open an interactive terminal to',
     describeOutcome: () => 'opened',
-    validate: () => ({ ok: true }),
-    summarize(_body) {
-      return 'open an interactive SSH terminal in VS Code';
+    // A bad `session` or `sessionMode` is refused HERE, before any dialog and before any key file (§6.1); the sentence is `invalid_request`'s.
+    validate(body) {
+      const checked = sessionOf(body);
+      return checked.ok ? { ok: true } : { ok: false, message: checked.error };
     },
-    async run(ctx): Promise<UseActionResult> {
+    summarize(body) {
+      const checked = sessionOf(body);
+      return checked.ok && checked.request !== undefined ? sessionSummary(checked.request) : 'open an interactive SSH terminal in VS Code';
+    },
+    async run(ctx, body): Promise<UseActionResult> {
       const entity = entityFor(deps, ctx);
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
+      // `validate` ran first, so this is the checked request; a call without `session` has none and is the call it always was.
+      const request = sessionRequestOf(body);
+      const landing: { landed?: SessionLanded } = {};
       // The human's own Connect path, verbatim: same terminal name, same askpass env, same key
       // cleanup on close — and, since this window may be attached to WSL, the same remote-window
       // decision and the same answer about whether the agent already holds the key.
-      const opened = await connectEntity(ctx.accountId, entity, {
-        log: deps.log,
-        onMutated: deps.onMutated,
-        storage: deps.storage,
-        storageDir: deps.storageDir,
-        agentServesKey: deps.servesKeyForEntity?.(entity) === true,
-        refreshAgentServesKey: (): boolean => deps.servesKeyForEntity?.(entity) === true,
-        remote: brokerWindow(deps),
-        // The request's end refuses the OPEN; a terminal already open belongs to the person and stays.
-        startGate: ctx.signal,
-      });
+      const opened = await connectEntity(ctx.accountId, entity, connectOptionsOf(deps, ctx, entity, request, landing));
       // It used to report `opened: true` whatever happened, which was harmless while the only
       // failure was an entity with no host — and is not, now that a remote window can REFUSE. An
       // agent told a terminal is open waits at one that is not there.
       if (!opened) {
         return notOpened(ctx);
       }
-      void vscode.window.showInformationMessage(openedMessage(ctx.entityName, entity));
-      const response: TerminalResponseBody = { opened: true };
-      return { status: 200, body: response };
+      void vscode.window.showInformationMessage(openedMessage(ctx.entityName, entity, request));
+      return request === undefined ? { status: 200, body: { opened: true } satisfies TerminalResponseBody } : sessionAnswer(deps, request, landing.landed);
     },
   };
+}
+
+/** The checked request of a terminal body, or `undefined` for a call without `session` (and for a body `validate` has already refused). */
+function sessionRequestOf(body: unknown): SessionRequest | undefined {
+  const checked = sessionOf(body);
+  return checked.ok ? checked.request : undefined;
+}
+
+/**
+ * What the agent's terminal call hands `connectEntity`: the options of the human Connect path, and for a session call the request and the
+ * place that notes which terminal it got. A call without a session adds neither key, so its options are what they always were.
+ */
+function connectOptionsOf(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, request: SessionRequest | undefined, landing: { landed?: SessionLanded }): ConnectOptions {
+  return {
+    log: deps.log,
+    onMutated: deps.onMutated,
+    storage: deps.storage,
+    storageDir: deps.storageDir,
+    agentServesKey: deps.servesKeyForEntity?.(entity) === true,
+    refreshAgentServesKey: (): boolean => deps.servesKeyForEntity?.(entity) === true,
+    remote: brokerWindow(deps),
+    // The request's end refuses the OPEN; a terminal already open belongs to the person and stays.
+    startGate: ctx.signal,
+    ...(request === undefined ? {} : { session: request, onSessionTerminal: (landed: SessionLanded): void => { landing.landed = landed; } }),
+  };
+}
+
+/** The three optional fields of the terminal body, checked by the one rule (`sshSessionCommand.ts`). `body` is any JSON the client sent. */
+function sessionOf(body: unknown): ReturnType<typeof parseSessionRequest> {
+  const fields = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; sessionMode?: unknown; start?: unknown };
+  return parseSessionRequest(fields.session, fields.sessionMode, fields.start);
+}
+
+/** The one dialog text of a session call, in both modes (§6.4). The name is of the checked alphabet, so it needs no escaping. */
+function sessionSummary(request: SessionRequest): string {
+  const when = request.mode === 'attach-only' ? 'only if it exists' : 'created if it is not there';
+  const head = `open an interactive SSH terminal in VS Code and attach the tmux session "${request.session}" (${when})`;
+  return request.start === undefined ? head : `${head}; a new session starts Claude Code${startDetail(request.start)}; an existing session is only attached`;
+}
+
+/**
+ * The id, the folder and the first message of a start, in the words of the consent text: ` resuming "<id>" in "<folder>" with the first message
+ * "Hello" if the conversation is new`, each only when it was sent. The id and the folder are of the checked alphabet; the message is a constant.
+ */
+function startDetail(start: SessionStart): string {
+  const resume = start.resume === undefined ? '' : ` resuming "${start.resume}"`;
+  const folder = start.folder === undefined ? '' : ` in "${start.folder}"`;
+  const greet = start.greet === true ? ` with the first message "${SESSION_GREETING}" if the conversation is new` : '';
+  return `${resume}${folder}${greet}`;
+}
+
+/**
+ * The answer of a session call (§6.3): the session and mode as they were checked (the echo `creds-mcp` reads, D5), whether a live terminal was
+ * shown, the last part of the tab's title, and the window; `start` is repeated as the caller sent it and was checked (so its `folder` is the one
+ * path in the answer). Nothing else: no workspace, no path of the extension, no key file. A terminal that opened
+ * and could not say which one is not reported as a success: the agent would wait at a tab it cannot name.
+ */
+function sessionAnswer(deps: SshUseDeps, request: SessionRequest, landed: SessionLanded | undefined): UseActionResult {
+  if (landed === undefined) {
+    return fail('internal', 'A terminal opened, but the window could not say which one.');
+  }
+  const response: TerminalResponseBody = {
+    opened: true,
+    session: request.session,
+    sessionMode: request.mode,
+    ...(request.start === undefined ? {} : { start: request.start }),
+    reused: landed.reused,
+    terminal: landed.label,
+    window: (deps.windowInfo ?? defaultWindowInfo)(),
+  };
+  return { status: 200, body: response };
+}
+
+/** When the deps name no window: this process and no remote. Production names the real remote kind (`windowInfoOf`). */
+function defaultWindowInfo(): TerminalWindow {
+  return { pid: process.pid, remote: '' };
 }
 
 /**
@@ -521,9 +667,19 @@ function notOpened(ctx: UseActionContext): UseActionResult {
 }
 
 /** The target named where it can be — an entity with no host still opened something. */
-function openedMessage(entityName: string, entity: EntityMetadata): string {
+function openedMessage(entityName: string, entity: EntityMetadata, request: SessionRequest | undefined): string {
   const target = describeSshTarget(entity);
-  return `Claude Code opened an SSH terminal for "${entityName}"${target === undefined ? '' : ` (${target})`}.`;
+  const where = target === undefined ? '' : ` (${target})`;
+  return request === undefined ? `Claude Code opened an SSH terminal for "${entityName}"${where}.` : `Claude Code opened an SSH terminal for "${entityName}"${where} that ${sessionSentence(request)}.`;
+}
+
+/** What the terminal does with the session, in the words of the consent text: attach it, creating it, or only attach. */
+function sessionSentence(request: SessionRequest): string {
+  if (request.mode === 'attach-only') {
+    return `attaches the tmux session "${request.session}" (only if it exists)`;
+  }
+  const then = request.start === undefined ? '' : ', and then starts Claude Code';
+  return `attaches the tmux session "${request.session}" (created if it is not there${then})`;
 }
 
 /**
@@ -595,6 +751,8 @@ export function sshDepsFor(parts: {
     bridgedClient: bridgedSshClientCheck({ storageDir: parts.storageDir, note: parts.agentServer.note }),
     // The asker of a pinned call off a bridge (G1, §3.10): the window's one; a version that was read is kept, an older answer is asked again on every call.
     pinClient: windowPinClient,
+    // The window a session call's answer names: the number of this window's announcement and its remote kind (§6.3).
+    windowInfo: windowInfoOf,
   };
   return { ...deps, overSsh: execOverSsh(deps) };
 }

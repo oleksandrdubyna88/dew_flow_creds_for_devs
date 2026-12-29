@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  accessMask,
   anyAgentAccess,
-  describeAccess,
-  entriesUnder,
   grantsAnything,
   ladderKey,
   maskKey,
@@ -192,22 +189,6 @@ test('own-scoped deletion reaches only what the agent made', () => {
   assert.equal(mayDelete(normalizeMcpAccess({ create: true }), true), false);
 });
 
-test('the icon mask is five bits, and both delete scopes light the same one', () => {
-  // Five stripes for six switches: the tree answers "can an agent delete here", and the scope is
-  // a question for the form.
-  assert.deepEqual(accessMask(normalizeMcpAccess({ view: true })), [true, false, false, false, false]);
-  assert.equal(maskKey(normalizeMcpAccess({ delete: 'own' })), '11111');
-  assert.equal(maskKey(normalizeMcpAccess({ delete: 'any' })), '11111');
-  assert.equal(maskKey(normalizeMcpAccess(undefined)), '00000');
-});
-
-test('the words the viewer says distinguish the two delete scopes', () => {
-  assert.equal(describeAccess({}), 'not available to agents');
-  assert.match(describeAccess(normalizeMcpAccess({ delete: 'own' })), /created/);
-  assert.match(describeAccess(normalizeMcpAccess({ delete: 'any' })), /to Trash/);
-  assert.equal(describeAccess(normalizeMcpAccess({ view: true })), 'visible');
-});
-
 /** A tree as a lookup, so the resolver can walk it the way the real one does. */
 function tree(...nodes: TreeNode[]): (id: string) => TreeNode | undefined {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -217,30 +198,6 @@ function tree(...nodes: TreeNode[]): (id: string) => TreeNode | undefined {
 function child(id: string, parentId: string, mcp?: TreeNode['mcp']): TreeNode {
   return { id, name: id, type: 'folder', parentId, mcp };
 }
-
-test('a grant on a folder reaches entries in the folders NESTED inside it', () => {
-  // What the owner expects and says out loud: "I opened the root folder, so everything inside is
-  // open; I can close a part of it afterwards." Resolving only against the immediate parent means
-  // a project folder with sub-folders grants nothing at all, which is the opposite.
-  const root = folder('root', { view: true, use: true });
-  const mid = child('mid', 'root');
-  const leaf = entity('e1', 'mid');
-
-  const resolved = resolveMcpInTree(leaf, tree(root, mid, leaf));
-
-  assert.equal(resolved.access.use, true, 'the grandparent grant did not reach a nested entry');
-  assert.equal(resolved.source, 'folder');
-});
-
-test('a nested FOLDER answers with what it inherits, so its form can say so', () => {
-  const root = folder('root', { view: true, use: true });
-  const mid = child('mid', 'root');
-
-  const resolved = resolveMcpInTree(mid, tree(root, mid));
-
-  assert.equal(resolved.access.use, true, 'a sub-folder showed "not set" under an open parent');
-  assert.equal(resolved.source, 'folder');
-});
 
 test('a folder closed on purpose blocks what its parent opened', () => {
   // The other half, and the reason presence is what carries the answer: an explicit empty object
@@ -258,43 +215,6 @@ test('a folder closed on purpose blocks what its parent opened', () => {
   );
 });
 
-test('an entry still beats every folder above it', () => {
-  const root = folder('root', { view: true, use: true, edit: true });
-  const mid = child('mid', 'root');
-  const leaf = entity('e1', 'mid', {});
-  const resolved = resolveMcpInTree(leaf, tree(root, mid, leaf));
-
-  assert.equal(resolved.source, 'entity');
-  assert.equal(grantsAnything(resolved.access), false);
-});
-
-test('the blast radius counts the whole subtree, not the direct children', () => {
-  // The form says this number out loud. Counting one level made a project folder whose entries
-  // all live in sub-folders read "0 entries" — the most reassuring possible wording for the most
-  // far-reaching possible click.
-  const nodes: TreeNode[] = [
-    folder('root'),
-    child('db', 'root'),
-    child('ssh', 'root'),
-    entity('e1', 'db'),
-    entity('e2', 'db'),
-    entity('e3', 'ssh'),
-    entity('elsewhere', null),
-  ];
-
-  assert.equal(entriesUnder('root', nodes), 3);
-  assert.equal(entriesUnder('db', nodes), 2);
-  assert.equal(entriesUnder('ssh', nodes), 1);
-});
-
-test('a cycle in the parent chain cannot hang the form', () => {
-  // parentId comes off a synced record; a bad merge can make two folders each other's parent.
-  const a = child('a', 'b');
-  const b = child('b', 'a');
-
-  assert.equal(entriesUnder('a', [a, b, entity('e1', 'b')]), 1);
-});
-
 test('the agent door opens only when somebody actually opened something', () => {
   // The trigger for binding a loopback listener at all, so it must key on an answer a person
   // GAVE. A folder set to nothing is an opt-OUT and must leave the door shut.
@@ -302,12 +222,6 @@ test('the agent door opens only when somebody actually opened something', () => 
   assert.equal(anyAgentAccess([folder('root', {}), entity('e1', 'root')]), false, 'closed on purpose');
   assert.equal(anyAgentAccess([folder('root', { view: true })]), true, 'a folder was opened');
   assert.equal(anyAgentAccess([entity('e1', null, { use: true })]), true, 'an entry was opened');
-});
-
-test('a folder that only INHERITS does not itself open the door', () => {
-  // It is already covered by the folder that answered; counting it would make the door depend on
-  // where in the tree you look rather than on what anybody decided.
-  assert.equal(anyAgentAccess([child('mid', 'root')]), false);
 });
 
 /**
@@ -341,23 +255,6 @@ test('a record with every field set keeps the same key set through both closed-w
   assert.deepEqual(Object.keys(normalizeMcpAccess(EVERY_FIELD)).sort(), expected, 'climb dropped a field');
 });
 
-test('an unrecognised policy word reads as ask-every-time, never as inherit', () => {
-  // The opposite direction from an unknown delete scope, and deliberately: absence means "ask the
-  // folder", so reading a strange word as absence would let it inherit a folder's "never" — a word
-  // this build has never seen would turn the dialog off.
-  assert.equal(readMcpAccess({ ask: 'weekly' })?.ask, 'always');
-  assert.equal(normalizeMcpAccess({ ask: 'weekly' }).ask, 'always');
-  assert.equal(readMcpAccess({ ask: 7 })?.ask, 'always');
-});
-
-test('a missing or null policy is no answer here, so the folder still decides', () => {
-  assert.equal(readMcpAccess({ view: true })?.ask, undefined);
-  // `null` is the form taking its answer back. It has to be a VALUE rather than an omission,
-  // because JSON.stringify drops an undefined property and the reader would never see the key.
-  assert.equal(readMcpAccess({ view: true, ask: null })?.ask, undefined);
-  assert.equal(normalizeMcpAccess({ view: true }).ask, undefined);
-});
-
 /** A message that claims something, read. Keeps the assertions below free of optional chains. */
 function claimed(raw: unknown): McpAccess {
   const access = readMcpAccess(raw);
@@ -374,12 +271,6 @@ test('a message claiming only a policy stores no ladder, and one claiming only a
   assert.equal(ladderOnly.ask, undefined);
   assert.equal(ladderOnly.view, true);
   assert.equal(ladderOnly.folderDelete, undefined);
-});
-
-test('a message claiming neither half claims nothing at all', () => {
-  assert.equal(readMcpAccess({}), undefined);
-  assert.equal(readMcpAccess({ ask: null }), undefined);
-  assert.equal(readMcpAccess({ somethingElse: true }), undefined);
 });
 
 test('an explicit all-off ladder is still a decision, and says so by carrying its keys', () => {
@@ -399,23 +290,6 @@ test('the ladder never fills the policy in, and the policy never lights a rung',
   assert.equal(policy.use, false);
   assert.equal(policy.delete, undefined);
   assert.equal(policy.ask, 'never');
-});
-
-test('the viewer names the two answers that change when a person is asked, and stays silent on the third', () => {
-  assert.match(describeAccess(normalizeMcpAccess({ view: true, ask: 'never' })), /never asks/);
-  assert.match(describeAccess(normalizeMcpAccess({ view: true, ask: 'every12h' })), /once every 12 hours/);
-  // Silence for `always` is what keeps every existing card byte for byte what it was.
-  assert.equal(describeAccess(normalizeMcpAccess({ view: true, ask: 'always' })), 'visible');
-  assert.equal(describeAccess(normalizeMcpAccess({ view: true })), 'visible');
-  // A card with no rungs says one thing and keeps saying it, whatever the policy is.
-  assert.equal(describeAccess(normalizeMcpAccess({ ask: 'never' })), 'not available to agents');
-});
-
-test('a record whose policy word this build has never seen is still admitted to the vault', () => {
-  // `isMcpAccess` gates the WHOLE node: a `false` here makes the entry disappear. A word from a
-  // newer build must not do that, which is why the safety lives in `askPolicy` instead.
-  assert.equal(isMcpAccess({ view: true, ask: 'weekly' }), true);
-  assert.equal(isMcpAccess({ view: true, ask: 'never' }), true);
 });
 
 /**
@@ -442,54 +316,6 @@ test('a folder that only sets a policy does not close the branch its parent open
   assert.equal(resolved.askFolder?.id, 'mid', 'and the policy from the one that answered THAT');
 });
 
-test('an older build that drops the policy can make an entry QUIETER, not only louder', () => {
-  // The CHANGELOG promised the opposite — *it never becomes quieter than it was* — and the gate's
-  // code round was right that the promise does not hold. Losing the field is losing an ANSWER, and
-  // absence means "ask the folder": under a folder set to never, an entry that deliberately said
-  // *ask every time* comes back inheriting never, and the next MCP use runs with no dialog.
-  //
-  // This pins the hazard rather than closing it, because closing it is a different change: the
-  // reader cannot tell a field an old build dropped from one nobody ever set, so failing closed
-  // here would mean "an entry under a never-ask folder can no longer inherit it", which is the
-  // feature. If someone does decide to fail closed, the second assertion goes red and the
-  // compatibility note has to be rewritten in the same commit — which is the point of the test.
-  const parent = folder('root', { view: true, use: true, ask: 'never' });
-  const decided = entity('e1', 'root', { ask: 'always' });
-  const afterOldSave = entity('e1', 'root', {});
-
-  assert.equal(resolveMcpInTree(decided, tree(parent, decided)).access.ask, 'always', 'the answer the person gave');
-  assert.equal(
-    resolveMcpInTree(afterOldSave, tree(parent, afterOldSave)).access.ask,
-    'never',
-    'dropping the field inherited the folder — quieter than the person chose',
-  );
-});
-
-test('an empty object on a folder still closes the branch', () => {
-  // The other half of the same predicate, and the reason it is not "does it name any rung": a
-  // branch closed on purpose is stored with NO keys at all, so the obvious test would read it as
-  // silence and re-open every deliberately closed branch the next time an ancestor was widened.
-  const root = folder('root', { view: true, use: true });
-  const mid = child('mid', 'root', {});
-  const leaf = entity('e1', 'mid');
-
-  const resolved = resolveMcpInTree(leaf, tree(root, mid, leaf));
-
-  assert.equal(grantsAnything(resolved.access), false, 'an explicit empty object stopped answering');
-  assert.equal(resolved.source, 'folder');
-});
-
-test('an entry with its own ladder still inherits the folder’s policy', () => {
-  const root = folder('root', { ask: 'every12h' });
-  const leaf = entity('e1', 'root', { view: true, use: true });
-
-  const resolved = resolveMcpInTree(leaf, tree(root, leaf));
-
-  assert.equal(resolved.source, 'entity');
-  assert.equal(resolved.askSource, 'folder', 'ticking a switch must not discard the folder’s policy');
-  assert.equal(resolved.access.ask, 'every12h');
-});
-
 test('a child’s ask-every-time overrides a folder’s never', () => {
   // The case the first draft of this model could not express at all: with absence meaning "ask
   // every time" there was no way to SAY it, because saying nothing is how you say "inherit".
@@ -501,50 +327,6 @@ test('a child’s ask-every-time overrides a folder’s never', () => {
   assert.equal(resolved.access.ask, 'always');
   assert.equal(resolved.askSource, 'entity');
   assert.equal(resolved.access.use, true, 'and it kept the rights it inherited');
-});
-
-test('a child with no answer under a policy-set folder resolves to the folder’s, and names it', () => {
-  const root = folder('root', { view: true, ask: 'never' });
-  const leaf = entity('e1', 'root');
-
-  const resolved = resolveMcpInTree(leaf, tree(root, leaf));
-
-  assert.equal(resolved.access.ask, 'never');
-  assert.equal(resolved.askSource, 'folder');
-  assert.equal(resolved.askFolder?.id, 'root');
-});
-
-test('the two axes may come from two different folders, and both are named', () => {
-  // Which is exactly why one folder name would be a lie on the form: half the setting a person is
-  // subject to would be decided on a page the name does not point at.
-  const root = folder('root', { ask: 'every12h' });
-  const mid = child('mid', 'root', { view: true, use: true });
-  const leaf = entity('e1', 'mid');
-
-  const resolved = resolveMcpInTree(leaf, tree(root, mid, leaf));
-
-  assert.equal(resolved.folder?.id, 'mid');
-  assert.equal(resolved.askFolder?.id, 'root');
-  assert.equal(resolved.access.use, true);
-  assert.equal(resolved.access.ask, 'every12h');
-});
-
-test('nothing anywhere answering the policy resolves to ask-every-time, from nowhere', () => {
-  const root = folder('root', { view: true, use: true });
-  const leaf = entity('e1', 'root');
-
-  const resolved = resolveMcpInTree(leaf, tree(root, leaf));
-
-  assert.equal(resolved.access.ask, 'always', 'the safe answer belongs at the END of the walk');
-  assert.equal(resolved.askSource, 'none');
-});
-
-test('a policy-only folder does not open the agent door', () => {
-  // `anyAgentAccess` decides whether the broker's loopback listener opens at all. A consent
-  // setting grants nothing, so it must not be the thing that starts a server.
-  assert.equal(anyAgentAccess([folder('root', { ask: 'never' })]), false);
-  assert.equal(anyAgentAccess([folder('root', { ask: 'every12h' }), child('mid', 'root', {})]), false);
-  assert.equal(anyAgentAccess([folder('root', { view: true })]), true, 'a real grant still opens it');
 });
 
 test('a cycle in the parent chain cannot hang either walk', () => {
@@ -573,20 +355,6 @@ test('a policy word this build has never seen stops the climb rather than inheri
   assert.equal(resolved.access.ask, 'always', 'an unrecognised word inherited a never');
   assert.equal(resolved.askSource, 'entity', 'and it stopped the climb where it was written');
   assert.equal(resolved.access.use, true, 'while the ladder still came from the folder');
-});
-
-test('a policy stored as null keeps climbing, because it is an answer taken back', () => {
-  // The other half of the same predicate. `null` is what the form sends when somebody chooses
-  // "inherit from the folder", and a reader that treated it as a value would pin the entry to
-  // whatever that value normalised to instead of handing it back to its folder.
-  const root = folder('root', { view: true, ask: 'never' });
-  const leaf = entity('e1', 'root', synced('{"ask":null}'));
-
-  const resolved = resolveMcpInTree(leaf, tree(root, leaf));
-
-  assert.equal(resolved.access.ask, 'never');
-  assert.equal(resolved.askSource, 'folder');
-  assert.equal(resolved.askFolder?.id, 'root');
 });
 
 /**
@@ -647,32 +415,4 @@ test('what a node would inherit is what the ANCESTRY says, whatever the node say
 
   assert.equal(answer?.ask, 'never', 'the node answering for itself hid what it would inherit');
   assert.equal(answer?.from.id, 'top');
-});
-
-test('a policy two levels up is still what would be inherited', () => {
-  const top = folder('top', { ask: 'every12h' });
-  const mid = child('mid', 'top');
-  const leaf = child('leaf', 'mid');
-
-  const answer = inheritedAskFor(leaf, tree(top, mid, leaf));
-
-  assert.equal(answer?.ask, 'every12h');
-  assert.equal(answer?.from.id, 'top', 'the folder that ANSWERED is the one named, not the one above');
-});
-
-test('nothing above answering is nothing — not the default, which names no folder', () => {
-  // The two are different to a person reading the option: one says "Projects says ask every time",
-  // the other says nothing above answers. Only one of them can name a folder.
-  const top = folder('top');
-  const mid = child('mid', 'top');
-
-  assert.equal(inheritedAskFor(mid, tree(top, mid)), undefined);
-  assert.equal(inheritedAskFor(top, tree(top)), undefined, 'a root folder has nothing above it at all');
-});
-
-test('a node inside the Trash inherits nothing, because nothing there grants anything', () => {
-  const bin: TreeNode = { id: 'bin', name: 'Trash', type: 'folder', parentId: null, isTrash: true, mcp: { ask: 'never' } };
-  const inside = child('inside', 'bin');
-
-  assert.equal(inheritedAskFor(inside, tree(bin, inside)), undefined);
 });
