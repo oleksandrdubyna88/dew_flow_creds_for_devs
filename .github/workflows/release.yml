@@ -40,6 +40,36 @@ permissions:
   contents: read
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # EVERY SUITE, AT THE TAG, BEFORE ANYTHING IS PUBLISHED (owner 2026-12-29, #501; as coai #1178).
+  #
+  # Pull requests run no test suites; the full suites run before a store release. These three jobs run the three CI files whole
+  # (FULL: `inputs.full` defaults to true in a call) on the exact commit the tag names, in the tag's context, in PARALLEL with the
+  # build legs, so a release takes no longer. Every job that makes something VISIBLE waits for all three: `server-manifest` (the
+  # ghcr :version and :latest tags), `server-release`, `cli-release`, `mcp-release` (the GitHub releases), `extension-marketplace`
+  # (the Marketplace) and `extension-release`. None of them has a status function in its `if:`, so GitHub's implicit success()
+  # skips each one when a suite failed or was cancelled. A flaky suite: "Re-run failed jobs" re-runs it and whatever was skipped
+  # behind it. A real failure: the tag is burned; fix the cause or remove the change, and cut a new version.
+  # No `if:` and no `with:` here, ever: scripts/release-gate.test.mjs checks it. All three run on every tag, whichever product it
+  # names: the four products are built from the one commit.
+  suites-extension:
+    name: suites · extension
+    uses: ./.github/workflows/ci-extension.yml
+    permissions:
+      contents: read
+
+  suites-server:
+    name: suites · server
+    uses: ./.github/workflows/ci-server.yml
+    permissions:
+      contents: read
+
+  suites-clients:
+    name: suites · clients
+    uses: ./.github/workflows/ci-clients.yml
+    permissions:
+      contents: read
+
   # Native AOT does not cross-compile under qemu, so each architecture builds on a
   # runner of that architecture and a manifest job stitches the two digests together.
   server-image:
@@ -99,7 +129,7 @@ jobs:
 
   server-manifest:
     name: publish server manifest
-    needs: server-image
+    needs: [server-image, suites-extension, suites-server, suites-clients]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -226,7 +256,7 @@ jobs:
   # server-v0.8.0 and cli-v0.2.0 did exactly that.
   server-release:
     name: publish server release
-    needs: server-binaries
+    needs: [server-binaries, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/server-v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -524,7 +554,7 @@ jobs:
   # a measure is applied at only SOME of its sites.
   cli-release:
     name: publish cli release
-    needs: [cli-binaries, cli-sign]
+    needs: [cli-binaries, cli-sign, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/cli-v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -763,7 +793,7 @@ jobs:
 
   mcp-release:
     name: publish mcp release
-    needs: [mcp-binaries, mcp-sign]
+    needs: [mcp-binaries, mcp-sign, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/mcp-v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -905,7 +935,7 @@ jobs:
   # Step by step: PLAN_marketplace_entra_publish_E1.md, E1.1.
   extension-marketplace:
     name: publish to the Marketplace
-    needs: extension
+    needs: [extension, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
     runs-on: ubuntu-latest
     # The gallery gate may ask for ten minutes before it gives up.
@@ -1039,7 +1069,7 @@ jobs:
   # Needs BOTH jobs: a failed publish, or a gallery that serves other bytes, never makes the release public. Only a tag gets here.
   extension-release:
     name: GitHub release for the extension
-    needs: [extension, extension-marketplace]
+    needs: [extension, extension-marketplace, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/extension-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10

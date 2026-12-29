@@ -16,17 +16,49 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # release.yml (at a tag) and nightly.yml call this file; neither publishes before it passed (#501).
+  workflow_call:
+    inputs:
+      # A caller gets a FULL run unless it asks otherwise, so a future caller on another event never gets the fast checks by accident.
+      full:
+        description: 'run every suite'
+        type: boolean
+        required: false
+        default: true
 
+# FAST OR FULL (owner 2026-12-29, #501): pull requests run no test suite; every suite runs before a store release.
+#
+# FAST (a pull request, a push to main): install, typecheck, lint, the size ratchet and the package. Nothing else runs.
+#
+# FULL adds the unit suite, every integration test, the printable-key contract, and the jobs that run only then: bridged ssh on
+# the older images, the runner on Windows, PS1 and the container road. Chosen exactly as in ci-clients.yml (read the note
+# there): `inputs.full` true (a call: release.yml, nightly.yml), a manual run, a tag ref, or a release-please pull request by
+# its author, repository and branch. One expression, used again by anchor (`*full`) in the job-level `if:` of the FULL-only
+# jobs; in a step it is the STRING 'true' or 'false', so read it as `env.FULL == 'true'`.
+env:
+  FULL: &full >-
+    ${{ inputs.full == true
+        || github.event_name == 'workflow_dispatch'
+        || startsWith(github.ref, 'refs/tags/')
+        || (github.event_name == 'pull_request'
+            && github.event.pull_request.user.login == 'dew-flow-release-please[bot]'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && startsWith(github.head_ref, 'release-please--branches--main--components--')) }}
+
+# Only a pull request or a push to a branch is superseded by a newer one; a manual run and a call are never cancelled.
+# `github.workflow` is the CALLER's name in a call, so a release's or a nightly's suites never share a group with an ordinary run.
 concurrency:
-  group: ci-extension-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-extension-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 permissions:
   contents: read
 
 jobs:
+  # FAST: install, typecheck, lint, the size ratchet and the package. FULL: also the unit suite, every integration test and the
+  # printable-key contract. Its own name is NOT the required one any more (#501): `verdict`, at the end, is.
   build-test:
-    name: typecheck · test · package
+    name: extension · typecheck · lint · package
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -66,6 +98,7 @@ jobs:
       # node:test over the compiled out/. Every module that needs a unit test is
       # written free of `vscode`, which is why no VS Code test harness is needed.
       - name: Test
+        if: env.FULL == 'true'
         run: npm test
 
       # Drives the REAL broker over real HTTP and spawns the real CLI as a subprocess — the
@@ -81,6 +114,7 @@ jobs:
       # .NET server in this workflow; until someone does that, it stays a manual check rather
       # than a step that fails for the wrong reason.
       - name: Integration test (agent broker)
+        if: env.FULL == 'true'
         run: npm run itest:agent
 
       # Drives the real GitTransport against a real `git init --bare` in a temp directory —
@@ -88,6 +122,7 @@ jobs:
       # tests structurally could not: on Windows git rewrites line endings on checkout, so a
       # vault written on one machine came back with different bytes on another.
       - name: Integration test (git transport)
+        if: env.FULL == 'true'
         run: npm run itest:git
 
       # Drives the REAL .NET `creds` binary against a REAL broker. The contract tests on each
@@ -97,14 +132,17 @@ jobs:
       # never worked from any client. Needs the .NET SDK; the script SKIPS rather than fails
       # when the CLI is not built, so this stays honest on a machine without one.
       - name: Set up .NET
+        if: env.FULL == 'true'
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
 
       - name: Build the CLI
+        if: env.FULL == 'true'
         run: dotnet build ../src_cli/src/CredsCli.csproj
 
       - name: Integration test (creds CLI against the broker)
+        if: env.FULL == 'true'
         run: npm run itest:cli
 
       # The MCP surface end to end: `creds-mcp` over stdio, every tool, and both switch ladders
@@ -114,9 +152,11 @@ jobs:
       # say when. Nothing platform-specific here beyond the binary's name, so it runs on the
       # Ubuntu runner beside the CLI.
       - name: Build the MCP server
+        if: env.FULL == 'true'
         run: dotnet build ../src_mcp/src/CredsMcp.csproj
 
       - name: Integration test (creds-mcp over stdio)
+        if: env.FULL == 'true'
         run: npm run itest:mcp
 
       # The SSH agent, driven by a REAL `ssh-add` against the real server: a key parsed, loaded,
@@ -144,23 +184,27 @@ jobs:
       # placeholder "x" and accepts the login. If it ever has to run as root, the remedy is
       # `sudo usermod -p '*' runner` first.
       - name: Install sshd for the live OpenSSH login
+        if: env.FULL == 'true'
         run: |
           test -x /usr/sbin/sshd || (sudo apt-get -o Acquire::Retries=3 update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends openssh-server)
           sudo mkdir -p /run/sshd
 
       - name: Integration test (SSH agent against a real ssh-add)
+        if: env.FULL == 'true'
         run: npm run itest:ssh-agent
 
       # The bridged `ssh:exec` (E1.6, parent §4.9 and §7): a REAL `ssh` and a REAL `sshd -d` under the per-call file the product writes. It needs
       # the `sshd` installed above, and on this runner it also writes /etc/ssh/ssh_config (leg (i), put back by hash) and the account's default
       # key (leg (n), removed), which is why those two legs run on CI only. A missing `sshd` FAILS here.
       - name: Integration test (bridged ssh)
+        if: env.FULL == 'true'
         run: npm run itest:bridged-ssh
 
       # The scoped Remote Bridge on a real topology (change 11.1, S1): a REAL `ssh -R` into a REAL `sshd -d`, the note written by the product's
       # own one-shot ssh, then the `creds` and `creds-mcp` built above find the bridge by the note alone (an empty announcement folder). It needs
       # the `sshd` installed above and both binaries; with CI=true a missing one FAILS.
       - name: Integration test (bridge note)
+        if: env.FULL == 'true'
         run: npm run itest:bridge-note
 
       # The session terminal's ssh (PLAN_open_terminal_attaches_a_session.md §8): the argv the product builds, run by a REAL `ssh` in a pty
@@ -168,10 +212,12 @@ jobs:
       # session on the host is still there. It needs the `sshd` installed
       # above and `tmux` (installed here when the image lacks it); with CI=true a missing one FAILS.
       - name: Install tmux for the session terminal
+        if: env.FULL == 'true'
         run: |
           command -v tmux >/dev/null || (sudo apt-get -o Acquire::Retries=3 update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends tmux)
 
       - name: Integration test (session terminal)
+        if: env.FULL == 'true'
         run: npm run itest:session-terminal
 
       # The LIVE half of a cross-language contract. contract/printable-key-v1.json pins one
@@ -181,6 +227,7 @@ jobs:
       # case back through the COMPILED recoveryCode.ts parser. The server's suite asserts the same
       # file, so a drift on either side is red on both.
       - name: The printable-key contract, against the shipped parser
+        if: env.FULL == 'true'
         run: node ../contract/emit-printable-key-vectors.mjs --check
 
       # Packaging proves the manifest is publishable: a missing icon, licence or
@@ -190,7 +237,9 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: extension-vsix
+          # Not `extension-vsix`: release.yml calls this file and uploads its own `extension-vsix` in the same run, and an artifact
+          # name is unique per run.
+          name: extension-vsix-ci
           path: src_vs_code/creds-for-devs-ci.vsix
           retention-days: 14
 
@@ -200,6 +249,8 @@ jobs:
   # Same `sshd` install step as `build-test`; legs (i) and (n) run here as they do there (the images have passwordless `sudo`).
   bridged-ssh-images:
     name: bridged ssh · ${{ matrix.os }}
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -242,6 +293,8 @@ jobs:
   # hostile values, each with a marker side effect that must not happen. Both are preinstalled on the hosted image.
   runner-windows:
     name: runner lifecycle · windows
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -292,6 +345,8 @@ jobs:
   # row is judged per recorded build (§S7.7), and the lead decided that an ODBC `sqlcmd` verdict is bound to its driver as well (spec L11).
   bridged-ps1-linux:
     name: bridged PS1 (what sqlcmd signs in with) · linux · ${{ matrix.os }}
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -378,6 +433,8 @@ jobs:
   # rig Q's SQL Server (published also on the docker bridge's gateway), and PS1-9 with its control. Until the row is served the check is handed the candidate row (`CANDIDATE ... container`). go-sqlcmd is the rig's own administrator, pinned and checked as in the PS1 jobs.
   bridged-db-container:
     name: bridged database client in a container (sqlcmd) · linux
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -431,3 +488,33 @@ jobs:
           BRIDGED_DB_SYSTEM_RIG: "1"
           BRIDGED_DB_JOB: bridged-db-container
         run: node scripts/bridged-container-sqlcmd-itest.cjs
+
+  # THE REQUIRED "typecheck · test · package" (#501): the verdict over every job of this file, so a job that runs only in a full
+  # run (the release pull request, the tag, the nightly) blocks the release pull request without a branch-protection change.
+  # Fail-closed: anything but success is red, except a SKIP of a FULL-only job in a fast run. `always()`, never `!cancelled()`:
+  # a required check that is SKIPPED counts as passing, so a cancelled run must report a failure here, not a skip. A new job is
+  # must-pass until it is named in FULL_ONLY.
+  verdict:
+    name: typecheck · test · package
+    if: always()
+    needs: [build-test, bridged-ssh-images, runner-windows, bridged-ps1-linux, bridged-db-container]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job that had to run passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          FULL_ONLY: '["bridged-ssh-images", "runner-windows", "bridged-ps1-linux", "bridged-db-container"]'
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$NEEDS" | jq -r --arg full "$FULL" --argjson fullOnly "$FULL_ONLY" '
+            to_entries[]
+            | select(.value.result != "success"
+                     and (.value.result != "skipped" or $full == "true" or ((.key | IN($fullOnly[])) | not)))
+            | "\(.key) (\(.value.result))"')
+          if [ -n "$bad" ]; then
+            echo "::error title=not every job passed::$(echo "$bad" | paste -sd ',' - | sed 's/,/, /g') (full run: $FULL); open that job in this run"
+            exit 1
+          fi
+          echo "every job that had to run passed (full run: $FULL)"

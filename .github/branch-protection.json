@@ -12,10 +12,16 @@
     "every merge behind somebody else’s quota), `github-advanced-security` and the `Analyze (…)` legs",
     "(umbrella and per-language parts of CodeQL, which is required), and `SonarCloud Code Analysis`",
     "(Sonar’s own gate, distinct from the `SonarCloud Scan` job — making the gate blocking is its own",
-    "decision)."
+    "decision).",
+    "`strict` is false since 2026-12-29 (the owner’s decision, #501): a pull request is not made to catch up with main; its CI",
+    "runs on the merge ref, and green merges. Since #501 two required names are VERDICT jobs over their whole file:",
+    "`typecheck · test · package` (ci-extension.yml) and `clients · build · test (ubuntu-latest)` (ci-clients.yml), so the jobs",
+    "that run only before a release (bridged, Windows, PS1, the container road, the Windows clients leg) still gate the",
+    "release pull request. `clients · build · test (macos-latest)`, `http · contract suite` and `SonarCloud Scan` are SKIPPED on",
+    "an ordinary pull request, which a required check counts as passing."
   ],
   "required_status_checks": {
-    "strict": true,
+    "strict": false,
     "contexts": [
       "build · test",
       "clients · build · test (ubuntu-latest)",

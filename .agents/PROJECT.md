@@ -96,6 +96,13 @@ the workflows, and because "merged" reads like "shipped" until you check.
 
 All four are `.github/workflows/release.yml`, triggered on `tags:`.
 
+**Pull requests run no test suites; a release runs them all, and publishes nothing until they pass (#501).** A pull request
+and a push to `main` get the FAST checks: they build with every warning an error, typecheck, lint, package, run actionlint, and CodeQL
+runs as well. The FULL suites run on three occasions: a release-please pull request, a manual run of a CI workflow, and at the tag. At
+the tag, `release.yml`'s jobs `suites-extension`, `suites-server` and `suites-clients` call the three CI files, and every job that
+publishes waits for all three. On days with something merged since the last release, `nightly.yml` runs the full suites on `main`
+once a day and keeps one issue labelled `nightly-full-run` open while they fail.
+
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call
 `sign-windows.yml` of `dew_flow_release_signing` (pinned by commit, `v1.1.0`) after the build legs and before the
