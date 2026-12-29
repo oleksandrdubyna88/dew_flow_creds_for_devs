@@ -11,13 +11,13 @@ import type { TreeNode } from './types';
  * reference to it is found by nobody.</p>
  */
 export interface LocatorSource {
-  getAccounts(): readonly { accountId: string; email?: string }[];
+  getAccounts(): readonly { accountId: string; email?: string; provider?: string }[];
   getNodes(accountId: string): readonly TreeNode[];
 }
 
 export function vaultRefLocator(source: LocatorSource): Pick<RefSource, 'accounts' | 'entities'> {
   return {
-    accounts: () => source.getAccounts().flatMap((a) => (a.email === undefined ? [] : [{ accountId: a.accountId, email: a.email }])),
+    accounts: () => source.getAccounts().flatMap((a) => (a.email === undefined ? [] : [{ accountId: a.accountId, email: a.email, provider: a.provider }])),
     entities: (accountId) => {
       const nodes = source.getNodes(accountId);
       const byId = new Map(nodes.map((n) => [n.id, n]));

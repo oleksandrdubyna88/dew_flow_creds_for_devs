@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closes and when you run *Forget Agent Consents on This Machine*, and it does not count while the entry's agent switches or address are other
   than the ones it was given for. Each image is in the journal.
 
+### Fixed — a `creds://` reference no longer uses the wrong account when two accounts share an email
+
+A window can be signed in to a Google and a Microsoft account with the same email. A reference was looked up in the first of them only:
+
+- An entry with that name in **both** accounts: *Run with Secrets* used the first account's value and said nothing. Now it refuses, and names both
+  entries with their accounts. **If you keep copies of an entry in two such accounts, a reference that worked before can now be refused:** write
+  more of the folder path, or rename one of the entries when the full paths are the same.
+- An entry in the **second** account only: the reference was refused as not found. Now it works.
+
+A Remote Bridge follows the same rule. (#506)
+
 ## [1.30.0] — 2026-12-29 — Added — an agent can start a new Claude Code conversation with the first message Hello, so the conversation is saved and can be resumed later
 
 ### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing

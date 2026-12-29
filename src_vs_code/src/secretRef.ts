@@ -16,6 +16,9 @@
  * Silently picking one would be the worst of the three options: it would work until the day it
  * chose the other.</p>
  *
+ * <p>An email is no unique name either: one window can hold a Google and a Microsoft account with the
+ * same address. So the matches are counted over EVERY account with the email, never over the first one.</p>
+ *
  * <p>Pure and `vscode`-free: the vault is passed in as `RefSource`.</p>
  */
 
@@ -110,7 +113,8 @@ export function rewriteRefTokens(text: string, rewrite: (token: string) => strin
 
 /** What the resolver needs from the vault — ids stay internal, names come in. */
 export interface RefSource {
-  accounts(): Array<{ accountId: string; email: string }>;
+  /** `provider` (how the account signs in) only tells two accounts with one email apart in a message. */
+  accounts(): Array<{ accountId: string; email: string; provider?: string }>;
   /** Every entity of one account, with its folder path (folders first, entity name last). */
   entities(accountId: string): Array<{ id: string; name: string; path: string[] }>;
   /**
@@ -157,33 +161,54 @@ function describePath(path: readonly string[]): string {
   return path.join('/');
 }
 
-/** The one entity a reference names, or the reason it names none — or too many. */
+type Account = ReturnType<RefSource['accounts']>[number];
+
+interface Match {
+  readonly account: Account;
+  readonly id: string;
+  readonly path: string[];
+}
+
+/** The refusal of a reference that names more than one entity: every candidate, and what makes the reference name one. */
+function ambiguity(ref: SecretRef, matches: readonly Match[]): string {
+  const { email, accountId } = matches[0].account;
+  const wanted = `"${describePath(ref.entityPath)}" is ambiguous in ${email}: `;
+  if (matches.every((m) => m.account.accountId === accountId)) {
+    return `${wanted}${matches.map((m) => `"${describePath(m.path)}"`).join(', ')}. Add the folder to the reference so it names one of them.`;
+  }
+  const named = matches.map((m) => `"${describePath(m.path)}"${m.account.provider === undefined ? '' : ` (${m.account.provider})`}`);
+  return (
+    `${wanted}${named.join(', ')}. More than one signed-in account uses this email. ` +
+    'Write more of the path to name one of them; entries with the same full path need different names.'
+  );
+}
+
+/** The one entity a reference names, over every account with its email, or the reason it names none — or too many. */
 function locate(
   raw: string,
   ref: SecretRef,
   source: RefSource,
 ): { ok: true; accountId: string; entityId: string; path: string[] } | { ok: false; error: string } {
-  const account = source.accounts().find((a) => addressKey(a.email) === addressKey(ref.account));
-  if (account === undefined) {
+  const accounts = source.accounts().filter((a) => addressKey(a.email) === addressKey(ref.account));
+  if (accounts.length === 0) {
     return { ok: false, error: `No signed-in account with the email "${ref.account}" — ${raw} cannot be resolved.` };
   }
-  const matches = source.entities(account.accountId).filter((e) => samePath(e.path, ref.entityPath));
+  const matches: Match[] = accounts.flatMap((account) =>
+    source
+      .entities(account.accountId)
+      .filter((e) => samePath(e.path, ref.entityPath))
+      .map((e) => ({ account, id: e.id, path: e.path })),
+  );
   if (matches.length === 0) {
     return {
       ok: false,
-      error: `No entity "${describePath(ref.entityPath)}" in ${account.email} — ${raw} cannot be resolved.`,
+      error: `No entity "${describePath(ref.entityPath)}" in ${accounts[0].email} — ${raw} cannot be resolved.`,
     };
   }
   if (matches.length > 1) {
-    return {
-      ok: false,
-      error:
-        `"${describePath(ref.entityPath)}" is ambiguous in ${account.email}: ` +
-        `${matches.map((m) => `"${describePath(m.path)}"`).join(', ')}. ` +
-        'Add the folder to the reference so it names one of them.',
-    };
+    return { ok: false, error: ambiguity(ref, matches) };
   }
-  return { ok: true, accountId: account.accountId, entityId: matches[0].id, path: matches[0].path };
+  return { ok: true, accountId: matches[0].account.accountId, entityId: matches[0].id, path: matches[0].path };
 }
 
 /**
