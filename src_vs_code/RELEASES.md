@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.31.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.30.0...extension-v1.31.0) (2026-12-29)
+
+
+### Features
+
+* creds_put_image stores an image on an SSH host for a tmux session ([#516](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/516)) ([e8d3893](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e8d389395f57d0dbeca4edc31db839e69ff70455)), closes [#515](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/515)
+
+
+### Bug Fixes
+
+* **extension:** a creds:// reference is looked up in every account with its e-mail ([#514](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/514)) ([a2fe691](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/a2fe69106138f62d45a7e28ad8292ecd69ddc47e))
+
 ## [1.30.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.29.0...extension-v1.30.0) (2026-12-29)
 
 
