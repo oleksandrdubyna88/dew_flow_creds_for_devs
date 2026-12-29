@@ -1,6 +1,7 @@
 import type { BridgeWallSource, ResolveUse } from './bridgeScope';
 import { ConfigRouteSources } from './brokerConfigRoute';
 import { McpCreateHooks } from './brokerMcpDoor';
+import type { ImageGrants } from './imageGrants';
 import { McpEntry } from './mcpEntries';
 import { MaskEntry } from './secretMasker';
 import { EntityMetadata } from './types';
@@ -141,6 +142,12 @@ export interface BrokerHooks {
   readonly rememberMcpConsent?: (accountId: string, entityId: string, rungs: string, serverEntityId?: string) => Promise<void>;
 
   /**
+   * What "Allow images for this session" was answered to in this window (#515). Absent offers no such button, and every image follows the
+   * entry's own policy.
+   */
+  readonly imageGrants?: ImageGrants;
+
+  /**
    * Move an entry to the Trash, answering whether it was still there to move.
    *
    * <p>Deliberately NOT `deleteNodeRecursive`: that is the one real deletion path, and an agent
@@ -205,6 +212,7 @@ const HOOK_KINDS = {
   visibleConfig: 'function',
   resolveMcpUse: 'function',
   rememberMcpConsent: 'function',
+  imageGrants: 'object',
   moveToTrash: 'function',
   mcpCreate: 'object',
   configRoute: 'object',

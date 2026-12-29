@@ -67,7 +67,7 @@ test('row 11 and 12: terminal, up, down, rotate, delete, create, the folder verb
   }
   const refused = [
     '/v1/use/terminal', '/v1/use/up', '/v1/use/down', '/v1/alias/terminal', '/v1/alias/up', '/v1/alias/down',
-    '/v1/mcp/use/terminal', '/v1/mcp/use/up', '/v1/mcp/use/down', '/v1/mcp/use/rotate', '/v1/mcp/use/endSession',
+    '/v1/mcp/use/terminal', '/v1/mcp/use/up', '/v1/mcp/use/down', '/v1/mcp/use/rotate', '/v1/mcp/use/endSession', '/v1/mcp/use/putImage',
     '/v1/config/read', '/v1/mcp/create', '/v1/mcp/delete', '/v1/mcp/folder/create', '/v1/mcp/folder/edit', '/v1/mcp/folder/delete',
   ];
   for (const route of refused) {

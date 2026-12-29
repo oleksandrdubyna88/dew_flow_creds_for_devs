@@ -97,6 +97,7 @@ export const BRIDGE_ROUTES: readonly BridgeRoute[] = Object.freeze([
   ...USE_PREFIXES.flatMap((prefix) => USE_ACTIONS.map((action) => useRoute(prefix, action))),
   refused(`${MCP_USE_PREFIX}rotate`, 'replaces a stored secret; on the edit rung, and the person\'s alone'),
   refused(`${MCP_USE_PREFIX}endSession`, 'ends programs on a host; no plan serves it, and default deny decides'),
+  refused(`${MCP_USE_PREFIX}putImage`, 'writes a file on a host; no plan serves it, and default deny decides'),
   ...FIXED_POSTS,
 ]);
 

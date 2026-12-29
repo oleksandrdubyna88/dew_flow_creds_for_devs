@@ -303,13 +303,16 @@ export function requestUrl(target: string | undefined): URL {
   }
 }
 
-export function readBody(req: http.IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
+export const readBody = readBodyUpTo(MAX_REQUEST_BODY_BYTES);
+
+/** The reader of a body of at most `limit` bytes. Every route has {@link readBody}'s limit but the one that carries an image. */
+export function readBodyUpTo(limit: number): (req: http.IncomingMessage) => Promise<string> {
+  return (req) => new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_REQUEST_BODY_BYTES) {
+      if (size > limit) {
         reject(new Error('body too large'));
         req.destroy();
         return;

@@ -220,6 +220,12 @@ jobs:
         if: env.FULL == 'true'
         run: npm run itest:session-terminal
 
+      # creds_put_image (#515): the real broker and action, a REAL `ssh` and a REAL `sshd -d`: 3 MiB arrive byte for byte in a private folder, a
+      # symlink in its place is refused, and another address starts no ssh. It needs the `sshd` installed above; with CI=true a missing one FAILS.
+      - name: Integration test (put image)
+        if: env.FULL == 'true'
+        run: npm run itest:put-image
+
       # The LIVE half of a cross-language contract. contract/printable-key-v1.json pins one
       # construction implemented twice - RC1- here in TypeScript, BK1- in the server - and two suites
       # each reading their own copy of a file prove nothing about each other. This regenerates the

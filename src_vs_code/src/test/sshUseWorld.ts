@@ -27,7 +27,7 @@ export interface Log {
   /** Every key file this run materialised, in order. */
   materialised: string[];
   /** The argv, program and env `runSshExec` was called with. */
-  runs: { argv: string[]; program?: string; env: NodeJS.ProcessEnv; timeoutMs: number }[];
+  runs: { argv: string[]; program?: string; env: NodeJS.ProcessEnv; timeoutMs: number; input?: string }[];
   notes: string[];
   warnings: string[];
   /** The information notices the person was shown. */
@@ -72,6 +72,8 @@ export interface Parts {
   noteThrows?: boolean;
   /** How the one ssh of the run ends; absent: exit 0 with `ok` on stdout. */
   ran?: { exitCode: number | null; stderr?: string; timedOut?: boolean };
+  /** How the one ssh of the run ends when that depends on what it was sent on stdin (an image's random name is in the script). Read before `ran`. */
+  answers?: (input: string) => { exitCode: number | null; stdout?: string; stderr?: string };
   /** What the window says about the session terminal it got, when a session call opens one: the stand-in reports it through `onSessionTerminal`. */
   landed?: { reused: boolean; label: string };
 }
@@ -134,12 +136,12 @@ function mocks(parts: Parts, storageDir: string, log: Log): Record<string, unkno
     './sshExecRunner': {
       runSshExec: (
         argv: string[],
-        o: { env: NodeJS.ProcessEnv; timeoutMs: number; program?: string },
+        o: { env: NodeJS.ProcessEnv; timeoutMs: number; program?: string; input?: string },
       ): Promise<unknown> => {
-        log.runs.push({ argv, program: o.program, env: o.env, timeoutMs: o.timeoutMs });
+        log.runs.push({ argv, program: o.program, env: o.env, timeoutMs: o.timeoutMs, ...(o.input === undefined ? {} : { input: o.input }) });
         return parts.runFails === true
           ? Promise.reject(new Error('ssh is not installed'))
-          : Promise.resolve({ exitCode: 0, stdout: 'ok\n', stderr: '', timedOut: false, ...parts.ran });
+          : Promise.resolve({ exitCode: 0, stdout: 'ok\n', stderr: '', timedOut: false, ...endingOf(parts, o.input) });
       },
     },
     './sshConnect': {
@@ -163,6 +165,9 @@ function mocks(parts: Parts, storageDir: string, log: Log): Record<string, unkno
     },
   };
 }
+
+/** How this run of ssh ends: by what it was sent, when the world says so, else as `ran` says. */
+const endingOf = (parts: Parts, input = ''): object | undefined => parts.answers?.(input) ?? parts.ran;
 
 export function deps(w: World, parts: Parts): SshUseDeps {
   return {

@@ -10,11 +10,13 @@ import {
   isMcpFoldersRoute,
   isMcpKindHelpRoute,
   isMcpKindsRoute,
+  isMcpPutImageRoute,
 } from './brokerProtocol';
 import { isEntityKind } from './entityKind';
 import { McpEntriesBody, McpEntry } from './mcpEntries';
 import { FolderView, FoldersBody } from './mcpFolders';
 import { ConfigSnippetBody, configSnippetResult } from './mcpSnippetRoute';
+import { IMAGE_FORMATS, MAX_IMAGE_BYTES } from './putImageRequest';
 import { ENTITY_KINDS, EntityMetadata } from './types';
 
 /**
@@ -72,13 +74,21 @@ export async function readRouteBody(
     // disclosure — it is the product's own help, told to the one reader that had no way to it.
     [isMcpKindsRoute(pathname), () => Promise.resolve({ kinds: agentKinds() })],
     [isMcpKindHelpRoute(pathname), () => Promise.resolve(kindHelpBody(query))],
+    // What this build takes, the same on every window: creds-mcp asks it before it sends an image, because an older window cuts the connection.
+    [isMcpPutImageRoute(pathname), () => Promise.resolve({ maxBytes: MAX_IMAGE_BYTES, formats: IMAGE_FORMATS })],
   ];
   const hit = routes.find(([matches]) => matches);
   return hit === undefined ? undefined : hit[1]();
 }
 
 /** Anything a GET route answers with. Named so the table above states it once, not twice. */
-type ReadBody = HealthBody | AliasListBody | McpEntriesBody | ConfigSnippetBody | FoldersBody | KindsBody | KindHelp | KindRefusal;
+type ReadBody = HealthBody | AliasListBody | McpEntriesBody | ConfigSnippetBody | FoldersBody | KindsBody | KindHelp | KindRefusal | PutImageLimits;
+
+/** What `GET /v1/mcp/put-image` answers with: the size and the formats an image may have. */
+export interface PutImageLimits {
+  maxBytes: number;
+  formats: readonly string[];
+}
 
 /** What `GET /v1/mcp/kinds` answers with: one line per kind, from the table. */
 export interface KindsBody {

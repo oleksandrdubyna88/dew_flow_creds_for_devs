@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — an agent can put an image on a server, for a session that runs there
+
+- **`creds_put_image`.** Stores one image (PNG, JPEG, GIF or WebP, at most 3 MiB) on the host of an SSH entry and answers its path, so that a
+  program in a tmux session there can open it. ConnectOtherAIs uses it to paste the clipboard image into a Claude Code session on a server. The
+  image goes over ssh to one fixed script and is always written to `~/.coai-images` (0700, never through a symlink) as a new file with a random
+  name (0600); images of its own older than 24 hours are deleted there first. The call names the entry's address and port, and nothing is written
+  when they are not the entry's own. The image is in no command line, log or journal. An entry behind a jump host is refused, and so is a call
+  through a Remote Bridge. Needs `creds-mcp` with the tool; with an older window the tool says so and sends nothing.
+- **A third button in its dialog, `Allow images for this session`.** It covers up to 100 more images for the same entry, session name and address,
+  for up to 12 hours in this window. It is for images only: a command, a terminal and every other action ask as before. It ends when the window
+  closes, when you use *Forget Agent Approvals*, and when the entry's agent switches or address change. Each image is in the journal.
+
 ## [1.30.0] — 2026-12-29 — Added — an agent can start a new Claude Code conversation with the first message Hello, so the conversation is saved and can be resumed later
 
 ### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing

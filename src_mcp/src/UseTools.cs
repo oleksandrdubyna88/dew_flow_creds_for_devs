@@ -160,6 +160,26 @@ internal static class UseTools
             that is off, or an entry that is not served, is an error instead.
             """),
         new(
+            "creds_put_image",
+            "putImage",
+            "Store an image on a host",
+            """
+            Store one image on an SSH host as a file, so that a program in a tmux session there can read it. Give the entry's `id`
+            from creds_list, the `session` name (1 to 64 letters, digits, "_" or "-", not beginning with "-"), the `destination`
+            ("user@host") and the `port` you believe the entry connects to, the `format` (png, jpg, gif or webp) and the `data`:
+            the plain base64 of the image, at most 3 MiB before the encoding.
+
+            Nothing is sent when the entry connects to another server than `destination` and `port`, when it goes through a jump
+            host, or when the bytes are not an image of that format. You cannot choose the path or run anything: the file gets a
+            random name in `~/.coai-images` of the entry's user, readable by that user only, and images there that are a day old
+            are deleted. The session is not looked up on the host.
+
+            The answer is `stored`, `session`, `destination`, `port`, `path` (the file on the host) and `bytes`. The person approves
+            it when this entry's consent setting asks. In the dialog they can also allow later images for the same session
+            name for up to 12 hours, and those calls ask nobody. When an answer says that it is not known whether the image was
+            stored, do not send it again without asking.
+            """),
+        new(
             "creds_vpn_up",
             "up",
             "Bring a VPN up",
@@ -350,7 +370,7 @@ internal static class UseTools
     internal static int? WindowFor(string? session, int? window) => session is null ? null : window;
 
     /// <summary>Nobody answered for that entry: no window at all, or none that holds it.</summary>
-    private static string NoWindowFailure() =>
+    internal static string NoWindowFailure() =>
         Failure(
             "No CredsForDevs window answered for that entry.",
             Windows.NoWindowHint(Windows.Announced() == 0

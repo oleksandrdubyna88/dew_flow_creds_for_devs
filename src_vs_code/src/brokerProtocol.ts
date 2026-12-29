@@ -210,6 +210,16 @@ export interface EndSessionResponseBody {
   reason?: string;
 }
 
+/** The answer of `putImage` (#515): the place the caller named, and the file. `path` is checked against one fixed shape; no other word of the host's. */
+export interface PutImageResponseBody {
+  stored: true;
+  session: string;
+  destination: string;
+  port: number;
+  path: string;
+  bytes: number;
+}
+
 /** `POST /v1/use/<action>` → the action name; anything else → undefined. */
 /**
  * The grammar for an action segment.
@@ -472,6 +482,11 @@ export function isMcpKindsRoute(pathname: string): boolean {
 
 export function isMcpKindHelpRoute(pathname: string): boolean {
   return pathname === '/v1/mcp/kind-help';
+}
+
+/** `GET /v1/mcp/put-image` (#515): what this window takes, asked before an image is sent. A window that is older answers 404, and is sent nothing. */
+export function isMcpPutImageRoute(pathname: string): boolean {
+  return pathname === '/v1/mcp/put-image';
 }
 
 export function parseMcpFolderRoute(pathname: string): string | undefined {

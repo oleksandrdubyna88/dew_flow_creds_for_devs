@@ -414,6 +414,7 @@ function sessionWindow() {
     },
   });
   actions.register(endStub(seen));
+  actions.register(imageStub(seen));
   const server = new CredsAgentServer(actions, () => {}, {
     storageDir,
     listMcpEntries: () => Promise.resolve(ENTRIES),
@@ -441,6 +442,45 @@ function endStub(seen) {
       return Promise.resolve({ status: 200, body: { session: body.session, outcome: 'ended', exitCode: 0 } });
     },
   };
+}
+
+/** The window's `putImage`, stood in: the real check of the request, no ssh (`put-image-itest.cjs` has the real one). */
+function imageStub(seen) {
+  const { putImageOf, putImageSummary } = require(path.join(OUT, 'putImageRequest.js'));
+  return {
+    kind: 'ssh',
+    action: 'putImage',
+    mutatesSecrets: false,
+    verb: 'store an image on',
+    validate: (body) => (putImageOf(body).ok ? { ok: true } : { ok: false, message: putImageOf(body).error }),
+    summarize: (body) => putImageSummary(putImageOf(body).value),
+    describeOutcome: () => 'stored',
+    run: (_ctx, body) => {
+      seen.push(body);
+      return Promise.resolve({ status: 200, body: { stored: true, session: body.session } });
+    },
+  };
+}
+
+/** `creds_put_image` through the real binary and broker: the largest image there is, from the client's stdin to the window, byte for byte. */
+async function putImageChecks({ seen, env }) {
+  consent.answers = ['Allow'];
+  const bytes = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(3 * 1024 * 1024 - 8, 0xfb)]); // 0xfb: base64 full of "+"
+  const args = { entry: 'e-1', session: 'work', destination: 'deploy@vm-1', port: 22, format: 'png', data: bytes.toString('base64') };
+  const said = await speak(env, [...HANDSHAKE, { jsonrpc: '2.0', id: 107, method: 'tools/call', params: { name: 'creds_put_image', arguments: args } }]);
+  const { caller, ...sent } = seen.at(-1) ?? {};
+  check(
+    'creds_put_image carries an image of 3 MiB to the window as it is, with the caller, and the answer reaches the agent whole',
+    caller !== undefined && JSON.stringify(sent) === JSON.stringify(args) && replyText(said, 107) === '{"stored":true,"session":"work"}',
+    replyText(said, 107).slice(0, 300),
+  );
+
+  // Through a Remote Bridge (here: the old road, a forwarded socket): the answer is the bridge's sentence, so the socket was not even tried.
+  const posted = seen.length;
+  const bridged = await speak({ ...env, CREDS_BROKER_SOCKET: path.join(plainDir('nosock'), 'broker.sock') }, [
+    ...HANDSHAKE, { jsonrpc: '2.0', id: 108, method: 'tools/call', params: { name: 'creds_put_image', arguments: args } },
+  ]);
+  check('creds_put_image through a Remote Bridge sends nothing and says why', /does not work through a Remote Bridge/.test(replyText(bridged, 108)) && seen.length === posted, replyText(bridged, 108).slice(0, 300));
 }
 
 /** `creds_end_session` through the real binary and broker: the wire, the dialog, and the outcome. */
@@ -475,6 +515,7 @@ async function sessionTerminalLeg() {
     await speak(env, [...HANDSHAKE, call(101, { entry: 'e-1', session: 'work', sessionMode: 'attach-only' })]);
     check('a session call reaches the window with the entry, the session, its mode and the caller, and nothing else', JSON.stringify(Object.keys(seen[0] ?? {}).sort((a, b) => a.localeCompare(b))) === JSON.stringify(['caller', 'entry', 'session', 'sessionMode']), JSON.stringify(seen[0] ?? null).slice(0, 240));
     await endSessionChecks(window);
+    await putImageChecks(window);
   } finally {
     server.dispose();
   }
