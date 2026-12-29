@@ -69,7 +69,7 @@ test('two accounts with one email: an entry in both is refused before any value 
   const ref = 'creds://me@corp.com/prod-db/password';
 
   const both = await resolveSecretRefs([ref], twoAccounts(['g', 'm']));
-  assert.match(both.ok ? '' : both.error, /ambiguous.*google.*microsoft/, 'the message names the entry of each account');
+  assert.match(both.ok ? '' : both.error, /ambiguous.*"prod-db" \(google\), "prod-db" \(microsoft\)/, 'the message names the entry of each account');
   assert.deepEqual(reads, [], 'no value was read');
 
   assert.deepEqual(await resolveSecretRefs([ref], twoAccounts(['m'])), { ok: true, values: { [ref]: 'secret-of-m' } });
