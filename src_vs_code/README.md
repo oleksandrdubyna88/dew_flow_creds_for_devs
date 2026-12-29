@@ -435,7 +435,9 @@ Write that reference as a script variable's value or a command argument, and *Ru
 
 Reference a folder path (`creds://you@corp.com/Servers/EU/gateway/privateKey`) when two entities
 share a name: a reference that could mean two things is **refused**, naming both, rather than
-quietly picking one. Fields: `password`, `privateKey`, `publicKey`, `dbConnection`, `dbPassword`,
+quietly picking one. The same holds for two signed-in accounts with one email (Google and Microsoft):
+the name is looked up in both, and copies with the same full path in both are refused until you rename or
+move one. Fields: `password`, `privateKey`, `publicKey`, `dbConnection`, `dbPassword`,
 `notes`, `totp`.
 
 **What it cannot do**, so you meet it here rather than in a bug: the terminal it runs in has no
