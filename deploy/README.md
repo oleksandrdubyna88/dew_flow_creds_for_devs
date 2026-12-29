@@ -192,7 +192,7 @@ no second account and no second credential to manage.
 
 | Tag | Published by | Moves |
 |---|---|---|
-| `:edge` | the nightly, for `main`'s head, only after every test suite passed on it | at most once a day |
+| `:edge` | the nightly, for `main`'s head, only after every test suite passed on it | at most once a day by itself; a nightly run by hand moves it too |
 | `:sha-<commit>` | the same nightly, for the commit it tested | never — immutable |
 | `:1.4.0` | a `server-v1.4.0` tag | never |
 | `:latest` | a `server-v*` tag only | on releases only |

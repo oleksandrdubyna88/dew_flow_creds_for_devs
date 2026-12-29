@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   image:
-    name: build · smoke · publish
+    name: ${{ inputs.publish && 'build · smoke · publish' || 'build · smoke' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # A publishing run has a group of its own and is never cancelled: a build-only run of the same ref must not stop it halfway, and
@@ -42,6 +42,9 @@ jobs:
     concurrency:
       group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}
       cancel-in-progress: ${{ !inputs.publish }}
+    env:
+      # What every publishing step asks: the caller said so, AND this is main. A caller that forgot its own ref guard publishes nothing.
+      PUBLISH: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
     # A failed or cancelled server pipeline produces no image.
     # Of the chained runs only a PUSH to main builds. `ci · server` also runs for pull requests, and a
     # workflow_run chained to it would otherwise check out a pull request's head — from a fork,
@@ -49,8 +52,7 @@ jobs:
     # actions/untrusted-checkout, 2026-09-05). A pull request is tested by its own workflows;
     # nothing it contains is published until it is merged and pushed.
     if: >-
-      inputs.publish ||
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
@@ -144,7 +146,7 @@ jobs:
 
       # ---------------------------------------------------------------------
       # Publish, but only when the caller says every suite passed on this commit
-      # (nightly.yml, on main). Every step below asks for `inputs.publish`:
+      # (nightly.yml) and the ref is main. Every step below asks for `PUBLISH`:
       # scripts/release-gate.test.mjs checks it.
       #
       # ghcr.io is GitHub's own container registry: no second account, no second
@@ -153,7 +155,7 @@ jobs:
       # never picks up an untagged commit.
       # ---------------------------------------------------------------------
       - name: Log in to ghcr.io
-        if: inputs.publish
+        if: env.PUBLISH == 'true'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
@@ -164,7 +166,7 @@ jobs:
       # under the same name. Only "not found" means absent; any other answer of the registry is red, never a reason to push.
       - name: Is this commit's preview already there
         id: preview
-        if: inputs.publish
+        if: env.PUBLISH == 'true'
         env:
           PREVIEW: ghcr.io/${{ github.repository_owner }}/cred-vault-server:sha-${{ github.sha }}
         run: |
@@ -179,7 +181,7 @@ jobs:
           fi
 
       - name: Publish the commit's preview
-        if: inputs.publish && steps.preview.outputs.exists == 'false'
+        if: env.PUBLISH == 'true' && steps.preview.outputs.exists == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -194,7 +196,7 @@ jobs:
       # `:edge` follows main and never goes back: a re-run of an older night, or a main that moved while the suites ran, leaves it to
       # the nightly of the newer commit. It is pointed at the preview above, so both names are the same image.
       - name: Point :edge at it, while it is still main's head
-        if: inputs.publish
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ghcr.io/${{ github.repository_owner }}/cred-vault-server

@@ -10,7 +10,7 @@
 // run with bash, `docker` and `gh` being shell functions of the case. No folder is made, nothing is left behind, nothing is published.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -220,7 +220,8 @@ test('the reader sees a job missing from the verdict, and a FULL_ONLY list out o
 function stepScript(text, name) {
   const lines = text.split('\n');
   const step = lines.findIndex((line) => line === `      - name: ${name}`);
-  const run = lines.findIndex((line, at) => at > step && line === '        run: |');
+  const end = lines.findIndex((line, at) => at > step && /^ {0,6}\S/.test(line) && !/^ *#/.test(line));
+  const run = lines.findIndex((line, at) => at > step && (end < 0 || at < end) && line === '        run: |');
   assert.ok(step >= 0 && run > step, `no step "${name}" with a script`);
   const script = [];
   for (const line of lines.slice(run + 1)) {
@@ -236,6 +237,7 @@ function runStep(script, env, fakes = '') {
   const done = spawnSync('bash', ['-c', 'set -o pipefail; bash --noprofile --norc -e -o pipefail -c "$STEP" 2>&1 | cat'], {
     env: { PATH: process.env.PATH, GITHUB_OUTPUT: '/dev/stdout', GITHUB_STEP_SUMMARY: '/dev/null', ...env, STEP: `${fakes}\n${script}` }, encoding: 'utf8', timeout: 30_000,
   });
+  assert.ifError(done.error); // no bash on this machine, or it ran out of time
   return { code: done.status, said: done.stdout };
 }
 
@@ -302,8 +304,12 @@ test('the reader sees a job that does not wait for the refusal, a refusal that c
 });
 
 /** What is wrong with where the preview images (`:edge`, `:sha-*`) come from: only the nightly's `image`, on main, behind every suite. */
-export function previewFindings(docker, nightly) {
+export function previewFindings(docker, nightly, others = {}) {
   const findings = [];
+  for (const [file, text] of Object.entries(others)) {
+    if (text.includes('uses: ./.github/workflows/docker.yml')) findings.push(`${file} calls docker.yml: the nightly is the only publisher of the previews`);
+  }
+  if (!docker.includes("\n      PUBLISH: ${{ inputs.publish && github.ref == 'refs/heads/main' }}\n")) findings.push('docker.yml: PUBLISH is not `publish` on main');
   if (!/\n {6}publish:\n(?: {8}.*\n)*? {8}default: false\n/.test(docker)) findings.push('docker.yml: `publish` does not default to false');
   // One group for every publish, so two never race for a tag, and no build-only run shares it: the INCOMING run's setting cancels.
   if (!docker.includes("\n    concurrency:\n      group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}\n      cancel-in-progress: ${{ !inputs.publish }}\n")) {
@@ -312,7 +318,7 @@ export function previewFindings(docker, nightly) {
   if (!docker.includes('          ref: ${{ github.event.workflow_run.head_sha || github.sha }}\n')) findings.push('docker.yml: the checkout does not name the commit');
   for (const step of docker.split(/\n(?= {6}- )/).slice(1)) {
     const publishes = /login-action|push: true|imagetools|secrets\./.test(step.replace(/^\s*#.*$/gm, ''));
-    if (publishes && !/\n {8}if: inputs\.publish( && [^|\n]+)?\n/.test(step)) findings.push(`docker.yml: ${step.split('\n')[0].trim()} can run without inputs.publish`);
+    if (publishes && !/\n {8}if: env\.PUBLISH == 'true'( && [^|\n]+)?\n/.test(step)) findings.push(`docker.yml: ${step.split('\n')[0].trim()} can run without PUBLISH`);
   }
   const image = jobBlocks(nightly).get('image');
   if (image === undefined) return [...findings, 'nightly.yml: there is no `image` job'];
@@ -329,10 +335,13 @@ export function previewFindings(docker, nightly) {
 
 test('the preview images are published by the nightly alone, on main, behind every suite', () => {
   const [docker, nightly] = [read('docker.yml'), read('nightly.yml')];
-  assert.deepEqual(previewFindings(docker, nightly), []);
+  const others = Object.fromEntries(readdirSync(join(REPO, '.github', 'workflows')).filter((name) => /\.ya?ml$/.test(name) && name !== 'nightly.yml').map((name) => [name, read(name)]));
+  assert.deepEqual(previewFindings(docker, nightly, others), []);
+  assert.deepEqual(previewFindings(docker, nightly, { 'x.yml': 'jobs:\n  p:\n    uses: ./.github/workflows/docker.yml\n' }), ['x.yml calls docker.yml: the nightly is the only publisher of the previews']);
   const mutations = [
-    [docker.replace("        if: inputs.publish && steps.preview.outputs.exists == 'false'\n", "        if: github.ref == 'refs/heads/main'\n"), nightly, ["docker.yml: - name: Publish the commit's preview can run without inputs.publish"]],
-    [docker.replace("inputs.publish && 'publish' || ", ''), nightly, ['docker.yml: a publishing run does not have a concurrency group of its own that is never cancelled']],
+    [docker.replace("        if: env.PUBLISH == 'true' && steps.preview.outputs.exists == 'false'\n", "        if: github.ref == 'refs/heads/main'\n"), nightly, ["docker.yml: - name: Publish the commit's preview can run without PUBLISH"]],
+    [docker.replace("publish && github.ref == 'refs/heads/main'", 'publish'), nightly, ['docker.yml: PUBLISH is not `publish` on main']],
+    [docker.replace("group: docker-${{ inputs.publish && 'publish' || ", 'group: docker-${{ '), nightly, ['docker.yml: a publishing run does not have a concurrency group of its own that is never cancelled']],
     [docker, nightly.replace('    needs: [waiting, extension, server, clients]\n', '    needs: [waiting, extension, clients]\n'), ['nightly.yml: `image` does not need `server`']],
     [docker.replace('github.event.workflow_run.head_sha || github.sha }}\n', 'github.event.workflow_run.head_sha || github.ref }}\n'), nightly, ['docker.yml: the checkout does not name the commit']],
     [docker, nightly.replace("    if: needs.waiting.outputs.any == 'true' && github.ref", "    if: always() && needs.waiting.outputs.any == 'true' && github.ref"), ['nightly.yml: `image` is not held to main and to a night that ran the suites']],

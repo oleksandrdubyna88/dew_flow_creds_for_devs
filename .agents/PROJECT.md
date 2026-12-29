@@ -128,7 +128,7 @@ check both files by hand.
 
 **A push to `main` publishes nothing.** `ci · server` green triggers `docker image`, which builds and smokes the image and
 pushes nothing. The previews `edge` and `sha-<commit>` are published by the nightly, after every suite passed on that commit, so
-`edge` moves at most once a day (#507) — useful for a probe, but the deploy takes a **version**, so those tags never reach the
+`edge` moves once a day at most, or when a person runs the nightly by hand (#507) — useful for a probe, but the deploy takes a **version**, so those tags never reach the
 host on their own.
 
 **Deploying is a separate, manual step:** the `rsd server deploy` workflow (`workflow_dispatch`)
