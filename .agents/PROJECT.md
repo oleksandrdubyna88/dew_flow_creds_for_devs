@@ -96,12 +96,13 @@ the workflows, and because "merged" reads like "shipped" until you check.
 
 All four are `.github/workflows/release.yml`, triggered on `tags:`.
 
-**Pull requests run no test suites; a release runs them all, and publishes nothing until they pass (#501).** A pull request
-and a push to `main` get the FAST checks: they build with every warning an error, typecheck, lint, package, run actionlint, and CodeQL
-runs as well. The FULL suites run on three occasions: a release-please pull request, a manual run of a CI workflow, and at the tag. At
-the tag, `release.yml`'s jobs `suites-extension`, `suites-server` and `suites-clients` call the three CI files, and every job that
-publishes waits for all three. On days with something merged since the last release, `nightly.yml` runs the full suites on `main`
-once a day and keeps one issue labelled `nightly-full-run` open while they fail.
+**The CI of an ordinary pull request runs no test suite; a release runs every suite, and publishes nothing until they pass (#501).**
+In the three product CI workflows (`ci · extension`, `ci · server`, `ci · clients`), an ordinary pull request and a push to `main` get the
+FAST checks: format, build with every warning an error, typecheck, lint, package. Beside them, CodeQL, actionlint and the repository checks
+of `docs · plans` run on every pull request. Those workflows run FULL (every suite) on a release-please pull request, on a manual run, at
+the tag (`release.yml`'s `suites-extension`, `suites-server` and `suites-clients`, which every publishing job waits for), and in the
+nightly: `nightly.yml` runs them on `main` once a day while anything merged is not yet released, and keeps one issue labelled
+`nightly-full-run` open while they fail. Local test runs before a pull request are as the Definition of Done says.
 
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call

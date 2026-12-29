@@ -493,7 +493,8 @@ jobs:
   # run (the release pull request, the tag, the nightly) blocks the release pull request without a branch-protection change.
   # Fail-closed: anything but success is red, except a SKIP of a FULL-only job in a fast run. `always()`, never `!cancelled()`:
   # a required check that is SKIPPED counts as passing, so a cancelled run must report a failure here, not a skip. A new job is
-  # must-pass until it is named in FULL_ONLY.
+  # must-pass until it is named in FULL_ONLY; .github/scripts/release-gate.test.mjs fails when `needs` misses a job of this file or FULL_ONLY
+  # is not exactly the jobs with `if: *full`.
   verdict:
     name: typecheck · test · package
     if: always()

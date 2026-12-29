@@ -7,7 +7,7 @@
 ## Evidence
 
 - [ ] **Red-green:** every bug or problem spot here has a test that failed before the fix and passes after — name it.
-- [ ] **The tests this change touches ran locally** (a pull request's CI runs no suite; every suite runs before a release, #501), and this is what they printed:
+- [ ] **All the tests ran** — server, extension, cli, mcp, broker — and this is what they printed:
 
 ```
 <paste the runners' summary lines>

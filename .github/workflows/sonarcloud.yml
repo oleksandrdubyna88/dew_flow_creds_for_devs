@@ -21,7 +21,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: sonarcloud-${{ github.ref }}
+  # By event as well: a manual run never shares the one pending slot with the pushes to main.
+  group: sonarcloud-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

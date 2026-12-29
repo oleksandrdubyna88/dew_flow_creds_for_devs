@@ -4,7 +4,8 @@
 // visible need all three `suites-*` jobs, none of them carries a status function that would run it after a suite failed or was cancelled,
 // each `suites-*` job is its CI file itself with nothing that could skip it or make it fast, and each CI file runs FULL when it is called.
 // A line read, not a YAML parse: the workflow files are written in one shape (two spaces per level), and the cases below prove the reader
-// sees a gate removed. Reads files only: no folder is made, nothing is left behind.
+// sees a gate removed. It also checks the two required verdicts: each needs every job of its file, and lets a skip pass only for the jobs
+// that run in FULL alone. Reads files only: no folder is made, nothing is left behind.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -12,7 +13,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const read = (name) => readFileSync(join(REPO, '.github', 'workflows', name), 'utf8');
+// Line endings normalized: a Windows checkout with core.autocrlf reads CRLF, and every pattern below is written with LF.
+const read = (name) => readFileSync(join(REPO, '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
 
 /** The jobs that publish: the ghcr :version/:latest tags, the three GitHub releases, the Marketplace, the extension's GitHub release. */
 const PUBLISHERS = ['server-manifest', 'server-release', 'cli-release', 'mcp-release', 'extension-marketplace', 'extension-release'];
@@ -87,6 +89,9 @@ export function gateFindings(text) {
   return findings;
 }
 
+/** The one FULL expression every CI file carries, whitespace folded: a variant that keeps every piece but restricts one is still a change. */
+const FULL_EXPRESSION = "${{ inputs.full == true || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dew-flow-release-please[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--main--components--')) }}";
+
 /** What is wrong with how this CI file chooses FULL: an empty list when a call is FULL and a release-please pull request is told by its author. */
 export function modeFindings(text) {
   const findings = [];
@@ -102,6 +107,8 @@ export function modeFindings(text) {
   if (!expression.includes("github.event.pull_request.user.login == 'dew-flow-release-please[bot]'")) findings.push('the FULL expression does not ask for the release app as the pull request author');
   if (!expression.includes("startsWith(github.head_ref, 'release-please--branches--main--components--')")) findings.push('the FULL expression does not ask for the release branch');
   if (!expression.includes('github.event.pull_request.head.repo.full_name == github.repository')) findings.push('the FULL expression does not refuse a fork');
+  // Last, and whatever the reasons above: any other difference (`inputs.full == true && github.event_name == 'push'` keeps every piece).
+  if (expression !== FULL_EXPRESSION) findings.push('the FULL expression is not the one every CI file carries');
   return findings;
 }
 
@@ -151,9 +158,57 @@ test('the reader sees a call made fast, a dead workflow_call test, and the relea
   assert.deepEqual(modeFindings(dead), [
     'the FULL expression does not start from `inputs.full == true`',
     'the FULL expression asks for event_name workflow_call, which a called workflow never sees',
+    'the FULL expression is not the one every CI file carries',
   ]);
   assert.deepEqual(modeFindings(actor), [
     'the FULL expression reads github.actor',
     'the FULL expression does not ask for the release app as the pull request author',
+    'the FULL expression is not the one every CI file carries',
   ]);
+  // Every piece kept, one restricted: a nightly call (event `schedule`) would run fast.
+  const onlyPush = text.replace('    ${{ inputs.full == true\n', "    ${{ inputs.full == true && github.event_name == 'push'\n");
+  assert.notEqual(onlyPush, text, 'the mutation "push only" did not apply');
+  assert.deepEqual(modeFindings(onlyPush), ['the FULL expression is not the one every CI file carries']);
+});
+
+/**
+ * What is wrong with the verdict of this CI file: it must run always, need EVERY other job of the file (a job missing from `needs` is a
+ * job whose failure the required check never sees), and let a skip pass only for the jobs that run in FULL alone (`if: *full`).
+ */
+export function verdictFindings(text) {
+  const jobs = jobBlocks(text);
+  const verdict = jobs.get('verdict');
+  if (verdict === undefined) return ['there is no `verdict` job'];
+  const findings = [];
+  if (jobKey(verdict, 'if') !== 'always()') findings.push('`verdict` does not run always()');
+  const others = [...jobs.keys()].filter((name) => name !== 'verdict').sort();
+  const needs = (jobKey(verdict, 'needs') ?? '').replace(/[[\]\s]/g, '').split(',').filter(Boolean).sort();
+  for (const name of others.filter((one) => !needs.includes(one))) findings.push(`\`verdict\` does not need \`${name}\``);
+  const fullOnly = others.filter((name) => jobKey(jobs.get(name), 'if') === '*full');
+  const listed = JSON.parse(/\n {10}FULL_ONLY: '(\[.*\])'\n/.exec(verdict.join('\n') + '\n')?.[1] ?? 'null');
+  if (!Array.isArray(listed)) {
+    findings.push('`verdict` has no FULL_ONLY list');
+  } else if (JSON.stringify([...listed].sort()) !== JSON.stringify(fullOnly)) {
+    findings.push(`\`verdict\` FULL_ONLY is ${JSON.stringify([...listed].sort())}, the jobs with if: *full are ${JSON.stringify(fullOnly)}`);
+  }
+  return findings;
+}
+
+for (const file of ['ci-extension.yml', 'ci-clients.yml']) {
+  test(`${file}: the required verdict sees every job, and lets only a FULL-only job be skipped`, () => {
+    assert.deepEqual(verdictFindings(read(file)), []);
+  });
+}
+
+test('the reader sees a job missing from the verdict, and a FULL_ONLY list out of step', () => {
+  const text = read('ci-clients.yml');
+  const missing = text.replace('    needs: [linux, macos, windows]\n', '    needs: [linux, macos]\n');
+  const stale = text.replace("          FULL_ONLY: '[\"macos\", \"windows\"]'\n", "          FULL_ONLY: '[\"macos\", \"windows\", \"linux\"]'\n");
+  const sometimes = text.replace('  verdict:\n    name: clients · build · test (ubuntu-latest)\n    if: always()\n', "  verdict:\n    name: clients · build · test (ubuntu-latest)\n    if: '!cancelled()'\n");
+  for (const [mutated, why] of [[missing, 'needs shortened'], [stale, 'FULL_ONLY widened'], [sometimes, 'if changed']]) {
+    assert.notEqual(mutated, text, `the mutation "${why}" did not apply: the test reads a ci-clients.yml it no longer matches`);
+  }
+  assert.deepEqual(verdictFindings(missing), ['`verdict` does not need `windows`']);
+  assert.deepEqual(verdictFindings(stale), ['`verdict` FULL_ONLY is ["linux","macos","windows"], the jobs with if: *full are ["macos","windows"]']);
+  assert.deepEqual(verdictFindings(sometimes), ['`verdict` does not run always()']);
 });

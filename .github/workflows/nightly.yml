@@ -7,18 +7,18 @@ name: nightly · full suites
 # a store release. Between releases this is what still runs the suites: once a day on main's head, when anything was merged since
 # the last release. There is no upper bound: past five waiting pull requests it keeps running, so it never silently stops.
 #
-# WHAT "WAITING" MEANS: a commit on main that no release carries yet, release-please's own release commits left out:
-#   - per component (release-please-config.json: the extension, the server, the cli, the mcp), the commits since its tag
-#     `<component>-v<version>` (the version from .release-please-manifest.json) that touch its folder;
-#   - and any commit at all since the newest of those tags, so a change to tools/, deploy/, http/ or a workflow counts too.
-# A tag the manifest names but the repository does not have (a release pull request merged, its tag not cut yet) cannot be
-# compared: that is a reason to RUN, never to count zero, and the run says so in a warning.
+# WHAT "WAITING" MEANS (.github/scripts/nightly-waiting.sh): for each component of release-please-config.json (the extension, the
+# server, the cli, the mcp), a commit on main since its tag that touches anything but the OTHER components' own folders, so a shared
+# library, tools/, deploy/, http/ or a workflow counts for every component. Release commits are left out. A tag the manifest names but
+# the repository lacks (a release pull request merged, its tag not cut yet) is a reason to RUN, never a zero. A MANUAL run always runs
+# the suites, so a person checking a fix never gets a green run that ran nothing.
 #
 # NOTHING IS PUBLISHED. The three CI files are called (FULL by the `full` input's default); release.yml is not involved.
 #
 # A FAILURE IS VISIBLE TWICE: the run is red, and `report` keeps ONE open issue labelled `nightly-full-run` (opened by this
-# workflow's bot) with the link to the last failed run. It is closed when a later nightly ran the suites and all passed. A night
-# with nothing waiting leaves it as it is. `report` acts on the default branch only, so a manual run on a branch reports nothing.
+# workflow's bot) with the link to the last failed run. It is closed when a later nightly RAN the suites and all three passed; a night
+# with nothing waiting runs nothing and leaves it open. `report` acts on the default branch only, and only for a run of main's CURRENT
+# head: a re-run of an older night must not close, or overwrite, what a newer one found.
 on:
   schedule:
     # 03:17 UTC: off the hour, when GitHub's scheduler is least loaded.
@@ -49,6 +49,8 @@ jobs:
 
       - name: Count what no release carries yet
         id: count
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
         run: .github/scripts/nightly-waiting.sh
 
   extension:
@@ -89,6 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           WAITING: ${{ needs.waiting.result }}
           ANY: ${{ needs.waiting.outputs.any }}
@@ -99,6 +102,12 @@ jobs:
           set -euo pipefail
           label=nightly-full-run
           echo "waiting: $WAITING (any: ${ANY:-none}); extension: $EXTENSION, server: $SERVER, clients: $CLIENTS"
+          # A re-run of an older night tests an older commit: it neither closes nor rewrites the issue a newer night owns.
+          head=$(gh api "repos/$GH_REPO/commits/$DEFAULT_BRANCH" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "this run tested $GITHUB_SHA; $DEFAULT_BRANCH is at $head now: the issue is left to the run of that head"
+            exit 0
+          fi
           # The open issue of THIS workflow: by label AND by its bot author (a title or a label alone is anybody's to copy), never a pull request.
           open_issue() {
             gh api "repos/$GH_REPO/issues?state=open&labels=$label&creator=github-actions%5Bbot%5D&per_page=10" \
@@ -123,7 +132,7 @@ jobs:
           body=$(printf '%s\n\n%s\n\n%s\n' \
             "The nightly full run (every suite on main's head, #501) did not pass: $RUN_URL" \
             "waiting: $WAITING · extension: $EXTENSION · server: $SERVER · clients: $CLIENTS" \
-            "Open the run, fix the cause or remove the change, and the next green nightly closes this issue. A release would run the same suites at its tag and publish nothing until they pass.")
+            "Open the run, fix the cause or remove the change. The issue closes when a later nightly runs all three suites and they pass; a night with nothing waiting runs nothing and leaves it open (run the nightly by hand to check a fix). A release runs the same suites at its tag and publishes nothing until they pass.")
           gh label create "$label" --color B60205 --description "the nightly full run failed (#501)" --force > /dev/null
           number=$(open_issue)
           if [ -n "$number" ]; then
