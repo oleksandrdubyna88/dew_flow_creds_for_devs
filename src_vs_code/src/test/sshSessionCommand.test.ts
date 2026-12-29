@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   parseSessionRequest,
+  sessionRemoteCommand,
 } from '../sshSessionCommand';
 
 // PLAN_open_terminal_attaches_a_session.md §6.1. The name and the mode come from an agent's call and the remote command is
@@ -148,4 +149,34 @@ test('start.sessionId is one canonical id, sent in lower case; with resume it is
   }
   assert.equal(refusalOf({ resume: ID, sessionId: ID }), START_BOTH);
   assert.deepEqual(startFrom({ resume: ID, name: 'n' }), { program: 'claude', resume: ID, name: 'n' }, 'name may stand beside resume');
+});
+
+// ---- greet: a fixed first message for a NEW conversation only ---------------------------------------------------------------------------
+
+const START_GREET = 'start.greet must be true or false.';
+const START_GREET_NEEDS_ID = 'start.greet needs start.sessionId.';
+
+test('start.greet is a flag only: no caller text can reach the command, and it needs sessionId', () => {
+  for (const greet of ['Hello', 'Hello; id', '$(id)', "'; id; '", 'true', 1, null, ['Hello'], { text: 'x' }]) {
+    assert.equal(refusalOf({ sessionId: ID, greet }), START_GREET, JSON.stringify(greet));
+  }
+  assert.equal(refusalOf({ greet: true }), START_GREET_NEEDS_ID, 'no id: nothing new to greet');
+  assert.equal(refusalOf({ resume: ID, greet: true }), START_GREET_NEEDS_ID, 'a resumed conversation never gets a message');
+  assert.deepEqual(startFrom({ sessionId: ID, greet: false }), { program: 'claude', sessionId: ID }, 'false is left out');
+});
+
+test('greet puts the fixed word on the --session-id command only, never on --resume', () => {
+  const commandOf = (start: Record<string, unknown>): string => {
+    const parsed = parseSessionRequest('work', undefined, { program: 'claude', ...start });
+    assert.ok(parsed.ok && parsed.request !== undefined);
+    return sessionRemoteCommand(parsed.request);
+  };
+  const both = commandOf({ sessionId: ID, name: 'n', resumeIfSaved: true, greet: true });
+  assert.ok(both.includes(`claude --resume ${ID} --name n || exec claude --session-id ${ID} --name n Hello'`), both);
+  assert.equal(both.match(/Hello/g)?.length, 1, 'one greeting, after the --session-id branch');
+  assert.ok(commandOf({ sessionId: ID, greet: true }).includes(`exec claude --session-id ${ID} Hello'`));
+  assert.equal(commandOf({ sessionId: ID, name: 'n', resumeIfSaved: true }), commandOf({ sessionId: ID, name: 'n', resumeIfSaved: true, greet: false }));
+  assert.ok(!commandOf({ sessionId: ID, name: 'n', resumeIfSaved: true }).includes('Hello'), 'without greet the line is what it was');
+  const handBuilt = { session: 'work', mode: 'create-or-attach' as const, start: { program: 'claude' as const, sessionId: ID, greet: 'x; id' as unknown as true } };
+  assert.throws(() => sessionRemoteCommand(handBuilt), /checked session name, mode and start/);
 });

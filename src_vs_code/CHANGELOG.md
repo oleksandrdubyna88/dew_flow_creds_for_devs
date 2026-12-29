@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `start.greet`: a new conversation is saved at once
+
+- **`start` takes `greet: true`** (with `sessionId` only). A NEW conversation started with `--session-id` gets the fixed first message `Hello`,
+  so Claude Code saves it at once and a later `--resume` of that id finds it even when nobody typed in the session. The `--resume` command never
+  gets it, the word is a constant (no text of the caller reaches the command), and the consent dialog names it. Needs `creds-mcp` 0.15.0.
+
 ### Fixed — a session started with `start` finds `claude`; an update replaces a running program
 
 - **`claude` runs through your login shell on the host** (through `sh` for a csh or tcsh account, which cannot take the two flags). A new tmux session started with `start` ran `claude` in a shell that reads no
