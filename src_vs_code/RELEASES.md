@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.28.0...extension-v1.29.0) (2026-12-29)
+
+
+### Features
+
+* **ssh:** a session start runs through the login shell; named sessions; creds_end_session; update a running creds-mcp ([#482](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/482)) ([4b52b2f](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b))
+
 ## [1.28.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.27.0...extension-v1.28.0) (2026-12-12)
 
 
