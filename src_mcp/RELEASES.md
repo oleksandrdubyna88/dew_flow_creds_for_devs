@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.15.0...mcp-v0.16.0) (2026-12-29)
+
+
+### Features
+
+* creds_put_image stores an image on an SSH host for a tmux session ([#516](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/516)) ([e8d3893](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e8d389395f57d0dbeca4edc31db839e69ff70455)), closes [#515](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/515)
+
 ## [0.15.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.14.0...mcp-v0.15.0) (2026-12-29)
 
 
