@@ -15,8 +15,8 @@
 // `run-host.cjs` launches that editor instead of downloading a second time. That the extension ACTIVATES is the first assertion of the
 // first scenario, with its own sentence: activation needs the editor running, which is the scenarios' step.
 //
-// Exit 0: the setup is sound; 1: it is not (the sentence says what); 64: bad arguments, or Windows (this serves the Linux job; macOS works
-// too; it does not spawn Windows' `code.cmd` through a shell). Adapted from coai's scripts/host-preflight.mjs (coai #1181).
+// Exit 0: the setup is sound; 1: it is not (the sentence says what); 64: bad arguments, or not Linux (the job and its isolation are
+// Linux-only: on macOS and Windows the editor would reach the real profile and keyring). Adapted from coai's scripts/host-preflight.mjs (coai #1181).
 'use strict';
 
 const { spawn } = require('node:child_process');
@@ -87,11 +87,16 @@ const KEEP_BYTES = 1024 * 1024;
 const runCommand = (file, args, { env, ms = CHILD_MS, killGraceMs = 2_000 }) => new Promise((resolve) => {
   const out = { stdout: '', stderr: '' };
   let answered = false;
+  let timedOut = false;
+  let grace;
   const answer = (code, why = '') => {
     if (answered) return;
     answered = true;
     clearTimeout(deadline);
-    resolve({ code, stdout: out.stdout, stderr: why === '' ? out.stderr : `${out.stderr}\n${why}` });
+    clearTimeout(grace);
+    // A command the deadline stopped is said as a timeout, even when it ended on the SIGTERM before the SIGKILL.
+    const said = timedOut ? `stopped after ${Math.round(ms / 1000)} s without finishing` : why;
+    resolve({ code: timedOut ? -1 : code, stdout: out.stdout, stderr: said === '' ? out.stderr : `${out.stderr}\n${said}` });
   };
   const child = spawn(file, args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const stopGroup = (signal) => {
@@ -102,10 +107,11 @@ const runCommand = (file, args, { env, ms = CHILD_MS, killGraceMs = 2_000 }) => 
     }
   };
   const deadline = setTimeout(() => {
+    timedOut = true;
     stopGroup('SIGTERM');
-    setTimeout(() => {
+    grace = setTimeout(() => {
       stopGroup('SIGKILL');
-      answer(-1, `stopped after ${Math.round(ms / 1000)} s without finishing`);
+      answer(-1);
     }, killGraceMs);
   }, ms);
   for (const name of ['stdout', 'stderr']) {
@@ -187,8 +193,18 @@ async function download({ testElectron, version, root, waits, wallMs, sleep, say
   return { problem: `VS Code download failed after ${DOWNLOAD_ATTEMPTS} attempts: ${last}` };
 }
 
-/** Check 6: the package installs into THAT editor, in a folder of this run's own, and the editor lists it. The sentence, or undefined. */
-async function installProblem({ cli, vsix, expected, version, childEnv, run, makeTemp, removeTemp, say }) {
+/**
+ * The installed package holds the file its manifest starts (`main`): the scenarios load the extension from the checkout, so a `.vsix`
+ * that left `dist/` out would otherwise pass them. The sentence, or undefined.
+ */
+function installedMainProblem({ folder, installed, exists }) {
+  const file = join(folder, 'e', `${installed.id}-${installed.version}`, installed.main);
+  return exists(file) ? undefined : `the extension did not install whole: the installed package has no ${installed.main} (${file}); check .vscodeignore`;
+}
+
+/** Check 6: the package installs into THAT editor, in a folder of this run's own, the editor lists it, and it holds its `main`. */
+async function installProblem({ cli, vsix, installed, version, childEnv, run, exists, makeTemp, removeTemp, say }) {
+  const expected = `${installed.id}@${installed.version}`;
   let folder;
   try {
     folder = makeTemp();
@@ -201,15 +217,15 @@ async function installProblem({ cli, vsix, expected, version, childEnv, run, mak
     const install = await run(cli, [...profile, '--install-extension', vsix, '--force'], { env: childEnv });
     if (install.code !== 0) return `the extension did not install: the editor's --install-extension exited ${install.code}: ${tail(`${install.stdout}\n${install.stderr}`)}`;
     const listed = await run(cli, [...profile, '--list-extensions', '--show-versions'], { env: childEnv });
-    if (listed.code !== 0) return `the extension did not install: the editor's --list-extensions exited ${listed.code}: ${tail(`${listed.stdout}\n${listed.stderr}`)}`;
+    if (listed.code !== 0) return `the editor could not verify the install: its --list-extensions exited ${listed.code}: ${tail(`${listed.stdout}\n${listed.stderr}`)}`;
     const lines = listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
     if (!lines.some((line) => line.toLowerCase() === expected.toLowerCase())) {
       return `the extension did not install: ${expected} is not listed by the editor (listed: ${lines.join(', ') || 'nothing'})`;
     }
+    return installedMainProblem({ folder, installed, exists });
   } finally {
     removeTemp(folder);
   }
-  return undefined;
 }
 
 /**
@@ -250,8 +266,8 @@ async function preflight({
     error(`${PREFIX}: ${args.error}`);
     return 64;
   }
-  if (platform === 'win32') {
-    error(`${PREFIX}: this checks the Linux real-editor job (macOS works too); on Windows run scripts/run-host.cjs directly`);
+  if (platform !== 'linux') {
+    error(`${PREFIX}: the real-editor job and its scenarios are Linux-only: HOME, XDG and --password-store=basic keep the editor off the real profile and keyring there, and not on ${platform}`);
     return 64;
   }
 
@@ -265,8 +281,8 @@ async function preflight({
   say('node dependencies: @vscode/test-electron loads');
 
   // 2. What the build step made.
-  for (const built of [join(root, 'dist', 'extension.js'), join(root, 'out', 'test', 'host', 'scenarios.js')]) {
-    if (!exists(built)) return broken(`the extension's compiled output is missing: ${built} does not exist (run npm run bundle)`);
+  for (const [built, script] of [[join(root, 'dist', 'extension.js'), 'npm run bundle'], [join(root, 'out', 'test', 'host', 'scenarios.js'), 'npm run compile']]) {
+    if (!exists(built)) return broken(`the extension's compiled output is missing: ${built} does not exist (run ${script})`);
   }
   if (!exists(args.vsix) || !nonEmpty(args.vsix)) {
     return broken(`the extension package is missing: ${args.vsix} does not exist or is empty (vsce package did not make it)`);
@@ -297,14 +313,18 @@ async function preflight({
   if (probe.code !== 0 || !/^\d+\.\d+\.\d+/.test(version)) {
     return broken(`the downloaded VS Code is not valid: ${cli} --version exited ${probe.code} and printed "${tail(`${probe.stdout}\n${probe.stderr}`)}"`);
   }
+  // A pinned version must be the one that runs: a cache that answered with another release would make a green run about another editor.
+  if (args.vscodeVersion !== 'stable' && version !== args.vscodeVersion) {
+    return broken(`the downloaded VS Code is not the pinned one: it says ${version}, and ${args.vscodeVersion} was asked for`);
+  }
   say(`VS Code ${version} (${commit || 'no commit printed'}) at ${executablePath}`);
 
   // 6. The package installs into that editor and the editor lists it.
-  const { publisher, name, version: packageVersion } = manifest();
-  const expected = `${publisher}.${name}@${packageVersion}`;
-  const notInstalled = await installProblem({ cli, vsix: args.vsix, expected, version, childEnv, run, makeTemp, removeTemp, say });
+  const { publisher, name, version: packageVersion, main = 'extension.js' } = manifest();
+  const installed = { id: `${publisher}.${name}`.toLowerCase(), version: packageVersion, main };
+  const notInstalled = await installProblem({ cli, vsix: args.vsix, installed, version, childEnv, run, exists, makeTemp, removeTemp, say });
   if (notInstalled !== undefined) return broken(notInstalled);
-  say(`extension: ${expected} installs into VS Code ${version} and is listed`);
+  say(`extension: ${installed.id}@${packageVersion} installs into VS Code ${version}, is listed and holds ${main}`);
 
   if (args.exportEnv !== undefined) {
     try {

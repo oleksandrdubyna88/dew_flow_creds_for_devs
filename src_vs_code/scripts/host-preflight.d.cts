@@ -34,7 +34,7 @@ export interface PreflightSeams {
   removeTemp?: (folder: string) => void;
   appendEnv?: (file: string, line: string) => void;
   root?: string;
-  manifest?: () => { publisher: string; name: string; version: string };
+  manifest?: () => { publisher: string; name: string; version: string; main?: string };
   env?: NodeJS.ProcessEnv;
   platform?: string;
   waits?: readonly number[];

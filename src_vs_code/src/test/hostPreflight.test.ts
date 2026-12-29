@@ -31,7 +31,7 @@ function world(over: Partial<PreflightSeams> = {}) {
     makeTemp: () => '/tmp/pf',
     removeTemp: () => undefined,
     appendEnv: (_file, line) => { exported.push(line); },
-    manifest: () => ({ publisher: 'remsoftdev', name: 'creds-for-devs', version: '1.29.0' }),
+    manifest: () => ({ publisher: 'remsoftdev', name: 'creds-for-devs', version: '1.29.0', main: './dist/extension.js' }),
     env: { DISPLAY: ':99' },
     platform: 'linux',
     waits: [10, 30],
@@ -47,7 +47,7 @@ test('a sound setup passes and hands the downloaded editor on to the scenarios',
   const w = world();
   assert.equal(await preflight(w.seams), 0);
   assert.deepEqual(w.exported, [`CREDS_HOST_VSCODE=${EDITOR}\n`]);
-  assert.ok(w.said.some((line) => line.includes('remsoftdev.creds-for-devs@1.29.0 installs into VS Code 1.151.1 and is listed')), w.said.join('\n'));
+  assert.ok(w.said.some((line) => line.includes('remsoftdev.creds-for-devs@1.29.0 installs into VS Code 1.151.1, is listed and holds ./dist/extension.js')), w.said.join('\n'));
   assert.deepEqual(w.errors, []);
 });
 
@@ -113,6 +113,8 @@ test('each broken setup stops at its own check, says what is broken, and downloa
     ['dead display', { socketAnswers: async () => 'ECONNREFUSED' }, 'the virtual display is not up: nothing answers on /tmp/.X11-unix/X99', 0],
     ['no dependency', { importTestElectron: async () => { throw new Error('Cannot find module'); } }, 'node dependencies are not installed', 0],
     ['bad editor', { run: async () => ({ code: 127, stdout: '', stderr: 'not found' }) }, 'the downloaded VS Code is not valid', 1],
+    ['not pinned', { argv: ['--vsix', VSIX, '--vscode-version', '1.150.0'] }, 'the downloaded VS Code is not the pinned one: it says 1.151.1, and 1.150.0 was asked for', 1],
+    ['no main in the package', { exists: (path) => !path.includes('/e/remsoftdev.creds-for-devs-1.29.0/') }, 'the extension did not install whole: the installed package has no ./dist/extension.js', 1],
     ['not listed', { run: async (_f, args) => ({ code: 0, stdout: args.includes('--version') ? '1.151.1\nabc' : 'other.ext@1.0.0', stderr: '' }) }, 'remsoftdev.creds-for-devs@1.29.0 is not listed by the editor', 1],
   ];
   for (const [what, over, sentence, downloads] of cases) {
@@ -122,6 +124,13 @@ test('each broken setup stops at its own check, says what is broken, and downloa
     assert.equal(w.downloads(), downloads, `${what}: downloads`);
     assert.deepEqual(w.exported, [], `${what}: nothing handed on`);
   }
+});
+
+test('anywhere but Linux it refuses: the isolation of the editor is Linux-only', async () => {
+  const w = world({ platform: 'darwin' });
+  assert.equal(await preflight(w.seams), 64);
+  assert.equal(w.downloads(), 0);
+  assert.ok(w.errors[0]?.includes('Linux-only'), w.errors.join(' / '));
 });
 
 test('on GitHub Actions the sentence is also an annotation titled real-editor setup', async () => {

@@ -94,7 +94,7 @@ async function itsDataStaysInTheEditor(): Promise<void> {
 async function aTerminalIsMarkedForCredsMcp(): Promise<void> {
   await activated();
   const file = path.join(given('CREDS_HOST_OUT'), 'creds-window.txt');
-  const terminal = vscode.window.createTerminal({ name: 'creds-window-probe', shellPath: '/bin/sh', shellArgs: ['-c', `printf '%s' "$CREDS_WINDOW" > '${file}.part' && mv '${file}.part' '${file}'`] });
+  const terminal = vscode.window.createTerminal({ name: 'creds-window-probe', shellPath: '/bin/sh', shellArgs: ['-c', 'printf %s "$CREDS_WINDOW" > "$1.part" && mv "$1.part" "$1"', 'probe', file] });
   try {
     await until(() => fs.existsSync(file), 'the probe terminal never wrote its file');
     assert.equal(fs.readFileSync(file, 'utf8'), String(process.pid), 'a new terminal of this window does not carry CREDS_WINDOW=<the extension host pid>');
@@ -112,6 +112,8 @@ const SCENARIOS: readonly { readonly name: string; readonly run: () => Promise<v
 
 /** One scenario, its outcome written to the host's log; the failure, if any, as a line. */
 async function runOne(scenario: { readonly name: string; readonly run: () => Promise<void> }): Promise<string | undefined> {
+  // The name BEFORE the run: a scenario that hangs is the last one named in the log.
+  process.stdout.write(`  ...  ${scenario.name}\n`);
   try {
     await scenario.run();
     process.stdout.write(`  ok   ${scenario.name}\n`);
@@ -123,7 +125,10 @@ async function runOne(scenario: { readonly name: string; readonly run: () => Pro
   }
 }
 
-/** The entry test-electron calls. Throws when any scenario failed, or when there is none: an empty run is not a pass. */
+/**
+ * The entry test-electron calls. Throws when any scenario failed, or when there is none: an empty run is not a pass. When all passed it
+ * writes `scenarios-passed` in CREDS_HOST_OUT, which the launcher requires: an editor that exits 0 before this point is no pass.
+ */
 export async function run(): Promise<void> {
   assert.ok(SCENARIOS.length > 0, 'no scenario to run');
   const failures: string[] = [];
@@ -133,4 +138,5 @@ export async function run(): Promise<void> {
   }
   process.stdout.write(`real-editor scenarios: ${SCENARIOS.length - failures.length} of ${SCENARIOS.length} passed\n`);
   if (failures.length > 0) throw new Error(failures.join('\n'));
+  fs.writeFileSync(path.join(given('CREDS_HOST_OUT'), 'scenarios-passed'), `${SCENARIOS.length}\n`);
 }

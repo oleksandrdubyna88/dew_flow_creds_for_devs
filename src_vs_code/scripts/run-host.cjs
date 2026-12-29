@@ -1,6 +1,6 @@
 // The scenarios of src/test/host/scenarios.ts, inside a REAL VS Code (#501): `extension · a real editor` in ci-extension.yml.
 //
-//   npm run bundle && npm run compile && xvfb-run -a node scripts/run-host.cjs
+//   npm run bundle && xvfb-run -a node scripts/run-host.cjs        (Linux only; bundle runs compile first)
 //
 // Every other test of this extension runs as a value or against stubs; this is the one place a person's editor is in the loop: the
 // extension activates in a real extension host, registers what its manifest promises, writes into the editor's own storage, and marks
@@ -15,6 +15,7 @@
 // is retried; the editor's DOWNLOAD is retried by scripts/host-preflight.cjs, whose `CREDS_HOST_VSCODE` this launches when it is set.
 'use strict';
 
+const { spawnSync } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const { join } = require('node:path');
 const { ownedDir, shortSocketRoot } = require('./lib/leftovers.cjs');
@@ -47,30 +48,69 @@ const bounded = (ms, what) => new Promise((_, no) => {
   setTimeout(() => { no(new Error(`${what} did not finish within ${Math.round(ms / 1000)} s`)); }, ms).unref();
 });
 
-/** One launch of the editor with the scenarios; answers the exit code. `launch` is test-electron's `runTests`, a seam. */
-async function main({ launch = (options) => require('@vscode/test-electron').runTests(options), env = process.env, log = console.log, error = console.error } = {}) {
-  const vscodeExecutablePath = env.CREDS_HOST_VSCODE || undefined;
+/** The file the scenarios write when every one of them passed; the launcher requires it, so an editor that exits 0 early is no pass. */
+const PASSED_MARKER = 'scenarios-passed';
+
+/**
+ * Stops the editor of THIS run (its main process is the one started with this run's `--user-data-dir`; its helpers end with it): a
+ * timed-out `runTests` cannot be cancelled, and the editor must not outlive the folders it writes in. pkill never matches itself.
+ */
+function stopEditor(userData, { pkill = (signal) => spawnSync('pkill', [`-${signal}`, '-f', `--user-data-dir=${userData}`]) } = {}) {
+  pkill('TERM');
+  spawnSync('sleep', ['2']);
+  pkill('KILL');
+}
+
+/** What is missing for a launch, as the sentence, or undefined. */
+function missingBuild(vscodeExecutablePath) {
   if (vscodeExecutablePath !== undefined && !existsSync(vscodeExecutablePath)) {
-    error(`run-host: CREDS_HOST_VSCODE names ${vscodeExecutablePath}, which does not exist: in CI run the preflight step again; locally unset it so the editor is downloaded`);
-    return 1;
+    return `CREDS_HOST_VSCODE names ${vscodeExecutablePath}, which does not exist: in CI run the preflight step again; locally unset it so the editor is downloaded`;
   }
-  if (!existsSync(join(ROOT, 'dist', 'extension.js')) || !existsSync(join(ROOT, 'out', 'test', 'host', 'scenarios.js'))) {
-    error('run-host: dist/extension.js or out/test/host/scenarios.js is missing: run npm run bundle first');
-    return 1;
+  for (const [built, script] of [[join(ROOT, 'dist', 'extension.js'), 'npm run bundle'], [join(ROOT, 'out', 'test', 'host', 'scenarios.js'), 'npm run compile']]) {
+    if (!existsSync(built)) return `${built} is missing: run ${script} first`;
   }
-  const scope = harnessScope.scope;
-  const home = ownedDir(scope, 'host-home');
-  const workspace = ownedDir(scope, 'host-ws');
-  const out = ownedDir(scope, 'host-out');
-  const extensions = ownedDir(scope, 'host-ext');
-  // The editor's IPC socket lives in the user-data folder, and a socket path has a byte limit: under the short socket root.
-  const userData = ownedDir(scope, 'hud', { parent: shortSocketRoot() });
-  const childEnv = editorEnv(home, env);
-  // runTests spawns the editor with this process's environment: it is the one the editor, and so the extension host, inherits.
-  for (const name of Object.keys(process.env)) delete process.env[name];
-  Object.assign(process.env, childEnv);
+  return undefined;
+}
+
+/** The folders of one launch, all owned by `scope`. The user-data folder holds the editor's IPC socket, whose path has a byte limit. */
+const folders = (scope) => ({
+  home: ownedDir(scope, 'host-home'),
+  workspace: ownedDir(scope, 'host-ws'),
+  out: ownedDir(scope, 'host-out'),
+  extensions: ownedDir(scope, 'host-ext'),
+  userData: ownedDir(scope, 'hud', { parent: shortSocketRoot() }),
+});
+
+/** runTests spawns the editor with THIS process's environment: it is set for the launch, and put back after. */
+async function withEnv(childEnv, body) {
+  const saved = { ...process.env };
+  const replace = (next) => {
+    for (const name of Object.keys(process.env)) delete process.env[name];
+    Object.assign(process.env, next);
+  };
+  replace(childEnv);
   try {
-    await Promise.race([
+    return await body();
+  } finally {
+    replace(saved);
+  }
+}
+
+/** One launch of the editor with the scenarios; answers the exit code. `launch` (test-electron's `runTests`), `missing` and `scope` are seams. */
+async function main({ launch = (options) => require('@vscode/test-electron').runTests(options), missing: missingOf = missingBuild, scope = harnessScope.scope, env = process.env, platform = process.platform, log = console.log, error = console.error } = {}) {
+  if (platform !== 'linux') {
+    error(`run-host: Linux-only: HOME, XDG and --password-store=basic keep the editor off the real profile and keyring there, and not on ${platform}`);
+    return 64;
+  }
+  const vscodeExecutablePath = env.CREDS_HOST_VSCODE || undefined;
+  const missing = missingOf(vscodeExecutablePath);
+  if (missing !== undefined) {
+    error(`run-host: ${missing}`);
+    return 1;
+  }
+  const { home, workspace, out, extensions, userData } = folders(scope);
+  try {
+    await withEnv(editorEnv(home, env), () => Promise.race([
       launch({
         ...(vscodeExecutablePath === undefined ? {} : { vscodeExecutablePath }),
         extensionDevelopmentPath: ROOT,
@@ -80,17 +120,23 @@ async function main({ launch = (options) => require('@vscode/test-electron').run
         extensionTestsEnv: { CREDS_HOST_HOME: home, CREDS_HOST_USER_DATA: userData, CREDS_HOST_OUT: out },
       }),
       bounded(LAUNCH_MS, 'the editor with the scenarios'),
-    ]);
+    ]));
   } catch (reason) {
+    stopEditor(userData);
     error(`real-editor scenarios: FAILED: ${reason instanceof Error ? reason.message : String(reason)}`);
+    return 1;
+  }
+  if (!existsSync(join(out, PASSED_MARKER))) {
+    error('real-editor scenarios: FAILED: the editor exited 0 but the scenarios never said they all passed (closed early?)');
     return 1;
   }
   log('real-editor scenarios: passed');
   return 0;
 }
 
-module.exports = { editorEnv, main };
+module.exports = { PASSED_MARKER, editorEnv, main };
 
 if (require.main === module) {
+  // harnessScope.run closes the owned folders and EXITS with the code, so nothing left behind holds the step open.
   harnessScope.run(() => main());
 }
