@@ -75,7 +75,7 @@ cd deploy && cp .env.example .env && $EDITOR .env && docker compose up -d
 | Path | Role |
 |------|------|
 | `src_vs_code/src/` | Extension logic. Every module that needs a unit test imports **no** `vscode` |
-| `src_vs_code/src/test/` | `node:test` suites — run directly against compiled `out/`, no VS Code harness |
+| `src_vs_code/src/test/` | `node:test` suites — run directly against compiled `out/`, no VS Code harness; the one exception is `src/test/host/`, the real-editor scenarios `scripts/run-host.cjs` runs inside a real VS Code before a release |
 | `src_minimalapi_server/src/` | `Program.cs` (pipeline + endpoints), `VaultStore`, `TokenIdentity`, `Models` |
 | `src_minimalapi_server/tests/` | xUnit v3 on Microsoft Testing Platform, in-process via `WebApplicationFactory` |
 | `deploy/` | The one-command Docker stack: app + nginx + certbot, and the operator scripts |

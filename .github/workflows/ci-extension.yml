@@ -31,7 +31,7 @@ on:
 # FAST (a pull request, a push to main): install, typecheck, lint, the size ratchet and the package. Nothing else runs.
 #
 # FULL adds the unit suite, every integration test, the printable-key contract, and the jobs that run only then: bridged ssh on
-# the older images, the runner on Windows, PS1 and the container road. Chosen exactly as in ci-clients.yml (read the note
+# the older images, the runner on Windows, PS1, the container road, and the real editor (`extension · a real editor`). Chosen exactly as in ci-clients.yml (read the note
 # there): `inputs.full` true (a call: release.yml, nightly.yml), a manual run, a tag ref, or a release-please pull request by
 # its author, repository and branch. One expression, used again by anchor (`*full`) in the job-level `if:` of the FULL-only
 # jobs; in a step it is the STRING 'true' or 'false', so read it as `env.FULL == 'true'`.
@@ -242,6 +242,66 @@ jobs:
           name: extension-vsix-ci
           path: src_vs_code/creds-for-devs-ci.vsix
           retention-days: 14
+
+  # THE REAL EDITOR (#501; owner 2026-12-29, as coai's `extension · a real editor`, coai #1181). FULL only, and must-pass there through
+  # the verdict: a release does not ship an extension nobody started in a real VS Code. Scenarios: src/test/host/scenarios.ts.
+  #
+  # Two steps after the build, so a red one says which: the PREFLIGHT (scripts/host-preflight.cjs) checks the setup one question at a
+  # time (dependencies, compiled output and package, the virtual display, the editor's download, its --version, the package installs and
+  # is listed) and stops with one sentence; the editor's download is the only thing tried again (three times). Then the SCENARIOS,
+  # never retried, in the editor the preflight downloaded, with a HOME, user-data and extensions folder of their own and no OS keyring.
+  #
+  # The editor is PINNED: a new VS Code is taken on purpose, in a pull request that moves VSCODE_VERSION, never by a release whose own
+  # tag would be burned by somebody else's update.
+  real-editor:
+    name: extension · a real editor
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
+    runs-on: ubuntu-latest
+    # 50: three download attempts of at most 10 min with their waits, the editor commands, the build and the scenarios fit; a cancelled
+    # job would lose the named setup error the preflight exists to give.
+    timeout-minutes: 50
+    env:
+      VSCODE_VERSION: '1.151.1'
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: src_vs_code/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      # What the preflight checks and the scenarios load: the bundle the editor runs, the compiled scenarios, and the package whose install
+      # is checked.
+      - name: Build the extension and its package
+        run: |
+          npm run bundle
+          npx vsce package --out "$RUNNER_TEMP/creds-host.vsix"
+
+      # A headless Linux runner has no display, and VS Code is a desktop application: without one the editor never starts and says
+      # nothing about why. The wrapper's own parts are named first, because a missing one fails before node starts.
+      - name: Preflight · dependencies, display, editor download, extension install
+        run: |
+          for tool in xvfb-run Xvfb xauth; do
+            if ! command -v "$tool" > /dev/null; then
+              echo "::error title=real-editor setup::the virtual display is not available: $tool is not installed on this runner"
+              exit 1
+            fi
+          done
+          xvfb-run -a node scripts/host-preflight.cjs --vsix "$RUNNER_TEMP/creds-host.vsix" --vscode-version "$VSCODE_VERSION" --export-env "$GITHUB_ENV"
+
+      # Launched in the editor the preflight downloaded (CREDS_HOST_VSCODE): nothing here is retried.
+      - name: Run the scenarios in a real editor
+        run: xvfb-run -a node scripts/run-host.cjs
 
   # PV1 (the E1.6 spec §S6.14 Y0; parent §7's probe table): the bridged `ssh:exec` harness on the two OLDER Ubuntu images beside `ubuntu-latest`
   # (OpenSSH 8.9 and 9.6 by those images' package lists, from memory: the harness prints `ssh -V` as its first line, so the log says what each
@@ -498,14 +558,14 @@ jobs:
   verdict:
     name: typecheck · test · package
     if: always()
-    needs: [build-test, bridged-ssh-images, runner-windows, bridged-ps1-linux, bridged-db-container]
+    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, bridged-ps1-linux, bridged-db-container]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job that had to run passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          FULL_ONLY: '["bridged-ssh-images", "runner-windows", "bridged-ps1-linux", "bridged-db-container"]'
+          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "bridged-ps1-linux", "bridged-db-container"]'
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

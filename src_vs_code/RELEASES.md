@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.29.0...extension-v1.30.0) (2026-12-29)
+
+
+### Features
+
+* **sessions:** start.greet gives a new Claude conversation the fixed first message Hello, so --resume finds it ([#497](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/497)) ([47fd128](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/47fd1282f52e42247b12ec3a81e1bc60a97aa1c1))
+
 ## [1.29.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.28.0...extension-v1.29.0) (2026-12-29)
 
 
