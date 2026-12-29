@@ -1,8 +1,10 @@
 name: docker image
 
-# Pipeline 3 of 3. Only ever runs after `ci · server` has gone green — an image is
-# not worth building from code whose tests have not passed, and it is certainly not
-# worth publishing.
+# Pipeline 3 of 3. Only ever runs after `ci · server` has gone green. Since #501 a push
+# to `main` runs `ci · server` FAST (format, build, warnings, the compose scripts), not
+# its test suite: the `:edge` and `:sha-*` images published here are PREVIEWS of code
+# that built, not of code that passed its tests. A release image (`:latest`, `:X.Y.Z`)
+# is tagged by release.yml's `server-manifest` only after every suite passed on the tag.
 #
 # `workflow_run` is what chains one workflow to another. Two consequences it is easy
 # to get wrong, and both are handled below:
