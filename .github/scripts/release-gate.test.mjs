@@ -245,8 +245,8 @@ const STATUS_FUNCTION = /\b(always|failure|cancelled|success)\s*\(/i;
 const needsOf = (lines) => (jobKey(lines, 'needs') ?? '').replace(/[[\]\s]/g, '').split(',').filter(Boolean);
 
 /**
- * What is wrong with the refusal of a manual run in this text of release.yml. Every job needs something, and a job that needs nothing else
- * needs `manual-ref`: needs have no cycle, so every job is behind it; with no status function in any `if:`, a refusal skips them all.
+ * What is wrong with the refusal of a manual run in this text of release.yml. Every job is behind `manual-ref` through its needs, and with no
+ * status function in any `if:` a refusal skips them all.
  * The extension's three jobs are left out: their guards are their own (#500).
  */
 export function refFindings(text) {
@@ -262,9 +262,10 @@ export function refFindings(text) {
   if (!guard.includes('          EVENT: ${{ github.event_name }}') || !guard.includes('          REF: ${{ github.ref }}') || !guard.includes('          TARGET: ${{ inputs.target }}')) {
     findings.push('`manual-ref` does not read github.event_name, github.ref and inputs.target');
   }
+  const behind = (name) => name === 'manual-ref' || needsOf(jobs.get(name) ?? []).some(behind);
   for (const [name, lines] of jobs) {
     if (name === 'manual-ref' || name === 'extension' || name.startsWith('extension-')) continue;
-    if (needsOf(lines).length === 0) findings.push(`\`${name}\` does not wait for \`manual-ref\``);
+    if (!behind(name)) findings.push(`\`${name}\` does not wait for \`manual-ref\``);
     if (STATUS_FUNCTION.test(jobKey(lines, 'if') ?? '')) findings.push(`\`${name}\` has a status function in its if: it could run after a refusal`);
   }
   return findings;
@@ -281,15 +282,20 @@ test('release.yml: a manual run that would publish the server, the cli or the mc
     ['workflow_dispatch', 'refs/heads/feat/x', 'server', 1],
     ['workflow_dispatch', 'refs/heads/main2', 'server', 1],
     ['workflow_dispatch', 'refs/tags/main', 'server', 1],
+    ['workflow_dispatch', 'refs/heads/feat/x', 'SERVER', 1],
+    ['workflow_dispatch', 'refs/heads/MAIN', 'server', 1],
     ['workflow_dispatch', 'refs/tags/server-v1.2.3', 'server', 1],
     // The jobs of a tag follow the TAG, whatever target was chosen.
     ['workflow_dispatch', 'refs/tags/server-v1.2.3', 'extension', 1],
     ['workflow_dispatch', 'refs/tags/cli-v1.2.3', 'cli', 1],
     ['workflow_dispatch', 'refs/tags/mcp-v1.2.3', 'mcp', 1],
+    ['workflow_dispatch', 'refs/tags/CLI-v1.2.3', 'cli', 1],
     // A trial build: artifacts of the run, nothing published.
     ['workflow_dispatch', 'refs/heads/feat/x', 'cli', 0],
     // The extension's own guards decide (#500).
     ['workflow_dispatch', 'refs/heads/feat/x', 'extension', 0],
+    ['workflow_dispatch', 'refs/tags/extension-v1.2.3', 'extension', 0],
+    ['workflow_dispatch', 'refs/tags/extension-v1.2.3', 'server', 1],
     ['schedule', 'refs/heads/main', '', 1],
   ];
   for (const [EVENT, REF, TARGET, code] of cases) {
@@ -302,7 +308,7 @@ test('release.yml: a manual run that would publish the server, the cli or the mc
 test('the reader sees a job that does not wait for the refusal, a refusal that can be skipped, and the wrong ref read', () => {
   const text = read('release.yml');
   const mutations = [
-    [text.replace('    name: server image (${{ matrix.arch }})\n    needs: manual-ref\n', '    name: server image (${{ matrix.arch }})\n'), ['`server-image` does not wait for `manual-ref`']],
+    [text.replace('    name: server image (${{ matrix.arch }})\n    needs: manual-ref\n', '    name: server image (${{ matrix.arch }})\n    needs: extension\n'), ['`server-image` does not wait for `manual-ref`']],
     [text.replace("    if: startsWith(github.ref, 'refs/tags/cli-v') || inputs.target == 'cli'\n    permissions:", "    if: always() && inputs.target == 'cli'\n    permissions:"), ['`cli-sign` has a status function in its if: it could run after a refusal']],
     [text.replace('    name: a manual run may publish from here\n', "    name: a manual run may publish from here\n    if: github.event_name == 'workflow_dispatch'\n"), ['`manual-ref` has if: it must run on every run, and its refusal must count']],
     [text.replace('          REF: ${{ github.ref }}\n          TARGET', '          REF: ${{ github.ref_name }}\n          TARGET'), ['`manual-ref` does not read github.event_name, github.ref and inputs.target']],
@@ -333,7 +339,13 @@ export function previewFindings(docker, nightly, others = {}) {
   const image = jobBlocks(nightly).get('image');
   if (image === undefined) return [...findings, 'nightly.yml: there is no `image` job'];
   if (jobKey(image, 'uses') !== './.github/workflows/docker.yml' || !image.includes('      publish: true')) findings.push('nightly.yml: `image` does not call docker.yml with publish');
-  for (const suite of ['waiting', 'extension', 'server', 'clients'].filter((one) => !needsOf(image).includes(one))) findings.push(`nightly.yml: \`image\` does not need \`${suite}\``);
+  const jobs = jobBlocks(nightly);
+  for (const name of [...jobs.keys()].filter((one) => !['image', 'report'].includes(one) && !needsOf(image).includes(one))) findings.push(`nightly.yml: \`image\` does not need \`${name}\``);
+  // A call is FULL by its default: an input here could make a night fast, and publish what it did not test.
+  for (const file of Object.values(GATES)) {
+    const suite = jobs.get(file.slice('ci-'.length, -'.yml'.length)) ?? [];
+    if (jobKey(suite, 'uses') !== `./.github/workflows/${file}` || jobKey(suite, 'with') !== null) findings.push(`nightly.yml: ${file} is not called FULL`);
+  }
   if (jobKey(image, 'if') !== "needs.waiting.outputs.any == 'true' && github.ref == 'refs/heads/main'") findings.push('nightly.yml: `image` is not held to main and to a night that ran the suites');
   const report = jobBlocks(nightly).get('report') ?? [];
   // always(): without it a failed `image` skips `report`, and nobody is told.
@@ -355,6 +367,7 @@ test('the preview images are published by the nightly alone, on main, behind eve
     [docker, nightly.replace('    needs: [waiting, extension, server, clients]\n', '    needs: [waiting, extension, clients]\n'), ['nightly.yml: `image` does not need `server`']],
     [docker.replace('github.event.workflow_run.head_sha || github.sha }}\n', 'github.event.workflow_run.head_sha || github.ref }}\n'), nightly, ['docker.yml: the checkout does not name the commit']],
     [docker, nightly.replace("    if: needs.waiting.outputs.any == 'true' && github.ref", "    if: always() && needs.waiting.outputs.any == 'true' && github.ref"), ['nightly.yml: `image` is not held to main and to a night that ran the suites']],
+    [docker, nightly.replace('    uses: ./.github/workflows/ci-server.yml\n', '    uses: ./.github/workflows/ci-server.yml\n    with:\n      full: false\n'), ['nightly.yml: ci-server.yml is not called FULL']],
     [docker, nightly.replace('clients, image]\n', 'clients]\n'), ['nightly.yml: `report` does not hear of a failed `image`']],
     [docker, nightly.replace(" && github.ref == 'refs/heads/main'\n", '\n'), ['nightly.yml: `image` is not held to main and to a night that ran the suites']],
   ];
@@ -369,7 +382,7 @@ test('a preview that exists is not pushed again, and only the registry\'s "not f
   const PREVIEW = 'ghcr.io/o/cred-vault-server:sha-a';
   assert.match(runStep(script, { PREVIEW }, 'docker() { echo "Name: x"; }').said, /^exists=true$/m);
   assert.match(runStep(script, { PREVIEW }, `docker() { echo "ERROR: ${PREVIEW}: not found" >&2; return 1; }`).said, /^exists=false$/m);
-  for (const why of ['denied: denied', 'unexpected status from HEAD request: 503 Service Unavailable', 'lookup ghcr.io: host not found by the resolver']) {
+  for (const why of ['denied: denied', 'unexpected status from HEAD request: 503 Service Unavailable', 'ghcr.io/o/cred-vault-server@sha256:abc: not found']) {
     const ran = runStep(script, { PREVIEW }, `docker() { echo "ERROR: ${why}" >&2; return 1; }`);
     assert.equal(ran.code, 1, why);
     assert.doesNotMatch(ran.said, /exists=/, why);
@@ -391,7 +404,7 @@ test('a nightly whose suites passed and whose preview failed opens the issue; on
   const script = stepScript(read('nightly.yml'), 'Open, update or close the issue');
   const env = { GH_REPO: 'o/r', DEFAULT_BRANCH: 'main', GITHUB_SHA: 'aaa', RUN_URL: 'url', WAITING: 'success', ANY: 'true', EXTENSION: 'success', SERVER: 'success', CLIENTS: 'success' };
   // Answers main's head and the number of the open issue; says every other call.
-  const gh = (open) => `gh() { case "$*" in *commits/main*) echo aaa ;; *issues?state=open*) echo "${open}" ;; *) echo "gh $1 $2 $3" ;; esac; }`;
+  const gh = (open) => `gh() { case "$*" in *git/ref/heads/main*) echo aaa ;; *issues?state=open*) echo "${open}" ;; *) echo "gh $1 $2 $3" ;; esac; }`;
   assert.match(runStep(script, { ...env, IMAGE: 'failure' }, gh('')).said, /^gh issue create /m);
   assert.match(runStep(script, { ...env, IMAGE: 'success' }, gh('7')).said, /^gh issue close 7$/m);
 });

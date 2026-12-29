@@ -163,7 +163,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # `:sha-<commit>` never changes once it exists (deploy/README.md): a second nightly of the same commit would push other bytes
-      # under the same name. Only "not found" means absent; any other answer of the registry is red, never a reason to push.
+      # under the same name. Only "not found" of this very name means absent; any other answer of the registry is red, never a reason to push.
       - name: Is this commit's preview already there
         id: preview
         if: env.PUBLISH == 'true'
@@ -173,7 +173,7 @@ jobs:
           if said=$(docker buildx imagetools inspect "$PREVIEW" 2>&1); then
             echo "$PREVIEW is already published and stays as it is"
             echo "exists=true" >> "$GITHUB_OUTPUT"
-          elif grep -q ': not found$' <<< "$said"; then
+          elif grep -Fxq "ERROR: $PREVIEW: not found" <<< "$said"; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
           else
             echo "::error::the registry could not say whether $PREVIEW exists: $said"
@@ -201,7 +201,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ghcr.io/${{ github.repository_owner }}/cred-vault-server
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          # The BRANCH by its full ref: `commits/main` could answer for a tag of that name.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           {
             echo "### Preview published"
             echo
@@ -209,6 +210,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$head" != "$GITHUB_SHA" ]; then
             echo "::notice::main is at $head now, so :edge is left to the nightly of that commit"
+            echo "- \`$IMAGE:edge\` was NOT moved: main is at $head now, and its own nightly moves it" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           docker buildx imagetools create -t "$IMAGE:edge" "$IMAGE:sha-$GITHUB_SHA"

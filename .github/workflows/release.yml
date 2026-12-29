@@ -68,16 +68,18 @@ jobs:
             echo "::error title=release refused::$1 Nothing was published. Run it from main; to repair a tag's release, use Re-run failed jobs on that tag's own run."
             exit 1
           }
+          if [ "$EVENT $REF" = "workflow_dispatch refs/heads/main" ]; then echo "a manual run from main"; exit 0; fi
+          # From here without case: `startsWith` and `==` in the `if:` of the jobs below ignore it, so `CLI-v1.2.3` is a cli tag to them.
+          shopt -s nocasematch
           case "$EVENT $REF" in
-            "push refs/tags/"*) echo "a pushed tag: $REF" ;;
-            "workflow_dispatch refs/heads/main") echo "a manual run from main" ;;
-            "workflow_dispatch refs/tags/server-v"* | "workflow_dispatch refs/tags/cli-v"* | "workflow_dispatch refs/tags/mcp-v"*)
-              refuse "A manual run on $REF would publish that release again." ;;
-            "workflow_dispatch "*)
-              if [ "$TARGET" = server ]; then refuse "The server image is published by hand from main only, and this run is on $REF."; fi
-              echo "a manual run of $TARGET on $REF: this workflow publishes nothing of the server, the cli or the mcp from it" ;;
+            "push refs/tags/"*) echo "a pushed tag: $REF"; exit 0 ;;
+            "workflow_dispatch refs/tags/extension-v"*) ;;
+            "workflow_dispatch refs/tags/"*) refuse "A manual run on $REF would publish that release again." ;;
+            "workflow_dispatch "*) ;;
             *) refuse "The event $EVENT on $REF is not one a release knows." ;;
           esac
+          if [[ $TARGET == server ]]; then refuse "The server image is published by hand from main only, and this run is on $REF."; fi
+          echo "a manual run of $TARGET on $REF: this workflow publishes nothing of the server, the cli or the mcp from it"
 
   # ---------------------------------------------------------------------------
   # EVERY SUITE, AT THE TAG, BEFORE ANYTHING IS PUBLISHED (owner 2026-12-29, #501; as coai #1178).

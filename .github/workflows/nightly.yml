@@ -121,7 +121,7 @@ jobs:
           label=nightly-full-run
           echo "waiting: $WAITING (any: ${ANY:-none}); extension: $EXTENSION, server: $SERVER, clients: $CLIENTS, preview image: $IMAGE"
           # A re-run of an older night tests an older commit: it neither closes nor rewrites the issue a newer night owns.
-          head=$(gh api "repos/$GH_REPO/commits/$DEFAULT_BRANCH" --jq .sha)
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
           if [ "$head" != "$GITHUB_SHA" ]; then
             echo "this run tested $GITHUB_SHA; $DEFAULT_BRANCH is at $head now: the issue is left to the run of that head"
             exit 0
