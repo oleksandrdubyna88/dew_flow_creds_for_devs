@@ -453,7 +453,7 @@ function imageStub(seen) {
     mutatesSecrets: false,
     verb: 'store an image on',
     validate: (body) => (putImageOf(body).ok ? { ok: true } : { ok: false, message: putImageOf(body).error }),
-    summarize: (body) => putImageSummary(putImageOf(body).value),
+    summarize: (body) => putImageSummary(putImageOf(body).request),
     describeOutcome: () => 'stored',
     run: (_ctx, body) => {
       seen.push(body);
