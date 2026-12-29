@@ -5,8 +5,8 @@
 // each `suites-*` job is its CI file itself with nothing that could skip it or make it fast, and each CI file runs FULL when it is called.
 // A line read, not a YAML parse: the workflow files are written in one shape (two spaces per level), and the cases below prove the reader
 // sees a gate removed. It also checks the two required verdicts: each needs every job of its file, and lets a skip pass only for the jobs
-// that run in FULL alone. And what a run may publish (#507): a manual release run is refused from any ref but main before anything is
-// built, and the preview images come from the nightly alone, behind every suite. The scripts of those two are taken out of the files and
+// that run in FULL alone. And what a run may publish (#507): a manual run that would publish the server, the cli or the mcp from the wrong ref is
+// refused before anything is built, and the preview images come from the nightly alone, behind every suite. The scripts of those two are taken out of the files and
 // run with bash, `docker` and `gh` being shell functions of the case. No folder is made, nothing is left behind, nothing is published.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -247,6 +247,7 @@ const needsOf = (lines) => (jobKey(lines, 'needs') ?? '').replace(/[[\]\s]/g, ''
 /**
  * What is wrong with the refusal of a manual run in this text of release.yml. Every job needs something, and a job that needs nothing else
  * needs `manual-ref`: needs have no cycle, so every job is behind it; with no status function in any `if:`, a refusal skips them all.
+ * The extension's three jobs are left out: their guards are their own (#500).
  */
 export function refFindings(text) {
   const jobs = jobBlocks(text);
@@ -258,44 +259,53 @@ export function refFindings(text) {
   }
   if (guard.some((line) => /^ {8}(if|continue-on-error):/.test(line))) findings.push('a step of `manual-ref` can be skipped or ignored');
   // `github.ref_name` would read `main` for a branch AND for a tag of that name: the full ref tells them apart.
-  if (!guard.includes('          EVENT: ${{ github.event_name }}') || !guard.includes('          REF: ${{ github.ref }}')) {
-    findings.push('`manual-ref` does not read github.event_name and github.ref');
+  if (!guard.includes('          EVENT: ${{ github.event_name }}') || !guard.includes('          REF: ${{ github.ref }}') || !guard.includes('          TARGET: ${{ inputs.target }}')) {
+    findings.push('`manual-ref` does not read github.event_name, github.ref and inputs.target');
   }
   for (const [name, lines] of jobs) {
-    if (name === 'manual-ref') continue;
+    if (name === 'manual-ref' || name === 'extension' || name.startsWith('extension-')) continue;
     if (needsOf(lines).length === 0) findings.push(`\`${name}\` does not wait for \`manual-ref\``);
     if (STATUS_FUNCTION.test(jobKey(lines, 'if') ?? '')) findings.push(`\`${name}\` has a status function in its if: it could run after a refusal`);
   }
   return findings;
 }
 
-test('release.yml: a manual run from any ref but main stops before anything is built, whatever the target', () => {
+test('release.yml: a manual run that would publish the server, the cli or the mcp from the wrong ref stops before anything is built', () => {
   const text = read('release.yml');
   assert.deepEqual(refFindings(text), []);
-  const script = stepScript(text, 'Refuse a manual run from any other ref');
+  const script = stepScript(text, 'Refuse a manual run that would publish from the wrong ref');
   const cases = [
-    ['push', 'refs/tags/server-v1.2.3', 0],
-    ['push', 'refs/tags/extension-v1.2.3', 0],
-    ['workflow_dispatch', 'refs/heads/main', 0],
-    ['workflow_dispatch', 'refs/heads/feat/x', 1],
-    ['workflow_dispatch', 'refs/heads/main2', 1],
-    ['workflow_dispatch', 'refs/tags/extension-v1.2.3', 1],
-    ['workflow_dispatch', 'refs/tags/main', 1],
+    ['push', 'refs/tags/server-v1.2.3', '', 0],
+    ['push', 'refs/tags/extension-v1.2.3', '', 0],
+    ['workflow_dispatch', 'refs/heads/main', 'server', 0],
+    ['workflow_dispatch', 'refs/heads/feat/x', 'server', 1],
+    ['workflow_dispatch', 'refs/heads/main2', 'server', 1],
+    ['workflow_dispatch', 'refs/tags/main', 'server', 1],
+    ['workflow_dispatch', 'refs/tags/server-v1.2.3', 'server', 1],
+    // The jobs of a tag follow the TAG, whatever target was chosen.
+    ['workflow_dispatch', 'refs/tags/server-v1.2.3', 'extension', 1],
+    ['workflow_dispatch', 'refs/tags/cli-v1.2.3', 'cli', 1],
+    ['workflow_dispatch', 'refs/tags/mcp-v1.2.3', 'mcp', 1],
+    // A trial build: artifacts of the run, nothing published.
+    ['workflow_dispatch', 'refs/heads/feat/x', 'cli', 0],
+    // The extension's own guards decide (#500).
+    ['workflow_dispatch', 'refs/heads/feat/x', 'extension', 0],
+    ['schedule', 'refs/heads/main', '', 1],
   ];
-  for (const [EVENT, REF, code] of cases) {
-    const ran = runStep(script, { EVENT, REF });
-    assert.equal(ran.code, code, `${EVENT} on ${REF}: ${ran.said}`);
-    if (code === 1) assert.match(ran.said, /::error title=release refused::A manual release run is accepted from main only/);
+  for (const [EVENT, REF, TARGET, code] of cases) {
+    const ran = runStep(script, { EVENT, REF, TARGET });
+    assert.equal(ran.code, code, `${EVENT} of ${TARGET} on ${REF}: ${ran.said}`);
+    if (code === 1) assert.match(ran.said, /::error title=release refused::.+ Nothing was published\. Run it from main;/);
   }
 });
 
 test('the reader sees a job that does not wait for the refusal, a refusal that can be skipped, and the wrong ref read', () => {
   const text = read('release.yml');
   const mutations = [
-    [text.replace('    name: publish extension\n    needs: manual-ref\n', '    name: publish extension\n'), ['`extension` does not wait for `manual-ref`']],
+    [text.replace('    name: server image (${{ matrix.arch }})\n    needs: manual-ref\n', '    name: server image (${{ matrix.arch }})\n'), ['`server-image` does not wait for `manual-ref`']],
     [text.replace("    if: startsWith(github.ref, 'refs/tags/cli-v') || inputs.target == 'cli'\n    permissions:", "    if: always() && inputs.target == 'cli'\n    permissions:"), ['`cli-sign` has a status function in its if: it could run after a refusal']],
-    [text.replace('    name: a manual run is from main\n', "    name: a manual run is from main\n    if: github.event_name == 'workflow_dispatch'\n"), ['`manual-ref` has if: it must run on every run, and its refusal must count']],
-    [text.replace('          REF: ${{ github.ref }}\n        run: |\n          case', '          REF: ${{ github.ref_name }}\n        run: |\n          case'), ['`manual-ref` does not read github.event_name and github.ref']],
+    [text.replace('    name: a manual run may publish from here\n', "    name: a manual run may publish from here\n    if: github.event_name == 'workflow_dispatch'\n"), ['`manual-ref` has if: it must run on every run, and its refusal must count']],
+    [text.replace('          REF: ${{ github.ref }}\n          TARGET', '          REF: ${{ github.ref_name }}\n          TARGET'), ['`manual-ref` does not read github.event_name, github.ref and inputs.target']],
   ];
   for (const [mutated, findings] of mutations) {
     assert.notEqual(mutated, text, `a mutation did not apply: ${findings[0]}`);

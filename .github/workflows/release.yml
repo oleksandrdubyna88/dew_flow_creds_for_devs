@@ -41,32 +41,42 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # A MANUAL RUN IS ACCEPTED FROM `main` ONLY (owner 2026-12-29, #507), whatever the target.
+  # A MANUAL RUN DOES NOT PUBLISH A TAG AGAIN, AND PUBLISHES THE SERVER FROM `main` ONLY (owner 2026-12-29, #507).
   #
-  # Without this a dispatch on a `*-v*` TAG passes every ref guard below and publishes that tag again (`:latest`, a GitHub release, the
-  # Marketplace), and a dispatch of `server` on any branch pushes that branch's image. Every job below needs this one, itself or
-  # through the jobs it needs, and none has a status function in its `if:`: a refusal stops the run before anything is built.
-  # No `if:` here, ever: a skipped job skips everything behind it, and a pushed tag would release nothing. An allowlist, so an event
-  # added to `on:` later is refused until it is named here. scripts/release-gate.test.mjs checks the shape and runs this script.
+  # Without this, for the server, the cli and the mcp: a dispatch on one of their TAGS passes every ref guard below and publishes that tag
+  # again (`:latest`, the assets of its GitHub release), and a dispatch of `server` on any BRANCH pushes that branch's image as
+  # `:manual-<date>`. A dispatch of `cli` or `mcp` on a branch builds artifacts of the run and publishes nothing, so it stays allowed.
+  # THE EXTENSION IS NOT DECIDED HERE: its jobs carry their own guards, and what a dispatch may do on its tags is #500's.
+  #
+  # Every job of those three, and every suite, needs this one, itself or through the jobs it needs, and none has a status function in its
+  # `if:`: a refusal stops them before anything is built. No `if:` here, ever: a skipped job skips everything behind it, and a pushed tag
+  # would release nothing. scripts/release-gate.test.mjs checks the shape and runs this script.
   # The limit: GitHub runs the workflow file OF THE CHOSEN REF, so a tag or a branch older than this job does not have it.
   manual-ref:
-    name: a manual run is from main
+    name: a manual run may publish from here
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Refuse a manual run from any other ref
+      - name: Refuse a manual run that would publish from the wrong ref
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          TARGET: ${{ inputs.target }}
         run: |
+          refuse() {
+            echo "::error title=release refused::$1 Nothing was published. Run it from main; to repair a tag's release, use Re-run failed jobs on that tag's own run."
+            exit 1
+          }
           case "$EVENT $REF" in
             "push refs/tags/"*) echo "a pushed tag: $REF" ;;
             "workflow_dispatch refs/heads/main") echo "a manual run from main" ;;
-            *)
-              echo "::error title=release refused::A manual release run is accepted from main only, and this one ($EVENT) is on $REF. Nothing was built or published. Run it from main; to repair a tag's release, use Re-run failed jobs on that tag's own run."
-              exit 1
-              ;;
+            "workflow_dispatch refs/tags/server-v"* | "workflow_dispatch refs/tags/cli-v"* | "workflow_dispatch refs/tags/mcp-v"*)
+              refuse "A manual run on $REF would publish that release again." ;;
+            "workflow_dispatch "*)
+              if [ "$TARGET" = server ]; then refuse "The server image is published by hand from main only, and this run is on $REF."; fi
+              echo "a manual run of $TARGET on $REF: this workflow publishes nothing of the server, the cli or the mcp from it" ;;
+            *) refuse "The event $EVENT on $REF is not one a release knows." ;;
           esac
 
   # ---------------------------------------------------------------------------
@@ -894,13 +904,12 @@ jobs:
   #   extension-marketplace  the ONLY place that publishes; ends at the gallery gate.      contents: read, environment `marketplace`
   #   extension-release      writes the notes and makes release-please's draft public.     contents: write
   #
-  # A `workflow_dispatch` with `target: extension` on `main` is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing,
-  # because every `vsce publish` carries the tag condition in its own `if:`. That guard reads the ref only (plan D3); a dispatch on any other
-  # ref, an `extension-v*` tag included, is refused by `manual-ref` before anything runs. A repair is *Re-run failed jobs* on the
+  # A `workflow_dispatch` with `target: extension` on a BRANCH is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing,
+  # because every `vsce publish` carries the tag condition in its own `if:`. That guard reads the ref only (plan D3): a dispatch on an
+  # `extension-v*` TAG ref passes it and can publish that tagged version, so nobody dispatches on a tag. A repair is *Re-run failed jobs* on the
   # tag's run: it is safe (`--skip-duplicate`), and it is green only when the public gallery serves the package THIS run built.
   extension:
     name: publish extension
-    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1068,7 +1077,7 @@ jobs:
             exit 1
           fi
 
-      # The tag guard: only an `extension-v*` tag uploads. A dispatch from main is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
+      # The tag guard: only an `extension-v*` tag uploads. A dispatch on a branch is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
       # pass this step; it does NOT show which package is published, and the gallery gate below does.
       - name: Publish to the Marketplace with the stored PAT
         if: steps.mode.outputs.path == 'pat' && startsWith(github.ref, 'refs/tags/extension-v')
