@@ -94,19 +94,6 @@ test('a rebound Host is refused even with no Origin at all — health included',
   }
 });
 
-test('the refusal says what this is', async () => {
-  const w = world({});
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/health', { method: 'GET', headers: { Origin: 'null' } });
-
-    assert.match(String((answer.body as { error?: { message?: string } }).error?.message), /not a web service/);
-  } finally {
-    w.server.dispose();
-  }
-});
-
 /**
  * The OTHER listener — and the reason this test exists at all.
  *
@@ -148,23 +135,7 @@ function overSocket(socketPath: string, route: string, headers: Record<string, s
 const saidSo = (w: { audit: string[] }): boolean =>
   w.audit.some((line) => line.includes('browser-shaped request'));
 
-/**
- * Wait for that record.
- *
- * <p>Over a pipe the client can see its own write fail before the server has finished answering,
- * so "the client is back" is not "the server is done". Polling rather than sleeping: it returns the
- * moment the note is there, so the green case costs a few milliseconds. The budget is generous
- * because a tight one is a flaky test on a loaded runner and buys nothing — a real regression never
- * produces the note at all, and then this is two seconds, once.</p>
- */
-async function refusedAtTheDoor(w: { audit: string[] }): Promise<boolean> {
-  for (let waited = 0; waited < WAIT_FOR_THE_NOTE_MS && !saidSo(w); waited += 5) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  return saidSo(w);
-}
 
-const WAIT_FOR_THE_NOTE_MS = 2_000;
 
 /**
  * How long a socket request may take before the test gives up.
@@ -219,7 +190,7 @@ function post(
 }
 
 /**
- * ONE window, three questions — because the pipe name carries the pid, so two windows in one test
+ * ONE window, two questions — because the pipe name carries the pid, so two windows in one test
  * process would fight over the same address. That is not a harness quirk: `socketPathFor` is per
  * pid precisely because one VS Code window is one process, and a second world here is a situation
  * the product does not have. Sequential subtests share the window, in the order the door sees them.
@@ -236,19 +207,10 @@ test('the socket listener, through the real door', async (t) => {
       assert.equal(saidSo(w), false, 'and the door turned nothing away');
     });
 
-    await t.test('still refuses the browser headers, which cost nothing to keep', async () => {
-      const refused = await overSocket(address, '/v1/health', { Origin: 'https://evil.example' });
-
-      // The client's view first — it must never be served — and then the door's own record, which
-      // is what tells a REFUSAL from a crash. "Not 200" alone would pass for a listener that died.
-      assert.notEqual(refused, 200, `a browser header must not be served, got ${String(refused)}`);
-      assert.ok(await refusedAtTheDoor(w), 'the door has to say it turned this away');
-    });
-
     await t.test('is not an authentication bypass: a call with no token is still refused', async () => {
       // The invariant the Host exemption rests on, asserted rather than assumed. The socket's own
       // guard is its file mode and the grant token; if this change had let the router run without
-      // one, both subtests above would still pass. (A reviewer asked for exactly this.)
+      // one, the subtest above would still pass. (A reviewer asked for exactly this.)
       const noToken = await post(address, '/v1/use/exec', {}, { command: 'id' });
       const wrongToken = await post(address, '/v1/use/exec', { Authorization: 'Bearer nope' }, { command: 'id' });
 

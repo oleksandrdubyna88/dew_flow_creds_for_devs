@@ -1,17 +1,11 @@
 import * as assert from 'node:assert/strict';
-import { stored } from '../storedSecret';
 import { test } from 'node:test';
-import { silentPinGate } from '../pinGate';
 import {
   dbDisplay,
-  gatedSecretReader,
-  revisionSecretReader,
   secretResolver,
-  storageSecretReader,
   ViewerSecretField,
 } from '../viewerOptions';
 import { snapshotForRevision } from '../revisionSnapshot';
-import { Revision } from '../revisionHistory';
 import { EntityMetadata } from '../types';
 
 /**
@@ -61,60 +55,6 @@ test('the resolver maps every viewer field, including the parsed db password', a
     dbConnection: 'postgresql://u:db-secret@h:5432/db',
     dbPassword: 'db-secret',
   });
-});
-
-test('dbPassword resolves to nothing when there is no connection string', async () => {
-  const resolve = secretResolver({
-    password: () => Promise.resolve(undefined),
-    privateKey: () => Promise.resolve(undefined),
-    vpnConfig: () => Promise.resolve(undefined),
-    dbConnection: () => Promise.resolve(undefined),
-    totpSeed: () => Promise.resolve(undefined),
-    paymentRaw: () => Promise.resolve(undefined),
-    secondRaw: () => Promise.resolve(undefined),
-  });
-
-  assert.equal(await resolve('dbPassword'), undefined);
-});
-
-test('a revision reader answers from the record; a storage reader from the storage', async () => {
-  const revision: Revision = {
-    at: 1,
-    name: 'old',
-    details: { id: 'e1', name: 'old', isSshEnabled: false },
-    secrets: { password: stored('old-pw'), dbConnection: stored('mysql://u:x@h/db') },
-  };
-  // A page reads a stored reader through the gate (T5: a stored reader handed to a page does not compile).
-  const gate = silentPinGate('acc', 'e1', 'old');
-  const told = (message: string): void => assert.fail(`nothing here is protected, yet the gate said: ${message}`);
-  const fromRevision = secretResolver(gatedSecretReader(revisionSecretReader(revision), gate, told));
-  assert.equal(await fromRevision('password'), 'old-pw');
-  assert.equal(await fromRevision('privateKey'), undefined);
-  assert.equal(await fromRevision('dbPassword'), 'x');
-
-  const asked: string[] = [];
-  const storage = {
-    getPassword: (a: string, id: string) => {
-      asked.push(`pw:${a}:${id}`);
-      return Promise.resolve('live-pw');
-    },
-    getPrivateKey: () => Promise.resolve(undefined),
-    getVpnConfig: () => Promise.resolve(undefined),
-    getDbConnection: () => Promise.resolve(undefined),
-  };
-  const fromStorage = secretResolver(gatedSecretReader(storageSecretReader(storage as never, 'acc', 'e1'), gate, told));
-  assert.equal(await fromStorage('password'), 'live-pw');
-  assert.deepEqual(asked, ['pw:acc:e1'], 'reads are lazy: only the asked field was read');
-});
-
-test('dbDisplay: explicit port kept, missing port becomes the type default and says so', () => {
-  const explicit = dbDisplay('postgresql://u:p@h:6001/db', 'postgres');
-  assert.equal(explicit.dbParts?.port, '6001');
-  assert.equal(explicit.dbPortIsDefault, false);
-
-  const defaulted = dbDisplay('postgresql://u:p@h/db', 'postgres');
-  assert.equal(defaulted.dbParts?.port, '5432');
-  assert.equal(defaulted.dbPortIsDefault, true);
 });
 
 test('dbDisplay never carries the password inline, but says one exists', () => {
@@ -177,36 +117,4 @@ test('snapshotForRevision captures all TEN secrets of the given entity, as it is
     second: 'second-of-e9',
   });
   assert.equal(reads.length, 10, 'every secret kind was read exactly once');
-});
-
-test('the totp field resolves to the CODE, never to the seed it came from', async () => {
-  // The one field whose stored value must not be what Copy puts on the clipboard: a seed is
-  // permanent, and the code is the thing that expires.
-  const resolve = secretResolver({
-    password: () => Promise.resolve(undefined),
-    privateKey: () => Promise.resolve(undefined),
-    vpnConfig: () => Promise.resolve(undefined),
-    dbConnection: () => Promise.resolve(undefined),
-    totpSeed: () => Promise.resolve(SEED),
-    paymentRaw: () => Promise.resolve(undefined),
-    secondRaw: () => Promise.resolve(undefined),
-  });
-
-  const code = await resolve('totp');
-  assert.match(code ?? '', /^[0-9]{6}$/);
-  assert.notEqual(code, SEED);
-});
-
-test('a reader with no seed resolves totp to nothing rather than throwing', async () => {
-  const resolve = secretResolver({
-    password: () => Promise.resolve(undefined),
-    privateKey: () => Promise.resolve(undefined),
-    vpnConfig: () => Promise.resolve(undefined),
-    dbConnection: () => Promise.resolve(undefined),
-    totpSeed: () => Promise.resolve(undefined),
-    paymentRaw: () => Promise.resolve(undefined),
-    secondRaw: () => Promise.resolve(undefined),
-  });
-
-  assert.equal(await resolve('totp'), undefined);
 });

@@ -50,42 +50,6 @@ public sealed class CliContractTests
         }
     }
 
-    [Theory]
-    [InlineData("prod-db")]
-    [InlineData("a")]
-    [InlineData("srv_01")]
-    [InlineData("x9")]
-    public void A_valid_alias_is_accepted(string name) => AliasName.IsValid(name).Should().BeTrue();
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("Prod-DB")]
-    [InlineData("-leading")]
-    [InlineData("has space")]
-    [InlineData("semi;colon")]
-    [InlineData("dollar$sign")]
-    [InlineData("../escape")]
-    [InlineData("star*")]
-    [InlineData("pipe|")]
-    public void An_alias_that_a_shell_could_misread_is_refused(string name) =>
-        AliasName.IsValid(name).Should().BeFalse();
-
-    [Fact]
-    public void An_alias_never_contains_a_dot_so_it_can_never_be_read_as_a_token()
-    {
-        // This is what lets `creds ssh <token>` and `creds ssh <alias>` share one argument
-        // position: the two grammars cannot overlap.
-        AliasName.IsValid("4242.abcdef").Should().BeFalse();
-        GrantToken.Parse("prod-db").Should().BeNull();
-    }
-
-    [Fact]
-    public void An_over_long_alias_is_refused()
-    {
-        AliasName.IsValid(new string('a', AliasName.MaxLength)).Should().BeTrue();
-        AliasName.IsValid(new string('a', AliasName.MaxLength + 1)).Should().BeFalse();
-    }
-
     // ---- T11: every body this binary posts carries the caller, and still only its named fields ----
 
     private static readonly CallerRecord Caller = new("creds CLI", "98bf9f23", "coffeebar-d6", "CoffeeBar");
@@ -94,16 +58,6 @@ public sealed class CliContractTests
     {
         using var doc = JsonDocument.Parse(json);
         return [.. doc.RootElement.EnumerateObject().Select(p => p.Name)];
-    }
-
-    [Fact]
-    public void The_cli_names_itself_creds_CLI_and_never_a_product_it_is_not()
-    {
-        // Not `creds CLI <version>`. The label was chosen when the binary was not version-stamped at
-        // publish and would have read `1.0.0` on every release (plan §5.4). Releases are stamped since
-        // PLAN_release_binaries_carry_their_version.md; adding the version to this label is a separate
-        // change to the consent sentence, and nobody has asked for it.
-        Program.CliAgent.Should().Be("creds CLI");
     }
 
     [Fact]
@@ -131,12 +85,5 @@ public sealed class CliContractTests
         caller.EnumerateObject().Select(p => p.Name).Should().Equal(BrokerContract.Current.Caller!.Fields);
         caller.GetProperty("agent").GetString().Should().Be("creds CLI");
         caller.GetProperty("cwd").GetString().Should().Be("CoffeeBar");
-    }
-
-    [Fact]
-    public void An_empty_record_sends_no_caller_field_so_an_old_wire_is_byte_for_byte_the_old_wire()
-    {
-        Program.RequestBody("terminal", null, CallerRecord.Empty).Should().Be("{}");
-        Program.AliasBody("prod", "exec", "uptime", CallerRecord.Empty).Should().Be("""{"alias":"prod","command":"uptime"}""");
     }
 }

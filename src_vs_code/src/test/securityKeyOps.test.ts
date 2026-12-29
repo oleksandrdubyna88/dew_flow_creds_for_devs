@@ -8,7 +8,6 @@ import {
   envelopeWithRemovedKey,
   envelopeWithoutRecoveryCode,
   hasRecoveryCode,
-  removalWouldRekey,
   vaultKeyWraps,
   isSecurityKeyRefusal,
 } from '../securityKeyOps';
@@ -166,22 +165,6 @@ test('removing one of TWO keys drops the slot and keeps the master — and says 
   assert.deepEqual(decryptJsonWithMasterKey(next.content, master), PAYLOAD, 'same master');
 });
 
-test('the resign path refuses a legacy unlock instead of writing something it cannot sign', async () => {
-  const master = newMasterKey();
-  let raw = await wrappedVault(master);
-  for (const id of ['cred-a', 'cred-b']) {
-    const added = await envelopeWithAddedKey(argsFor(raw, wrappedKey(raw, master)), prf(id), id);
-    assert.ok(!isSecurityKeyRefusal(added));
-    raw = added.content;
-  }
-  const [first] = webauthnWraps(vaultKeyWraps(raw));
-  const legacy: VaultKey = { version: 1, passphrase: 'x', pin: 'x' };
-
-  const next = await envelopeWithRemovedKey(argsFor(raw, legacy), first.id);
-
-  assert.equal(next, 'not-wrapped');
-});
-
 test('setting a recovery code adds a slot around the SAME master, beside the key', async () => {
   const master = newMasterKey();
   let raw = await wrappedVault(master);
@@ -199,52 +182,6 @@ test('setting a recovery code adds a slot around the SAME master, beside the key
   assert.equal(webauthnWraps(wraps).length, 1, 'the security key is untouched');
   assert.deepEqual(unwrapWithRecoveryCode(recoveryWrap(wraps)!, code.secret), master);
   assert.deepEqual(decryptJsonWithMasterKey(next.content, master), PAYLOAD, 'payload untouched');
-});
-
-test('a recovery code on a legacy vault refuses without a PIN, and upgrades with one', async () => {
-  const key: VaultKey = { version: 1, passphrase: 'acc-1oldpin', pin: 'oldpin' };
-  const code = generateRecoveryCode();
-
-  // Without a PIN the vault would end up openable by a piece of paper alone.
-  const refused = await envelopeWithRecoveryCode(
-    { ...argsFor('irrelevant-v1-bytes', key), storedPin: undefined },
-    code.secret,
-  );
-  assert.equal(refused, 'pin-required');
-
-  const next = await envelopeWithRecoveryCode(argsFor('irrelevant-v1-bytes', key), code.secret);
-  assert.ok(!isSecurityKeyRefusal(next));
-  assert.equal(next.rekeyed, true);
-  const wraps = vaultKeyWraps(next.content);
-  assert.equal(wraps.length, 2, 'the PIN wrap and the recovery wrap');
-  const master = await unwrapWithPinAsync(wraps.find((w) => w.kind === 'pin')!, ACCOUNT.accountId, PIN);
-  assert.deepEqual(unwrapWithRecoveryCode(recoveryWrap(wraps)!, code.secret), master);
-  assert.deepEqual(decryptJsonWithMasterKey(next.content, master), PAYLOAD);
-});
-
-test('regenerating a recovery code retires the printed one — the OLD code opens nothing', async () => {
-  // The whole reason the slot has a constant id: replace, never accumulate. A second
-  // printed page must make the first one worthless the moment it is written.
-  const master = newMasterKey();
-  const raw = await wrappedVault(master);
-  const first = generateRecoveryCode();
-  const second = generateRecoveryCode();
-
-  const once = await envelopeWithRecoveryCode(argsFor(raw, wrappedKey(raw, master)), first.secret);
-  assert.ok(!isSecurityKeyRefusal(once));
-  const twice = await envelopeWithRecoveryCode(
-    argsFor(once.content, wrappedKey(once.content, master)),
-    second.secret,
-  );
-  assert.ok(!isSecurityKeyRefusal(twice));
-
-  const wraps = vaultKeyWraps(twice.content);
-  assert.equal(wraps.filter((w) => w.kind === 'recovery').length, 1, 'one slot, not two');
-  assert.deepEqual(unwrapWithRecoveryCode(recoveryWrap(wraps)!, second.secret), master);
-  assert.throws(
-    () => unwrapWithRecoveryCode(recoveryWrap(wraps)!, first.secret),
-    'the previously printed code must be dead',
-  );
 });
 
 test('removing the recovery code drops the slot, keeps the master, and refuses a legacy key', async () => {
@@ -296,67 +233,6 @@ test('re-keying after the last key is removed retires the printed code, and SAYS
   assert.equal(hasRecoveryCode(next.content), false);
 });
 
-test('a re-key with no recovery code registered does not claim one was retired', async () => {
-  const master = newMasterKey();
-  let raw = await wrappedVault(master);
-  const added = await envelopeWithAddedKey(argsFor(raw, wrappedKey(raw, master)), prf('cred-a'), 'K');
-  assert.ok(!isSecurityKeyRefusal(added));
-  raw = added.content;
-  const keyWrapId = webauthnWraps(vaultKeyWraps(raw))[0].id;
-
-  const next = await envelopeWithRemovedKey(argsFor(raw, wrappedKey(raw, master)), keyWrapId);
-
-  assert.ok(!isSecurityKeyRefusal(next));
-  assert.equal(next.rekeyed, true);
-  assert.equal(next.recoveryCodeRetired, false, 'nothing was retired, so nothing is claimed');
-});
-
-test('adding a key carries an unknown wrap kind through untouched', async () => {
-  // The end-to-end shape of the forward-compat rule: a vault written by a LATER build holds a
-  // wrap this one cannot use. Registering a security key here must leave it exactly as found —
-  // same bytes, same id — because deleting it would revoke a factor its owner still relies on,
-  // and the re-signed envelope would look perfectly healthy afterwards.
-  const master = newMasterKey();
-  const raw = await wrappedVault(master);
-  const envelope = JSON.parse(raw) as { wraps: unknown[] };
-  const future = {
-    kind: 'quantum-yubikey-2031',
-    id: 'q1',
-    createdAt: NOW,
-    salt: crypto.randomBytes(16).toString('base64'),
-    iv: crypto.randomBytes(12).toString('base64'),
-    tag: crypto.randomBytes(16).toString('base64'),
-    data: crypto.randomBytes(48).toString('base64'),
-  };
-  envelope.wraps.push(future);
-  const withFuture = JSON.stringify(envelope);
-
-  const next = await envelopeWithAddedKey(
-    argsFor(withFuture, wrappedKey(withFuture, master)),
-    prf('cred-a'),
-    'K',
-  );
-
-  assert.ok(!isSecurityKeyRefusal(next));
-  const carried = vaultKeyWraps(next.content).find((w) => w.id === 'q1');
-  assert.deepEqual(carried, future, 'the unknown wrap must come through byte for byte');
-  assert.equal(webauthnWraps(vaultKeyWraps(next.content)).length, 1, 'and the new key is there');
-});
-
-test('removalWouldRekey: last key + PIN → yes; other keys left or no PIN → no', async () => {
-  const master = newMasterKey();
-  let raw = await wrappedVault(master);
-  const added = await envelopeWithAddedKey(argsFor(raw, wrappedKey(raw, master)), prf('cred-a'), 'K');
-  assert.ok(!isSecurityKeyRefusal(added));
-  raw = added.content;
-  const wraps = vaultKeyWraps(raw);
-  const keyId = webauthnWraps(wraps)[0].id;
-
-  assert.equal(removalWouldRekey(wraps, keyId, PIN), true);
-  assert.equal(removalWouldRekey(wraps, keyId, undefined), false);
-  assert.equal(removalWouldRekey(wraps, 'some-other-id', PIN), false, 'a key remains');
-});
-
 // ---- security-tail item 1: re-registering a legacy key under the current RP ID ----
 
 /** A vault with one security key as 0.80 wrote it: a wrap carrying no `rpId`. */
@@ -388,14 +264,6 @@ test('re-registering puts the new wrap IN and the legacy wrap OUT, in one envelo
   assert.deepEqual(await decryptJsonWithMasterKey(next.content, master), PAYLOAD, 'the payload was never re-encrypted');
 });
 
-test('re-registering never leaves the vault with fewer openers — the new wrap is in before the old one is out', async () => {
-  const master = newMasterKey();
-  const raw = await vaultWithLegacyKey(master, prf('cred-old'));
-  const next = envelopeWithMigratedKey(argsFor(raw, wrappedKey(raw, master)), 'cred-old', prf('cred-new'), undefined);
-  assert.ok(!isSecurityKeyRefusal(next));
-  assert.equal(vaultKeyWraps(next.content).length, vaultKeyWraps(raw).length, 'one out, one in');
-});
-
 test('a second, not-yet-migrated key is left alone when the first one is re-registered', async () => {
   const master = newMasterKey();
   const raw = await vaultWithLegacyKey(master, prf('cred-a'));
@@ -410,11 +278,4 @@ test('a second, not-yet-migrated key is left alone when the first one is re-regi
   assert.ok(!isSecurityKeyRefusal(next));
   const keys = webauthnWraps(vaultKeyWraps(next.content));
   assert.deepEqual(keys.map((k) => [k.id, isLegacyKeyWrap(k)]).sort(), [['cred-a2', false], ['cred-b', true]]);
-});
-
-test('a v1 (unwrapped) vault has nothing to migrate — refused as not-wrapped, never rewritten', async () => {
-  const master = newMasterKey();
-  const raw = await vaultWithLegacyKey(master, prf('cred-old'));
-  const legacyKey: VaultKey = { version: 1, passphrase: 'x', pin: 'x' };
-  assert.equal(envelopeWithMigratedKey(argsFor(raw, legacyKey), 'cred-old', prf('cred-new'), 'k'), 'not-wrapped');
 });

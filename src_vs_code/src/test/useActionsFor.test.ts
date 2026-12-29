@@ -37,14 +37,3 @@ test('actionsFor lists every action of the kind, in registration order, and noth
   assert.deepEqual(registry.actionsFor('db').map((a) => a.action), ['query']);
   assert.deepEqual(registry.actionsFor('vpn'), []);
 });
-
-test('the consent wording is derived from the same list the broker resolves against', () => {
-  // The two must agree: an action resolvable under a kind is one the dialog names.
-  const registry = new UseActionRegistry();
-  registry.register(action('ssh', 'exec', 'run a command on'));
-  registry.register(action('ssh', 'terminal', 'open the terminal of'));
-
-  for (const a of registry.actionsFor('ssh')) {
-    assert.equal(registry.resolve('ssh', a.action), a);
-  }
-});

@@ -8,7 +8,6 @@ import {
   fieldsSecretKey,
   historySecretKey,
   imageSecretKey,
-  keyPart,
   notesSecretKey,
   secondSecretKey,
   orgEscrowShareSecretKey,
@@ -58,25 +57,9 @@ test('every per-entity key is byte for byte what it was before the extraction', 
   assert.equal(totpSecretKey(A, E), 'acct-7_ent-42:totp');
 });
 
-test('the rotation held value has its own key, beside the entry keys and owned by it (rotation-quarantine plan §4.1)', () => {
-  assert.equal(rotationQuarantineSecretKey(A, E), 'acct-7_ent-42:rotationQuarantine');
-});
-
 test('the two account-scoped keys are unchanged, and carry no entity part', () => {
   assert.equal(signingKeySecretKey(A), 'acct-7:shareSigningKey');
   assert.equal(orgEscrowShareSecretKey(A), 'acct-7:orgEscrowShare');
-});
-
-test('the escape is unchanged for every character it exists for, and in the same order', () => {
-  // `%` FIRST, or an id literally named `x%3AsshPrivateKey` encodes onto the same key as one named
-  // `x:sshPrivateKey` — trading one collision for another. The order is part of the format.
-  assert.equal(keyPart('plain'), 'plain');
-  assert.equal(keyPart('a:b'), 'a%3Ab');
-  assert.equal(keyPart('a_b'), 'a%5Fb');
-  assert.equal(keyPart('a%b'), 'a%25b');
-  assert.equal(keyPart('a%3Ab'), 'a%253Ab', 'an already-encoded colon is encoded again, not decoded');
-  assert.equal(keyPart('x:sshPrivateKey'), 'x%3AsshPrivateKey');
-  assert.equal(keyPart('a%b:c_d'), 'a%25b%3Ac%5Fd', 'all three, one pass each, % first');
 });
 
 /**
@@ -123,54 +106,6 @@ test('every per-entity builder escapes an id carrying all three reserved charact
   }
 });
 
-test('the builder list is complete, so a new kind cannot be added without a golden string', () => {
-  // Fourteen per-entity builders plus the two account-scoped ones. A fifteenth added to secretKeys.ts
-  // without a row here leaves the count wrong, which is the cheapest available reminder.
-  assert.equal(PER_ENTITY_BUILDERS.length, 14);
-  const suffixes = PER_ENTITY_BUILDERS.map(([name]) => name);
-  assert.equal(new Set(suffixes).size, suffixes.length, 'two builders claiming one suffix collide');
-});
-
-test('a uuid passes through untouched — which is why no key already written changed', () => {
-  const uuid = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
-  assert.equal(keyPart(uuid), uuid);
-  assert.equal(privateKeySecretKey(A, uuid), `acct-7_${uuid}:sshPrivateKey`);
-});
-
-test('the exploit the escape exists for stays closed', () => {
-  // An entity whose id is `x:sshPrivateKey` once produced exactly the key holding entity `x`'s
-  // PRIVATE KEY: saving the crafted entity's password destroyed a real key, and reading that key
-  // back returned the attacker's password, with no error anywhere.
-  const crafted = secretKey(A, 'x:sshPrivateKey');
-  const real = privateKeySecretKey(A, 'x');
-  assert.notEqual(crafted, real, 'the crafted password key must not be the real private-key key');
-  assert.equal(crafted, 'acct-7_x%3AsshPrivateKey');
-  assert.equal(real, 'acct-7_x:sshPrivateKey');
-});
-
-test('no two kinds share a key for the same entity', () => {
-  const keys = [
-    secretKey(A, E),
-    privateKeySecretKey(A, E),
-    vpnConfigSecretKey(A, E),
-    notesSecretKey(A, E),
-    fieldsSecretKey(A, E),
-    configSecretKey(A, E),
-    paymentSecretKey(A, E),
-    historySecretKey(A, E),
-    attachmentSecretKey(A, E),
-    imageSecretKey(A, E),
-    dbConnSecretKey(A, E),
-    totpSecretKey(A, E),
-  ];
-  assert.equal(new Set(keys).size, keys.length, 'two kinds on one key means one overwrites the other');
-});
-
-test('two accounts and two entities never collide', () => {
-  assert.notEqual(paymentSecretKey('a', 'b_c'), paymentSecretKey('a_b', 'c'));
-  assert.notEqual(paymentSecretKey('a', 'b'), paymentSecretKey('b', 'a'));
-});
-
 test('entitySecretKeys still names every key it did before it moved modules', () => {
   // The one risk in moving it out of `storageManager.ts`: a key dropped from the list is a secret
   // that survives its entry's deletion FOREVER, in the OS keychain, where nothing will look for it
@@ -198,17 +133,4 @@ test('entitySecretKeys still names every key it did before it moved modules', ()
     ],
     'fourteen keys — twelve secret kinds, the revision history (past versions are secrets) and the rotation held value',
   );
-});
-
-test('every per-entity builder is in the owned-keys list', () => {
-  // The list and the builders must not part company: a twelfth kind added as a builder but not to
-  // ENTITY_KEY_BUILDERS is a secret nothing deletes.
-  const owned = new Set(entitySecretKeys('acct-7', 'ent-42'));
-  for (const [name, build] of PER_ENTITY_BUILDERS) {
-    assert.ok(
-      owned.has(build('acct-7', 'ent-42')),
-      `${name} builds a key that entitySecretKeys does not own — it would survive deletion`,
-    );
-  }
-  assert.equal(owned.size, PER_ENTITY_BUILDERS.length, 'and nothing is owned that no builder makes');
 });

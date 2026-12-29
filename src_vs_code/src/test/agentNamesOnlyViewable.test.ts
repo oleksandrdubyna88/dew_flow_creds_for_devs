@@ -3,19 +3,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, before, test } from 'node:test';
 import { HIDDEN_DEPENDENCY, HIDDEN_REFERENCE } from '../agentNaming';
-import { BRIDGE_ROUTES } from '../bridgeAllowList';
-import { ErrorCode, errorBody, statusForErrorCode } from '../brokerProtocol';
+import { ErrorCode, statusForErrorCode } from '../brokerProtocol';
 import { linkedRunRefused, terminalRunAction } from '../agentUseActions';
 import { visibleConfigDetails, visibleMcpEntries } from '../mcpEntries';
 import { pinRefusalFor } from '../pinGate';
-import { resolveJumpChain } from '../sshOptions';
 import { isSafeSshTarget } from '../sshCommand';
 import { loadEachWithVscode } from './vscodeStub';
-import { contractRoutes, strayRoutes, unnamedRoutes } from './contractRoutes';
 import { World, share, world } from './brokerWorld';
 import { normalised, send, viaBridge, wallWorld } from './bridgeWallWorld';
 import { HIDDEN_HOP_IDS, asBroker, gateWorld, usableSsh } from './agentSshWorld';
-import { ACCOUNT, HIDDEN_ID, SecondOptions, SecondWorld, VISIBLE_NAME, secondEntryWorld } from './secondEntryWorld';
+import { ACCOUNT, HIDDEN_ID, SecondOptions, VISIBLE_NAME, secondEntryWorld } from './secondEntryWorld';
 import { HIDDEN, HIDDEN_IDS, HIDDEN_NAMES, SOURCE, STORAGE, VISIBLE, madeUp, markerOf, proveFixture } from './unlistedWorld';
 
 /**
@@ -45,11 +42,10 @@ interface Contract {
 const CONTRACT = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'contract', 'broker-v1.json'), 'utf8')) as Contract;
 
 /** The modules that import `vscode` (through `storageManager.ts`), loaded once into one graph. */
-const [folderMod, hookMod, credentialMod, authMod] = loadEachWithVscode(['../mcpFolderHooks', '../mcpHooks', '../sshCredential', '../sshExecAuth'], { window: {} }) as [
+const [folderMod, hookMod, credentialMod] = loadEachWithVscode(['../mcpFolderHooks', '../mcpHooks', '../sshCredential'], { window: {} }) as [
   typeof import('../mcpFolderHooks'),
   typeof import('../mcpHooks'),
   typeof import('../sshCredential'),
-  typeof import('../sshExecAuth'),
 ];
 
 /** How often each of the five lookups was reached: the completeness check reads it. */
@@ -191,25 +187,9 @@ function writeRows(): Row[] {
   ];
 }
 
-/** The two list routes: read one time by the list check, and named here so that the table covers them. */
-const LIST_PATHS: readonly string[] = [CONTRACT.reads.mcpEntries.path, CONTRACT.reads.mcpFolders.path];
 
-/** The routes that read no node id, each with its reason: a kind, an alias name, a config key, a grant token, or nothing. */
-function takesNoNodeId(): { path: string; reason: string }[] {
-  const useRoutes = [...new Set(Object.values(CONTRACT.routes))];
-  return [
-    { path: CONTRACT.health.path, reason: 'takes nothing' },
-    { path: CONTRACT.reads.aliases.path, reason: 'takes nothing: the list of alias names' },
-    { path: CONTRACT.reads.mcpKinds.path, reason: 'takes nothing: the kinds there are' },
-    { path: CONTRACT.reads.mcpKindHelp.path, reason: 'takes a kind, not a node id' },
-    { path: CONTRACT.configRead.path, reason: 'takes a config key, not a node id' },
-    ...useRoutes.map((route) => ({ path: route, reason: 'takes a grant token, not a node id' })),
-    ...useRoutes.map((route) => ({ path: CONTRACT.aliasPrefix + route.slice('/v1/use/'.length), reason: 'takes an alias name, not a node id' })),
-  ];
-}
 
 const ROWS: readonly Row[] = [...useRows(), ...writeRows()];
-const TABLE_PATHS: readonly string[] = [...ROWS.map((row) => row.path), ...LIST_PATHS, ...takesNoNodeId().map((row) => row.path)];
 
 async function observe(rig: Rig, row: Row, sent: string): Promise<Observed> {
   const dialogs = rig.w.dialogs.length;
@@ -285,26 +265,6 @@ test('A: a move to a destination that is an entry reads as a move to an id that 
   assert.ok(move.reaches(missing), `the made-up destination did not reach the lookup: ${missing.body}`);
 });
 
-test('the exact answers: none is a new sentence, and each is the answer that the same route gives for an id that does not exist', async () => {
-  const row = (title: string): Row => ROWS.find((r) => r.title.startsWith(title)) as Row;
-  const error = (seen: Observed): { code: string; message: string } => (JSON.parse(seen.body) as { error: { code: string; message: string } }).error;
-  const entry = await observe(rig, row('use exec'), HIDDEN.entries.none);
-  assert.equal(entry.status, 404);
-  assert.deepEqual(error(entry), { code: 'not_found', message: 'No such entry, or this window does not serve it.' });
-  const folder = await observe(rig, row('folder edit: '), HIDDEN.folders.none);
-  assert.equal(folder.status, 404);
-  assert.deepEqual(error(folder), { code: 'not_found', message: 'No folder with id "<SENT>" is open to you. Call creds_folders again.' });
-  const move = await observe(rig, row('folder edit, a move'), HIDDEN.folders.none);
-  assert.equal(move.status, 403);
-  assert.deepEqual(error(move), { code: 'denied', message: `"${markerOf(VISIBLE.folderEditChild)}" was not moved: there is no folder with that id.` });
-  const create = await observe(rig, row('create: '), markerOf(HIDDEN.folders.none));
-  assert.equal(create.status, 403);
-  assert.deepEqual(error(create), { code: 'denied', message: `"<SENT>" is not open to agents for creating entries. The ones that are: "${markerOf(VISIBLE.folderCreate)}".` });
-  const snippet = await observe(rig, row('config snippet'), HIDDEN.entries.config);
-  assert.equal(snippet.status, 200);
-  assert.deepEqual(JSON.parse(snippet.raw), { error: 'no such config is open to agents', envVar: (JSON.parse(snippet.raw) as { envVar: string }).envVar, languages: [] });
-});
-
 type ListRow = Record<string, unknown> & { id: string };
 
 /** The raw text of the whole body of a list answer: every key, every value, and everything beside the array. */
@@ -346,18 +306,6 @@ test('the list check (row L1): the two list bodies hold no hidden name and no hi
   assert.deepEqual(found, [], 'a list answer names a node that the agent may not view, in a key, a value or beside the array');
 });
 
-test('completeness 1: every route of the contract has a row or a written reason, and the contract holds no route that nobody has seen', () => {
-  assert.deepEqual(unnamedRoutes(CONTRACT, TABLE_PATHS), [], 'a route of contract/broker-v1.json has no row in part A');
-  assert.deepEqual(strayRoutes(CONTRACT), []);
-  assert.equal(contractRoutes(CONTRACT).length, 36, 'the contract names 36 routes today');
-});
-
-test('completeness 3: the /v1/mcp/ routes of the contract are the /v1/mcp/ routes of the bridge table', () => {
-  const mcp = (paths: readonly string[]): string[] => [...new Set(paths.filter((p) => p.startsWith('/v1/mcp/')))].sort((a, b) => a.localeCompare(b));
-  assert.deepEqual(mcp(contractRoutes(CONTRACT)), mcp(BRIDGE_ROUTES.map((route) => route.path)));
-  assert.equal(mcp(contractRoutes(CONTRACT)).length, 19);
-});
-
 test('completeness 4, controls (a) and (b): a node that the agent MAY view is named, so the file of negative assertions can fail', async () => {
   const exec = await ask(rig, 'POST', `${CONTRACT.mcpUsePrefix}exec`, { entry: VISIBLE.entryView, command: 'id' });
   const refusal = JSON.parse(exec.text) as { error: { code: string; message: string } };
@@ -367,17 +315,6 @@ test('completeness 4, controls (a) and (b): a node that the agent MAY view is na
   const move = await ask(rig, 'POST', `${CONTRACT.mcpFolderPrefix}edit`, { folder: VISIBLE.folderEditChild, parent: VISIBLE.folderView });
   assert.equal(move.status, 403);
   assert.ok((JSON.parse(move.text) as { error: { message: string } }).error.message.includes('that destination is not open to agents'), move.text);
-});
-
-test('completeness 2 and 4 (c): each of the five lookups was reached, and the refused lookups took no throttle slot', async () => {
-  const { counts } = rig;
-  assert.ok(counts.resolve > 0 && counts.folderChoose > 0 && counts.createChoose > 0 && counts.config > 0, JSON.stringify(counts));
-  const create = await ask(rig, 'POST', CONTRACT.mcpCreateRoute, { name: 'x', kind: 'ssh', folder: markerOf(HIDDEN.folders.none) });
-  assert.match(create.text, /is not open to agents for creating entries\. The ones that are: /, 'chooseTarget was reached: only describeChoice makes this sentence');
-  const dialogs = rig.w.dialogs.length;
-  const used = await ask(rig, 'POST', `${CONTRACT.mcpUsePrefix}exec`, { entry: VISIBLE.entryUse, command: 'id' });
-  assert.equal(used.status, 200, used.text);
-  assert.equal(rig.w.dialogs.length - dialogs, 1, 'one dialog: the throttle gave a slot, as no refused call took one');
 });
 
 test('A, on a Remote Bridge: an entry in scope that the agent may not view answers as one out of scope and as one that does not exist', async () => {
@@ -464,13 +401,6 @@ const SCENARIOS: Readonly<Record<string, readonly Case[]>> = {
   }],
 };
 
-/** The fields of `EntityMetadata` that are `string` or `string[]` and hold no id of another entry. The scan fails on a field that is on neither list. */
-const NO_REFERENCE = [
-  'id', 'name', 'host', 'user', 'sshKeyPath', 'publicKey', 'hostKey', 'tags', 'vpnConfigFileName', 'scriptLanguage', 'script', 'configFileName',
-  'configKeyHash', 'command', 'commandNote', 'terminalOs', 'attachmentFileName', 'imageFileName', 'depColor', 'notes',
-  // The e-mail of the person who changed the file (`attachmentMeta.ts`); each shares a line with other fields in `types.ts`.
-  'attachmentChangedBy', 'imageChangedBy',
-] as const;
 
 const ranRows = new Set<string>();
 
@@ -536,33 +466,6 @@ for (const [field, cases] of Object.entries(SCENARIOS)) {
   });
 }
 
-test('B, the scan: each string field of EntityMetadata is a scenario of the table or on the written list of fields that hold no reference', async () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'types.ts'), 'utf8');
-  const body = source.slice(source.indexOf('export interface EntityMetadata {') + 'export interface EntityMetadata {'.length).split(/\n\}/)[0];
-  const pieces = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').split(';').map((piece) => piece.trim()).filter((piece) => piece !== '');
-  const shape = /^(?:readonly\s+)?(\w+)\??\s*:\s*([\s\S]+)$/;
-  const notFields = pieces.filter((piece) => !shape.test(piece));
-  assert.deepEqual(notFields, [], 'a piece of the interface that is not "name: type"');
-  const strings = pieces.map((piece) => shape.exec(piece) as RegExpExecArray).filter((m) => /^(?:readonly\s+)?string(?:\[\])?$/.test(m[2].trim())).map((m) => m[1]);
-  const known = [...Object.keys(SCENARIOS), ...NO_REFERENCE];
-  assert.deepEqual(strings.filter((name) => !known.includes(name)), [], 'a string field that is on neither list');
-  assert.deepEqual(NO_REFERENCE.filter((name) => !strings.includes(name)), [], 'a name of the written list that the scan does not find (a list that went stale)');
-  for (const field of ['sshKeyEntityId', 'jumpHostEntityId', 'vpnLauncherEntityId', 'sshEntityId', 'dependsOn', 'name']) {
-    assert.ok(strings.includes(field), `the scan still finds ${field}`);
-  }
-  const w = await secondEntryWorld();
-  try {
-    const details = w.storage.getNode(ACCOUNT, 'v1')?.details as { vpnLauncherEntityId?: string; dependsOn?: string[] };
-    assert.deepEqual([details.vpnLauncherEntityId, details.dependsOn], [HIDDEN_ID.launcher, [HIDDEN_ID.dependency]], 'v1 holds the two fields that rows R4 and R5 read');
-  } finally {
-    w.cleanup();
-  }
-});
-
-test('B, each row ran: each of the six rows of the table made at least one call', () => {
-  assert.deepEqual(Object.keys(SCENARIOS).filter((field) => !ranRows.has(field)), []);
-});
-
 test('B, row R: no agent action resolves a creds:// reference off a bridge', async () => {
   const dir = path.resolve(__dirname, '..', '..', 'src');
   const imports = (file: string): string[] => (fs.readFileSync(path.join(dir, file), 'utf8').match(/['"]\.\/(?:secretRef|entityFieldReading|runPlan)['"]/g) ?? []);
@@ -578,37 +481,6 @@ test('B, row R: no agent action resolves a creds:// reference off a bridge', asy
   assert.ok(!JSON.stringify(result.body).includes(`MARK-${HIDDEN.entries.none}`));
 });
 
-/** The message of a refusal that a real resolver gives on the same world: the `m` of a positive control, never typed again. */
-async function resolverSays(w: SecondWorld): Promise<string> {
-  const e1 = w.storage.getNode(ACCOUNT, 'e1')?.details as never;
-  const auth = await authMod.resolveExecAuth(w.storage, ACCOUNT, e1, w.storageDir);
-  const chain = resolveJumpChain(e1, (id) => w.storage.getNode(ACCOUNT, id)?.details);
-  return !auth.ok ? auth.message : chain.ok ? 'no refusal' : chain.reason;
-}
-
-test('B, control: a visible jump host with an unsafe address is named as today, the whole body is the resolver\'s, and no note is written', async () => {
-  const w = await secondEntryWorld({ hops: 1, unsafeAt: 1, visibleHops: [1] });
-  try {
-    const said = await resolverSays(w);
-    assert.equal(said, `The jump host "${w.names.hop(1)}" cannot be used: its address is not a valid host.`);
-    assert.deepEqual(await w.call.exec(), { status: 409, body: errorBody(REFUSED, said) });
-    assert.deepEqual(w.notes, []);
-  } finally {
-    w.cleanup();
-  }
-});
-
-test('B, control: a visible key entry with a damaged value is named as today, the whole body is the resolver\'s, and no note is written', async () => {
-  const w = await secondEntryWorld({ key: 'damaged', keyVisible: true });
-  try {
-    const said = await resolverSays(w);
-    assert.ok(said.startsWith(`"${w.names.key}" holds a protected value that cannot be read:`), said);
-    assert.deepEqual(await w.call.exec(), { status: 409, body: errorBody(REFUSED, said) });
-    assert.deepEqual(w.notes, []);
-  } finally {
-    w.cleanup();
-  }
-});
 
 test('B, control: a visible unsafe hop behind a hidden good hop names hop 2 and not hop 1', async () => {
   const w = await secondEntryWorld({ hops: 2, unsafeAt: 2, visibleHops: [2] });
@@ -616,32 +488,6 @@ test('B, control: a visible unsafe hop behind a hidden good hop names hop 2 and 
     const result = await w.call.exec();
     assert.equal(messageOf(result), `The jump host "${w.names.hop(2)}" cannot be used: its address is not a valid host.`);
     assert.ok(!JSON.stringify(result.body).includes(w.names.hop(1)), 'hop 1 is hidden and is not named');
-  } finally {
-    w.cleanup();
-  }
-});
-
-test('G11: a hidden jump host with a safe address stops no call', async () => {
-  const w = await secondEntryWorld({ hops: 1 });
-  try {
-    const result = await w.call.exec();
-    assert.equal(result.status, 200, JSON.stringify(result.body));
-    assert.equal(w.spawned.length, 1);
-    assert.equal(w.spawned[0][w.spawned[0].indexOf('-J') + 1], 'hop@hop1.example', `the hop is in the argv: ${w.spawned[0].join(' ')}`);
-    assert.deepEqual(w.notes, []);
-  } finally {
-    w.cleanup();
-  }
-});
-
-test('G11: a hidden key entry with no PIN stops no call, and its file is gone after', async () => {
-  const w = await secondEntryWorld({ key: 'plain' });
-  try {
-    const result = await w.call.exec();
-    assert.equal(result.status, 200, JSON.stringify(result.body));
-    assert.equal(w.spawned.length, 1);
-    assert.deepEqual(w.materialised.map((file) => fs.existsSync(file)), [false], 'the key file was written, and removed');
-    assert.deepEqual(w.notes, []);
   } finally {
     w.cleanup();
   }

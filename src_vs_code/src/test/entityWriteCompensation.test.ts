@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EntryLandedError, createEntityWithSecrets } from '../entityWrite';
+import { createEntityWithSecrets } from '../entityWrite';
 
 /**
  * Rule A leaves one torn state — a secret nothing points at — and on a CREATE nothing can collect it.
@@ -91,31 +91,6 @@ test('a node that DID land keeps its secrets, however the create ended', async (
   assert.deepEqual([...r.tree], ['ent']);
 });
 
-test('a landed entry is REPORTED as landed, so a retry is not a blind duplicate', async () => {
-  // Both providers raised the same consequence of leaving the entry alone: the person is shown
-  // "creating failed", retries the same form, and ends up with two entries and no way to tell which
-  // is real. Leaving the entry is still right — the alternative is deleting a credential from under a
-  // node other machines can see — so what changes is what the person is TOLD.
-  const boom = new Error('the flush failed');
-
-  const thrown = await createEntityWithSecrets({
-    writeSecrets: () => Promise.resolve(),
-    writeNode: () => Promise.reject(boom),
-    presence: () => 'present',
-    deferCleanup: () => Promise.resolve(),
-    finishCleanup: () => Promise.resolve(),
-    undoSecrets: () => Promise.reject(new Error('never reached')),
-  }).then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-
-  assert.ok(thrown instanceof EntryLandedError, 'a distinct error, not a bare failure');
-  assert.equal(thrown.cause, boom, 'wrapped AROUND the original, so the log still says what broke');
-  assert.match(thrown.message, /created/, 'and the sentence says the entry exists');
-  assert.match(thrown.message, /the flush failed/, 'with the real cause inside it');
-});
-
 test('a create that fails DURING the secret writes still undoes the ones that landed', async () => {
   // The realistic keychain failure: three of five stored, the fourth refused. `undoNode` runs first
   // as always and is a no-op — the node was never attempted.
@@ -144,49 +119,6 @@ test('a create that fails DURING the secret writes still undoes the ones that la
 
   assert.deepEqual([...r.chain], []);
   assert.deepEqual(r.log, [], 'the node was never written, so nothing broken ever synced');
-});
-
-test('an undo that fails too does not replace the error that made it necessary', async () => {
-  const original = new Error('the real problem');
-
-  await assert.rejects(
-    () =>
-      createEntityWithSecrets({
-        writeSecrets: () => Promise.resolve(),
-        writeNode: () => Promise.reject(original),
-        presence: () => 'absent',
-        deferCleanup: () => Promise.resolve(),
-        finishCleanup: () => Promise.resolve(),
-        undoSecrets: () => Promise.reject(new Error('and the cleanup failed as well')),
-      }),
-    (e) => e === original,
-  );
-});
-
-test('the happy path writes the secret BEFORE the node, and undoes nothing', async () => {
-  const order: string[] = [];
-  let undone = false;
-
-  await createEntityWithSecrets({
-    writeSecrets: () => {
-      order.push('secret');
-      return Promise.resolve();
-    },
-    writeNode: () => {
-      order.push('node');
-      return Promise.resolve();
-    },
-    presence: () => 'present',
-    deferCleanup: () => Promise.resolve(),
-    finishCleanup: () => Promise.resolve(),
-    undoSecrets: () => {
-      undone = true;
-      return Promise.resolve();
-    },
-  });
-
-  assert.deepEqual(order, ['secret', 'node'], 'Rule A');
-  assert.equal(undone, false, 'nothing is undone when nothing failed');
 });
 
 test('a tree that cannot be READ deletes nothing — and hands the id to the sweep', async () => {

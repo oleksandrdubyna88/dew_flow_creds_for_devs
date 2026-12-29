@@ -45,9 +45,6 @@ internal static class DarwinLayout
         return new OwnedScope();
     }
 
-    /// <summary>The shared measurement, for the tests that print its values (macOS only).</summary>
-    internal static Report Shared() => Once.Value;
-
     [SupportedOSPlatform("macos")]
     private static Report MeasureInAFolderOfItsOwn()
     {

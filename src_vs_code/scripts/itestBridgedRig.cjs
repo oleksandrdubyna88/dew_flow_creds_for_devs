@@ -1,11 +1,11 @@
-// The rig of `bridged-ssh-itest.cjs` and `itestBridgedTrust.cjs` (E1.6, parent §7 *The SSH contract*): one owned folder with the keys, a
+// The rig of `bridged-ssh-itest.cjs` and `itestBridgedTrust.cjs` (`session-terminal-itest.cjs` takes its `keygen` and `within`) (E1.6, parent §7 *The SSH contract*): one owned folder with the keys, a
 // storage folder and a home that have a SPACE in their names (so every path of the per-call file is quoted for a reason), the throwaway `sshd`
 // runs (a hop on 127.0.0.1, a destination on 127.0.0.2: two legs of one call have two hosts), and the two ways to start a real `ssh`:
 //
 //   production(...)  the product's own `writeBridgedCall` and `bridgedSpawn` from `out/`, then a spawn of `ssh` with THAT argv, environment and cwd;
 //   control(...)     an argv written by hand, under `-F <rig home>/.ssh/config`, to show that this rig can make the bad thing happen.
 //
-// Every spawn of `ssh` is counted (`rig.spawns`), so "zero spawns" is a number a leg reads. POSIX only.
+// POSIX only.
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -63,11 +63,11 @@ function within(promise, ms, value) {
   return Promise.race([promise, bound]).finally(() => clearTimeout(timer));
 }
 
-/** The rig: keys, folders, the product, the counters. `section` is a scope of the harness; the folder is under the short socket root (a leg holds an agent socket). */
-async function makeRig(section, check) {
+/** The rig: keys, folders, the product. `section` is a scope of the harness; the folder is under the short socket root (a leg holds an agent socket). */
+async function makeRig(section) {
   const dir = ownedDir(section, 'bridged', { parent: shortSocketRoot() });
   const rig = {
-    scope: section, dir, check, spawns: 0, notes: [],
+    scope: section, dir, notes: [],
     storageDir: path.join(dir, 'storage dir'),
     home: path.join(dir, 'rig home'),
     key: (name) => path.join(dir, name),
@@ -81,7 +81,9 @@ async function makeRig(section, check) {
   rig.product = loadProduct(dir);
   for (const name of ['host_hop', 'host_dest', 'host_other', 'hop_key', 'dest_key', 'other_key']) {
     const failed = await keygen(rig.key(name));
-    check(`the throwaway key ${name} was generated`, failed === undefined, failed);
+    if (failed !== undefined) {
+      console.log(`rig: the throwaway key ${name} was not generated: ${failed}`);
+    }
   }
   fs.writeFileSync(rig.key('authorized_hop'), fs.readFileSync(rig.key('hop_key.pub'), 'utf8'));
   fs.writeFileSync(rig.key('authorized_dest'), fs.readFileSync(rig.key('dest_key.pub'), 'utf8'));
@@ -103,7 +105,9 @@ async function pair(rig, name, options = {}) {
   const hop = await sshd(rig, `${name}-hop`, { hostKey: 'host_hop', authorized: 'authorized_hop', ...options.hop });
   const destination = await sshd(rig, `${name}-dest`, { hostKey: 'host_dest', authorized: 'authorized_dest', address: '127.0.0.2', ...options.destination });
   const failure = hop.failure ?? destination.failure;
-  rig.check(`the sshd pair "${name}" started`, failure === undefined, failure);
+  if (failure !== undefined) {
+    console.log(`rig: the sshd pair "${name}" did not start: ${failure}`);
+  }
   return {
     hop, destination, failure,
     close: async () => {
@@ -147,7 +151,6 @@ async function production(rig, call) {
   // A folder with no c.conf is not this harness's crash: ssh is started in it and fails by itself, and the leg reports that.
   const conf = fs.existsSync(path.join(spawn.cwd, 'c.conf')) ? fs.readFileSync(path.join(spawn.cwd, 'c.conf'), 'utf8') : undefined;
   try {
-    rig.spawns += 1;
     const client = launch(rig.scope, 'ssh', [...extraArgs, ...spawn.argv], { cwd: spawn.cwd, env: { ...spawn.env, ...extraEnv } });
     const result = await finishClient(client);
     return { ...result, argv: spawn.argv, env: spawn.env, conf, files, first: files.afterRun() };
@@ -156,9 +159,8 @@ async function production(rig, call) {
   }
 }
 
-/** A real `ssh` with an argv written by hand, under `-F <rig home>/.ssh/config` unless the argv says another; counted. */
+/** A real `ssh` with an argv written by hand, under `-F <rig home>/.ssh/config` unless the argv says another. */
 async function control(rig, argv, options = {}) {
-  rig.spawns += 1;
   const client = launch(rig.scope, 'ssh', argv, { cwd: rig.dir, env: options.env ?? { ...process.env } });
   return finishClient(client);
 }

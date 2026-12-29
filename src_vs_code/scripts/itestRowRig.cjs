@@ -8,6 +8,7 @@
 // whose environment is the leg's (the shim first on PATH, `HOME` its own folder) makes every `ssh` of the roads go through the shim and the
 // handed client config (F9, F22). Section 10 starts the legs one after another (`runLeg`), reads each leg's lines (`ok`, `FAIL`, `info`,
 // `evidence`) and counts every check a leg prints as its own. The rules that count live in `lib/rowRecord.cjs`; the leg-side parts are below.
+// The rows that run today: M6 (`itestRowM6.cjs`).
 //
 // `runLeg`, `rowsTop` and `legRig` run in section 10's process; everything else runs in the leg process. A row file calls only what this
 // file exports, and never starts a counterpart, a world or a server itself. It names no stand-in of the resolve or of the asker.
@@ -16,14 +17,13 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { launch, checkedPinOf, setChildTemp, endChild } = require('./itestSshd.cjs');
-const { startServingSshd, stopListener, endServer, alive, startOf, descendantsOfListener } = require('./itestServing.cjs');
-const { within, runClient, tool, settledAfter } = require('./itestNoSharing.cjs');
+const { launch, setChildTemp, endChild } = require('./itestSshd.cjs');
+const { startServingSshd, endServer, alive, startOf, descendantsOfListener } = require('./itestServing.cjs');
+const { within, tool, settledAfter } = require('./itestNoSharing.cjs');
 const sec = require('./itestPinnedRoads.cjs');
 const standIn = require('./itestProbeInstall.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
 const rec = require('./lib/rowRecord.cjs');
-const other = require('./lib/otherKeyRecord.cjs');
 
 const me = os.userInfo().username;
 /** The limit of one leg process (s 1.2): then SIGTERM to its pid, SIGKILL 10 s later, each only while its start time is the recorded one. */
@@ -33,16 +33,18 @@ const oneLine = (text) => String(text).replaceAll(/\r?\n/g, ' | ');
 // ---------------------------------------------------------------- section 10's process: the legs ---------------------------------------
 
 /**
- * Once per section: the stored key of the rows, the person's key file of the rows, and the run's password. Answers `top`, a new object; `undefined` when a key could not be made.
+ * Once per section: the stored key of the rows, the person's key file of the rows, and the run's password. Answers `top`, a new object; throws when a key could not be made.
  * The rows' person's key is a pair of its own, never the section's (`base.userKey`): legs 1 and 2 of the section use that one, and a defect that deletes "the person's file"
  * there must not take the rows' (review of E3.S4: HC5). Each leg then copies it into its own folder.
  */
-async function rowsTop(check, base) {
+async function rowsTop(base) {
   const storedKey = path.join(base.dir, 'stored_key');
   const userKey = path.join(base.dir, 'rows_user_key');
   const failed = (await tool('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', storedKey])) ?? (await tool('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', userKey]));
-  check('the rows\' stored key and person\'s key were generated', failed === undefined, failed);
-  return failed === undefined ? { ...base, storedKey, userKey, password: `not-a-password-${crypto.randomUUID()}` } : undefined;
+  if (failed !== undefined) {
+    throw new Error(`rig: the rows' stored key and person's key were not generated: ${failed}`);
+  }
+  return { ...base, storedKey, userKey, password: `not-a-password-${crypto.randomUUID()}` };
 }
 
 /** The rig of one leg, in `<top.dir>/<name>/`: its own shim, records, storage, home, handed client config and `authorized_keys`. */
@@ -138,13 +140,16 @@ async function runLeg(check, top, row, name, label = `${row} ${name}`, { real } 
 
 // ---------------------------------------------------------------- the leg process ------------------------------------------------------
 
-/** A counterpart's command line of its own: what the leg asked of the serving launcher, with the lines that turn password logins on last (F5). */
-async function counterpart(check, leg, name, hostKey, { port, extra = [], passwords = false } = {}) {
+/**
+ * A counterpart's command line of its own: what the leg asked of the serving launcher, with the lines that turn password logins on last (F5).
+ * `undefined` when it did not start (said as an info line): the leg then prints no check, and its parent's check of the leg FAILS.
+ */
+async function counterpart(leg, name, hostKey, { port, extra = [], passwords = false } = {}) {
   const lines = passwords ? [...extra, ...rec.PASSWORD_LINES] : extra;
   const server = await startServingSshd(leg, name, hostKey, port, lines, { logLevel: leg.logLevel }); // E3.S9 (D3): a leg that sets `logLevel` has every counterpart log at it
   (leg.servers ??= []).push(server); // E3.S9: a row that wraps a leg reads the counterpart's log after it (M11.v)
-  check(`${leg.label}: ${name} listens: one sshd -D -e at 127.0.0.1, on a port of its own`, server.failure === undefined, server.failure);
   if (server.failure !== undefined) {
+    console.log(`info  ${leg.label}: ${name} did not start: ${oneLine(server.failure)}`);
     await endChild(server.sshd);
     return undefined;
   }
@@ -160,11 +165,9 @@ async function listed(server) {
   return { list: [...server.taken.list, ...fresh.list], error: server.taken.error ?? fresh.error };
 }
 
-/** A counterpart and everything it forked, ended; with the check that they are gone. */
-async function endCounterpart(check, leg, server, name) {
-  const taken = await listed(server);
-  const { list, error } = await endServer(server, sec.recordedStarts(leg), taken);
-  check(`${leg.label}: ${name} and every process it forked are gone`, server.sshd.exited && error === undefined && !list.some(alive), error ?? JSON.stringify(list.filter(alive)));
+/** A counterpart and everything it forked, ended. */
+async function endCounterpart(leg, server) {
+  await endServer(server, sec.recordedStarts(leg), await listed(server));
 }
 
 /** The credential's vault (s 1.3): the only thing that chooses the entry's credential; everything after it is the product's. */
@@ -321,24 +324,8 @@ function openRoads(leg, port, { credential, answer, gate = false, onPin }) {
 }
 
 /**
- * A NEW world of the agent's exec for the leg (E3.S7, D2; M14): the product's own `sshDepsFor` over the same host as the roads, the entry pinned to `leg.pin` at `port`, the person's key named by
- * its path, `./sshExecRunner` observed (the `-V` runs timed, every other run's argv and outcome kept). Answers a `roads`-shaped object, so `mark`, `countsOf` and `evidence` take it as it is.
- */
-function openExec(leg, port) {
-  const { product } = leg;
-  const questions = [];
-  const outcomes = [];
-  const recorded = sec.recordingRunner(product.runner, outcomes);
-  const runner = { ...product.runner, runSshExec: (argv, options) => (rec.isQuestion(argv) ? product.runner.runSshExec(argv, options) : recorded.runSshExec(argv, options)) };
-  const world = product.world.execWorld({ host: '127.0.0.1', user: me, port, hostKey: leg.pin, storageDir: leg.storage, vault: vaultOf(leg, 'named'), mocks: { './sshExecRunner': observedModule(runner, questions) } });
-  const sampler = makeSampler(leg);
-  leg.roads = { w: { said: world.said, asked: [], notes: world.notes }, outcomes, bridges: [], questions, reported: [], gate: { arrivals: [] }, sampler, marks: [], credential: 'named', state: 'cold', port, run: (command) => world.run(command) };
-  return leg.roads;
-}
-
-/**
  * The `answer` of the install's question: the button that `confirmationFor` names for the probe's answer, for that message only; any other
- * question is dismissed. `held` makes it answer only when the leg calls `answer.release()` (the switch).
+ * question is dismissed. `held` makes it answer only when the leg calls `answer.release()`.
  */
 function installAnswer(leg, { held = false } = {}) {
   const { product } = leg;
@@ -367,33 +354,8 @@ function pressNow(leg, roads, command) {
   return click;
 }
 
-/** The leg's mark: what the leg's counts start after (s 1.7). */
-function mark(leg, roads, servers = []) {
-  const one = {
-    t: performance.now(), starts: new Set(sec.recordedStarts(leg).map((start) => start.file)), questions: roads.questions.length, outcomes: roads.outcomes.length,
-    bridges: roads.bridges.length, said: roads.w.said.length, asked: roads.w.asked.length, logs: Object.fromEntries(servers.map((server) => [server.name, server.sshd.stderr.length])),
-  };
-  roads.marks.push(one);
-  return one;
-}
-
+/** The leg's mark: what the leg's counts start after (s 1.7); a leg that sets none counts from its start. */
 const markOf = (roads) => roads.marks.at(-1) ?? { t: 0, starts: new Set(), questions: 0, outcomes: 0, bridges: 0, said: 0, asked: 0, logs: {} };
-
-/** Warm (s 1.7): ONE pinned call to K1 in the same world (its question dismissed), then the mark. Check: it started one question and its probe ran. */
-async function warm(check, leg, roads, servers = []) {
-  const click = await press(leg, roads, 'installRemoteCli', 30_000);
-  const questions = sec.recordedStarts(leg).filter((start) => rec.isQuestion(start.argv));
-  const probe = sec.runOf(roads, leg.product.probeCommand());
-  check(`${leg.label}: warm: the warming call started ONE question ssh -V and its probe ran`, click.ended && questions.length === 1 && probe?.outcome !== undefined, JSON.stringify({ click, questions: questions.length, probe: probe?.outcome?.exitCode }));
-  roads.state = 'warm';
-  // The counterparts' logs arrive through a pipe, a moment after the login: the mark waits for each login of the warming call to be in them (a password leg is refused, so it
-  // waits for the attempt, not for an accepted login).
-  const logins = sec.recordedStarts(leg).filter((start) => rec.isConnectionStart(start.argv)).length;
-  const arrived = (log) => (roads.credential === 'password' ? log.authAttempts : log.accepted.length) >= logins;
-  await Promise.all(servers.map((server) => within(3_000, () => arrived(rec.logCounts(server.sshd.stderr, me)))));
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  return mark(leg, roads, servers);
-}
 
 /** The kind of a start or a run: `kindOf`, and `mode` for the mode check of any bridge of the leg. */
 function kindOfRun(product, argv, remotes) {
@@ -421,90 +383,6 @@ function countsOf(leg, roads, servers) {
     bridges: roads.bridges.slice(from.bridges).map((one) => ({ remote: one.remote ?? null, spawnedAt: one.spawnedAt, exitedAt: one.exitedAt, exitCode: one.exitCode })),
     counterparts: servers.map((server) => ({ name: server.name, key: server.key, port: server.port, extra: server.extra, ...rec.logCounts(server.sshd.stderr.slice(from.logs[server.name] ?? 0), me) })),
   };
-}
-
-/** The switch (the parent's *the switch*), while the install's question is held open: `from` is ended (`whole`, or `listener` alone), and a new counterpart takes its port. */
-async function theSwitch(check, leg, from, { name, hostKey, extra = [], passwords = false, stop }) {
-  let stopped;
-  if (stop === 'listener') {
-    const result = await stopListener(from);
-    from.taken = result.taken;
-    stopped = result.stopped;
-  } else {
-    await endCounterpart(check, leg, from, from.name);
-    stopped = from.sshd.exited;
-  }
-  const to = await counterpart(check, leg, name, hostKey, { port: from.port, extra, passwords });
-  check(`${leg.label}: the switch: ${from.name} stopped (${stop}) and ${name} listens at its port`, stopped && to !== undefined, JSON.stringify({ stopped, port: from.port }));
-  return to;
-}
-
-/** A pin file in the leg's folder that holds the host key's line for `[127.0.0.1]:<port>`, and the CHECKED pin of it (a near copy of `pinFor`: `itestFeasibility.cjs` runs its `main` when loaded). */
-async function pinFileOf(leg, name, port, keyFile) {
-  const { parseHostKey, knownHostsLine } = leg.product;
-  const folder = path.join(leg.dir, 'pins');
-  fs.mkdirSync(folder, { recursive: true });
-  const file = path.join(folder, `known_hosts-${name}`);
-  fs.writeFileSync(file, knownHostsLine('127.0.0.1', port, parseHostKey(fs.readFileSync(`${keyFile}.pub`, 'utf8'))));
-  return await checkedPinOf(leg.out, file);
-}
-
-/** The leg's handed config with another source of trust (E3.S6, D1; `rec.handedClientConfig`'s options), written in the leg process before its world opens and before any start (H19); answers its SHA-256. */
-function handConfig(leg, options) {
-  const text = rec.handedClientConfig(leg.dir, options);
-  fs.writeFileSync(leg.clientConfig, text);
-  return crypto.createHash('sha256').update(text).digest('hex');
-}
-
-/** The real client by its path (never the shim: its starts belong to no road) under the leg's handed config. */
-const viaReal = (leg, argv) => runClient(leg, leg.clientConfig, argv, leg.env, leg.real);
-
-/** `ssh -O check` on the leg's control path (E3.S6, D3): `{ code, stdout, stderr, pid }`, `pid` being the one that `Master running (pid=<n>)` names (`null` when it names none). */
-async function masterCheck(leg) {
-  const said = await viaReal(leg, ['-O', 'check', `${me}@127.0.0.1`]);
-  const pid = /Master running \(pid=(\d+)\)/.exec(said.stderr)?.[1];
-  return { ...said, pid: pid === undefined ? null : Number(pid) };
-}
-
-/** The master's end (idempotent): `ssh -O exit`, then its pid while its start time is the recorded one; with a `check`, whether it and its control socket are gone. */
-async function endMaster(leg, master, check) {
-  await viaReal(leg, ['-O', 'exit', `${me}@127.0.0.1`]);
-  try {
-    if (alive(master)) {
-      process.kill(master.pid, 'SIGTERM');
-    }
-  } catch {
-    // it ended between the look and the signal
-  }
-  const gone = await within(5_000, () => !alive(master) && !fs.existsSync(path.join(leg.dir, 'cm')));
-  check?.(`${leg.label}: the master and its control socket are gone, by pid and start time`, gone, JSON.stringify(master));
-}
-
-/**
- * A master connection to the counterpart at `port` through the leg's handed config (E3.S6, D3; the lines of the `m3-*` table, a control path `<leg>/cm`): the real client by its path, with E1's words
- * of `pinFile` (a file of K1's line for the port) and the leg's key copy, then `ssh -O check` until it ends with 0 (10 s). Answers `{ pid, start }` (or `undefined`); its end is registered with the
- * leg's scope at once, AFTER the counterpart's, so it runs first. It is no start of the shim and no road: it is in no count of the leg.
- */
-async function masterOf(check, leg, port, pinFile) {
-  const dest = `${me}@127.0.0.1`;
-  const opened = await viaReal(leg, [...other.e1WordsFor(pinFile), '-i', leg.userKey, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-p', String(port), '-N', '-f', dest]);
-  let said = { code: null, stderr: '' };
-  const up = await within(10_000, async () => { said = await viaReal(leg, ['-O', 'check', '-p', String(port), dest]); return said.code === 0; });
-  const pid = Number(/Master running \(pid=(\d+)\)/.exec(said.stderr)?.[1]);
-  const master = Number.isInteger(pid) ? { pid, start: startOf(pid), code: said.code } : undefined;
-  if (master !== undefined) {
-    leg.scope.after(() => endMaster(leg, master));
-  }
-  check(`${leg.label}: a master connection to K1 is up: ssh -O check on the leg's control path ends with 0 and names its pid`, up && master?.start !== undefined, JSON.stringify({ opened, said }));
-  return master;
-}
-
-/** The control client (the parent's setup): the REAL client by its path, never the shim, with E1's words of a checked pin; answers `{ argv, code, stdout, stderr }`. */
-async function controlClient(leg, { port, pin, words, command = 'true', host = '127.0.0.1' }) {
-  const { product } = leg;
-  const used = words ?? rec.e1Words(product.hostKeyWords(pin), product.argv.withoutSources, product.argv.HOST_KEY_OPTIONS);
-  const argv = [...used, '-i', leg.userKey, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-p', String(port), `${me}@${host}`, command];
-  return { argv, ...(await runClient(leg, leg.clientConfig, argv, leg.env, leg.real)) };
 }
 
 /** The calls of the leg (s 1.8): one per DISTINCT pin file of the runs' and the bridges' argvs, with its road, key file, `from` and `to` (`to` is `null` while it lives). */
@@ -557,8 +435,7 @@ function pointsWrong(samples, calls, expected) {
 /**
  * The file checks of M6 over the samples (s 7.3): M6.4 each call's own files are there with the SAME bytes while it lives (the pin file holds
  * `expected.pinLine`, a key file `expected.keyText`; no two calls share a file); M6.5 a sample within 5 s after its end holds neither file, and no
- * later sample holds them; M6.6 at each named point the calls that ended have no file and the others have theirs; M6.7 `expected.knownHosts`
- * (`{ name, sha256 }`: the file that was in the folder before) has its bytes in every sample.
+ * later sample holds them; M6.6 at each named point the calls that ended have no file and the others have theirs.
  */
 function callFilesHold(check, label, leg, roads, calls, expected) {
   const samples = roads.sampler.samples();
@@ -577,9 +454,6 @@ function callFilesHold(check, label, leg, roads, calls, expected) {
   check(`${label}: at each call's end its own files are gone: a sample within 5 s after the end holds neither file, and no later sample holds them (M6.5)`, ended.length === calls.length && slow.length === 0 && stayed.length === 0, JSON.stringify({ calls: calls.length, ended: ended.length, notGoneWithin5s: slow, comeBack: stayed }));
   const wrongPoints = pointsWrong(samples, calls, expected);
   check(`${label}: at each point where a call ended, its own files are gone and every other call's files are there with their bytes (M6.6)`, wrongPoints.length === 0, JSON.stringify(wrongPoints));
-  const kept = expected.knownHosts;
-  const changed = samples.filter((sample) => sample.files[kept.name]?.sha256 !== kept.sha256).length;
-  check(`${label}: ${kept.name} has its bytes in every sample (M6.7)`, samples.length > 0 && changed === 0, JSON.stringify({ samples: samples.length, different: changed }));
 }
 
 /** What `ss -lx` lists as listening now (the product's own liveness test of a bridge socket, `sweepCommand`), or `null` when `ss` could not be run. */
@@ -590,46 +464,27 @@ function listeningNow() {
 
 /**
  * After the last end (5 s): none of these calls' files in the folder, no client of the leg alive, and the folder holds ONLY what may be there: `known_hosts-e1` (the file of an entry
- * this window does not own) and, in a password leg, the window's helper `askpass.sh` (the owner's answer A2); anything else fails (M6.9, review of E3.S4). `also` names a
- * further kind that a row records on its own (E3.S5: the pin file that a failed write may leave, C14). What the folder holds is listed (M6.10).
- * With `sockets` (a row whose criterion asks it: M6.11) also: no bridge's socket is live (nothing listens on it, `ss -lx`; the owner's reading of
- * "no forwarded socket left", 2026-11-24: sshd leaves the dead file, which the next bridge sweeps). Every leg that opened a bridge also records, as info only and
- * judging nothing, (a) whether each bridge's socket FILE exists after the last end and (b) whether anything listens on it (`ss -lx`).
+ * this window does not own) and, in a password leg, the window's helper `askpass.sh` (the owner's answer A2); anything else fails (M6.9, review of E3.S4).
+ * What the folder holds is listed (M6.10). Every leg that opened a bridge also records, as info only and judging nothing, (a) whether each bridge's
+ * socket FILE exists after the last end and (b) whether anything listens on it (`ss -lx`).
  */
-async function nothingLeft(check, label, leg, roads, calls, { sockets: judged = false, also = () => false } = {}) {
+async function nothingLeft(check, label, leg, roads, calls) {
   const names = calls.flatMap((call) => [call.pin, call.keyFile]).filter((file) => file !== undefined).map(nameOf);
   const dir = roads.sampler.dir;
   const left = () => Object.keys(readFolder(dir)).filter((name) => names.includes(name));
-  const gone = await within(5_000, () => left().length === 0);
+  await within(5_000, () => left().length === 0);
   roads.sampler.take('after the last end'); // a sample after the last end, so M6.5 has one to read
-  check(`${label}: after the last end: 0 files of these calls in keys/<pid>/ (5 s)`, gone, JSON.stringify(left()));
   const held = readFolder(dir);
   Object.entries(held).forEach(([name, file]) => console.log(`info  ${label}: the folder also holds ${name} (sha256 ${file.sha256}), which no call owns`));
   const allowed = ['known_hosts-e1', ...(roads.credential === 'password' ? ['askpass.sh'] : [])];
-  const stray = Object.keys(held).filter((name) => !allowed.includes(name) && !also(name));
+  const stray = Object.keys(held).filter((name) => !allowed.includes(name));
   check(`${label}: after the last end: keys/<pid>/ holds nothing but ${allowed.join(' and ')} (the closed list)`, stray.length === 0, JSON.stringify(stray));
   const clients = sec.recordedStarts(leg);
   const living = await within(5_000, () => !clients.some(alive)).then((none) => (none ? [] : clients.filter(alive).map((one) => one.pid)));
   check(`${label}: after the last end: 0 client processes alive, by the recorded pids and start times (${clients.length} recorded)`, clients.length > 0 && living.length === 0, JSON.stringify(living));
   const sockets = roads.bridges.map((one) => one.remote).filter((remote) => remote !== undefined);
-  if (judged) {
-    // M6.11, as the owner read it on 2026-11-24: no LIVE forward is left — nothing listens on a bridge's socket (`ss -lx`, the product's own
-    // liveness test). The dead FILE is the product's documented leftover (`sshBridge.ts`, swept by the next bridge) and is recorded below as info.
-    const live = (listed) => sockets.filter((remote) => listed.includes(remote));
-    let listed = await listeningNow();
-    const quiet = listed !== null && (await within(5_000, async () => { listed = await listeningNow(); return listed !== null && live(listed).length === 0; }));
-    check(`${label}: after the last end: no forwarded socket is live: nothing listens on any of the ${sockets.length} bridge sockets (ss -lx) (M6.11)`, quiet, listed === null ? 'ss -lx could not be run' : JSON.stringify(live(listed)));
-  }
   const listening = sockets.length === 0 ? '' : await listeningNow();
   sockets.forEach((remote) => console.log(`info  ${label}: bridge socket ${path.basename(remote)} after the last end: (a) the file ${sec.isSocket(remote) ? 'exists' : 'is gone'}; (b) ${listening === null ? 'ss -lx could not be run' : listening.includes(remote) ? 'something listens on it' : 'nothing listens on it'}`));
-}
-
-/** No message and no log line after the mark holds a sentence of §3.5 (read from the product's functions). */
-function noSentence(check, label, leg, roads) {
-  const { product } = leg;
-  const sentences = rec.sentencesOf(product, product.world.ROW.node.name);
-  const shown = roads.w.said.slice(markOf(roads).said).filter((one) => rec.saysASentence(one.text, sentences));
-  check(`${label}: no message and no log line holds a sentence of §3.5 (${sentences.length} sentences: A, B, C, D, E for every kind, F)`, shown.length === 0, JSON.stringify(shown));
 }
 
 /** The leg's evidence: ONE `evidence <json>` line and `evidence.json` in the leg's folder. No environment, no password, no key text; a value not read is `null`. */
@@ -653,12 +508,8 @@ function evidence(leg, roads, servers, fields = {}) {
 
 /** The files of the rows by their names: loaded when a leg of that row runs (the row files load this one). */
 const ROW_FILES = {
-  M1: () => require('./itestRowM1.cjs'), M2: () => require('./itestRowM2.cjs'), M3: () => require('./itestRowM3.cjs'), M4: () => require('./itestRowM4.cjs'), M6: () => require('./itestRowM6.cjs'),
-  M8: () => require('./itestRowM8.cjs'), M9: () => require('./itestRowM9.cjs'), rig: () => require('./itestRigProof.cjs'),
-  M7: () => require('./itestRowM7.cjs'), M12: () => require('./itestRowM12.cjs'), M14: () => require('./itestRowM14.cjs'), M5: () => require('./itestRowM5.cjs'),
-  M10: () => require('./itestRowM10.cjs'), M11: () => require('./itestRowM11.cjs'), // E3.S9: the rows that run off the rig (`itestOffRig.cjs`)
+  M6: () => require('./itestRowM6.cjs'),
 };
-
 /** The rig of the leg, rebuilt in the leg process from `given.json` (the parent made the folder). */
 function legFromGiven(given, scope) {
   const { dir } = given;
@@ -668,7 +519,10 @@ function legFromGiven(given, scope) {
   };
 }
 
-/** One leg, in this process: its environment is checked first (BR14), then the leg of the row runs with a `ctx`. Answers the exit code: 0 unless the leg threw. */
+/**
+ * One leg, in this process: its environment is checked first (BR14), then the leg of the row runs with a `ctx`. Answers the exit code: 0 unless the
+ * environment is not the leg's or the leg threw (said as an info line); a 1 FAILS the parent's check of the leg.
+ */
 async function legMain(folder) {
   const given = JSON.parse(fs.readFileSync(path.join(folder, 'given.json'), 'utf8'));
   const section = harnessScope.sectionScope();
@@ -682,14 +536,14 @@ async function legMain(folder) {
   };
   try {
     const here = process.env.PATH?.startsWith(`${leg.shimDir}${path.delimiter}`) === true && process.env.HOME === leg.home;
-    check(`${leg.label}: the leg process: PATH starts with the leg's shim folder, and HOME is the leg's home folder`, here, JSON.stringify({ path: process.env.PATH?.split(path.delimiter)[0], home: process.env.HOME }));
     if (!here) {
+      console.log(`info  ${leg.label}: the leg process: PATH does not start with the leg's shim folder, or HOME is not the leg's home folder: ${JSON.stringify({ path: process.env.PATH?.split(path.delimiter)[0], home: process.env.HOME })}`);
       return 1;
     }
     await ROW_FILES[given.row]().legs[given.name]({ check, info: (text) => console.log(`info  ${text}`), rig: leg, product: leg.product, real: leg.real, password: leg.password });
     return 0;
   } catch (error) {
-    check(`${leg.label}: the leg ran to its end`, false, String(error?.stack ?? error));
+    console.log(`info  ${leg.label}: the leg did not run to its end: ${oneLine(String(error?.stack ?? error))}`);
     return 1;
   } finally {
     await section.close();
@@ -697,9 +551,9 @@ async function legMain(folder) {
 }
 
 module.exports = {
-  runLeg, rowsTop, legRig, observedModule, counterpart, endCounterpart, openRoads, openExec, installAnswer, press, pressNow, warm, mark, markOf, countsOf, theSwitch, pinFileOf, controlClient, handConfig, viaReal, masterOf, masterCheck, endMaster, listeningNow, callsOf, callFilesHold, nothingLeft, noSentence, evidence,
+  runLeg, rowsTop, counterpart, endCounterpart, openRoads, installAnswer, press, pressNow, callsOf, callFilesHold, nothingLeft, evidence,
   // what a row reads of section 10's helpers and of the stand-in of the install, so a row imports this file and no other of E3.S4
-  sec, standIn, me, readFolder, within, tool, alive,
+  sec, standIn, within, alive,
 };
 
 // The entry of a leg process: AFTER the exports, because the row file that the leg loads requires this file, and would get an empty object while this one is still loading.

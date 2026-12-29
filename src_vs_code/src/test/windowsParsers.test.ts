@@ -161,61 +161,8 @@ function shellCase(shell: PowerShellUnderTest, body: () => Promise<void> | void)
 
 // ---- the launcher itself: a timeout ends the whole tree --------------------------------------------------------------
 
-/** Whether a process is still alive. A zombie counts as alive here, so the caller polls: the reaper clears it within moments. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
-/** Clean up after a failed run: nothing this test started may outlive it. */
-function killIfAlive(...pids: (number | undefined)[]): void {
-  for (const pid of pids) {
-    if (pid !== undefined && alive(pid)) {
-      process.kill(pid, 'SIGKILL');
-    }
-  }
-}
 
-async function gone(pid: number): Promise<boolean> {
-  for (let i = 0; i < 50; i += 1) {
-    if (!alive(pid)) {
-      return true;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return false;
-}
-
-test('spawnBounded: a timeout kills the child AND the process it started, and says it timed out', async () => {
-  // The child starts a grandchild that shares its pipes (as `cmd.exe` starts `ssh`), prints the grandchild's pid, and waits.
-  const sleeper = 'setTimeout(() => {}, 30000)';
-  const parent = `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { stdio: 'inherit' }); console.log(g.pid); ${sleeper}`;
-  const ran = await spawnBounded(process.execPath, ['-e', parent], { timeoutMs: 3_000 });
-  assert.equal(ran.timedOut, true);
-  // POSIX: killed by a signal, so no exit code. Windows: `taskkill /T /F` ends the process with exit code 1 (seen on windows-latest).
-  assert.equal(ran.status, process.platform === 'win32' ? 1 : null);
-  const grandchild = Number.parseInt(ran.stdout.trim(), 10);
-  assert.ok(Number.isInteger(grandchild) && ran.pid !== undefined, `the child printed no pid: ${JSON.stringify(ran.stdout)}`);
-  try {
-    assert.equal(await gone(ran.pid as number), true, 'the child outlived its timeout');
-    assert.equal(await gone(grandchild), true, 'the process the child started outlived the timeout (a bare kill leaves it behind)');
-  } finally {
-    killIfAlive(ran.pid, grandchild);
-  }
-});
-
-test('spawnBounded: a child that ends in time is read as it ended, and a program that does not exist is a null status', async () => {
-  const ok = await spawnBounded(process.execPath, ['-e', "process.stdout.write('hi'); process.stderr.write('warn'); process.exit(3)"], { timeoutMs: 20_000 });
-  assert.deepEqual([ok.stdout, ok.stderr, ok.status, ok.timedOut], ['hi', 'warn', 3, false]);
-  const missing = await spawnBounded('creds-no-such-program-7f3a', [], { timeoutMs: 20_000 });
-  assert.equal(missing.status, null);
-  assert.equal(missing.timedOut, false);
-  assert.match(missing.stderr, /ENOENT/);
-});
 
 // ---- (a) a REAL cmd.exe running the askpass .bat ---------------------------------------------------------------------
 

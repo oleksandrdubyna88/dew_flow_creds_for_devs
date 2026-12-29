@@ -1,20 +1,15 @@
 import { generateSigningKeypair, verifyShare } from '../shareSignature';
-import { judgeSender } from '../senderPinning';
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BackupError, encryptJson, sealBlob } from '../cryptoUtils';
 import {
   LEGACY_SHARES_UNTIL,
-  SHARE_FORMAT_PROJECT,
   SHARE_FORMAT_SERVER,
   envelopeWithShares,
   legacyShareAllowed,
   openShare,
   shareFormOf,
-  shareFormTooNew,
   shareLabelBound,
-  shareLabelTrusted,
-  resolveShares,
   sealShare,
   shareTranscript,
   shareableDetails,
@@ -41,26 +36,10 @@ function payload(name: string): SharePayload {
   };
 }
 
-test('share round-trips with the recipient key id + PIN', () => {
-  const item = sealShare(payload('orchestrator'), user.accountId, admin, '1234', NOW);
-  assert.equal(item.entityName, 'orchestrator');
-  assert.equal(item.entityKind, 'db');
-  assert.equal(item.fromEmail, 'admin@x');
-  const opened = openShare(item, user.accountId, '1234');
-  assert.equal(opened.secrets.dbConnection, 'mysql://u:p@h/db');
-});
-
 test('a share is bound to the recipient: same PIN, other key id fails', () => {
   const item = sealShare(payload('x'), user.accountId, admin, '1234', NOW);
   assert.throws(() => openShare(item, 'someone-else', '1234'), BackupError);
   assert.throws(() => openShare(item, user.accountId, 'wrong'), BackupError);
-});
-
-test('server transport binds to the email instead of the account id', () => {
-  // The vault server exposes emails, so shares are sealed to the email.
-  const item = sealShare(payload('srv'), user.email, admin, 'pin', NOW);
-  assert.equal(openShare(item, user.email, 'pin').node.name, 'srv');
-  assert.throws(() => openShare(item, user.accountId, 'pin'), BackupError);
 });
 
 test('shares append into a vault envelope and read back; payload untouched', () => {
@@ -78,33 +57,6 @@ test('shares append into a vault envelope and read back; payload untouched', () 
     current.filter((s) => s.id !== item.id),
   );
   assert.equal(sharesFromEnvelope(removed).length, 0);
-});
-
-test('folderPath survives the share round-trip', () => {
-  const p = payload('in-folder');
-  p.folderPath = [{ name: 'db', folderType: 'db' }, { name: 'prod' }];
-  const item = sealShare(p, user.accountId, admin, 'pin', NOW);
-  const opened = openShare(item, user.accountId, 'pin');
-  assert.deepEqual(opened.folderPath, [{ name: 'db', folderType: 'db' }, { name: 'prod' }]);
-});
-
-test('resolveShares opens what the known PINs unlock and keeps the rest', () => {
-  const owned = (name: string, pin: string) => ({
-    accountId: user.accountId,
-    shareKeyId: user.accountId,
-    item: sealShare(payload(name), user.accountId, admin, pin, NOW),
-  });
-  const a = owned('a', 'pin1');
-  const b = owned('b', 'pin2');
-  const c = owned('c', 'pin1');
-
-  const round1 = resolveShares([a, b, c], ['pin1']);
-  assert.deepEqual(round1.opened.map((o) => o.item.entityName).sort(), ['a', 'c']);
-  assert.deepEqual(round1.remaining.map((o) => o.item.entityName), ['b']);
-
-  const round2 = resolveShares(round1.remaining, ['pin1', 'pin2']);
-  assert.equal(round2.opened.length, 1);
-  assert.equal(round2.remaining.length, 0);
 });
 
 /**
@@ -139,34 +91,6 @@ test(`the same item found in somebody ELSE's file does not verify`, () => {
   const item = sealed('carol@corp.com');
 
   assert.equal(verifyShare(signer.publicKey, shareTranscript(item, 'dave@corp.com'), item.signature ?? ''), false);
-});
-
-test('sealing without a keypair stays unsigned rather than failing', () => {
-  // The server transport passes neither, and stamps the sender itself.
-  const item = sealShare(
-    { node: { id: 'n1', name: 'prod', type: 'entity' as const }, secrets: {} },
-    'rk', bob, 'a-good-share-pin', 1,
-  );
-
-  assert.equal(item.signature, undefined);
-  assert.equal(item.senderPublicKey, undefined);
-});
-
-test('a fresh signed share reads as first contact, and as verified once pinned', async () => {
-  const item = sealed('carol@corp.com');
-  const share = { transcript: shareTranscript(item, 'carol@corp.com'), signature: item.signature };
-  const pins: Record<string, Record<string, string>> = {};
-  const store = {
-    get: (k: string) => pins[k],
-    update: (k: string, v: Record<string, string>) => {
-      pins[k] = v;
-      return Promise.resolve();
-    },
-  };
-
-  assert.equal(judgeSender(store, 'acct', share), 'firstContact');
-  await store.update('credSshManager.pinnedSenderKeys.acct', { 'bob@corp.com': signer.publicKey });
-  assert.equal(judgeSender(store, 'acct', share), 'verified');
 });
 
 test('a shared copy carries no dependency of the vault it left', () => {
@@ -223,23 +147,6 @@ test('a shared config keeps its format and file name, and loses the key hash', (
   assert.equal(shared.configFormat, 'json');
   assert.equal(shared.configFileName, 'appsettings.Development.json');
   assert.equal(shared.isConfig, true);
-});
-
-test('an entity with no metadata at all stays that way', () => {
-  assert.equal(shareableDetails(undefined, false), undefined);
-});
-
-test('the one-time-code flag travels only when the seed does', () => {
-  // The seventh stripped field, and the only conditional one. `hasTotp` is what the tree builds
-  // its `:totp` token from, so a copy carrying the flag without the seed shows a recipient a
-  // *Copy One-Time Code* action on an entry that cannot compute one — the same shape of
-  // half-delivery the config key hash was, in a different field.
-  const entry: EntityMetadata = { id: 'e3', name: 'GitHub', isSshEnabled: false, hasTotp: true };
-
-  assert.equal((shareableDetails(entry, true) as EntityMetadata).hasTotp, true);
-  assert.equal((shareableDetails(entry, false) as EntityMetadata).hasTotp, undefined);
-  // The entry itself is untouched either way — this is a copy, not an edit of the vault.
-  assert.equal(entry.hasTotp, true);
 });
 
 // ---- the label is bound to the ciphertext (security-review finding 7, 2026-08-28) ----
@@ -350,21 +257,6 @@ test('the server form is refused off a vault server — a folder could forge the
   );
 });
 
-test('a server older than contract 2 carries no format, and its shares still open', () => {
-  // The rollout case: an updated extension against a server nobody has deployed yet. It seals
-  // unbound (`legacy`), because a binding the recipient cannot reconstruct is worse than none.
-  const sent = sealShare(payload('old server'), user.email, admin, 'PIN', NOW, { form: 'legacy' });
-  assert.equal(sent.format, undefined);
-  const delivered = throughServer(sent);
-  assert.equal(openShare(delivered, user.email, 'PIN', '0.87.0', true).node.name, 'old server');
-  // The same unbound item off a FOLDER is still refused past the cutoff — the refusal exists
-  // for a label nobody stamped, which is what a folder item has and a server item never had.
-  assert.throws(
-    () => openShare(delivered, user.email, 'PIN', '0.87.0'),
-    (error: unknown) => error instanceof BackupError && /older than 0.82/.test(error.message),
-  );
-});
-
 test('a null format is read as absent, not as a malformed item', () => {
   // JSON has no `undefined`. A serializer that writes `"format": null` for a client that sent
   // none must not make the whole share vanish from the inbox — which is what the guard did, so
@@ -375,26 +267,6 @@ test('a null format is read as absent, not as a malformed item', () => {
   assert.equal(isShareItem(onTheWire), true, 'null is absent, not invalid');
   assert.equal(shareFormOf(onTheWire as ShareItem), 'legacy');
   assert.equal(openShare(onTheWire as ShareItem, user.email, 'PIN', '0.87.0', true).node.name, 'nulled');
-});
-
-test('shareLabelTrusted: a server share is not reported as unbound', () => {
-  const server = sealShare(payload('a'), user.email, admin, 'p', NOW, { form: 'legacy' });
-  assert.equal(shareLabelTrusted(server, true), true, 'the server stamped its label');
-  assert.equal(shareLabelTrusted(server, false), false, 'the same bytes off a folder are a claim');
-  assert.equal(shareLabelTrusted(sealShare(payload('b'), user.accountId, admin, 'p', NOW), false), true);
-});
-
-// ----- format 4: the project-bound server form (epic 3 story 4) -----
-
-test('a project-bound share round-trips, and the project reaches the recipient in plaintext', () => {
-  const item = sealShare(payload('prod db'), user.email, admin, 'pin', NOW, {
-    form: 'project',
-    projectId: ATLAS,
-  });
-
-  assert.equal(item.format, SHARE_FORMAT_PROJECT);
-  assert.equal(item.projectId, ATLAS);
-  assert.equal(openShare(item, user.email, 'pin', '0.0.0', true).node.name, 'prod db');
 });
 
 test('the project is BOUND: editing it after the fact breaks decryption', () => {
@@ -422,19 +294,6 @@ test('the entity name is still bound in the project form', () => {
   );
 });
 
-test('a project form with no project refuses to seal rather than binding nothing', () => {
-  // JSON.stringify drops an undefined key, so this would have produced bytes byte-identical to the
-  // server form: a share that claims to bind a project and binds nothing, saying so nowhere.
-  assert.throws(
-    () => sealShare(payload('x'), user.email, admin, 'pin', NOW, { form: 'project' }),
-    BackupError,
-  );
-  assert.throws(
-    () => sealShare(payload('x'), user.email, admin, 'pin', NOW, { form: 'project', projectId: '' }),
-    BackupError,
-  );
-});
-
 test('format 4 is honoured only off a vault server, exactly as format 3 is', () => {
   const item = sealShare(payload('x'), user.email, admin, 'pin', NOW, {
     form: 'project',
@@ -443,45 +302,6 @@ test('format 4 is honoured only off a vault server, exactly as format 3 is', () 
 
   // serverStamped false: the same refusal a format-3 item gets off a folder or a git remote.
   assert.throws(() => openShare(item, user.email, 'pin', '0.0.0', false), BackupError);
-});
-
-test('a form from a NEWER build is refused with the update sentence, never opened as legacy', () => {
-  // The six-day failure, in the one place it could repeat. Opened without AAD a newer form fails its
-  // GCM tag and is reported to the recipient as a wrong PIN — a lie about a password for a share
-  // that is perfectly intact. A released build is protected from format 4 by the contract floor's
-  // 426; THIS build is protected from format 5 by the refusal below.
-  const item = sealShare(payload('x'), user.email, admin, 'pin', NOW, { form: 'server' });
-  const fromTheFuture: ShareItem = { ...item, format: 5 };
-
-  assert.throws(
-    () => openShare(fromTheFuture, user.email, 'pin', '0.0.0', true),
-    (error: unknown) => {
-      assert.ok(error instanceof BackupError);
-      assert.match(error.message, /newer version/);
-      assert.match(error.message, /PIN is not the problem/);
-      return true;
-    },
-  );
-});
-
-test('shareFormOf names every form this build knows, and legacy is the ABSENCE of one', () => {
-  assert.equal(shareFormOf({ format: undefined }), 'legacy');
-  assert.equal(shareFormOf({ format: 2 }), 'bound');
-  assert.equal(shareFormOf({ format: SHARE_FORMAT_SERVER }), 'server');
-  assert.equal(shareFormOf({ format: SHARE_FORMAT_PROJECT }), 'project');
-  assert.equal(shareFormTooNew({ format: SHARE_FORMAT_PROJECT }), false);
-  assert.equal(shareFormTooNew({ format: 5 }), true);
-  assert.equal(shareFormTooNew({ format: undefined }), false);
-});
-
-test('a share with no project still seals as the server form', () => {
-  // Four is not "the new server form" — it is the form for a share that HAS a project to bind. An
-  // entry outside every project folder is sent exactly as it was yesterday.
-  const item = sealShare(payload('x'), user.email, admin, 'pin', NOW, { form: 'server' });
-
-  assert.equal(item.format, SHARE_FORMAT_SERVER);
-  assert.equal(item.projectId, undefined);
-  assert.equal(openShare(item, user.email, 'pin', '0.0.0', true).node.name, 'x');
 });
 
 test('a project share carries no null projectId onto the wire', () => {

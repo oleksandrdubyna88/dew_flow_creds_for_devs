@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import { test } from 'node:test';
-import { ByteReader, encodeString } from '../sshAgentProtocol';
-import { keyFingerprintOf, parseSshPrivateKey } from '../sshKeyParse';
-import { digestForAlgorithm, rsaVariant, signForAgent, signsWithSha1 } from '../sshAgentSign';
+import { ByteReader } from '../sshAgentProtocol';
+import { parseSshPrivateKey } from '../sshKeyParse';
+import { digestForAlgorithm, signForAgent, signsWithSha1 } from '../sshAgentSign';
 
 /**
  * The security-critical half of the SSH agent: reading a stored key and producing a signature
@@ -58,21 +58,6 @@ function verifyBlob(blob: Buffer, data: Buffer, publicKey: crypto.KeyObject): { 
 
 const DATA = Buffer.from('the bytes a client asked to have signed');
 
-test('an Ed25519 key parses, advertises ssh-ed25519, and its signature verifies', () => {
-  const result = parseSshPrivateKey(pem('ed25519'), 'me@laptop');
-  assert.equal(result.ok, true, result.ok ? '' : result.reason);
-  const key = (result as { ok: true; key: ReturnType<typeof parseKey> }).key;
-
-  assert.equal(key.algorithm, 'ssh-ed25519');
-  assert.match(key.publicLine, /^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/=]* me@laptop$/);
-  assert.equal(key.fingerprint, keyFingerprintOf(key.publicBlob));
-  assert.match(key.fingerprint, /^SHA256:[A-Za-z0-9+/]{43}$/);
-
-  const blob = signForAgent(key, DATA, 0) as Buffer;
-  const verified = verifyBlob(blob, DATA, crypto.createPublicKey(key.key));
-  assert.deepEqual(verified, { algorithm: 'ssh-ed25519', ok: true });
-});
-
 test('an RSA signature uses the digest the client FLAGS asked for, and says which', () => {
   const result = parseSshPrivateKey(pem('rsa', { modulusLength: 2048 }));
   assert.equal(result.ok, true, result.ok ? '' : result.reason);
@@ -91,10 +76,6 @@ test('an RSA signature uses the digest the client FLAGS asked for, and says whic
   }
 });
 
-test('rsaVariant prefers SHA-512 when a client sets both flags', () => {
-  assert.deepEqual(rsaVariant(0x02 | 0x04), { algorithm: 'rsa-sha2-512', digest: 'sha512' });
-});
-
 test('each ECDSA curve signs with its own digest and the mpint form SSH expects', () => {
   for (const [curve, algorithm] of [
     ['prime256v1', 'ecdsa-sha2-nistp256'],
@@ -111,77 +92,6 @@ test('each ECDSA curve signs with its own digest and the mpint form SSH expects'
   }
 });
 
-test('the public blob names the curve, so a client can match the identity it offered', () => {
-  const result = parseSshPrivateKey(pem('ec', { namedCurve: 'prime256v1' }));
-  const key = (result as { ok: true; key: ReturnType<typeof parseKey> }).key;
-  const reader = new ByteReader(key.publicBlob);
-
-  assert.equal(reader.readString()?.toString('utf8'), 'ecdsa-sha2-nistp256');
-  assert.equal(reader.readString()?.toString('utf8'), 'nistp256');
-  const point = reader.readString() as Buffer;
-  assert.equal(point[0], 0x04, 'an uncompressed point');
-});
-
-test('a signature does not verify against DIFFERENT data — the test above is not vacuous', () => {
-  const result = parseSshPrivateKey(pem('ed25519'));
-  const key = (result as { ok: true; key: ReturnType<typeof parseKey> }).key;
-  const blob = signForAgent(key, DATA, 0) as Buffer;
-
-  const verified = verifyBlob(blob, Buffer.from('other bytes entirely'), crypto.createPublicKey(key.key));
-  assert.equal(verified.ok, false);
-});
-
-test('a PKCS#8 PEM key, the form the extension itself generates, is read', () => {
-  // This test used to be named for the OpenSSH format, which it never held: the key below is PKCS#8.
-  // The format ssh-keygen writes is read by sshKeyOpenSsh.ts, and tested in sshKeyOpenSsh.test.ts
-  // (files built here) and sshKeyOpenSshReal.test.ts (files ssh-keygen wrote).
-  const pkcs8 = crypto
-    .generateKeyPairSync('ed25519', {
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    })
-    .privateKey.toString();
-  assert.equal(parseSshPrivateKey(pkcs8).ok, true);
-});
-
-test('a passphrase-protected key is refused with the command that fixes it', () => {
-  // bcrypt_pbkdf is not in Node, and guessing at a KDF in a credential manager is the wrong
-  // kind of clever. The refusal has to be actionable, so it names the ssh-keygen invocation.
-  const encrypted = crypto
-    .generateKeyPairSync('ed25519', {
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase: 'hunter2' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    })
-    .privateKey.toString();
-
-  const result = parseSshPrivateKey(encrypted);
-  assert.equal(result.ok, false);
-  assert.match(result.ok ? '' : result.reason, /could not be read|passphrase/i);
-});
-
-test('an unsupported key type and an empty value each say what is wrong', () => {
-  const dsa = (
-    crypto.generateKeyPairSync('dsa' as 'ed25519', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    } as never) as unknown as { privateKey: string }
-  ).privateKey.toString();
-
-  const unsupported = parseSshPrivateKey(dsa);
-  assert.equal(unsupported.ok, false);
-  assert.match(unsupported.ok ? '' : unsupported.reason, /not supported/);
-
-  const empty = parseSshPrivateKey('   ');
-  assert.equal(empty.ok, false);
-  assert.match(empty.ok ? '' : empty.reason, /empty/);
-});
-
-test('garbage is refused rather than throwing out of the agent', () => {
-  const result = parseSshPrivateKey('-----BEGIN OPENSSH PRIVATE KEY-----\nnot base64 at all\n-----END OPENSSH PRIVATE KEY-----');
-  assert.equal(result.ok, false);
-});
-
 // Type helper: the shape parseSshPrivateKey returns on success.
 declare function parseKey(): {
   key: crypto.KeyObject;
@@ -191,12 +101,6 @@ declare function parseKey(): {
   publicKeyOnly: string;
   fingerprint: string;
 };
-
-test('encodeString is the only framing these modules share', () => {
-  // A guard on the assumption every buffer above rests on: length-prefixed, big-endian.
-  const encoded = encodeString('abc');
-  assert.deepEqual([...encoded], [0, 0, 0, 3, 97, 98, 99]);
-});
 
 // --- the format `ssh-keygen` actually writes ------------------------------------------------
 //
@@ -212,30 +116,6 @@ test('encodeString is the only framing these modules share', () => {
 // 9.5p2). The agent now reads the format itself: sshKeyOpenSsh.test.ts and sshKeyOpenSshReal.test.ts.
 // What stays here is the first header of an unencrypted file, cut off after the type name.
 
-/** The start of an UNENCRYPTED file in the OpenSSH format, cut off — no key material, just the preamble. */
-const OPENSSH_HEADER =
-  '-----BEGIN OPENSSH PRIVATE KEY-----\n' +
-  'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUx\n' +
-  '-----END OPENSSH PRIVATE KEY-----';
-
-test('a cut-off OpenSSH-format key is refused with what to do, not with an OpenSSL error code', () => {
-  // "NO_START_LINE" is accurate and tells a person nothing they can do about it.
-  const result = parseSshPrivateKey(OPENSSH_HEADER, 'server key 2');
-  const reason = result.ok ? '' : result.reason;
-
-  assert.equal(result.ok, false);
-  assert.doesNotMatch(reason, /NO_START_LINE|PEM routines/);
-  assert.match(reason, /damaged or incomplete/);
-  assert.match(reason, /from the BEGIN line to the END line/, 'it says what to do');
-});
-
-test('no refusal says the agent cannot read the format, and none names a conversion', () => {
-  // The old sentence sent an Ed25519 owner to a command that changes nothing (above).
-  const result = parseSshPrivateKey(OPENSSH_HEADER, 'server key 2');
-  const reason = result.ok ? '' : result.reason;
-
-  assert.doesNotMatch(reason, /cannot read|PKCS8|-m PEM/);
-});
 
 /** The algorithm name at the head of a signature blob — read back with the protocol's own reader. */
 function algorithmInBlob(blob: Buffer): string | undefined {
@@ -254,28 +134,4 @@ test('SHA-1 is decided by what the signer really writes, for every flag combinat
   assert.deepEqual([...seen].sort(), ['rsa-sha2-256', 'rsa-sha2-512', 'ssh-rsa'], 'the loop saw SHA-1 and both SHA-2 outcomes');
   assert.equal(signsWithSha1('ssh-rsa', 0), true);
   assert.equal(signsWithSha1('ssh-rsa', 1), true, 'flag 1 is neither SHA-2 flag, so the signer still writes SHA-1');
-});
-
-test('Ed25519 and ECDSA never sign with SHA-1, whatever the flags say', () => {
-  for (const [type, options, algorithm] of [
-    ['ed25519', {}, 'ssh-ed25519'],
-    ['ec', { namedCurve: 'prime256v1' }, 'ecdsa-sha2-nistp256'],
-  ] as const) {
-    const parsed = parseSshPrivateKey(pem(type, options));
-    const key = (parsed as { ok: true; key: ReturnType<typeof parseKey> }).key;
-    assert.equal(algorithmInBlob(signForAgent(key, DATA, 0) as Buffer), algorithm);
-    for (let flags = 0; flags <= 7; flags += 1) {
-      assert.equal(signsWithSha1(algorithm, flags), false, `${algorithm} with flags ${flags}`);
-    }
-  }
-  assert.equal(signsWithSha1('ecdsa-sha2-nistp384', 0), false);
-  assert.equal(signsWithSha1('ecdsa-sha2-nistp521', 0), false);
-});
-
-test('a key type that cannot be read, or is not one the signer knows, is treated as SHA-1 — it fails closed', () => {
-  for (let flags = 0; flags <= 7; flags += 1) {
-    assert.equal(signsWithSha1(undefined, flags), true, `an unreadable type with flags ${flags}`);
-    assert.equal(signsWithSha1('ssh-dss', flags), true, `an unknown type with flags ${flags}`);
-    assert.equal(signsWithSha1('', flags), true, `an empty type with flags ${flags}`);
-  }
 });

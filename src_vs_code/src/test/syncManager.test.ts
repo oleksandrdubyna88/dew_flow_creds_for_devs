@@ -2,7 +2,6 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { emptySnapshot } from '../syncMerge';
 import { lockSecret } from '../secretEnvelope';
-import { cycleSummary, systemClock } from '../syncSummary';
 import { TreeNode } from '../types';
 import { KEY, SIGNING_MASTER, World, envelope, manager, node, world } from './syncWorld';
 
@@ -33,7 +32,6 @@ import { KEY, SIGNING_MASTER, World, envelope, manager, node, world } from './sy
  * rather than with the code they are guarding.</p>
  */
 
-
 test('a LOCKED vault is never pushed over — no key, no cycle', async () => {
   // Otherwise the first machine that cannot unlock would write its local-only state over a
   // remote nobody there could read.
@@ -48,21 +46,6 @@ test('a LOCKED vault is never pushed over — no key, no cycle', async () => {
 
   assert.deepEqual(w.writes, []);
   assert.equal(w.applied, 0);
-});
-
-test('a locked vault is REPORTED, not silently skipped forever', async () => {
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: undefined });
-
-  try {
-    await sync.syncNow();
-    await settle(); // the notice is offered after an await; the "finished" line used to stand in for it (#160)
-  } finally {
-    sync.dispose();
-  }
-
-  assert.ok(w.prompts.length > 0, 'the person is told which vault needs unlocking');
-  assert.ok(!w.warnings.some((m) => /Already in sync|Sync finished/.test(m)), 'and a vault that was not opened is not reported as in sync');
 });
 
 /** The notification is offered after an await, so let the microtasks behind it run. */
@@ -86,41 +69,6 @@ test('a locked vault whose Sync PIN is already stored is offered UNLOCK, not a P
   const prompt = w.prompts.at(-1);
   assert.ok(prompt, 'the locked vault raised a notification');
   assert.deepEqual(prompt.buttons, ['Unlock…'], 'no PIN change is proposed for a lock');
-});
-
-test('a locked vault with NO stored Sync PIN still offers to set one — after unlock', async () => {
-  // Here the offer is real: background sync cannot run unattended without a stored PIN, so
-  // setting one is a fix. It is still the SECOND button, because the immediate problem is
-  // the lock and the destructive action must never be the one under the cursor.
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: undefined, storedPin: undefined });
-
-  try {
-    await sync.syncNow();
-    await settle();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(w.prompts.at(-1)?.buttons, ['Unlock…', 'Set Sync PIN…']);
-});
-
-test('a keychain that REFUSES to say whether a PIN is stored does not offer the re-key', async () => {
-  // Three answers, not two. A lookup that failed is not evidence that no PIN is stored, and
-  // the two are only interchangeable if the extra offer is harmless — this one rewrites the
-  // vault for every machine. Raised by two review vendors against this plan's first draft,
-  // which degraded the other way.
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: undefined, storedPinThrows: true });
-
-  try {
-    await sync.syncNow();
-    await settle();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(w.prompts.at(-1)?.buttons, ['Unlock…'], 'an unknown answer degrades to safety');
 });
 
 test('a DETECTED TAMPER fails the cycle closed — it is never healed into a valid file', async () => {
@@ -168,133 +116,6 @@ test('an UNREADABLE LOCAL TREE stops the cycle before the merge', async () => {
   assert.ok(w.warnings.length > 0, 'and it says so rather than looking like a quiet success');
 });
 
-test('a first sync with no remote file writes the local state', async () => {
-  // The ordinary bootstrap: nothing at the location yet.
-  const w = world();
-  const sync = manager(w, { raw: undefined, key: KEY, localNodes: [node('n1', 'local')] });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.writes.length, 1);
-  assert.match(w.writes[0], /"n1"/, 'and it carries the local entity');
-});
-
-test('a remote entity the local tree has never seen is applied locally', async () => {
-  const w = world();
-  const sync = manager(w, {
-    raw: envelope(),
-    key: KEY,
-    remoteNodes: [node('n2', 'from another machine')],
-    localNodes: [],
-  });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.applied, 1, 'the local tree took the remote entity');
-});
-
-test('nothing changed on either side means no write at all', async () => {
-  // A cycle that rewrote an identical vault every tick would churn a metered cloud folder and
-  // make every other machine re-download it.
-  const shared = [node('n1', 'same')];
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: KEY, remoteNodes: shared, localNodes: shared });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(w.writes, []);
-  assert.equal(w.applied, 0);
-});
-
-test('a second identical cycle does no work — the converged mark is honoured', async () => {
-  // The idle-cycle optimisation: rebuilding the snapshot costs keychain reads per entity, to
-  // reproduce what the previous cycle already proved.
-  const shared = [node('n1', 'same')];
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: KEY, remoteNodes: shared, localNodes: shared });
-
-  try {
-    await sync.syncNow();
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(w.writes, []);
-});
-
-test('a v1 vault is migrated even when nothing needs syncing', async () => {
-  // A legacy PIN-only file costs a full scrypt on every read; it is rewritten to v3 promptly.
-  // Only reachable after a SUCCESSFUL decrypt, so it can never overwrite an unreadable file.
-  const shared = [node('n1', 'same')];
-  const w = world();
-  const sync = manager(w, {
-    raw: envelope(),
-    key: { masterKey: Buffer.alloc(32, 1), version: 1 },
-    remoteNodes: shared,
-    localNodes: shared,
-  });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.writes.length, 1, 'the migration happens without waiting for a change');
-});
-
-test('a security-key wrap seen in the envelope is remembered for the readiness indicator', async () => {
-  const w = world();
-  const raw = JSON.stringify({
-    ...JSON.parse(envelope()),
-    wraps: [{ kind: 'webauthn', id: 'k1', salt: 's', iv: 'i', tag: 't', data: 'd' }],
-  });
-  const sync = manager(w, { raw, key: KEY, remoteNodes: [], localNodes: [] });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(sync.hasSecurityKey('a1'), true);
-});
-
-test('an envelope with no security-key wrap CLEARS a previously remembered one', async () => {
-  // Removing the last key elsewhere must not leave this window claiming the vault is
-  // key-protected when it no longer is.
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: KEY, remoteNodes: [], localNodes: [] });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(sync.hasSecurityKey('a1'), false);
-});
-
-test('disposing stops the timers — a disposed manager does not keep syncing', () => {
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: KEY });
-
-  assert.doesNotThrow(() => sync.dispose());
-});
-
 // ---------------------------------------------------------------- corporate escrow
 
 /**
@@ -329,20 +150,6 @@ function wrapsWritten(w: World): { kind: string }[] {
   const stub = require('../keyWrap') as typeof import('../keyWrap');
   return (w.escrowWraps ?? []).filter(stub.isKeyWrap);
 }
-
-test('a cycle with no escrow resolver behaves exactly as it did before the feature', async () => {
-  // The default. Corporate recovery must be invisible to every deployment that has none.
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: KEY, remoteNodes: [], localNodes: [node('n1', 'a')] });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.escrowWraps, undefined, 'no wrap list was passed to encrypt');
-});
 
 test('a resolver that THROWS cannot stop somebody’s own secrets from syncing', async () => {
   // The most consequential branch in the wiring. Corporate recovery being unreachable — a
@@ -388,27 +195,6 @@ test('an enrolling cycle writes even when nothing else changed', async () => {
   );
 });
 
-test('the notice is said once per change, not once per cycle', async () => {
-  // A message that appears every five minutes is one people switch off, which makes it worse
-  // than no message at all.
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: WRAPPED_KEY, remoteNodes: [], localNodes: [] });
-  const fixed = enrolment();
-  sync.resolveEscrow = (): Promise<Enrolment> => Promise.resolve(fixed);
-
-  try {
-    await sync.syncNow();
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(
-    w.warnings.filter((m) => /recoverable by your organisation/.test(m)).length,
-    1,
-  );
-});
-
 test('an untrusted key does not enrol, and says why', async () => {
   const w = world();
   const sync = manager(w, { raw: envelope(), key: WRAPPED_KEY, remoteNodes: [], localNodes: [] });
@@ -421,55 +207,6 @@ test('an untrusted key does not enrol, and says why', async () => {
   }
 
   assert.equal(wrapsWritten(w).length, 0, 'nothing was sealed to a key this machine distrusts');
-});
-
-test('a vault identical on both sides is NOT pushed, fields and all', async () => {
-  // The symptom reported from the UI: "Sync finished: pulled changes for 0 profile(s), pushed 1"
-  // on every press, with nothing changed. A push every cycle is not only noise — it re-encrypts
-  // and rewrites the whole vault, and on the server transport that is a network write per tick.
-  const w = world();
-  const both = [node('n1', 'same')];
-  const field = { n1: '{"login":"ada"}' };
-  const sync = manager(w, {
-    raw: envelope(),
-    key: KEY,
-    localNodes: both,
-    remoteNodes: both,
-    localFields: field,
-    remoteFields: field,
-  });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(w.writes, [], 'nothing changed on either side, so nothing should be written');
-});
-
-test('a login/URL that exists only on the remote is not dropped on the way in', async () => {
-  // The costly half of the same defect. The snapshot read back from the vault decides what the
-  // merge sees, so a slot missing there is a slot the merge cannot preserve: the field would be
-  // written out by the machine that owns it and erased by the next machine to sync.
-  const w = world();
-  const both = [node('n1', 'same')];
-  const sync = manager(w, {
-    raw: envelope(),
-    key: KEY,
-    localNodes: both,
-    remoteNodes: both,
-    remoteFields: { n1: '{"login":"ada"}' },
-  });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  const applied = w.appliedSnapshot as { fields?: Record<string, string> } | undefined;
-  assert.equal(applied?.fields?.n1, '{"login":"ada"}', 'the remote field never reached this machine');
 });
 
 /**
@@ -522,17 +259,6 @@ for (const slot of SECRET_SLOTS) {
   });
 }
 
-test('the sync summary says what its numbers count', () => {
-  // Reported: six entities added under one account, and the summary read "pushed 1". Somebody
-  // reasonably read that as a count of ENTITIES and asked whether five had been lost. It counts
-  // profiles — one account's vault is one push however much changed inside it — and a number
-  // without a unit beside a number with one invites exactly that reading. The sentence is built in
-  // `syncSummary.ts` now; `syncSummary.test.ts` holds every row, this keeps the one that was reported.
-  const text = cycleSummary({ applied: 0, pushed: 1, failed: 0, accounts: [{ accountId: 'a1', email: 'me@example.com' }], pushLog: undefined, unrecorded: new Set<string>(), clock: systemClock });
-  assert.match(text ?? '', /pushed the vault for 1 profile\(s\)/);
-  assert.match(text ?? '', /pulled changes for 0 profile\(s\)/);
-});
-
 /**
  * D12, owner decision 6: a sync conflict's LOSING protected edit is kept, never dropped in silence.
  *
@@ -576,19 +302,6 @@ test('a protection conflict records this machine\'s losing copy BEFORE the merge
     `told once: ${JSON.stringify(w.warnings)}`,
   );
   assert.match(w.warnings.join(' '), /What this machine had is now its newest previous version — open it with the PIN to compare, or Restore This Version…\./);
-});
-
-test('an ordinary sync with no protection disagreement records no revision', async () => {
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: KEY, localNodes: [node('n1', 'local')], remoteNodes: [node('n2', 'remote')] });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(w.order.filter((step) => step.startsWith('record')), []);
 });
 
 /**

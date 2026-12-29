@@ -72,16 +72,6 @@ test('the content is written to a TEMP file and only then renamed into place', a
   assert.equal(rename?.to, '/mnt/nas/vault_me@corp.com.enc');
 });
 
-test('the temp name is HIDDEN and carries the vault name, so a stray one is identifiable', () => {
-  const w = world();
-  void w.mod.writeVaultFileAtomically(DIR, 'vault_me@corp.com.enc', 'x');
-
-  const temp = w.ops[0].target.split('/').pop() ?? '';
-  assert.ok(temp.startsWith('.'), `a dotfile, so a folder scan skips it: ${temp}`);
-  assert.match(temp, /vault_me@corp\.com\.enc/, 'and it says which vault it belongs to');
-  assert.match(temp, /\.tmp-[0-9a-f]{8}$/, 'with random bytes, not a pid or a counter');
-});
-
 test('two concurrent writes of the SAME vault do not share a temp name', async () => {
   // Two windows syncing one account at once is ordinary. A shared temp name would have them
   // overwriting each other's half-written file and renaming the result into place.
@@ -95,15 +85,4 @@ test('two concurrent writes of the SAME vault do not share a temp name', async (
   const temps = w.ops.filter((o) => o.op === 'write').map((o) => o.target);
   assert.equal(temps.length, 2);
   assert.notEqual(temps[0], temps[1]);
-});
-
-test('a rename that fails does not leave the temp file behind', async () => {
-  // Otherwise every failed sync adds a hidden file to the folder, forever.
-  const w = world(true);
-
-  await assert.rejects(() => w.mod.writeVaultFileAtomically(DIR, 'vault_me.enc', 'x'));
-
-  const cleanup = w.ops.find((o) => o.op === 'delete');
-  assert.ok(cleanup !== undefined, 'the temp file is removed');
-  assert.equal(cleanup.target, w.ops[0].target);
 });

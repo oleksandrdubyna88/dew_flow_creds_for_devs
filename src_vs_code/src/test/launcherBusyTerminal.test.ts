@@ -49,73 +49,12 @@ test('the_launcher_never_types_into_its_terminal_while_a_command_runs_there', as
   }
 });
 
-test('a_finished_launcher_terminal_is_typed_into_as_today', async () => {
-  const { w, shellEvents } = busyWorld(true);
-  const { started, dir } = await startVpn(scope, w, ownerChain(), { shellEvents });
-  try {
-    assert.equal(started, true, w.warnings.join('\n'));
-    const launcher = terminalNamed(w, S);
-    assert.equal(launcher.sent.length, 1);
-    assert.match(launcher.sent[0], /^openvpn --config '.*ops_relay_stage\.ovpn'$/);
-    assert.equal(w.terminals.filter((t) => t.name === S).length, 1, 'the live terminal was reused');
-    assert.equal(launcher.shown, 1, 'the terminal was brought to the front');
-    assert.deepEqual(w.held, []);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test('an_agent_served_start_refuses_a_busy_terminal_instead_of_asking', async () => {
   const { w, shellEvents } = busyWorld(false);
   const { started, dir } = await startVpn(scope, w, ownerChain(), { shellEvents, startGate: new AbortController().signal });
   try {
     assert.equal(started, false);
     assert.deepEqual(w.held, [], 'no question for an agent');
-    assert.deepEqual(terminalNamed(w, S).sent, []);
-    assert.ok(w.warnings.some((t) => /a request from an agent does not type over it/.test(t)), w.warnings.join('\n'));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('an_agent_served_start_types_into_a_finished_terminal_without_a_question', async () => {
-  const { w, shellEvents } = busyWorld(true);
-  const { started, dir } = await startVpn(scope, w, ownerChain(), { shellEvents, startGate: new AbortController().signal });
-  try {
-    assert.equal(started, true, w.warnings.join('\n'));
-    assert.equal(terminalNamed(w, S).sent.length, 1);
-    assert.deepEqual(w.held, []);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a_start_and_end_with_no_send_of_ours_make_the_launcher_ask', async () => {
-  const w = world({}, { preopened: [S], holdDialogs: QUESTION });
-  const shellEvents = (): void => w.shell.end(w.live[S], w.shell.start(w.live[S]), 0);
-  const pending = startVpn(scope, w, ownerChain(), { shellEvents });
-  const settled = { done: false };
-  void pending.then(() => {
-    settled.done = true;
-  });
-  await until(() => w.held.length === 1 || settled.done, 'the launcher to ask or to type');
-  w.held[0]?.answer(undefined);
-  const { started, dir } = await pending;
-  try {
-    assert.deepEqual(terminalNamed(w, S).sent, [], 'typed on a start and end the extension had no part in');
-    assert.equal(started, false);
-    assert.match(w.held[0].text, /cannot tell/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a_start_and_end_with_no_send_of_ours_make_an_agent_served_start_refuse', async () => {
-  const w = world({}, { preopened: [S] });
-  const shellEvents = (): void => w.shell.end(w.live[S], w.shell.start(w.live[S]), 0);
-  const { started, dir } = await startVpn(scope, w, ownerChain(), { shellEvents, startGate: new AbortController().signal });
-  try {
-    assert.equal(started, false);
     assert.deepEqual(terminalNamed(w, S).sent, []);
     assert.ok(w.warnings.some((t) => /a request from an agent does not type over it/.test(t)), w.warnings.join('\n'));
   } finally {

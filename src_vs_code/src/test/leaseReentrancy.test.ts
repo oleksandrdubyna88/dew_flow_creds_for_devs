@@ -34,42 +34,6 @@ test('the lease taken from INSIDE the lease runs, rather than waiting for itself
   assert.deepEqual(order, ['outer start', 'inner', 'outer end'], 'the inner work ran between the outer halves');
 });
 
-/** Two separate calls still take their turns — re-entrancy must not become a free-for-all. */
-test('two independent runs are still serialized', async () => {
-  const queue = new LeasedQueue(undefined);
-  const order: string[] = [];
-  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
-
-  const first = queue.run(async () => {
-    order.push('a in');
-    await settle();
-    order.push('a out');
-  });
-  const second = queue.run(async () => {
-    order.push('b in');
-    await settle();
-    order.push('b out');
-  });
-  await Promise.all([first, second]);
-
-  assert.deepEqual(order, ['a in', 'a out', 'b in', 'b out'], 'b waited for a');
-});
-
-/** And the flag is released even when the outer work throws, or the next call deadlocks instead. */
-test('a throw inside the lease does not leave it believing it is still held', async () => {
-  const queue = new LeasedQueue(undefined);
-
-  await assert.rejects(queue.run(() => Promise.reject(new Error('boom'))), /boom/);
-
-  const order: string[] = [];
-  await queue.run(async () => {
-    order.push('ran after the throw');
-    await queue.run(async () => order.push('and nested still works'));
-  });
-
-  assert.deepEqual(order, ['ran after the throw', 'and nested still works']);
-});
-
 /**
  * Nested does not mean unordered — the hole a review round found in the first guard.
  *

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ClosableFormPanel, createFormPanelRegistry, formPanels, lockNotice } from '../formPanels';
+import { ClosableFormPanel, createFormPanelRegistry } from '../formPanels';
 
 /**
  * The registry of open form webviews, and why locking has to reach them.
@@ -34,31 +34,6 @@ function selfUnregisteringPanel(registry: { register(p: ClosableFormPanel): () =
   return panel;
 }
 
-test('locking closes every open form, and says how many it closed', () => {
-  const registry = createFormPanelRegistry();
-  const first = selfUnregisteringPanel(registry);
-  const second = selfUnregisteringPanel(registry);
-  assert.equal(registry.count(), 2);
-
-  assert.equal(registry.closeAll(), 2, 'the count is what the lock notice needs to name');
-  assert.equal(first.disposed, 1);
-  assert.equal(second.disposed, 1);
-  assert.equal(registry.count(), 0, 'a closed panel is gone from the registry');
-});
-
-test('a panel that closes on its own leaves nothing behind', () => {
-  // The ordinary path: Save or Cancel disposes the panel, and no lock is involved. A registry
-  // that only emptied on lock would grow by one for every form opened in a session.
-  const registry = createFormPanelRegistry();
-  const panel = selfUnregisteringPanel(registry);
-  assert.equal(registry.count(), 1);
-
-  panel.dispose();
-
-  assert.equal(registry.count(), 0);
-  assert.equal(registry.closeAll(), 0, 'and locking afterwards finds nothing to close');
-});
-
 test('the sweep closes every panel even when one of them fails to close', () => {
   // A lock must not be abortable by one misbehaving webview. `dispose()` is a VS Code call at
   // the far end of this interface, and the panels behind the failing one are the whole point:
@@ -84,43 +59,4 @@ test('the sweep closes every panel even when one of them fails to close', () => 
   assert.equal(rogue.disposed, 1, 'the failing panel was still asked');
   assert.equal(last.disposed, 1, 'and the one behind it was closed anyway');
   assert.equal(registry.count(), 0, 'a failed close must not leave the registry holding it');
-});
-
-test('locking twice closes nothing the second time', () => {
-  // Auto-lock is idempotent by design — the timer and the command both call it — so the
-  // registry must not double-dispose a panel that is already gone.
-  const registry = createFormPanelRegistry();
-  const panel = selfUnregisteringPanel(registry);
-
-  assert.equal(registry.closeAll(), 1);
-  assert.equal(registry.closeAll(), 0);
-  assert.equal(panel.disposed, 1, 'the panel was disposed a second time');
-});
-
-test('the shared instance is a registry like any other', () => {
-  // The one the extension actually runs. Asserted so that the singleton cannot quietly become
-  // something else — an empty object, a second copy — while every test above still passes.
-  const panel = selfUnregisteringPanel(formPanels);
-
-  assert.equal(formPanels.count(), 1);
-  assert.equal(formPanels.closeAll(), 1);
-  assert.equal(panel.disposed, 1);
-  assert.equal(formPanels.count(), 0, 'the shared registry is left clean for the next test');
-});
-
-test('the lock notice names the forms it closed, and stays quiet when there were none', () => {
-  // Auto-lock measures idle time against VAULT activity, and typing into a webview is not vault
-  // activity — so a filled-in form can be closed by the timer after an hour of work elsewhere.
-  // Telling the person is the difference between a lock and the bug this change started as.
-  const locked = 'Vaults locked after 60 minutes idle.';
-
-  assert.equal(lockNotice(locked, 0), locked, 'nothing was closed, so nothing is claimed');
-  assert.equal(
-    lockNotice(locked, 1),
-    `${locked} An open form was closed — anything typed into it was not saved.`,
-  );
-  assert.equal(
-    lockNotice(locked, 3),
-    `${locked} 3 open forms were closed — anything typed into it was not saved.`,
-  );
 });

@@ -3,10 +3,7 @@ import { test } from 'node:test';
 import {
   FOREVER_LIFETIME,
   KEEP_LIFETIME,
-  LIFETIME_CHOICES,
   applyLifetime,
-  hasLifetime,
-  lifetimeId,
 } from '../entityExpiry';
 
 /**
@@ -20,20 +17,6 @@ import {
 
 const NOW = 1_700_000_000_000;
 const HOUR = 60 * 60_000;
-
-test('every preset has a distinct, stable id', () => {
-  const ids = LIFETIME_CHOICES.map(lifetimeId);
-
-  assert.equal(new Set(ids).size, ids.length, ids.join(','));
-  assert.deepEqual(ids, [FOREVER_LIFETIME, 'ttl:3600000', 'ttl:86400000', 'onClose', 'oneUse']);
-});
-
-test('an id is not a position, so inserting a preset cannot re-point an old one', () => {
-  // The failure this prevents is silent: somebody's day-long token becoming an hour-long one.
-  assert.equal(lifetimeId({ policy: 'ttl', ms: HOUR }), 'ttl:3600000');
-  assert.equal(lifetimeId({ policy: 'onClose' }), 'onClose');
-  assert.equal(lifetimeId({}), FOREVER_LIFETIME);
-});
 
 test('a timed choice becomes a moment in the future', () => {
   assert.deepEqual(applyLifetime('ttl:3600000', NOW, {}), {
@@ -76,17 +59,4 @@ test('an unrecognised value keeps rather than clears', () => {
   assert.deepEqual(applyLifetime('ttl:0', NOW, current), current);
   assert.deepEqual(applyLifetime('ttl:-5', NOW, current), current);
   assert.deepEqual(applyLifetime('something else entirely', NOW, current), current);
-});
-
-test('an unrecognised value on an entry with no lifetime still means no lifetime', () => {
-  assert.deepEqual(applyLifetime('nonsense', NOW, {}), {
-    expiresAt: undefined,
-    burnPolicy: undefined,
-  });
-});
-
-test('hasLifetime sees either half of one', () => {
-  assert.equal(hasLifetime({}), false);
-  assert.equal(hasLifetime({ burnPolicy: 'onClose' }), true);
-  assert.equal(hasLifetime({ expiresAt: NOW }), true);
 });

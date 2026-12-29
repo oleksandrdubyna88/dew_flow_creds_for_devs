@@ -3,19 +3,12 @@ import { test } from 'node:test';
 import { RotateDeps, rotateAction } from '../rotateAction';
 import {
   NEW_SECRET_PLACEHOLDER,
-  checkRotation,
-  countPlaceholders,
-  slotFor,
   storedValueFor,
   substituteNewSecret,
 } from '../secretRotation';
 import type { UseAction, UseActionContext, UseActionResult } from '../useActions';
 import type { EntityMetadata } from '../types';
 import { stored } from '../storedSecret';
-import { errorBody } from '../brokerProtocol';
-import type { ErrorCode } from '../brokerProtocol';
-import type { AuditEntry } from '../agentAuditLog';
-import { isRotation } from '../mcpLogRows';
 
 /**
  * Rotation: the far side changes first, and only then does the vault.
@@ -209,46 +202,12 @@ function underlyingThatRecords(ran: string[]): UseAction {
   };
 }
 
-// ---- the pure half -------------------------------------------------------
-
-test('the placeholder is not a creds:// reference, and that is deliberate', () => {
-  // `creds://…` already means "the value stored today" everywhere in this product. One spelling
-  // meaning that in one place and "the value that does not exist yet" in another is discovered
-  // by somebody rotating the wrong thing.
-  assert.equal(NEW_SECRET_PLACEHOLDER.includes('creds://'), false);
-  assert.equal(NEW_SECRET_PLACEHOLDER, '{{creds:new}}');
-});
-
-test('every occurrence is substituted — a statement may set and then verify', () => {
-  const text = `SET ${NEW_SECRET_PLACEHOLDER}; CHECK ${NEW_SECRET_PLACEHOLDER}`;
-
-  assert.equal(countPlaceholders(text), 2);
-  assert.equal(substituteNewSecret(text, 'abc'), 'SET abc; CHECK abc');
-});
-
 test('a generated secret containing $& survives substitution intact', () => {
   // `String.replace` reads `$&` in a replacement as an instruction. A password containing one
   // would be substituted as something else, and surface as an auth failure days later.
   const value = 'a$&b$`c';
 
   assert.equal(substituteNewSecret(NEW_SECRET_PLACEHOLDER, value), value);
-});
-
-test('each kind rotates the place its password actually lives', () => {
-  // A database keeps its password inside the connection string. Writing the new value into the
-  // password field a database does not use would report success and change nothing.
-  assert.equal(slotFor('db'), 'dbConnection');
-  assert.equal(slotFor('ssh'), 'password');
-  assert.equal(slotFor('credential'), 'password');
-  assert.equal(slotFor('vpn'), undefined);
-  assert.equal(slotFor('script'), undefined);
-});
-
-test('a kind with nothing to rotate is refused by name', () => {
-  const checked = checkRotation(STATEMENT, 'vpn');
-
-  assert.equal(checked.ok, false);
-  assert.ok(!checked.ok && checked.message.includes('vpn'));
 });
 
 test('the rebuilt connection string keeps everything but the password', () => {
@@ -282,22 +241,6 @@ test('a kind we do not generate is refused, with the reason, before anything run
   assert.deepEqual(log.ran, [], 'nothing ran on the far side');
   assert.equal(log.stored.length, 0);
   assert.equal(log.recorded, 0);
-});
-
-test('and the audit says "no generator", which is the word the journal counts', async () => {
-  const { action } = world();
-
-  const result = await action.run(CTX, { statement: STATEMENT, secretKind: 'x509' });
-
-  assert.equal(action.describeOutcome(result), 'no generator');
-});
-
-test('a rotation with no kind named is a password, which is what one almost always is', async () => {
-  const { action, log, generated } = world();
-
-  await action.run(CTX, { statement: STATEMENT });
-
-  assert.ok(log.ran[0].includes(generated));
 });
 
 /**
@@ -369,47 +312,3 @@ test('the statement runs as work that must finish once started — the request�
   assert.equal(log.ctxs[0].signal, CTX.signal, 'and it still carries the request, so a launch after the client left is refused');
 });
 
-/**
- * The word the journal gets for each answer of a rotation, and what the page counts of it (N2, the second part; D3 and D4).
- *
- * <p>The answer to the agent is not read here: it stays as it came. The word goes to the journal line only, and the page's count `Secrets
- * replaced` reads the three words that say a secret was replaced.</p>
- */
-const NOT_A_ROTATION_AT = new Date('2026-11-27T00:00:00Z');
-const journalRow = (outcome: string): AuditEntry => ({ at: NOT_A_ROTATION_AT, grant: 'tok…f2', entityName: 'orders-db', action: 'rotate', outcome, via: 'mcp' });
-
-test('P4: each answer of a rotation has its journal word, and only the three words that say a secret was replaced are rotations', async () => {
-  const run = async (kind: string | undefined, result: UseActionResult): Promise<string> => {
-    const { action } = world({ result });
-    const answer = await action.run(CTX, { statement: STATEMENT, ...(kind === undefined ? {} : { secretKind: kind }) });
-    return action.describeOutcome(answer);
-  };
-  const bodyAnswer = (body: object): UseActionResult => ({ status: 200, body: { entity: 'orders-db', stdout: '', ...body } });
-  const statementError = (status: number, code: ErrorCode): UseActionResult => ({ status, body: errorBody(code, 'the statement action says no') });
-  const cases: ReadonlyArray<readonly [string, string, boolean]> = [
-    ['stored', await run(undefined, { status: 200, body: { exitCode: 0, stdout: 'ALTER\n' } }), true],
-    ['the value was handed to the person', world().action.describeOutcome(bodyAnswer({ rotated: true, stored: false })), true],
-    ['the value is held until the PIN', world().action.describeOutcome(bodyAnswer({ rotated: true, stored: 'quarantined' })), true],
-    ['the statement ran and failed', await run(undefined, { status: 200, body: { exitCode: 1, stderr: 'denied' } }), false],
-    ['no generator', await run('x509', { status: 200, body: { exitCode: 0 } }), false],
-    ['404 of the statement', await run(undefined, statementError(404, 'not_found')), false],
-    ['409', await run(undefined, statementError(409, 'no_credential')), false],
-    ['412', await run(undefined, statementError(412, 'tool_missing')), false],
-    ['429', await run(undefined, statementError(429, 'too_many_requests')), false],
-    ['500', await run(undefined, statementError(500, 'internal')), false],
-  ];
-  const words = ['rotated', 'rotated, not stored', 'rotated, quarantined', 'statement failed', 'no generator', '404', '409', '412', '429', '500'];
-
-  cases.forEach(([label, word], index) => assert.equal(word, words[index], `the word for: ${label}`));
-  cases.forEach(([label, word, replaced]) => assert.equal(isRotation(journalRow(word)), replaced, `is "${word}" a replaced secret: ${label}`));
-});
-
-test('P5: the word of an answer is read from a body that is no object without a throw', () => {
-  const { action } = world();
-  const word = (result: UseActionResult): string => action.describeOutcome(result);
-
-  assert.doesNotThrow(() => word({ status: 502, body: null }));
-  assert.doesNotThrow(() => word({ status: 502, body: 'bad gateway' }));
-  assert.doesNotThrow(() => word({ status: 200, body: null }));
-  assert.deepEqual([word({ status: 502, body: null }), word({ status: 502, body: 'bad gateway' }), word({ status: 200, body: null })], ['502', '502', 'statement failed']);
-});

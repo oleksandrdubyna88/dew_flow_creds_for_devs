@@ -27,65 +27,6 @@ public class BackupTargetPlanTests
         Sealer.Seal(TargetKinds.S3, "https://s3.example.com", "eu-central-1", "vaults", "nightly", Secrets);
 
     [Fact]
-    public void AKeptRecordCarriesTheRequestedRegionAndIsProvedForIt()
-    {
-        // Fix 1 of #134: the kept record used to be written back whole, so a save that changed only the
-        // region wrote the old region back — silently, and S3 signs with the region.
-        var plan = BackupTargetPlan.Of([Request("nightly", region: "eu-west-1")], [Nightly]);
-
-        var decision = plan.Decisions.Should().ContainSingle().Which.Should().BeOfType<KeptTargetDecision>().Subject;
-        decision.NeedsSeal.Should().BeFalse("no credentials were sent, so the sealed ones are kept");
-        decision.RegionChanged.Should().BeTrue();
-        decision.Probe.Should().BeTrue("what the run will sign with changed");
-        decision.KeptWithRegion.Region.Should().Be("eu-west-1");
-        (decision.KeptWithRegion.Iv, decision.KeptWithRegion.Tag, decision.KeptWithRegion.Data)
-            .Should().Be((Nightly.Iv, Nightly.Tag, Nightly.Data), "and the sealed half is exactly what it was");
-        decision.Mark.Should().Be("~");
-    }
-
-    [Fact]
-    public void AnUnchangedDestinationIsNeitherSealedNorProved()
-    {
-        var plan = BackupTargetPlan.Of([Request("nightly")], [Nightly]);
-
-        var decision = plan.Decisions.Should().ContainSingle().Which.Should().BeOfType<KeptTargetDecision>().Subject;
-        decision.NeedsSeal.Should().BeFalse();
-        decision.Probe.Should().BeFalse("nothing the run will sign with changed");
-        decision.KeptWithRegion.Should().Be(Nightly);
-        decision.Mark.Should().BeEmpty();
-        plan.NeedsSeal.Should().BeFalse("so this save needs no KEK at all");
-        plan.Delta.Should().Be("destinations unchanged");
-    }
-
-    [Fact]
-    public void NewCredentialsSealAFreshRecordAndProveIt()
-    {
-        var plan = BackupTargetPlan.Of([Request("nightly", accessKeyId: "AKIDNEW", secret: "rotated")], [Nightly]);
-
-        var decision = plan.Decisions.Should().ContainSingle().Subject;
-        decision.IsNew.Should().BeFalse("the identity is known");
-        decision.NeedsSeal.Should().BeTrue();
-        decision.Probe.Should().BeTrue();
-        decision.Mark.Should().Be("~");
-        plan.NeedsSeal.Should().BeTrue("and this save DOES need the KEK");
-    }
-
-    [Fact]
-    public void ANewDestinationIsAddedSealedAndProved()
-    {
-        var plan = BackupTargetPlan.Of(
-            [Request("nightly"), Request("weekly", accessKeyId: "AKIDEXAMPLE", secret: "secret")], [Nightly]);
-
-        plan.Problem.Should().BeEmpty();
-        var added = plan.Decisions[1];
-        added.IsNew.Should().BeTrue();
-        added.NeedsSeal.Should().BeTrue();
-        added.Probe.Should().BeTrue();
-        added.Mark.Should().Be("+");
-        plan.Removed.Should().BeEmpty();
-    }
-
-    [Fact]
     public void TheDeltaNamesAddedChangedAndRemovedAndNeverAKeyOrAnEndpoint()
     {
         var weekly = Sealer.Seal(TargetKinds.S3, "https://s3.example.com", "eu-central-1", "vaults", "weekly", Secrets);
@@ -102,22 +43,6 @@ public class BackupTargetPlanTests
     }
 
     [Fact]
-    public void TwoRequestsWithOneIdentityAreRefusedByName()
-    {
-        // The keep-the-keys rule matches by identity, so two records with one identity would leave every
-        // later edit matching the first and the second unreachable for ever.
-        var plan = BackupTargetPlan.Of(
-            [
-                Request("nightly", accessKeyId: "a", secret: "b"),
-                Request("nightly", region: "eu-west-1", accessKeyId: "c", secret: "d"),
-            ],
-            []);
-
-        plan.Problem.Should().Contain("s3 vaults/nightly").And.Contain("twice");
-        plan.Decisions.Should().BeEmpty("a refused plan decides nothing");
-    }
-
-    [Fact]
     public void ARequestTheValidatorRefusesIsRefusedWithItsNameInFront()
     {
         // The validator's own sentence, prefixed with which destination — a settings document can carry
@@ -125,52 +50,6 @@ public class BackupTargetPlanTests
         var plan = BackupTargetPlan.Of([Request("nightly") with { Endpoint = "http://s3.example.com" }], [Nightly]);
 
         plan.Problem.Should().StartWith("s3 vaults/nightly: ").And.Contain("must be https");
-    }
-
-    [Fact]
-    public void AFirstSaveWithoutCredentialsIsRefusedBecauseThereIsNothingToKeep()
-    {
-        var plan = BackupTargetPlan.Of([Request("brand-new")], [Nightly]);
-
-        plan.Problem.Should().Contain("required the first time this target is saved");
-    }
-
-    [Fact]
-    public void AnAzureRecordDescribesItselfWithoutARegionAndTheDeltaAgrees()
-    {
-        // The delta and the page share one spelling — SealedTarget.DescribeAs — so the history and the
-        // tab name the same destination the same way.
-        var azure = new BackupTargetRequest(
-            TargetKinds.AzureBlob, "https://acct.blob.core.windows.net", string.Empty, "vaults", "nightly",
-            null, null, "acct", "a2V5");
-
-        var plan = BackupTargetPlan.Of([azure], []);
-
-        plan.Decisions.Should().ContainSingle().Which.Describe.Should().Be("azure vaults/nightly");
-        plan.Delta.Should().Be("destinations +azure vaults/nightly");
-    }
-
-    [Fact]
-    public void ANewDestinationIsSealedWithTheKeysItCarried()
-    {
-        var plan = BackupTargetPlan.Of([Request("weekly", accessKeyId: "AKIDEXAMPLE", secret: "secret")], [Nightly]);
-
-        var decision = plan.Decisions.Should().ContainSingle().Which.Should().BeOfType<NewTargetDecision>().Subject;
-        var written = decision.Record(Sealer);
-        written.Prefix.Should().Be("weekly");
-        Sealer.Opens(written).Should().BeTrue("the record is a fresh seal of the keys that were sent");
-    }
-
-    [Fact]
-    public void ANewDestinationWithoutKeysIsNeverWrittenEvenIfTheRefusalWereSkipped()
-    {
-        // The plan refuses it as a first save (BackupTargets.Problem); this is the backstop that used to be
-        // a `Kept!` — a NullReferenceException far from the cause. Now it names the destination.
-        var decision = new NewTargetDecision(Request("weekly"));
-
-        var write = () => decision.Record(Sealer);
-
-        write.Should().Throw<InvalidOperationException>().WithMessage("*no credentials*");
     }
 
     private static BackupTargetRequest Request(

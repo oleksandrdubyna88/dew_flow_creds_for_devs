@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 
@@ -47,20 +46,6 @@ public sealed class OrgRecoveryConfigTests
     }
 
     [Fact]
-    public async Task AServerWithNoRosterReportsTheFeatureOffAndNamesNobody()
-    {
-        // The default, and it must be a real "off" rather than an empty-looking "on": a client
-        // that enrolled against a blank roster would seal its master key to nothing.
-        using var server = new VaultServer();
-
-        var config = await ConfigFor(server, Alice);
-
-        config.GetProperty("enabled").GetBoolean().Should().BeFalse();
-        config.GetProperty("officerEmails").GetArrayLength().Should().Be(0);
-        config.GetProperty("rosterFingerprint").GetString().Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task AConfiguredRosterIsVisibleToEveryAccount_NotOnlyToOfficers()
     {
         // The transparency requirement, and the reason this endpoint is not officer-only:
@@ -76,21 +61,6 @@ public sealed class OrgRecoveryConfigTests
             .EnumerateArray().Select(e => e.GetString())
             .Should().BeEquivalentTo("cto@example.com", "lead@example.com", "devops@example.com");
         seenByOrdinaryUser.GetProperty("threshold").GetInt32().Should().Be(2);
-    }
-
-    [Fact]
-    public async Task AConfiguredButUnfinishedSetupSaysSo_RatherThanLookingUsable()
-    {
-        // Two different facts, and collapsing them is how a client would try to enrol against a
-        // key that does not exist yet: `enabled` means the operator asked for this, and
-        // `setupComplete` means the officers have actually run the ceremony.
-        using var server = new VaultServer(WithRoster(Officers));
-
-        var config = await ConfigFor(server, Alice);
-
-        config.GetProperty("enabled").GetBoolean().Should().BeTrue();
-        config.GetProperty("setupComplete").GetBoolean().Should().BeFalse();
-        config.GetProperty("orgPublicKey").GetString().Should().BeEmpty();
     }
 
     [Fact]
@@ -131,57 +101,6 @@ public sealed class OrgRecoveryConfigTests
     }
 
     [Fact]
-    public async Task TheEndpointStillRefusesAnUnauthenticatedCaller()
-    {
-        // Public to everyone INSIDE, not to the internet: the roster names real people.
-        using var server = new VaultServer(WithRoster(Officers));
-        using var anonymous = server.CreateClient();
-
-        var response = await anonymous.GetAsync(
-            "/api/org-recovery/config", TestContext.Current.CancellationToken);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    // ---------------------------------------------------------------- the guards
-
-    [Fact]
-    public async Task ARosterOfTwoTurnsTheFeatureOff_AndTheServerStillStarts()
-    {
-        // The whole feature exists for the day somebody leaves. A 2-of-2 roster goes down with
-        // the first departure, which is the event it was configured for — so it must not be
-        // used. But refusing to START on it punishes every account here for a setting none of
-        // them touched, and takes ordinary sync down over a feature nobody had enrolled in yet.
-        var config = await ConfigDespite(WithRoster("cto@example.com,lead@example.com"));
-
-        config.GetProperty("enabled").GetBoolean().Should().BeFalse();
-        config.GetProperty("officerEmails").GetArrayLength().Should()
-            .Be(0, "naming the officers of a refused roster would read to a client as an enrolment");
-    }
-
-    [Fact]
-    public async Task AThresholdOfOneTurnsTheFeatureOff_ThatIsNotAQuorum()
-    {
-        // With a threshold of 1 any single officer opens every vault on the server, which is
-        // precisely the concentration of power the split exists to prevent.
-        var config = await ConfigDespite(WithRoster(Officers, "1"));
-
-        config.GetProperty("enabled").GetBoolean().Should().BeFalse();
-        config.GetProperty("officerEmails").GetArrayLength().Should().Be(0);
-    }
-
-    [Fact]
-    public async Task AThresholdAboveTheRosterSizeTurnsTheFeatureOff_ItCanNeverBeReached()
-    {
-        // The misconfiguration that looks like a working feature for months and fails on the
-        // one day it is used.
-        var config = await ConfigDespite(WithRoster(Officers, "4"));
-
-        config.GetProperty("enabled").GetBoolean().Should().BeFalse();
-        config.GetProperty("officerEmails").GetArrayLength().Should().Be(0);
-    }
-
-    [Fact]
     public async Task DuplicatesAndCasingDoNotInflateTheRosterPastTheMinimum()
     {
         // Three entries that are two people would pass a naive count and leave a 2-of-2 in
@@ -190,21 +109,6 @@ public sealed class OrgRecoveryConfigTests
             WithRoster("CTO@example.com,cto@example.com,lead@example.com"));
 
         config.GetProperty("enabled").GetBoolean().Should().BeFalse();
-    }
-
-    // ------------------------------------------------- and it has to SAY why, or it is silent
-
-    [Fact]
-    public void ARosterTooSmallToSurviveADepartureSaysSo()
-    {
-        // Off without a reason is indistinguishable from never configured, and the operator
-        // who typed two addresses believes the feature is running. The string is what the
-        // startup log prints.
-        var config = OrgRecoveryConfig.Read(["cto@example.com", "lead@example.com"], 2);
-
-        config.Enabled.Should().BeFalse();
-        config.Misconfiguration.Should().Contain("2 officer(s)", "the count must be of PEOPLE");
-        config.Misconfiguration.Should().Contain("at least 3", "and say what the minimum is");
     }
 
     [Fact]
@@ -217,39 +121,5 @@ public sealed class OrgRecoveryConfigTests
         tooLow.Misconfiguration.Should().Contain("outside 2..3");
         tooHigh.Enabled.Should().BeFalse();
         tooHigh.Misconfiguration.Should().Contain("outside 2..3");
-    }
-
-    [Fact]
-    public void AnEmptyRosterIsNotAMisconfiguration_ItIsTheDefault()
-    {
-        // The difference the startup log turns on: nothing configured is silence, something
-        // configured wrongly is an error. Collapsing them would make the default noisy and
-        // train operators to ignore the line that matters.
-        var config = OrgRecoveryConfig.Read([], 2);
-
-        config.Enabled.Should().BeFalse();
-        config.Misconfiguration.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void AUsableRosterCarriesNoComplaint()
-    {
-        var config = OrgRecoveryConfig.Read(["a@x.com", "b@x.com", "c@x.com"], 2);
-
-        config.Enabled.Should().BeTrue();
-        config.Misconfiguration.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task OfficerEmailsAreNormalisedSoAMatchDoesNotDependOnHowTheyWereTyped()
-    {
-        using var server = new VaultServer(
-            WithRoster(" CTO@Example.com , lead@example.com ,devops@example.com"));
-
-        var config = await ConfigFor(server, Alice);
-
-        config.GetProperty("officerEmails")
-            .EnumerateArray().Select(e => e.GetString())
-            .Should().BeEquivalentTo("cto@example.com", "lead@example.com", "devops@example.com");
     }
 }

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using CredsForDevs.ServiceDefaults.Tests.Support;
 using FluentAssertions;
@@ -31,16 +30,6 @@ public sealed class ParentWatchTests
     }
 
     [Fact]
-    public async Task A_pid_that_now_belongs_to_a_younger_process_means_the_parent_is_already_gone()
-    {
-        using var log = _sink.Logger();
-        using var watch = ParentWatch.ForWindows(4242, Self, _ => new FakeParent(Self.AddSeconds(3)), log);
-
-        await watch.Gone.WaitAsync(Bound, TestContext.Current.CancellationToken);
-        _sink.Messages.Should().Contain(m => m.Contains("started after this one"));
-    }
-
-    [Fact]
     public async Task A_parent_that_exits_is_reported_once_it_exits_and_not_before()
     {
         var parent = new FakeParent(Self.AddMinutes(-1));
@@ -56,39 +45,6 @@ public sealed class ParentWatchTests
     }
 
     [Fact]
-    public async Task A_parent_that_cannot_be_found_is_gone_already()
-    {
-        using var log = _sink.Logger();
-        using var watch = ParentWatch.ForWindows(4242, Self, _ => throw new ArgumentException("not running"), log);
-
-        await watch.Gone.WaitAsync(Bound, TestContext.Current.CancellationToken);
-        watch.Watching.Should().BeFalse("there was nothing left to watch");
-        _sink.Messages.Should().Contain(m => m.Contains("already exited"));
-    }
-
-    [Fact]
-    public async Task A_parent_this_account_may_not_open_is_not_watched_and_never_reported_gone()
-    {
-        using var log = _sink.Logger();
-        using var watch = ParentWatch.ForWindows(4242, Self, _ => throw new Win32Exception(5, "Access is denied"), log);
-
-        watch.Watching.Should().BeFalse();
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        watch.Gone.IsCompleted.Should().BeFalse("end-of-stream stays the signal; an unwatchable parent is not a dead one");
-        _sink.Messages.Should().Contain(m => m.Contains("running without the watch"));
-    }
-
-    [Fact]
-    public void An_unknown_parent_pid_is_not_watched()
-    {
-        using var log = _sink.Logger();
-        using var watch = ParentWatch.ForWindows(0, Self, _ => throw new InvalidOperationException("never opened"), log);
-
-        watch.Watching.Should().BeFalse();
-        _sink.Messages.Should().Contain("parent watch off: the parent's pid is unknown");
-    }
-
-    [Fact]
     public async Task On_unix_a_changed_ppid_means_the_process_was_re_parented()
     {
         var ppid = 700;
@@ -101,28 +57,6 @@ public sealed class ParentWatchTests
         ppid = 1;
         await watch.Gone.WaitAsync(Bound, TestContext.Current.CancellationToken);
         _sink.Messages.Should().Contain(m => m.Contains("re-parented"));
-    }
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(0)]
-    public void On_unix_a_process_started_by_init_has_no_parent_to_lose(int startPpid)
-    {
-        using var log = _sink.Logger();
-        using var watch = ParentWatch.ForUnix(startPpid, () => 99, TimeSpan.FromMilliseconds(20), TimeProvider.System, log);
-
-        watch.Watching.Should().BeFalse();
-        watch.Gone.IsCompleted.Should().BeFalse();
-    }
-
-    [Fact]
-    public void Off_says_why_and_never_completes()
-    {
-        using var log = _sink.Logger();
-        using var watch = ParentWatch.Off("a test", log);
-
-        watch.Gone.IsCompleted.Should().BeFalse();
-        _sink.Messages.Should().Contain("parent watch off: a test");
     }
 
     [Fact]

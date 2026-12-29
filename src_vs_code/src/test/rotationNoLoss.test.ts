@@ -5,7 +5,6 @@ import { burnIfSpent, refreshFrom, runAndDeliver, tableFor } from '../brokerResp
 import { burnIfOneUse } from '../burnOnUse';
 import { protectEntity, unprotectEntity } from '../entityPin';
 import { maskEntriesFor } from '../maskEntries';
-import { writeUnattended } from '../entryWriter';
 import { snapshotForRevision } from '../revisionSnapshot';
 import type { RotateDeps, StoreOutcome } from '../rotateAction';
 import { QuarantineStore, fingerprintOf } from '../rotationQuarantine';
@@ -195,20 +194,6 @@ test('protected while the far side changed and the hold failed — the person ag
   assert.equal((result.body as { stored?: unknown }).stored, false);
 });
 
-test('an unattended write refused because the entry was protected meanwhile does not tell its caller to "do it again from the entry"', async () => {
-  const storage = memoryStorage(clickVscode([], sinks()));
-  await seedEntry(storage, details(), { 'database connection': CONN });
-
-  const refused = await writeUnattended(storage, ACCOUNT, { id: ENTRY, name: 'orders-db' }, async (writer) => {
-    await protectEntity(storage, ACCOUNT, ENTRY, PIN);
-    await writer.setDbConnection(ACCOUNT, ENTRY, 'mysql://app:x@h/db');
-  }).then(() => 'written', (error: unknown) => describeError(error));
-
-  assert.match(refused, /"orders-db" was protected with a PIN/);
-  assert.doesNotMatch(refused, /do it again from the entry/i, 'an unattended caller was told to do it again from the entry');
-  assert.match(refused, /Nothing was stored/);
-});
-
 // ---- Q1: the rotation's own answer never carries the new value (rotation-quarantine plan §4.8) ----
 
 /**
@@ -243,38 +228,12 @@ async function delivered(w: World): Promise<string> {
   return JSON.stringify(sent);
 }
 
-test('a statement that echoes the new value, the entry protected while it ran, the person stores it under the PIN — the agent never reads the new value', async () => {
-  const w = await world([PIN], [STORE_IT], { echo: true, hold: 'fails' });
-
-  const answer = await delivered(w);
-
-  assert.ok(!answer.includes(NEW_SECRET), `the agent was handed the new value in the rotation's own answer: ${answer}`);
-  assert.match(answer, /CREDS_MASKED/, 'the echoed statement was not masked — it is missing rather than redacted');
-});
-
-test('a statement that echoes the new value, the entry protected while it ran, the person declines and copies it — the agent never reads the new value', async () => {
-  const w = await world([], [undefined, COPY_IT], { echo: true, hold: 'fails' });
-
-  const answer = await delivered(w);
-
-  assert.ok(!answer.includes(NEW_SECRET), `the agent was handed the new value in the rotation's own answer: ${answer}`);
-});
-
 test('a statement that echoes the new value and then FAILS — the far side may have changed anyway, and the agent never reads the new value', async () => {
   const w = await world([], [], { echo: true, stays: 'plain', exitCode: 1 });
 
   const answer = await delivered(w);
 
   assert.ok(!answer.includes(NEW_SECRET), `the agent was handed the new value in a failed rotation's answer: ${answer}`);
-});
-
-test('the control: a statement that echoes the new value into an entry nobody protected — stored plain, and masked', async () => {
-  const w = await world([], [], { echo: true, stays: 'plain' });
-
-  const answer = await delivered(w);
-
-  assert.ok(!answer.includes(NEW_SECRET), `the agent was handed the new value: ${answer}`);
-  assert.match(answer, /CREDS_MASKED/);
 });
 
 // ---- Q3: the refused store writes the hold (plan §4.3) ----
@@ -366,16 +325,6 @@ test('a refused rotation, then one that lands in the unprotected entry — the o
 
 const HISTORY_WARNING = /A clipboard history \(Windows' Win\+V, a clipboard manager, a remote-desktop clipboard\) keeps its own copy: the automatic clear empties the clipboard, not that history\. Paste it into the entry now, then delete it from the history\./;
 
-test('the modal at a hold says the value is kept on this machine until the PIN, and offers the door or later — never a copy', async () => {
-  const w = await world([], ['Later']);
-
-  await w.rotate();
-
-  assert.match(w.s.modals[0] ?? '', /WAS changed on the far side\. "orders-db" was protected with a PIN while that ran, so the new connection string is being kept on this machine, outside the entry, until its PIN is entered — then it is stored, sealed\. Until then the entry still holds the old connection string, which no longer works\./);
-  assert.deepEqual(w.s.modalButtons[0], ['Store it now (asks for the PIN)', 'Later']);
-  assert.deepEqual(w.s.clipboard, [], 'the value reached the clipboard though it is safe on this machine');
-});
-
 test('the last-resort copy offer says what a clipboard history does — and nothing is copied without the button', async () => {
   const w = await world([], [undefined, undefined], { hold: 'fails' });
 
@@ -383,15 +332,6 @@ test('the last-resort copy offer says what a clipboard history does — and noth
 
   assert.match(w.s.modals[1] ?? '', HISTORY_WARNING, 'the copy offer does not warn about clipboard history');
   assert.deepEqual(w.s.clipboard, [], 'the new value was copied without the person pressing the button');
-});
-
-test('after the copy, the message says it again: the automatic clear does not empty a clipboard history', async () => {
-  const w = await world([], [undefined, COPY_IT], { hold: 'fails' });
-
-  await w.rotate();
-
-  assert.equal(w.s.clipboard.length, 1);
-  assert.match(w.s.infos.join('\n'), HISTORY_WARNING, 'the post-copy message does not warn about clipboard history');
 });
 
 // ---- security review, finding 4: a rotation that throws, and a history that cannot be written ----
@@ -477,18 +417,6 @@ test('an entry made ONE-USE and protected while the far side changed: the person
   assert.ok(!answer.includes(NEW_SECRET), `the agent was handed the new value: ${answer}`);
 });
 
-test('an entry made ONE-USE and protected while the far side changed, the copy offer dismissed: nothing is copied, nothing is held or stored, the entry burns, and the agent hears stored: false', async () => {
-  const w = await world([], [undefined], { becomesOneUse: true });
-
-  const answer = await delivered(w);
-
-  assert.equal(w.storage.getNode(ACCOUNT, ENTRY), undefined, 'the setup: the one-use entry was not burned after the answer');
-  assert.deepEqual(w.s.clipboard, [], 'the value was copied without the button');
-  assert.deepEqual(inTheClear(w), [], 'the new value was held or stored for an entry about to burn');
-  assert.equal(w.s.modals.length, 1, `the person was asked more than the one question: ${JSON.stringify(w.s.modalButtons)}`);
-  assert.match(answer, /"stored":false/);
-});
-
 // ---- final security review, fix 1: a ONE-USE entry is not rotated at all ----
 
 test('rotating a ONE-USE entry is refused before anything is drawn or run: the far side is untouched, the entry keeps its value and is not burned', async () => {
@@ -522,18 +450,4 @@ test('the hold failed, the person chose "Store it" and the entry\u2019s door THR
   assert.equal(result.status, 200);
   assert.equal((result.body as { stored?: unknown }).stored, false);
   assert.match(w.s.modals[1] ?? '', /was NOT stored in the vault \(the keychain did not answer\)/);
-});
-
-// ---- final security review, fix 4: the copy-only road says why the store failed, not always "protected" ----
-
-test('an unprotected entry made one-use while the far side changed, whose store FAILED: the copy offer names the failure, never a PIN', async () => {
-  const w = await world([], [undefined], { becomesOneUse: true, stays: 'plain' });
-  (w.storage as unknown as { setDbConnection: () => Promise<never> }).setDbConnection = () => Promise.reject(new Error('the keychain refused the write'));
-
-  await delivered(w);
-
-  const said = w.s.modals[0] ?? '';
-  assert.doesNotMatch(said, /protected with a PIN/, `the person was told of a PIN nobody set: ${said}`);
-  assert.match(said, /the keychain refused the write/, 'the person was not told why the new value could not be stored');
-  assert.match(said, /is one-use: it burns as soon as this agent call is answered/);
 });

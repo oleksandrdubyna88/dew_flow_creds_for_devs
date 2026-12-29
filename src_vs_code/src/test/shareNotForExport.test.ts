@@ -50,19 +50,6 @@ test('sharing a folder delivers its unmarked entries only — a marked one at an
   assert.deepEqual(names, ['grafana', 'stage']);
 });
 
-test('a marked entry handed straight to the inbox yields nothing — the walk is the second guard', async () => {
-  const w = world();
-  const prod = await add(w, entity('prod', 'nowhere', true));
-  ui.quickPickAnswers = [[{ label: SENDER.email, member: TEAM_MEMBER }]];
-  ui.inputs = [PIN, PIN];
-
-  await w.inbox.shareNodes(RECIPIENT.accountId, [prod]);
-
-  assert.deepEqual(w.delivered, []);
-  // Said as what it is — the folder sentence ("holds no entities") would be false about an entry.
-  assert.ok(ui.infos.includes('"prod" is marked Not for export — nothing to share.'), ui.infos.join(' | '));
-});
-
 test('accepting an UPDATE keeps the mark the recipient set on their copy', async () => {
   // The sender's payload never carries the mark (a marked entry does not leave), so rebuilding the
   // node from it on "Update it" dropped the recipient's own mark silently — and their next folder

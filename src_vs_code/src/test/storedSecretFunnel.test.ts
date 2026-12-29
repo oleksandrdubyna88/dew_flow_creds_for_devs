@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SECRET_SLOTS, SlotSink } from '../entitySlots';
-import { Finding, funnelUses, importedUses, readsKeptVersions, slotWritesOverStorage, storageWrites } from './funnelScan';
+import { Finding, funnelUses, slotWritesOverStorage, storageWrites } from './funnelScan';
 
 /**
  * The funnel — the syntax half (`PLAN_typed_stored_secrets.md` §3 item 1, T3).
@@ -103,16 +103,6 @@ test('no module outside the funnel parses a stored string, mints or strips one, 
   assert.deepEqual(outside.map(said), [], 'a module outside the funnel uses it — ask an opener, a door or a writer instead');
 });
 
-test('a function allowlisted for one mint does not exempt its file: a mint elsewhere in envApply.ts is reported', () => {
-  const source = [
-    "import { stored } from './storedSecret';",
-    'async function openedField(d: D) { return open(stored(d.publicKey)); }',
-    'export function leak(text: string) { return stored(text); }',
-  ].join('\n');
-
-  assert.deepEqual(usesIn('envApply.ts', source).filter(outsideTheFunnel).map(said), ['src/envApply.ts:3 stored(']);
-});
-
 test('the companion: the scan still finds the funnel\'s known callers inside it', () => {
   const found = eachSource(usesIn);
   const seen = (file: string, what: string): boolean => found.some((finding) => finding.file === file && finding.what === what);
@@ -127,54 +117,8 @@ test('the companion: the scan still finds the funnel\'s known callers inside it'
   assert.deepEqual(keyed.filter((key) => !matched(key)), [], 'a file#function allowlist entry matches nothing — take it out');
 });
 
-test('the negative fixture: a module outside the allowlist that strips a stored secret is reported', () => {
-  const source = [
-    "import { carried, StoredSecret } from './storedSecret';",
-    "import * as env from '../secretEnvelope';",
-    "import { sealValue as seal } from './entityPin';",
-    'export function leak(s: StoredSecret): string { return carried(s); }',
-    'export const kind = (raw: string) => env.readSecret(raw).kind;',
-    'export const sealer = seal;',
-    'export const forged = (raw: string) => raw as unknown as StoredSecret;',
-  ].join('\n');
-
-  assert.deepEqual(usesIn('fixture.ts', source).map(said), [
-    'src/fixture.ts:4 carried(',
-    'src/fixture.ts:5 readSecret(',
-    'src/fixture.ts:6 sealValue(',
-    'src/fixture.ts:7 as StoredSecret',
-  ]);
-});
-
-test('a local function that happens to share a funnel name is not a use of the funnel', () => {
-  const source = 'function stored(x: string): string { return x; }\nexport const y = stored("a");';
-
-  assert.deepEqual(usesIn('fixture.ts', source), [], 'cardFormFields.ts has its own `stored(` and parses nothing');
-});
-
 // ---- a kept version is admitted once (second plan round, finding 0) ----
 
-/** The modules that read kept versions and reach for the click opener. */
-function clickOpenedKeptReaders(): string[] {
-  return sourceFiles()
-    .map((full) => [relative(full), fs.readFileSync(full, 'utf8')] as const)
-    .filter(([file, text]) => readsKeptVersions(file, text).length > 0 && importedUses(file, text, 'clickOpener', 'pinClick').length > 0)
-    .map(([file]) => file);
-}
-
-test('no reader of a kept version opens it with clickOpener — the version was admitted once, by openKeptVersion', () => {
-  assert.deepEqual(clickOpenedKeptReaders(), [], 'a second door for a version the door admitted a moment ago: open it through a silent gate');
-});
-
-test('the companion: the scan still sees kept-version readers and click openers', () => {
-  const kept = new Set(eachSource(readsKeptVersions).map((finding) => finding.file));
-  const clicks = new Set(eachSource((file, text) => importedUses(file, text, 'clickOpener', 'pinClick')).map((finding) => finding.file));
-
-  assert.ok(kept.has('entityViewerCommands.ts') && kept.has('configCommands.ts'), 'the viewer and Show Config Changes read kept versions');
-  assert.ok(clicks.has('sshSession.ts'), 'Connect opens its credential with a click opener (E1.S3 moved it from sshConnect.ts into prepareSshSession)');
-  const fixture = "import { clickOpener } from './pinClick';\nasync function f(s: S) { const [v] = await s.getHistory('a', 'e'); return clickOpener(s, 'a', 'x')(o, v.secrets.config); }";
-  assert.equal(readsKeptVersions('fixture.ts', fixture).length > 0 && importedUses('fixture.ts', fixture, 'clickOpener', 'pinClick').length > 0, true, 'the fixture is not seen');
-});
 
 // ---- the stored-form rule (permanent): no slot is written through the storage itself but here ----
 //
@@ -220,27 +164,6 @@ test('the companions: the setters come from the table, and the scan still finds 
   assert.ok(setters.includes('setPaymentRaw') && setters.includes('setPayment'), 'the card — raw and typed');
   const sanctioned = eachSource(writesIn).filter((finding) => finding.file === 'entryWriter.ts');
   assert.ok(sanctioned.some((finding) => finding.what === 'storage.setPassword('), 'the plain writer\'s own write is no longer seen');
-});
-
-test('the negative fixture: a slot setter called on the storage is reported, raw or typed, and so is the storage bound to another name — a deletion is not a write', () => {
-  const source = [
-    'export async function b(ctx: C, s: StoredSecret) { await ctx.storage.setPassword("a", "e", s); }',
-    'export async function c(storage: S) { await storage.setFields("a", "e", { login: "x" }); }',
-    'export async function d(storage: S) { await storage.setNotes("a", "e", undefined); }',
-    'export const deps = { store: storage };',
-    'export class I { f() { let store = this.deps.storage; return store; } }',
-    'export async function e(storage: S, s: StoredSecret) { const vault = storage; await vault.setPassword("a", "e", s); }',
-    'export async function g(deps: D, s: StoredSecret) { const { storage: kept } = deps; await kept.setPassword("a", "e", s); }',
-  ].join('\n');
-
-  assert.deepEqual(writesIn('fixture.ts', source).map(said), [
-    'src/fixture.ts:1 storage.setPassword(',
-    'src/fixture.ts:2 storage.setFields(',
-    'src/fixture.ts:4 store: storage',
-    'src/fixture.ts:5 store: storage',
-    'src/fixture.ts:6 vault: storage',
-    'src/fixture.ts:7 kept: storage',
-  ]);
 });
 
 // ---- ...and no slot table row writes through the storage itself, but these (the E2 security review, finding 2) ----

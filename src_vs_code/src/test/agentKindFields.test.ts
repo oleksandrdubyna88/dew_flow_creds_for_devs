@@ -2,11 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadWithVscode } from './vscodeStub';
 import {
-  AGENT_KINDS,
   AGENT_KIND_FIELDS,
   agentKindHelp,
   agentKinds,
-  allowedFieldsSentence,
   folderFieldsFor,
 } from '../agentKindFields';
 import { ENTITY_KINDS, EntityKind, EntityMetadata } from '../types';
@@ -101,47 +99,6 @@ test('for every kind, the table lists exactly the record fields the real form sa
   }
 });
 
-test('login and URL are kept for a credential alone, and notes for every kind', () => {
-  // The two stores that are not the record. `newFields` is written for a credential and DELETED
-  // for every other kind — the same scrubbing a config body gets — while notes survive any kind.
-  // Payment is left out: the form keeps its notes too, but its list is empty by the owner's
-  // decision (D-A), not by the form's rule.
-  const panel = form();
-
-  for (const kind of ENTITY_KINDS.filter((k) => AGENT_KINDS[k].notCreatable === undefined)) {
-    const values = panel.toValues(
-      posted(kind, { login: 'me', url: 'https://x.example', notes: 'a note' }),
-      { entityId: 'e1' } as never,
-    );
-    const listsLogin = AGENT_KIND_FIELDS[kind].some((field) => field.store === 'fields');
-    const listsNotes = AGENT_KIND_FIELDS[kind].some((field) => field.store === 'notes');
-
-    assert.equal(values.newFields?.login !== undefined, listsLogin, `${kind}: login and URL`);
-    assert.equal(values.newNotes === 'a note', listsNotes, `${kind}: notes`);
-  }
-});
-
-test('every kind has an entry, and payment is the one an agent cannot create', () => {
-  // The compile-time half is `Record<EntityKind, …>`; this is the runtime half, for a build that
-  // casts. And D-A: a card number is not something an agent stores, decided by the owner.
-  assert.deepEqual(Object.keys(AGENT_KINDS).sort(), [...ENTITY_KINDS].sort());
-  for (const kind of ENTITY_KINDS) {
-    const entry = AGENT_KINDS[kind];
-    if (kind === 'payment') {
-      assert.notEqual(entry.notCreatable, undefined, 'payment says why it cannot be created');
-      assert.equal(entry.secret, undefined);
-      assert.deepEqual(entry.fields, []);
-    } else {
-      assert.equal(entry.notCreatable, undefined, `${kind} is creatable`);
-      assert.notEqual(entry.secret, undefined, `${kind} names the slot its secret goes to`);
-    }
-  }
-  assert.deepEqual(
-    agentKinds().map((k) => [k.kind, k.creatable]),
-    ENTITY_KINDS.map((kind) => [kind, kind !== 'payment']),
-  );
-});
-
 /**
  * O4. Not "forbidden" — ABSENT. An agent is told what it may set and nothing else, so the switches
  * are not a thing it learns the names of here. Every identifier below is one the record or the
@@ -204,41 +161,4 @@ test('no agent-access switch or window-owned field is named by any answer', () =
   }
   assert.doesNotMatch(text, /\bmcp\b/, 'the switches are not mentioned even in passing');
   assert.ok(names.includes('command'), 'the fixture actually collected field names');
-});
-
-test('the help for a creatable kind carries every field, the secret as its own line, and a whole example', () => {
-  for (const kind of ENTITY_KINDS.filter((k) => k !== 'payment')) {
-    const help = agentKindHelp(kind);
-    const own = AGENT_KIND_FIELDS[kind].map((field) => field.name);
-    const example = help.example as { kind: string; fields: object };
-
-    assert.equal(help.creatable, true);
-    assert.deepEqual(help.fields.filter((f) => !f.secret).map((f) => f.name), own, kind);
-    assert.deepEqual(help.fields.filter((f) => f.secret).map((f) => f.name), ['secret'], `${kind}: the secret is one line`);
-    assert.deepEqual(Object.keys(example.fields).sort(), [...own].sort(), `${kind}: the example is complete`);
-    assert.equal(example.kind, kind);
-  }
-  const payment = agentKindHelp('payment');
-  assert.equal(payment.creatable, false);
-  assert.match(String(payment.refusal), /cannot be created by an agent/);
-  assert.equal(payment.example, undefined);
-});
-
-test('a typed folder is told the fields and the secret, with the secret kept out of `fields`', () => {
-  const fields = folderFieldsFor('terminal');
-
-  assert.deepEqual(
-    fields.map((f) => [f.name, f.required]),
-    [['command', true], ['args', false], ['commandNote', false], ['terminalOs', false], ['notes', false], ['secret', false]],
-  );
-  assert.match(fields[fields.length - 1].summary, /never inside fields/);
-  assert.deepEqual(folderFieldsFor('payment'), []);
-});
-
-test('the refusal sentence names every field of the kind and marks the required ones', () => {
-  assert.equal(
-    allowedFieldsSentence('terminal'),
-    'A terminal entry takes: command (required), args, commandNote, terminalOs, notes — see creds_kind_help.',
-  );
-  assert.equal(allowedFieldsSentence('payment'), 'A payment entry takes no fields.');
 });

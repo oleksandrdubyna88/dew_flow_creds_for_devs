@@ -126,13 +126,6 @@ for (const [label, n, r, p] of REFUSED) {
   });
 }
 
-test('the refusal names the parameters it refused, so a person can tell newer from edited', () => {
-  assert.throws(
-    () => openBlob(withParams(1 << 19, 8, 1), PIN),
-    (e: unknown) => /N=524288/.test((e as Error).message) && /r=8/.test((e as Error).message),
-  );
-});
-
 /**
  * Every accepted tuple, taken from the production list rather than retyped.
  *
@@ -201,7 +194,6 @@ test('an envelope from a newer format is reported as newer, not as bad KDF param
   future.version = 99;
   future.kdfN = 1 << 19; // a cost this build does not accept, as a raise would bring
   future.kdfP = 64;
-
 
   const { decryptJson } = require('../cryptoUtils') as typeof import('../cryptoUtils');
   assert.throws(

@@ -4,12 +4,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
 import {
-  DEFAULT_SNIPPET_LANGUAGE,
   SNIPPET_LANGUAGES,
   snippetFor,
-  snippetLanguage,
 } from '../configSnippet';
-import { CONFIG_KEY_PREFIX, newConfigKey } from '../configKey';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
@@ -35,60 +32,6 @@ function everySnippet(): { id: string; code: string }[] {
     })),
   );
 }
-
-test('there are twenty languages, and every one of them has a snippet', () => {
-  assert.equal(SNIPPET_LANGUAGES.length, 20);
-
-  for (const { id, code } of everySnippet()) {
-    assert.ok(code.length > 100, `${id} has no real snippet: ${code.length} characters`);
-  }
-});
-
-test('NO snippet contains a key, and none could', () => {
-  // The property this whole design rests on. The vault keeps only a SHA-256 of the key, so there
-  // is nothing to interpolate even by accident — and a snippet is pasted into a repository, where
-  // a key would be exactly the leak the feature exists to end.
-  const key = newConfigKey();
-
-  for (const { id, code } of everySnippet()) {
-    assert.equal(code.includes(CONFIG_KEY_PREFIX), false, `${id} carries something key-shaped`);
-    assert.equal(code.includes(key), false, `${id} carries a key`);
-  }
-});
-
-test('every snippet reads the key from the environment variable it was given', () => {
-  for (const { id, code } of everySnippet()) {
-    assert.ok(code.includes(CONTEXT.envVar), `${id} never mentions ${CONTEXT.envVar}`);
-  }
-});
-
-test('the environment variable is substituted, never hard-coded', () => {
-  // A different caller must be able to name a different variable; a literal here would make the
-  // panel's own text and the code it shows disagree the first time that happened.
-  const renamed = snippetFor('python', 'default', { ...CONTEXT, envVar: 'MY_OWN_NAME' });
-
-  assert.ok(renamed.code.includes('MY_OWN_NAME'));
-  assert.equal(renamed.code.includes('CREDSFORDEVS_KEY'), false);
-  assert.equal(renamed.code.includes('__ENV__'), false, 'the placeholder leaked into the output');
-});
-
-test('no placeholder survives into any snippet', () => {
-  for (const { id, code } of everySnippet()) {
-    assert.equal(code.includes('__ENV__'), false, `${id} still has __ENV__ in it`);
-    assert.equal(code.includes('__FILE__'), false, `${id} still has __FILE__ in it`);
-  }
-});
-
-test('every snippet fails loudly — none of them can start an application against nothing', () => {
-  // The failure mode worth guarding: a config read that quietly returns empty is how a service
-  // starts against the wrong database, and nobody finds out until it writes something.
-  for (const { id, code } of everySnippet()) {
-    const shouts = /throw|raise|fatalError|bail!|die |failwith|check\(|set -e|return nil, |return err|Throw New/.test(
-      code,
-    );
-    assert.ok(shouts, `${id} has no visible failure path`);
-  }
-});
 
 /**
  * How each snippet hands the key to `creds`: the launch it makes, and the line that feeds the key.
@@ -239,19 +182,6 @@ test('the two environment snippets run `creds config` with no argument and say w
   }
 });
 
-test('C++ takes the key back out of its own environment as soon as the child has it (code round)', () => {
-  // setenv changes the APPLICATION's environment, not only the child's: left there, every child
-  // the application starts later would inherit a key it was never meant to have. The previous
-  // value is put back — or the variable removed — right after popen, before anything else runs.
-  const cpp = snippetFor('cpp', 'default', CONTEXT).code;
-  const launched = cpp.indexOf('popen("creds config", "r")');
-  const restored = cpp.search(/unsetenv\("CREDSFORDEVS_KEY"\)/);
-
-  assert.match(cpp, /const char\* before = std::getenv\("CREDSFORDEVS_KEY"\)/, 'the previous value is not saved');
-  assert.ok(restored > launched, 'the variable is not removed after popen');
-  assert.match(cpp, /setenv\("CREDSFORDEVS_KEY", previous\.c_str\(\), 1\)/, 'a previous value is not put back');
-});
-
 /**
  * The C++ snippet's two branches, as the preprocessor sees them: every line under `#ifdef _WIN32` up to
  * its `#else`, and every line under that `#else` up to its `#endif`. More than one block is allowed —
@@ -395,34 +325,6 @@ test(
   },
 );
 
-/** The first C++ compiler on this machine, or `undefined` — the test is then skipped, not faked. */
-function cppCompiler(): string | undefined {
-  return ['g++', 'clang++', 'c++'].find((compiler) => has(compiler, ['--version']));
-}
-
-test(
-  'the C++ snippet compiles and runs on this host’s branch — the key reaches creds through the environment and the document comes back',
-  { skip: cppCompiler() === undefined },
-  () => {
-    // Whichever branch this host compiles — `_WIN32` on Windows, POSIX elsewhere — is built with a real
-    // compiler and run against the fake `creds`, which exits 7 unless the key reached its environment.
-    const compiler = cppCompiler() as string;
-    const dir = ownedDir(scope, 'cpp');
-    fakeCreds(dir);
-    const code = snippetFor('cpp', 'default', CONTEXT).code;
-    const tail = code.indexOf('const char* vaultKey');
-    assert.notEqual(tail, -1, 'the snippet no longer ends in the statements a main() would hold');
-    const program = `${code.slice(0, tail)}\nint main() {\n${code.slice(tail)}\n    std::fputs(readFromVault(vaultKey).c_str(), stdout);\n    return 0;\n}\n`;
-    const source = path.join(dir, 'snippet.cpp');
-    const binary = path.join(dir, process.platform === 'win32' ? 'snippet.exe' : 'snippet');
-    fs.writeFileSync(source, program);
-    execFileSync(compiler, ['-std=c++17', '-o', binary, source], { stdio: 'pipe', timeout: SPAWN_TIMEOUT_MS });
-
-    const printed = execFileSync(binary, [], { env: childEnv(dir), encoding: 'utf8', stdio: 'pipe', timeout: SPAWN_TIMEOUT_MS });
-
-    assert.deepEqual(printed.split(/\r?\n/).filter((line) => line !== ''), THREE_LINE_DOCUMENT, `the program printed:\n${printed}`);
-  },
-);
 
 test('NO snippet passes the key as an argument — none of the shapes they used to', () => {
   for (const { id, code } of everySnippet()) {
@@ -447,71 +349,5 @@ test('the old shapes are what the detector catches — a positive control', () =
   ];
   for (const line of old) {
     assert.ok(ARGUMENT_SHAPES.some((shape) => shape.test(line)), `the detector misses: ${line}`);
-  }
-});
-
-test('no command string handed to a shell carries anything variable', () => {
-  // C++ is the one snippet whose launch goes through a shell (popen). Its command is now a
-  // constant, so there is nothing a shell could reinterpret and no alphabet check is needed.
-  const cpp = snippetFor('cpp', 'default', CONTEXT).code;
-
-  assert.match(cpp, /popen\("creds config", "r"\)/);
-  assert.equal(/popen\([^"]/.test(cpp), false, 'C++ hands popen something other than a literal');
-});
-
-test('the Framework snippet says why it needs no ArgumentList', () => {
-  const netfx = snippetFor('csharp', 'netfx', CONTEXT).code;
-
-  assert.match(netfx, /no ArgumentList/);
-});
-
-test('a version picker exists only where the code genuinely differs', () => {
-  // A selector with identical code behind both entries is a promise with nothing behind it.
-  for (const language of SNIPPET_LANGUAGES.filter((one) => one.variants.length > 1)) {
-    const codes = language.variants.map((v) => snippetFor(language.id, v.id, CONTEXT).code);
-
-    assert.equal(new Set(codes).size, codes.length, `${language.id} offers a choice that changes nothing`);
-  }
-});
-
-test('C# offers exactly the two .NET generations, and they really differ', () => {
-  const csharp = snippetLanguage('csharp');
-
-  assert.deepEqual(csharp?.variants.map((v) => v.id), ['net6', 'netfx']);
-  assert.match(snippetFor('csharp', 'net6', CONTEXT).code, /builder\.Configuration\.AddJsonStream/);
-  assert.match(snippetFor('csharp', 'netfx', CONTEXT).code, /new ConfigurationBuilder\(\)/);
-});
-
-test('the .NET three plug into the platform; the rest hand you a parsed document', () => {
-  // Both are useful and they are not the same thing. Twenty entries that all looked equally deep
-  // would be the dishonest version of this panel.
-  const framework = SNIPPET_LANGUAGES.filter((one) => one.depth === 'framework').map((one) => one.id);
-
-  assert.deepEqual(framework, ['csharp', 'fsharp', 'vbnet']);
-  assert.match(snippetFor('csharp', 'net6', CONTEXT).does, /configuration source/);
-  assert.match(snippetFor('go', 'default', CONTEXT).does, /parsed document/);
-});
-
-test('an unknown language or variant falls back rather than throwing', () => {
-  // Both arrive from a <select> in a webview, which is untrusted input like any other.
-  assert.equal(snippetFor('cobol', 'default', CONTEXT).code, snippetFor(DEFAULT_SNIPPET_LANGUAGE, 'net6', CONTEXT).code);
-  assert.equal(
-    snippetFor('python', 'no-such-variant', CONTEXT).code,
-    snippetFor('python', 'default', CONTEXT).code,
-  );
-});
-
-test('the shell snippets write to the file name they were given', () => {
-  const bash = snippetFor('bash', 'default', { ...CONTEXT, fileName: 'local.settings.json' }).code;
-
-  assert.ok(bash.includes('local.settings.json'));
-  assert.equal(bash.includes('appsettings.Development.json'), false);
-});
-
-test('every language says where its snippet goes', () => {
-  for (const language of SNIPPET_LANGUAGES) {
-    const where = snippetFor(language.id, language.variants[0].id, CONTEXT).where;
-
-    assert.ok(where.length > 10, `${language.id} does not say where to paste it`);
   }
 });

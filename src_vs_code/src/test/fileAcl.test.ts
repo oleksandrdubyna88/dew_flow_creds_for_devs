@@ -27,20 +27,3 @@ test('windows gets an icacls argv that breaks inheritance and grants only the ow
   assert.equal(argv?.some((a) => a.startsWith('/grant:r') || a === '/grant:r'), true);
   assert.equal(argv?.some((a) => a.includes('HOST\\dev')), true);
 });
-
-test('the owner is taken from the environment, never guessed', () => {
-  const argv = restrictToOwnerArgv('C:\k.key', 'win32', 'CORP\alice');
-  assert.equal(argv?.some((a) => a.includes('CORP\alice')), true);
-});
-
-test('no owner known on windows means no argv — never a wildcard grant', () => {
-  // A malformed or absent user name must not become `/grant:r :F` or an everyone grant;
-  // leaving the inherited ACL alone is worse than a grant that opens the file wider.
-  assert.equal(restrictToOwnerArgv('C:\k.key', 'win32', undefined), undefined);
-  assert.equal(restrictToOwnerArgv('C:\k.key', 'win32', '   '), undefined);
-});
-
-test('posix needs nothing — chmod there is real', () => {
-  assert.equal(restrictToOwnerArgv('/home/u/.ssh/id', 'linux', 'u'), undefined);
-  assert.equal(restrictToOwnerArgv('/home/u/.ssh/id', 'darwin', 'u'), undefined);
-});

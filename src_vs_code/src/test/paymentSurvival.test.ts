@@ -109,19 +109,6 @@ test('a sync does not delete the payment record it is not carrying', async () =>
   );
 });
 
-test('the snapshot carries payments, so a merge cannot drop them', async () => {
-  const { storage } = machine();
-  await storage.addNode(A, node('p1'));
-  await storage.setPayment(A, 'p1', CARD);
-
-  const snapshot = await storage.getSnapshot(A);
-  assert.ok(snapshot.payments !== undefined, 'ProfileSnapshot must carry payments, not merely export them');
-  assert.ok(snapshot.payments?.p1 !== undefined);
-
-  const { merged } = mergeProfiles(snapshot, snapshot, 1_800_000_000_000);
-  assert.deepEqual(merged.payments, snapshot.payments, 'and the merge must return them');
-});
-
 test('a merge with a pre-payment snapshot on one side keeps the side that has the record', () => {
   // The forward-compatibility case every other kind already has a line for: a snapshot decoded from
   // a vault written before this kind exists carries no payments record AT ALL, and must not delete

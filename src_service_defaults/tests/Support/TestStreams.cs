@@ -71,24 +71,3 @@ internal sealed class HeldStream(string content) : Stream
     public override void SetLength(long value) => throw new NotSupportedException();
     public override void Write(byte[] buffer, int offset, int count) => _written.Write(buffer, offset, count);
 }
-
-/// <summary>A source whose first read FAILS — a broken pipe, a reset — rather than ends; writes into it vanish.</summary>
-internal sealed class BrokenStream : Stream
-{
-    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
-        ValueTask.FromException<int>(new IOException("Broken pipe"));
-
-    public override bool CanRead => true;
-    public override bool CanSeek => false;
-    public override bool CanWrite => true;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-    public override void Flush() { }
-    public override int Read(byte[] buffer, int offset, int count) => throw new IOException("Broken pipe");
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count)
-    {
-        // Nobody is on the other side of a broken pipe.
-    }
-}

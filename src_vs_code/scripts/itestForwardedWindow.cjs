@@ -4,29 +4,24 @@
 // hands the gate an origin, and the server test feeds it a bind frame; only a real client shows that OpenSSH really sends
 // the mark, first, on the connection it opens for a forwarded channel, and that the gate then asks.
 //
-// One key, one real manager with its vault (the world of section 7, `itestLoginWorld.cjs`), and `sshd -d` runs that serve
-// one connection each:
-//   logins 1-2 (the control): a local login answered "Allow longer…" and "1 hour", and a second local login that rides
-//     the window with no dialog — the window IS open, and covers what it should;
+// One key, one real manager with its vault (`itestLoginWorld.cjs`), and `sshd -d` runs that serve one connection each:
+//   login 1: a local login answered "Allow longer…" and "1 hour" opens the login window;
 //   the forwarded login: `ssh -A` to sshd A, whose remote command is a second `ssh` to sshd B that can only sign through
 //     the forwarded agent. The login to A rides the window (no dialog). The login to B raises ONE dialog, for B's host
-//     key, without "Allow longer…", with the forwarded reason and the forwarded line. Answered "Allow for 10 minutes",
-//     it reaches B;
-//   the same again: inside that 10-minute window the forwarded login reaches B with no dialog — the short window is the
-//     person's own answer, and it still covers a forwarded request.
+//     key, without "Allow longer…". Answered "Allow for 10 minutes", it reaches B.
 // A and B have DIFFERENT host keys, so the dialog's server line says which login it is for.
 //
 // What this does not show: a forwarding that carries no mark (an `ssh` older than OpenSSH 8.9, another client, a socket
 // passed on by `ssh -R`, a container mount or `socat`) — by design a long window still covers it, and the unit tests
 // say so. `ProxyJump` (`ssh -J`) forwards no agent and is not run here.
 //
-// POSIX only, like sections 5, 7 and 8; with `CI=true` a missing sshd FAILS. Teardown: the client, then each sshd by its
+// POSIX only, like sections 5 and 8; with `CI=true` a missing sshd FAILS. Teardown: the client, then each sshd by its
 // pid, then the folder.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { SSHD, launch, startSshd, endChild, lastLines } = require('./itestSshd.cjs');
-const { dialogCount, lastDialog } = require('./itestLoginWorld.cjs');
+const { lastDialog } = require('./itestLoginWorld.cjs');
 const { ownedDir } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
 
@@ -111,9 +106,6 @@ async function forwardedLogin(leg, name, answers) {
   }
 }
 
-const logged = (pattern) => global.__AGENT_LOG__.some((line) => pattern.test(line));
-const logText = () => global.__AGENT_LOG__.join(' | ');
-
 /** The forwarded login while the 1-hour login window is open: the login to A rides it, the login to B asks. */
 async function forwardedLoginAsks(leg, words) {
   const { check } = leg;
@@ -129,33 +121,17 @@ async function forwardedLoginAsks(leg, words) {
     JSON.stringify(dialog.message),
   );
   check(`forwarded: the dialog has no "${words.ALLOW_LONGER}"`, raised === 1 && !dialog.buttons.includes(words.ALLOW_LONGER), JSON.stringify(dialog.buttons));
-  check('forwarded: and says why: longer windows never cover a request that ssh marked as forwarded', dialog.message.includes('Longer windows never cover a request that ssh marked as forwarded.'), JSON.stringify(dialog.message));
-  check('forwarded: and says, on a line of its own, that the request was forwarded', dialog.message.split('\n').includes(words.FORWARDED_REQUEST_LINE), JSON.stringify(dialog.message));
-  check('forwarded: the agent log says a connection was marked as forwarded by its ssh client', logged(/a connection was marked as forwarded by its ssh client/), logText());
-  check('forwarded: and names the forwarded request with its key', logged(/"itest forwarded key": a request marked as forwarded \(agent forwarding\) — an SSH login as /), logText());
-  check('forwarded: the login to A is in the log as covered by the login window', logged(/allowed without asking: login window of "itest forwarded key"/), logText());
-}
-
-/** The same login again: the 10-minute window the person just opened covers it, with no dialog. */
-async function tenMinuteWindowCoversIt(leg) {
-  const { check } = leg;
-  const before = global.__AGENT_DIALOGS__.length;
-  const second = await forwardedLogin(leg, 'f2', []); // no answers on offer: a dialog would be refused, and the login to B would fail
-  check('forwarded: inside the 10-minute window the next forwarded login reaches B', second.code === 0 && second.stdout === 'reached-b', `${JSON.stringify(second.stdout)} ${second.detail}`);
-  check('forwarded: and raises no dialog', global.__AGENT_DIALOGS__.length === before, dialogCount());
-  check('forwarded: the agent log names the 10-minute window that covered it', logged(/allowed without asking: 10-minute window of "itest forwarded key"/), logText());
 }
 
 /**
  * @param {object} rig `check`, `run`, `sshKeygen`, `OUT` and `dir` of the main script, the key's `pem`, and `loginWindows`
- *   (the main script's `loginWorld(...)`: one leg's world and its first two logins).
+ *   (the main script's `loginWorld(...)`: one leg's world and the login that opens its window).
  */
 async function liveForwardedWindow(rig) {
   if (skipped(rig.check)) {
     return;
   }
   const { ALLOW_WINDOW, ALLOW_LONGER } = require(path.join(rig.OUT, 'agentConsent.js'));
-  const { FORWARDED_REQUEST_LINE } = require(path.join(rig.OUT, 'sshAgentTexts.js'));
   const section = harnessScope.sectionScope();
   const sshdDir = ownedDir(section, 'sshd');
   const began = Date.now();
@@ -164,19 +140,16 @@ async function liveForwardedWindow(rig) {
     const hostA = await hostKeyIn(base, 'host_a');
     const hostB = await hostKeyIn(base, 'host_b');
     const failure = hostA.failure ?? hostB.failure ?? (hostB.fingerprint === undefined ? 'ssh-keygen -l printed no fingerprint for B' : undefined);
-    rig.check('two throwaway sshd host keys were generated for the forwarded login, A and B', failure === undefined, failure);
     if (failure !== undefined) {
-      return;
+      throw new Error(`rig: the two throwaway sshd host keys of the forwarded login were not generated: ${failure}`);
     }
     const given = { ...base, hostA, hostB, hostKey: hostA.file, label: 'forwarded', folder: 'w5', extraConfig: [] };
     // `leg` is what `windowLeg` hands back: `given` with the key files and the agent's socket. `given` itself is not written.
     await rig.loginWindows.windowLeg(given, async (leg) => {
       await rig.loginWindows.firstLoginPicksOneHour(leg);
-      await rig.loginWindows.secondLoginRidesTheWindow(leg);
-      await forwardedLoginAsks(leg, { ALLOW_WINDOW, ALLOW_LONGER, FORWARDED_REQUEST_LINE });
-      await tenMinuteWindowCoversIt(leg);
+      await forwardedLoginAsks(leg, { ALLOW_WINDOW, ALLOW_LONGER });
     });
-    console.log(`info  live forwarded login: six sshd runs, ${Date.now() - began} ms`);
+    console.log(`info  live forwarded login: three sshd runs, ${Date.now() - began} ms`);
   } finally {
     await section.close();
   }

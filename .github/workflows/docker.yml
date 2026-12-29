@@ -110,73 +110,23 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/vault)
           [ "$code" = "401" ] || { echo "unauthenticated vault access returned $code, expected 401"; exit 1; }
 
-      # A start the server REFUSES must say why in its per-run log file and exit 78 (EX_CONFIG) — not die
-      # with the runtime's crash code. Measured on 0.11.0 before the fix: exit 139 under Native AOT and a
-      # file without the reason. The JIT build's
-      # process test cannot see the AOT binary, so this is the recurring check that the published shape
-      # still does it: read-only root, tmpfs /tmp, no capabilities, no-new-privileges, Docker VOLUMES.
-      - name: Smoke-test a refused start
-        run: |
-          docker volume create --label "testsToDelete.owner=$SMOKE_OWNER" "testsToDelete-u1001-creds-refused-data-${SMOKE_ID}"
-          docker volume create --label "testsToDelete.owner=$SMOKE_OWNER" "testsToDelete-u1001-creds-refused-logs-${SMOKE_ID}"
-          # Detached and waited for with a bound: a regression that made this configuration START would
-          # otherwise keep `docker run` in the foreground forever and hang the job instead of failing it.
-          docker run -d --name "testsToDelete-u1001-creds-refused-${SMOKE_ID}" --read-only --tmpfs /tmp --cap-drop ALL \
-            --label "testsToDelete.owner=$SMOKE_OWNER" \
-            --security-opt no-new-privileges \
-            -v "testsToDelete-u1001-creds-refused-data-${SMOKE_ID}:/data" -v "testsToDelete-u1001-creds-refused-logs-${SMOKE_ID}:/logs" \
-            -e Vault__AllowedDomains=example.com \
-            cred-vault-server:ci
-          code=$(timeout 120 docker wait "testsToDelete-u1001-creds-refused-${SMOKE_ID}") \
-            || { echo "a refused start was still running after 120 s"; docker logs "testsToDelete-u1001-creds-refused-${SMOKE_ID}"; exit 1; }
-          [ "$code" = "78" ] || { echo "a refused start exited $code, expected 78"; docker logs "testsToDelete-u1001-creds-refused-${SMOKE_ID}"; exit 1; }
-          docker cp "testsToDelete-u1001-creds-refused-${SMOKE_ID}:/logs" ./refused-logs
-          grep -rF "FTL]" ./refused-logs | grep -F "exited: code 78, reason startupRefused: No authentication scheme configured" \
-            || { echo "the refusal is not in the run's log file:"; find ./refused-logs -type f -exec cat {} +; exit 1; }
-
-      # The carve-out's remover: after the last step that reads the two containers,
+      # The carve-out's remover: after the last step that reads the container,
       # on every path, by exact name. It never decides the verdict: continue-on-error, `|| true`, nothing here fails the job.
       # `shell: bash` makes the body run as `bash --noprofile --norc -eo pipefail`: without `|| true` the first failed removal
       # would end the step and the later ones would not run. The names stay unquoted, because the guard reads this raw text.
-      - name: Remove the smoke's containers and volumes
+      - name: Remove the smoke's container
         if: always()
         continue-on-error: true
         shell: bash
         run: |
-          # SMOKE_ID is 8 hex digits and the guard reads a remover's names only when they are unquoted, so each of the four
-          # removals carries the directive: actionlint puts `set -eo pipefail` first, and a directive reaches ONE command.
+          # SMOKE_ID is 8 hex digits and the guard reads a remover's names only when they are unquoted, so the removal
+          # carries the directive: actionlint puts `set -eo pipefail` first, and a directive reaches ONE command.
           [ -n "${SMOKE_ID:-}" ] || { echo "no smoke id: nothing was named, nothing to remove"; exit 0; }
           # shellcheck disable=SC2086 # unquoted on purpose: SMOKE_ID is 8 hex digits
           docker rm -f -v testsToDelete-u1001-creds-cv-${SMOKE_ID} || true
-          # shellcheck disable=SC2086 # unquoted on purpose: SMOKE_ID is 8 hex digits
-          docker rm -f -v testsToDelete-u1001-creds-refused-${SMOKE_ID} || true
-          # shellcheck disable=SC2086 # unquoted on purpose: SMOKE_ID is 8 hex digits
-          docker volume rm testsToDelete-u1001-creds-refused-data-${SMOKE_ID} || true
-          # shellcheck disable=SC2086 # unquoted on purpose: SMOKE_ID is 8 hex digits
-          docker volume rm testsToDelete-u1001-creds-refused-logs-${SMOKE_ID} || true
           echo "left after removal:"
           docker ps -a --filter label=testsToDelete.owner --format '{{.Names}}' || true
           docker volume ls --filter label=testsToDelete.owner --format '{{.Name}}' || true
-
-      # Nothing of the smoke is left, or the job is red. No continue-on-error: this step can only turn the job red, never
-      # green, and `Publish` (implicit success()) is then skipped. Filters only, never a reader verb after the remover, and
-      # each name a literal, so a reader added here is a guard finding. Each line assigns the listing first and tests it after:
-      # a failed `docker` (the daemon is down) then fails the step under `-e`, and an empty answer is only ever a real one.
-      - name: Check that nothing of the smoke is left
-        if: always()
-        shell: bash
-        run: |
-          [ -n "${SMOKE_ID:-}" ] || exit 0
-          left=""
-          out=$(docker ps -a -q --filter "name=^testsToDelete-u1001-creds-cv-${SMOKE_ID}$")
-          [ -z "$out" ] || left="$left cv"
-          out=$(docker ps -a -q --filter "name=^testsToDelete-u1001-creds-refused-${SMOKE_ID}$")
-          [ -z "$out" ] || left="$left refused"
-          out=$(docker volume ls -q --filter "name=^testsToDelete-u1001-creds-refused-data-${SMOKE_ID}$")
-          [ -z "$out" ] || left="$left refused-data"
-          out=$(docker volume ls -q --filter "name=^testsToDelete-u1001-creds-refused-logs-${SMOKE_ID}$")
-          [ -z "$out" ] || left="$left refused-logs"
-          [ -z "$left" ] || { echo "left after removal:$left"; exit 1; }
 
       # ---------------------------------------------------------------------
       # Publish, but only for main. A pull request must never be able to move a

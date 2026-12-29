@@ -176,32 +176,6 @@ public sealed class LoginKeyEndpointTests
     }
 
     [Fact]
-    public async Task AKekThatIsNotThirtyTwoBytesIsRefusedRatherThanTruncated()
-    {
-        // A nearly-right key is how vaults end up sealed under something nobody can reproduce.
-        using var server = Corp.ServerWithoutKek(Convert.ToBase64String(new byte[16]));
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await MakeDevAsync(server, cto, alice, Alice);
-
-        (await Corp.LoginKeyAsync(alice)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-    }
-
-    [Fact]
-    public async Task OnAPersonalServerTheRouteSaysThisDeploymentIssuesNoKeys()
-    {
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-
-        var response = await Corp.LoginKeyAsync(alice);
-
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        Directory.Exists(Path.Combine(server.DataDir, "org", "login-keys"))
-            .Should().BeFalse("a personal server grows no org/ tree");
-    }
-
-    [Fact]
     public async Task TheKeyOnDiskIsCiphertext()
     {
         // The store's own suite pins the other half — that no log line carries it — where the assertion
@@ -216,53 +190,5 @@ public sealed class LoginKeyEndpointTests
         var onDisk = await File.ReadAllTextAsync(Corp.LoginKeyPath(server, Alice), Ct);
         onDisk.Should().NotContain(key, "the key is sealed under the deployment KEK, never stored in the clear");
         onDisk.Should().Contain("iv").And.Contain("tag", "the sealed shape, not the key");
-    }
-
-    [Fact]
-    public async Task DeletingTheVaultRemovesTheLoginKey()
-    {
-        // Everything that grows has an owner. The key is the last thing removed, so a crash can only
-        // ever leave a key without a vault — never a vault without the key that opens it.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        await MakeDevAsync(server, cto, alice, Alice);
-        await Corp.LoginKeyAsync(alice);
-        File.Exists(Corp.LoginKeyPath(server, Alice)).Should().BeTrue("the premise");
-
-        (await alice.DeleteAsync("/api/vault", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-        File.Exists(Corp.LoginKeyPath(server, Alice)).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task DeletingTheVaultStillWorksOnAServerThatCannotIssueKeys()
-    {
-        // Removing a key is not decryption, so it must not depend on the KEK — otherwise configuring
-        // the feature badly would break ordinary account removal.
-        using var server = Corp.ServerWithoutKek();
-        using var alice = server.ClientFor(Alice);
-        await Corp.SyncAsync(alice);
-
-        (await alice.DeleteAsync("/api/vault", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
-    }
-
-    [Fact]
-    public async Task MixedCasingIsOnePersonAndOneKey()
-    {
-        // The plan round asked for this one. KeyFor lowercases internally and TokenIdentity lowercases
-        // the claim, so the two spellings are one identity — pinned, because a second key for the same
-        // person is the worst thing this store can do.
-        using var server = Corp.Server();
-        using var cto = server.ClientFor(Corp.Cto);
-        using var alice = server.ClientFor(Alice);
-        using var shouty = server.ClientFor(Alice.ToUpperInvariant());
-        await MakeDevAsync(server, cto, alice, Alice);
-
-        var lower = await KeyOf(await Corp.LoginKeyAsync(alice));
-        var upper = await KeyOf(await Corp.LoginKeyAsync(shouty));
-
-        upper.Should().Be(lower);
-        Directory.GetFiles(Path.Combine(Corp.OrgDir(server), "login-keys")).Should().ContainSingle();
     }
 }

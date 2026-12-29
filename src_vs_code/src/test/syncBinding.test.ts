@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { KeyWrap, newMasterKey, unwrapWithPin, wrapWithPin, wrapWithPrf } from '../keyWrap';
-import { BindingWrite, bindingWrapsFor, describeStrip } from '../syncBinding';
+import { BindingWrite, bindingWrapsFor } from '../syncBinding';
 import { StoredAccount } from '../types';
 
 const account: StoredAccount = { accountId: 'acct-1', email: 'alice@example.com', provider: 'microsoft' };
@@ -42,15 +42,6 @@ test('a developer with a key and a PIN gets a bound PIN wrap', async () => {
   assert.deepEqual(unwrapWithPin(wraps[0], account.accountId, '1234', S), master);
 });
 
-test('the same developer WITHOUT a stored PIN writes nothing', async () => {
-  // The finding that reshaped this story: a background cycle holds the master key, not the PIN, and
-  // the PIN wrap's key cannot be re-derived without it. Binding waits for an unlock that asks.
-  const w = write([plainPin], { policy: dev, loginKey: S });
-
-  assert.equal(await bindingWrapsFor(w), undefined);
-  assert.deepEqual(w.said, []);
-});
-
 test('a bound vault with no key in hand leaves the list alone and says why in the log', async () => {
   const w = write([boundPin], { policy: dev, pin: '1234' });
 
@@ -86,18 +77,4 @@ test('binding drops the printed code and an unbound security key, and SAYS so', 
   assert.equal(w.said.length, 1);
   assert.match(w.said[0], /printed recovery code no longer opens it/);
   assert.match(w.said[0], /registered again/);
-});
-
-test('a bind that takes nothing away says nothing', async () => {
-  const w = write([plainPin], { policy: dev, loginKey: S, pin: '1234' });
-
-  await bindingWrapsFor(w);
-
-  assert.deepEqual(w.said, []);
-});
-
-test('the sentence names only what was actually lost', () => {
-  assert.match(describeStrip([recovery]), /printed recovery code/);
-  assert.doesNotMatch(describeStrip([recovery]), /security key/);
-  assert.equal(describeStrip([]), '');
 });

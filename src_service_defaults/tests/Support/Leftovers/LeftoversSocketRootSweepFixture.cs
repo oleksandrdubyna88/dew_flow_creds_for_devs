@@ -40,9 +40,6 @@ public sealed class LeftoversSocketRootSweepFixture : IAsyncDisposable
             () => LeftoversSweepFixture.GuardedAudit(requireLayout, () => auditOf(socketRoot)));
     }
 
-    /// <summary>The roots differ, so this fixture's run IS the sweep of the short root. False: the main fixture swept it.</summary>
-    public bool OwnsASweep => _run is not null;
-
     /// <summary>The temp root this fixture was told the main fixture sweeps, as a canonical path (the roots it compared, kept as a record of its decision).</summary>
     public string TempRootSeen { get; }
 

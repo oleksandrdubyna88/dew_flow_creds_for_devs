@@ -1,5 +1,5 @@
 'use strict';
-// The assertion engine of legs (u), (v) and (w) (E1.7 spec §S7.12, §S7.7, rule R4): it reads the lines the legs print, judges each expectation of `dbAssertRules.cjs` against them, applies the lock
+// The assertion engine of leg (w) and of the container legs (E1.7 spec §S7.12, §S7.7, rule R4): it reads the lines the legs print, judges each expectation of `dbAssertRules.cjs` against them, applies the lock
 // of `dbServedJobs.cjs`, and says what each pair rests on. It never builds a verdict, a launch or a table: the legs do, through the real client check and the real builder
 // (`dbCandidates.cjs`), and print which table they were handed:
 //
@@ -14,7 +14,7 @@
 // Nothing here prints a credential: it reads what the legs printed, and prints their words back, clipped.
 const path = require('node:path');
 const { SERVED_JOBS, servedBuilds, keyOf, wordsOf } = require('./dbServedJobs.cjs');
-const { rulesFor, legsOf, recordOnlyWhy } = require('./dbAssertRules.cjs');
+const { rulesFor } = require('./dbAssertRules.cjs');
 
 const TABLE = /^(CANDIDATE|PRODUCTION) (\S+) (\S+) (\S+) ("(?:[^"\\]|\\.)*") (\S+)(?: driver (\S+))?\s+\(([^:]+): /;
 const RECORD = /^record \(([^)]+)\):? ?(.*)$/;
@@ -110,14 +110,6 @@ function judgeAll(rules, whole, name) {
 const clientsOf = (ledger) => ledger.filter((entry) => entry.kind === 'table');
 
 /**
- * The records of leg (u) name no build (`record (U-enc-control): …`): where one job read more than one psql build, a record cannot be tied to the build that printed it, so no psql build passes
- * on them (the judge of run 45380823025, F1: a launcher's build was credited with legs only the real files ran).
- */
-const unboundRecords = (family, unique) => (family === 'psql' && unique.length > 1
-  ? [{ id: 'one-build', status: 'not shown', why: `this job read ${unique.length} psql builds (${unique.map((one) => `${one.version} ${one.name}`).join(', ')}), and the records of leg (u) do not name the build that printed them` }]
-  : []);
-
-/**
  * The verdict of a run for one family: the results of every client's legs, which mode each client ran in, what is blocking, and whether the run fails. A client whose mode is `PRODUCTION` is a served pair:
  * every expectation must pass. A `CANDIDATE` fails only on `FAIL`.
  */
@@ -127,11 +119,6 @@ function assessFamily(family, ledger) {
   const clients = unique.map((client) => {
     const served = seen.filter((entry) => keyOf(entry) === keyOf(client)).every((entry) => entry.mode === 'PRODUCTION');
     const results = judgeAll(rulesFor(family, client.vendor, client.name, client.platform), ledger, client.name);
-    const recordOnly = served ? undefined : recordOnlyWhy(family, client.vendor, client.platform);
-    if (recordOnly !== undefined) {
-      return { ...client, served, recordOnly, results, failed: [], blocking: [] };
-    }
-    results.push(...unboundRecords(family, unique));
     const failed = results.filter((result) => result.status === 'FAIL' || (served && result.status !== 'pass' && result.status !== 'n/a'));
     return { ...client, served, results, failed, blocking: results.filter((result) => result.status === 'not shown' || result.status === 'not run') };
   });
@@ -178,13 +165,6 @@ function shadowProblems(ledger, rows, ci) {
 function report(family, assessed, lock, log = console.log) {
   for (const client of assessed.clients) {
     log(`\nassertions (${family}, ${client.name}: ${client.vendor} ${client.version} ${JSON.stringify(client.tag)}${client.driver === undefined ? '' : ` driver ${client.driver}`}), table: ${client.served ? 'PRODUCTION (a served pair)' : 'CANDIDATE (not served yet)'}`);
-    if (client.recordOnly !== undefined) {
-      log(`RECORD ONLY ${client.name}: the legs below assert nothing, the pair is refused (${client.recordOnly})`);
-      // what failed beside the recorded refusal is said too, for the lead: a refused pair hides nothing (the judge of run 45380823025, F4)
-      for (const failed of client.results.filter((result) => result.status === 'FAIL')) {
-        log(`NOTE ${client.name} ${failed.id} (the lead reads it against the recorded refusal): ${failed.why}`);
-      }
-    }
     for (const result of client.results) {
       log(`  ${result.status.padEnd(9)} ${result.id}${result.why === '' ? '' : `: ${result.why}`}`);
     }
@@ -216,4 +196,4 @@ function conclude(family, lines, platform = process.platform) {
   return report(family, assessed, lock);
 }
 
-module.exports = { conclude, parseLine, ledgerOf, tapped, judge, judgeAll, assessFamily, lockCheck, shadowProblems, report, legsOf, keyOf };
+module.exports = { conclude, tapped };

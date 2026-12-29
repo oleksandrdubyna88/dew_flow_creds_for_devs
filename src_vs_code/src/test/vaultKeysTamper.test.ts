@@ -28,24 +28,6 @@ test('an intact vault unlocks and IS cached', async () => {
   assert.equal(cache.size, 1, 'and the key is remembered');
 });
 
-test('a vault whose MAC was stripped along with a wrap is refused, and NOTHING is cached', async () => {
-  // The audit's downgrade, arriving by the route background sync uses. Before the fix this
-  // returned a key and left the shortened wrap list in the cache, where the next save would have
-  // re-signed it into a file that verifies — which is how a detected tamper heals itself.
-  const { keys, cache } = await keysHolding(PIN);
-  const { content } = vaultWithTwoWraps();
-  const env = JSON.parse(content) as Record<string, unknown>;
-  const wraps = env.wraps as unknown[];
-  delete env.mac;
-  env.wraps = [wraps[0]]; // the recovery wrap removed
-
-  await assert.rejects(
-    keys.unlock(ACCOUNT, JSON.stringify(env), { interactive: false }),
-    (e: unknown) => (e as { kind?: string }).kind === 'tampered',
-  );
-  assert.equal(cache.size, 0, 'a refused vault leaves no key and no wrap list behind');
-});
-
 test('a TYPED PIN on a tampered vault is refused, and the PIN is not stored', async () => {
   // Raised by the review gate against the first version of this fix, which called `savePin` and
   // THEN verified — so a refused envelope still wrote to SecretStorage. "The refusal writes

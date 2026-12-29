@@ -24,7 +24,8 @@
 // failure mode with no floor: httpyac has no `finally`, so a run killed between the promote and the
 // put-back leaves a shared server's alice an administrator, and every later "a member is refused"
 // assertion in this tree then passes for the wrong reason. This identity exists for nothing else,
-// is enrolled once at the top of `metrics/metrics.http`, and is never demoted.
+// was enrolled by `metrics/metrics.http`, and was never demoted. Since the test triage of 2026-12-29 only the alice and bob
+// tokens are used; the others stay so a new request can name them.
 
 const crypto = require('node:crypto');
 

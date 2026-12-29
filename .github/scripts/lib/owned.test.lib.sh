@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# The shared harness of the self-test of owned.sh (sourced by the area files; see owned.test.sh).
+# The harness of the self-test of owned.sh (sourced by owned.test.exit.sh).
 # The self-test of owned.sh, the claim-first bash helper. It runs on Linux, on
 # macOS with /bin/bash (3.2) and on Git for Windows' bash, from ci-clients.yml, and by hand:
 #
-#   .github/scripts/lib/owned.test.sh
+#   .github/scripts/lib/owned.test.exit.sh
 #
 # Every case runs the helper in a REAL child bash process (a script file written under the private root), waits for it
 # with `wait`, and reads the folder only after the child is gone. The test makes its own private root with the helper

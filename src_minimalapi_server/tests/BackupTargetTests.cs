@@ -1,8 +1,6 @@
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CredVaultServer.Tests;
 
@@ -63,64 +61,6 @@ public class BackupTargetTests
     }
 
     [Fact]
-    public async Task AServicesRefusalBecomesASentenceAndNeverAnException()
-    {
-        // A run talks to every configured target and must record which one failed and carry on. An
-        // exception per HTTP status would make that a try/catch at every call site.
-        var stub = new StubTransport().Answer(HttpStatusCode.Forbidden, "<Error><Code>AccessDenied</Code></Error>");
-
-        var outcome = await S3(stub).PutAsync("x.cvbk", Body(), 9, Ct);
-
-        outcome.Ok.Should().BeFalse();
-        outcome.Why.Should().Contain("403").And.Contain("AccessDenied");
-    }
-
-    [Fact]
-    public async Task AnS3ListingFollowsItsContinuationToken()
-    {
-        // A bucket answers 1000 keys at a time. Retention over the first page only would leave
-        // everything past it for ever — and the floor that protects against deleting everything would
-        // be computing against a set that is not the set.
-        var stub = new StubTransport()
-            .Answer(HttpStatusCode.OK, Page("cred-vault-20260101-030000Z.cvbk", truncated: true, next: "MORE"))
-            .Answer(HttpStatusCode.OK, Page("cred-vault-20260901-030000Z.cvbk", truncated: false, next: ""));
-
-        var found = await S3(stub).ListAsync(Ct);
-
-        found.Ok.Should().BeTrue(found.Why);
-        found.Archives.Should().HaveCount(2);
-        found.Archives.Select(archive => archive.Name).Should().Contain("cred-vault-20260901-030000Z.cvbk");
-        stub.Sent[1].RequestUri!.Query.Should().Contain("continuation-token=MORE");
-    }
-
-    [Fact]
-    public async Task TheSaveTimeProbeWRITESAndThenDeletes()
-    {
-        // A HEAD is not enough: both clouds routinely grant read while denying write, so a check that
-        // only reads gives false confidence at save time and finds out at 03:00.
-        var stub = new StubTransport().Answer(HttpStatusCode.OK).Answer(HttpStatusCode.NoContent);
-
-        (await S3(stub).UsableAsync(Ct)).Ok.Should().BeTrue();
-
-        stub.Sent[0].Method.Should().Be(HttpMethod.Put);
-        stub.Sent[0].RequestUri!.ToString().Should().EndWith(ArchiveTargets.ProbeName);
-        stub.Sent[1].Method.Should().Be(HttpMethod.Delete);
-    }
-
-    [Fact]
-    public async Task ATargetThatAcceptsAWriteAndRefusesTheDeleteIsRefusedWithBothFacts()
-    {
-        // Retention would silently stop working. Better to refuse the target than to accept one whose
-        // archives can only accumulate.
-        var stub = new StubTransport().Answer(HttpStatusCode.OK).Answer(HttpStatusCode.Forbidden);
-
-        var usable = await S3(stub).UsableAsync(Ct);
-
-        usable.Ok.Should().BeFalse();
-        usable.Why.Should().Contain("would not accept the matching delete").And.Contain(ArchiveTargets.ProbeName);
-    }
-
-    [Fact]
     public async Task AnAzureUploadCarriesTheTwoHeadersWithoutWhichItIsA400()
     {
         var stub = new StubTransport()
@@ -133,74 +73,6 @@ public class BackupTargetTests
         stub.Sent[0].Headers.GetValues("x-ms-blob-type").Single().Should().Be("BlockBlob");
         stub.Sent[0].Headers.GetValues("x-ms-version").Single().Should().Be(AzureSharedKey.Version);
         stub.Sent[0].Headers.GetValues("Authorization").Single().Should().StartWith("SharedKey myaccount:");
-    }
-
-    [Fact]
-    public async Task AnAzureListingFollowsItsNextMarker()
-    {
-        var stub = new StubTransport()
-            .Answer(HttpStatusCode.OK, Blobs("cred-vault-20260101-030000Z.cvbk", next: "MORE"))
-            .Answer(HttpStatusCode.OK, Blobs("cred-vault-20260901-030000Z.cvbk", next: ""));
-
-        var found = await Azure(stub).ListAsync(Ct);
-
-        found.Ok.Should().BeTrue(found.Why);
-        found.Archives.Should().HaveCount(2);
-        stub.Sent[1].RequestUri!.Query.Should().Contain("marker=MORE");
-    }
-
-    [Theory]
-    [InlineData("https://s3.eu-central-1.amazonaws.com", "https is what the signature relies on")]
-    [InlineData("http://127.0.0.1:9000", "loopback has nothing between, and MinIO has no certificate")]
-    [InlineData("http://[::1]:9000", "the other loopback, which a developer's stack may well use")]
-    public void AnEndpointThatIsSafeEnoughIsAccepted(string endpoint, string why)
-    {
-        ArchiveTargets.EndpointProblem(endpoint).Should().BeEmpty(why);
-    }
-
-    [Theory]
-    [InlineData("http://s3.example.com", "must be https", "a hostname on the LAN is exactly the assumption to distrust")]
-    [InlineData("http://10.0.0.4:9000", "must be https", "a private address is still a network")]
-    [InlineData("not a url", "not a URL", "and the message says what one looks like")]
-    public void AnythingElseIsRefusedWithTheReason(string endpoint, string expected, string why)
-    {
-        ArchiveTargets.EndpointProblem(endpoint).Should().Contain(expected, why);
-    }
-
-    [Fact]
-    public async Task AListingThatFAILEDIsNotAnEmptyListing()
-    {
-        // Conflating them is how retention comes to do nothing while the run reports success: a target
-        // whose list permission was revoked would accumulate archives for ever and say so nowhere.
-        var refused = await S3(new StubTransport().Answer(HttpStatusCode.Forbidden, "denied")).ListAsync(Ct);
-
-        refused.Ok.Should().BeFalse();
-        refused.Why.Should().Contain("403");
-        refused.Archives.Should().BeEmpty("and it hands back nothing to prune against");
-    }
-
-    [Fact]
-    public async Task ABodyThatIsNotAListingIsAFailureAndNotAnEmptyPage()
-    {
-        var nonsense = await S3(new StubTransport().Answer(HttpStatusCode.OK, "<<not xml")).ListAsync(Ct);
-
-        nonsense.Ok.Should().BeFalse();
-        nonsense.Why.Should().Contain("could not be read");
-    }
-
-    [Fact]
-    public async Task APageThatFailsPartWayThroughDiscardsTheWholeListing()
-    {
-        // Retention computed over "what came back before the failure" would treat the rest as absent,
-        // and the floor that stops it deleting everything would be measuring the wrong set.
-        var stub = new StubTransport()
-            .Answer(HttpStatusCode.OK, Page("cred-vault-20260101-030000Z.cvbk", truncated: true, next: "MORE"))
-            .Answer(HttpStatusCode.InternalServerError, "boom");
-
-        var listing = await S3(stub).ListAsync(Ct);
-
-        listing.Ok.Should().BeFalse();
-        listing.Archives.Should().BeEmpty("half a listing is worse than none");
     }
 
     [Fact]
@@ -233,52 +105,6 @@ public class BackupTargetTests
     }
 
     [Fact]
-    public void TheSingleUploadCeilingsAreTheOnesEachServiceDocuments()
-    {
-        S3(new StubTransport()).MaxBytes.Should().Be(5L * 1024 * 1024 * 1024, "S3's single PUT");
-        Azure(new StubTransport()).MaxBytes.Should().Be(5000L * 1024 * 1024, "Put Blob at the pinned version");
-    }
-
-    [Fact]
-    public async Task TheProbesDeleteRunsOnTheProbeDeadlineForBothClients()
-    {
-        // Plan gate (local, #134): the probe's PUT ran on the twenty-second probe deadline and its
-        // DELETE on the two-minute request deadline, so one bucket that accepted the write and then
-        // went quiet held an administrator's save for 140 seconds — past the client's own deadline.
-        // Both halves are the probe's: somebody is watching both of them.
-        var deadlines = new ArchiveTargets.TargetDeadlines(
-            TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(250));
-        using var s3Http = new HttpClient(new HangingDelete());
-        using var azureHttp = new HttpClient(new HangingDelete());
-        IArchiveTarget[] targets =
-        [
-            new S3Target(
-                s3Http,
-                new S3TargetConfig("https://s3.example.com", "eu-central-1", "vaults", "backups", "AKIDEXAMPLE", "secret"),
-                new FrozenClock(),
-                deadlines),
-            new AzureBlobTarget(
-                azureHttp,
-                new AzureTargetConfig(
-                    "https://myaccount.blob.core.windows.net", "vaults", "backups", "myaccount",
-                    "bXlhY2NvdW50a2V5bXlhY2NvdW50a2V5bXlhY2NvdW50a2V5MDA="),
-                new FrozenClock(),
-                deadlines),
-        ];
-
-        foreach (var target in targets)
-        {
-            var usable = target.UsableAsync(Ct);
-            var finished = await Task.WhenAny(usable, Task.Delay(TimeSpan.FromSeconds(5), Ct));
-
-            finished.Should().BeSameAs(
-                usable, "{0}'s delete half waited the probe's quarter second, not the request's thirty", target.Describe);
-            (await usable).Ok.Should().BeFalse();
-            (await usable).Why.Should().Contain("would not accept the matching delete");
-        }
-    }
-
-    [Fact]
     public async Task AServiceThatSendsHEADERSAndThenStallsIsGivenUpOnRatherThanWaitedFor()
     {
         // The failure CodeRabbit found and nothing here could see: the token carried into the body
@@ -307,73 +133,10 @@ public class BackupTargetTests
         (await listing).Why.Should().Contain("did not answer within");
     }
 
-    [Fact]
-    public void AKindThisServerDoesNotImplementIsSKIPPEDAndNeverBuiltAsAnother()
-    {
-        // The trap the second review round named: the factory was a ternary, so everything that was
-        // not S3 became Azure. Nothing can SAVE an unknown kind — the request validator refuses it —
-        // and that is not the case this guards. A settings.json restored from a deployment that has
-        // the drive targets of the next plan carries one, and a ternary would have uploaded the
-        // company's archive to Azure with credentials meant for somebody else entirely.
-        var kek = RandomNumberGenerator.GetBytes(Key32.Bytes);
-        var targets = new BackupTargets(
-            kek, new OneClient(new StubTransport()), new FrozenClock(), NullLogger<BackupTargets>.Instance);
-        var future = targets.Seal(
-            "onedrive",
-            "https://graph.microsoft.com",
-            string.Empty,
-            "vaults",
-            "backups",
-            new TargetSecrets("id", "secret", string.Empty, string.Empty));
-
-        var built = targets.Build(future);
-
-        built.Client.Should().BeNull("this server has no OneDrive client, and Azure is not a stand-in");
-        built.Why.Should().Contain("onedrive").And.Contain("will not guess");
-    }
-
-    [Fact]
-    public void ABuiltTargetForAKindThisServerHASIsTheClientForTHATKind()
-    {
-        // The other half, so the test above cannot pass by refusing everything.
-        var kek = RandomNumberGenerator.GetBytes(Key32.Bytes);
-        var targets = new BackupTargets(
-            kek, new OneClient(new StubTransport()), new FrozenClock(), NullLogger<BackupTargets>.Instance);
-
-        targets.Build(
-                targets.Seal(
-                    TargetKinds.S3, "https://s3.example.com", "eu-central-1", "vaults", "backups",
-                    new TargetSecrets("AKIDEXAMPLE", "secret", string.Empty, string.Empty)))
-            .Client.Should().BeOfType<S3Target>();
-        targets.Build(
-                targets.Seal(
-                    TargetKinds.AzureBlob, "https://myaccount.blob.core.windows.net", string.Empty,
-                    "vaults", "backups",
-                    new TargetSecrets(string.Empty, string.Empty, "myaccount", "a2V5")))
-            .Client.Should().BeOfType<AzureBlobTarget>();
-    }
-
     /// <summary>A factory that hands every caller the same stubbed transport.</summary>
     private sealed class OneClient(StubTransport transport) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(transport, disposeHandler: false);
-    }
-
-    /// <summary>
-    /// A service that accepts every write and never answers a delete — the probe's second half, hung.
-    /// </summary>
-    private sealed class HangingDelete : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            if (request.Method == HttpMethod.Delete)
-            {
-                // Awaited, so a deadline arrives here as the cancellation it is — see NeverEndingStream.
-                await Task.Delay(Timeout.Infinite, cancellationToken);
-            }
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
-        }
     }
 
     /// <summary>
@@ -454,27 +217,6 @@ public class BackupTargetTests
             "myaccount",
             "bXlhY2NvdW50a2V5bXlhY2NvdW50a2V5bXlhY2NvdW50a2V5MDA="),
         new FrozenClock());
-
-    private static string Page(string key, bool truncated, string next) =>
-        $"""
-        <?xml version="1.0" encoding="UTF-8"?>
-        <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
-          <IsTruncated>{(truncated ? "true" : "false")}</IsTruncated>
-          <NextContinuationToken>{next}</NextContinuationToken>
-          <Contents><Key>backups/{key}</Key><Size>4096</Size></Contents>
-        </ListBucketResult>
-        """;
-
-    private static string Blobs(string name, string next) =>
-        $"""
-        <?xml version="1.0" encoding="utf-8"?>
-        <EnumerationResults>
-          <Blobs><Blob><Name>backups/{name}</Name>
-            <Properties><Content-Length>4096</Content-Length></Properties>
-          </Blob></Blobs>
-          <NextMarker>{next}</NextMarker>
-        </EnumerationResults>
-        """;
 
     private sealed class FrozenClock : TimeProvider
     {

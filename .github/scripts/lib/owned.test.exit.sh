@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The traps, the exit chain, the signals and the removal (T7a-d, T8, T9, T9b, T10, T11, T18, T19, T20, F1, F2, F4).
-# Part of the self-test of owned.sh; run by owned.test.sh, or alone:  .github/scripts/lib/owned.test.exit.sh
+# The kept part of the self-test of owned.sh, run by ci-clients.yml:  .github/scripts/lib/owned.test.exit.sh
 # shellcheck disable=SC2329,SC2016,SC2015,SC2012
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR

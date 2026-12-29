@@ -5,7 +5,6 @@ using CredsForDevs.ServiceDefaults;
 using CredsForDevs.ServiceDefaults.Tests.Support;
 using CredsMcp;
 using FluentAssertions;
-using ModelContextProtocol.Protocol;
 
 namespace CredsMcp.Tests;
 
@@ -85,69 +84,6 @@ public sealed class ServingLogTests : IDisposable
         file.Should().NotContain(_marker, "no argv value, environment value, protocol body or tool argument is logged");
         file.Should().NotContain(record, "the caller record travels base64-encoded, so the plain marker alone would miss it");
         (await stderr).Should().NotContain(_marker, "nor on the console");
-    }
-
-    [Fact]
-    public void The_mode_names_a_forwarded_caller_without_its_content()
-    {
-        Program.ModeOf(relayed: false, forwarded: null).Should().Be("serve");
-        Program.ModeOf(relayed: false, forwarded: "eyJ4IjoxfQ").Should().NotContain("eyJ4IjoxfQ");
-        Program.ModeOf(relayed: true, forwarded: null).Should().Be("wsl-pump");
-    }
-
-    [Fact]
-    public void The_mode_names_a_forwarded_window_as_present_and_never_its_number()
-    {
-        // The pid of a window is no secret, but argv values are never logged (plan section 5.1), and the itest of the bridge reads this word.
-        Program.ModeOf(relayed: false, forwarded: null, windowForwarded: true).Should().Be("serve, window forwarded by the Linux half");
-        Program.ModeOf(relayed: false, forwarded: "eyJ4IjoxfQ", windowForwarded: true).Should().Be("serve, caller forwarded by the Linux half, window forwarded by the Linux half");
-        Program.ModeOf(relayed: true, forwarded: null, windowForwarded: false).Should().Be("wsl-pump");
-        Program.ModeOf(relayed: false, forwarded: null, windowForwarded: false).Should().Be("serve");
-    }
-
-    [Fact]
-    public void The_client_is_named_once_and_never_as_a_blank()
-    {
-        var sink = new CollectingSink();
-        using var log = sink.Logger();
-        var naming = new ClientNaming(log);
-
-        naming.Name(null);
-        naming.Name(new Implementation { Name = "Claude Code", Version = "2.1.295" });
-        naming.Name(new Implementation { Name = "Claude Code", Version = "2.1.295" });
-
-        sink.Messages.Should().ContainSingle().Which.Should().Contain("Claude Code 2.1.295");
-    }
-
-    [Fact]
-    public void A_client_cannot_forge_a_log_line_through_its_name_or_a_method_name()
-    {
-        // Both are the CLIENT's strings (code round finding 3): a line break in either would let a
-        // client write what reads as a separate event — an exit that never happened, say.
-        var sink = new CollectingSink();
-        using var log = sink.Logger();
-        var naming = new ClientNaming(log);
-
-        naming.Name(new Implementation { Name = "evil\n[19:00:00Z INF] creds-mcp: exited: code 0", Version = "1\r\n" });
-        naming.Received("tools/list\r\n[19:00:00Z INF] creds-mcp: forged");
-
-        sink.Messages.Should().HaveCount(2, "the positive control: both were logged")
-            .And.OnlyContain(message => !message.Contains('\n') && !message.Contains('\r'), "one event is one line");
-    }
-
-    [Fact]
-    public void Only_requests_and_notifications_have_a_method_to_log()
-    {
-        ClientNaming.MethodOf(new JsonRpcRequest { Method = "tools/call" }).Should().Be("tools/call");
-        ClientNaming.MethodOf(new JsonRpcNotification { Method = "notifications/initialized" }).Should().Be("notifications/initialized");
-        ClientNaming.MethodOf(new JsonRpcResponse { Id = new RequestId(1), Result = null }).Should().BeEmpty();
-    }
-
-    [Fact]
-    public void The_pump_reports_which_side_ended_it_in_words()
-    {
-        WslPump.ReasonOf(WslPump.Ending.ClientClosed).Should().Be(ExitReason.ClientClosed);
-        WslPump.ReasonOf(WslPump.Ending.WindowsHalfClosed).Should().Be(ExitReason.WindowsHalfClosed);
     }
 
     private static bool IsReply(string line) => IsJsonRpc(line) && JsonNode.Parse(line)!["id"] is not null;

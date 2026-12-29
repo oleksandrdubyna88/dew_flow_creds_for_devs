@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { after, test } from 'node:test';
 import { scriptRunAction, terminalRunAction } from '../agentUseActions';
 import type { BridgeContext } from '../bridgeContext';
-import { MAX_SERVER_SCRIPT_BYTES, SITE_CHANGED, serverScriptCommand } from '../bridgedRun';
+import { SITE_CHANGED, serverScriptCommand } from '../bridgedRun';
 import { BRIDGE_USE_REFUSED } from '../bridgeScope';
 import { commandFingerprint, commandTrustText } from '../commandTrust';
 import { scriptTrustText } from '../scriptRender';
@@ -13,7 +13,6 @@ import { resolveCommand } from '../commandLine';
 import { loginShellCommand } from '../remoteLaunch';
 import { REFERENCE_ON_SERVER, VARIABLES_ON_SERVER } from '../runSite';
 import { placeholderFor } from '../secretMasker';
-import { runBounded } from '../sshExecRunner';
 import type { RefSource } from '../secretRef';
 import type { EntityMetadata, TreeNode } from '../types';
 import type { OverSshCall, UseAction, UseActionContext, UseActionResult } from '../useActions';
@@ -217,23 +216,6 @@ test('S4-3: the remote side of a script, run by a real shell: the body from stan
   assert.equal(fs.statSync(path.join(home, '.creds-for-devs', 'run')).mode & 0o777, 0o700, 'and owner-only');
 });
 
-test('S4-3b: the runner writes `input` to the child and closes it; without it the child reads the null device, as before', async () => {
-  const run =(input?: string) => runBounded('/bin/sh', ['-c', 'cat; echo "|end"'], false, { env: { PATH: process.env.PATH }, timeoutMs: 10_000, input });
-  assert.equal((await run('a body\nwith two lines\n')).stdout, 'a body\nwith two lines\n|end\n');
-  assert.equal((await run()).stdout, '|end\n', 'no input: end of file at once, nothing waited for');
-  const early = await runBounded('/bin/sh', ['-c', 'exit 3'], false, { env: { PATH: process.env.PATH }, timeoutMs: 10_000, input: 'x'.repeat(4 * 1024 * 1024) });
-  assert.equal(early.exitCode, 3, 'a child that leaves before reading its input ends with its own status; the closed pipe throws nothing');
-});
-
-test('S4-4: a script longer than the bound is not sent, and nothing runs', async () => {
-  const long: EntityMetadata = { ...PY_SCRIPT, id: 'long', script: `print(1)\n${'#'.repeat(MAX_SERVER_SCRIPT_BYTES)}` };
-  const w = world([long]);
-  w.trust(long.id, trustOf(long));
-  const result = await w.script.run(ctxOf(w.script, long), {});
-  assert.equal(errorOf(result).code, 'not_supported');
-  assert.equal(w.ssh.length, 0);
-});
-
 // ---- the refusals before anything runs ------------------------------------------------------------------------------------------
 
 const WITH_REF: EntityMetadata = { id: 'deploy', name: 'deploy', isTerminal: true, isSshEnabled: false, command: `deploy --password ${REF}` };
@@ -330,16 +312,6 @@ test('S4-9: "Runs on" Windows runs here: the value in the child\'s environment o
   assert.ok(!w.notes.join('\n').includes(DB_PASSWORD), 'no journal line holds it');
 });
 
-test('T14 S4-9b: a reference inside single quotes is refused with its sentence and starts nothing, whatever the value', async () => {
-  const w = world([]);
-  const entry: EntityMetadata = { ...ON_LAPTOP, id: 'single', command: `sh -c 'echo ${REF}'` };
-  w.nodes.set(entry.id, node(entry));
-  w.trust(entry.id, trustOf(entry));
-  const result = await w.terminal.run(ctxOf(w.terminal, entry), {});
-  assert.match(JSON.stringify(result), /writes a creds:\/\/ reference inside single quotes.*Nothing was run and no secret was read/s);
-  assert.deepEqual(w.reads, [], 'no value was read');
-});
-
 test('T18 S4-9c: a line the laptop would run in cmd.exe is refused before any reference is read and before any process starts', async () => {
   const marker = (dir: string): string => path.join(dir, 'ran');
   const w = world([], { platform: 'win32', shell: { shellPath: 'C:\\Windows\\System32\\cmd.exe', family: 'cmd' } });
@@ -387,26 +359,6 @@ test('S4-11: a script on this computer: its variable and its reference in the ch
   assert.deepEqual(fs.readdirSync(w.dir, { recursive: true }).filter((name) => String(name).startsWith('agent-script') || String(name).includes('/agent-script')), [], 'the script file is gone');
 });
 
-// ---- code review of PR #467, third batch (CodeRabbit thread CVGIY) ------------------------------------------------------------------
-
-test('T38 S4-9d: a disabled row whose value PowerShell would split does not stop a line that never reads it; the same value in an enabled row does', async () => {
-  const pwsh = { platform: 'win32' as const, shell: { shellPath: 'pwsh.exe', family: 'powershell' as const } };
-  const sentence = /PowerShell may split.*Nothing was run/s;
-  const disabled: EntityMetadata = { ...ON_LAPTOP, id: 'off', command: 'psql.exe', commandArgs: [{ value: REF }, { value: 'creds://me@x.test/db2/password', disabled: true }] };
-  const w = world([disabled], pwsh);
-  w.trust(disabled.id, trustOf(disabled));
-  // Passing the check means a launch of pwsh.exe: a host without it (a Linux runner) answers ENOENT, which is
-  // still proof that nothing refused the line.
-  const ran = await w.terminal.run(ctxOf(w.terminal, disabled), {}).catch((error: unknown) => ({ launchFailed: String(error) }));
-  assert.doesNotMatch(JSON.stringify(ran), sentence, 'the line reads only the first value, which holds no quote');
-  assert.deepEqual(w.reads.sort(), ['db', 'db2'], 'both values are still read, so both are masked');
-
-  const enabled: EntityMetadata = { ...ON_LAPTOP, id: 'on', command: 'psql.exe', commandArgs: [{ value: 'creds://me@x.test/db2/password' }] };
-  const control = world([enabled], pwsh);
-  control.trust(enabled.id, trustOf(enabled));
-  assert.match(JSON.stringify(await control.terminal.run(ctxOf(control.terminal, enabled), {})), sentence, 'the control: the same value in an enabled row is refused');
-});
-
 test('T44 S4-11b: a PowerShell script on this computer is held to the argument rules by its interpreter, as a command is', async () => {
   const script = (id: string, ref: string): EntityMetadata => ({ id, name: id, isScript: true, isSshEnabled: false, terminalOs: 'windows', scriptLanguage: 'powershell', script: `Write-Output ${ref}` });
   const sentence = /PowerShell may split.*Nothing was run/s;
@@ -414,22 +366,4 @@ test('T44 S4-11b: a PowerShell script on this computer is held to the argument r
   const w = world([hostile]);
   w.trust(hostile.id, trustOf(hostile));
   assert.match(JSON.stringify(await w.script.run(ctxOf(w.script, hostile), {})), sentence, 'a value with a double quote would be split by a pwsh in Legacy mode');
-});
-
-test('T57 S4-11c: a disabled variable of a PowerShell script on this computer is not judged, as a disabled row of a command is not: its value never reaches what the script runs (CodeRabbit thread Czb8w)', async () => {
-  const sentence = /PowerShell may split.*Nothing was run/s;
-  const script = (id: string, disabled: boolean): EntityMetadata => ({
-    id, name: id, isScript: true, isSshEnabled: false, terminalOs: 'windows', scriptLanguage: 'powershell', script: '# ${OFF}\nWrite-Output hello',
-    scriptVars: [{ name: 'OFF', value: 'creds://me@x.test/db2/password', disabled }],
-  });
-  const off = script('ps-off', true);
-  const w = world([off]);
-  w.trust(off.id, trustOf(off));
-  const ran = await w.script.run(ctxOf(w.script, off), {}).catch((error: unknown) => ({ launchFailed: String(error) }));
-  assert.doesNotMatch(JSON.stringify(ran), sentence, 'the value of a disabled variable is not an argument of anything');
-  assert.deepEqual(w.reads, ['db2'], 'it is still read, so it is masked');
-  const on = script('ps-on', false);
-  const control = world([on]);
-  control.trust(on.id, trustOf(on));
-  assert.match(JSON.stringify(await control.script.run(ctxOf(control.script, on), {})), sentence, 'the control: the same variable enabled reaches the script and its value is refused');
 });

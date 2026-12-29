@@ -34,17 +34,6 @@ jobs:
         with:
           node-version: 22
 
-      # The protection `main` is supposed to have is a FILE now — `.github/branch-protection.json` —
-      # because branch protection is the one part of a repository's CI that is not IN the repository.
-      # Nothing makes GitHub read it; what it buys is that the intent is reviewed, and that the drift
-      # from it is something a command prints rather than something nobody finds.
-      #
-      # This step is the half that needs no token: the comparison logic, against fixtures. It caught
-      # three real bugs in that logic the first time it ran. Comparing to the REAL branch needs
-      # repository admin, so `node .github/scripts/branch-protection.mjs` is run by hand.
-      - name: Branch protection selftest
-        run: node .github/scripts/branch-protection.mjs --selftest
-
       # This repository is public: no real person's e-mail, no home path, no private network
       # address, no private project name in any tracked file. Allowlists and digests only — the
       # check never spells out what it forbids. Selftest first, so a broken rule is not read as

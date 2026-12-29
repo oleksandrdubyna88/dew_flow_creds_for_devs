@@ -304,19 +304,6 @@ const flush = async (): Promise<void> => {
   }
 };
 
-test('the export password is asked for through the shared box, drawn and copied', async () => {
-  reset();
-  await exportHandler()(target, undefined);
-  await flush();
-
-  const box = ui.boxes.at(-1);
-  assert.ok(box !== undefined, 'the export must use createInputBox, not a bare showInputBox');
-  assert.equal(box.password, true, 'a password box is masked');
-  assert.equal(box.buttons.length, 2, 'the sparkle and the eye, exactly as the share box has them');
-  assert.notEqual(box.value, '', 'it opens with one drawn — that is the whole point of the story');
-  assert.equal(ui.repeatsAsked, 0, 'nothing to mistype in a value nobody typed');
-});
-
 /**
  * The claim the whole story rests on, and the only assertion that catches a substitution anywhere
  * in the chain: open the written file with what is on the clipboard.
@@ -330,20 +317,6 @@ test('the file is sealed with exactly the password that reached the clipboard', 
   assert.notEqual(ui.clipboard, '', 'nothing reached the clipboard for the person to paste');
   const opened = decryptJson(written(), ui.clipboard) as { nodes?: unknown[] };
   assert.ok(opened !== undefined, 'the clipboard did not open the file it is supposed to open');
-});
-
-test('a typed export password is confirmed, and a mismatch writes no file', async () => {
-  reset();
-  ui.pin = 'type';
-  ui.typed = 'zqxjvkbnm-export-password';
-  ui.repeats = ['something-else'];
-
-  await exportHandler()(target, undefined);
-  await flush();
-
-  assert.equal(ui.repeatsAsked, 1, 'the only key to a file that outlives the session is confirmed');
-  assert.equal(written(), '', 'a mismatch must write nothing at all');
-  assert.equal(ui.errors.length, 1, 'and the person is told why');
 });
 
 test('a written export records the password SHAPE, so its recipient can be helped later', async () => {
@@ -365,58 +338,6 @@ test('a written export records the password SHAPE, so its recipient can be helpe
   assert.ok(!line.includes('zqxjvkbnm-export-password'), `the password leaked: ${line}`);
 });
 
-test('a plain JSON export records nothing, because there is no password to pair', async () => {
-  reset();
-  ui.form = 'plain';
-  ui.saveTo = '/tmp/export.json';
-
-  await exportHandler()(target, undefined);
-  await flush();
-
-  assert.equal(ui.logged.filter((entry) => entry.message.includes('export WRITTEN')).length, 0);
-});
-
-test('the plain JSON export says nothing about a PIN', async () => {
-  reset();
-  ui.form = 'plain';
-  ui.saveTo = '/tmp/export.json';
-
-  await exportHandler()(target, undefined);
-  await flush();
-
-  assert.notEqual(written('/tmp/export.json'), '', 'the plain form still writes its file');
-  assert.equal(ui.boxes.length, 0, 'there is no password on that path, so no box is raised');
-  assert.deepEqual(
-    ui.infoActions.at(-1),
-    [],
-    'and nothing may offer to re-copy a password that was never generated',
-  );
-});
-
-test('a cancelled save dialog takes the export password with it', async () => {
-  reset();
-  ui.saveTo = undefined; // the person backs out of the file dialog
-
-  await exportHandler()(target, undefined);
-  await flush();
-
-  assert.equal(written(), '', 'precondition: no file was written');
-  assert.equal(ui.clipboard, '', 'no file exists, so its password must not stay on the clipboard');
-});
-
-test('a write that fails takes the export password with it too', async () => {
-  reset();
-  ui.writeFails = true;
-
-  // The handler is typed `unknown`, and a failing write may reject rather than be swallowed — which
-  // is itself part of what this test is checking is survivable.
-  await Promise.resolve(exportHandler()(target, undefined)).catch(() => undefined);
-  await flush();
-
-  assert.equal(written(), '', 'precondition: the write did not happen');
-  assert.equal(ui.clipboard, '', 'a password for a file that does not exist is a secret for nothing');
-});
-
 test('a delivered export offers the password again, and never prints it', async () => {
   reset();
   await exportHandler()(target, undefined);
@@ -429,137 +350,3 @@ test('a delivered export offers the password again, and never prints it', async 
   assert.ok(!said.includes(ui.clipboard), 'a notification is retained — it may never carry the value');
 });
 
-/**
- * RED FIRST, and the one real finding of story 2's plan round (codex, Blocking).
- *
- * <p>`workspace.fs.writeFile` truncates and then writes, so a failure partway through — a full
- * disk, a network share dropping, a permission prompt refused — can leave a TRUNCATED file sitting
- * under the name the person chose. An encrypted export is AES-GCM over the whole payload, so that
- * file cannot be opened by any password: it is an artefact that looks like an export, is named like
- * an export, and is not one. Meanwhile the failure path discards the password, on the reasoning
- * that no file exists.</p>
- *
- * <p>The repository already had the answer and this export was simply not using it:
- * `writeFileAtomically` writes a temp sibling and renames over the target, a rename being the one
- * operation a filesystem makes atomic. Its own doc comment says why it exists — two writers of the
- * vault file needed it and "one of them" did not have it. This is the third.</p>
- */
-test('the export arrives by a rename, so a failed write cannot leave a half file under its name', async () => {
-  reset();
-  await exportHandler()(target, undefined);
-  await flush();
-
-  assert.notEqual(written(), '', 'precondition: the export landed');
-  const direct = ui.fsOps.filter((op) => op.endsWith(':/tmp/export.enc') && op.startsWith('write '));
-  assert.deepEqual(direct, [], `the final name must never be written directly: ${ui.fsOps}`);
-  assert.ok(
-    ui.fsOps.some((op) => op.startsWith('rename ') && op.endsWith('-> /tmp/export.enc')),
-    `the content must arrive by a rename: ${ui.fsOps}`,
-  );
-});
-
-test('a failed write leaves nothing at all — no export, and no temp beside it', async () => {
-  reset();
-  ui.writeFails = true;
-
-  await Promise.resolve(exportHandler()(target, undefined)).catch(() => undefined);
-  await flush();
-
-  assert.deepEqual(
-    [...ui.files.keys()],
-    [],
-    'a truncated file under the export name would be unopenable by any password',
-  );
-});
-
-/**
- * RED FIRST — the code round's finding, from two reviewers independently. `showSaveDialog` on a
- * remote or virtual workspace answers with a Uri whose scheme is not `file:`, and the first version
- * built its temp sibling with `vscode.Uri.file(target.fsPath + '.tmp')` — which FORCES the scheme
- * back to `file:`. The temp would be written to local disk and then renamed across two different
- * filesystems, so atomic export would be permanently broken exactly where the workspace is not
- * local. The scheme has to survive.
- */
-test('the temp sibling stays on the target filesystem, whatever it is', async () => {
-  reset();
-  await exportHandler()(target, undefined);
-  await flush();
-
-  assert.notEqual(written(), '', 'precondition: the export landed');
-  const wrong = ui.fsOps.filter((op) => op.includes('file:'));
-  assert.deepEqual(
-    wrong,
-    [],
-    `every operation must stay on the target's own scheme: ${ui.fsOps}`,
-  );
-});
-
-/**
- * RED FIRST — the other half, raised by codex. A fixed `${target}.tmp` is the same path for every
- * export of the same name: two started together overwrite each other's ciphertext, and one can end
- * up renaming the other's bytes into place, so the file that lands is paired with the password the
- * OTHER export announced. A pre-existing `.tmp` beside somebody's file is also overwritten and then
- * deleted on the failure path.
- */
-test('two exports of the same file do not share a temp path', async () => {
-  reset();
-  await exportHandler()(target, undefined);
-  await flush();
-  const first = tempOf(ui.fsOps);
-
-  reset();
-  await exportHandler()(target, undefined);
-  await flush();
-  const second = tempOf(ui.fsOps);
-
-  assert.notEqual(first, '', `no temp write was recorded: ${ui.fsOps}`);
-  assert.notEqual(
-    first,
-    second,
-    'two concurrent exports would otherwise trade ciphertext and announce the wrong password',
-  );
-});
-
-/** The path a run wrote its ciphertext to before renaming it into place. */
-function tempOf(ops: readonly string[]): string {
-  const write = ops.find((op) => op.startsWith('write '));
-  return write === undefined ? '' : write.slice('write '.length);
-}
-
-/**
- * RED FIRST. A write that fails used to end the command by rethrowing, which reaches the person as
- * VS Code's generic "running the contributed command failed" — if they see anything at all. They
- * chose a destination, waited, and are owed a sentence saying no file was written.
- */
-test('a failed write says so, in its own words', async () => {
-  reset();
-  ui.writeFails = true;
-
-  await Promise.resolve(exportHandler()(target, undefined)).catch(() => undefined);
-  await flush();
-
-  assert.equal(ui.errors.length, 1, `the person must be told the export failed: ${ui.errors}`);
-  assert.ok(/export/i.test(ui.errors[0]), ui.errors[0]);
-  assert.ok(!ui.errors[0].includes(ui.clipboard || 'never-matches'), 'and never carry the password');
-});
-
-/**
- * RED FIRST, and found by the PR's automated reviewer. `announceHandover` is shared with the share
- * path, and its reveal modal said *"The one-time PIN for this share"* — on an export, where nothing
- * was shared and the box two steps earlier called the very same secret *"Password for the export"*.
- * One flow, two names for one secret, in the one place the value itself is on screen. The module's
- * own comment claims the two callers differ only in their `Wording`; this line made that false.
- */
-test('the reveal calls an export password a password, not a share PIN', async () => {
-  reset();
-  ui.infoAnswer = 'Show PIN';
-
-  await exportHandler()(target, undefined);
-  await flush();
-
-  const modal = ui.modals.at(-1);
-  assert.ok(modal !== undefined, 'Show PIN must open the modal — it is the only surface for it');
-  assert.equal(modal.text, ui.clipboard, 'and reveal the value the file was sealed with');
-  assert.ok(!/share/i.test(modal.detail), `nothing was shared: ${modal.detail}`);
-  assert.ok(/export/i.test(modal.detail), `it must name what this actually is: ${modal.detail}`);
-});

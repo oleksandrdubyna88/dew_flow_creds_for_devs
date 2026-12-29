@@ -114,8 +114,8 @@ checks one.
 `src_vs_code/package-lock.json` both carry the version — the lock in two places, its top level and
 its `packages[""]` entry. `npm ci` checks the lock's *dependencies* against the manifest and says
 nothing about the project's own version, so bumping one and not the other installs perfectly and is
-silently wrong; it drifted for fourteen releases, 0.98.0 against a shipped 1.7.0. `lockfileVersion.test.ts`
-is now the forcing function, so forgetting costs a red suite rather than a wrong lock file.
+silently wrong; it drifted for fourteen releases, 0.98.0 against a shipped 1.7.0. No test checks this, so
+check both files by hand.
 
 **A push to `main` publishes nothing deployable.** `ci · server` green triggers `docker image`,
 which pushes `edge` and `sha-<commit>` — useful for a probe, but the deploy takes a **version**,

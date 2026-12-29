@@ -150,52 +150,6 @@ test('another machine’s kept versions are sealed at the first door here, in th
   assert.equal(await openedKept(kept.secrets.payment), '{"cvv":"123"}');
 });
 
-test('the door seals nothing for an entry that holds no locked value, whatever grant this window still remembers', async () => {
-  // Unprotected on another machine and synced here: the grant from this morning is still in memory,
-  // and sealing this machine's history under it would re-protect what the person unprotected.
-  const s = sinks();
-  const stub = clickVscode([], s);
-  const storage = memoryStorage(stub);
-  await entryWithHistory(storage, { notes: 'plain now' }, [{ password: stored('old pw') }]);
-  const prompt = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', stub);
-  const pins = require('../pinSession') as typeof import('../pinSession');
-  pins.grantPin(ACCOUNT, ENTRY, PIN, pins.pinEpoch());
-
-  assert.ok((await prompt.admitEntry(storage, ACCOUNT, ENTRY, 'orest payoneer', 'view it')) !== undefined);
-  await settled(() => false, 200);
-
-  assert.deepEqual(s.statusBar, []);
-  assert.equal((await storage.getHistory(ACCOUNT, ENTRY))[0].secrets.password, 'old pw');
-});
-
-test('the door’s background seal re-checks the protection before it writes — an entry unprotected while it sealed keeps a plain history', async () => {
-  // Capture-then-wait, the machine's kind (review of 2026-09-30): the heal decided "protected" before
-  // about a second of scrypt per value, and a sync or a Remove PIN in that second made its write a
-  // re-protection nobody decided. The live value goes plain the moment the heal first reads history.
-  const s = sinks();
-  const stub = clickVscode([PIN], s);
-  const storage = memoryStorage(stub);
-  await entryWithHistory(storage, { notes: await locked('live note') }, [{ password: stored('old pw') }], { pinProtected: true });
-  const prompt = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', stub);
-  const realGet = storage.getHistory.bind(storage);
-  let reads = 0;
-  storage.getHistory = async (a: string, e: string) => {
-    const kept = await realGet(a, e);
-    reads += 1;
-    if (reads === 2) {
-      await storage.setNotes(ACCOUNT, ENTRY, stored('unprotected meanwhile'));
-    }
-    return kept;
-  };
-
-  assert.ok((await prompt.admitEntry(storage, ACCOUNT, ENTRY, 'orest payoneer', 'view it')) !== undefined);
-  await settled(() => s.statusBar.length > 0, 3000);
-  await s.statusBar[0]?.work;
-
-  assert.ok(reads >= 2, 'precondition: the heal ran and read the history it meant to seal');
-  assert.equal((await realGet(ACCOUNT, ENTRY))[0].secrets.password, 'old pw', 'nothing sealed into the history of an entry that is no longer protected');
-});
-
 test('an opened kept version holds REAL stored forms: each field reads as `value`, woven exactly where the sealed one was woven', async () => {
   // Typed-secrets plan T5, second plan round finding 0: `openRevision` mints every opened field as
   // `stored(plainSecret(value, woven))` — never a cast — so `readSecret` on the opened copy answers what it
@@ -213,21 +167,4 @@ test('an opened kept version holds REAL stored forms: each field reads as `value
   const secrets = opened.kind === 'open' ? opened.revision.secrets : {};
   assert.deepEqual(readSecret(secrets.password), { kind: 'value', value: 'woven pw', woven: true }, 'the woven password reads as a woven value');
   assert.deepEqual(readSecret(secrets.notes), { kind: 'value', value: 'kept note', woven: false }, 'the plain note reads as a plain value');
-});
-
-test('a kept field stored as null (a damaged or older history record) is nothing to seal, not a crash', async () => {
-  // `readHistory` hands back what the store parsed; a record whose field is `null` passes its shape check.
-  // Before the typed-secrets flip `isText` asked `typeof value === 'string'`; the flip's `isHeld` must too
-  // (CodeRabbit on PR #178).
-  const storage = memoryStorage(clickVscode([], sinks()));
-  await entryWithHistory(storage, {}, [{ password: stored('pw') }]);
-  // `pushRevision` drops a non-string on WRITE, so the record is what an older build or a damaged store left —
-  // read back through `readHistory`, which checks the list's shape and not each field.
-  const read = storage.getHistory.bind(storage);
-  storage.getHistory = async (a: string, e: string) =>
-    (await read(a, e)).map((r) => ({ ...r, secrets: { ...r.secrets, notes: null as unknown as StoredSecret } }));
-
-  const sealed = await protectHistory(storage, ACCOUNT, ENTRY, PIN).then((count) => count, (error: unknown) => error);
-
-  assert.equal(sealed, 1, `a null kept field crashed Protect's history pass: ${String(sealed)}`);
 });

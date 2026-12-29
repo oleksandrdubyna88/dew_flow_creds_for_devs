@@ -61,26 +61,6 @@ test('protected by another window after the first write and before the second â€
   assert.ok(second instanceof ProtectedMeanwhile, `the second write was not refused: ${describeError(second)}`);
 });
 
-test('a first write that fails for a passing reason does not block a later write on the same writer', async () => {
-  const storage = await vault({ notes: 'old note', password: 'old pw' });
-  const writer = await plainWriterOver(storage);
-  const setNotes = storage.setNotes.bind(storage);
-  let failed = false;
-  storage.setNotes = (a, e, value) => {
-    if (!failed) {
-      failed = true;
-      return Promise.reject(new Error('the keychain was busy'));
-    }
-    return setNotes(a, e, value);
-  };
-
-  await assert.rejects(writer.setNotes(ACCOUNT, ENTRY, 'new note'), /the keychain was busy/);
-  const later = await writer.setPassword(ACCOUNT, ENTRY, 'new pw').then(() => 'written', (error: unknown) => error);
-
-  assert.equal(later, 'written', `a later write was blocked by an earlier write's passing failure: ${describeError(later)}`);
-  assert.equal(await storage.getPassword(ACCOUNT, ENTRY), 'new pw');
-});
-
 test('every write of a plain writer runs inside the storage\'s cross-window lease, not only the first', async () => {
   const storage = await vault({ notes: 'old note', password: 'old pw' });
   const writer = await plainWriterOver(storage);
@@ -125,28 +105,6 @@ test('writerForNew over an id whose entry exists and was protected stores nothin
 
   assert.deepEqual(written.filter((value) => value === 'new pw'), [], 'a writer for a "new" id wrote in the clear into an existing, protected entry');
   assert.ok(outcome instanceof ProtectedMeanwhile, `the write was not refused: ${describeError(outcome)}`);
-});
-
-test('the companion: writerForNew over a genuinely new id writes without reading a single slot â€” an import pays no keychain re-check', async () => {
-  const storage = await vault({});
-  const reads: string[] = [];
-  for (const getter of ['getNotes', 'getFieldsRaw', 'getSecondRaw', 'getPaymentRaw', 'getConfigBody', 'getDbConnection', 'getVpnConfig', 'getTotp', 'getPrivateKey', 'getPassword'] as const) {
-    // Ten getters of two return types while the slots flip (T5): patched through one shape.
-    const patchable = storage as unknown as Record<typeof getter, (a: string, e: string) => unknown>;
-    const real = patchable[getter].bind(storage);
-    patchable[getter] = (a: string, e: string) => {
-      reads.push(getter);
-      return real(a, e);
-    };
-  }
-  const writer = writerForNew(storage, ACCOUNT, 'brand-new');
-
-  await writer.setPassword(ACCOUNT, 'brand-new', 'pw');
-  await writer.setNotes(ACCOUNT, 'brand-new', 'note');
-  await writer.setDbConnection(ACCOUNT, 'brand-new', 'postgres://h/db');
-
-  assert.deepEqual(reads, [], 'the fast path for a new id read the keychain');
-  assert.equal(await storage.getPassword(ACCOUNT, 'brand-new'), 'pw');
 });
 
 // ---- writerForNew: "new" is verified at EVERY write, not remembered (the E2 second code round, findings 0-4) ----

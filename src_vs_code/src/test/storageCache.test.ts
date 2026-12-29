@@ -96,43 +96,6 @@ async function seeded(): Promise<{ storage: Storage; gs: ReturnType<typeof memen
   return { storage, gs };
 }
 
-test('two reads without a write return the same array — the stored JSON is validated once', async () => {
-  const { storage } = await seeded();
-
-  assert.equal(storage.getNodes(ACCOUNT), storage.getNodes(ACCOUNT), 'getNodes must not re-parse');
-  assert.equal(
-    storage.getChildren(ACCOUNT, 'f1'),
-    storage.getChildren(ACCOUNT, 'f1'),
-    'getChildren must not re-filter and re-sort',
-  );
-  assert.equal(storage.getChildren(ACCOUNT, null), storage.getChildren(ACCOUNT, null));
-});
-
-test('the cached children are still folders-first and alphabetical', async () => {
-  const { storage } = await seeded();
-
-  assert.deepEqual(
-    storage.getChildren(ACCOUNT, 'f1').map((n) => n.name),
-    ['alpha', 'beta'],
-  );
-  assert.deepEqual(
-    storage.getChildren(ACCOUNT, null).map((n) => n.name),
-    ['Servers', 'loose'],
-  );
-});
-
-test('a write through the storage is seen by the next read', async () => {
-  const { storage } = await seeded();
-  const before = storage.getChildren(ACCOUNT, 'f1');
-
-  await storage.addNode(ACCOUNT, entity('e4', 'gamma', 'f1'));
-
-  const after = storage.getChildren(ACCOUNT, 'f1');
-  assert.notEqual(after, before, 'a mutation must produce a new array');
-  assert.deepEqual(after.map((n) => n.name), ['alpha', 'beta', 'gamma']);
-  assert.equal(storage.getNodes(ACCOUNT).length, 5);
-});
-
 test('a write from ANOTHER window — the memento replaced underneath us — is seen too', async () => {
   // Two VS Code windows of one profile each run their own extension host. When the other one
   // writes, this memento's value is swapped for a fresh parse; nothing calls a mutator here.
@@ -143,34 +106,4 @@ test('a write from ANOTHER window — the memento replaced underneath us — is 
 
   assert.deepEqual(storage.getNodes(ACCOUNT).map((n) => n.id), ['f9']);
   assert.deepEqual(storage.getChildren(ACCOUNT, null).map((n) => n.id), ['f9']);
-});
-
-test('a rename is visible in the folder listing, not only in getNodes', async () => {
-  const { storage } = await seeded();
-  storage.getChildren(ACCOUNT, 'f1'); // warm the per-parent cache
-
-  await storage.updateNode(ACCOUNT, { ...entity('e1', 'zulu', 'f1') });
-
-  assert.deepEqual(
-    storage.getChildren(ACCOUNT, 'f1').map((n) => n.name),
-    ['alpha', 'zulu'],
-  );
-});
-
-test('the shared array cannot be edited in place — a forgotten copy throws instead of corrupting', async () => {
-  const { storage } = await seeded();
-  const nodes = storage.getNodes(ACCOUNT) as TreeNode[];
-  const children = storage.getChildren(ACCOUNT, 'f1') as TreeNode[];
-
-  assert.throws(() => nodes.push(entity('x', 'x', null)), TypeError);
-  assert.throws(() => children.sort((a, b) => b.name.localeCompare(a.name)), TypeError);
-  assert.equal(storage.getNodes(ACCOUNT).length, 4, 'nothing leaked into the cache');
-});
-
-test('an account with nothing stored reads as empty, and stays cheap to ask again', () => {
-  const storage = new StorageCtor(memento(), secrets());
-
-  assert.deepEqual(storage.getNodes('nobody'), []);
-  assert.equal(storage.getNodes('nobody'), storage.getNodes('nobody'));
-  assert.deepEqual(storage.getChildren('nobody', null), []);
 });

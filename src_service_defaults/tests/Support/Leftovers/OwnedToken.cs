@@ -7,6 +7,4 @@ namespace CredsForDevs.Tests.Leftovers;
 public static class OwnedToken
 {
     public const string RepoToken = "creds"; // rule §1 — the ONLY place the token is written
-
-    public const string RepoRow = "the developer-credentials server and extension"; // the `repository` column of the `creds` row: the guard's identity check
 }

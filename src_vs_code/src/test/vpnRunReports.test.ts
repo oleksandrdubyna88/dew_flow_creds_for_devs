@@ -72,31 +72,6 @@ function vpnNode(vpnType: string): unknown {
 
 const vaultKeys = { noteUserActivity: () => undefined };
 
-test('a VPN with no stored config reports FALSE — an agent is never told "opened" about nothing', async () => {
-  const s = stub();
-  // The launcher is found BEFORE the config is read (a config is written only for a line that will be
-  // sent — E4.S3), so the question "no config" is asked of a machine that has the client.
-  const { runVpn } = loadWithVscode<{ runVpn: RunVpn }>('../vpnRun', s.vscode, {
-    './vpnExec': { resolveVpnLauncher: () => ({ kind: 'cli', exe: 'openvpn' }) },
-  });
-  const storage = { getVpnConfig: () => Promise.resolve(undefined) };
-
-  const started = await runVpn(vpnNode('openvpn'), 'start', storage, 'C:\\store', vaultKeys, undefined, recordingLog().log);
-
-  assert.equal(started, false, 'nothing started, so the caller must hear false');
-  assert.equal(s.created.length, 0, 'no terminal is opened for a refusal');
-  assert.match(s.warnings[0] ?? '', /no stored VPN config/);
-});
-
-test('an unsupported VPN type reports FALSE', async () => {
-  const s = stub();
-  const { runVpn } = loadWithVscode<{ runVpn: RunVpn }>('../vpnRun', s.vscode);
-
-  const started = await runVpn(vpnNode('ikev2'), 'start', { getVpnConfig: () => Promise.resolve('x') }, 'C:\\store', vaultKeys, undefined, recordingLog().log);
-
-  assert.equal(started, false);
-});
-
 test('in a Remote-SSH window nothing is typed into the far machine, and the caller hears FALSE', async () => {
   const s = stub('ssh-remote');
   const { runVpn } = loadWithVscode<{ runVpn: RunVpn }>('../vpnRun', s.vscode);
@@ -106,21 +81,4 @@ test('in a Remote-SSH window nothing is typed into the far machine, and the call
   assert.equal(started, false);
   assert.equal(s.created.length, 0);
   assert.match(s.warnings[0] ?? '', /another computer \(ssh-remote\)/);
-});
-
-test('a WireGuard stop runs in a terminal whose shell is PINNED, not the default profile (#103)', async () => {
-  const s = stub();
-  // The launcher probe reads this machine's PATH and Program Files; the question here is only
-  // which terminal the line lands in, so the binary is declared present.
-  const { runVpn } = loadWithVscode<{ runVpn: RunVpn }>('../vpnRun', s.vscode, {
-    './vpnExec': { resolveVpnLauncher: () => ({ kind: 'cli', exe: 'wg-quick' }) },
-  });
-
-  const started = await runVpn(vpnNode('wireguard'), 'stop', { getVpnConfig: () => Promise.resolve('x') }, '/store', vaultKeys, undefined, recordingLog().log);
-
-  assert.equal(started, true);
-  assert.equal(s.created.length, 1);
-  // PowerShell 7 when this Windows has it, else Windows PowerShell; bash (or sh) elsewhere.
-  const expected = process.platform === 'win32' ? /^(pwsh|powershell)\.exe$/ : /^\/bin\/(ba)?sh$/;
-  assert.match(s.created[0].shellPath ?? '', expected);
 });

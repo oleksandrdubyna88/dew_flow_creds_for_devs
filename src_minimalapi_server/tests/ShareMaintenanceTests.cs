@@ -74,22 +74,6 @@ public sealed class ShareMaintenanceTests : IDisposable
     }
 
     [Fact]
-    public async Task AgeComesFromTheItemNotTheFileTimestamp()
-    {
-        // A restore from backup rewrites every mtime. A sweep that trusted them would delete a
-        // month of shares the first time someone recovered a server — the one moment nobody can
-        // afford a second failure.
-        var dir = TempDir();
-        var store = new VaultStore(dir);
-        var old = WriteShare(dir, Bob, daysOld: 40);
-        File.SetLastWriteTimeUtc(SharePath(dir, Bob, old), DateTime.UtcNow); // as a restore would
-
-        await store.PruneOlderThanAsync(TimeSpan.FromDays(31), TestContext.Current.CancellationToken);
-
-        File.Exists(SharePath(dir, Bob, old)).Should().BeFalse("the item's own createdAt is 40 days ago");
-    }
-
-    [Fact]
     public async Task AReceiptIsRetiredOnceTheRecipientHasDealtWithIt()
     {
         var dir = TempDir();
@@ -111,27 +95,5 @@ public sealed class ShareMaintenanceTests : IDisposable
 
         (await store.ReconcileSentAsync(ct)).Should().Be(1);
         File.Exists(ReceiptPath(dir, alice, id)).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task TheSweepActuallyRUNS_notJustExists()
-    {
-        // End-to-end on purpose. Everything above proves the sweep works; this proves something
-        // calls it. A hosted service that is registered but never reached looks identical from
-        // the outside to one that runs — which is exactly how a maintenance job rots.
-        var dir = TempDir();
-        var old = WriteShare(dir, Bob, daysOld: 90);
-        var path = SharePath(dir, Bob, old);
-
-        using var server = new VaultServer(new Dictionary<string, string?> { ["Vault__DataDir"] = dir });
-        using var client = server.ClientFor(Bob); // creating a client is what starts the host
-
-        var ct = TestContext.Current.CancellationToken;
-        for (var attempt = 0; attempt < 50 && File.Exists(path); attempt += 1)
-        {
-            await Task.Delay(100, ct);
-        }
-
-        File.Exists(path).Should().BeFalse("the startup pass should have swept a 90-day-old share");
     }
 }

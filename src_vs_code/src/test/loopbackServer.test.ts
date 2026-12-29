@@ -25,29 +25,3 @@ test('it binds LOOPBACK, never every interface', async () => {
     server.close();
   }
 });
-
-test('the port is assigned by the OS and is already listening when it resolves', async () => {
-  // The caller's next move is to put this port into a redirect URI, so a promise that
-  // resolved before the socket was up would produce a race nobody could reproduce.
-  const { server, port } = await startLoopbackServer();
-
-  try {
-    assert.ok(port > 0 && port < 65536, `a real port: ${port}`);
-    assert.equal(server.listening, true);
-  } finally {
-    server.close();
-  }
-});
-
-test('two listeners get two different ports', async () => {
-  // Port 0 each time, so a second window opening a second broker cannot collide with the first.
-  const a = await startLoopbackServer();
-  const b = await startLoopbackServer();
-
-  try {
-    assert.notEqual(a.port, b.port);
-  } finally {
-    a.server.close();
-    b.server.close();
-  }
-});

@@ -25,7 +25,7 @@
 # Literal comparisons only (`[[ == ]]` on a whole line, `grep -F`): a regex would let `.` match any character. A
 # trailing CR is stripped first, because .NET ends a line with CRLF on Windows. Every run of the binary is bounded
 # by a guard (60 s, or SMOKE_GUARD_SECONDS) so a binary that never ends fails the leg instead of holding it for its
-# half hour. Its own test is `version-smoke.test.sh`.
+# half hour.
 set -euo pipefail
 
 usage='usage: version-smoke.sh <mcp|cli> <binary> <X.Y.Z> [log root]'

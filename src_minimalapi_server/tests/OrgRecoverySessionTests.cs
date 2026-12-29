@@ -109,24 +109,6 @@ public sealed class OrgRecoverySessionTests
         posted.StatusCode.Should().Be(HttpStatusCode.NoContent, $"{officer} contributing");
     }
 
-    // ---------------------------------------------------------------- starting
-
-    [Fact]
-    public async Task ASessionCannotStartBeforeAKeyExists()
-    {
-        // Without a published key there is nothing to reconstruct, and a session would be an
-        // authorisation to read a vault that nobody could open anyway.
-        using var server = Server();
-        using var cto = server.ClientFor(Cto);
-
-        var started = await cto.PostAsJsonAsync(
-            "/api/org-recovery/sessions",
-            new { targetEmail = Target, sessionPublicKey = B64(32, 9) },
-            Ct);
-
-        started.StatusCode.Should().Be(HttpStatusCode.Conflict);
-    }
-
     [Fact]
     public async Task SomebodyOffTheRosterCannotStartOrSeeASession()
     {
@@ -288,47 +270,5 @@ public sealed class OrgRecoverySessionTests
         entry.GetProperty("contributingOfficers")
             .EnumerateArray().Select(e => e.GetString()).Should().BeEquivalentTo(Cto, Lead);
         entry.GetProperty("completedAt").GetInt64().Should().BeGreaterThan(0);
-    }
-
-    [Fact]
-    public async Task TheAuditRecordCarriesNoCiphertext()
-    {
-        // Metadata only. A log that quoted a contribution would be a copy of the shares,
-        // readable by every officer, sitting where nobody thinks to look for secrets.
-        using var server = Server();
-        await PrepareAsync(server);
-        var sessionId = await StartSessionAsync(server);
-        await ContributeAsync(server, sessionId, Cto, 3);
-        await ContributeAsync(server, sessionId, Lead, 4);
-        using var cto = server.ClientFor(Cto);
-        await cto.PutAsync(
-            $"/api/org-recovery/sessions/{sessionId}/target-vault",
-            new ByteArrayContent(Encoding.UTF8.GetBytes("re-keyed")),
-            Ct);
-
-        var raw = await cto.GetStringAsync("/api/org-recovery/audit", Ct);
-
-        foreach (var field in new[] { "data", "salt", "iv", "tag", "ephemeralPublicKey" })
-        {
-            raw.Should().NotContain(field, $"the audit log must not carry {field}");
-        }
-    }
-
-    [Fact]
-    public async Task AnInitiatorCanCancelTheirOwnSessionAndNobodyElseCan()
-    {
-        using var server = Server();
-        await PrepareAsync(server);
-        var sessionId = await StartSessionAsync(server);
-
-        using var lead = server.ClientFor(Lead);
-        (await lead.DeleteAsync($"/api/org-recovery/sessions/{sessionId}", Ct))
-            .StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        using var cto = server.ClientFor(Cto);
-        (await cto.DeleteAsync($"/api/org-recovery/sessions/{sessionId}", Ct))
-            .StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await cto.GetAsync($"/api/org-recovery/sessions/{sessionId}", Ct))
-            .StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 }

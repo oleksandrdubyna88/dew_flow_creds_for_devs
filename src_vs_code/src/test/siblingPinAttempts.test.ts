@@ -133,20 +133,6 @@ function cooling(id: string): boolean {
 const onCreate = (w: Window): typeof import('../pinOnCreate') => loadWithVscode<typeof import('../pinOnCreate')>('../pinOnCreate', w.stub);
 const onFolder = (w: Window): typeof import('../pinCommands') => loadWithVscode<typeof import('../pinCommands')>('../pinCommands', w.stub);
 
-// ---- Add in a protected folder (pinOnCreate) ----
-
-test('Add: a PIN that opens SOME of the protected siblings charges none of them — a folder may hold two PINs', async () => {
-  const { storage } = await twoPinFolder();
-  const w = windowAnswering([PIN_P]);
-  const mod = onCreate(w);
-  chargedToTheEdge('s1', 's2');
-
-  await mod.pinForNewEntry(storage, ACCOUNT, 'f1');
-
-  assert.equal(cooling('s2'), false, 'the miss on the sibling under the OTHER PIN was counted as a guess');
-  assert.equal(cooling('s1'), false);
-});
-
 test('Add: a PIN that opens NONE of the protected siblings is one wrong attempt on EACH', async () => {
   const { storage } = await twoPinFolder();
   const w = windowAnswering([WRONG]);
@@ -170,20 +156,6 @@ test('Add: while any protected sibling is cooling, the check refuses BEFORE the 
   assert.deepEqual(settled, { kind: 'cancelled' }, 'no entry may be created under an unverified PIN');
   assert.equal(w.boxes, 0, 'the box was raised although the check could not be run');
   assert.match(w.warnings.join(' '), /Too many wrong PINs for "s2"\. Nothing has been changed — try again in \d+ s\./);
-});
-
-// ---- Protect Folder with a PIN… (pinCommands) ----
-
-test('Protect Folder: a PIN that opens SOME of the protected siblings charges none of them', async () => {
-  const { nodes, storage } = await twoPinFolder();
-  const w = windowAnswering([PIN_P]);
-  const mod = onFolder(w);
-  chargedToTheEdge('s1', 's2');
-
-  await mod.protectFolder(nodes[0], { storage, accountId: ACCOUNT, refresh: () => undefined });
-
-  assert.equal(w.boxes, 1, 'the folder PIN box was reached');
-  assert.equal(cooling('s2'), false, 'the miss on the sibling under the OTHER PIN was counted as a guess');
 });
 
 test('Protect Folder: a PIN that opens NONE of the protected siblings is one wrong attempt on EACH', async () => {

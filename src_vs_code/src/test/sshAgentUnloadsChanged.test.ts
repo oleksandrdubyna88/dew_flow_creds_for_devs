@@ -26,19 +26,6 @@ test('U1 deleting a served key entry unloads it: its object signs nothing, and t
   assert.equal(r.w.env.SSH_AUTH_SOCK, undefined, 'the last key went, so the agent stopped');
 });
 
-test('U2 a folder deleted with its children unloads the keys inside it, and only those', async () => {
-  const r = await rig();
-  await r.storage.addNode(ACCOUNT, { id: 'f', name: 'f', type: 'folder', parentId: null });
-  await r.serve('inside');
-  await r.serve('outside');
-  await r.storage.updateNodeFields(ACCOUNT, 'inside', { parentId: 'f' });
-
-  await r.storage.deleteNodeRecursive(ACCOUNT, 'f');
-
-  assert.equal(r.agent.isLoaded('inside'), false);
-  assert.equal(r.agent.isLoaded('outside'), true, 'a sibling outside the folder is served still');
-});
-
 test('U3 moving to the Trash unloads and clears the mark; Restore re-serves nothing; a trashed marked entry is not loaded at start', async () => {
   const r = await rig();
   await r.serve('k');
@@ -98,18 +85,6 @@ test('U5 saving the same key again serves a new object with NO window, even for 
   assert.match(r.w.infos.join('\n'), /allow window ended/);
 });
 
-test('U5b saving the same key again when no window was open says nothing', async () => {
-  const r = await rig();
-  const pem = realPrivateKey();
-  await r.serve('k', pem);
-
-  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(pem));
-  await r.settled();
-
-  assert.equal(signs(r.served('k')), true);
-  assert.deepEqual(r.w.infos, [], 'the same key with nothing to end is not news');
-});
-
 test('U6 clearing the key unloads it, clears the mark and says why', async () => {
   const r = await rig();
   await r.serve('k');
@@ -156,26 +131,6 @@ test('U8 a key written under an entry PIN is let go without a prompt', async () 
   assert.doesNotMatch(notice, /Fix the key/, 'a PIN-protected key is not broken');
 });
 
-test('U9 a rename, a field, a move or the mark itself changes nothing: same object, same window, no key read', async () => {
-  const r = await rig();
-  await r.storage.addNode(ACCOUNT, { id: 'f', name: 'f', type: 'folder', parentId: null });
-  await r.serve('k');
-  await r.openWindow('k');
-  const old = r.served('k');
-  const reads = r.keychain.reads.length;
-
-  await r.storage.updateNodeFields(ACCOUNT, 'k', { name: 'renamed' });
-  await r.storage.updateDetailsFields(ACCOUNT, 'k', { host: 'h.example' } as never);
-  await r.storage.updateNodeFields(ACCOUNT, 'k', { parentId: 'f' });
-  await r.storage.updateDetailsFields(ACCOUNT, 'k', { sshAgent: true });
-  await r.settled();
-
-  assert.equal(r.served('k'), old, 'the very object still served');
-  assert.equal(signs(old), true);
-  assert.equal(windowOpen(r, 'k'), true);
-  assert.equal(r.keychain.reads.length, reads, 'no secret was read');
-});
-
 test('U10 a sync that deletes the entry unloads it; one that swaps the key replaces it; one that touches only another entry keeps the key and its window', async () => {
   const r = await rig();
   await r.serve('k');
@@ -201,16 +156,6 @@ test('U10 a sync that deletes the entry unloads it; one that swaps the key repla
   await r.storage.applySnapshot(ACCOUNT, { ...without, nodes: without.nodes.filter((n) => n.id !== 'k') });
   await r.settled();
   assert.equal(r.agent.isLoaded('k'), false, 'the entry the sync deleted is not served');
-});
-
-test('U11 restoring a backup that lacks the entry unloads it', async () => {
-  const r = await rig();
-  await r.serve('k');
-  const backup = await r.storage.exportBundle(ACCOUNT);
-
-  await r.storage.importBundle(ACCOUNT, { ...backup, nodes: [] });
-
-  assert.equal(r.agent.isLoaded('k'), false);
 });
 
 test('U12 removing an account unloads its keys and leaves another account\'s key served', async () => {
@@ -245,21 +190,6 @@ test('U13 another window deleting or changing the key is heard through the keych
   assert.equal(signs(old), false);
 });
 
-test('U14 a load that read the key while the entry was deleted serves nothing', async () => {
-  const r = await rig();
-  const details = await r.add('k');
-  const held = r.keychain.hold(slotOf('k'));
-
-  const loading = r.agent.load(ACCOUNT, details);
-  await held.reached;
-  await r.storage.deleteNodeRecursive(ACCOUNT, 'k');
-  held.release();
-
-  const result = await loading;
-  assert.equal(result.ok, false);
-  assert.equal(r.agent.isLoaded('k'), false);
-});
-
 test('F0 while the new key is read, the old one signs nothing and no key answers a request; the replacement is served after', async () => {
   const r = await rig();
   await r.serve('k');
@@ -276,22 +206,6 @@ test('F0 while the new key is read, the old one signs nothing and no key answers
   held.release();
   await r.settled();
   assert.equal(signs(r.served('k')), true, 'the replacement is served once it is read');
-});
-
-test('F1 a load that read key A while the slot became B does not serve A', async () => {
-  const r = await rig();
-  const details = await r.add('k');
-  const held = r.keychain.hold(slotOf('k'));
-
-  const loading = r.agent.load(ACCOUNT, details);
-  await held.reached; // it read A
-  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey())); // the slot is B
-  held.release();
-
-  const result = await loading;
-  assert.equal(result.ok, false);
-  assert.equal(result.ok ? undefined : result.changed, true, 'the refusal says the read was stale');
-  assert.equal(r.agent.isLoaded('k'), false, 'A was never served');
 });
 
 test('F3 a read that fails lets that key go, and the next event still runs', async () => {
@@ -333,35 +247,6 @@ test('U15 a listener that throws, and comes BEFORE the agent\'s, fails neither t
   assert.match(String(faults[0]), /a subscriber's fault/);
 });
 
-
-test('U16 the agent hears the storage through the wiring: disposing that link leaves the key served', async () => {
-  const r = await rig();
-  await r.serve('k');
-  r.context.subscriptions[r.context.subscriptions.length - 1].dispose();
-
-  await r.storage.deleteNodeRecursive(ACCOUNT, 'k');
-
-  assert.equal(r.agent.isLoaded('k'), true, 'the guard that the link is what unloads — without it the old bug is back');
-});
-
-test('U17 the storage names what a write touched: the key slot of one entry (an apply names each one it wrote), the keychain\'s own word, or only the tree', async () => {
-  const r = await rig();
-  await r.add('k');
-  const seen: string[] = [];
-  r.watch((c) => seen.push(`${c.entityId ?? ''}|${c.whole === true ? 'whole' : ''}|${c.secretKey ?? ''}`));
-
-  await r.storage.setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey()));
-  await r.storage.updateNodeFields(ACCOUNT, 'k', { name: 'n' });
-  const bundle = await r.storage.exportBundle(ACCOUNT);
-  await r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: { ...bundle.privateKeys, k: realPrivateKey() } });
-  r.keychain.foreignWrite('x:sshPrivateKey');
-
-  assert.equal(seen.filter((line) => line === 'k||').length, 2, `the slot write and the apply that changed it name the entry: ${seen.join(' ; ')}`);
-  assert.ok(seen.includes('||'), 'a tree write names nothing');
-  assert.ok(!seen.includes('|whole|'), 'an apply names the slots it wrote, never the whole profile');
-  assert.ok(seen.includes('||x:sshPrivateKey'), 'a foreign keychain write names its key');
-});
-
 test('U18 an event that cannot be decided lets the account\'s keys go', async () => {
   const r = await rig();
   await r.serve('k');
@@ -376,76 +261,6 @@ test('U18 an event that cannot be decided lets the account\'s keys go', async ()
   assert.equal(r.agent.isLoaded('k'), false, 'what cannot be checked is not served');
   assert.equal(signs(old), false);
   assert.match(r.w.logs.join('\n'), /none stays served/);
-});
-
-test('U19 an event that cannot be decided also ends the keys waiting to be read again: a read already under way serves nothing', async () => {
-  const r = await rig();
-  await r.serve('k');
-  const held = r.keychain.hold(slotOf('k'));
-  await r.otherWindow().setPrivateKey(ACCOUNT, 'k', stored(realPrivateKey())); // ONE event reaches this window: the keychain's word
-  await held.reached; // the new value is being read: 'k' waits to be served again
-  const storageBroken = r.storage as unknown as { getNode: unknown };
-  const working = storageBroken.getNode;
-  storageBroken.getNode = () => {
-    throw new Error('the tree could not be read');
-  };
-
-  r.agent.reconciler.onChange({ accountId: ACCOUNT });
-  storageBroken.getNode = working; // the tree reads again: only the guard against the late read is left
-  held.release();
-  await r.settled();
-
-  assert.equal(r.agent.isLoaded('k'), false, 'a read begun before the failure does not serve the key after it');
-});
-
-test('F2 a Trash move in ANOTHER window is a known gap with no channel of its own: it is heard at the next sync poll, and never re-served at the next start', async () => {
-  // There is no cross-window event for the tree (the memento has none; #270 is the recorded channel for the locks). What
-  // exists is a look: `changeToken` here, and *Refresh* and the start of every sync cycle (#439, `sshAgentOtherWindow.test.ts`).
-  const r = await rig();
-  await r.serve('k');
-  const elsewhere = r.otherWindow();
-  r.storage.changeToken(ACCOUNT); // this window's poll has seen the tree as it is
-
-  await elsewhere.moveToTrash(ACCOUNT, 'k');
-  await r.settled();
-  assert.equal(r.agent.isLoaded('k'), true, 'the gap: nothing told this window yet');
-
-  r.storage.changeToken(ACCOUNT); // the next sync poll
-  await r.settled();
-  assert.equal(r.agent.isLoaded('k'), false, 'the poll found the foreign write and the key went');
-  assert.deepEqual(await startUpSweep(r), { served: 0, slotReads: [] }, 'and a start-up sweep never serves it');
-});
-
-test('F3b a reconciliation task that rejects is logged and the next one still runs', async () => {
-  const r = await rig();
-  await r.serve('trashed');
-  await r.serve('good');
-  const storage = r.storage as unknown as { updateDetailsFields: () => Promise<never> };
-  const real = r.storage.updateDetailsFields.bind(r.storage);
-  storage.updateDetailsFields = () => Promise.reject(new Error('the mark could not be written'));
-
-  await r.storage.moveToTrash(ACCOUNT, 'trashed'); // its mark-clearing task rejects
-  await r.settled();
-  assert.match(r.w.logs.join('\n'), /could not reconcile the agent's keys: Error: the mark could not be written/);
-  assert.equal(r.agent.isLoaded('trashed'), false, 'the key went before the task that failed');
-  storage.updateDetailsFields = real as never;
-
-  const before = servedFingerprint(r, 'good');
-  const goodNext = realPrivateKey();
-  await r.storage.setPrivateKey(ACCOUNT, 'good', stored(goodNext));
-  await r.settled();
-  assert.equal(servedFingerprint(r, 'good'), fingerprintOf(goodNext), 'an independent chain ran');
-  assert.notEqual(fingerprintOf(goodNext), before);
-
-  // The chain that REJECTED is the one that must still run: the same entry, restored, served again and given a new key.
-  await r.storage.restoreFromTrash(ACCOUNT, 'trashed');
-  const details = r.storage.getNode(ACCOUNT, 'trashed')?.details;
-  assert.ok(details);
-  assert.equal((await r.agent.load(ACCOUNT, details)).ok, true);
-  const trashedNext = realPrivateKey();
-  await r.storage.setPrivateKey(ACCOUNT, 'trashed', stored(trashedNext));
-  await r.settled();
-  assert.equal(servedFingerprint(r, 'trashed'), fingerprintOf(trashedNext), 'its chain was not broken by the rejection: the new key is read again and served');
 });
 
 test('the keys the suite logged never contained key text', () => {

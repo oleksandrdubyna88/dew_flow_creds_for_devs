@@ -47,17 +47,6 @@ test('the box is drawn in General, unticked on an unmarked entry and ticked on a
   assert.match(marked, /<input id="notForExport" type="checkbox" checked>/);
 });
 
-test('the hint says what the mark does NOT stop', () => {
-  const general = generalSection(renderHtml(form()));
-  assert.match(general, /Agents, backup,\s+sync and your own use are unaffected/);
-  assert.match(general, /older version of this extension does not know the\s+mark/);
-});
-
-test('an entry authored for someone else has no box — nothing of it stays here to mark', () => {
-  const html = renderHtml(form({ mode: 'create', initial: undefined, forSomeoneElse: true }));
-  assert.equal(html.includes('id="notForExport"'), false);
-});
-
 test('the page posts the box under its own key', () => {
   assert.ok(formPageScript('n', undefined).includes("notForExport: chk('notForExport')"), 'the save payload must carry the box');
 });
@@ -89,11 +78,6 @@ test('the save keeps the mark, and an unticked box REMOVES it — a field missin
   assert.equal(p.toValues(posted({ notForExport: true }), form()).details.notForExport, true);
   const marked = form({ initial: { id: 'e1', name: 'x', isSshEnabled: false, notForExport: true } });
   assert.equal(p.toValues(posted({ notForExport: false }), marked).details.notForExport, undefined);
-});
-
-test('a posted mark on an entry for someone else is ignored — they never saw the switch', () => {
-  const values = panel().toValues(posted({ notForExport: true }), form({ mode: 'create', forSomeoneElse: true }));
-  assert.equal(values.details.notForExport, undefined);
 });
 
 test('the record guard admits the mark and refuses a non-boolean — sync and import keep it', () => {

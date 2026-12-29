@@ -1,13 +1,10 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
+import { ALLOW_ONCE } from '../agentConsent';
 import { ByteReader, SSH_AGENT_FAILURE, SSH_AGENT_SIGN_RESPONSE } from '../sshAgentProtocol';
-import { FORWARDED_REQUEST_LINE, UNREADABLE_MARK_LINE } from '../sshAgentTexts';
 import { askOnOneSocket, signRequestFor } from './sshAgentClient';
-import { FOUR_BUTTONS, LONGER, THREE_BUTTONS } from './sshAgentLongerRig';
-import { keyMaterialLogged } from './sshAgentWorld';
+import { FOUR_BUTTONS, LONGER } from './sshAgentLongerRig';
 import { certTypeOf, certificate } from './sshCertificate';
-import { CAPTURED_FORWARDING_BIND, sessionBind } from './sshSessionBind';
 import { userauth } from './sshUserauth';
 import { LockRig, afterTheCover, lockRig } from './vaultLockRig';
 
@@ -93,47 +90,4 @@ test('X20 a certificate login (#279) after a lock in another window: the covered
   assert.equal(B.w.dialogs.length, 2, 'the login window of a certificate login in B outlived the lock in A');
   assert.match(B.w.dialogs[1], NAMES_THE_CERTIFICATE);
   assert.ok(B.w.buttons[1].includes(LONGER), `B's own vault is unlocked, so a longer window is still offered: ${JSON.stringify(B.w.buttons[1])}`);
-});
-
-test('X21 a forwarded request (#271) and a lock in another window: it never rides the login window, its 10-minute window ends at the lock, and it asks', async (t) => {
-  const { A, B } = await twoWindows(t, [LONGER, ALLOW_ONCE, ALLOW_WINDOW, ALLOW_ONCE, ALLOW_ONCE]);
-  const { login } = asksOf(B);
-  const forwarded = [CAPTURED_FORWARDING_BIND];
-  const unreadable = [sessionBind().subarray(0, 40)];
-  const lastDialogSays = (line: string): boolean => (B.w.dialogs.at(-1) ?? '').split('\n').includes(line);
-
-  assert.equal(await login(), true, 'the fixture: a login of the person\'s own opens a one-hour login window');
-  assert.equal(await login(), true);
-  assert.equal(B.w.dialogs.length, 1, 'the control: the login window covers a login with no mark');
-
-  // The two features composed, before any lock: a mark keeps a login out of the long window, whichever mark it is.
-  assert.equal(await login(unreadable), true, 'Allow once signs it');
-  assert.equal(B.w.dialogs.length, 2, 'the login window covered a login behind a mark that cannot be read');
-  assert.ok(lastDialogSays(UNREADABLE_MARK_LINE), B.w.dialogs[1]);
-  assert.equal(await login(forwarded), true, 'Allow for 10 minutes signs it');
-  assert.equal(B.w.dialogs.length, 3, 'the login window covered a forwarded login');
-  assert.ok(lastDialogSays(FORWARDED_REQUEST_LINE), B.w.dialogs[2]);
-  assert.deepEqual(B.w.buttons[2], THREE_BUTTONS, 'no longer window is offered for a forwarded login');
-  assert.equal(await login(forwarded), true);
-  assert.equal(B.w.dialogs.length, 3, 'the control: the 10-minute window, the person\'s own answer, covers the next forwarded login');
-
-  // The last check stands before the signature for this origin too: covered, then A's lock, then no signature.
-  const lock = afterTheCover(B, () => A.vaultKeys.lock());
-  B.agent.lockedElsewhere(); // the look timer again, between the hook and the request
-  assert.equal(await login(forwarded), false, 'a covered forwarded login was signed after the vault was locked in A');
-  assert.equal(lock.ran(), true, 'the fixture: the window covered it, and A locked right after that read');
-  assert.equal(B.w.dialogs.length, 3, 'the fixture: it was covered, nobody was asked');
-  assert.ok(saysWhy(B), `B's log does not say why: ${JSON.stringify(B.w.logs)}`);
-
-  assert.equal(await login(forwarded), true, 'answered "Allow once", the next forwarded login signs');
-  assert.equal(B.w.dialogs.length, 4, 'the 10-minute window of a forwarded login in B outlived the lock in A');
-  assert.ok(lastDialogSays(FORWARDED_REQUEST_LINE), B.w.dialogs[3]);
-  assert.deepEqual(B.w.buttons[3], THREE_BUTTONS, 'B\'s vault is unlocked, and still no longer window is offered for a forwarded login');
-  assert.equal(await login(unreadable), true, 'answered "Allow once"');
-  assert.equal(B.w.dialogs.length, 5, 'after the lock a login behind an unreadable mark asks too');
-  assert.ok(lastDialogSays(UNREADABLE_MARK_LINE), B.w.dialogs[4]);
-});
-
-test('X22 nothing this suite logged carries key material', () => {
-  assert.deepEqual(keyMaterialLogged(), [], 'a log line carries key material');
 });

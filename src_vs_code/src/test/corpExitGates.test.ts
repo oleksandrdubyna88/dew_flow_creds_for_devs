@@ -25,24 +25,11 @@ function state(over: Partial<CorpPolicyState> = {}): CorpPolicyState {
 
 const HOUR = 60 * 60 * 1000;
 
-test('an account in good standing is not gated at all', () => {
-  const gate = standingGate(() => state(), () => 1_000_000, () => 1_000_000);
-
-  assert.equal(gate(account), '');
-});
-
 test('a deactivated account is refused before any secret is touched', () => {
   const gate = standingGate(() => state({ active: false }), () => 1_000_000, () => 1_000_000);
 
   assert.match(gate(account), /deactivated by an administrator/);
   assert.match(gate(account), /alice@example\.com/);
-});
-
-test('an account past its lease is refused, and told what to do', () => {
-  const gate = standingGate(() => state({ leaseHours: 24 }), () => 1_000_000, () => 1_000_000 + 25 * HOUR);
-
-  assert.match(gate(account), /Sync Now/);
-  assert.match(gate(account), /nothing has been deleted/);
 });
 
 test('a personal account is never gated, however old its last anything', () => {

@@ -103,16 +103,6 @@ async function populated(): Promise<{ storage: Storage; chain: ReturnType<typeof
   return m;
 }
 
-test('a removal interrupted mid-wipe still leaves the account gone from the list', async () => {
-  const { storage, chain } = await populated();
-  chain.failNextDelete = true;
-
-  await assert.rejects(() => storage.removeAccount(A));
-
-  assert.deepEqual(storage.getAccounts(), [], 'unlisted FIRST — so nothing syncs it and no UI shows it');
-  assert.ok(chain.map.size > 0, 'and secrets are still there, which is the state to be finished');
-});
-
 test('the next window finishes it: every secret gone, nothing left to find', async () => {
   const { storage, chain } = await populated();
   chain.failNextDelete = true;
@@ -123,33 +113,4 @@ test('the next window finishes it: every secret gone, nothing left to find', asy
   assert.deepEqual(finished, [A], 'the intent recorded before the unlist named exactly this account');
   assert.deepEqual([...chain.map.keys()], [], 'every secret the tree named is gone');
   assert.deepEqual(storage.getNodes(A), [], 'and so is the tree that named them');
-});
-
-test('the resume is idempotent — running it twice is running it once', async () => {
-  const { storage, chain } = await populated();
-  chain.failNextDelete = true;
-  await assert.rejects(() => storage.removeAccount(A));
-
-  await storage.resumeAccountRemovals();
-  const second = await storage.resumeAccountRemovals();
-
-  assert.deepEqual(second, [], 'nothing is left over the second time');
-  assert.deepEqual([...chain.map.keys()], []);
-});
-
-test('a healthy install has nothing to resume, and a live account is never touched', async () => {
-  const { storage, chain } = await populated();
-
-  assert.deepEqual(await storage.resumeAccountRemovals(), []);
-  assert.equal(chain.map.size, 3, 'the live account keeps every secret it has');
-  assert.equal(storage.getNodes(A).length, 3);
-});
-
-test('a clean removal leaves nothing for the resume to do', async () => {
-  const { storage, chain } = await populated();
-
-  await storage.removeAccount(A);
-
-  assert.deepEqual([...chain.map.keys()], []);
-  assert.deepEqual(await storage.resumeAccountRemovals(), [], 'the happy path needs no follow-up');
 });

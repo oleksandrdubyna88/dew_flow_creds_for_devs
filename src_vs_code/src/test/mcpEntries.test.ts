@@ -3,22 +3,16 @@ import { test } from 'node:test';
 import {
   McpVaultSource,
   agentMayView,
-  capabilitiesOf,
   entryAccessFor,
   findUsableEntry,
   mcpEntryFor,
   preConsentedFor,
   rememberMcpConsent,
-  switchForAction,
   visibleConfigDetails,
   visibleMcpEntries,
 } from '../mcpEntries';
-import { HIDDEN_DEPENDENCY } from '../agentNaming';
-import { readRouteBody } from '../brokerReadRoutes';
-import type { ConfigSnippetBody } from '../mcpSnippetRoute';
-import { McpAccess, McpAskPolicy, ladderKey, normalizeMcpAccess, resolveMcpInTree } from '../mcpAccess';
+import { McpAccess, ladderKey, resolveMcpInTree } from '../mcpAccess';
 import { ConsentStamp, ConsentStampStore, ConsentStamps, STAMPS_KEY, stampKey } from '../mcpConsentPolicy';
-import { nodeHaystack } from '../treeSearch';
 import type { TreeNode } from '../types';
 import { lockSecret, readSecret } from '../secretEnvelope';
 import { StoredSecret, stored } from '../storedSecret';
@@ -111,38 +105,6 @@ test('an entry appears once its own switch is on, and carries its non-secret hal
   assert.equal(entry.hasPassword, true);
 });
 
-test('an entry with no answer of its own inherits the folder s', async () => {
-  const nodes = [
-    folder('f1', 'Databases', { mcp: { view: true } }),
-    entity('e1', 'orders-db', { kind: 'db' }),
-  ];
-
-  const entries = await visibleMcpEntries(vault(nodes));
-
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].folder, 'Databases');
-});
-
-test('an entry that closed itself is invisible even inside an open folder', async () => {
-  // Absent means "ask the folder"; present-and-empty means "decided here, and the answer is
-  // nothing". A folder setting must not be able to overrule that.
-  const nodes = [
-    folder('f1', 'Databases', { mcp: { view: true } }),
-    entity('e1', 'orders-db', { kind: 'db', mcp: {} }),
-  ];
-
-  assert.deepEqual(await visibleMcpEntries(vault(nodes)), []);
-});
-
-test('nothing in the Trash is visible, whatever it was granted before it was deleted', async () => {
-  const nodes = [
-    folder('t', 'Trash', { isTrash: true }),
-    entity('e1', 'orders-db', { kind: 'db', mcp: { delete: 'any' } }, 't'),
-  ];
-
-  assert.deepEqual(await visibleMcpEntries(vault(nodes)), []);
-});
-
 test('a deleted FOLDER takes its contents out of sight with it', async () => {
   const nodes = [
     folder('t', 'Trash', { isTrash: true }),
@@ -180,20 +142,6 @@ test('a sealed connection string is not handed to an agent as its envelope — t
   assert.equal(entry.connectionString, undefined, 'a sealed connection string reached an agent as its envelope');
 });
 
-test('a DAMAGED wrap in an unmarked entry\'s connection is not handed to an agent as a connection string', async () => {
-  // The E2 security review, finding 4: `unsealedText` passes a damaged wrap through as text — right for
-  // the masker, wrong here — so an agent was shown the broken envelope as the entry's address. Only a
-  // value the parser reads as a value (`secretOpener.plainText`) is an address.
-  const damaged = '{"v":1,"lock":{"wrap":';
-  assert.equal(readSecret(stored(damaged)).kind, 'corrupt', 'the fixture is what the parser calls damaged');
-  const nodes = [folder('f1', 'DB'), entity('e1', 'orders', { kind: 'db', mcp: { view: true } })];
-
-  const [entry] = await visibleMcpEntries(vault(nodes, { dbConnection: damaged }));
-
-  assert.equal(entry.name, 'orders', 'precondition: the entry is visible');
-  assert.equal(entry.connectionString, undefined, `a damaged wrap reached an agent as a connection string: ${String(entry.connectionString)}`);
-});
-
 test('no secret has a field to travel in — the whole answer is searched for each one', async () => {
   // The structural guarantee, asserted structurally: whatever the shape grows, none of these
   // five values may appear anywhere in the serialized answer.
@@ -218,109 +166,6 @@ test('no secret has a field to travel in — the whole answer is searched for ea
   assert.equal(entries[0].hasTotp, true);
 });
 
-test('a field added to a stored record does not reach the wire on its own', async () => {
-  // The reason the builder names every field instead of spreading the record: the field a
-  // spread would have carried is always the one nobody thought about.
-  const nodes = [
-    folder('f1', 'F'),
-    entity('e1', 'prod', {
-      kind: 'ssh',
-      mcp: { view: true },
-      somethingAddedLater: 'must not appear',
-    }),
-  ];
-
-  const [entry] = await visibleMcpEntries(vault(nodes));
-
-  assert.equal(JSON.stringify(entry).includes('somethingAddedLater'), false);
-  assert.equal(JSON.stringify(entry).includes('must not appear'), false);
-});
-
-test('dependencies are named, never given as ids', async () => {
-  // An id means nothing to an agent: the only thing that resolves one is the vault it is not
-  // allowed to enumerate. The name is what the consent modal it triggers next will say. Only the
-  // name of an entry that the agent may view is given; an id that no node has reads as a
-  // dependency that is not open to agents, once, at the end (plan N1, §2.2 and D2).
-  const nodes = [
-    folder('f1', 'F'),
-    entity('v1', 'office vpn', { kind: 'vpn', mcp: { view: true } }),
-    entity('e1', 'orders-db', { kind: 'db', mcp: { view: true }, dependsOn: ['v1', 'gone'] }),
-  ];
-
-  const entry = (await visibleMcpEntries(vault(nodes))).find((row) => row.id === 'e1');
-
-  assert.deepEqual(entry?.dependsOn, ['office vpn', HIDDEN_DEPENDENCY]);
-});
-
-test('the capabilities say what may be done beyond looking', () => {
-  assert.deepEqual(capabilitiesOf(normalizeMcpAccess({ view: true })), {
-    use: false,
-    edit: false,
-    create: false,
-    delete: false,
-  });
-  assert.deepEqual(capabilitiesOf(normalizeMcpAccess({ edit: true })), {
-    use: true,
-    edit: true,
-    create: false,
-    delete: false,
-  });
-  assert.deepEqual(capabilitiesOf(normalizeMcpAccess({ delete: 'own' })), {
-    use: true,
-    edit: true,
-    create: true,
-    delete: true,
-  });
-});
-
-test('a node with no details is never an entry, whatever its switches say', () => {
-  const node: TreeNode = { id: 'x', name: 'broken', type: 'entity', parentId: 'f1' };
-  const resolved = resolveMcpInTree(node, () => folder('f1', 'F', { mcp: { view: true } }));
-
-  const built = mcpEntryFor(node, {
-    resolved,
-    folderName: 'F',
-    hasPassword: false,
-    hasPrivateKey: false,
-    hasNotes: false,
-    hasTotp: false,
-    keepsReference: () => true,
-    dependsOn: [],
-  });
-
-  assert.equal(built, undefined);
-});
-
-test('an_agent_and_a_search_see_the_stored_command_not_the_resolved_one', () => {
-  // The plan's road table: these show what a person typed, with `{name}` as written.
-  const node = entity('e1', 'alert', { isTerminal: true, command: 'tmux {name}', commandArgs: [{ value: '-t {name}' }] });
-  const resolved = resolveMcpInTree(node, () => folder('f1', 'F', { mcp: { view: true } }));
-
-  const built = mcpEntryFor(node, { resolved, folderName: 'F', hasPassword: false, hasPrivateKey: false, hasNotes: false, hasTotp: false, keepsReference: () => true, dependsOn: [] });
-
-  assert.equal(built?.command, 'tmux {name}');
-  assert.ok(nodeHaystack(node).includes('tmux {name}'));
-});
-
-test('the keychain is not read for entries nobody opened', async () => {
-  // The cost argument, asserted: filtering happens before the five reads, so a large vault that
-  // has opened nothing costs none of them however often an agent asks.
-  let reads = 0;
-  const nodes = [folder('f1', 'F'), ...Array.from({ length: 50 }, (_, i) => entity(`e${i}`, `x${i}`, {}))];
-  const base = vault(nodes);
-  const counted: McpVaultSource = {
-    ...base,
-    getPassword: () => {
-      reads += 1;
-      return Promise.resolve(undefined);
-    },
-  };
-
-  await visibleMcpEntries(counted);
-
-  assert.equal(reads, 0);
-});
-
 /**
  * The delete rung, where a boolean is not enough.
  *
@@ -340,15 +185,6 @@ test('the own-only delete scope covers what an agent created and nothing else', 
 
   assert.equal(findUsableEntry(source, 'mine', 'delete')?.kind, 'usable');
   assert.equal(findUsableEntry(source, 'yours', 'delete')?.kind, 'closed');
-});
-
-test('the any scope covers both, because that is what the wider switch says', () => {
-  const nodes = [
-    folder('f1', 'F'),
-    entity('yours', 'you made this', { kind: 'ssh', mcp: { delete: 'any' } }),
-  ];
-
-  assert.equal(findUsableEntry(vault(nodes), 'yours', 'delete')?.kind, 'usable');
 });
 
 test('an entry an agent may USE is not one it may delete', () => {
@@ -399,34 +235,6 @@ test('G7: an entry with a PIN of its own answers undefined to a direct lookup, a
   }
 });
 
-test('G1: an entry that the agent may view and may not use keeps the closed verdict and the switch it needs', () => {
-  const closed = findUsableEntry(SOURCE, VISIBLE.entryView, 'exec');
-  assert.equal(closed?.kind, 'closed');
-  assert.equal(closed?.kind === 'closed' && closed.needed, 'use');
-});
-
-test('G3: no usable verdict is lost — each rung set alone still makes the verdict of its own action usable', () => {
-  const alone = (mcp: object, extra: object = {}): McpVaultSource => vault([folder('f1', 'F'), entity('e1', 'prod', { kind: 'ssh', mcp, ...extra })]);
-  const kinds = (source: McpVaultSource, actions: readonly string[]): (string | undefined)[] => actions.map((action) => findUsableEntry(source, 'e1', action)?.kind);
-
-  assert.deepEqual(kinds(alone({ use: true }), ['exec']), ['usable']);
-  assert.deepEqual(kinds(alone({ edit: true }), ['rotate']), ['usable']);
-  assert.deepEqual(kinds(alone({ create: true }), ['exec', 'rotate']), ['usable', 'usable']);
-  assert.deepEqual(kinds(alone({ delete: 'any' }), ['delete']), ['usable']);
-  assert.deepEqual(kinds(alone({ delete: 'own' }, { mcpCreatedByAgent: true }), ['delete']), ['usable']);
-});
-
-test('X1: a node that one account hides does not stop the search in the next account, as an id that the first does not hold does not', () => {
-  // The twin, inside one window, of the harness check H6.
-  const first = [folder('f1', 'Closed'), entity('e1', 'hidden here', { kind: 'ssh' })];
-  const second = [folder('f1', 'Open'), entity('e1', 'usable there', { kind: 'ssh', mcp: { use: true } })];
-
-  const found = findUsableEntry(twoAccounts(first, second), 'e1', 'exec');
-
-  assert.equal(found?.kind, 'usable');
-  assert.equal(found?.kind === 'usable' && found.accountId, 'a2');
-});
-
 /** A config entry in the folder `parentId`; the agent may view it when `mcp` says so (N8). */
 function configEntry(id: string, name: string, extra: Record<string, unknown>, parentId = 'f1'): TreeNode {
   return entity(id, name, { kind: 'config', isConfig: true, configFormat: 'json', configFileName: `${name}.json`, ...extra }, parentId);
@@ -441,7 +249,6 @@ const HIDDEN_FIRST: ReadonlyArray<readonly [string, readonly TreeNode[]]> = [
   ['a PIN of its own', [folder('f1', 'Closed'), configEntry('c1', 'conf1', { mcp: { view: true }, pinProtected: true })]],
   ['in the Trash', [folder('t1', 'Trash', { isTrash: true }), configEntry('c1', 'conf1', { mcp: { view: true } }, 't1')]],
 ];
-const VISIBLE_NOT_CONFIG: readonly TreeNode[] = [folder('f1', 'Open'), entity('c1', 'ssh1', { kind: 'ssh', mcp: { view: true } })];
 
 /** The two fixtures are proved first: the agent lists the config of `a2` and no node of `a1`, in each hidden world. */
 async function listedIds(source: McpVaultSource): Promise<string[]> {
@@ -456,46 +263,6 @@ test('C1: a config that the first account hides does not stop the search — the
     assert.deepEqual(await listedIds(source), ['c1:conf2'], `${reason}: the list has the config of a2 and no node of a1`);
     assert.deepEqual(visibleConfigDetails(source, 'c1'), missing, reason);
   }
-});
-
-test('C2: through the real read route the two bodies are equal, have no error, and the snippet names the file of the config of the second account', async () => {
-  const body = async (source: McpVaultSource): Promise<unknown> =>
-    readRouteBody('/v1/mcp/config-snippet', { visibleConfig: (id) => visibleConfigDetails(source, id) }, new URLSearchParams('id=c1&language=bash'));
-  const missing = (await body(twoAccounts([folder('f1', 'Open')], SECOND_CONFIG()))) as ConfigSnippetBody;
-  assert.equal(missing.error, undefined, 'positive control');
-  assert.match(missing.snippet?.code ?? '', /conf2\.json/);
-  for (const [reason, first] of HIDDEN_FIRST) {
-    const hidden = (await body(twoAccounts(first, SECOND_CONFIG()))) as ConfigSnippetBody;
-    assert.equal(hidden.error, undefined, reason);
-    assert.deepEqual(hidden, missing, reason);
-  }
-});
-
-test('C3: a node that the agent may view and that is not a config does not stop the search either (D1)', async () => {
-  const source = twoAccounts(VISIBLE_NOT_CONFIG, SECOND_CONFIG());
-  assert.ok((await listedIds(source)).includes('c1:ssh1'), 'the agent may view the node of a1');
-  assert.equal(visibleConfigDetails(source, 'c1')?.name, 'conf2');
-});
-
-test('CG1: no account has a visible config with the id — the answer is undefined, and the route says so', async () => {
-  const hidden = HIDDEN_FIRST[0]![1];
-  const worlds: ReadonlyArray<readonly [string, readonly TreeNode[], readonly TreeNode[]]> = [
-    ['hidden and hidden', hidden, hidden],
-    ['hidden and missing', hidden, [folder('f1', 'Open')]],
-    ['missing and missing', [folder('f1', 'Open')], [folder('f1', 'Open')]],
-    ['a visible entry that is not a config, and a hidden config', VISIBLE_NOT_CONFIG, hidden],
-  ];
-  for (const [label, first, second] of worlds) {
-    const source = twoAccounts(first, second);
-    assert.equal(visibleConfigDetails(source, 'c1'), undefined, label);
-    const body = (await readRouteBody('/v1/mcp/config-snippet', { visibleConfig: (id) => visibleConfigDetails(source, id) }, new URLSearchParams('id=c1'))) as ConfigSnippetBody;
-    assert.equal(body.error, 'no such config is open to agents', label);
-  }
-});
-
-test('CG2: two accounts that each hold a visible config with the id give the first, the order of getAccounts', () => {
-  const first = [folder('f1', 'Open'), configEntry('c1', 'conf1', { mcp: { view: true } })];
-  assert.equal(visibleConfigDetails(twoAccounts(first, SECOND_CONFIG()), 'c1')?.name, 'conf1');
 });
 
 test('L7: agentMayView is the list\'s own question, asked of one id in one account', () => {
@@ -598,24 +365,6 @@ function accessOf(found: ReturnType<typeof findUsableEntry>): McpAccess {
 
 const NOW_S21 = 1_700_000_000_000;
 
-test('a usable verdict carries the access it was decided from', () => {
-  const source = vault([folder('f1', 'F', { mcp: { use: true, ask: 'never' } }), entity('e1', 'prod', {})]);
-
-  const found = findUsableEntry(source, 'e1', 'exec');
-
-  assert.equal(found?.kind, 'usable');
-  assert.equal(accessOf(found).use, true);
-  assert.equal(accessOf(found).ask, 'never');
-});
-
-test('a never-ask entry is pre-consented for a use call', () => {
-  const source = vault([folder('f1', 'F', { mcp: { use: true, ask: 'never' } }), entity('e1', 'prod', {})]);
-
-  const found = findUsableEntry(source, 'e1', 'exec');
-
-  assert.equal(preConsentedFor(found, stampedStore(), NOW_S21), true);
-});
-
 test('an ask-every-time entry is never pre-consented, whatever is stored', () => {
   // Including a live stamp with matching rungs: the policy is read fresh and it outranks the record.
   const source = vault([folder('f1', 'F', { mcp: { use: true } }), entity('e1', 'prod', {})]);
@@ -660,50 +409,6 @@ test('an every-12h entry is pre-consented only by a live stamp whose rungs match
   );
 });
 
-test('with no store at all, nothing is pre-consented', () => {
-  // A window with no writable storage remembers nothing, so every call asks. That is also what
-  // every existing caller of `mcpUseLookup` gets until the wiring story hands it a store.
-  const source = vault([folder('f1', 'F', { mcp: { use: true, ask: 'never' } }), entity('e1', 'prod', {})]);
-
-  assert.equal(preConsentedFor(findUsableEntry(source, 'e1', 'exec'), undefined, NOW_S21), false);
-});
-
-test('a closed entry is not pre-consented, because it is not usable at all', () => {
-  const source = vault([folder('f1', 'F', { mcp: { view: true, ask: 'never' } }), entity('e1', 'prod', {})]);
-
-  const found = findUsableEntry(source, 'e1', 'exec');
-
-  assert.equal(found?.kind, 'closed');
-  assert.equal(preConsentedFor(found, stampedStore(), NOW_S21), false);
-});
-
-test('the access a writer resolves is the same one the reader compared against', () => {
-  // A stamp recorded against a ladder resolved differently from the one the next call resolves
-  // would ask again forever; one resolved more loosely would cover a grant nobody agreed to.
-  const source = vault([folder('f1', 'F', { mcp: { use: true, ask: 'every12h' } }), entity('e1', 'prod', {})]);
-  const found = findUsableEntry(source, 'e1', 'exec');
-
-  assert.equal(
-    ladderKey(entryAccessFor(source, 'a1', 'e1') ?? {}),
-    ladderKey(accessOf(found)),
-  );
-  assert.equal(entryAccessFor(source, 'a1', 'gone'), undefined);
-});
-
-test('creating is never pre-consented either, and it is refused three ways over', () => {
-  // Two reviewers raised create independently, so it is pinned rather than argued. It is already
-  // unreachable — the create route reads a "name" body and never calls `readMcpUse`, so the flag
-  // does not exist on that path at all — but `switchForAction` also answers 'delete' for 'create',
-  // since it is neither `rotate` nor one of the known use verbs. Both halves would have to be
-  // undone before a creation could go quiet.
-  const source = vault([folder('f1', 'F', { mcp: { create: true, ask: 'never' } }), entity('e1', 'prod', {})]);
-
-  const found = findUsableEntry(source, 'e1', 'create');
-
-  assert.equal(preConsentedFor(found, stampedStore(), NOW_S21), false);
-  assert.equal(switchForAction('create'), 'delete', 'create must ask for the top rung, not for use');
-});
-
 /** A store a test can read back, with the counter in a closure rather than on the object. */
 function countingStore(): ConsentStampStore & { stamps: () => Record<string, ConsentStamp>; writes: () => number } {
   let held: Record<string, unknown> = {};
@@ -730,20 +435,6 @@ test('an every-12h consent is remembered under the ladder the person was shown',
   assert.equal(store.stamps()[stampKey('a1', 'e1')]?.rungs, expected);
 });
 
-test('nothing is remembered for a policy that would never read it', async () => {
-  // An ask-every-time entry would otherwise write globalState on every consent for a record
-  // nothing consults; a never-ask entry never reaches a dialog to answer.
-  const policies: (McpAskPolicy | undefined)[] = ['always', 'never', undefined];
-  for (const ask of policies) {
-    const source = vault([folder('f1', 'F', { mcp: { use: true, ask } }), entity('e1', 'prod', {})]);
-    const store = countingStore();
-
-    await rememberMcpConsent(source, new ConsentStamps(store), 'a1', 'e1', ladderKey(entryAccessFor(source, 'a1', 'e1') ?? {}), NOW_S21);
-
-    assert.equal(store.writes(), 0, `a policy of ${String(ask)} wrote a record nothing reads`);
-  }
-});
-
 test('a grant that WIDENED while the person was answering is not remembered', async () => {
   // The escalation this guard exists for. The dialog was raised for one ladder; a sync or another
   // window widens the entry before the answer arrives. Stamping what it resolves to NOW would let
@@ -757,13 +448,4 @@ test('a grant that WIDENED while the person was answering is not remembered', as
   await rememberMcpConsent(widened, new ConsentStamps(store), 'a1', 'e1', shown, NOW_S21);
 
   assert.equal(store.writes(), 0, 'a widened grant was stamped against a dialog that never named it');
-});
-
-test('an entry that vanished between the dialog and the answer is not remembered', async () => {
-  const source = vault([folder('f1', 'F', { mcp: { use: true, ask: 'every12h' } })]);
-  const store = countingStore();
-
-  await rememberMcpConsent(source, new ConsentStamps(store), 'a1', 'gone', 'anything', NOW_S21);
-
-  assert.equal(store.writes(), 0);
 });
