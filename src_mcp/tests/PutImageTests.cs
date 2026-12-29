@@ -13,7 +13,7 @@ public sealed class PutImageTests : IDisposable
     private const string Route = "/v1/mcp/use/putImage";
     private const string Post = "POST " + Route;
     private const string Limits = """{"maxBytes":3145728,"formats":["png","jpg","gif","webp"]}""";
-    private const string Stored = """{"stored":true,"session":"work","destination":"deploy@prod","port":22,"path":"/home/deploy/.coai-images/a.png","bytes":2}""";
+    private const string Stored = """{"stored":true,"session":"work","destination":"deploy@prod","port":22,"path":"/home/you/.coai-images/a.png","bytes":2}""";
     private const string NotFound = """{"error":{"code":"not_found","message":"no such entry"}}""";
 
     private static readonly PutImage.Call Call = new("e-1", "work", "deploy@prod", 22, "png", "aGk=");

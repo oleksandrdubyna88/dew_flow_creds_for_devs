@@ -13,25 +13,26 @@ type Answer = { status: number; body: { error?: { message: string }; [key: strin
 
 const PNG = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.from('pixels-of-a-private-screen'.repeat(20))]);
 const DATA = PNG.toString('base64');
-const BODY = { session: 'work', destination: 'deploy@prod.corp.com', port: 22, format: 'png', data: DATA };
+const SERVER = { ...ENTITY, host: 'prod.example.com' } as EntityMetadata;
+const BODY = { session: 'work', destination: 'deploy@prod.example.com', port: 22, format: 'png', data: DATA };
 
 /** The action over the world's own copy of `sshUseActions`, so the stood-in ssh is the one it runs. */
 async function put(parts: Parts, body: Record<string, unknown> = BODY): Promise<{ answer: Answer; verdict: { ok: boolean }; w: World }> {
-  const w = await world(parts);
+  const w = await world({ entity: SERVER, ...parts });
   const { sshPutImageAction } = loadWithVscode<typeof import('../sshPutImageAction')>('../sshPutImageAction', {}, { './sshUseActions': w.mod });
   const action = sshPutImageAction(deps(w, parts));
   return { verdict: action.validate(body, CTX), answer: (await action.run(CTX, body)) as Answer, w };
 }
 
 /** A host that ran the script: it prints the path under the random name it was sent. */
-const stores = (folder = '/home/deploy/.coai-images') => (input: string): { exitCode: number; stdout: string } => ({
+const stores = (folder = '/home/you/.coai-images') => (input: string): { exitCode: number; stdout: string } => ({
   exitCode: 0,
   stdout: `a line of a startup file\ncoai-image-stored ${folder}/${/file=(\S+)/u.exec(input)?.[1]}\n`,
 });
 
 const REFUSED: readonly { name: string; body: Record<string, unknown>; entity?: Partial<EntityMetadata> }[] = [
-  { name: 'another user', body: { destination: 'root@prod.corp.com' } },
-  { name: 'another host', body: { destination: 'deploy@test.corp.com' } },
+  { name: 'another user', body: { destination: 'root@prod.example.com' } },
+  { name: 'another host', body: { destination: 'deploy@test.example.com' } },
   { name: 'another port', body: { port: 2222 } },
   { name: 'the default port, when the entry has another one', body: {}, entity: { port: 2222 } },
   { name: 'an entry behind a jump host', body: {}, entity: { jumpHostEntityId: 'j1' } },
@@ -45,7 +46,7 @@ const REFUSED: readonly { name: string; body: Record<string, unknown>; entity?: 
 
 for (const { name, body, entity } of REFUSED) {
   test(`refused before a dialog, and again at the run, with no ssh started: ${name}`, async () => {
-    const { verdict, answer, w } = await put({ source: KEY_SOURCE, entity: { ...ENTITY, ...entity } as EntityMetadata, answers: stores() }, { ...BODY, ...body });
+    const { verdict, answer, w } = await put({ source: KEY_SOURCE, entity: { ...SERVER, ...entity }, answers: stores() }, { ...BODY, ...body });
 
     assert.equal(verdict.ok, false, 'no dialog is raised for it');
     assert.equal(answer.status, 400);
@@ -54,29 +55,29 @@ for (const { name, body, entity } of REFUSED) {
 }
 
 test('an image is stored over one ssh: the command is a constant, the image is on stdin only, and nothing is forwarded', async () => {
-  const entity = { ...ENTITY, agentForward: true } as EntityMetadata;
+  const entity: EntityMetadata = { ...SERVER, agentForward: true };
   const { verdict, answer, w } = await put({ source: KEY_SOURCE, entity, answers: stores() });
 
   assert.equal(verdict.ok, true);
   const { path, ...rest } = answer.body;
-  assert.deepEqual(rest, { stored: true, session: 'work', destination: 'deploy@prod.corp.com', port: 22, bytes: PNG.length });
-  assert.match(String(path), /^\/home\/deploy\/\.coai-images\/[0-9a-f]{32}\.png$/u);
+  assert.deepEqual(rest, { stored: true, session: 'work', destination: 'deploy@prod.example.com', port: 22, bytes: PNG.length });
+  assert.match(String(path), /^\/home\/you\/\.coai-images\/[0-9a-f]{32}\.png$/u);
   assert.equal(w.runs.length, 1);
   const { argv, input = '' } = w.runs[0];
   assert.equal(argv[argv.length - 1], '/bin/sh');
   assert.ok(!argv.includes('-A') && !argv.some((word) => word.includes(DATA.slice(0, 40))), argv.join(' '));
-  assert.ok(!input.includes('work') && !input.includes('prod.corp.com'), 'no text of the caller is in the script but the checked format and the base64');
+  assert.ok(!input.includes('work') && !input.includes('prod.example.com'), 'no text of the caller is in the script but the checked format and the base64');
 });
 
 test('a host that echoes the image back leaks it into neither the answer nor a journal note, and its words are not passed on', async () => {
-  const { answer, w } = await put({ source: KEY_SOURCE, answers: (input) => ({ exitCode: 1, stdout: `${input}\n${DATA}`, stderr: `${DATA} /home/deploy/secret` }) });
+  const { answer, w } = await put({ source: KEY_SOURCE, answers: (input) => ({ exitCode: 1, stdout: `${input}\n${DATA}`, stderr: `${DATA} /home/you/secret` }) });
 
   assert.equal(answer.status, 500);
   const said = JSON.stringify([answer, w.notes, w.warnings, w.infos]);
-  assert.ok(!said.includes(DATA.slice(0, 40)) && !said.includes('/home/deploy'), said);
+  assert.ok(!said.includes(DATA.slice(0, 40)) && !said.includes('/home/you'), said);
 });
 
-for (const folder of ['/home/deploy/.ssh', '/home/deploy/../.coai-images', '/home/de ploy/.coai-images', '/home/$(id)/.coai-images']) {
+for (const folder of ['/home/you/.ssh', '/home/you/../.coai-images', '/srv/a b/.coai-images', '/srv/$(id)/.coai-images']) {
   test(`a path the script could not have printed is not answered: ${folder}`, async () => {
     const { answer } = await put({ source: KEY_SOURCE, answers: stores(folder) });
 

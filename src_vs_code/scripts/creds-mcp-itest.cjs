@@ -458,7 +458,7 @@ function imageStub(seen) {
     run: (_ctx, body) => {
       seen.push(body);
       const { session, destination, port, data } = body;
-      return Promise.resolve({ status: 200, body: { stored: true, session, destination, port, path: '/home/deploy/.coai-images/a.png', bytes: Buffer.from(data, 'base64').length } });
+      return Promise.resolve({ status: 200, body: { stored: true, session, destination, port, path: '/home/you/.coai-images/a.png', bytes: Buffer.from(data, 'base64').length } });
     },
   };
 }
@@ -472,7 +472,7 @@ async function putImageChecks({ seen, env }) {
   const { caller, ...sent } = seen.at(-1) ?? {};
   check(
     'creds_put_image carries an image of 3 MiB to the window as it is, with the caller, and the answer reaches the agent whole',
-    caller !== undefined && JSON.stringify(sent) === JSON.stringify(args) && replyText(said, 107) === '{"stored":true,"session":"work","destination":"deploy@vm-1","port":22,"path":"/home/deploy/.coai-images/a.png","bytes":3145728}',
+    caller !== undefined && JSON.stringify(sent) === JSON.stringify(args) && replyText(said, 107) === '{"stored":true,"session":"work","destination":"deploy@vm-1","port":22,"path":"/home/you/.coai-images/a.png","bytes":3145728}',
     replyText(said, 107).slice(0, 300),
   );
 
