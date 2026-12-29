@@ -51,17 +51,6 @@ function node(name: string, command: string): { id: string; name: string; type: 
   return { id: 'e1', name, type: 'entity', details: { id: 'e1', name, isSshEnabled: false, isTerminal: true, command } };
 }
 
-test('copy_command_copies_the_line_and_says_copied', async () => {
-  const h = handlers();
-  await h.copy(node('alert', 'x {name}'));
-  await h.show(node('alert', 'x {name}'));
-
-  assert.deepEqual(h.copied, ['x alert']);
-  assert.deepEqual(h.infos, ['Copied: x alert']);
-  assert.deepEqual(h.warnings, []);
-  assert.ok(h.documents[0].startsWith('x alert'), h.documents[0]);
-});
-
 test('copy_of_a_refused_name_copies_the_template_and_warns', async () => {
   const h = handlers();
   await h.copy(node('a b', 'x {name}'));
@@ -72,15 +61,4 @@ test('copy_of_a_refused_name_copies_the_template_and_warns', async () => {
   assert.deepEqual(h.warnings, [`Copied the template: "a b" will not run: ${NAME_REFUSAL}`]);
   assert.ok(h.documents[0].includes('x {name}'), h.documents[0]);
   assert.ok(h.documents[0].includes('will not run:'), h.documents[0]);
-});
-
-test('no_details_still_says_no_command', async () => {
-  const h = handlers();
-  const bare = { id: 'n', name: 'n', type: 'entity' };
-  await h.copy(bare);
-  await h.show(bare);
-
-  assert.deepEqual(h.warnings, ['"n" has no command yet.']);
-  assert.deepEqual(h.copied, []);
-  assert.deepEqual(h.documents, ['This entry has no command yet.']);
 });

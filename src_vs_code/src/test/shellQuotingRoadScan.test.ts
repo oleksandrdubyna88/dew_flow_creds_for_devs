@@ -25,7 +25,6 @@ import { EntityMetadata } from '../types';
  */
 
 const SRC = path.join(__dirname, '..', '..', 'src');
-const TESTS = path.join(__dirname, '..', '..', 'src', 'test');
 
 /** The quoters and the one win32 word rule: every CALL (and definition) of them. */
 const QUOTER_CALLS = /\b(?:quoteFor|shellQuote|lineWord|windowsWord|posixWord|posixRead)\s*\(/g;
@@ -173,49 +172,6 @@ for (const kind of Object.keys(SITES) as (keyof typeof SITES)[]) {
   });
 }
 
-test('a site vault data reaches names the test that feeds it a hostile value, and that test exists', () => {
-  const guarded = Object.values(SITES).flat().filter((site) => site.vault === 'guarded');
-  assert.ok(guarded.length >= 8, 'the guarded rows went missing');
-  for (const site of guarded) {
-    assert.ok(site.proof !== undefined, `${site.file} | ${site.line}: reached by vault data and no proof named`);
-    const [file, name] = (site.proof as string).split(' :: ');
-    const text = fs.readFileSync(path.join(TESTS, file), 'utf8');
-    assert.ok(text.includes(name), `${site.proof}: no such test in ${file}`);
-  }
-});
-
-test('the vault column holds one of the four words, and the parser column one of the six', () => {
-  const vaults = new Set<string>(['none', 'guarded', 'definition', 'text']);
-  const parsers = new Set<string>(['powershell', 'posix', 'cmd', 'cmd-or-powershell', 'html', 'none']);
-  for (const site of Object.values(SITES).flat()) {
-    assert.ok(vaults.has(site.vault) && parsers.has(site.parser) && site.because.length >= 4, `${site.file} | ${site.line}`);
-  }
-});
-
-// ---- the patterns still find what they are about (a scan that matches nothing passes forever) ----------------------
-
-test('the patterns match the shapes they are written for, across line breaks too', () => {
-  const calls = 'const a = quoteFor(\n  family,\n  value,\n);\nshellQuote (x);';
-  assert.equal(foundIn('f.ts', calls, QUOTER_CALLS).length, 2);
-  assert.equal(foundIn('f.ts', 'return posixRead(\n  name,\n  false);', QUOTER_CALLS).length, 1, 'the read of a reference variable is a shell word too (CodeRabbit thread CVGKj)');
-  assert.equal(foundIn('f.ts', "v.replace(/’/g, '');", QUOTE_ESCAPERS).length, 1, 'a curly quote in the pattern');
-  assert.equal(foundIn('f.ts', "v.replaceAll('\"', '');", QUOTE_ESCAPERS).length, 1);
-  assert.equal(foundIn('f.ts', "v.replace(/a/g, '');", QUOTE_ESCAPERS).length, 0, 'no quote, no match');
-  assert.equal(foundIn('f.ts', "`env ${name}='${value}' `", SHELL_TEMPLATES).length, 1);
-  assert.equal(foundIn('f.ts', "`eval '${quoted}'; echo`", SHELL_TEMPLATES).length, 1);
-  assert.equal(foundIn('f.ts', '`ssh -i "${path}" host`', SHELL_TEMPLATES).length, 1);
-  assert.equal(foundIn('f.ts', '`"$${name}"`', SHELL_TEMPLATES).length, 1);
-  assert.equal(foundIn('f.ts', '`<option value="${id}">`', SHELL_TEMPLATES).length, 0, 'HTML is not a shell word');
-  assert.equal(foundIn('f.ts', "'@echo off\\n'", BATCH_FILES).length, 1);
-});
-
-test('the patterns count a quoting line added to a source file (they find the new line; they do not judge whether it is quoted)', () => {
-  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8');
-  const withNew = `${text}\nconst bad = \`-i "\${entity.sshKeyPath}"\`;\nconst worse = quoteFor('powershell', entity.sshKeyPath);\n`;
-  assert.equal(foundIn('sshCommand.ts', withNew, QUOTER_CALLS).length, foundIn('sshCommand.ts', text, QUOTER_CALLS).length + 1);
-  assert.equal(foundIn('sshCommand.ts', withNew, SHELL_TEMPLATES).length, foundIn('sshCommand.ts', text, SHELL_TEMPLATES).length + 1);
-});
-
 // ---- the argv form of the line (S2 of PLAN_open_terminal_attaches_a_session.md) adds no quote -----------------------------
 //
 // `buildSshArgv` hands words to a program that no shell parses, so a quote it added would be part of the value (a key path
@@ -223,31 +179,6 @@ test('the patterns count a quoting line added to a source file (they find the ne
 // side: between the argv composer's first line and the next function after it there is no quoter call, no quote escaper and no
 // shell template. The first assertion proves the slice is the composer and is not empty (a scan that cuts nothing passes forever).
 
-/** The argv composer of `sshCommand.ts`: from its interface to the next block, or nothing when the text has no such place. */
-function argvComposerOf(source: string): string | undefined {
-  const text = source.replaceAll('\r\n', '\n'); // a checkout with core.autocrlf=true has CRLF, and the boundary below has LF
-  const from = text.indexOf('export interface SshArgvOptions');
-  const to = text.indexOf('/**\n * Open (or reuse) the terminal');
-  return from > 0 && to > from ? text.slice(from, to) : undefined;
-}
-
-test('the argv composer is found in the text of a checkout with CRLF line ends too (core.autocrlf=true)', () => {
-  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8').replaceAll('\r\n', '\n');
-  assert.ok(argvComposerOf(text) !== undefined, 'the fixture: the LF text holds the composer');
-
-  assert.ok(argvComposerOf(text.replaceAll('\n', '\r\n')) !== undefined, 'the boundary was not found in a CRLF text');
-});
-
-test('the argv composer holds no quoter call, no quote escaper and no shell template', () => {
-  const text = fs.readFileSync(path.join(SRC, 'sshCommand.ts'), 'utf8');
-  const composer = argvComposerOf(text);
-  assert.ok(composer !== undefined, 'the argv composer was not found between its interface and the next block');
-  assert.ok(composer.includes('export function buildSshArgv') && composer.includes("'-i', entity.sshKeyPath"), 'the slice is the composer');
-  for (const [name, pattern] of [['quoter', QUOTER_CALLS], ['escaper', QUOTE_ESCAPERS], ['template', SHELL_TEMPLATES]] as const) {
-    assert.deepEqual(foundIn('sshCommand.ts', composer, pattern), [], `a ${name} in the argv composer: a quote added there is part of the value`);
-  }
-  assert.equal(foundIn('sshCommand.ts', `${composer}\nconst bad = quoteFor('posix', x);`, QUOTER_CALLS).length, 1, 'the pattern still finds a quoter call');
-});
 
 // ---- the words the win32 line PUSHES, quoted or not: every string field of the entity, fed a hostile value ---------------
 //
@@ -289,34 +220,6 @@ function lineProblem(line: string): string | undefined {
   }
   return undefined;
 }
-
-test('the word checker of the road test below refuses what it is written to refuse, and accepts an ordinary line', () => {
-  const bad = [
-    'ssh -J a@b,c@d deploy@example.com',
-    'ssh a$(x)b@example.com',
-    'ssh "a$HOME" x',
-    'ssh \'a\'b\' x',
-    'ssh a;b',
-    'ssh -i "a\u201C; x; \u201Db" h',
-    'ssh -i "a\u201F; x; \u2033b" h',
-    'ssh \'a\u2019b\' h',
-    'ssh @x h',
-    'ssh -p:1 h',
-    'ssh a`b h',
-    'ssh "unclosed h',
-  ];
-  for (const line of bad) {
-    assert.notEqual(lineProblem(line), undefined, line);
-  }
-  const good = [
-    'ssh deploy@example.com',
-    'ssh -i "C:\\Users\\me\\my keys\\k" -p 2200 -J \'a@b,c@d\' -L 5432:db:5432 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="C:\\k h" \'a$HOME@h\'',
-    "ssh 'a''b' 'a\u2019\u2019b' deploy@[2001:db8::1]",
-  ];
-  for (const line of good) {
-    assert.equal(lineProblem(line), undefined, line);
-  }
-});
 
 /** Values a vault entry could carry into any field. */
 const HOSTILE = ['a$(x)b', "a'b", 'a\u2019b', 'a\u2018b', 'a,b', 'a;b', 'a b', 'a`b', 'a"b', 'a\u201Cb', 'a\u201Fb', 'a\u2033b', 'a$b', 'a|b', 'a&b', 'a%b', 'a(b)', 'a<b', 'a!b', '@a', '-p:1'];

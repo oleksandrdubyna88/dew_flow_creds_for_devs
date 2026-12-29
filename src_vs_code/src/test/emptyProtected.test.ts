@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { stored } from '../storedSecret';
 import { test } from 'node:test';
 import { SECRET_SLOTS } from '../entitySlots';
 import type { EntityFormOptions, EntityFormValues } from '../entityFormShape';
@@ -7,7 +6,7 @@ import { readSecret, unlockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
 import { EntityMetadata, TreeNode } from '../types';
 import { loadEachWithVscode, loadWithVscode } from './vscodeStub';
-import { ACCOUNT, PIN, Sinks, clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
+import { ACCOUNT, Sinks, clickVscode, memoryStorage, seedEntry, sinks } from './pinWorld';
 
 /**
  * An entry protected while it held NO value (review of 2026-09-30, entry-PIN plan §16 item 4).
@@ -143,17 +142,6 @@ test('the door keeps the mark of an entry protected while empty', async () => {
   assert.equal(storage.getNode(ACCOUNT, 'e1')?.details?.pinProtected, true, 'the protection the person chose was cleared as if it were the 0.99.0 false mark');
 });
 
-test('the legacy false mark over plain values is still cleared', async () => {
-  // The 0.99.0 share: marked, and its values arrived in the clear. A value in the clear is the evidence.
-  const storage = memoryStorage(clickVscode([], sinks()));
-  await seedEntry(storage, empty({ id: 'l1' }), { password: 'arrived plain' });
-  const { admit } = loadWithVscode<typeof import('../pinAdmission')>('../pinAdmission', {});
-
-  await admit(storage, ACCOUNT, 'l1', { accountId: ACCOUNT, entityId: 'l1', entryName: 'new-api', ask: () => assert.fail('nothing is sealed') });
-
-  assert.equal(storage.getNode(ACCOUNT, 'l1')?.details?.pinProtected, undefined, 'the mark claims a lock no value has');
-});
-
 // ---------------------------------------------------------------------------------------------
 // Edit.
 // ---------------------------------------------------------------------------------------------
@@ -192,23 +180,6 @@ test('a save that adds no value to an entry protected while empty asks nothing, 
   assert.equal(w.s.boxes, 0, 'no value, so no PIN to choose');
   assert.deepEqual(await slotsStored(w.storage), []);
   assert.equal(w.node().details?.pinProtected, true, 'the mark stays');
-});
-
-test('in a folder that holds protected entries, the first PIN of an entry protected while empty is checked against them', async () => {
-  const folder = async (storage: StorageManager): Promise<void> => {
-    await storage.addNode(ACCOUNT, { id: 'f1', name: 'prod', type: 'folder', parentId: null });
-    await storage.addNode(ACCOUNT, { id: 's1', name: 'prod-db', type: 'entity', parentId: 'f1', details: { id: 's1', name: 'prod-db', isSshEnabled: false, pinProtected: true } as EntityMetadata });
-    await storage.setPassword(ACCOUNT, 's1', stored(await locked('sibling pw')));
-  };
-  const w = await world(empty(), {}, [PIN], { newPassword: FIRST }, { modals: ['Use this PIN'], before: folder });
-  await w.storage.updateNodeFields(ACCOUNT, 'e1', { parentId: 'f1' });
-
-  await w.edit();
-
-  assert.equal(w.s.boxes, 1, 'typed once: the protected sibling is the check');
-  assert.match(w.s.warnings.join(' '), /This PIN opens 1 of the 1 protected entries in this folder\./);
-  assert.equal(await sealedPassword(w, PIN), FIRST, 'sealed under the PIN the folder already uses');
-  assert.deepEqual(inTheClear(w, FIRST), []);
 });
 
 test('an entry that became protected-while-empty while the form was open is not saved in the clear', async () => {

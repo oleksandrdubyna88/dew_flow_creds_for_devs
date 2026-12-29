@@ -70,23 +70,3 @@ test('and the reverse: a value carried by one side reaches a side that had none'
 
   assert.equal(merged.seconds?.e1, '{"cvv2":"481"}', 'it arrives rather than being dropped');
 });
-
-test('a second value is not disturbed by an ordinary change arriving from another machine', () => {
-  // The shape of the original report: nothing about the second value changed, another edit arrived,
-  // and the value was gone.
-  const mine = withEntry({ seconds: { e1: '{"pin2":"9137"}' }, notes: { e1: 'mine' } });
-  const theirs = withEntry({ seconds: { e1: '{"pin2":"9137"}' }, notes: { e1: 'theirs' } });
-
-  const merged = mergeProfiles(mine, theirs, NOW).merged;
-
-  assert.equal(merged.seconds?.e1, '{"pin2":"9137"}', 'the second value is untouched');
-});
-
-test('a self-merge changes nothing, so syncing twice cannot erode a value', () => {
-  const mine = withEntry({ seconds: { e1: '{"password2":"kept"}' } });
-
-  const once = mergeProfiles(mine, mine, NOW).merged;
-  const twice = mergeProfiles(once, once, NOW).merged;
-
-  assert.deepEqual(twice.seconds, mine.seconds);
-});

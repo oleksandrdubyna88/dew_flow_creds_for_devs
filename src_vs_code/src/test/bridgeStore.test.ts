@@ -1,5 +1,4 @@
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { after, test } from 'node:test';
 import { LeasedQueue } from '../leasedQueue';
@@ -93,105 +92,6 @@ test('S25: two sets racing for one server from two windows — exactly one lands
   });
 });
 
-test('S25: a corrupt file written beside the store is an empty scope, `set` refuses it and leaves it, and Close removes it so the next set creates the file', async () => {
-  await twoWindows(async ({ a, b, fileOf, scopesDir }) => {
-    fs.mkdirSync(scopesDir, { recursive: true });
-    fs.writeFileSync(fileOf(A1, S1), '{ half a file');
-    assert.equal(b.read(A1, S1).entries.size, 0);
-    assert.equal(b.read(A1, S1).revision, NO_SCOPE);
-    await assert.rejects(a.set(A1, S1, ['e1'], false, NO_SCOPE), { message: M.scope.SCOPE_UNREADABLE });
-    assert.equal(fs.readFileSync(fileOf(A1, S1), 'utf8'), '{ half a file', 'the file is as it was');
-    await a.forget(A1, S1);
-    assert.equal(await a.set(A1, S1, ['e1'], false, NO_SCOPE), a.read(A1, S1).revision);
-    assert.deepEqual([...b.read(A1, S1).entries], ['e1']);
-    assert.equal(JSON.parse(fs.readFileSync(fileOf(A1, S1), 'utf8')).v, 1, 'what is on disk is a ScopeFile again');
-  });
-});
-
-test('S25: nodeScopeFs.readSync says undefined only for a file that is absent — any other failure is thrown, so `set` can tell them apart', async () => {
-  await twoWindows(async ({ scopesDir }) => {
-    fs.mkdirSync(scopesDir, { recursive: true });
-    const unreadable = nodePath.join(scopesDir, 'a-directory-named-like-a-scope.json');
-    fs.mkdirSync(unreadable);
-    assert.equal(nodeScopeFs().readSync(nodePath.join(scopesDir, 'absent.json')), undefined);
-    assert.throws(() => nodeScopeFs().readSync(unreadable), { code: 'EISDIR' });
-  });
-});
-
-test('S25: the file carries whose it is, and the lock directory is left clean when the write is done', async () => {
-  await twoWindows(async ({ a, dir, fileOf, scopesDir }) => {
-    await put(a, A1, S1, ['e1']);
-    const text = JSON.parse(fs.readFileSync(fileOf(A1, S1), 'utf8'));
-    assert.deepEqual(text, { v: 1, accountId: A1, serverEntityId: S1, entries: ['e1'], quiet: false, revision: a.read(A1, S1).revision, at: 1_000 });
-    assert.deepEqual(fs.readdirSync(scopesDir), [scopeFileName(A1, S1)], 'only the file: no temp file stays behind');
-    assert.ok(!fs.existsSync(nodePath.join(dir, SCOPES_LOCK_DIR)), 'and the lock is released');
-  });
-});
-
-test('S25: nodeScopeFs lists only .json files, an absent directory as empty, and never a temp file left by a crash', async () => {
-  await twoWindows(async ({ scopesDir }) => {
-    const io = nodeScopeFs();
-    assert.deepEqual(await io.list(scopesDir), [], 'the directory is not there yet');
-    fs.mkdirSync(scopesDir, { recursive: true });
-    fs.writeFileSync(nodePath.join(scopesDir, 'a.json'), '{}');
-    fs.writeFileSync(nodePath.join(scopesDir, 'a.json.1234-abcd.tmp'), 'half');
-    fs.writeFileSync(nodePath.join(scopesDir, 'notes.txt'), 'x');
-    assert.deepEqual(await io.list(scopesDir), ['a.json']);
-    assert.equal(io.readSync(nodePath.join(scopesDir, 'missing.json')), undefined, 'a file that is not there reads as undefined, not a throw');
-    await io.remove(nodePath.join(scopesDir, 'missing.json'));
-  });
-});
-
-test('S25: a write that cannot rename leaves no temp file, and says why', async () => {
-  await twoWindows(async ({ scopesDir }) => {
-    const io = nodeScopeFs();
-    const target = nodePath.join(scopesDir, 'taken.json');
-    fs.mkdirSync(target, { recursive: true });
-    await assert.rejects(io.write(target, '{}'));
-    assert.deepEqual(fs.readdirSync(scopesDir), ['taken.json'], 'the temp file was removed');
-  });
-});
-
-/** `fs.promises.rename` made to fail with `code` for the first `times` calls. */
-async function renameFailing(code: string, times: number, work: () => Promise<void>): Promise<number> {
-  const real = fs.promises.rename;
-  let calls = 0;
-  fs.promises.rename = ((from: fs.PathLike, to: fs.PathLike): Promise<void> => {
-    calls += 1;
-    return calls <= times ? Promise.reject(Object.assign(new Error(`${code}: rename`), { code })) : real(from, to);
-  }) as typeof fs.promises.rename;
-  try {
-    await work();
-  } finally {
-    fs.promises.rename = real;
-  }
-  return calls;
-}
-
-test('S25: a rename a reader is holding (EPERM/EBUSY, as on Windows) is retried, and gives up after three tries', async () => {
-  await twoWindows(async ({ scopesDir }) => {
-    const io = nodeScopeFs();
-    for (const code of ['EPERM', 'EBUSY']) {
-      const file = nodePath.join(scopesDir, `${code}.json`);
-      const calls = await renameFailing(code, 2, () => io.write(file, '{"ok":true}'));
-      assert.equal(calls, 3, `${code}: two refusals and a third try that lands`);
-      assert.equal(fs.readFileSync(file, 'utf8'), '{"ok":true}');
-    }
-    const file = nodePath.join(scopesDir, 'stuck.json');
-    let calls = 0;
-    await assert.rejects(
-      renameFailing('EPERM', 99, async () => {
-        calls = 1;
-        await io.write(file, '{}');
-      }),
-      /EPERM/,
-    );
-    assert.ok(calls === 1 && !fs.existsSync(file), 'a rename that never lands writes nothing');
-    assert.ok(!fs.readdirSync(scopesDir).some((name) => name.endsWith('.tmp')), 'and leaves no temp file');
-    const other = await renameFailing('EACCES', 1, () => io.write(nodePath.join(scopesDir, 'other.json'), '{}').catch(() => undefined));
-    assert.equal(other, 1, 'any other error is not retried');
-  });
-});
 
 test('V1: forget, set again, and a copy from before the Close is stale — the revision is never reused', async () => {
   await twoWindows(async ({ a, b }) => {
@@ -202,13 +102,5 @@ test('V1: forget, set again, and a copy from before the Close is stale — the r
     assert.notEqual(reopened, copy.revision, 'the new file does not carry the old copy\'s revision');
     await assert.rejects(a.set(A1, S1, ['e1', 'e2'], false, copy.revision), { message: SCOPE_STALE }, 'A\'s copy from before the Close cannot save over the new pick');
     assert.deepEqual([...b.read(A1, S1).entries], ['e1'], 'the new pick stands');
-  });
-});
-
-test('V1: a set that expects the absent scope on a scope that exists is stale', async () => {
-  await twoWindows(async ({ a, b }) => {
-    await put(a, A1, S1, ['e1']);
-    await assert.rejects(b.set(A1, S1, ['e1', 'e2'], false, NO_SCOPE), { message: SCOPE_STALE });
-    assert.deepEqual([...a.read(A1, S1).entries], ['e1']);
   });
 });

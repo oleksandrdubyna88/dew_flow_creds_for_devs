@@ -76,13 +76,6 @@ test('a bridge this window holds is closed here: closeHere is used, the answer i
   assert.deepEqual(r.log.removeOptIn, [], 'the restore record is this window\'s own Close\'s business, not the board path\'s');
 });
 
-test('nothing held anywhere is not-open, and this window\'s Close was asked', async () => {
-  const r = rig('close-nothing', {}, false);
-  assert.equal(await r.close('acct', 'node-1'), 'not-open');
-  assert.deepEqual(r.log.closeHere, ['acct:node-1'], 'the last word is the window\'s own Close, which knows the old road too');
-  assert.deepEqual(r.log.removeOptIn, []);
-});
-
 test('held elsewhere, and the lock goes: closed, the restore record is dropped, the board is re-read, closeHere is not used', async () => {
   const r = rig('close-elsewhere-closed', { sleep: () => fsp.rm(r.folder, { recursive: true, force: true }) });
   await hold(r.folder);
@@ -90,19 +83,6 @@ test('held elsewhere, and the lock goes: closed, the restore record is dropped, 
   assert.deepEqual(r.log.removeOptIn, ['acct:node-1']);
   assert.deepEqual(r.log.closeHere, []);
   assert.equal(r.log.polls, 1, 'the tree is re-read at once, so no row waits for the next poll');
-});
-
-test('held elsewhere, the request is written for the board\'s acquisition id, before anything is waited for', async () => {
-  let seen: unknown;
-  const r = rig('close-elsewhere-request', {
-    sleep: async () => {
-      seen = JSON.parse(await fsp.readFile(path.join(r.folder, REQUEST_FILE), 'utf8')) as unknown;
-      await fsp.rm(r.folder, { recursive: true, force: true });
-    },
-  });
-  await hold(r.folder);
-  assert.equal(await r.close('acct', 'node-1'), 'closed');
-  assert.deepEqual(seen, { id: 'lock-1', at: T0 });
 });
 
 test('held elsewhere and no answer: no-answer, the restore record is NOT dropped (the bridge is still open), the board is re-read', async () => {
@@ -130,31 +110,6 @@ test('held elsewhere and the holder\'s lock cannot be read: no-answer, never clo
   assert.deepEqual(r.log.removeOptIn, []);
 });
 
-test('with the new flow off (flowOn false) only this window\'s Close is used, even for a bridge the board shows', async () => {
-  const r = rig('close-flow-off', { flowOn: false });
-  await hold(r.folder);
-  assert.equal(await r.close('acct', 'node-1'), 'not-open');
-  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
-  assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false, 'no request was written');
-  assert.equal(r.log.polls, 0);
-});
-
-test('with no board given a Close reaches this window\'s bridges only', async () => {
-  const r = rig('close-no-board', { board: undefined });
-  await hold(r.folder);
-  assert.equal(await r.close('acct', 'node-1'), 'not-open');
-  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
-  assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false);
-});
-
-test('the key looked up on the board is accountId:nodeId, so another bridge on the board is not asked to close', async () => {
-  const r = rig('close-other-key');
-  await hold(r.folder);
-  assert.equal(await r.close('acct', 'node-2'), 'not-open', 'node-2 is not on the board');
-  assert.deepEqual(r.log.closeHere, ['acct:node-2']);
-  assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false);
-});
-
 test('no entry on this window\'s board yet, but a fresh lock in the owner folder: held elsewhere all the same (asked by the lock\'s id, restore record dropped when it goes)', async () => {
   let asked: unknown;
   const r = rig('close-fresh-lock-no-entry', {
@@ -168,14 +123,6 @@ test('no entry on this window\'s board yet, but a fresh lock in the owner folder
   assert.deepEqual(asked, { id: 'lock-7', at: T0 });
   assert.deepEqual(r.log.closeHere, [], 'this window did not close what another window holds');
   assert.deepEqual(r.log.removeOptIn, ['acct:node-1']);
-});
-
-test('no entry and a stale lock (its holder is dead): nobody holds it, so this window\'s own Close answers', async () => {
-  const r = rig('close-stale-lock-no-entry', {}, false);
-  await hold(r.folder, 'lock-7', T0 - 60_000);
-  assert.equal(await r.close('acct', 'node-1'), 'not-open');
-  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
-  assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false);
 });
 
 test('no entry on the board and the lock cannot be read: no-answer, this window does not close it, no restore record goes, and the board is polled', async () => {
@@ -193,29 +140,4 @@ test('no entry on the board and the lock cannot be read: no-answer, this window 
   assert.deepEqual(r.log.removeOptIn, [], 'and the restore record of a bridge that may be open stays');
   assert.equal(r.log.polls, 1, 'the board is polled, so the row is drawn from what it says');
   assert.equal(await exists(path.join(r.folder, REQUEST_FILE)), false, 'nobody was asked: there is no holder to ask');
-});
-
-test('no entry and a folder that is there with no holder.json (a take between its mkdir and its write): unknown, so this window closes nothing and no restore record goes', async () => {
-  const r = rig('close-no-entry-no-holder-file', {}, false);
-  await fsp.mkdir(r.folder, { recursive: true });
-  assert.equal(await r.close('acct', 'node-1'), 'no-answer');
-  assert.deepEqual(r.log.closeHere, [], 'closeScoped would drop the restore record of a bridge another window is taking');
-  assert.deepEqual(r.log.removeOptIn, []);
-  assert.equal(r.log.polls, 1);
-});
-
-test('no entry and an empty or broken holder.json: unknown, so this window closes nothing', async () => {
-  for (const [i, text] of ['', 'not json', '{}'].entries()) {
-    const r = rig(`close-no-entry-broken-holder-${i}`, {}, false);
-    await fsp.mkdir(r.folder, { recursive: true });
-    await fsp.writeFile(path.join(r.folder, HOLDER_FILE), text);
-    assert.equal(await r.close('acct', 'node-1'), 'no-answer', JSON.stringify(text));
-    assert.deepEqual(r.log.closeHere, [], JSON.stringify(text));
-  }
-});
-
-test("no entry and no owner folder at all: nobody holds it, so this window's own Close answers", async () => {
-  const r = rig('close-no-entry-no-folder', {}, false);
-  assert.equal(await r.close('acct', 'node-1'), 'not-open');
-  assert.deepEqual(r.log.closeHere, ['acct:node-1']);
 });

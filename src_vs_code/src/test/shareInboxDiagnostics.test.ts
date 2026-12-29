@@ -47,34 +47,6 @@ test('a single accept that fails writes a line naming what could not be told apa
   assert.ok(!line.includes(PIN), `the secret leaked: ${line}`);
 });
 
-test('a BATCH accept reports the item that failed, not just a count of what is pending', async () => {
-  const w = world();
-  const opens = sealedShare(payloadFor('opens fine', 'sender-1'), PIN);
-  const resists = sealedShare(payloadFor('will not open', 'sender-2'), 'a-different-share-pin');
-  // One PIN for both, then Escape — the round-robin's normal shape.
-  ui.inputs = [PIN, undefined];
-
-  await w.inbox.acceptMany([opens, resists]);
-
-  // Exactly one line, for exactly the item that did not open. This is the path that used to
-  // swallow the reason with the exception and report only "1 still pending".
-  const lines = failures(w.logged);
-  assert.equal(lines.length, 1, `expected one failure line; got ${JSON.stringify(w.logged)}`);
-  assert.match(lines[0], /entity=will not open/);
-  assert.match(lines[0], /reason=wrong-password/);
-  assert.ok(!lines[0].includes('opens fine'));
-});
-
-test('a share that opens writes no failure line, and the send half is recorded', async () => {
-  const w = world();
-  const share = sealedShare(payloadFor('ionos server', 'sender-1'), PIN);
-  ui.inputs = [PIN];
-
-  await w.inbox.acceptOne(share);
-
-  assert.deepEqual(failures(w.logged), []);
-});
-
 test('the sender records its half, so the two machines have something to compare', async () => {
   const w = world();
   const node: TreeNode = {

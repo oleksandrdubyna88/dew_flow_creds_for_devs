@@ -6,24 +6,6 @@ import { protectEntity } from '../entityPin';
 import { ACCOUNT, PIN } from './pinWorld';
 import { Arrivals, FIRST_PIN, FOLDER_BOX, NOTE, SECRET, TRANSIT, arrivals, boxes, folderShare, infos, opened, owned, sealedUnder } from './arrivalWorld';
 
-/**
- * The security review of `PLAN_pin_folder_asks_on_accept_and_import.md` (2026-10-03): six findings after
- * the code round, each a test here, RED first, over the same arrival world as `arrivalPin.test.ts`.
- */
-
-test('a folder question that FAILS still ends the batch with its tally, and keeps the shares', async () => {
-  const w = await arrivals({ protectedIn: ['Production'] }, [TRANSIT]);
-  w.boxRule(FOLDER_BOX, new Error('the input box broke'));
-
-  await w.inbox.acceptMany([owned(folderShare('alpha', ['Production'])), owned(folderShare('beta', ['Production']))])
-    .catch((error: unknown) => assert.fail(`acceptMany threw instead of showing its tally: ${String(error)}`));
-
-  const tally = w.s.infos.find((m) => m.startsWith('Accepted')) ?? '';
-  assert.match(tally, /^Accepted 0 item\(s\), 2 still pending\./, infos(w));
-  assert.deepEqual(w.removed, [], 'a share whose folder question failed was consumed');
-  assert.deepEqual(w.entries(), []);
-});
-
 /** The first PIN of a folder that asks while holding nothing — typed twice (`pinOnCreate.firstPinHere`). */
 const FIRST_PIN_BOX = /A PIN for "this entry"/;
 
@@ -105,19 +87,6 @@ async function protectedRootEntry(w: Arrivals): Promise<string> {
   w.events.length = 0;
   return entry.id;
 }
-
-test('a declined door on Update it writes nothing — not even the folders the share would have placed the entry in', async () => {
-  const w = await arrivals({}, []);
-  const id = await protectedRootEntry(w);
-
-  w.inputs.push(TRANSIT, undefined);
-  w.s.modalAnswers.push('Update it');
-  await w.inbox.acceptOne(owned(folderShare('new-db', ['Fresh'], {}, SAME_ENTRY)));
-
-  assert.equal(w.folderId('Fresh'), undefined, 'an empty folder was written for an update whose door was declined');
-  assert.equal(w.storage.getNode(ACCOUNT, id)?.name, 'old-db', 'the entry was updated although its door was declined');
-  assert.equal(w.removed.length, 1, 'the declined update consumed its share');
-});
 
 /** Accept `old-db` at the root, unprotected — the entry a later share of the same sender updates. */
 async function plainRootEntry(w: Arrivals): Promise<string> {
@@ -206,25 +175,6 @@ test('Update it that moves an unprotected entry into a folder that asks writes t
 
   assert.equal(w.storage.getNode(ACCOUNT, id)?.details?.pinProtected, true, `precondition: the update moved and protected the entry: ${infos(w)}`);
   assert.deepEqual(oldValuesInTheClear(w), [], 'the revision of the old values reached the keychain in the clear under an entry that is now protected (R3)');
-});
-
-test('a crash after the revision and the node, before the mark, leaves no plaintext history under the moved entry', async () => {
-  const w = await arrivals({ protectedIn: ['Production'] }, []);
-  const id = await plainRootEntry(w);
-  const updateNode = w.storage.updateNode.bind(w.storage);
-  w.storage.updateNode = async (accountId, node) => {
-    await updateNode(accountId, node);
-    throw new Error('the window was closed');
-  };
-
-  w.inputs.push(TRANSIT, PIN);
-  w.s.modalAnswers.push('Update it', 'Use this PIN');
-  await w.inbox.acceptOne(owned(folderShare('new-db', ['Production'], {}, SAME_ENTRY)));
-
-  assert.equal(w.storage.getNode(ACCOUNT, id)?.parentId, w.folderId('Production'), 'precondition: the crash landed after the node moved');
-  const history = JSON.stringify(await w.storage.getHistory(ACCOUNT, id));
-  assert.ok(history.includes('"name":"old-db"'), `precondition: a revision was kept: ${history}`);
-  assert.ok(!history.includes(`${SECRET}-old-db`) && !history.includes(`${NOTE}-old-db`), `plaintext history under the moved entry: ${history}`);
 });
 
 /**

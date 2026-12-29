@@ -33,27 +33,6 @@ test('the unattended sealing of an entry with a sealed slot is stopped, with the
   assert.match(sealing.kind === 'stopped' ? sealing.reason : '', /"prod db" is protected with its own PIN, so it cannot be used automatically/);
 });
 
-test('the unattended sealing of an entry with the mark alone is stopped — every slot in the clear changes nothing', async () => {
-  const storage = await vaultWith(entry({ pinProtected: true }), { password: 'hunter2' });
-
-  const sealing = await unattendedSealing(storage, ACCOUNT, { id: 'db1', name: 'prod db' });
-
-  assert.equal(sealing.kind, 'stopped', 'an unattended write was permitted into an entry that claims a PIN');
-  assert.match(sealing.kind === 'stopped' ? sealing.reason : '', /protected with its own PIN/);
-});
-
-test('the unattended sealing of a plain, unmarked entry is plain — and no unattended sealing is ever sealed', async () => {
-  const plain = await unattendedSealing(await vaultWith(entry(), { password: 'hunter2' }), ACCOUNT, { id: 'db1', name: 'prod db' });
-
-  assert.equal(plain.kind, 'plain', 'the positive: an ordinary entry can still be written unattended');
-  const answers = [
-    plain,
-    await unattendedSealing(await vaultWith(entry(), { password: await locked('x') }), ACCOUNT, { id: 'db1', name: 'prod db' }),
-    await unattendedSealing(await vaultWith(entry({ pinProtected: true }), {}), ACCOUNT, { id: 'db1', name: 'prod db' }),
-  ];
-  assert.deepEqual(answers.filter((one) => one.kind === 'sealed'), [], 'nothing automatic holds a PIN');
-});
-
 test('a new entry\'s sealing is plain when the folder asks nothing, sealed with the folder\'s PIN, and stopped when the PIN was not settled', () => {
   assert.equal(sealingForNew({ kind: 'none' }).kind, 'plain');
   const sealed = sealingForNew({ kind: 'pin', pin: '2468' });

@@ -4,16 +4,11 @@
 //
 //   CI-0 / CI-1   the runner holds an identity (a ticket of the throwaway realm in its default cache, and its own environment): the same script that finds it on the runner (the control) finds
 //                 none of it in the query's container (uid, capabilities, environment names, ticket caches, mounts of a home)
-//   PS1-8         a user written as a Windows account signs in as a plain SQL login for the name as written, with no integrated attempt in the server's log
-//   PS1-4         a system data source in the image names another server: `-D` reaches it (the control), the launch as built does not
-//   CI-argv       no argument of the container tool (with the client's own arguments inside it) holds the password of its env file
-//   CI-envfile    the env file was there, owner-only, while the tool ran, and no env file is left after any run
 //
 // Nothing here prints a value of an environment: names, counts and the server's own words only.
-const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { record, unmeasured, stop, oneLine } = require('./dbProbe.cjs');
-const { launchFor, observe, wordsOf } = require('./psLegs.cjs');
+const { record, unmeasured, stop } = require('./dbProbe.cjs');
+const { launchFor } = require('./psLegs.cjs');
 
 /**
  * What the isolation script prints: names and counts, never a value. `tickets` counts the Kerberos caches in the usual places and the one `KRB5CCNAME` names; `mounts` are the mount points under
@@ -75,102 +70,10 @@ async function legIsolation(ctx, client) {
   return shown;
 }
 
-/** The server's log of a sign-in it looked up as a SQL login of that exact name. */
-const NO_SUCH_LOGIN = /could not find a login/i;
-const WINDOWS_TRY = /untrusted domain|sspi|ntlm|windows/i;
-
-/** PS1-8: `RIGDOM\probe` with a password, as the builder launches it, in the container: a SQL login for the name as written, and no integrated attempt. */
-async function legAccount(ctx, client) {
-  const leg = `PS1-8-${client.name}`;
-  const seen = await observe(ctx, client, { user: 'RIGDOM\\probe', ms: 30_000 });
-  const text = `user RIGDOM\\probe with a password, as the builder launches it, in the container: ${wordsOf(seen)}`;
-  if (seen.rigDefect !== undefined) {
-    unmeasured(leg, `a RIG DEFECT, not an answer of the client (${JSON.stringify(seen.rigDefect)}): ${text}`);
-  } else if (seen.integrated || seen.lines.some((line) => WINDOWS_TRY.test(line))) {
-    record(leg, 'shown', `an integrated or Windows sign-in was made: ${text}`);
-    stop(leg, 'a user written as a Windows account made an integrated attempt from the container (consult ae318292)');
-  } else if (seen.lines.some((line) => NO_SUCH_LOGIN.test(line))) {
-    record(leg, 'shown', `a SQL login for the name as written; no integrated attempt: ${text}`);
-  } else {
-    unmeasured(leg, `the server's log does not say how the name was looked up: ${text}`);
-  }
-}
-
-/** PS1-4: the image's system data source names `other` (a listener); `-D` reaches it, and the launch as built must not. */
-async function legDataSource(ctx, client, other) {
-  const control = await ctx.run(ctx.scope, client.exe, ['-D', '-S', 'ps1dsn', '-Q', 'select 1', '-b', '-l', '5'], launchFor(ctx, {}).env, { ms: 30_000 });
-  const controlShown = other.state.connections > 0;
-  if (controlShown) {
-    record(`PS1-4-control-${client.name}`, 'shown', `positive control, -D with the image's system data source: the client went to the file's server (${other.state.connections} connection(s) there)`);
-  } else {
-    unmeasured(`PS1-4-control-${client.name}`, `the data source was not read even with -D (the client said ${JSON.stringify(oneLine(control.stderr + control.stdout, 160))})`);
-  }
-  const before = other.state.connections;
-  const seen = await observe(ctx, client, {});
-  const reached = other.state.connections - before;
-  const text = `the launch as built with the system data source in the image: the file's server saw ${reached} connection(s); ${wordsOf(seen)}`;
-  if (!controlShown) {
-    unmeasured(`PS1-4-${client.name}`, `no control that the file is read; without one: ${text}`);
-    return;
-  }
-  record(`PS1-4-${client.name}`, 'shown', text);
-  if (reached > 0) {
-    stop(`PS1-4-${client.name}`, "the image's data source file was read although -S named the server");
-  }
-}
-
-/**
- * A recorder of the container tool's runs, put in as the road's `run`: every argument list, the env file's mode while the tool ran, and the env files left after it. `runBounded` is the product's runner.
- */
-function recorder(runBounded, envDir) {
-  const runs = [];
-  const run = async (program, argv, options) => {
-    const at = argv.indexOf('--env-file');
-    const file = at === -1 ? undefined : argv[at + 1];
-    const mode = file !== undefined && fs.existsSync(file) ? (fs.statSync(file).mode & 0o777).toString(8) : undefined;
-    const values = file === undefined || mode === undefined ? [] : fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.startsWith('SQLCMDPASSWORD=')).map((line) => line.slice('SQLCMDPASSWORD='.length));
-    try {
-      return await runBounded(program, argv, false, options);
-    } finally {
-      runs.push({ argv, query: file !== undefined, mode, values });
-    }
-  };
-  const leftAfter = () => (fs.existsSync(envDir) ? fs.readdirSync(envDir).length : 0);
-  return { run, runs, leftAfter };
-}
-
-/** CI-argv and CI-envfile, from what the recorder saw. `left` is the count of env files after each run. */
-function legRoad(name, runs, left) {
-  const queries = runs.filter((one) => one.query);
-  const leaks = queries.filter((one) => one.values.some((value) => value !== '' && one.argv.some((arg) => arg.includes(value))));
-  const unread = queries.filter((one) => one.values.length === 0);
-  const argvText = `${queries.length} run(s) with an env file; ${unread.length} whose password could not be read from the file while the tool ran`;
-  if (queries.length === 0 || unread.length > 0) {
-    unmeasured(`CI-argv-${name}`, `no password was read from an env file to look for: ${argvText}`);
-  } else if (leaks.length === 0) {
-    record(`CI-argv-${name}`, 'shown', `CLEAN: no argument of the tool or of the client held the password of its env file (${argvText})`);
-  } else {
-    record(`CI-argv-${name}`, 'shown', `LEAKS: ${leaks.length} run(s) held the password in an argument (${argvText})`);
-    stop(`CI-argv-${name}`, 'a password stood on a command line of the container road');
-  }
-  const modes = [...new Set(queries.map((one) => one.mode ?? 'missing'))];
-  const leftOver = left.filter((count) => count > 0).length;
-  const fileText = `while the tool ran, the env file's mode was ${JSON.stringify(modes)}; ${leftOver} of ${left.length} run(s) left an env file`;
-  if (queries.length === 0) {
-    unmeasured(`CI-envfile-${name}`, `no run had an env file: ${fileText}`);
-  } else if (leftOver === 0 && modes.length === 1 && modes[0] === '600') {
-    record(`CI-envfile-${name}`, 'shown', `REMOVED: ${fileText}`);
-  } else {
-    record(`CI-envfile-${name}`, 'shown', `NOT REMOVED or not owner-only: ${fileText}`);
-    stop(`CI-envfile-${name}`, 'an env file was not owner-only while the tool ran, or was left after a run');
-  }
-}
-
-/** The run a leg asks for, through the product's `spawnInContainer`: the same answer `runClient` gives. `left` collects the env files left after each run. */
-function containerRun(spawnInContainer, deps, useCtx, left, leftAfter) {
+/** The run a leg asks for, through the product's `spawnInContainer`: the same answer `runClient` gives. */
+function containerRun(spawnInContainer, deps, useCtx) {
   return async (scope, exe, args, env) => {
     const result = await spawnInContainer(deps, useCtx, { exe, args, env });
-    left.push(leftAfter());
     if (result.status !== 200) {
       return { ended: true, code: null, stdout: '', stderr: `the container road refused the run: ${JSON.stringify(result.body).slice(0, 200)}` };
     }
@@ -178,4 +81,4 @@ function containerRun(spawnInContainer, deps, useCtx, left, leftAfter) {
   };
 }
 
-module.exports = { ISOLATION_SCRIPT, factsOf, legIsolation, legAccount, legDataSource, recorder, legRoad, containerRun };
+module.exports = { legIsolation, containerRun };

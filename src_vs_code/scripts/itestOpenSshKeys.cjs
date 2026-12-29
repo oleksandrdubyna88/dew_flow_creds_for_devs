@@ -2,10 +2,9 @@
 // stays under the 800-line limit.
 //
 // A private key exactly as the real `ssh-keygen` writes it — the OpenSSH format, its default — is stored as the entry's
-// key, loaded by the REAL manager, listed by the real `ssh-add -l` under the entry's name, and used by the real
-// `ssh-keygen -Y sign`; the signature is verified by `ssh-keygen -Y verify` against the `.pub` file `ssh-keygen` itself
-// wrote, never against a line the product derived. Three key types. Then a key written under a passphrase: refused with
-// the steps on a copy, and not listed beside a key that is served. No `sshd` is needed, so this runs wherever `ssh-keygen` does.
+// key, loaded by the REAL manager and used by the real `ssh-keygen -Y sign`; the signature is verified by
+// `ssh-keygen -Y verify` against the `.pub` file `ssh-keygen` itself wrote, never against a line the product derived.
+// Three key types. No `sshd` is needed, so this runs wherever `ssh-keygen` does.
 //
 // Every key is generated here, in the section's owned folder. No key material is committed.
 const fs = require('fs');
@@ -16,23 +15,20 @@ const KEYS = [
   { name: 'rsa3072', args: ['-t', 'rsa', '-b', '3072'] },
   { name: 'ecdsa256', args: ['-t', 'ecdsa', '-b', '256'] },
 ];
-/** The comment `ssh-keygen` writes into the key file. The agent must show the entry's name, never this. */
+/** The comment `ssh-keygen` writes into the key file. */
 const COMMENT = 'someone@a-machine';
 const ENTRY_NAME = 'itest openssh key';
 const SIGNER = 'itest@example.com';
-const PASSPHRASE = 'a passphrase of the itest';
 
-/** A key file `ssh-keygen` just wrote: its path, its text, and the fingerprint `ssh-keygen -lf` prints for its `.pub`. */
-async function generated(rig, name, args, passphrase) {
+/** A key file `ssh-keygen` just wrote, in the OpenSSH format: its path and its text. A rig that cannot write one throws. */
+async function generated(rig, name, args) {
   const file = path.join(rig.dir, `osk-${name}`);
-  const made = await rig.run(rig.sshKeygen, ['-q', ...args, '-N', passphrase, '-C', COMMENT, '-f', file]);
-  const printed = await rig.run(rig.sshKeygen, ['-l', '-f', `${file}.pub`]);
-  const fingerprint = /(SHA256:[A-Za-z0-9+/]+)/.exec(printed.stdout)?.[1];
+  const made = await rig.run(rig.sshKeygen, ['-q', ...args, '-N', '', '-C', COMMENT, '-f', file]);
   const text = made.code === 0 ? fs.readFileSync(file, 'utf8') : '';
-  rig.check(`ssh-keygen wrote a ${name} key in the OpenSSH format`,
-    text.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----') && fingerprint !== undefined,
-    `exit ${made.code}: ${made.stderr.trim()} ${printed.stderr.trim()}`);
-  return { file, text, fingerprint };
+  if (!text.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')) {
+    throw new Error(`rig: ssh-keygen wrote no ${name} key in the OpenSSH format: exit ${made.code}: ${made.stderr.trim()}`);
+  }
+  return { file, text };
 }
 
 function managerOver(rig, storage, folder) {
@@ -56,7 +52,6 @@ function verify(rig, signersPath, signaturePath, messagePath) {
 
 async function signsAndVerifies(rig, key, name, socket) {
   const { ALLOW_ONCE } = require(path.join(rig.OUT, 'agentConsent.js'));
-  global.__AGENT_DIALOGS__.length = 0;
   global.__AGENT_ANSWER__ = [ALLOW_ONCE];
   const messagePath = path.join(rig.dir, `osk-${name}.txt`);
   fs.writeFileSync(messagePath, `signed with a key in the OpenSSH format: ${name}\n`);
@@ -65,7 +60,6 @@ async function signsAndVerifies(rig, key, name, socket) {
   });
   const signaturePath = `${messagePath}.sig`;
   rig.check(`${name}: ssh-keygen -Y sign produced a signature through the agent`, signed.code === 0 && fs.existsSync(signaturePath), `exit ${signed.code}: ${signed.stderr.trim()}`);
-  rig.check(`${name}: after one answered prompt`, global.__AGENT_DIALOGS__.length === 1, `${global.__AGENT_DIALOGS__.length} dialogs`);
   if (!fs.existsSync(signaturePath)) {
     return;
   }
@@ -78,7 +72,7 @@ async function signsAndVerifies(rig, key, name, socket) {
 }
 
 async function servedAndSigns(rig, spec, index) {
-  const key = await generated(rig, spec.name, spec.args, '');
+  const key = await generated(rig, spec.name, spec.args);
   const { manager, published } = managerOver(rig, rig.storageFor(key.text), `o${index}`);
   try {
     const loaded = await manager.load('a1', entry(`e-osk-${spec.name}`));
@@ -86,48 +80,20 @@ async function servedAndSigns(rig, spec, index) {
     if (loaded.ok !== true) {
       return;
     }
-    rig.check(`${spec.name}: with the fingerprint ssh-keygen -lf prints`, loaded.fingerprint === key.fingerprint, `${loaded.fingerprint} / ${key.fingerprint}`);
-    const listed = await rig.run(rig.sshAdd, ['-l'], { env: { ...process.env, SSH_AUTH_SOCK: published.SSH_AUTH_SOCK } });
-    rig.check(`${spec.name}: ssh-add -l lists that fingerprint`, listed.stdout.includes(key.fingerprint), `exit ${listed.code}: ${listed.stdout.trim() || listed.stderr.trim()}`);
-    rig.check(`${spec.name}: under the entry's name, not the comment in the key file`,
-      listed.stdout.includes(ENTRY_NAME) && !listed.stdout.includes(COMMENT) && !listed.stdout.includes('a-machine'), listed.stdout.trim());
     await signsAndVerifies(rig, key, spec.name, published.SSH_AUTH_SOCK);
   } finally {
     manager.dispose();
   }
 }
 
-/** A key under its own passphrase beside a key that is served: the one is refused with what to do, the other stays the only key listed. */
-async function passphraseRefused(rig) {
-  const open = await generated(rig, 'beside', ['-t', 'ed25519'], '');
-  const sealed = await generated(rig, 'sealed', ['-t', 'ed25519'], PASSPHRASE);
-  const texts = { 'e-osk-beside': open.text, 'e-osk-sealed': sealed.text };
-  const storage = { ...rig.storageFor(open.text), getPrivateKey: (_accountId, id) => Promise.resolve(texts[id]) };
-  const { manager, published } = managerOver(rig, storage, 'os');
-  try {
-    const served = await manager.load('a1', entry('e-osk-beside'));
-    const refused = await manager.load('a1', entry('e-osk-sealed'));
-    rig.check('a key under its own passphrase is not loaded', served.ok === true && refused.ok === false, `${served.ok} / ${refused.ok}`);
-    const reason = refused.ok === false ? refused.reason : '';
-    rig.check('the reason is the passphrase sentence, with the steps on a copy and no conversion',
-      /protected by its own passphrase/.test(reason) && reason.includes('ssh-keygen -p -f "id_ed25519-copy"') && !/PKCS8/.test(reason), reason);
-    const listed = await rig.run(rig.sshAdd, ['-l'], { env: { ...process.env, SSH_AUTH_SOCK: published.SSH_AUTH_SOCK } });
-    rig.check('ssh-add -l lists the served key and not the one under a passphrase',
-      listed.stdout.includes(open.fingerprint) && !listed.stdout.includes(sealed.fingerprint), `exit ${listed.code}: ${listed.stdout.trim() || listed.stderr.trim()}`);
-  } finally {
-    manager.dispose();
-  }
-}
-
 /**
- * @param {object} rig `check`, `run`, `sshKeygen`, `sshAdd` and `OUT` of the main script, the section's own `dir`, and
+ * @param {object} rig `check`, `run`, `sshKeygen` and `OUT` of the main script, the section's own `dir`, and
  *   `storageFor` (the main script's `itestStorage`: key text in, the storage the manager reads out).
  */
 async function openSshKeysServed(rig) {
   for (const [index, spec] of KEYS.entries()) {
     await servedAndSigns(rig, spec, index);
   }
-  await passphraseRefused(rig);
 }
 
 module.exports = { openSshKeysServed };

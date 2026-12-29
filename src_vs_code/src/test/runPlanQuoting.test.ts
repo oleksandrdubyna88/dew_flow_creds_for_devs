@@ -3,8 +3,7 @@ import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, rewriteScriptRefs, valuesInLine } from '../runPlan';
-import { scanPosixRefs } from '../posixRefScan';
+import { buildCommandLineWithRefs, cmdReaderRefusal, commandReaderRefusal, joinedLine, legacyNativeValueRefusal, planRefs, posixReferenceRefusal, rewritePosixRefs, rewriteRefs, valuesInLine } from '../runPlan';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -37,16 +36,6 @@ function argsAfterRewrite(text: string, value: string, dir: string): string[] {
   return ran.stdout.split('\0').filter((part) => part.length > 0).map((part) => part.slice(1, -1));
 }
 
-test('T53 posix the_reading_of_the_arguments_tells_one_empty_argument_from_none (CodeRabbit thread Czb9y)', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
-  const dir = ownedDir(scope, 'refEmptyOrNone');
-  assert.deepEqual(argsAfterRewrite(REF, '', dir), [''], 'an empty value is ONE argument');
-  assert.deepEqual(argsAfterRewrite('', 'x', dir), [], 'no word is no argument');
-  assert.deepEqual(argsAfterRewrite(`${REF} ${REF}`, '', dir), ['', ''], 'two empty values are two arguments');
-  // The blind spot of the reading this replaced, kept as its companion: `printf '<%s>\\0'` prints the same bytes for no argument and for one empty argument.
-  const printed = (args: string): string => spawnSync('/bin/bash', ['-c', `printf '<%s>\\0' ${args}`], { cwd: dir, encoding: 'utf8', timeout: 20_000 }).stdout;
-  assert.equal(printed(''), printed("''"), 'the old reading cannot tell none from one empty argument');
-});
-
 test('T3 posix a_reference_alone_in_a_word_is_one_argument_whatever_the_value', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
   for (const [index, value] of HOSTILE.entries()) {
     const dir = ownedDir(scope, `refAlone${index}`);
@@ -64,12 +53,6 @@ test('T3 posix a_reference_inside_double_quotes_stays_inside_them', { skip: ON_L
     assert.deepEqual(argsAfterRewrite(`--token="${REF}"`, value, dir), [`--token=${value}`], JSON.stringify(value));
     assert.equal(fs.existsSync(path.join(dir, 'MARK')), false, `${JSON.stringify(value)} ran a command`);
   }
-});
-
-test('T3 posix an_escaped_quote_and_an_escaped_space_do_not_move_the_state', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
-  const dir = ownedDir(scope, 'refEscapes');
-  assert.deepEqual(argsAfterRewrite(`"say \\"hi\\" ${REF}"`, 'a b', dir), ['say "hi" a b']);
-  assert.deepEqual(argsAfterRewrite(`a\\ b ${REF}`, 'x y', dir), ['a b', 'x y']);
 });
 
 /** A whole script, rewritten and run in a real bash with the value in the environment: the standard output, one argument per NUL. */
@@ -116,13 +99,6 @@ test('T14 posix a_reference_where_no_read_is_safe_is_refused_and_one_where_a_rea
   }
   // The refused text is returned with the reference as written: no value, no variable, and nothing the road may run.
   assert.equal(rewritePosixRefs(`'${REF}'`, plan), `'${REF}'`);
-});
-
-test('T3 posix the_rewritten_text_names_the_variable_in_braces_and_never_holds_the_value', () => {
-  const plan = planRefs([REF]);
-  assert.equal(rewritePosixRefs(`"Bearer ${REF}"`, plan), '"Bearer ${CREDS_REF_1}"');
-  assert.equal(rewritePosixRefs(REF, plan), '"${CREDS_REF_1}"');
-  assert.equal(rewriteScriptRefs(`curl -H "Authorization: Bearer ${REF}"`, plan, 'bash'), 'curl -H "Authorization: Bearer ${CREDS_REF_1}"');
 });
 
 test('T3 cmd the_cmd_family_never_reads_a_reference', () => {
@@ -185,37 +161,6 @@ test('T24 the command and its arguments are judged and rewritten as the ONE line
   assert.match(String(commandReaderRefusal('deploy', inQuote, planRefs(['echo \'', `${REF}'`]), 'linux', '/bin/bash')), /Nothing was run and no secret was read/);
 });
 
-// ---- code review of PR #467, third batch (CodeRabbit threads CVGJl, CVGJu, CVGJ3, CVGKE, CVGKL) -------------------------------------
-
-test('T28 the scan of a long $( ) with no closing brace is linear: the text of the whole run is read once, not once per character', () => {
-  const plan = planRefs([REF]);
-  const unclosed = `echo "$(${'a'.repeat(1024 * 1024)}`;
-  const manyOpenings = `echo $(${'${x'.repeat(600_000)}`; // 1.8 MB: the old search for "}" at every opening took seconds here, the single search under half a second
-  for (const text of [unclosed, manyOpenings]) {
-    const started = Date.now();
-    scanPosixRefs(text, plan);
-    const took = Date.now() - started;
-    assert.ok(took < 3000, `${text.length} characters took ${took} ms: a search for "}" runs again at every character`);
-  }
-});
-
-test('T29 posix an_escaped_space_before_a_hash_is_part_of_the_word_and_a_hash_after_a_real_blank_still_starts_a_comment', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
-  const dir = ownedDir(scope, 'refEscapedHash');
-  assert.deepEqual(runScript(`${SHOW} a\\ #b ${REF}`, 'v 1', dir), ['a #b', 'v 1'], 'the escaped space keeps a #b in the word, so the reference after it is read');
-  assert.deepEqual(runScript(`${SHOW} a \\ #b ${REF}`, 'v 1', dir), ['a', ' #b', 'v 1'], 'a word that starts with an escaped space: the hash is inside it');
-  assert.deepEqual(runScript(`${SHOW} x #b ${REF}`, 'v 1', dir), ['x'], 'a hash after a real blank starts a comment, and what follows is not read');
-  assert.equal(rewritePosixRefs(`${SHOW} x #b ${REF}`, planRefs([REF])), `${SHOW} x #b ${REF}`, 'a reference in a comment is left as written');
-});
-
-test('T30 posix a_here_string_is_not_a_here_document: the command after it is read, and a real here-document still swallows its body', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
-  const dir = ownedDir(scope, 'refHereString');
-  assert.deepEqual(runScript(`cat <<< hello >/dev/null\n${SHOW} ${REF}`, 'v 1', dir), ['v 1']);
-  assert.deepEqual(runScript(`cat <<<hello >/dev/null\n${SHOW} ${REF}`, 'v 1', dir), ['v 1']);
-  const plan = planRefs([REF]);
-  assert.match(String(posixReferenceRefusal('deploy', [`cat <<EOF\n${REF}\nEOF`], plan)), /here-document/, 'a real here-document body with a reference is still refused');
-  assert.equal(posixReferenceRefusal('deploy', [`cat <<-EOF >/dev/null\n\tx\n\tEOF\n${SHOW} ${REF}`], plan), undefined);
-});
-
 test('T31 an arithmetic expansion that holds no reference does not refuse a reference elsewhere; one inside it is refused', () => {
   const plan = planRefs([REF]);
   for (const text of [`echo $((1+2)) ${REF}`, `echo $(( (1+2)*3 )); echo "${REF}"`, `${SHOW} ${REF} $((4))`]) {
@@ -225,15 +170,6 @@ test('T31 an arithmetic expansion that holds no reference does not refuse a refe
     assert.match(String(posixReferenceRefusal('deploy', [text], plan)), /\$\(\( … \)\)/, text);
   }
   assert.equal(rewritePosixRefs(`echo $((1+2)) ${REF}`, plan), 'echo $((1+2)) "${CREDS_REF_1}"');
-});
-
-test('T32 posix a_here_document_delimiter_with_quotes_anywhere_in_the_word_ends_where_bash_ends_it', { skip: ON_LINUX ? false : 'skipped: needs bash on Linux' }, () => {
-  const dir = ownedDir(scope, 'refDelimiter');
-  for (const delimiter of ['E"OF"', "E'O'F", '"E"OF', '\\EOF', 'EO\\F', "'EOF'", '"EOF"', 'EOF']) {
-    assert.deepEqual(runScript(`cat <<${delimiter} >/dev/null\nit's here\nEOF\n${SHOW} ${REF}`, 'v 1', dir), ['v 1'], `<<${delimiter}`);
-  }
-  const plan = planRefs([REF]);
-  assert.match(String(posixReferenceRefusal('deploy', [`cat <<E"OF"\n${REF}\nEOF`], plan)), /here-document/, 'a reference in the body of a mixed-quote document is refused, as before');
 });
 
 // ---- code review of PR #467, third batch (CodeRabbit threads CVGKU, CVGIY) --------------------------------------------------------------

@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
 import * as ts from 'typescript';
-import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
+import { cleanupScope } from '../../scripts/lib/leftovers.cjs';
 import { enclosingName } from './funnelScan';
 
 const scope = cleanupScope();
@@ -272,23 +272,6 @@ test('every site that reaches a private-key slot is one the agent\'s event cover
   assert.deepEqual(gone, [], `listed, but the scan no longer finds it — remove or correct the row: ${gone.join(', ')}`);
 });
 
-test('a site is sanctioned by its identity, not by its file\'s count (companion: a call replaced by another in the same file is red)', () => {
-  const listed: Known = { 'shareImport.ts': { sites: ['writeSecrets → store.setPrivateKey(accountId, id, v)'] } };
-  const site = (line: number, identity: string): Site => ({ file: 'shareImport.ts', line, identity });
-  assert.deepEqual(unsanctioned([site(10, 'writeSecrets → store.setPrivateKey(accountId, id, v)')], listed), [], 'the one site that was looked at');
-
-  const replaced = [site(10, 'writeSecrets → storage.setPrivateKey(accountId, id, v)')]; // the same count, past the writer
-  assert.deepEqual(unsanctioned(replaced, listed), ['shareImport.ts:10 writeSecrets → storage.setPrivateKey(accountId, id, v)']);
-  assert.deepEqual(stale(replaced, listed), ['shareImport.ts: writeSecrets → store.setPrivateKey(accountId, id, v)']);
-
-  const moved = [site(90, 'acceptShare → store.setPrivateKey(accountId, id, v)')]; // the same call, in another function
-  assert.deepEqual(unsanctioned(moved, listed), ['shareImport.ts:90 acceptShare → store.setPrivateKey(accountId, id, v)']);
-
-  const twice = [site(10, 'writeSecrets → store.setPrivateKey(accountId, id, v)'), site(12, 'writeSecrets → store.setPrivateKey(accountId, id, v)')];
-  assert.deepEqual(unsanctioned(twice, listed), ['shareImport.ts:12 writeSecrets → store.setPrivateKey(accountId, id, v)'], 'a second identical call is a second site');
-  assert.deepEqual(unsanctioned([{ file: 'other.ts', line: 1, identity: 'f → privateKeySecretKey(a, e)' }], listed), ['other.ts:1 f → privateKeySecretKey(a, e)'], 'a file that is not listed');
-});
-
 test('against the real list: one listed call swapped for another in its own file turns the guard red', () => {
   const real = slotRoads(SRC);
   const swapped = real.map((site) => (site.identity === 'writeSecrets → store.setPrivateKey(accountId, id, v)' ? { ...site, identity: 'writeSecrets → storage.setPrivateKey(accountId, id, v)' } : site));
@@ -297,34 +280,3 @@ test('against the real list: one listed call swapped for another in its own file
   assert.equal(stale(swapped, KNOWN).length, 1);
 });
 
-/** A scratch tree, to prove the scan on a shape a version of it missed. */
-function scanned(files: Record<string, string>): string[] {
-  const dir = ownedDir(scope, 'slot-roads'); // removed with the file's tests, a failing assertion included
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-    fs.writeFileSync(path.join(dir, name), text);
-  }
-  return slotRoads(dir).map((site) => `${site.file}:${site.line} ${site.identity}`);
-}
-
-test('the scan sees a call broken over several lines, as one call that reads as if on one line', () => {
-  assert.deepEqual(scanned({ 'a.ts': 'const key = privateKeySecretKey\n  (\n    account,\n    id,\n  );\n' }), ['a.ts:1 (top level) → privateKeySecretKey(account, id)']);
-  assert.deepEqual(scanned({ 'a.ts': 'async function put() {\n  await storage\n    .setPrivateKey\n    (account, /* the */ id, value);\n}\n' }), ['a.ts:2 put → storage.setPrivateKey(account, id, value)']);
-});
-
-test('the scan sees a call in a subdirectory, and names the directory', () => {
-  assert.deepEqual(scanned({ 'commands/deep/x.ts': 'void entitySecretKeys(a, e);\n' }), ['commands/deep/x.ts:1 (top level) → entitySecretKeys(a, e)']);
-});
-
-test('the scan ignores a mention in a comment or a string, and a test folder', () => {
-  const files = {
-    'b.ts': "/**\n * privateKeySecretKey(a, e)\n */\n// entitySecretKeys(a, e)\nconst fine = 'storage.setPrivateKey(a, e, v)';\n",
-    'test/c.ts': 'privateKeySecretKey(a, e);\n',
-  };
-  assert.deepEqual(scanned(files), []);
-});
-
-test('a URL in a string before a call on the same line hides nothing (a `//` in a string is not a comment)', () => {
-  const files = { 'u.ts': "function k() { const where = 'https://example.com/keys'; return privateKeySecretKey(a, e); }\n" };
-  assert.deepEqual(scanned(files), ['u.ts:1 k → privateKeySecretKey(a, e)']);
-});

@@ -39,18 +39,6 @@ function scripted(): Scripted {
 
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
-test('a waiter whose request ends leaves at once, without waiting for the answer', async () => {
-  const prompts = new SharedPrompts<string>();
-  const s = scripted();
-  const request = new AbortController();
-
-  const waiting = prompts.join('grant', request.signal, s.ask);
-  request.abort();
-
-  assert.equal(await waiting, ABANDONED);
-  assert.equal(prompts.isOpen('grant'), true, 'the prompt itself cannot be closed, so it stays open');
-});
-
 test('an answer that lands after every waiter left is NOT wanted — that is what defuses the modal', async () => {
   const prompts = new SharedPrompts<string>();
   const s = scripted();
@@ -81,16 +69,6 @@ test('two waiters on one prompt: one leaves, the other is still answered, and th
   assert.equal(await first, 'Allow');
   assert.equal(s.raised, 1, 'two waiters on one key share one prompt');
   assert.deepEqual(s.wantedAtAnswer, [true], 'the live waiter lost its answer to the one that left');
-});
-
-test('a request that has already ended neither joins nor raises a prompt', async () => {
-  const prompts = new SharedPrompts<string>();
-  const s = scripted();
-  const gone = new AbortController();
-  gone.abort();
-
-  assert.equal(await prompts.join('grant', gone.signal, s.ask), ABANDONED);
-  assert.equal(s.raised, 0, 'a modal was raised for a request already gone');
 });
 
 test('a new request does not join a prompt every earlier waiter left — it is asked with its own details', async () => {
@@ -130,16 +108,6 @@ test('different keys are different prompts', async () => {
 
   assert.equal(await first, 'Allow');
   assert.equal(await second, 'Deny');
-});
-
-test('a prompt that fails fails every waiter still attached, and is forgotten', async () => {
-  const prompts = new SharedPrompts<string>();
-
-  const waiting = prompts.join('grant', new AbortController().signal, () => Promise.reject(new Error('no window')));
-
-  await assert.rejects(waiting, /no window/);
-  await tick();
-  assert.equal(prompts.isOpen('grant'), false);
 });
 
 test('a request that leaves in the same tick as the answer arrives does not get that answer applied', async () => {

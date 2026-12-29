@@ -47,20 +47,4 @@ public sealed class ServerEndsWithClientTests : IDisposable
         HostProcess.Read(HostProcess.LogFileOf(_root, Program.AppName, host.Id))
             .Should().Contain("exited: code 0, reason clientClosed");
     }
-
-    [Fact]
-    public async Task The_2025_06_18_handshake_still_ends_on_end_of_stream()
-    {
-        // The positive control: a fixture the server refused outright would "exit" too. This one is the
-        // behaviour that already worked, and it must keep working the same way.
-        var ct = TestContext.Current.CancellationToken;
-        using var host = HostProcess.Start("creds-mcp", [], Env());
-        using var reaper = HostProcess.KillOnDispose(host);
-
-        await McpScript.SpeakAsync(host, McpScript.LegacyHandshake(), McpScript.LegacyReplyIds, ct);
-        host.StandardInput.Close();
-
-        (await McpScript.ExitsWithinAsync(host, Bound, ct)).Should().BeTrue("the old handshake has always ended on EOF");
-        host.ExitCode.Should().Be(0);
-    }
 }

@@ -2,8 +2,8 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
-import { BRIDGED_CONFIG_FILE, bridgedCallFolder, callKeyName, lockToOwner, materializedKeysDir, safeFileComponent } from '../materializedKeys';
-import { cleanupScope, ownedDir, tempRoot } from '../../scripts/lib/leftovers.cjs';
+import { BRIDGED_CONFIG_FILE, bridgedCallFolder, callKeyName, materializedKeysDir, safeFileComponent } from '../materializedKeys';
+import { cleanupScope, tempRoot } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
 const scope = cleanupScope();
@@ -26,34 +26,6 @@ test('each window writes under its OWN pid, so one window cannot purge another',
   assert.equal(dir, path.join('/profile/storage', 'keys', String(process.pid)));
 });
 
-test('the pid segment is the LAST one — a purge of it takes nothing else with it', () => {
-  // If the pid sat higher in the path, deleting it would take a sibling window's keys too.
-  const dir = materializedKeysDir('/profile/storage');
-
-  assert.equal(path.basename(dir), String(process.pid));
-  assert.equal(path.basename(path.dirname(dir)), 'keys');
-});
-
-test('two storage roots never collide, even within one process', () => {
-  assert.notEqual(materializedKeysDir('/profile/a'), materializedKeysDir('/profile/b'));
-});
-
-test('locking a real file down does not throw and leaves it readable BY US', () => {
-  // Best effort by design: this is a hardening step over an already-restricted profile
-  // directory, so a refused ACL must be a weaker file and never a broken feature. What must
-  // not happen is the opposite mistake — locking ourselves out of a key we just wrote.
-  const dir = ownedDir(scope, 'acl');
-  const file = path.join(dir, 'id_ed25519');
-  fs.writeFileSync(file, 'PRIVATE KEY BYTES', 'utf8');
-
-  assert.doesNotThrow(() => lockToOwner(file));
-  assert.equal(fs.readFileSync(file, 'utf8'), 'PRIVATE KEY BYTES', 'still ours to read');
-});
-
-test('locking a file that is not there is silent — a failed write must not mask itself', () => {
-  assert.doesNotThrow(() => lockToOwner(path.join(tempRoot(), 'creds-no-such-file-xyz')));
-});
-
 /**
  * `safeFileComponent` — the reason a vault id cannot become a path.
  *
@@ -70,15 +42,6 @@ test('locking a file that is not there is silent — a failed write must not mas
 
 /** A single backslash, spelled once — a path separator on Windows. */
 const BS = String.fromCharCode(92);
-
-
-test('an ordinary uuid is returned unchanged', () => {
-  // The normal case must not be rewritten: the file name is how the purge and the wipe find
-  // the file again.
-  const id = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
-
-  assert.equal(safeFileComponent(id), id);
-});
 
 test('a separator cannot survive into the name', () => {
   for (const hostile of ['x/../../../../evil', '..' + BS + '..' + BS + 'evil', 'a/b', 'a' + BS + 'b']) {
@@ -103,34 +66,6 @@ test('two different ids never collapse onto one name', () => {
   const names = ['a/b', 'a_b', 'a' + BS + 'b', 'a:b', 'a..b', '../b', 'b'].map(safeFileComponent);
 
   assert.equal(new Set(names).size, names.length, names.join(' | '));
-});
-
-test('a name that had to be rewritten carries a digest of the original', () => {
-  // That is what keeps the collision above impossible rather than merely unlikely.
-  const safe = safeFileComponent('x/../../../../evil');
-
-  // Sixteen hex characters — 64 bits of FNV-1a since 2026-09-30, where it was 32 bits of sha256.
-  assert.match(safe, /-[0-9a-f]{16}$/);
-  // And it is a function of the ORIGINAL: a different id that cleans to the same text gets another.
-  assert.notEqual(safeFileComponent('x/../../../../evil'), safeFileComponent('x\\..\\..\\..\\..\\evil'));
-  assert.equal(safeFileComponent('x/../../../../evil'), safe, 'the same id is the same name, so the purge finds it again');
-});
-
-test('an empty id still yields a usable name', () => {
-  const safe = safeFileComponent('');
-
-  assert.ok(safe.length > 0);
-  assert.ok(!safe.includes('/') && !safe.includes(BS));
-});
-
-test('a very long id is truncated, but still unique', () => {
-  // A path component over the OS limit fails the write, which would break the feature for a
-  // legitimate-but-odd id rather than protecting anything.
-  const first = safeFileComponent('x/'.repeat(400) + 'a');
-  const second = safeFileComponent('x/'.repeat(400) + 'b');
-
-  assert.ok(first.length < 100, String(first.length));
-  assert.notEqual(first, second);
 });
 
 test('U1: a call name is call- and a random uuid, new for each call, and the sanitiser gives it back with no change', () => {

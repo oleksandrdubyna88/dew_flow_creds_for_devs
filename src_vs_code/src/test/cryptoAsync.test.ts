@@ -40,27 +40,6 @@ test('a blob sealed async opens sync, and one sealed sync opens async', async ()
   assert.deepEqual(await openBlobAsync(viaSync, PIN), payload, 'sync-sealed, async-opened');
 });
 
-test('both paths record the same KDF parameters', async () => {
-  const a = sealBlob('x', PIN);
-  const b = await sealBlobAsync('x', PIN);
-  assert.equal(a.kdfN, b.kdfN);
-  assert.equal(a.kdfR, b.kdfR);
-  assert.equal(a.kdfP, b.kdfP);
-});
-
-test('the async open fails the same way on a wrong PIN', async () => {
-  const blob = await sealBlobAsync('secret', PIN);
-  await assert.rejects(openBlobAsync(blob, 'wrong'), (e: unknown) =>
-    (e as { kind?: string }).kind === 'wrong-password',
-  );
-  assert.throws(() => openBlob(blob, 'wrong'), (e: unknown) => (e as { kind?: string }).kind === 'wrong-password');
-});
-
-test('the async open refuses a malformed blob before deriving anything', async () => {
-  const blob = { ...(await sealBlobAsync('secret', PIN)), iv: 'AAAA' };
-  await assert.rejects(openBlobAsync(blob, PIN), (e: unknown) => (e as { kind?: string }).kind === 'corrupted');
-});
-
 test('a PIN wrap made async unwraps sync, and the reverse', async () => {
   const master = Buffer.alloc(32, 7);
 

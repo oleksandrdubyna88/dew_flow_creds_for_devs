@@ -252,10 +252,6 @@ internal static partial class Native
         }
     }
 
-    /// <summary>The owner SID of the OPEN entry (a link's own owner, never its target's), or null on ANY failure.</summary>
-    internal static SecurityIdentifier? OwnerSidOf(string path) =>
-        OperatingSystem.IsWindows() ? WindowsEntryOf(path)?.Owner : null;
-
     /// <summary>The final path of <paramref name="path"/> with every link followed — the profile's real folder.</summary>
     [SupportedOSPlatform("windows")]
     internal static string? FinalPathOfFollowing(string path)

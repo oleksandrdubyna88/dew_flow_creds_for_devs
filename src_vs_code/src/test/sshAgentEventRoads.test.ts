@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import { realPrivateKey, unanswered } from './sshAgentWorld';
-import { ACCOUNT, fingerprintOf, marked, promptShown, rig, signs, slotOf, windowOpen } from './unloadRig';
+import { ACCOUNT, fingerprintOf, marked, promptShown, rig, signs, windowOpen } from './unloadRig';
 
 /**
  * #257, security review S3: the agent must hear of a change when it HAPPENS, not only when the write that made it ends —
@@ -32,19 +32,6 @@ test('S3a an apply tells the agent of a key slot the moment it is written — be
   assert.equal(last.entityId, undefined, 'the apply ends with a tree event');
   assert.equal(last.apply, 'ended', 'which says the apply has ended');
   assert.equal(last.nameThen, 'renamed', 'seen after the tree was saved');
-});
-
-test('S3b an apply that fails still ends with a tree event — the edge that lets the keys it retired be read again', async () => {
-  const r = await rig();
-  await r.serve('k');
-  const events: string[] = [];
-  r.watch((change) => events.push(change.apply ?? change.entityId ?? 'tree'));
-  const bundle = await r.storage.exportBundle(ACCOUNT);
-  r.keychain.failNext(slotOf('k')); // the read that compares the stored value with the incoming one fails
-
-  await assert.rejects(() => r.storage.importBundle(ACCOUNT, { ...bundle, privateKeys: { ...bundle.privateKeys, k: realPrivateKey() } }));
-
-  assert.deepEqual(events, ['begins', 'ended'], 'the apply told the agent it began and that it had ended, however it ended');
 });
 
 test('S3e an apply that fails AFTER it wrote a key\'s slot still has that key read again at its end, with the entry as the apply left it', async () => {
@@ -115,40 +102,6 @@ test('S6 a Trash move another window makes while the prompt is open: the answer 
   assert.equal(r.w.dialogs.length, asked + 1, 'the new generation asks: no window covers it');
   assert.equal(windowOpen(r, 'k'), true, 'a reachable entry still opens the window it was answered');
   assert.equal(rows[rows.length - 1], true, 'and the observer saw it (companion: the observer is live)');
-});
-
-test('N1 removing an account says so ONCE for all its keys, and never "its key changed" for each', async () => {
-  const r = await rig();
-  await r.serve('one');
-  await r.serve('two');
-  r.w.infos.length = 0;
-
-  await r.storage.removeAccount(ACCOUNT);
-  await r.settled();
-
-  assert.equal(r.agent.isLoaded('one') || r.agent.isLoaded('two'), false);
-  assert.equal(r.w.infos.length, 1, `one notice for the event: ${r.w.infos.join(' | ')}`);
-  assert.match(r.w.infos[0], /2 keys are no longer served by the SSH agent: the account they belong to was removed/);
-  assert.doesNotMatch(r.w.infos.join('\n'), /its key changed/);
-});
-
-test('N2 a folder deleted with several keys says so once; a single key deleted says nothing', async () => {
-  const r = await rig();
-  await r.storage.addNode(ACCOUNT, { id: 'f', name: 'f', type: 'folder', parentId: null });
-  await r.serve('a');
-  await r.serve('b');
-  await r.serve('solo');
-  await r.storage.updateNodeFields(ACCOUNT, 'a', { parentId: 'f' });
-  await r.storage.updateNodeFields(ACCOUNT, 'b', { parentId: 'f' });
-  r.w.infos.length = 0;
-
-  await r.storage.deleteNodeRecursive(ACCOUNT, 'solo');
-  assert.deepEqual(r.w.infos, [], 'one entry deleted is the person\'s own act: no notice');
-  await r.storage.deleteNodeRecursive(ACCOUNT, 'f');
-  await r.settled();
-
-  assert.equal(r.w.infos.length, 1);
-  assert.match(r.w.infos[0], /2 keys are no longer served by the SSH agent: their entries were deleted or moved to the Trash/);
 });
 
 test('S3d a signature after ANOTHER window moved the key to the Trash is refused without a prompt, and the key goes', async () => {

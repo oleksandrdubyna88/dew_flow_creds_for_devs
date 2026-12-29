@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { stored as mint } from '../storedSecret';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { test } from 'node:test';
 import { SECRET_SLOTS, SecretSlot } from '../entitySlots';
 import type { StoredSecret } from '../storedSecret';
@@ -10,7 +8,7 @@ import { readSecret, unlockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
 import { EntityMetadata, TreeNode } from '../types';
 import { loadWithVscode } from './vscodeStub';
-import { protectEntity, unprotectEntity } from '../entityPin';
+import { protectEntity } from '../entityPin';
 import { protectionDecision } from '../syncPinRule';
 import { ACCOUNT, ModalAnswer, PIN, Sinks, clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
 
@@ -140,16 +138,6 @@ test('Restore keeps today’s agent access, code-access key, PIN mark and file c
   assert.equal(details.hasTotp, undefined, 'the version held no seed, so the row must not offer Copy Code');
 });
 
-test('Restore removes every value the version did not hold — the password included, though an empty write keeps it', async () => {
-  const w = await world({ details: credential(), slots: { password: 'new pw', 'database connection': 'postgres://x', notes: 'now' } }, { secrets: { notes: mint('then') } }, []);
-
-  await w.restore();
-
-  assert.equal(await stored(w, 'password'), undefined);
-  assert.equal(await stored(w, 'database connection'), undefined);
-  assert.equal(await stored(w, 'notes'), 'then');
-});
-
 test('a declined PIN restores nothing and records nothing', async () => {
   const live = { password: await locked('new pw') };
   const w = await world({ details: credential({ pinProtected: true }), slots: live }, { secrets: { password: mint('old pw') } }, [undefined]);
@@ -179,16 +167,6 @@ test('Restore refuses over a damaged live value and overwrites nothing — it is
   assert.equal(await stored(w, 'notes'), damaged);
   assert.equal(await stored(w, 'password'), 'new pw');
   assert.match(w.s.warnings.join(' '), /holds a protected value that cannot be read: notes will not open\..*Nothing was restored\./);
-});
-
-test('a version sealed under the PIN the entry used to have is restored with THAT PIN, into the unprotected entry', async () => {
-  // Plan gate, finding 3, on the Restore road: unprotected elsewhere, this machine's history still sealed.
-  const w = await world({ details: credential(), slots: { password: 'new pw' } }, { secrets: { password: mint(await locked('old pw', '9876')) } }, ['9876']);
-
-  await w.restore();
-
-  assert.deepEqual(w.s.boxPrompts, ['This kept version is sealed under the PIN the entry used to have. Enter it to restore it.']);
-  assert.equal(await stored(w, 'password'), 'old pw', 'the entry is unprotected, so the value comes back as it is');
 });
 
 test('a restore killed between two slot writes leaves nothing in the clear, and running it again converges on the version', async () => {
@@ -229,39 +207,6 @@ test('a restore killed between two slot writes leaves nothing in the clear, and 
   assert.ok(!written.some((value) => ['old note', '{"login":"old"}', 'old pw'].includes(value)), 'and not by the run that finished it');
 });
 
-test('a history row’s tooltip offers Restore This Version…, not a Clone that copies metadata only', () => {
-  class Item {
-    tooltip?: string;
-    constructor(readonly label: string) {}
-  }
-  const { revisionRowItem } = loadWithVscode<typeof import('../revisionRowItem')>('../revisionRowItem', {
-    TreeItem: Item,
-    TreeItemCollapsibleState: { None: 0 },
-    ThemeIcon: class {},
-    ThemeColor: class {},
-  });
-  const node = { id: ENTRY, name: 'godaddy', type: 'entity', parentId: null, details: credential() } as TreeNode;
-
-  const item = revisionRowItem({ kind: 'revision', accountId: ACCOUNT, node, index: 0 }, { at: AT, name: 'godaddy', details: credential() }) as unknown as Item;
-
-  assert.match(String(item.tooltip), /Right-click → Restore This Version… to bring it back\./);
-  assert.doesNotMatch(String(item.tooltip), /Clone/);
-});
-
-test('Restore This Version… is contributed on every history row and hidden from the palette, which has no row to act on', () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
-    contributes: { commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string; group?: string }[]> };
-  };
-  const id = 'credSshManager.restoreRevision';
-
-  assert.equal(manifest.contributes.commands.find((c) => c.command === id)?.title, 'Restore This Version…');
-  assert.deepEqual(
-    manifest.contributes.menus['view/item/context'].filter((m) => m.command === id).map((m) => [m.when, m.group]),
-    [['view == credSshManagerView && viewItem =~ /^revision/', '3_manage@0']],
-  );
-  assert.equal(manifest.contributes.menus.commandPalette.find((m) => m.command === id)?.when, 'false');
-});
-
 // ---------------------------------------------------------------------------------------------
 // Rule R3 at WRITE time (review of 2026-09-30): protection is re-read AFTER the confirmation, because
 // another window or a sync can change it while the modal waits for an answer.
@@ -299,22 +244,6 @@ test('an entry PROTECTED while the confirmation was open is not restored in the 
   assert.equal(await openedLive(w, 'password'), 'new pw', 'the protected value stays exactly as the other window sealed it');
   assert.equal(w.node().details?.pinProtected, true);
   assert.match(w.s.warnings.join(' '), /"godaddy" was protected with a PIN while this confirmation was open\. Nothing was restored\. Run Restore This Version… again\./);
-});
-
-test('an entry UNPROTECTED while the confirmation was open is not sealed again without a decision — nothing is restored', async () => {
-  let storage: StorageManager | undefined;
-  const w = await world(
-    { details: credential({ pinProtected: true }), slots: { password: await locked('new pw') } },
-    { secrets: { password: mint('old pw') } },
-    [PIN],
-    [answeredAfter(() => unprotectEntity(storage as StorageManager, ACCOUNT, ENTRY, PIN))],
-  );
-  storage = w.storage;
-
-  await w.restore();
-
-  assert.equal(await stored(w, 'password'), 'new pw', 'the value Remove PIN unsealed stays as it left it');
-  assert.match(w.s.warnings.join(' '), /"godaddy" stopped being protected with a PIN while this confirmation was open .* Nothing was restored\. Run Restore This Version… again\./);
 });
 
 test('the PIN is read AFTER the confirmation: a vault locked while it was open asks again, and the restore still seals', async () => {

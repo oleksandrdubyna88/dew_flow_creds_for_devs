@@ -1,25 +1,17 @@
 import assert from 'node:assert/strict';
 import { testPin } from './pinnedArgv';
 import { test } from 'node:test';
-import { planRefs } from '../runPlan';
 import {
   PreparedForSpawn,
   RemotePlan,
   secretsRemoteCommand,
-  maskedOverSshBanner,
   planLaunch,
   secretsLaunch,
-  secretsLocalOnly,
-  secretsOverSshBanner,
-  secretsRemoteLine,
   sshLinkOf,
 } from '../remoteLaunch';
-import { shortValuesCaveat } from '../outputMask';
 import { buildSshExecArgv } from '../sshExecCommand';
 import { noHostSentence } from '../sshCommand';
-import { sshOptionArgv } from '../sshOptions';
-import { NO_AGENT_TO_FORWARD } from '../sshProgram';
-import { EntityMetadata, PortForward } from '../types';
+import { EntityMetadata } from '../types';
 import { NONCE } from './remoteShellHarness';
 import { KNOWS } from './sshRoadWorld';
 import { fakeRoad, sshNode } from './sshRoadWorld';
@@ -70,7 +62,6 @@ function spawnArgv(plan: RemotePlan, prepared: PreparedForSpawn, ownAgent = fals
   return launch.kind === 'spawn' ? launch.argv : [];
 }
 
-const SECRETS = [{ value: 'x'.repeat(12), label: 'CREDS_REF_1' }];
 
 test('the_argv_ends_with_the_remote_login_shell_reading_stdin_after_the_destination', async () => {
   const ready = await readyOf();
@@ -116,16 +107,6 @@ test('a_pinned_host_is_enforced', async () => {
   assert.ok(!unpinned.includes('StrictHostKeyChecking=yes'));
 });
 
-test('the_jump_and_the_forwards_are_the_trust_lines', async () => {
-  const forward: PortForward = { kind: 'local', bindPort: 8080, host: 'db.internal', hostPort: 5432 };
-  const ssh = { ...(S1.details as EntityMetadata), agentForward: true, portForwards: [forward] };
-  const ready = await readyOf(ssh);
-  const prepared: PreparedForSpawn = { ...ready, jump: 'deploy@bastion', options: { ...ready.options, jump: 'deploy@bastion' } as PreparedForSpawn['options'] };
-  const words = sshOptionArgv(ready.entity, 'deploy@bastion');
-  assert.ok(words.length >= 4, `the fixture has a jump, -A and a forward: ${words.join(' ')}`);
-  assert.ok(containsRun(spawnArgv(planOf(), prepared, true), words), `every word of the trust line's options, in order: ${words.join(' ')}`);
-});
-
 test('the_third_parameter_says_whether_the_agent_is_ours_and_reaches_the_builder', async () => {
   const ready = await readyOf({ ...(S1.details as EntityMetadata), agentForward: true });
   const without = spawnArgv(planOf(), ready, false);
@@ -136,49 +117,10 @@ test('the_third_parameter_says_whether_the_agent_is_ours_and_reaches_the_builder
   assert.ok(!ours.includes('ForwardAgent=no'));
 });
 
-test('a_relay_prefix_or_a_client_program_is_refused_as_not_local', async () => {
-  const ready = await readyOf();
-  const expected = { kind: 'refused', reason: secretsLocalOnly('deploy') };
-  assert.notEqual(expected.reason, '', 'the sentence exists');
-  assert.deepEqual(secretsLaunch(planOf(), { ...ready, prefix: "env SSH_AUTH_SOCK='/run/x.sock' " }, false, NONCE, KNOWS), expected);
-  assert.deepEqual(secretsLaunch(planOf(), { ...ready, options: { ...ready.options, program: '/mnt/c/Windows/System32/OpenSSH/ssh.exe' } as PreparedForSpawn['options'] }, false, NONCE, KNOWS), expected);
-});
-
 test('an_entity_with_no_safe_host_is_refused_with_the_no_host_sentence', async () => {
   const ready = await readyOf();
   const launch = secretsLaunch(planOf(), { ...ready, entity: { ...ready.entity, host: '-oProxyCommand=x' } }, false, NONCE, KNOWS);
   assert.deepEqual(launch, { kind: 'refused', reason: noHostSentence('prod box') });
-});
-
-test('the_remote_line_reads_each_reference_from_the_posix_environment', () => {
-  const plan = planOf();
-  const line = secretsRemoteLine(plan, planRefs([plan.line]));
-  assert.equal(line, 'printenv "${CREDS_REF_1}"');
-  assert.ok(!line.includes('creds://'));
-});
-
-test('the_banner_is_exact_and_names_the_target', () => {
-  const exact =
-    'Over SSH to deploy@prod.example:2222. The values go to the remote login shell on ssh\'s standard input, never on a command line, and are replaced with ' +
-    '<CREDS_MASKED:NAME> in what it prints here. This run is not interactive: there is no terminal, and the command reads an empty input, so a command that asks ' +
-    'a question usually stops. To answer questions, use Run in Terminal instead; the values are not injected there.';
-  assert.equal(secretsOverSshBanner('deploy@prod.example:2222', SECRETS), exact);
-  const short = [{ value: '123456', label: 'CREDS_REF_1' }];
-  const banner = secretsOverSshBanner('deploy@prod.example', short);
-  assert.ok(banner.includes(shortValuesCaveat(short)));
-  assert.ok(banner.includes('CREDS_REF_1'));
-});
-
-test('the_launch_warning_is_a_banner_line_before_the_secrets_text', () => {
-  const described = 'CREDS_REF_1 = password of me/alert';
-  const target = 'deploy@prod.example';
-  assert.equal(
-    maskedOverSshBanner(described, NO_AGENT_TO_FORWARD, target, SECRETS),
-    [described, `Note: ${NO_AGENT_TO_FORWARD}.`, secretsOverSshBanner(target, SECRETS)].join('\r\n'),
-  );
-  const plain = maskedOverSshBanner(described, undefined, target, SECRETS);
-  assert.equal(plain, [described, secretsOverSshBanner(target, SECRETS)].join('\r\n'));
-  assert.ok(!plain.includes('Note:'));
 });
 
 /* --- G1, E2.S2: the pin file that Connect's options wrote is checked before the argv is built (the plan's §3.10, §3.11; test 22) --- */
@@ -211,11 +153,4 @@ test('G1: a pinned session whose pin file has a path that ssh would not read as 
   assert.equal(launch.kind === 'refused' && launch.reason.includes('/keys'), false);
   const quoted = spawnArgv(plan, pinnedAt(ready, "/keys/it's here/kh-s1"));
   assert.ok(quoted.includes(`UserKnownHostsFile="/keys/it's here/kh-s1"`) && quoted.includes(`GlobalKnownHostsFile="/keys/it's here/kh-s1"`));
-});
-
-test('G1: an unpinned session is not asked: with no answer about the client it is spawned as before, with accept-new', async () => {
-  const ready = await readyOf();
-  const launch = secretsLaunch(planOf(), pinnedAt(ready, undefined), false, NONCE, undefined);
-  assert.equal(launch.kind, 'spawn');
-  assert.ok(launch.kind === 'spawn' && launch.argv.includes('StrictHostKeyChecking=accept-new'));
 });

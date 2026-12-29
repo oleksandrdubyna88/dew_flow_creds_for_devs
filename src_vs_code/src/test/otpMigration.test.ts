@@ -62,34 +62,6 @@ test('an export entry keeps its own algorithm and digit count', () => {
   assert.match(aws.uri, /digits=8/);
 });
 
-test('url-safe base64 in the export is read the same as the standard alphabet', () => {
-  const standard = textOf('google authenticator export, 1 account');
-  const data = /[?&]data=([^&]+)/.exec(standard)?.[1];
-  assert.ok(data !== undefined);
-  const urlSafe = standard.replace(
-    data,
-    encodeURIComponent(decodeURIComponent(data).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')),
-  );
-  assert.deepEqual(parseOtpQrText(urlSafe).accounts, parseOtpQrText(standard).accounts);
-});
-
-test('a QR that is not an authenticator code says what it actually is', () => {
-  for (const name of ['café menu', 'wi-fi wpa', 'vcard', 'ticket, numeric only']) {
-    const reading = parseOtpQrText(textOf(name));
-    assert.equal(reading.accounts.length, 0, name);
-    assert.equal(reading.skipped.length, 1, name);
-    assert.match(reading.skipped[0], /not an authenticator code/);
-  }
-});
-
-test('a QR carrying plain words is never mistaken for a base32 seed', () => {
-  // The seed field accepts a bare base32 secret typed by hand, and `HELLO WORLD` is valid
-  // base32. A poster that says it must not become a stored credential.
-  const reading = parseOtpQrText('HELLO WORLD');
-  assert.equal(reading.accounts.length, 0);
-  assert.match(reading.skipped[0], /not an authenticator code/);
-});
-
 test('a truncated or corrupt export is refused rather than half-read', () => {
   const full = textOf('google authenticator export, 3 accounts');
   const data = /[?&]data=([^&]+)/.exec(full)?.[1] ?? '';

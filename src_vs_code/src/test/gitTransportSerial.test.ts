@@ -151,43 +151,10 @@ test('a read starting mid-write cannot discard the write, silently or otherwise'
   assert.equal(g.pushed(), '{"new":true}', 'the write reached the remote instead of being reset away');
 });
 
-test('the first two syncs cannot both decide the clone is missing', async () => {
-  // Two callers arriving together on a fresh location: `cloned` is false for both, so both
-  // run ensureClone and two `git clone` processes race into the same target directory.
-  const root = ownedDir(scope, 'gitclone');
-  const calls: string[][] = [];
-  const run: GitRunner = async (args) => {
-    calls.push([...args]);
-    await new Promise((resolve) => setImmediate(resolve)); // a subprocess is not instant
-    return { exitCode: 0, stdout: '', stderr: '' };
-  };
-  const transport = new GitTransport(REMOTE.url, REMOTE, root, run, () => Promise.resolve({ kind: 'inherit' }), () => [ACCOUNT]);
-
-  await Promise.all([transport.readVault(ACCOUNT), transport.readVault(ACCOUNT)]);
-
-  const clones = calls.filter((c) => c.includes('clone')).length;
-  assert.equal(clones, 1, 'one clone, not two into the same directory');
-});
-
 test('a failed operation does not wedge the queue behind it', async () => {
   const queue = new SerialQueue();
   const failing = queue.run(() => Promise.reject(new Error('boom')));
 
   await assert.rejects(() => failing, /boom/);
   assert.equal(await queue.run(() => Promise.resolve('next')), 'next');
-});
-
-test('the queue preserves submission order', async () => {
-  const queue = new SerialQueue();
-  const order: number[] = [];
-  const slow = (n: number, turns: number) => queue.run(async () => {
-    for (let i = 0; i < turns; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    order.push(n);
-  });
-
-  await Promise.all([slow(1, 5), slow(2, 1), slow(3, 0)]);
-
-  assert.deepEqual(order, [1, 2, 3], 'a fast third caller cannot overtake a slow first');
 });

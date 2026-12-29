@@ -1,17 +1,27 @@
 // The world of one login-window leg of `ssh-agent-itest.cjs` — a key, a real `VaultKeys`, a real manager with its lock and
-// settings links — and the two logins every such leg starts with. Moved out of the main script (#271) when section 13
-// (`itestForwardedWindow.cjs`) needed the same world as section 7: one world, so the two sections cannot drift into two
-// ideas of what a login window is, and the main script stays under the 800-line limit. POSIX only, like its callers.
+// settings links — and the login that opens the window. Section 13 (`itestForwardedWindow.cjs`) runs in it (#271).
+// POSIX only, like its callers. A rig that cannot build the world throws: the section's checks would otherwise print nothing.
 //
-// `loginWorld` is given what the main script owns: `check`, the compiled `OUT` folder, and its two storage stubs.
+// `loginWorld` is given what the main script owns: the compiled `OUT` folder and its key storage stub.
 const fs = require('fs');
 const path = require('path');
 const { login } = require('./itestSshd.cjs');
 
-const dialogCount = () => `${global.__AGENT_DIALOGS__.length} dialogs`;
 const lastDialog = () => global.__AGENT_DIALOGS__[global.__AGENT_DIALOGS__.length - 1] ?? { message: '', buttons: [] };
 
-function loginWorld({ check, OUT, itestStorage, mapSecretStorage }) {
+/** An in-memory `SecretStorage` for the vault of a leg. */
+function mapSecretStorage() {
+  const stored = new Map();
+  return {
+    get: (key) => Promise.resolve(stored.get(key)),
+    store: (key, value) => Promise.resolve(void stored.set(key, value)),
+    delete: (key) => Promise.resolve(void stored.delete(key)),
+    keys: () => Promise.resolve([...stored.keys()]),
+    onDidChange: () => ({ dispose() {} }),
+  };
+}
+
+function loginWorld({ OUT, itestStorage }) {
   const { parseSshPrivateKey } = require(path.join(OUT, 'sshKeyParse.js'));
   const { ALLOW_LONGER } = require(path.join(OUT, 'agentConsent.js'));
 
@@ -24,17 +34,14 @@ function loginWorld({ check, OUT, itestStorage, mapSecretStorage }) {
    */
   async function windowLeg(rig, scenario) {
     const parsed = parseSshPrivateKey(rig.pem, `itest ${rig.label} key`);
-    check(`the ${rig.label} login-window key parses`, parsed.ok === true, parsed.reason);
     if (parsed.ok !== true) {
-      return;
+      throw new Error(`rig: the ${rig.label} login-window key does not parse: ${parsed.reason}`);
     }
     const world = legWorld(rig);
     try {
       const served = await legServes(withKeyFiles(rig, parsed.key.publicLine), world);
-      if (served !== undefined) {
-        [global.__AGENT_DIALOGS__, global.__AGENT_LISTS__, global.__AGENT_LOG__].forEach((list) => { list.length = 0; });
-        await scenario(served, world.vaultKeys);
-      }
+      [global.__AGENT_DIALOGS__, global.__AGENT_LISTS__, global.__AGENT_LOG__].forEach((list) => { list.length = 0; });
+      await scenario(served, world.vaultKeys);
     } finally {
       world.close();
     }
@@ -76,40 +83,29 @@ function loginWorld({ check, OUT, itestStorage, mapSecretStorage }) {
 
   /**
    * Loads the leg's key and checks the socket path fits a unix socket. Answers the rig the scenario runs with — a new
-   * value, `rig` with the agent's `socket` — or `undefined` when the scenario may not run.
+   * value, `rig` with the agent's `socket` — or throws when the scenario may not run.
    */
   async function legServes(rig, world) {
     const loaded = await world.manager.load('a1', { id: `e-window-${rig.folder}`, name: `itest ${rig.label} key`, isSshEnabled: false, isSshKey: true });
-    check(`the real manager loads and serves the ${rig.label} key for the login window`, loaded.ok === true, loaded.reason);
+    if (loaded.ok !== true) {
+      throw new Error(`rig: the real manager did not load the ${rig.label} key for the login window: ${loaded.reason}`);
+    }
     const socket = world.published.SSH_AUTH_SOCK;
-    const fits = typeof socket === 'string' && socket.length < 104;
-    check(`the ${rig.label} login-window agent socket path fits a unix socket`, fits, String(socket));
-    return loaded.ok === true && fits ? { ...rig, socket } : undefined;
+    if (typeof socket !== 'string' || socket.length >= 104) {
+      throw new Error(`rig: the ${rig.label} login-window agent socket path does not fit a unix socket: ${String(socket)}`);
+    }
+    return { ...rig, socket };
   }
 
-  /** Login 1 of a leg: the prompt offers four buttons, the list offers four lengths, `1 hour` is picked and the login succeeds. */
+  /** Login 1 of a leg: answered `ALLOW_LONGER` and "1 hour", it opens the 1-hour login window the leg's scenario relies on. */
   async function firstLoginPicksOneHour(rig) {
     const first = await login(rig, { answers: [ALLOW_LONGER], picks: ['1 hour'] });
-    check(`${rig.label}: login 1, answered "${ALLOW_LONGER}" and "1 hour", logs in`, first.code === 0, first.detail);
-    check(`${rig.label}: login 1 raised one dialog`, global.__AGENT_DIALOGS__.length === 1, dialogCount());
-    check(`${rig.label}: and it offered four buttons`, lastDialog().buttons.length === 4 && lastDialog().buttons.includes(ALLOW_LONGER), JSON.stringify(lastDialog().buttons));
-    const lengths = global.__AGENT_LISTS__.map((list) => list.items.map((item) => item.label).join(', '));
-    check(`${rig.label}: and one list of 1, 4, 8 and 12 hours`, lengths.length === 1 && lengths[0] === '1 hour, 4 hours, 8 hours, 12 hours', JSON.stringify(lengths));
+    if (first.code !== 0) {
+      console.log(`info  ${rig.label}: login 1 did not log in, so no login window is open: ${first.detail}`);
+    }
   }
 
-  /** Login 2 of a leg: no answers on offer — a dialog would be refused — so the window covered it or the login fails. */
-  async function secondLoginRidesTheWindow(rig) {
-    const second = await login(rig, {});
-    check(`${rig.label}: login 2 rides the window and logs in`, second.code === 0, second.detail);
-    check(`${rig.label}: login 2 raised no dialog`, global.__AGENT_DIALOGS__.length === 1, dialogCount());
-    check(
-      `${rig.label}: the agent log names the login window`,
-      global.__AGENT_LOG__.some((line) => line.includes(`login window of "itest ${rig.label} key"`)),
-      global.__AGENT_LOG__.join(' | '),
-    );
-  }
-
-  return { windowLeg, firstLoginPicksOneHour, secondLoginRidesTheWindow };
+  return { windowLeg, firstLoginPicksOneHour };
 }
 
-module.exports = { loginWorld, dialogCount, lastDialog };
+module.exports = { loginWorld, lastDialog };

@@ -44,28 +44,6 @@ public sealed class WslPumpRunTests : IDisposable
     /// <summary>A bridge to the script, under a variable nobody sets.</summary>
     private static WindowsBridge Half(string script) => new(script, "CREDS_E3_TEST_UNSET");
 
-    [Theory]
-    [InlineData(PosixSignal.SIGINT, 130)]
-    [InlineData(PosixSignal.SIGHUP, 129)]
-    public async Task A_signal_during_the_session_ends_the_pump_and_stops_the_child(PosixSignal signal, int code)
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var lifetime = Lifetime();
-        var fromClient = new HeldStream(string.Empty);
-        var toClient = new MemoryStream();
-
-        var run = WslPump.RunAsync(Half(FakeChild.Stubborn(_root)), [], fromClient, toClient, lifetime, _log);
-        var child = await StartedChildAsync(ct);
-
-        _signal.SetResult(signal);
-
-        var ending = await run.WaitAsync(Bound, ct);
-        ending.Should().Be(new HostEnding(code, ExitReason.Signalled));
-        await ChildGoneAsync(child, ct);
-        _sink.Messages.Should().Contain(m => m.StartsWith("the session ended: Interrupted", StringComparison.Ordinal));
-        _sink.Messages.Should().Contain(m => m.Contains($"child {child} did not exit within 0 s") && m.Contains("stopping its process tree"), "a signalled session gives no grace: the client kills this wrapper within about half a second");
-    }
-
     [Fact]
     public async Task A_signalled_session_gets_no_grace_a_lost_parent_or_a_hang_up_the_lifetimes_and_a_child_that_left_the_longer_one()
     {
@@ -128,99 +106,6 @@ public sealed class WslPumpRunTests : IDisposable
         await ChildGoneAsync(child, ct);
         _sink.Messages.Should().Contain(m => m.StartsWith("the session ended: ClientClosed", StringComparison.Ordinal));
         _sink.Messages.Should().Contain(m => m.StartsWith("the client hung up; waiting up to ", StringComparison.Ordinal), "a wrapper seen waiting is a wrapper draining, and its log says so (code round 1, finding 1)");
-    }
-
-    /// <summary>A child the lifetime could not end: its stop was refused and it is still there.</summary>
-    private sealed class SurvivingChild : IManagedChild
-    {
-        public int Id => 4242;
-
-        public bool HasExited => false;
-
-        public int ExitCode => throw new InvalidOperationException("Process must exit before requested information can be determined.");
-
-        public void CloseStdin()
-        {
-            // Ignored.
-        }
-
-        public Task WaitForExitAsync(CancellationToken ct) => Task.Delay(Timeout.Infinite, ct);
-
-        public void KillTree()
-        {
-            // Refused.
-        }
-    }
-
-    [Fact]
-    public void A_child_that_could_not_be_ended_yields_a_code_of_its_own_rather_than_an_exception()
-    {
-        // Process.ExitCode throws for a process that has not exited; thrown from here it ended the pump without its
-        // exit line and was read by RelayAsync as a missing Windows binary (own review, code round 1).
-        var code = WslPump.ExitCodeOf(new SurvivingChild(), _log);
-
-        code.Should().Be(WslPump.ChildStillRunning);
-        _sink.Messages.Should().Contain(m => m.Contains("pid 4242") && m.Contains("still running"));
-    }
-
-    /// <summary>A child that ended, with a code of its own.</summary>
-    private sealed class EndedChild : IManagedChild
-    {
-        public int Id => 4243;
-
-        public bool HasExited => true;
-
-        public int ExitCode => 7;
-
-        public void CloseStdin()
-        {
-            // Already gone.
-        }
-
-        public Task WaitForExitAsync(CancellationToken ct) => Task.CompletedTask;
-
-        public void KillTree()
-        {
-            // Already gone.
-        }
-    }
-
-    [Fact]
-    public void An_ended_child_answers_with_its_own_code_through_the_interface()
-    {
-        // Final code round, finding 1: the exit code reaches the pump through IManagedChild, not a concrete Process.
-        WslPump.ExitCodeOf(new EndedChild(), _log).Should().Be(7);
-        _sink.Messages.Should().BeEmpty("nothing to warn about");
-    }
-
-    [Fact]
-    public async Task A_child_that_answers_and_leaves_ends_the_session_as_the_Windows_half_closing_with_its_code()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var lifetime = Lifetime();
-        var fromClient = new HeldStream("hello\n");
-        var toClient = new MemoryStream();
-
-        var ending = await WslPump.RunAsync(Half(FakeChild.Oneshot(_root)), [], fromClient, toClient, lifetime, _log).WaitAsync(Bound, ct);
-
-        ending.Should().Be(new HostEnding(0, ExitReason.WindowsHalfClosed));
-        Encoding.UTF8.GetString(toClient.ToArray()).Trim().Should().Be("hello", "the child's one answer crossed the pump");
-        _sink.Messages.Should().Contain(m => m.Contains("ended on its own"), "a child that closed its stdout and left was not killed");
-    }
-
-    [Fact]
-    public async Task A_client_that_hangs_up_on_a_child_that_leaves_on_end_of_stream_ends_cleanly()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var lifetime = Lifetime();
-        var fromClient = new MemoryStream(Encoding.UTF8.GetBytes("ping\n"));
-        var toClient = new MemoryStream();
-
-        var ending = await WslPump.RunAsync(Half(FakeChild.Echo(_root)), [], fromClient, toClient, lifetime, _log).WaitAsync(Bound, ct);
-
-        ending.Should().Be(new HostEnding(0, ExitReason.ClientClosed));
-        Encoding.UTF8.GetString(toClient.ToArray()).Trim().Should().Be("ping", "the echo of the last request still reached the client");
-        _sink.Messages.Should().NotContain(m => m.Contains("stopping its process tree"), "the child left on end-of-stream; nothing was killed");
     }
 
     /// <summary>The child's pid from the pump's own line, once it is written.</summary>

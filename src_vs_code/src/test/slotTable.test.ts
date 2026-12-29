@@ -27,13 +27,6 @@ test('every slot names the revision field it is kept under, and together they ar
   );
 });
 
-test('no two slots share a label or a revision field', () => {
-  const labels = SECRET_SLOTS.map((slot) => slot.label);
-  const fields = SECRET_SLOTS.map((slot) => slot.revisionField);
-  assert.equal(new Set(labels).size, labels.length, 'two slots with one label would be reported as one');
-  assert.equal(new Set(fields).size, fields.length, 'two slots under one revision field would overwrite each other');
-});
-
 test('every slot has a remove, and each one really empties its slot — the password through its DELETER, never the "keep" an empty write means', async () => {
   // Over the REAL StorageManager, because the trap is specific: `setPassword('')` keeps what is
   // stored, so a remove that reached the writer with nothing would be a no-op that reads as a

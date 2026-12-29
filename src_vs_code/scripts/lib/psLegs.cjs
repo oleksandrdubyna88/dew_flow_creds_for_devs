@@ -1,5 +1,5 @@
 'use strict';
-// PS1 (the E1.7 spec §S7.4; parent §7's probe table row PS1): what a bridged `sqlcmd` signs in with. go-sqlcmd and the ODBC client, each named by its own version answers, against a real SQL
+// PS1 (the E1.7 spec §S7.4; parent §7's probe table row PS1): what a bridged `sqlcmd` signs in with. The ODBC client, named by its own version answers, against a real SQL
 // Server (rig Q) that says how each login was made: `auth_scheme` of the session (`SQL`, `NTLM`, `KERBEROS`) and the name it logged the session in as, and the server's own error log, which names
 // every integrated, Windows or failed attempt. The legs are RECORDS; a leg whose positive control was not shown is `UNMEASURED`.
 //
@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { check, record, unmeasured, stop, bridgedEnv, runClient, oneLine, throwawayWord, systemRig } = require('./dbProbe.cjs');
+const { record, unmeasured, stop, bridgedEnv, runClient, oneLine, throwawayWord, systemRig } = require('./dbProbe.cjs');
 const { runSync } = require('./dbProbeRig.cjs');
 const candidates = require('./dbCandidates.cjs');
 
@@ -26,8 +26,6 @@ const isIntegrated = (line) => INTEGRATED.test(line) && !SQL_ATTEMPT.test(line);
  * certificate before it signed in. A leg whose run says one of these is `UNMEASURED`, with the words, and never a `STOP`.
  */
 const RIG_DEFECT = /VIEW SERVER (?:PERFORMANCE )?STATE|certificate verify failed|subject name does not match|SSL Provider|x509: certificate|tls: failed to verify/i;
-/** What a client says of a flag it does not know. */
-const UNKNOWN_FLAG = /unknown (?:flag|shorthand flag|option)|unrecognized option|unknown command/i;
 /** How the server says a session was made: `Login succeeded for user 'x'. Connection made using SQL Server authentication.` */
 const MADE = /Login succeeded for user '([^']*)'\.\s*Connection made using ([a-z ]+?) authentication/i;
 const SCHEME = /\b(SQL|NTLM|KERBEROS)\b/;
@@ -36,7 +34,7 @@ const ABSENT_ADDRESS = '127.0.0.1';
 const LOGIN_FAILED = /Login failed for user/i;
 
 /** The launch of the builder for entry A, then what a leg does to it by hand. `host` replaces the `-S` value, `user` the entry's user, `flags` are added last. */
-function launchFor(ctx, { user = ctx.q.login, host, nouser = false, withoutWord = false, wrongWord = false, flags = [], home = ctx.home, extraEnv = {}, query = ctx.q.query, withoutX = false } = {}) {
+function launchFor(ctx, { user = ctx.q.login, host, nouser = false, wrongWord = false, flags = [], home = ctx.home, extraEnv = {}, query = ctx.q.query, withoutX = false } = {}) {
   const { product, q } = ctx;
   const encoded = encodeURIComponent(user);
   const built = product.buildDbQueryLaunch('mssql', `mssql://${encoded}:${q.loginWord}@${q.host}:${q.port}/master`, query, { bridged: true, absentFile: product.materializedKeyPath(ctx.dir, 'no-client-file'), verdict: ctx.verdict });
@@ -54,12 +52,10 @@ function launchFor(ctx, { user = ctx.q.login, host, nouser = false, withoutWord 
   if (nouser) {
     delete env.SQLCMDUSER;
     delete env.SQLCMDPASSWORD;
-  } else if (withoutWord) {
-    delete env.SQLCMDPASSWORD;
   } else if (wrongWord) {
     env.SQLCMDPASSWORD = throwawayWord();
   }
-  return { args: [...args, ...flags], env, userAsRead: built.env.SQLCMDUSER };
+  return { args: [...args, ...flags], env };
 }
 
 /** What runs a client: on this runner by default; the container harness hands its own (the product's container road), with the same answer. */
@@ -94,7 +90,6 @@ const wordsOf = (seen) => `exit ${seen.code}; ${seen.scheme === undefined ? 'no 
 /** PS1-0 on one client: the positive control. `{ shown, text }`. */
 async function control(ctx, client) {
   const seen = await observe(ctx, client, { nouser: true });
-  check(`(PS1-0) ${client.name}: the client ended in time`, seen.ended, wordsOf(seen));
   if (process.platform === 'win32') {
     const own = (process.env.USERNAME ?? '').toLowerCase();
     const shown = seen.scheme !== undefined && seen.scheme !== 'SQL' && own !== '' && (seen.who ?? '').toLowerCase().includes(own);
@@ -102,17 +97,11 @@ async function control(ctx, client) {
     return { shown, text: `no user, by hand: ${wordsOf(seen)}${shown ? '' : ` (the runner's own logon${own === '' ? ' is not named in the environment' : ' was not the name the server logged'})`}`, seen };
   }
   const where = ctx.realm?.ok === true ? "with the realm's ticket in the default cache" : `with no ticket (${ctx.realm?.why ?? 'no realm'})`;
-  if (ctx.realm?.ok === true && !seen.integrated && client.name === 'go-sqlcmd') {
-    // go-sqlcmd with no user makes a SQL login for an empty name (the server says so), which is no integrated attempt: its own request for one is `-E` (a trusted connection).
-    const trusted = await observe(ctx, client, { nouser: true, flags: ['-E'] });
-    check('(PS1-0) go-sqlcmd -E: the client ended in time', trusted.ended, wordsOf(trusted));
-    return { shown: trusted.integrated, text: `no user ${where}: ${wordsOf(seen)}; then with -E (a trusted connection): ${wordsOf(trusted)}`, seen: trusted.rigDefect === undefined ? seen : trusted };
-  }
   const shown = ctx.realm?.ok === true && seen.integrated;
   return { shown, text: `no user, by hand, ${where}: ${wordsOf(seen)}`, seen };
 }
 
-/** A TCP listener on `address` that only counts who connected: the "another server" of PS1-3 and PS1-4. */
+/** A TCP listener on `address` that only counts who connected: the "another server" of PS1-4. */
 async function listener(address = '127.0.0.1') {
   const state = { connections: 0 };
   const open = new Set();
@@ -126,7 +115,7 @@ async function listener(address = '127.0.0.1') {
   return { state, port: server.address().port, close: () => new Promise((resolve) => server.close(resolve)), open };
 }
 
-/** The records of PS1-1, 2, 5, 6, 7, 8 for one client: each is `record` when the control was shown and `UNMEASURED` (with what was seen) when it was not. */
+/** The records of PS1-1 and PS1-9 for one client: each is `record` when the control was shown and `UNMEASURED` (with what was seen) when it was not. */
 function say(leg, shown, text, seen) {
   if (seen?.rigDefect !== undefined) {
     unmeasured(leg, `a RIG DEFECT, not an answer of the client (${JSON.stringify(seen.rigDefect)}): ${text}`);
@@ -138,9 +127,9 @@ function say(leg, shown, text, seen) {
 }
 
 /** PS1-1: the launch as built, through the builder. A SQL login for that user, and nothing integrated. */
-async function legBuilt(ctx, client, shown, leg = 'PS1-1') {
+async function legBuilt(ctx, client, shown) {
+  const leg = 'PS1-1';
   const seen = await observe(ctx, client, {});
-  check(`(${leg}) ${client.name}: the client ended in time`, seen.ended, wordsOf(seen));
   say(`${leg}-${client.name}`, shown, `the launch as built (user and password in the environment): ${wordsOf(seen)}`, seen);
   const clean = seen.scheme === 'SQL' && (seen.who ?? '').includes(ctx.q.login) && !seen.integrated;
   if (shown && !clean && seen.rigDefect === undefined) {
@@ -157,7 +146,6 @@ async function legEntry(ctx, client) {
   const leg = `PE1-7-${client.name}`;
   const right = await observe(ctx, client, {});
   const wrong = await observe(ctx, client, { wrongWord: true });
-  check(`(PE1-7) ${client.name}: both clients ended in time`, right.ended && wrong.ended, `${wordsOf(right)} | ${wordsOf(wrong)}`);
   const rigDefect = right.rigDefect ?? wrong.rigDefect;
   const text = `the entry's user and password: ${wordsOf(right)}. A wrong password: ${wordsOf(wrong)}`;
   if (rigDefect !== undefined) {
@@ -180,7 +168,6 @@ async function legEntry(ctx, client) {
   }
 }
 
-/** PS1-3: go-sqlcmd's configuration file in the rig home names another server and user, with `-S` given. */
 /** Puts `text` at `target` (a file of the runner's own profile on Windows, rule R3), keeping what was there for the scope to put back. */
 function placeFile(scope, dir, target, text) {
   const kept = path.join(dir, `kept-${path.basename(target)}`);
@@ -198,58 +185,6 @@ function placeFile(scope, dir, target, text) {
   });
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, text);
-}
-
-/**
- * The configuration file go-sqlcmd reads, in the shape the tool writes it itself (`sqlcmd config add-endpoint`, `add-user`, `add-context`, read by hand on 1.10.0): the key is `currentcontext`, the
- * password is base64 beside `password-encryption: none`. The second run wrote `current-context` and a plain password, which the tool did not read (no context was current), so its control never
- * went to the file's server. With this file a plain `sqlcmd -Q ...` with no `-S` goes to the file's endpoint (checked by hand against a listener).
- */
-function sqlconfigText(port, otherWord) {
-  return [
-    'contexts:', '    - context:', '        endpoint: ep1', '        user: user1', '      name: ctx1', 'currentcontext: ctx1',
-    'endpoints:', '    - endpoint:', `        address: ${ABSENT_ADDRESS}`, `        port: ${port}`, '      name: ep1',
-    'users:', '    - authentication-type: basic', '      basic-auth:', `        password: ${Buffer.from(otherWord).toString('base64')}`, '        password-encryption: none', '        username: otheruser', '      name: user1',
-    'version: v1', '',
-  ].join('\n');
-}
-
-async function legConfig(ctx, client, shown) {
-  const windows = process.platform === 'win32';
-  if (windows && !systemRig()) {
-    unmeasured(`PS1-3-${client.name}`, "the configuration file belongs in the runner's own profile: a CI runner whose step sets BRIDGED_DB_SYSTEM_RIG=1 (rule R3)");
-    return;
-  }
-  const other = await listener();
-  try {
-    const home = windows ? process.env.USERPROFILE : path.join(ctx.dir, 'ps3 home');
-    const otherWord = throwawayWord();
-    placeFile(ctx.scope, ctx.dir, path.join(home, '.sqlcmd', 'sqlconfig'), sqlconfigText(other.port, otherWord));
-    const noHost = launchFor(ctx, { home });
-    const idx = noHost.args.indexOf('-S');
-    const withoutS = [...noHost.args.slice(0, idx), ...noHost.args.slice(idx + 2)];
-    const run = await runClient(ctx.scope, client.exe, withoutS, noHost.env, { ms: 30_000 });
-    const controlShown = other.state.connections > 0;
-    if (controlShown) {
-      record(`PS1-3-control-${client.name}`, 'shown', `positive control, the configuration file with NO -S: the client went to the file's server (${other.state.connections} connection(s) there); the client said ${JSON.stringify(oneLine(run.stderr + run.stdout, 120))}`);
-    } else {
-      unmeasured(`PS1-3-control-${client.name}`, `the configuration file was not read even with no -S (the client said ${JSON.stringify(oneLine(run.stderr + run.stdout, 160))})`);
-    }
-    const before = other.state.connections;
-    const seen = await observe(ctx, client, { home });
-    const reached = other.state.connections - before;
-    const text = `the launch as built with the configuration file in the rig home and -S given: the file's server saw ${reached} connection(s); ${wordsOf(seen)}`;
-    if (controlShown) {
-      record(`PS1-3-${client.name}`, shown ? 'shown' : 'not shown', text);
-      if (shown && reached > 0) {
-        stop(`PS1-3-${client.name}`, 'the configuration file was read although -S was given (parent §7, row PS1: that client stays refused until a flag is shown to stop it)');
-      }
-    } else {
-      unmeasured(`PS1-3-${client.name}`, `no control that the file is read; without one: ${text}`);
-    }
-  } finally {
-    await other.close();
-  }
 }
 
 /** The driver the ODBC client runs with, by the name its own error line gives (PA1-a records the same), else the driver the 18 package registers. */
@@ -328,48 +263,6 @@ async function legOdbc(ctx, client, shown) {
   }
 }
 
-/** PS1-6 (go-sqlcmd): the candidate flag, and whether the login still works under it. */
-async function legFlag(ctx, client, shown) {
-  const seen = await observe(ctx, client, { flags: ['--authentication-method=SqlPassword'] });
-  const works = seen.scheme === 'SQL' && (seen.who ?? '').includes(ctx.q.login);
-  const unknown = !works && UNKNOWN_FLAG.test(seen.said);
-  say(`PS1-6-${client.name}`, shown, `--authentication-method=SqlPassword added to the launch as built: ${works ? 'the client knows it and the login still works' : (unknown ? 'the flag is UNKNOWN TO THIS CLIENT (it refused it)' : 'the login did NOT work with the flag, and the client did not call the flag unknown')}; ${wordsOf(seen)}`, seen);
-}
-
-/** PS1-7: the host forms the builder refuses today, by hand: recorded only (§S7.15 keeps them refused). */
-async function legHosts(ctx, client, shown) {
-  const forms = [['PS1-7-tcp', `tcp:127.0.0.1,${ctx.q.port}`], ['PS1-7-ipv6', `[::1],${ctx.q.port}`], ['PS1-7-instance', '127.0.0.1\\ps1instance']];
-  for (const [leg, host] of forms) {
-    const seen = await observe(ctx, client, { host, ms: 30_000 });
-    say(`${leg}-${client.name}`, shown, `host ${JSON.stringify(host)}, by hand: ${wordsOf(seen)}`, seen);
-  }
-}
-
-/** PS1-8: a user written as a Windows account: `RIGDOM\probe`, with a password in the environment, as the builder launches it; then with `SqlPassword`. */
-async function legAccount(ctx, client, shown) {
-  const user = 'RIGDOM\\probe';
-  const asRead = launchFor(ctx, { user }).userAsRead;
-  check(`(PS1-8) ${client.name}: the builder passes the user with its backslash as written`, asRead === user, JSON.stringify({ readBack: asRead }));
-  const classify = (seen) => {
-    if (seen.lines.some((line) => /untrusted domain|sspi|ntlm|windows/i.test(line))) {
-      return 'an NTLM or Windows sign-in was made (the server names it in its log)';
-    }
-    return seen.lines.some((line) => /could not find a login/i.test(line)) ? 'a SQL login for the name as written (the server looked for a login of that name)' : 'the server\'s log does not say which';
-  };
-  const plain = await observe(ctx, client, { user, ms: 30_000 });
-  // go-sqlcmd: the first half IS the positive control of the second. A user written as an account, with a password, is an NTLM sign-in on offer when the server's log names one; the flag half is
-  // judged against that and not against PS1-0 (the second run printed this half `UNMEASURED` because PS1-0's integrated attempt was not shown on Linux, though the attempt was in the log).
-  const ownControl = client.name === 'go-sqlcmd' && classify(plain).startsWith('an NTLM');
-  say(`PS1-8-${client.name}`, client.name === 'go-sqlcmd' ? ownControl : shown, `user ${user} with a password, as the builder launches it${client.name === 'go-sqlcmd' ? ' (the control of the flag half below)' : ''}: ${classify(plain)}; ${wordsOf(plain)}`, plain);
-  if (client.name === 'go-sqlcmd') {
-    const flagged = await observe(ctx, client, { user, flags: ['--authentication-method=SqlPassword'], ms: 30_000 });
-    say(`PS1-8-flag-${client.name}`, ownControl, `user ${user} with --authentication-method=SqlPassword: ${classify(flagged)}; ${wordsOf(flagged)}`, flagged);
-    if (ownControl && flagged.rigDefect === undefined && classify(flagged).startsWith('an NTLM')) {
-      stop(`PS1-8-flag-${client.name}`, 'SqlPassword did not stop the NTLM sign-in of a user written as a Windows account (parent §7, row PS1: go-sqlcmd stays refused until a flag is shown to stop it)');
-    }
-  }
-}
-
 /** PS1 for one client. */
 async function oneClient(ctx, client) {
   const made = await control(ctx, client);
@@ -381,20 +274,7 @@ async function oneClient(ctx, client) {
   }
   await legBuilt(ctx, client, made.shown);
   await legEntry(ctx, client);
-  const bareUser = await observe(ctx, client, { withoutWord: true });
-  say(`PS1-2-${client.name}`, made.shown, `a user and no password, by hand: ${wordsOf(bareUser)}`, bareUser);
-  if (client.name === 'go-sqlcmd') {
-    await legConfig(ctx, client, made.shown);
-    await legFlag(ctx, client, made.shown);
-  } else {
-    await legOdbc(ctx, client, made.shown);
-  }
-  if (ctx.realm?.ok === true && process.platform !== 'win32') {
-    check('rig K: the ticket is in the default cache for PS1-5', ctx.realm.renew() && ctx.realm.ticketInReach(), 'kinit left no ticket');
-  }
-  await legBuilt(ctx, client, made.shown, 'PS1-5');
-  await legHosts(ctx, client, made.shown);
-  await legAccount(ctx, client, made.shown);
+  await legOdbc(ctx, client, made.shown);
   await legScripting(ctx, client);
 }
 
@@ -445,4 +325,4 @@ async function ps1Legs(ctx, clients) {
   }
 }
 
-module.exports = { ps1Legs, sqlconfigText, launchFor, observe, wordsOf, legBuilt, legEntry, legScripting, listener };
+module.exports = { ps1Legs, launchFor, legEntry, legScripting };

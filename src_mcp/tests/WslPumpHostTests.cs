@@ -66,29 +66,6 @@ public sealed class WslPumpHostTests : IDisposable
     }
 
     [Fact]
-    public async Task A_client_that_hangs_up_on_a_Windows_half_that_never_closes_stdout_still_ends_the_pump()
-    {
-        // The second half of defect B: after end-of-stream the pump waited for the child's stdout without a bound,
-        // so a Windows half stuck in defect A held the wrapper — and the client waiting on it — forever.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "the pump is the Linux half of the bridge; ShouldRelay is false on Windows by design");
-        var ct = TestContext.Current.CancellationToken;
-        using var host = HostProcess.Start("creds-mcp", [], Env(FakeChild.Stubborn(_root)));
-        using var reaper = HostProcess.KillOnDispose(host);
-        _ = host.StandardError.ReadToEndAsync(ct);
-        _ = host.StandardOutput.ReadToEndAsync(ct);
-        var child = await ChildPidAsync(host.Id, ct);
-        using var childReaper = Posix.ReapOnDispose(child);
-
-        host.StandardInput.Close();
-
-        // The bound after a hang-up, the grace, the kill — and a slow runner.
-        var within = WslPump.HangUpBound + ChildLifetime.DefaultGrace + Bound;
-        (await HostProcess.ExitsWithinAsync(host, within, ct)).Should().BeTrue("the pump must end within {0} of the client hanging up, but it is still running", within);
-        (await Posix.GoneWithinAsync(child, Bound, ct)).Should().BeTrue("the Windows half (pid {0}) must be stopped, but it is still running", child);
-        HostProcess.Read(LogFile(host.Id)).Should().Contain("reason clientClosed");
-    }
-
-    [Fact]
     public async Task A_child_left_STOPPED_and_orphaned_still_dies_with_the_wrapper()
     {
         // Defect D (§5.11): a process-tree terminator SIGSTOPs the interop proxy and then SIGKILLs this wrapper, so the

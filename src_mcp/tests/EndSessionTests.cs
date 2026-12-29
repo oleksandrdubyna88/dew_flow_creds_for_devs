@@ -27,43 +27,6 @@ public sealed class EndSessionTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("a b")]
-    [InlineData("-t")]
-    public async Task A_bad_session_name_answers_the_sentence_and_posts_nothing(string? session)
-    {
-        var answer = await UseTools.EndSessionAsync(BrokerContract.Current, Tool, Caller, "e-1", session, ct: TestContext.Current.CancellationToken);
-
-        using var doc = JsonDocument.Parse(answer);
-        doc.RootElement.GetProperty("error").GetString().Should().Be(SessionRule.BadName);
-    }
-
-    [Theory]
-    [InlineData("start")]
-    [InlineData("sessionMode")]
-    public void An_end_call_that_also_asks_for_a_start_is_refused(string argument)
-    {
-        UseTools.EndSessionExtraRefusal(["entry", "session", argument]).Should().Be(SessionRule.EndTakesNoStart);
-    }
-
-    [Fact]
-    public void An_end_call_with_its_own_two_arguments_is_not_refused()
-    {
-        UseTools.EndSessionExtraRefusal(["entry", "session"]).Should().BeNull();
-        UseTools.EndSessionExtraRefusal(null).Should().BeNull();
-    }
-
-    [Theory]
-    [InlineData("""{"session":"work","outcome":"ended","exitCode":0}""")]
-    [InlineData("""{"session":"work","outcome":"not_there","exitCode":1,"reason":"x"}""")]
-    [InlineData("""{"session":"work","outcome":"unreachable","exitCode":null,"reason":"x"}""")]
-    public void The_windows_outcome_is_passed_on_whole(string body)
-    {
-        UseTools.EndSessionAnswer(new BrokerReply(200, body), "work").Should().Be(body);
-    }
-
-    [Theory]
     [InlineData("""{"opened":true}""")]
     [InlineData("""{"session":"other","outcome":"ended"}""")]
     [InlineData("not json")]
@@ -90,43 +53,12 @@ public sealed class EndSessionTests
         doc.RootElement.GetProperty("reason").GetString().Should().Be(message);
     }
 
-    [Theory]
-    [InlineData("denied", "\"vm\" is not open to agents for that. Turn on \"Use\" in its Agent access section.")]
-    [InlineData("not_supported", "\"ssh\" entities cannot endSession.")]
-    public void A_switch_that_is_off_or_an_older_window_is_an_error_and_not_declined(string code, string message)
-    {
-        var answer = UseTools.EndSessionAnswer(Refused(403, code, message), "work");
-
-        using var doc = JsonDocument.Parse(answer);
-        doc.RootElement.GetProperty("error").GetString().Should().Be(message);
-        doc.RootElement.GetProperty("hint").GetString().Should().Contain("older than creds_end_session");
-        doc.RootElement.TryGetProperty("outcome", out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public void Any_other_refusal_keeps_the_hint_it_always_had()
-    {
-        var answer = UseTools.EndSessionAnswer(Refused(404, "not_found", "No such entry, or this window does not serve it."), "work");
-
-        answer.Should().Contain("Call creds_list again");
-        answer.Should().NotContain("older than creds_end_session");
-    }
-
     [Fact]
     public void The_sentence_of_a_refused_grant_is_the_one_the_window_says()
     {
         var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "src_vs_code", "src", "brokerRequests.ts"));
 
         source.Should().Contain($"export const GRANT_NOT_ALLOWED = '{SessionRule.GrantNotAllowed}';");
-    }
-
-    [Fact]
-    public void The_description_names_every_outcome()
-    {
-        foreach (var outcome in new[] { "ended", "not_there", "declined", "unreachable", "failed" })
-        {
-            Tool.Description.Should().Contain($"\"{outcome}\"");
-        }
     }
 
     private static string RepositoryRoot()

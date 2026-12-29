@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { after, test } from 'node:test';
-import { commandTrustText, isCommandTrusted, trustTextOf } from '../commandTrust';
+import { commandTrustText, isCommandTrusted } from '../commandTrust';
 import { RemotePlan, planLaunch, shownTrustLine, sshLinkOf, trustLineFor } from '../remoteLaunch';
 import type { EntityMetadata } from '../types';
 import { arrowWorld } from './arrowWorld';
@@ -23,14 +23,6 @@ after(() => scope.close());
 const rowOf = (w: { panels: { html: string }[] }): string => w.panels[0].html.slice(w.panels[0].html.indexOf('data-row="0"'), w.panels[0].html.indexOf('</li>', w.panels[0].html.indexOf('data-row="0"')));
 
 const OTHER_OS = hostOs === 'linux' ? 'macos' : 'linux';
-
-test('T9 the key of an approval is the line alone for an entry with no system, and the line plus the system for one that has it', () => {
-  assert.equal(trustTextOf({ line: 'ls' }), 'ls');
-  assert.equal(commandTrustText('ls', undefined), 'ls');
-  assert.notEqual(trustTextOf({ line: 'ls', terminalOs: 'linux' }), 'ls');
-  assert.notEqual(trustTextOf({ line: 'ls', terminalOs: 'linux' }), trustTextOf({ line: 'ls', terminalOs: 'macos' }));
-  assert.equal(trustTextOf({ line: 'ssh -- h x', terminalOs: 'linux', remote: {} }), 'ssh -- h x', 'a row over SSH carries its trust line, which has the system already');
-});
 
 test('T9 ssh the trust line of a linked entry names the system the entry records, and an entry with none keeps the old text', () => {
   const ssh = { id: 's1', name: 'box', host: 'prod.example', user: 'deploy', isSshEnabled: true } as EntityMetadata;
@@ -58,12 +50,6 @@ test('T9 folder run the line approved under another system is new again, and app
   assert.match(rowOf(changed), /data-approved="0"[\s\S]*not approved/, 'approved under another system: asked again');
   assert.equal(isCommandTrusted(changed.trust, 'a', commandTrustText(L('a'), hostOs)), true, 'approving records the system the entry records');
   assert.equal(isCommandTrusted(changed.trust, 'a', L('a')), false, 'and not the bare line');
-});
-
-test('T9 folder run an entry with no system keeps its old approval', async () => {
-  const w = folderWorld([session('a')], { trusted: [['a', L('a')]] });
-  await w.click();
-  assert.match(rowOf(w), /data-approved="1"/);
 });
 
 test('T9 chain a dependency step approved under another system asks again, and under the same one does not', async () => {

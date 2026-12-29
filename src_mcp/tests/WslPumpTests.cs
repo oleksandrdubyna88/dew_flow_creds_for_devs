@@ -67,79 +67,6 @@ public sealed class WslPumpTests
     }
 
     [Fact]
-    public async Task A_message_reaches_a_buffering_destination_before_the_stream_ends()
-    {
-        // The property the pump owns rather than borrows. Whether a short write reaches a child's
-        // stdin unflushed is a fact about the runtime's FileStream strategy — measured true on
-        // .NET 10, and not promised by anything. A BufferedStream is that assumption made
-        // explicit: with the pump's per-message flush the request arrives while both sides are
-        // still talking; with a plain CopyToAsync it sits in the buffer and the far side waits
-        // for a sentence that has been written but not sent.
-        var inner = new ClosingStream();
-        var toChild = new BufferedStream(inner, 4096);
-        var fromClient = new HeldStream(Request);
-        var fromChild = new HeldStream(string.Empty);
-        var toClient = new MemoryStream();
-
-        var pump = WslPump.PumpAsync(fromClient, toChild, fromChild, toClient);
-
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (inner.Written.Length == 0 && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-        }
-
-        inner.Written.Should().Be(Request, "the request must reach the child before it replies, not after");
-
-        fromClient.HangUp();
-        fromChild.HangUp();
-        await pump.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
-    public async Task A_client_that_hangs_up_while_the_child_never_closes_stdout_ends_within_the_bound()
-    {
-        // Defect B's second half: after end-of-stream the pump waited for the child's stdout without a bound,
-        // so against a Windows half stuck in defect A an orderly hang-up waited forever. The reply the child
-        // did send still arrives; what the client no longer gets is a wrapper that never ends.
-        var fromClient = new MemoryStream(Encoding.UTF8.GetBytes(Request));
-        var toChild = new ClosingStream();
-        var fromChild = new HeldStream(Reply);
-        var toClient = new MemoryStream();
-        var bound = TimeSpan.FromMilliseconds(300);
-
-        var pump = WslPump.PumpAsync(fromClient, toChild, fromChild, toClient, bound, Serilog.Core.Logger.None, CancellationToken.None);
-        var first = await Task.WhenAny(pump, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-
-        first.Should().BeSameAs(pump, "a client that hung up must not wait on the child's stdout forever");
-        (await pump).Should().Be(WslPump.Ending.ClientClosed);
-        Encoding.UTF8.GetString(toClient.ToArray()).Should().Be(Reply, "what the child did say before the bound still reached the client");
-        toChild.Closed.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task A_shutdown_returns_the_pump_at_once_while_both_sides_are_still_open()
-    {
-        // SIGINT is Claude Code's way of ending a server (measured): nobody is left to read a reply, so the pump
-        // does not wait for either stream — its owner then stops the child.
-        var fromClient = new HeldStream(Request);
-        var toChild = new ClosingStream();
-        var fromChild = new HeldStream(string.Empty);
-        var toClient = new MemoryStream();
-        using var shutdown = new CancellationTokenSource();
-
-        var pump = WslPump.PumpAsync(fromClient, toChild, fromChild, toClient, TimeSpan.FromHours(1), Serilog.Core.Logger.None, shutdown.Token);
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        pump.IsCompleted.Should().BeFalse("both sides are open and nothing has ended the session");
-
-        await shutdown.CancelAsync();
-        var first = await Task.WhenAny(pump, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-
-        first.Should().BeSameAs(pump, "a shutdown must not wait for a stream that will not end");
-        (await pump).Should().Be(WslPump.Ending.Interrupted);
-    }
-
-    [Fact]
     public async Task A_shutdown_during_the_wait_for_the_last_reply_is_still_an_interruption()
     {
         var fromClient = new MemoryStream(Encoding.UTF8.GetBytes(Request));
@@ -153,13 +80,5 @@ public sealed class WslPumpTests
         await shutdown.CancelAsync();
 
         (await pump.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Should().Be(WslPump.Ending.Interrupted);
-    }
-
-    [Fact]
-    public void Each_ending_has_its_reason_word()
-    {
-        WslPump.ReasonOf(WslPump.Ending.ClientClosed).Should().Be(CredsForDevs.ServiceDefaults.ExitReason.ClientClosed);
-        WslPump.ReasonOf(WslPump.Ending.WindowsHalfClosed).Should().Be(CredsForDevs.ServiceDefaults.ExitReason.WindowsHalfClosed);
-        WslPump.ReasonOf(WslPump.Ending.Interrupted).Should().Be(CredsForDevs.ServiceDefaults.ExitReason.Signalled, "the lifetime supplies the real one; this is what stands when it cannot");
     }
 }

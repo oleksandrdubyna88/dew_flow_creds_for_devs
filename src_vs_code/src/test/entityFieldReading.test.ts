@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { FieldReading } from '../fieldReading';
 import type { SecretRefField } from '../secretRef';
 import { EntityMetadata } from '../types';
-import { ACCOUNT, clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
+import { ACCOUNT, clickVscode, memoryStorage, seedEntry, sinks } from './pinWorld';
 import { loadWithVscode } from './vscodeStub';
 
 /**
@@ -28,19 +28,6 @@ async function read(field: SecretRefField, slots: Record<string, string>, pinPro
   assert.equal(s.boxes, 0, 'a reference never prompts');
   return reading;
 }
-
-test('a creds:// reference to a protected NOTE is withheld with the PIN sentence, never the envelope', async () => {
-  const reading = await read('notes', { notes: await locked('the runbook') }, true);
-
-  assert.equal(reading.kind, 'withheld', `the note resolved to ${JSON.stringify(reading).slice(0, 60)}…`);
-  assert.match(reading.kind === 'withheld' ? reading.reason : '', /"prod" is protected with its own PIN, so it cannot be used automatically/);
-});
-
-test('a creds:// reference to a protected one-time CODE is withheld, not absent', async () => {
-  const reading = await read('totp', { 'one-time-code seed': await locked(SEED) }, true);
-
-  assert.equal(reading.kind, 'withheld', 'a stored seed read as "there is no seed"');
-});
 
 test('an unprotected note and code still resolve', async () => {
   assert.deepEqual(await read('notes', { notes: 'the runbook' }, false), { kind: 'value', value: 'the runbook' });

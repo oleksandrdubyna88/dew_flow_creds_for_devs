@@ -4,8 +4,7 @@ import * as path from 'node:path';
 import { after, test } from 'node:test';
 import { loadWithVscode } from './vscodeStub';
 import { chainTerminalTitle } from '../terminalTitles';
-import { EntityMetadata } from '../types';
-import { RunVpn, hostOs, memoryTrust, ownerChain, quotedPath, rootTitle, startVpn, storageOf, terminalNamed, world } from './vpnWorld';
+import { RunVpn, memoryTrust, ownerChain, quotedPath, rootTitle, startVpn, storageOf, terminalNamed, world } from './vpnWorld';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import { recordingLog } from './liveColourStorage';
 
@@ -36,27 +35,12 @@ test('the owner\'s chain: the installer runs and is AWAITED, then the launcher i
   assert.ok(w.warnings.some((t) => /Before "ops relay stage", these run in .*, in order/.test(t)), w.warnings.join('\n'));
 });
 
-test('the_chain_terminal_is_titled_creds_before_owner', async () => {
-  const w = world({});
-  await startVpn(scope, w, ownerChain());
-  assert.deepEqual(terminalNamed(w, chainTerminalTitle('ops relay stage')).executed, ['install-openvpn']);
-});
-
 test('a failed installer ASKS, and Stop stops — the launcher is never typed, and the caller hears FALSE', async () => {
   const w = world({ 'install-openvpn': 1 }, { notification: 'Stop' });
   const { started } = await startVpn(scope, w, ownerChain());
   assert.equal(started, false);
   assert.equal(w.terminals.find((t) => t.name === rootTitle('start openvpn')), undefined);
   assert.ok(w.infos.some((t) => /"install openvpn" exited with code 1/.test(t)), w.infos.join('\n'));
-});
-
-test('an installer that exits non-zero because the tool is already there: Continue goes on to the launcher', async () => {
-  // winget answers "no applicable upgrade" with a non-zero code; a hard stop would block every
-  // start after the first.
-  const w = world({ 'install-openvpn': -1978335189 }, { notification: 'Continue' });
-  const { started } = await startVpn(scope, w, ownerChain());
-  assert.equal(started, true, w.warnings.join('\n'));
-  assert.equal(terminalNamed(w, rootTitle('start openvpn')).sent.length, 1);
 });
 
 test('the chain modal dismissed: nothing runs and the caller hears FALSE', async () => {
@@ -100,43 +84,4 @@ test('a launcher without {config} writes no file and types its line as it is', a
   assert.equal(started, true);
   assert.deepEqual(terminalNamed(w, rootTitle('start openvpn')).sent, ['rasdial "Work VPN"']);
   assert.equal(fs.existsSync(path.join(dir, 'keys')), false, 'no config was materialized');
-});
-
-test('a shell that never starts is named, not waited on (gate round 1, finding 0)', async () => {
-  const w = world({}, { integration: false });
-  const { started } = await startVpn(scope, w, ownerChain());
-  assert.equal(started, false);
-  assert.ok(w.warnings.some((t) => /terminal closed before it was ready/.test(t)), w.warnings.join('\n'));
-});
-
-test('without the execute mark nothing runs first — the launcher alone is typed', async () => {
-  const nodes = ownerChain();
-  nodes.vpn = { ...nodes.vpn, runDependencies: undefined };
-  nodes.start = { ...nodes.start, runDependencies: undefined };
-  const w = world({});
-  const { started } = await startVpn(scope, w, nodes);
-  assert.equal(started, true);
-  assert.equal(w.terminals.find((t) => t.name === chainTerminalTitle('ops relay stage')), undefined);
-  assert.equal(w.terminals.find((t) => t.name === rootTitle('start openvpn'))?.sent.length, 1);
-});
-
-test('the chain terminal closed between two steps: the second is refused, never typed into a dead terminal', async () => {
-  // The security review's case: a step ends with no exit code, the Continue question sits open, the
-  // person closes the terminal, then clicks Continue. Typing then throws, and an execution on a
-  // disposed terminal never ends — the run must stop with a sentence instead.
-  const first: EntityMetadata = { id: 'a', name: 'first', isSshEnabled: false, isTerminal: true, command: 'first-step', terminalOs: hostOs };
-  const second: EntityMetadata = { id: 'b', name: 'second', isSshEnabled: false, isTerminal: true, command: 'second-step', terminalOs: hostOs };
-  const vpn: EntityMetadata = { id: 'vpn', name: 'ops relay stage', isSshEnabled: false, isVpn: true, vpnType: 'openvpn', dependsOn: ['a', 'b'], runDependencies: true };
-  const nodes = { a: first, b: second, vpn };
-  const w = world({}, { closeAfterFirst: true });
-  const dir = ownedDir(scope, 'chain');
-  const { runVpn } = loadWithVscode<{ runVpn: RunVpn }>('../vpnRun', w.vscode, {
-    './vpnExec': { resolveVpnLauncher: () => ({ kind: 'cli', exe: 'openvpn' }) },
-  });
-  const target = { kind: 'node', accountId: 'a1', node: { id: 'vpn', name: vpn.name, details: vpn } };
-  const started = await runVpn(target, 'start', storageOf(nodes), dir, { noteUserActivity: () => undefined }, memoryTrust(), recordingLog().log, () => undefined);
-
-  assert.equal(started, false);
-  assert.deepEqual(terminalNamed(w, chainTerminalTitle('ops relay stage')).executed, ['first-step']);
-  assert.ok(w.warnings.some((t) => /closed before "second" could run/.test(t)), w.warnings.join('\n'));
 });

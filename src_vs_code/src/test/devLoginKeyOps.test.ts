@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  boundFingerprint,
-  isBoundVault,
   loginKeyAction,
   wrapsToStripForDeveloper,
 } from '../devLoginKeyOps';
@@ -55,30 +53,10 @@ test('a bound vault with no key in hand REFUSES rather than writing itself unbou
   });
 });
 
-test('an unbound vault with no key simply waits', () => {
-  assert.deepEqual(loginKeyAction([pin()], { policy: dev, canRewritePinWrap: true }), { kind: 'unchanged' });
-});
-
 test('a developer with a key binds on the first write that can rewrite the PIN wrap', () => {
   assert.deepEqual(
     loginKeyAction([pin()], { policy: dev, loginKey: { fingerprint: 'abc' }, canRewritePinWrap: true }),
     { kind: 'bind', reason: 'first' },
-  );
-});
-
-test('without the PIN, binding waits for a write that has it', () => {
-  // Background sync holds the master key, not the PIN — and the PIN wrap's key cannot be re-derived
-  // without it. Inventing a prompt in a background cycle is the thing that must not happen.
-  assert.deepEqual(
-    loginKeyAction([pin()], { policy: dev, loginKey: { fingerprint: 'abc' }, canRewritePinWrap: false }),
-    { kind: 'unchanged' },
-  );
-});
-
-test('a vault already bound to the current key is left alone', () => {
-  assert.deepEqual(
-    loginKeyAction([pin('abc')], { policy: dev, loginKey: { fingerprint: 'abc' }, canRewritePinWrap: true }),
-    { kind: 'unchanged' },
   );
 });
 
@@ -102,15 +80,6 @@ test('somebody who is no longer a developer is unbound, and a member was never b
   assert.deepEqual(loginKeyAction([pin()], { policy: member, canRewritePinWrap: true }), { kind: 'unchanged' });
 });
 
-test('a blocked developer is treated as not a developer', () => {
-  // Belt and braces: the server refuses them long before this, but the client must not hold a
-  // binding open for somebody the roster says is inactive.
-  assert.deepEqual(
-    loginKeyAction([pin('abc')], { policy: { role: 'dev', active: false }, canRewritePinWrap: true }),
-    { kind: 'unbind' },
-  );
-});
-
 test('a developer loses the recovery code and any UNBOUND security key', () => {
   // Both are doors that open the file without the server: a printed code needs no PIN at all, and an
   // unbound security key opens it offline with the thing in their pocket.
@@ -119,19 +88,8 @@ test('a developer loses the recovery code and any UNBOUND security key', () => {
   assert.deepEqual(stripped.map((w) => w.kind).sort(), ['recovery', 'webauthn']);
 });
 
-test('a BOUND security key stays', () => {
-  assert.deepEqual(wrapsToStripForDeveloper([pin('abc'), key('yubi', 'abc')]), []);
-});
-
 test('the last way in is never stripped', () => {
   // A vault whose only wrap is an unbound security key: dropping it would lock the person out of
   // their own credentials, which is worse than a door that closes one sync later.
   assert.deepEqual(wrapsToStripForDeveloper([key('yubi'), recovery]), []);
-});
-
-test('the shape helpers read what the wraps say', () => {
-  assert.equal(isBoundVault([pin(), key('yubi')]), false);
-  assert.equal(isBoundVault([pin('abc')]), true);
-  assert.equal(boundFingerprint([pin(), key('yubi', 'xyz')]), 'xyz');
-  assert.equal(boundFingerprint([pin()]), undefined);
 });

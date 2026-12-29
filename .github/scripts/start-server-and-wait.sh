@@ -7,7 +7,7 @@
 # `for _ in $(seq 1 30); do curl … && break; sleep 2; done`, ended SILENTLY when nothing answered. On #240 a cold
 # `dotnet run` build took 67.3 s, the loop gave up at 60 s without failing, and the suite reported 370
 # `ECONNREFUSED` contract failures for a server that was merely still compiling. So: build in its own step, start
-# the BUILT server here, and let only an answering server through. Its own test is `start-server-and-wait.test.sh`.
+# the BUILT server here, and let only an answering server through.
 #
 # What it does, in order:
 #   1. refuses to start anything when <health-url> ALREADY answers — a server left from an earlier run would

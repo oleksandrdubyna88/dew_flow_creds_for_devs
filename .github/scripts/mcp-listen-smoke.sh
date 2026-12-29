@@ -12,8 +12,7 @@
 # Why a script rather than a workflow step: so the same check runs on a developer's machine against a
 # locally published binary before a tag, in `release.yml` on every runner that can execute what it built,
 # and in `ci-clients.yml` on every pull request against the binary that job builds — on all three operating
-# systems (PLAN_wsl_bridge_outlives_its_client.md, E5.S2 — replacing E1's 2025-06-18 handshake step). Its own
-# test is `mcp-listen-smoke.test.sh`.
+# systems (PLAN_wsl_bridge_outlives_its_client.md, E5.S2 — replacing E1's 2025-06-18 handshake step).
 #
 # What it asserts, in order:
 #   1. the captured 2026-07-28 session (`src_mcp/tests/fixtures/claude-code-2.1.289-handshake-2026-07-28.jsonl`)

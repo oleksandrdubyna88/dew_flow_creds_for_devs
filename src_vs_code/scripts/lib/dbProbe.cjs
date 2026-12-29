@@ -1,17 +1,15 @@
 'use strict';
-// The shared parts of the E1.7 probe harnesses (`bridged-pk1-itest.cjs`, `bridged-ps1-itest.cjs`; the E1.7 spec §S7.2-§S7.4): the way a leg says what it saw, the
-// table every harness ends with, the rule that a system-wide write happens on a CI runner only (R3), and the run of one bounded client under the bridged environment (R2).
+// The shared parts of the E1.7 probe harnesses (`bridged-sqlcmd-itest.cjs`, `bridged-container-sqlcmd-itest.cjs`; the E1.7 spec §S7.2-§S7.4): the way a leg says what it saw, the rule that a system-wide write happens on a CI runner only (R3), and the run of one bounded client under the bridged environment (R2).
 //
 // A probe is a RECORD (R6). A `record (<leg>)` line says what the client did. An `UNMEASURED <leg>` line says that the positive control of the leg was not shown, and why
-// (R4): it is never a pass and never a failure. `check` fails only for the rig's own faults: a tool that is missing (named), a server that did not start, a client that never
-// reached its receiver. A line that starts `STOP (<leg>)` says that an answer went against the parent's decision for that pair; the run does not fail on it, the lead reads it.
+// (R4): it is never a pass and never a failure. A line that starts `STOP (<leg>)` says that an answer went against the parent's decision for that pair; the run does not fail on it, the lead reads it.
 //
 // Nothing here prints a credential, a ticket or the text of an answer: a record holds numbers, names of identities and the fixed phrases of the leg. The throwaway words that a
 // leg writes into an entry are made by `throwawayWord` at run time and are compared with an answer by the leg that made them, never printed.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync, execFileSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const net = require('node:net');
 const { launch, endChild } = require('../itestSshd.cjs');
 
@@ -25,60 +23,19 @@ const OUT = path.join(__dirname, '..', '..', 'out');
  */
 const printable = (text) => String(text).replace(/\0/g, '*');
 
-let failures = 0;
-/** The pass or fail line of a rig check; a failure is counted. */
-function check(name, ok, detail) {
-  console.log(`${ok ? 'ok   ' : 'FAIL '} ${name}`);
-  if (!ok) {
-    failures += 1;
-    if (detail !== undefined) {
-      console.log(`       ${printable(detail).split('\n').join('\n       ')}`);
-    }
-  }
-}
-const failureCount = () => failures;
-
-/** The rows of the end table: `{ leg, control, saw }`. */
-const rows = [];
-
-/** One line of what a client did, and a row of the table. `control` is `shown` or `not shown`. */
+/** One line of what a client did. `control` (`shown` or `not shown`) is said by the leg's own words. */
 function record(leg, control, text) {
-  const said = printable(text);
-  console.log(`record (${leg}): ${said}`);
-  rows.push({ leg, control, saw: said.slice(0, 160) });
+  console.log(`record (${leg}): ${printable(text)}`);
 }
 
-/**
- * A leg that is not this client's road: a plugin that the parent's list of the client does not name (MariaDB's client has no LDAP SASL, key-file or security-key plugin of its own). It is no
- * measurement and no missing control, so it is not `UNMEASURED` (that word is for a control that could not be produced) and the table does not count it as one.
- */
-function notThisClients(leg, why) {
-  const said = printable(why);
-  console.log(`record (${leg}): not this client's plugin: ${said}`);
-  rows.push({ leg, control: 'not applicable', saw: `not this client's plugin: ${said}`.slice(0, 160) });
-}
-
-/** A leg whose positive control was not shown (R4): the line, and a row. */
+/** A leg whose positive control was not shown (R4). */
 function unmeasured(leg, why) {
-  const said = printable(why);
-  console.log(`UNMEASURED ${leg}: ${said}`);
-  rows.push({ leg, control: 'not shown', saw: `unmeasured: ${said}`.slice(0, 160) });
+  console.log(`UNMEASURED ${leg}: ${printable(why)}`);
 }
 
 /** An answer that went against the parent's decision for a pair (R6): a line the lead reads, not a failure. */
 function stop(leg, text) {
-  const said = printable(text);
-  console.log(`STOP (${leg}): ${said}`);
-  rows.push({ leg, control: 'shown', saw: `STOP: ${said}`.slice(0, 160) });
-}
-
-/** The table every harness ends with (R4): the leg, whether its control was shown, and what the client did. */
-function printTable(title) {
-  console.log(`\n${title}: ${rows.length} line(s), ${rows.filter((row) => row.control === 'not shown').length} unmeasured`);
-  for (const row of rows) {
-    const control = { shown: 'control shown    ', 'not applicable': 'not applicable   ' }[row.control] ?? 'control NOT shown';
-    console.log(`  ${control}  ${row.leg}: ${printable(row.saw)}`);
-  }
+  console.log(`STOP (${leg}): ${printable(text)}`);
 }
 
 /** Rule R3: a system-wide write (a KDC, `/etc/krb5.conf`, a database service, a file in the runner's profile) only on a CI runner whose step asks for it. */
@@ -159,16 +116,6 @@ function findFile(folders, names) {
   return undefined;
 }
 
-/** The whole version line of a client, on the stream it came on, for rule R1. `undefined` when the client does not answer. */
-function versionLine(exe, args = ['--version']) {
-  try {
-    return execFileSync(exe, args, { encoding: 'utf8', timeout: 20_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim().split(/\r?\n/)[0]; // NOSONAR: a path chosen by the rig
-  } catch (error) {
-    const said = `${error.stdout ?? ''}${error.stderr ?? ''}`.trim().split(/\r?\n/)[0];
-    return said === '' ? undefined : said;
-  }
-}
-
 /** A free loopback port: bind 0, read it, let go. Racy by nature, which a loopback rig accepts. */
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -179,14 +126,6 @@ function freePort() {
       probe.close(() => resolve(port));
     });
   });
-}
-
-/** Rule R1: what the run is, printed before the first leg. */
-function printRun(what, lines) {
-  console.log(`${what}: node ${process.version}, ${process.platform} ${process.arch}, CI=${process.env.CI === 'true'}, system rig ${systemRig() ? 'on' : 'off'}`);
-  for (const line of lines) {
-    console.log(`  ${line}`);
-  }
 }
 
 /** Waits until `ready()` is true or `ms` pass; `true` when it became true. */
@@ -201,7 +140,4 @@ async function waitFor(ready, ms, step = 100) {
   return ready();
 }
 
-module.exports = {
-  check, failureCount, record, unmeasured, notThisClients, stop, printTable, systemRig, throwawayWord, productOf, bridgedEnv, endedWithin, oneLine, runClient, rigRun, findFile, versionLine,
-  freePort, printRun, waitFor, rows,
-};
+module.exports = { record, unmeasured, stop, systemRig, throwawayWord, productOf, bridgedEnv, oneLine, runClient, rigRun, findFile, freePort, waitFor };

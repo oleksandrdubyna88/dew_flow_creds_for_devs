@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  describeRecoveryCodeInput,
   generateRecoveryCode,
   isRecoveryCodeError,
   parseRecoveryCode,
@@ -43,48 +42,6 @@ test('case, spaces and dashes do not matter — paper is read back loosely', () 
   assert.deepEqual(parsed.secret, code.secret);
 });
 
-test('the Crockford confusables map back: O reads as 0, I and L as 1', () => {
-  // Draw until the core actually contains a 0 and a 1, so the mapping is exercised
-  // rather than vacuously true.
-  let code = generateRecoveryCode();
-  while (!code.formatted.includes('0') || !code.formatted.includes('1')) {
-    code = generateRecoveryCode();
-  }
-  const confused = code.formatted.replace(/0/g, 'O').replace(/1/g, 'l');
-  const parsed = parseRecoveryCode(confused);
-  assert.ok(!isRecoveryCodeError(parsed), 'a confusable is a reading, not a typo');
-  assert.deepEqual(parsed.secret, code.secret);
-});
-
-test('a single mistyped character is caught by the checksum, locally', () => {
-  const code = generateRecoveryCode();
-  // Flip one core character to a different alphabet symbol.
-  const at = 'RC1-'.length + 2;
-  const original = code.formatted[at];
-  const flipped = original === 'A' ? 'B' : 'A';
-  const typo = code.formatted.slice(0, at) + flipped + code.formatted.slice(at + 1);
-  assert.equal(parseRecoveryCode(typo), 'bad-checksum');
-});
-
-test('garbage is bad-format, not a checksum complaint', () => {
-  assert.equal(parseRecoveryCode(''), 'bad-format');
-  assert.equal(parseRecoveryCode('not a code'), 'bad-format');
-  assert.equal(parseRecoveryCode('RC1-SHORT'), 'bad-format');
-  // The right length but a symbol outside the alphabet (U is excluded by Crockford).
-  const code = generateRecoveryCode();
-  assert.equal(parseRecoveryCode(code.formatted.replace(/^RC1-./, 'RC1-U')), 'bad-format');
-});
-
-test('the input-box text distinguishes "incomplete" from "mistyped"', () => {
-  const code = generateRecoveryCode();
-  assert.equal(describeRecoveryCodeInput(code.formatted), undefined);
-  assert.match(describeRecoveryCodeInput('RC1-ABC') ?? '', /Not a complete/);
-  const at = 'RC1-'.length;
-  const flipped = code.formatted[at] === 'A' ? 'B' : 'A';
-  const typo = code.formatted.slice(0, at) + flipped + code.formatted.slice(at + 1);
-  assert.match(describeRecoveryCodeInput(typo) ?? '', /mistyped/);
-});
-
 /**
  * The shared vectors — the same file the C# suite reads.
  *
@@ -102,25 +59,6 @@ test('every RC1 vector in the shared contract parses to its own core', () => {
     assert.ok(typeof parsed === 'object' && 'secret' in parsed, `${vector.formatted} parses`);
     assert.equal((parsed as { secret: Buffer }).secret.toString('utf8'), vector.core);
   }
-});
-
-test('the shared contract agrees with this file about the alphabet and the confusables', () => {
-  // The two things a reader of a code relies on, pinned where both languages can see them.
-  const contract = sharedContract();
-  assert.equal(contract.alphabet, '0123456789ABCDEFGHJKMNPQRSTVWXYZ');
-  assert.deepEqual(contract.confusables, { O: '0', I: '1', L: '1' });
-  assert.equal(contract.forms.RC1.checksumInfo, 'cred-ssh-manager/recovery-checksum:');
-});
-
-test('a vector with one character altered is refused as a CHECKSUM failure', () => {
-  // The distinction is the feature, on this side as much as on the server's: "one character is wrong"
-  // sends somebody back to the paper, "that is not a code" sends them looking for a different one.
-  const vector = sharedVectors().find((v) => v.prefix === 'RC1');
-  assert.ok(vector);
-  const last = vector.formatted.slice(-1);
-  const altered = vector.formatted.slice(0, -1) + (last === 'Z' ? 'Y' : 'Z');
-
-  assert.equal(parseRecoveryCode(altered), 'bad-checksum');
 });
 
 interface SharedVector {

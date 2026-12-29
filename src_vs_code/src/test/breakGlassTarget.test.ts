@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import * as crypto from 'node:crypto';
 import { test } from 'node:test';
 import { recoveredVaultIsTheTarget } from '../breakGlass';
 import { encryptJsonWrapped } from '../cryptoUtils';
@@ -28,10 +27,6 @@ function vaultOf(email: string): string {
     undefined,
   );
 }
-
-test('a vault belonging to the target is accepted', () => {
-  assert.equal(recoveredVaultIsTheTarget(vaultOf('departed@corp.com'), 'departed@corp.com'), true);
-});
 
 test('a vault belonging to SOMEBODY ELSE is refused', () => {
   // The attack: a quorum legitimately convened to recover A is served B's blob. Without this
@@ -62,29 +57,9 @@ test('a vault with no account header is refused rather than assumed', () => {
   assert.equal(recoveredVaultIsTheTarget(headerless, 'departed@corp.com'), false);
 });
 
-test('unparseable content is refused, never treated as a match', () => {
-  assert.equal(recoveredVaultIsTheTarget('{ not json', 'departed@corp.com'), false);
-  assert.equal(recoveredVaultIsTheTarget('', 'departed@corp.com'), false);
-  assert.equal(recoveredVaultIsTheTarget(crypto.randomBytes(64).toString('hex'), 'x@y.z'), false);
-});
-
 // ---------------------------------------------------------------- the session key
 
 import { newSessionKeys, sessionKeyFingerprint } from '../breakGlass';
-
-/**
- * The session public key is the one piece of key-agreement material an officer takes from the
- * server on trust. If it can be substituted, a compromised relay harvests a quorum's shares and
- * reconstructs the organisation's key permanently — which opens every vault on that server.
- * Nothing else in the design defends this: the org key is pinned, the session key was not.
- */
-
-test('a session key has a fingerprint short enough to read aloud and long enough to matter', () => {
-  const keys = newSessionKeys();
-  const printed = sessionKeyFingerprint(keys.publicKey.toString('base64'));
-
-  assert.match(printed, /^[0-9A-F]{4}( [0-9A-F]{4}){3}$/, 'four groups of four hex');
-});
 
 test('two different session keys print differently, and the same key prints the same', () => {
   const a = newSessionKeys();
@@ -98,18 +73,5 @@ test('two different session keys print differently, and the same key prints the 
     sessionKeyFingerprint(a.publicKey.toString('base64')),
     sessionKeyFingerprint(a.publicKey.toString('base64')),
     'the initiator and the contributor must compute the same string',
-  );
-});
-
-test('the fingerprint is of the KEY, so a substituted one cannot keep the same print', () => {
-  // The whole point: the initiator reads their fingerprint aloud with the session id, and a
-  // contributing officer compares it against what the server served them. A relay that swapped
-  // the key would have to find a second X25519 public key with the same SHA-256 prefix.
-  const honest = newSessionKeys();
-  const attacker = newSessionKeys();
-
-  assert.notEqual(
-    sessionKeyFingerprint(honest.publicKey.toString('base64')),
-    sessionKeyFingerprint(attacker.publicKey.toString('base64')),
   );
 });

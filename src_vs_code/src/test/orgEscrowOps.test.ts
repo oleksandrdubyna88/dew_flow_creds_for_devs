@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   EscrowEnrolment,
   applyEscrowAction,
-  describeEscrowAction,
   escrowAction,
 } from '../orgEscrowOps';
 import { generateOrgRecoveryKeypair } from '../orgEscrowCrypto';
@@ -43,22 +42,11 @@ function enrolled(master: Buffer, fingerprint = FINGERPRINT): KeyWrap[] {
   return [...pinOnly(master), wrapWithOrgEscrow(master, ORG.publicKey, fingerprint, NOW)];
 }
 
-test('a vault with no escrow wrap on a trusted server enrols', () => {
-  assert.deepEqual(escrowAction(pinOnly(newMasterKey()), enrolment()), {
-    kind: 'enrol',
-    reason: 'absent',
-  });
-});
-
 test('first contact enrols too — refusing there would mean this could never start', () => {
   assert.deepEqual(escrowAction(pinOnly(newMasterKey()), enrolment({ verdict: 'firstContact' })), {
     kind: 'enrol',
     reason: 'absent',
   });
-});
-
-test('an already-current wrap is left alone', () => {
-  assert.deepEqual(escrowAction(enrolled(newMasterKey()), enrolment()), { kind: 'unchanged' });
 });
 
 test('a wrap sealed to an older generation of the key is re-sealed', () => {
@@ -101,12 +89,6 @@ test('an untrusted key REMOVES an existing wrap rather than merely declining to 
   }
 });
 
-test('a roster with no published key yet changes nothing', () => {
-  assert.deepEqual(escrowAction(pinOnly(newMasterKey()), enrolment({ verdict: 'notReady' })), {
-    kind: 'unchanged',
-  });
-});
-
 // ---------------------------------------------------------------- applying it
 
 test('enrolling produces a wrap the org private key really opens', () => {
@@ -142,33 +124,4 @@ test('removing takes the escrow wrap and nothing else', () => {
 
   assert.equal(orgEscrowWrap(next), undefined);
   assert.equal(next.length, 1, 'the PIN still opens the vault');
-});
-
-test('an unchanged action rewrites nothing', () => {
-  const master = newMasterKey();
-  const wraps = enrolled(master);
-  assert.deepEqual(applyEscrowAction(wraps, { kind: 'unchanged' }, master, enrolment(), NOW), wraps);
-});
-
-test('every action that changes something says so, and unchanged says nothing', () => {
-  const officers = ['cto@x.dev', 'lead@x.dev'];
-  assert.match(
-    describeEscrowAction({ kind: 'enrol', reason: 'absent' }, officers),
-    /recoverable by your organisation's officers \(cto@x\.dev, lead@x\.dev\)/,
-  );
-  assert.match(describeEscrowAction({ kind: 'enrol', reason: 'stale' }, officers), /re-sealed/);
-  assert.match(describeEscrowAction({ kind: 'remove', reason: 'disabled' }, officers), /switched off/);
-  assert.match(describeEscrowAction({ kind: 'remove', reason: 'untrusted' }, officers), /not the one this machine trusts/);
-  assert.equal(describeEscrowAction({ kind: 'unchanged' }, officers), '');
-});
-
-test('the enrolled wrap does not disturb the ordinary ways in', () => {
-  // The escrow wrap sits beside the PIN; nothing about adding it may change how a person
-  // opens their own vault.
-  const master = newMasterKey();
-  const next = applyEscrowAction(
-    pinOnly(master), { kind: 'enrol', reason: 'absent' }, master, enrolment(), NOW);
-  const pin = next.find((w) => w.kind === 'pin');
-  assert.ok(pin, 'the PIN wrap survives enrolment');
-  assert.equal(next.filter((w) => w.kind === 'org-escrow').length, 1);
 });

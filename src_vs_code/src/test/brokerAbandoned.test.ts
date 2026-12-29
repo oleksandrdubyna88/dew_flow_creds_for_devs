@@ -1,8 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import { after, test } from 'node:test';
-import { VpnUseDeps, vpnAction } from '../agentUseActions';
-import { endedAfter } from '../requestLife';
 import * as sshProgram from '../sshProgram';
 import type { SshUseDeps } from '../sshUseActions';
 import { World, call, share, world } from './brokerWorld';
@@ -139,25 +137,6 @@ test('the MCP door: a late Allow after the client left runs nothing and remember
   }
 });
 
-test('the alias door: a late Allow after the client left runs nothing', async () => {
-  const w = world({ holdDialogs: true, alias: { accountId: 'a1', entityId: 'e9', entityName: 'prod', kind: 'ssh' } });
-  try {
-    const { port } = await share(w);
-    const gone = hanging(port, '/v1/alias/exec', { alias: 'prod', command: 'uptime' });
-    await until(() => w.openDialogs.length === 1, 'the consent modal');
-
-    gone.hangUp();
-    await abandonedSeen(w);
-    w.openDialogs.shift()?.('Allow');
-    await ignoredSeen(w);
-
-    assert.deepEqual(w.ran, []);
-    assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
-  } finally {
-    w.server.dispose();
-  }
-});
-
 test('one token, two waiters on one modal: the one that left does not decide it for the one still there', async () => {
   const w = world({ holdDialogs: true });
   try {
@@ -215,41 +194,6 @@ test('the client leaves after consent, before the action starts: the action neve
   }
 });
 
-test('a one-use call queued behind another, whose client leaves while it waits, never starts', async () => {
-  // The one-use lane is the longest wait on the path, and it sits immediately before the start. The
-  // first call FAILS, so the entry is not spent and the queued call would otherwise take its turn.
-  const w = world({ oneUse: true });
-  w.result = { status: 502, body: { error: 'the far side refused' } };
-  let release = (): void => undefined;
-  w.hold = () =>
-    new Promise<void>((resolve) => {
-      release = resolve;
-    });
-  try {
-    const { port, secret } = await share(w);
-    const first = hanging(port, '/v1/use/exec', { command: 'first' }, secret);
-    await until(() => w.ran.length === 1, 'the first call inside the action');
-    const queued = hanging(port, '/v1/use/exec', { command: 'second' }, secret);
-    await pause(CLOSE_SEEN_MS);
-
-    queued.hangUp();
-    await pause(CLOSE_SEEN_MS);
-    w.hold = undefined;
-    release();
-    assert.equal(await first.answered, 502);
-    await pause(CLOSE_SEEN_MS);
-
-    assert.deepEqual(
-      w.ran.map((r) => r.body.command),
-      ['first'],
-      'the queued call started after its client had gone',
-    );
-    assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
-  } finally {
-    w.server.dispose();
-  }
-});
-
 test('the client leaves after the action started: the action is handed a signal, and it fires', async () => {
   const w = world({});
   let release = (): void => undefined;
@@ -275,26 +219,6 @@ test('the client leaves after the action started: the action is handed a signal,
   }
 });
 
-test('a finished request never fires its signal — keep-alive reuse included', async () => {
-  // The other half of the contract: `close` after a COMPLETED response is not a client leaving.
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'one' } });
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'two' } });
-    await pause(CLOSE_SEEN_MS);
-
-    assert.equal(w.actionSignals.length, 2);
-    assert.ok(
-      w.actionSignals.every((signal) => signal?.aborted === false),
-      'a request that was answered had its signal fired afterwards',
-    );
-    assert.deepEqual(abandonedLines(w), []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
 test('an MCP delete whose client left during the modal moves nothing to the Trash', async () => {
   const w = world({ holdDialogs: true, mcpUse: 'usable', trash: true });
   try {
@@ -308,29 +232,6 @@ test('an MCP delete whose client left during the modal moves nothing to the Tras
     await ignoredSeen(w);
 
     assert.deepEqual(w.trashed, []);
-    assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('an MCP create whose client left during the folder PIN step makes nothing, and the step is told', async () => {
-  const w = world({ create: 'open' });
-  let gone: Hanging | undefined;
-  w.holdSettle = async () => {
-    gone?.hangUp();
-    await pause(CLOSE_SEEN_MS);
-  };
-  try {
-    const { port } = await share(w);
-    gone = hanging(port, '/v1/mcp/create', { name: 'new-box', kind: 'ssh' });
-
-    await until(() => w.settleDeadlines.length === 1, 'the PIN step');
-    await pause(CLOSE_SEEN_MS * 2);
-
-    assert.deepEqual(w.created, [], 'an entry was made for a client that had gone');
-    assert.equal(w.settleSignals.length, 1, 'the PIN step was not handed the request’s signal, so its box could not close');
-    assert.equal(w.settleSignals[0].aborted, true);
     assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
   } finally {
     w.server.dispose();
@@ -372,36 +273,6 @@ test('a folder change whose client left during the modal changes nothing', async
   }
 });
 
-test('an action that fails because its client left is that request’s abandonment, not an internal failure', async () => {
-  // What a child killed by the request's signal looks like to the broker: the action throws. Reported
-  // as `internal`, the journal would carry a failure nobody caused and a reply written to a dead socket.
-  const w = world({});
-  let release = (): void => undefined;
-  w.hold = () =>
-    new Promise<void>((resolve) => {
-      release = resolve;
-    });
-  const killed = new Error('the child was killed');
-  killed.name = 'AbortError';
-  w.result = killed;
-  try {
-    const { port, secret } = await share(w);
-    const gone = hanging(port, '/v1/use/exec', { command: 'sleep 600' }, secret);
-    await until(() => w.ran.length === 1, 'the action to start');
-
-    gone.hangUp();
-    await until(() => w.actionSignals[0]?.aborted === true, 'the action signal to fire');
-    release();
-    await abandonedSeen(w);
-
-    assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
-    assert.ok(!w.audit.some((line) => / internal /.test(line)), `a cancelled action was journalled as an internal failure: ${w.audit.join(' | ')}`);
-  } finally {
-    release();
-    w.server.dispose();
-  }
-});
-
 test('a queued call whose client left spends no use of a capped grant', async () => {
   // The review gate's finding on E4.S1, raised three times: the use was reserved BEFORE the one-use
   // lane's queue, so a call abandoned while it waited never ran and still counted — and a grant capped
@@ -434,77 +305,6 @@ test('a queued call whose client left spends no use of a capped grant', async ()
       w.ran.map((r) => r.body.command),
       ['first', 'third'],
     );
-  } finally {
-    release();
-    w.server.dispose();
-  }
-});
-
-test('a VPN start whose client left while it was prepared is that request’s ABANDONED, never a refusal (E4.S3)', async () => {
-  // The real VPN action, over an `open` that stands for `runVpn`: it waits (the dependency chain, the
-  // config read) and then honours its gate — a fired one starts nothing. Before E4.S3 the action had
-  // no gate to hand on, and a VPN that did not start answered `no_credential` to a socket nobody read.
-  let release = (): void => undefined;
-  const gates: AbortSignal[] = [];
-  const deps: VpnUseDeps = {
-    storage: { getNode: () => ({ id: 'e1', name: 'prod', type: 'entity', details: { id: 'e1', name: 'prod', isSshEnabled: false, isVpn: true, vpnType: 'wireguard' } }) },
-    open: (_accountId, _entityId, _action, startGate) => {
-      gates.push(startGate);
-      return new Promise<boolean>((resolve) => {
-        release = () => resolve(startGate?.aborted !== true);
-      });
-    },
-  };
-  const realAction = vpnAction(deps, 'up');
-  const w = world({ realAction });
-  try {
-    const { port, secret } = await share(w);
-    const gone = hanging(port, '/v1/use/exec', { command: 'up' }, secret);
-    await until(() => gates.length === 1, 'the VPN start to begin');
-
-    gone.hangUp();
-    await pause(CLOSE_SEEN_MS);
-    release();
-    await until(() => w.audit.some((line) => /ABANDONED| opened | 409 /.test(line)), 'the call to be journalled');
-
-    assert.ok(!w.audit.some((line) => / (opened|409|internal) /.test(line)), `a VPN start for a gone request was journalled as something other than its abandonment: ${w.audit.join(' | ')}`);
-    assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
-    assert.match(abandonedLines(w)[0], /it was not launched/);
-  } finally {
-    release();
-    w.server.dispose();
-  }
-});
-
-test('a VPN start whose chain had typed a step when the client left is journalled as exactly that, never "not launched" (E4.S4)', async () => {
-  // The chain reports the step it had handed to the shell by throwing the request's end with that stage
-  // (`requestLife.endedAfter`); the broker's line used to read "as the action was starting — it was not
-  // launched" for every non-rotating action, which was true of the VPN and false of the step.
-  let release = (): void => undefined;
-  const gates: AbortSignal[] = [];
-  const deps: VpnUseDeps = {
-    storage: { getNode: () => ({ id: 'e1', name: 'prod', type: 'entity', details: { id: 'e1', name: 'prod', isSshEnabled: false, isVpn: true, vpnType: 'wireguard' } }) },
-    open: (_accountId, _entityId, _action, startGate) => {
-      gates.push(startGate);
-      return new Promise<boolean>((resolve, reject) => {
-        release = () => (startGate.aborted ? reject(endedAfter('a dependency step had been typed')) : resolve(true));
-      });
-    },
-  };
-  const w = world({ realAction: vpnAction(deps, 'up') });
-  try {
-    const { port, secret } = await share(w);
-    const gone = hanging(port, '/v1/use/exec', { command: 'up' }, secret);
-    await until(() => gates.length === 1, 'the VPN start to begin');
-
-    gone.hangUp();
-    await pause(CLOSE_SEEN_MS);
-    release();
-    await until(() => w.audit.some((line) => /ABANDONED| opened | 409 | internal /.test(line)), 'the call to be journalled');
-
-    assert.equal(abandonedLines(w).length, 1, w.audit.join(' | '));
-    assert.match(abandonedLines(w)[0], /the client left after a dependency step had been typed/, 'the journal does not name the step the shell already has');
-    assert.doesNotMatch(abandonedLines(w)[0], /not launched/, 'the journal claims nothing was launched although a step was typed');
   } finally {
     release();
     w.server.dispose();

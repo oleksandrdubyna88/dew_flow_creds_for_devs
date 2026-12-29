@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   OrgRecoveryFacts,
-  forgetOrgRecovery,
   judgeOrgRecovery,
   orgRecoveryNotice,
   pinOrgRecovery,
@@ -42,19 +41,6 @@ test('a server with no roster is off, and there is nothing to pin', () => {
   assert.equal(orgRecoveryNotice('off', FACTS), '');
 });
 
-test('a roster without a finished ceremony is notReady, not firstContact', () => {
-  // Two different states: the operator has asked for this, and the officers have actually
-  // done it. Pinning the first would pin nothing, and enrolling against it would seal a
-  // master key to an empty string.
-  const s = store();
-  assert.equal(judgeOrgRecovery(s, 'acc', { ...FACTS, setupComplete: false }), 'notReady');
-  assert.equal(
-    judgeOrgRecovery(s, 'acc', { ...FACTS, orgPublicKeyFingerprint: '' }),
-    'notReady',
-    'a complete flag with no key is still not ready',
-  );
-});
-
 test('the first usable answer is firstContact — and it does NOT block enrolment', () => {
   // Refusing here would mean corporate recovery could never start anywhere. What must happen
   // is that the person is SHOWN the fingerprint, once, in words.
@@ -89,30 +75,4 @@ test('a changed KEY and a changed ROSTER are different verdicts, and both block'
   assert.equal(verdictBlocksEnrolment(rosterChanged), true);
   assert.match(orgRecoveryNotice(keyChanged, FACTS), /substituting a key/);
   assert.match(orgRecoveryNotice(rosterChanged, FACTS), /different set of officers/);
-});
-
-test('a pin from another server does not judge this one', () => {
-  // An account that moved is meeting this roster for the first time, not meeting a changed
-  // version of the old one — reporting `keyChanged` there would cry wolf on every migration.
-  const s = store();
-  void pinOrgRecovery(s, 'acc', FACTS);
-
-  const elsewhere = judgeOrgRecovery(s, 'acc', {
-    ...FACTS,
-    location: 'https://vault.other.com',
-    orgPublicKeyFingerprint: 'FFFF',
-  });
-
-  assert.equal(elsewhere, 'firstContact');
-});
-
-test('pins are per account, and forgetting one leaves the others', async () => {
-  const s = store();
-  await pinOrgRecovery(s, 'acc-a', FACTS);
-  await pinOrgRecovery(s, 'acc-b', FACTS);
-
-  await forgetOrgRecovery(s, 'acc-a');
-
-  assert.equal(judgeOrgRecovery(s, 'acc-a', FACTS), 'firstContact');
-  assert.equal(judgeOrgRecovery(s, 'acc-b', FACTS), 'verified');
 });

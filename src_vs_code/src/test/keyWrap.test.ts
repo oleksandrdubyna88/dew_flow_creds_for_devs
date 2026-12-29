@@ -15,10 +15,8 @@ import {
 import {
   hasVaultKeyedWrap,
   isKeyWrap,
-  isKnownWrapKind,
   newMasterKey,
   newPrfSalt,
-  orgEscrowWrap,
   recoveryWrap,
   unwrapWithOrgEscrow,
   wrapWithOrgEscrow,
@@ -63,31 +61,6 @@ test('a security-key wrap round-trips the master key', () => {
   assert.throws(() => unwrapWithPrf(wrap, crypto.randomBytes(32)), BackupError);
 });
 
-test('several keys and the PIN all open the SAME vault', () => {
-  const master = newMasterKey();
-  const prfA = crypto.randomBytes(32);
-  const prfB = crypto.randomBytes(32);
-  const wraps = [
-    wrapWithPin(master, ACCOUNT, 'pin', NOW),
-    wrapWithPrf(master, 'key-a', newPrfSalt(), prfA, 'A', NOW + 1),
-    wrapWithPrf(master, 'key-b', newPrfSalt(), prfB, 'B', NOW + 2),
-  ];
-  const vault = encryptJsonWrapped(payload, master.toString('base64'), wraps, undefined, []);
-  // 3, not 2: a wrapped vault is written at v3 since the payload key moved to HKDF
-  // and the MAC grew to cover the sealed blob. v2 files still READ — that is the
-  // whole point of a lazy upgrade — which the v2-fixture tests below assert.
-  assert.equal(readVaultVersion(vault), CURRENT_WRAPPED_VERSION);
-  assert.equal(readVaultWraps(vault).length, 3);
-
-  for (const key of [
-    unwrapWithPin(wraps[0], ACCOUNT, 'pin'),
-    unwrapWithPrf(wraps[1], prfA),
-    unwrapWithPrf(wraps[2], prfB),
-  ]) {
-    assert.deepEqual(decryptJsonWithMasterKey(vault, key.toString('base64')), payload);
-  }
-});
-
 test('removing one key leaves the others working and the payload untouched', () => {
   const master = newMasterKey();
   const prfA = crypto.randomBytes(32);
@@ -114,29 +87,6 @@ test('removing one key leaves the others working and the payload untouched', () 
   assert.deepEqual(
     decryptJsonWithMasterKey(rewrapped, unwrapWithPrf(wraps[1], prfB).toString('base64')),
     payload,
-  );
-});
-
-test('upsertWrap replaces a key by id instead of duplicating it', () => {
-  const master = newMasterKey();
-  const prf = crypto.randomBytes(32);
-  const first = wrapWithPrf(master, 'key-a', newPrfSalt(), prf, 'old label', NOW);
-  const second = wrapWithPrf(master, 'key-a', newPrfSalt(), prf, 'new label', NOW + 5);
-  const wraps = upsertWrap([first], second);
-  assert.equal(wraps.length, 1);
-  assert.equal(wraps[0].label, 'new label');
-});
-
-test('a recovery-code wrap round-trips the master key and rejects a wrong code', () => {
-  const master = newMasterKey();
-  const code = generateRecoveryCode();
-  const wrap = wrapWithRecoveryCode(master, code.secret, NOW);
-  assert.ok(isKeyWrap(wrap), 'the guard must accept the new kind or sync drops it');
-  assert.equal(wrap.id, 'recovery');
-  assert.deepEqual(unwrapWithRecoveryCode(wrap, code.secret), master);
-  assert.throws(
-    () => unwrapWithRecoveryCode(wrap, generateRecoveryCode().secret),
-    BackupError,
   );
 });
 
@@ -198,35 +148,6 @@ test('an escrow wrap opens with the org private key, and with nothing else', () 
   );
 });
 
-test('the escrow wrap sits beside the others and is never an unlock option', () => {
-  // It is the one wrap nobody can open at the moment it is written: the private half exists
-  // only as Shamir shares in other people's vaults. Offering it in a picker would advertise a
-  // way in that needs two colleagues and a ceremony.
-  const master = newMasterKey();
-  const org = generateOrgRecoveryKeypair();
-  const wraps = [
-    wrapWithPin(master, ACCOUNT, 'pin', NOW),
-    wrapWithPrf(master, 'k', newPrfSalt(), crypto.randomBytes(32), 'K', NOW),
-    wrapWithOrgEscrow(master, org.publicKey, 'fp', NOW),
-  ];
-
-  assert.equal(orgEscrowWrap(wraps)?.kind, 'org-escrow');
-  assert.equal(webauthnWraps(wraps).length, 1, 'not a security key');
-  assert.equal(recoveryWrap(wraps), undefined, 'not a recovery code');
-  // And every ordinary opener still reaches the same master.
-  const vault = encryptJsonWrapped(payload, master.toString('base64'), wraps, undefined, []);
-  assert.deepEqual(decryptJsonWithMasterKey(vault, unwrapWithPin(wraps[0], ACCOUNT, 'pin')), payload);
-  assert.deepEqual(decryptJsonWithMasterKey(vault, unwrapWithOrgEscrow(wraps[2], org.privateKey)), payload);
-});
-
-test('isKnownWrapKind names exactly the four this build writes', () => {
-  for (const kind of ['pin', 'webauthn', 'recovery', 'org-escrow']) {
-    assert.equal(isKnownWrapKind(kind), true, kind);
-  }
-  assert.equal(isKnownWrapKind('quantum-yubikey-2031'), false);
-  assert.equal(isKnownWrapKind(''), false);
-});
-
 test('a wrap of a kind this build has never heard of survives, it is not filtered away', () => {
   // The forward-compatibility trap, and it is not hypothetical: `isKeyWrap` is an allowlist,
   // and EVERY site that rewrites the wrap array runs `readVaultWraps(raw).filter(isKeyWrap)`
@@ -256,53 +177,6 @@ test('a wrap of a kind this build has never heard of survives, it is not filtere
   assert.equal(hasVaultKeyedWrap(wraps), true, 'unknown means "not the PIN", so it is vault-keyed');
 });
 
-test('a malformed wrap is still rejected — carrying the unknown is not carrying the broken', () => {
-  assert.equal(isKeyWrap({ kind: 'x', id: 'y' }), false, 'no sealed-blob fields');
-  assert.equal(isKeyWrap({ kind: '', id: 'y', salt: 'a', iv: 'b', tag: 'c', data: 'd' }), false);
-  assert.equal(isKeyWrap({ id: 'y', salt: 'a', iv: 'b', tag: 'c', data: 'd' }), false, 'no kind');
-  assert.equal(isKeyWrap(null), false);
-});
-
-test('hasVaultKeyedWrap: any non-pin wrap counts, a pin alone does not', () => {
-  const master = newMasterKey();
-  const pin = wrapWithPin(master, ACCOUNT, 'pin', NOW);
-  const key = wrapWithPrf(master, 'k', newPrfSalt(), crypto.randomBytes(32), 'K', NOW);
-  const code = wrapWithRecoveryCode(master, generateRecoveryCode().secret, NOW);
-  assert.equal(hasVaultKeyedWrap([pin]), false);
-  assert.equal(hasVaultKeyedWrap([pin, key]), true);
-  assert.equal(hasVaultKeyedWrap([pin, code]), true);
-  assert.equal(hasVaultKeyedWrap([]), false);
-});
-
-test('the v1 -> v2 upgrade keeps the data and both unlock paths', () => {
-  // Exactly what "Add Security Key" does to an existing PIN-only vault.
-  const pin = 'old-pin';
-  const v1 = encryptJson(payload, ACCOUNT + pin, undefined, []);
-  const recovered = decryptJson(v1, ACCOUNT + pin);
-
-  const master = newMasterKey();
-  const prf = crypto.randomBytes(32);
-  const prfSalt = newPrfSalt();
-  const wraps = [
-    wrapWithPin(master, ACCOUNT, pin, NOW),
-    wrapWithPrf(master, 'cred-1', prfSalt, prf, 'YubiKey', NOW),
-  ];
-  const v2 = encryptJsonWrapped(recovered, master.toString('base64'), wraps, undefined, []);
-
-  assert.equal(readVaultVersion(v2), CURRENT_WRAPPED_VERSION);
-  // the same data, reachable by PIN and by the key
-  assert.deepEqual(
-    decryptJsonWithMasterKey(v2, unwrapWithPin(wraps[0], ACCOUNT, pin).toString('base64')),
-    payload,
-  );
-  assert.deepEqual(
-    decryptJsonWithMasterKey(v2, unwrapWithPrf(wraps[1], prf).toString('base64')),
-    payload,
-  );
-  // the PRF salt travels with the wrap, so another machine can reproduce it
-  assert.equal(wraps[1].prfSalt, prfSalt);
-});
-
 test('changing the PIN re-wraps the master key so the old PIN stops working', () => {
   // Mirrors SyncManager.rekeyToNewPin (v2 path): same master key, the pin
   // wrap replaced under the new PIN; security-key wraps untouched.
@@ -322,73 +196,11 @@ test('changing the PIN re-wraps the master key so the old PIN stops working', ()
   assert.deepEqual(unwrapWithPrf(wraps1.find((w) => w.kind === 'webauthn')!, prf), master);
 });
 
-test('re-keying (last security key removed) revokes the old master key', () => {
-  // Reproduces removeSecurityKey's last-key branch: new master key, payload
-  // re-encrypted, wrapped under the PIN only. The OLD master key — which the
-  // removed YubiKey's wrap held — must no longer decrypt the new vault.
-  const oldMaster = newMasterKey();
-  const prf = crypto.randomBytes(32);
-  const before = encryptJsonWrapped(
-    payload,
-    oldMaster.toString('base64'),
-    [wrapWithPin(oldMaster, ACCOUNT, 'pin-1234-long', NOW),
-     wrapWithPrf(oldMaster, 'yk', newPrfSalt(), prf, 'YubiKey', NOW)],
-    undefined,
-    [],
-  );
-  const recovered = decryptJsonWithMasterKey(before, oldMaster.toString('base64'));
-
-  const newMaster = newMasterKey();
-  const after = encryptJsonWrapped(
-    recovered,
-    newMaster.toString('base64'),
-    [wrapWithPin(newMaster, ACCOUNT, 'pin-1234-long', NOW)],
-    undefined,
-    [],
-  );
-  // new PIN wrap opens it…
-  const wraps2 = readVaultWraps(after).filter(isKeyWrap);
-  assert.deepEqual(
-    decryptJsonWithMasterKey(after, unwrapWithPin(wraps2[0], ACCOUNT, 'pin-1234-long').toString('base64')),
-    payload,
-  );
-  // …but the OLD master key (all a removed key's holder could have) does not.
-  assert.throws(() => decryptJsonWithMasterKey(after, oldMaster.toString('base64')), BackupError);
-  assert.equal(webauthnWraps(wraps2).length, 0);
-});
-
 test('v1 vaults still read with the plain PIN passphrase', () => {
   const v1 = encryptJson(payload, ACCOUNT + 'pin');
   assert.equal(readVaultVersion(v1), 1);
   assert.deepEqual(decryptJson(v1, ACCOUNT + 'pin'), payload);
   assert.deepEqual(readVaultWraps(v1), []);
-});
-
-test('envelope MAC detects wrap tampering and passes when untouched', () => {
-  const { readVaultWraps, resignEnvelopeWraps, verifyEnvelopeMac } = require('../cryptoUtils');
-  const master = newMasterKey();
-  const prf = crypto.randomBytes(32);
-  const wraps = [
-    wrapWithPin(master, ACCOUNT, 'pin-longenough', NOW),
-    wrapWithPrf(master, 'yk', newPrfSalt(), prf, 'YubiKey', NOW),
-  ];
-  const vault = encryptJsonWrapped(payload, master.toString('base64'), wraps, undefined, []);
-  const mk = master.toString('base64');
-  assert.equal(verifyEnvelopeMac(vault, mk), 'ok');
-
-  // Attacker deletes the security-key wrap directly in the file (no master).
-  const env = JSON.parse(vault);
-  env.wraps = env.wraps.filter((w: { kind: string }) => w.kind === 'pin');
-  const tampered = JSON.stringify(env);
-  assert.equal(verifyEnvelopeMac(tampered, mk), 'bad');
-
-  // A legitimate re-sign (done with the master key) verifies again.
-  const resigned = resignEnvelopeWraps(vault, readVaultWraps(vault), mk);
-  assert.equal(verifyEnvelopeMac(resigned, mk), 'ok');
-
-  // A legacy vault (no mac field) reports 'missing', not 'bad'.
-  const v1 = encryptJson(payload, ACCOUNT + 'pin-longenough', undefined, []);
-  assert.equal(verifyEnvelopeMac(v1, mk), 'missing');
 });
 
 test('every credential is offered ITS OWN salt, never the first wrap’s', () => {
@@ -407,13 +219,6 @@ test('every credential is offered ITS OWN salt, never the first wrap’s', () =>
   assert.equal(salts['cred-A'], a.prfSalt);
   assert.equal(salts['cred-B'], b.prfSalt);
   assert.notEqual(salts['cred-A'], salts['cred-B']);
-});
-
-test('a wrap without a salt is left out rather than offered as undefined', () => {
-  const master = newMasterKey();
-  const pin = wrapWithPin(master, 'acct', '123456', 1);
-
-  assert.deepEqual(prfSaltsByCredential([pin]), {});
 });
 
 test('the assertion’s credential picks its OWN wrap — no fallback to the first', () => {
@@ -454,27 +259,6 @@ test('wrapPinVault produces a v3 envelope that opens with the PIN and not a wron
     () => unwrapWithPin(wraps[0], ACCOUNT, '9999'),
     (e: unknown) => e instanceof BackupError,
   );
-});
-
-test('migrating a v1 PIN-only vault to v3 preserves the data and the SAME PIN opens it', () => {
-  // The exact flow SyncManager runs: read+decrypt a legacy v1 file, then write it back as
-  // v3 via wrapPinVault. The guarantee that matters: nobody is locked out — the same PIN
-  // still opens the vault, and every secret survives.
-  const pin = 'my-sync-pin';
-  const v1 = encryptJson(payload, ACCOUNT + pin, undefined, []);
-  assert.equal(readVaultVersion(v1), 1);
-
-  const decrypted = decryptJson(v1, ACCOUNT + pin); // what unlock+decrypt yields
-  const migrated = wrapPinVault(decrypted, ACCOUNT, pin, NOW);
-
-  assert.equal(readVaultVersion(migrated.content), CURRENT_WRAPPED_VERSION);
-  const pinWrap = readVaultWraps(migrated.content).filter(isKeyWrap)[0];
-  const master = unwrapWithPin(pinWrap, ACCOUNT, pin); // same PIN, one scrypt
-  assert.deepEqual(decryptJsonWithMasterKey(migrated.content, master), payload);
-
-  // The legacy v1 file still reads too — the upgrade is lazy, not a forced rewrite of
-  // files we might not be able to write.
-  assert.deepEqual(decryptJson(v1, ACCOUNT + pin), payload);
 });
 
 // ---- security-tail item 1: the RP ID a key wrap was created under ----

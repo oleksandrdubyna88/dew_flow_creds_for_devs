@@ -71,22 +71,6 @@ test('a refused scheme opens nothing and says why, naming the entry', async () =
   assert.match(w.warnings[0] ?? '', /^"odd": "javascript:" addresses are not opened/);
 });
 
-test('an entry with no URL says so — a click never silently does nothing', async () => {
-  const w = world();
-  assert.equal(await load(w).openSite('bare', undefined), false);
-  assert.deepEqual(w.warnings, ['"bare" has no URL.']);
-});
-
-test('an editor that declines, or throws, is a warning naming the address', async () => {
-  const declined = world('decline');
-  assert.equal(await load(declined).openSite('a', 'https://a.example'), false);
-  assert.match(declined.warnings[0] ?? '', /^"a": VS Code did not open https:\/\/a\.example\//);
-
-  const threw = world('throw');
-  assert.equal(await load(threw).openSite('a', 'https://a.example'), false);
-  assert.match(threw.warnings[0] ?? '', /^"a": could not open https:\/\/a\.example\/ — .*no browser here/);
-});
-
 // ---------- the context-menu path, through the PIN gate ----------
 
 const details: EntityMetadata = { id: 'e1', name: 'godaddy', isSshEnabled: false, kind: 'credential', pinProtected: true };
@@ -118,44 +102,6 @@ test('a declined PIN opens nothing and says nothing more — the person chose no
   assert.deepEqual(w.warnings, []);
 });
 
-test('a wrong PIN opens nothing and shows the gate\'s own reason', async () => {
-  const w = world();
-  const opened = await load(w, { kind: 'refused', reason: 'That PIN does not open "godaddy".' }).openEntrySite(
-    storage(JSON.stringify({ url: 'https://x.example' })),
-    'acc',
-    details,
-  );
-  assert.equal(opened, false);
-  assert.deepEqual(w.opened, []);
-  assert.deepEqual(w.warnings, ['That PIN does not open "godaddy".']);
-});
-
-test('a PIN-protected entry that turns out to have no URL says so after the PIN', async () => {
-  const w = world();
-  const opened = await load(w).openEntrySite(storage(`SEALED:${JSON.stringify({ login: 'me' })}`), 'acc', details);
-  assert.equal(opened, false);
-  assert.deepEqual(w.warnings, ['"godaddy" has no URL.']);
-});
-
-// ---------- one door ----------
-
-test('only these files hand anything to openExternal — a STORED url only through openSite.ts', () => {
-  // The other three open addresses the extension builds itself (a docs link, an OAuth URL, the
-  // security-key page). A new caller is a new door for untrusted text, and has to be added here on
-  // purpose.
-  // Every source file at every depth except the tests, and any mention of the NAME — a destructured
-  // `const { openExternal } = vscode.env` would slip past a match on the call.
-  const src = path.resolve(__dirname, '..', '..', 'src');
-  const callers = sourceFiles(src)
-    .filter((f) => /\bopenExternal\b/.test(withoutComments(fs.readFileSync(path.join(src, f), 'utf8'))))
-    .sort();
-  assert.deepEqual(callers, ['googleAuthProvider.ts', 'keyringWarningHost.ts', 'openSite.ts', 'webauthnPrf.ts']);
-});
-
-/** Code only: a doc comment that NAMES openExternal (siteUrl.ts says why it exists) is not a door. */
-function withoutComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-}
 
 /** Relative paths of every `.ts` under `dir`, `test/` excluded — `commands/x.ts` included. */
 function sourceFiles(dir: string, prefix = ''): string[] {

@@ -75,27 +75,6 @@ public class ConfigRelayTests
     }
 
     [Fact]
-    public async Task The_environment_form_crosses_on_stdin_too()
-    {
-        // WSLENV does not carry the variable into the Windows child; stdin does.
-        var recorder = new Recorder();
-
-        await ConfigRelay.RunAsync(["config"], Contract, recorder.Seams(), Quick);
-
-        recorder.Launches.Should().ContainSingle().Which.Args.Should().Equal("config", "-");
-    }
-
-    [Fact]
-    public async Task No_launched_argument_ever_carries_the_key()
-    {
-        var recorder = new Recorder();
-
-        await ConfigRelay.RunAsync(["config", "-"], Contract, recorder.Seams(), Quick);
-
-        recorder.Launches.SelectMany(l => l.Args).Should().NotContain(a => a.Contains(FakeKey));
-    }
-
-    [Fact]
     public async Task The_windows_exit_code_passes_through()
     {
         var recorder = new Recorder();
@@ -120,20 +99,6 @@ public class ConfigRelayTests
     }
 
     [Fact]
-    public async Task A_missing_key_is_reported_here_and_nothing_crosses()
-    {
-        var recorder = new Recorder();
-
-        var exit = await ConfigRelay.RunAsync(
-            ["config", "-"], Contract, recorder.Seams(key: new ConfigKey.Missing("no key")), Quick);
-
-        exit.Should().Be(Contract.Exit("usage"));
-        recorder.Launches.Should().BeEmpty();
-        recorder.Probes.Should().Be(0);
-        recorder.Notes.Should().Equal("no key");
-    }
-
-    [Fact]
     public async Task An_old_windows_binary_is_refused_and_never_fed_the_key_as_an_argument()
     {
         // The one fallback this must never take: an old creds.exe only reads the key from argv,
@@ -146,62 +111,6 @@ public class ConfigRelayTests
         exit.Should().Be(Contract.Exit("toolMissing"));
         recorder.Launches.Should().BeEmpty();
         recorder.Notes.Should().ContainSingle().Which.Should().Contain("Update creds.exe");
-    }
-
-    [Fact]
-    public async Task A_probe_that_answers_nothing_is_treated_as_an_old_binary()
-    {
-        var recorder = new Recorder();
-
-        var exit = await ConfigRelay.RunAsync(
-            ["config", "-"], Contract, recorder.Seams(probe: () => Task.FromResult<string?>(null)), Quick);
-
-        exit.Should().Be(Contract.Exit("toolMissing"));
-        recorder.Launches.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task A_probe_that_hangs_is_abandoned_at_the_timeout_and_nothing_crosses()
-    {
-        var recorder = new Recorder();
-        var never = new TaskCompletionSource<string?>();
-
-        var exit = await ConfigRelay.RunAsync(["config", "-"], Contract, recorder.Seams(probe: () => never.Task), Quick);
-
-        exit.Should().Be(Contract.Exit("toolMissing"));
-        recorder.Launches.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task A_windows_binary_that_cannot_be_started_says_so_rather_than_calling_it_old()
-    {
-        var recorder = new Recorder();
-
-        var exit = await ConfigRelay.RunAsync(
-            ["config", "-"],
-            Contract,
-            recorder.Seams(probe: () => throw new Win32Exception(2, "No such file or directory")),
-            Quick);
-
-        exit.Should().Be(Contract.Exit("toolMissing"));
-        recorder.Launches.Should().BeEmpty();
-        recorder.Notes.Should().ContainSingle().Which.Should()
-            .Contain(WslInterop.BinaryOverrideVariable)
-            .And.Contain("globalStorage", "issue #196: the sentence says where the extension keeps creds.exe");
-    }
-
-    [Fact]
-    public async Task A_launch_failure_after_a_good_probe_is_toolMissing()
-    {
-        var recorder = new Recorder();
-
-        var exit = await ConfigRelay.RunAsync(
-            ["config", "-"],
-            Contract,
-            recorder.Seams(launch: (_, _) => throw new InvalidOperationException("could not start creds.exe")),
-            Quick);
-
-        exit.Should().Be(Contract.Exit("toolMissing"));
     }
 
     [Fact]

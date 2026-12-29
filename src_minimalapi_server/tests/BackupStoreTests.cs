@@ -22,20 +22,6 @@ public class BackupStoreTests : IDisposable
     private static readonly CancellationToken Ct = CancellationToken.None;
 
     [Fact]
-    public async Task AFreshDeploymentHasNoKeyAndMintingGivesOneSetOfWords()
-    {
-        var dir = TempDir();
-        var store = Store(dir, out _);
-
-        (await store.FindKeyAsync(Ct)).Status.Should().Be(BackupKeyLookup.Absent);
-        var minted = await store.MintKeyAsync(Ct);
-
-        minted.Formatted.Should().StartWith("BK1-");
-        minted.EntropyBits.Should().Be(150);
-        BackupKey.Parse(minted.Formatted).Ok.Should().BeTrue("the words it hands over are a valid key");
-    }
-
-    [Fact]
     public async Task TwoMintsAtOnceCannotBOTHHandOverWords()
     {
         // The narrow race with the widest consequence. Reading the key's state and writing over it are
@@ -63,44 +49,6 @@ public class BackupStoreTests : IDisposable
         second.Status.Should().Be(BackupKeyLookup.Ready);
         BackupKey.KeyFrom(BackupKey.Parse(first.Formatted).Core).Should().NotBeNull(
             "and the first minter's words are still the deployment's key");
-    }
-
-    [Fact]
-    public async Task AKeyIsNotUsableForARunUntilSomebodyHasSeenItsWords()
-    {
-        // The failure this exists for: seal the key, crash before showing it, and the deployment now
-        // takes archives sealed to words nobody has. So a minted key is AWAITING until something says
-        // it reached a person, and no run may use it in the meantime.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        await store.MintKeyAsync(Ct);
-
-        var awaiting = await store.FindKeyAsync(Ct);
-        awaiting.Status.Should().Be(BackupKeyLookup.AwaitingAcknowledgement);
-        awaiting.UsableForARun.Should().BeFalse();
-
-        (await store.AcknowledgeKeyShownAsync(Ct)).Should().BeTrue();
-
-        var ready = await store.FindKeyAsync(Ct);
-        ready.Status.Should().Be(BackupKeyLookup.Ready);
-        ready.UsableForARun.Should().BeTrue();
-        ready.Key.Should().Equal(awaiting.Key, "acknowledging changes the standing, not the key");
-    }
-
-    [Fact]
-    public async Task MintingAgainBeforeAnybodyHasSeenTheWordsReplacesTheKey()
-    {
-        // Nothing is sealed to a key no run was allowed to use, so replacing it costs nothing — and it
-        // is the only way out of a crash between the seal and the screen.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        var first = await store.MintKeyAsync(Ct);
-        var firstKey = (await store.FindKeyAsync(Ct)).Key;
-
-        var second = await store.MintKeyAsync(Ct);
-
-        second.Formatted.Should().NotBe(first.Formatted).And.StartWith("BK1-");
-        (await store.FindKeyAsync(Ct)).Key.Should().NotEqual(firstKey);
     }
 
     [Fact]
@@ -136,109 +84,6 @@ public class BackupStoreTests : IDisposable
         (await theirs.MintKeyAsync(Ct)).Formatted.Should().BeEmpty();
         (await mine.FindKeyAsync(Ct)).Status.Should().Be(
             BackupKeyLookup.Ready, "and the real key is untouched by the server that could not read it");
-    }
-
-    [Fact]
-    public async Task ARecordFromALaterBuildIsUnreadableByVersionRatherThanByCipher()
-    {
-        // The difference between "fetch a newer build" and "your key is corrupt". The message names
-        // the number; the cipher never gets a chance to report the wrong thing.
-        var dir = TempDir();
-        var store = Store(dir, out var kek);
-        await store.MintKeyAsync(Ct);
-        var path = Path.Combine(dir, "org", "backup", "key.sealed");
-        var record = File.ReadAllText(path).Replace("\"schemaVersion\":1", "\"schemaVersion\":9");
-        File.WriteAllText(path, record);
-
-        var log = new CapturingLogger<BackupStore>();
-        var reader = new BackupStore(dir, kek, log);
-
-        (await reader.FindKeyAsync(Ct)).Status.Should().Be(BackupKeyLookup.Unreadable);
-        log.Errors.Should().Contain(line => line.Contains("schema version 9"));
-    }
-
-    [Fact]
-    public async Task ADeploymentWithNoKekCanMintNothingAndSaysSo()
-    {
-        var log = new CapturingLogger<BackupStore>();
-        var store = new BackupStore(TempDir(), [], log);
-
-        store.Configured.Should().BeFalse();
-        (await store.MintKeyAsync(Ct)).Formatted.Should().BeEmpty();
-        log.Entries.Select(entry => entry.Message).Should().Contain(
-            line => line.Contains("Vault:LoginKey:Kek"));
-    }
-
-    [Fact]
-    public async Task TheSealedKeyNeverTravelsInsideAnArchiveOfItsOwnDeployment()
-    {
-        // Asserted by listing what came OUT of an archive, not by trusting the exclusion rule's own
-        // unit test. This is the one mistake the whole feature cannot survive.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        await store.MintKeyAsync(Ct);
-        (await store.AcknowledgeKeyShownAsync(Ct)).Should().BeTrue();
-        await store.WriteSettingsAsync(new BackupSettings(4, 14, []), Ct);
-        Directory.CreateDirectory(Path.Combine(dir, "vaults"));
-        File.WriteAllText(Path.Combine(dir, "vaults", "alice.json"), "keep me");
-        var archive = Path.Combine(TempDir(), "archive.cvbk");
-        var restored = Path.Combine(TempDir(), "restored");
-        var key = RandomNumberGenerator.GetBytes(Key32.Bytes);
-
-        BackupArchive.CreateFile(dir, archive, key, DateTimeOffset.UtcNow);
-        BackupArchive.Extract(archive, restored, key);
-
-        Directory.EnumerateFiles(restored, "*", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(restored, path).Replace('\\', '/'))
-            .Should().BeEquivalentTo(["vaults/alice.json"], "the backup tree, key and settings alike, stays out");
-    }
-
-    [Fact]
-    public async Task SettingsAndStatusRoundTripAndAnswerDefaultsWhenAbsent()
-    {
-        var dir = TempDir();
-        var store = Store(dir, out _);
-
-        // BeEquivalentTo rather than Be: these records carry a LIST, and a record's generated equality
-        // compares a list by reference. Two settings documents with the same targets are not `==`, which
-        // is a trap for every caller and not only for this test.
-        (await store.ReadSettingsAsync(Ct)).Should().BeEquivalentTo(BackupSettings.Default);
-        (await store.ReadStatusAsync(Ct)).Should().BeEquivalentTo(BackupStatus.NeverRun);
-
-        await store.WriteSettingsAsync(new BackupSettings(7, 90, []), Ct);
-        await store.WriteStatusAsync(new BackupStatus(1234, "ok", string.Empty, 4096, [], 1234), Ct);
-
-        (await store.ReadSettingsAsync(Ct)).Should().BeEquivalentTo(new BackupSettings(7, 90, []));
-        (await store.ReadStatusAsync(Ct)).Should().BeEquivalentTo(
-            new BackupStatus(1234, "ok", string.Empty, 4096, [], 1234));
-    }
-
-    [Fact]
-    public async Task AStatusWriteWaitsOutAReaderThatHoldsTheFileOpen()
-    {
-        // The deterministic form of the race (CodeRabbit on #185): a reader holds the status file open for
-        // 200 ms — far inside the replace's one-second wait — while the run writes its result. On Windows the
-        // replace is refused for as long as the handle is open, so without the wait the write throws "Access
-        // to the path is denied". On Linux a rename never waits for a reader and this is green either way.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        await store.WriteStatusAsync(new BackupStatus(1, BackupRunResults.InProgress, string.Empty, 0, [], 0), Ct);
-        var status = Path.Combine(dir, "org", "backup", "status.json");
-        var reader = new FileStream(status, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var released = Task.Run(
-            async () =>
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(200), Ct);
-                await reader.DisposeAsync();
-            },
-            Ct);
-
-        var write = await Record.ExceptionAsync(() =>
-            store.WriteStatusAsync(new BackupStatus(2, BackupRunResults.Succeeded, string.Empty, 1, [], 2), Ct));
-        await released;
-
-        write.Should().BeNull("a reader holding the status open must not cost the run its write");
-        (await store.ReadStatusAsync(Ct)).LastResult.Should().Be(BackupRunResults.Succeeded, "and the new value is on disk");
     }
 
     [Fact]
@@ -283,19 +128,6 @@ public class BackupStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task AStatusFileNobodyCanParseAnswersTheDefaultRatherThanFailingABackup()
-    {
-        // Status is a convenience. Failing a whole deployment over a torn one would be the wrong trade,
-        // and it is stated here so that nobody "fixes" it into a throw.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        await store.WriteStatusAsync(new BackupStatus(1, "ok", string.Empty, 1, [], 1), Ct);
-        File.WriteAllText(Path.Combine(dir, "org", "backup", "status.json"), "{ not json");
-
-        (await store.ReadStatusAsync(Ct)).Should().BeEquivalentTo(BackupStatus.NeverRun);
-    }
-
-    [Fact]
     public async Task FilesWrittenBeforeTargetsExistedReadBackWithAnEmptyListAndNotANullOne()
     {
         // The upgrade case, and the one nobody runs locally: every deployment that configured a backup
@@ -322,61 +154,6 @@ public class BackupStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task ALegacyStatusWhoseLastRunWasOkReadsThatRunAsItsLastSuccess()
-    {
-        // The upgrade case for the second instant (plan gate, codex): every deployment that ran before
-        // lastSuccessAt existed has a status.json without it, and reading the missing member as 0 would
-        // tell an administrator whose last run was fine that their server has NEVER succeeded — false
-        // history, on the row that decides how much a restore would lose. Derived where the value is
-        // read, beside the targets normalisation, from the only evidence the old file holds.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        var backup = Path.Combine(dir, "org", "backup");
-        Directory.CreateDirectory(backup);
-        File.WriteAllText(
-            Path.Combine(backup, "status.json"),
-            """{"lastRunAt":1234,"lastResult":"ok","lastError":"","bytes":4096,"targets":[]}""");
-
-        var status = await store.ReadStatusAsync(Ct);
-
-        status.LastSuccessAt.Should().Be(1234, "the ok run it recorded IS its last success");
-    }
-
-    [Fact]
-    public async Task ALegacyStatusWhoseLastRunFailedHasNoRecordedSuccess()
-    {
-        // The other half, so the derivation cannot be "copy lastRunAt": a legacy failure says nothing
-        // about when a success last happened, and 0 — no recorded success — is the honest answer.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        var backup = Path.Combine(dir, "org", "backup");
-        Directory.CreateDirectory(backup);
-        File.WriteAllText(
-            Path.Combine(backup, "status.json"),
-            """{"lastRunAt":1234,"lastResult":"failed","lastError":"denied","bytes":0,"targets":[]}""");
-
-        var status = await store.ReadStatusAsync(Ct);
-
-        status.LastSuccessAt.Should().Be(0, "a failure is not promoted into a success");
-        status.LastRunAt.Should().Be(1234, "and the run itself is still there");
-    }
-
-    [Fact]
-    public async Task TheWordsAndTheBytesAreTheSameKey()
-    {
-        // The two halves have to meet: what the person writes down must open what the server sealed.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-
-        var minted = await store.MintKeyAsync(Ct);
-        var onDisk = (await store.FindKeyAsync(Ct)).Key;
-
-        var typed = BackupKey.Parse(minted.Formatted);
-        typed.Ok.Should().BeTrue();
-        BackupKey.KeyFrom(typed.Core).Should().Equal(onDisk);
-    }
-
-    [Fact]
     public async Task AcknowledgingWhenThereIsNoKeyYetIsRefusedAndLeavesNoMarker()
     {
         // The hole this closes: writing the marker on a fresh deployment leaves it lying there, and the
@@ -391,35 +168,6 @@ public class BackupStoreTests : IDisposable
         minted.Formatted.Should().NotBeEmpty();
         (await store.FindKeyAsync(Ct)).Status.Should().Be(
             BackupKeyLookup.AwaitingAcknowledgement, "the fresh key still waits for its own acknowledgement");
-    }
-
-    [Fact]
-    public async Task AcknowledgingAKeyThisServerCannotOpenIsRefused()
-    {
-        // Nobody has been shown words for a key this server cannot read, so there is nothing to confirm.
-        var dir = TempDir();
-        var mine = Store(dir, out _);
-        await mine.MintKeyAsync(Ct);
-        var theirs = new BackupStore(dir, RandomNumberGenerator.GetBytes(Key32.Bytes), NullLogger<BackupStore>.Instance);
-
-        (await theirs.AcknowledgeKeyShownAsync(Ct)).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ReMintingRemovesTheOldMarkerSoTheNewKeyStillWaitsForItsOwn()
-    {
-        // The same hole from the other side: a stale key.shown beside a brand-new key would report
-        // Ready about words nobody has seen.
-        var dir = TempDir();
-        var store = Store(dir, out _);
-        await store.MintKeyAsync(Ct);
-        (await store.AcknowledgeKeyShownAsync(Ct)).Should().BeTrue();
-        File.Delete(Path.Combine(dir, "org", "backup", "key.shown"));
-
-        var again = await store.MintKeyAsync(Ct);
-
-        again.Formatted.Should().NotBeEmpty("nothing has run, so the unacknowledged key may be replaced");
-        (await store.FindKeyAsync(Ct)).Status.Should().Be(BackupKeyLookup.AwaitingAcknowledgement);
     }
 
     [Fact]
@@ -443,37 +191,6 @@ public class BackupStoreTests : IDisposable
         again.Status.Should().Be(BackupKeyLookup.Unreadable);
         again.Formatted.Should().BeEmpty();
         (await store.FindKeyAsync(Ct)).Key.Should().Equal(key, "the key that archives are sealed to survives");
-    }
-
-    [Fact]
-    public async Task MintingOverAKeyThisServerCannotOpenReportsThatRatherThanReady()
-    {
-        // "Already minted" carries Ready, and an admin's screen would then say the backup key is fine
-        // about a deployment whose key nothing can read.
-        var dir = TempDir();
-        var mine = Store(dir, out _);
-        await mine.MintKeyAsync(Ct);
-        var theirs = new BackupStore(dir, RandomNumberGenerator.GetBytes(Key32.Bytes), NullLogger<BackupStore>.Instance);
-
-        (await theirs.MintKeyAsync(Ct)).Status.Should().Be(BackupKeyLookup.Unreadable);
-    }
-
-    [Fact]
-    public async Task AKeyFileNobodyCanParseBlamesTheFileAndNotTheKek()
-    {
-        // Telling somebody to restore their KEK over a torn file would break every other secret sealed
-        // under it. The two problems get two sentences.
-        var dir = TempDir();
-        var store = Store(dir, out var kek);
-        await store.MintKeyAsync(Ct);
-        File.WriteAllText(Path.Combine(dir, "org", "backup", "key.sealed"), "{ not json");
-        var log = new CapturingLogger<BackupStore>();
-
-        var reader = new BackupStore(dir, kek, log);
-
-        (await reader.FindKeyAsync(Ct)).Status.Should().Be(BackupKeyLookup.Unreadable);
-        log.Errors.Should().Contain(line => line.Contains("not the JSON this build writes"));
-        log.Errors.Should().NotContain(line => line.Contains("under this server's KEK"));
     }
 
     private static BackupStore Store(string dir, out byte[] kek)

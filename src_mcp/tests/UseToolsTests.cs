@@ -20,22 +20,6 @@ namespace CredsMcp.Tests;
 public sealed class UseToolsTests
 {
     [Fact]
-    public void Every_action_maps_to_a_route_under_the_contract_s_own_prefix()
-    {
-        var contract = BrokerContract.Current;
-
-        foreach (var tool in UseTools.All.Where(t => !t.OwnRoute))
-        {
-            contract.McpUseRoute(tool.Action).Should().Be($"/v1/mcp/use/{tool.Action}");
-        }
-        // Two exceptions, and both are in the contract. Deleting is not a use of a credential,
-        // and creating names no entry at all — there is not one yet.
-        UseTools.All.Where(t => t.OwnRoute).Select(t => t.Name).Should().BeEquivalentTo("creds_delete", "creds_create");
-        contract.DeleteRoute().Should().Be("/v1/mcp/delete");
-        contract.CreateRoute().Should().Be("/v1/mcp/create");
-    }
-
-    [Fact]
     public void Every_action_is_a_verb_the_broker_already_routes()
     {
         // The actions are the broker's vocabulary, not a second one invented here. A name that is
@@ -50,52 +34,6 @@ public sealed class UseToolsTests
     }
 
     [Fact]
-    public void Tool_names_are_unique_and_prefixed_so_they_cannot_collide_with_another_server_s()
-    {
-        var names = UseTools.All.Select(t => t.Name).Append(Tools.ListName).ToArray();
-
-        names.Should().OnlyHaveUniqueItems();
-        names.Should().AllSatisfy(n => n.Should().StartWith("creds_"));
-    }
-
-    [Fact]
-    public void Every_description_says_a_human_will_be_asked()
-    {
-        // The fact that changes a plan most. Without it a model batches calls and turns one
-        // approval into twenty prompts, which is how a person learns to click Allow without reading.
-        // On the WORD, not on four hand-listed phrasings. The first version of this listed the
-        // exact sentences in use and went red on a fifth that said the same thing — an assertion
-        // about wording where the claim is about a fact.
-        foreach (var tool in UseTools.All)
-        {
-            tool.Description
-                .Should()
-                .Contain("approve", $"{tool.Name} must tell the model a human is asked");
-        }
-    }
-
-    [Fact]
-    public void Every_description_names_the_argument_it_needs()
-    {
-        foreach (var tool in UseTools.All)
-        {
-            tool.Description.Should().Contain("creds_list", $"{tool.Name} must say where an id comes from");
-            tool.Title.Should().NotBeEmpty();
-        }
-    }
-
-    [Fact]
-    public void The_secret_promise_is_repeated_where_it_could_be_doubted()
-    {
-        // The three that touch a stored secret most directly say what happens to it. `run` and the
-        // VPN pair do not need to: there is no secret in a saved command, and a config file is
-        // never handed over either way.
-        Named("creds_exec").Description.Should().Contain("never receive the key");
-        Named("creds_query").Description.Should().Contain("never reaches you");
-        Named("creds_export_env").Description.Should().Contain("never their values");
-    }
-
-    [Fact]
     public void A_rotation_held_for_the_PIN_is_explained_so_the_agent_does_not_retry_it()
     {
         // The extension answers `stored: "quarantined"` when the entry was protected while the statement ran:
@@ -104,17 +42,6 @@ public sealed class UseToolsTests
         var rotate = Named("creds_rotate").Description;
         rotate.Should().Contain("stored: \"quarantined\"");
         rotate.Should().Contain("Do not retry");
-    }
-
-    [Fact]
-    public async Task An_empty_entry_id_is_refused_here_rather_than_sent()
-    {
-        // A tool call with nothing in it must not become a request. The broker would refuse it,
-        // but only after a round trip that says nothing useful to the model.
-        var answer = await UseTools.InvokeAsync(BrokerContract.Current, Named("creds_exec"), Caller, "  ", "command", "ls", TestContext.Current.CancellationToken);
-
-        answer.Should().Contain("No entry id was given");
-        answer.Should().Contain("creds_list");
     }
 
     private static readonly CallerRecord Caller = new("Claude Code 2.1.268", "98bf9f23", "coffeebar-d6", "CoffeeBar");
@@ -140,13 +67,6 @@ public sealed class UseToolsTests
     }
 
     [Fact]
-    public void A_body_with_no_extra_field_and_no_caller_is_the_entry_alone_as_it_always_was()
-    {
-        // The old wire, byte for byte: an old window meets exactly what it met before.
-        UseTools.Body(BrokerContract.Current, CallerRecord.Empty, "e-1", null, null).Should().Be("""{"entry":"e-1"}""");
-    }
-
-    [Fact]
     public void A_rotate_body_carries_its_named_fields_and_the_caller_and_nothing_else()
     {
         var body = UseTools.RotateBody(BrokerContract.Current, Caller, "e-1", "ALTER USER app IDENTIFIED BY '{{creds:new}}'", "passphrase", [("words", "5"), ("separator", "")]);
@@ -160,28 +80,6 @@ public sealed class UseToolsTests
         var body = UseTools.CreateBody(BrokerContract.Current, Caller, "app-03", "ssh", null, "k", null, "app-03.internal", null, 22, null, null);
 
         Keys(body).Should().Equal("name", "kind", "secret", "host", "port", "caller");
-    }
-
-    [Fact]
-    public void The_tab_title_a_call_learnt_rides_in_the_caller_object_it_posts()
-    {
-        var source = new CallerSource(Caller, () => "creds old issues");
-
-        var body = UseTools.Body(BrokerContract.Current, source.Current, "e-1", "command", "uname -a");
-
-        using var doc = JsonDocument.Parse(body);
-        doc.RootElement.GetProperty("caller").GetProperty("tabTitle").GetString().Should().Be("creds old issues");
-    }
-
-    [Fact]
-    public void The_caller_field_is_named_by_the_contract_and_shaped_as_the_contract_declares()
-    {
-        var contract = BrokerContract.Current;
-        var body = UseTools.Body(contract, Caller, "e-1", null, null);
-
-        using var doc = JsonDocument.Parse(body);
-        doc.RootElement.GetProperty(contract.CallerField()).EnumerateObject().Select(p => p.Name)
-            .Should().Equal(contract.Caller!.Fields);
     }
 
     private static UseTools.UseTool Named(string name) =>

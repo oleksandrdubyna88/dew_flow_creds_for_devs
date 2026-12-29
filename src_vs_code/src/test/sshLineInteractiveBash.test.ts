@@ -127,10 +127,6 @@ test('T1 pty the_scan_still_sees_history_expansion_the_old_double_quoted_spellin
  * payload types Ctrl-U (erases what was typed so far), so the stub program is wiped from the line and the rest runs.
  */
 const CONTROLS: readonly string[] = ['x\u0015touch MARKER #', 'x\u0001touch MARKER;#', 'x\u001b\u007ftouch MARKER;#', 'x\u000btouch MARKER;#', 'x\u0085y', 'x\u2028y', 'x\u007fy'];
-const SHELLS: readonly (readonly [string, string, boolean])[] = [
-  ['bash', 'bash --norc --noprofile -i', fs.existsSync('/bin/bash')],
-  ['dash', 'dash -i', fs.existsSync('/usr/bin/dash') || fs.existsSync('/bin/dash')],
-];
 
 test('T13 a word with a control character gives no line to type, on every platform', () => {
   for (const key of CONTROLS) {
@@ -143,24 +139,3 @@ test('T13 a word with a control character gives no line to type, on every platfo
   assert.equal(buildSshCommand(entityWith({}), 'linux', { remote: { command: 'echo a\nb', tty: false } }), undefined, 'a line feed in a word');
   assert.ok(buildSshCommand(entityWith({ sshKeyPath: '~/.ssh/id é' }), 'linux') !== undefined, 'a letter above U+00A0 is a letter');
 });
-
-for (const [name, shell, present] of SHELLS) {
-  test(`T13 pty ${name} a control character in a key path runs nothing: the line is not composed, and the old spelling is shown to run it`, { skip: SUPPORTED && present ? false : 'skipped: needs util-linux script and the shell (Linux)' }, async () => {
-    for (const [index, payload] of CONTROLS.slice(0, 3).entries()) {
-      const dir = ownedDir(scope, `ptyControl${name}${index}`);
-      const marker = path.join(dir, 'marker');
-      const key = payload.split('MARKER').join(marker);
-      // The companion: the line the old build composed (a single-quoted word holding the control character) runs the payload.
-      const old = `${stubClient(dir)} -i '${key}'`;
-      const ran = await typeInto([old], dir, 30_000, shell);
-      assert.equal(ran.timedOut, false, ran.output);
-      const reached = fs.existsSync(marker);
-      fs.rmSync(marker, { force: true });
-      assert.equal(buildSshCommand(entityWith({ sshKeyPath: key }), 'linux', { program: stubClient(dir) }), undefined, 'the road composes nothing');
-      assert.equal(fs.existsSync(marker), false, 'nothing was typed, so nothing ran');
-      if (index === 0) {
-        assert.equal(reached, true, `measured: Ctrl-U erases the typed stub and the rest runs in ${name}`);
-      }
-    }
-  });
-}

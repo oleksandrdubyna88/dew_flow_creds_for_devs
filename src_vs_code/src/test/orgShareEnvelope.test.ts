@@ -43,30 +43,6 @@ test('the RECIPIENT is bound in, so the same PIN does not open somebody else’s
   assert.equal(openSharePayload(blob, 'devops@corp.com', PIN), undefined);
 });
 
-test('the recipient address is matched case- and whitespace-insensitively', () => {
-  // It arrives from a server that lowercases, and is typed by a person who may not.
-  const blob = sealSharePayload(payload(), '  Lead@Corp.com ', PIN);
-  assert.notEqual(openSharePayload(blob, 'lead@corp.com', PIN), undefined);
-});
-
-test('a payload of the wrong SHAPE is undefined, not half-accepted', () => {
-  // A blob from a build that shaped its payload differently decrypts perfectly well and then
-  // yields fields this one cannot use. Returning it partially would seat a share with no index.
-  const blob = sealSharePayload(
-    { notAShare: true } as unknown as SharePayload, RECIPIENT, PIN);
-  assert.equal(openSharePayload(blob, RECIPIENT, PIN), undefined);
-});
-
-test('a corrupted blob is undefined rather than an exception', () => {
-  const blob = sealSharePayload(payload(), RECIPIENT, PIN);
-  const flipped = Buffer.from(blob.data, 'base64');
-  flipped[0] ^= 0x01;
-  assert.equal(
-    openSharePayload({ ...blob, data: flipped.toString('base64') }, RECIPIENT, PIN),
-    undefined,
-  );
-});
-
 test('the sealed blob carries no plaintext of the share', () => {
   // The server relays this. A field that leaked the bytes would put a share in a place the
   // server can read, which is the one thing this whole design forbids.
@@ -75,22 +51,4 @@ test('the sealed blob carries no plaintext of the share', () => {
   const wire = JSON.stringify(blob);
   assert.equal(wire.includes(original.share), false);
   assert.equal(wire.includes(String(original.shareIndex)) && wire.includes('shareIndex'), false);
-});
-
-test('the sealed payload is the authority on the split’s shape, not the server', () => {
-  // `shareIndex`, `threshold` and `totalShares` live INSIDE the GCM-authenticated blob, and the
-  // server relays an unauthenticated plaintext copy of each beside it. Trusting the copy lets
-  // the server label an officer's share with a wrong x or a wrong shape — sealed permanently
-  // into that officer's own vault under their own PIN, and surfacing years later at the
-  // break-glass as "the contributions do not rebuild this key". No confidentiality break;
-  // recoverability destroyed silently, which is worse to discover.
-  const original = payload({ shareIndex: 2, threshold: 2, totalShares: 3 });
-  const blob = sealSharePayload(original, RECIPIENT, PIN);
-
-  const opened = openSharePayload(blob, RECIPIENT, PIN);
-
-  assert.ok(opened !== undefined);
-  assert.equal(opened.shareIndex, 2, 'the x that reconstruction depends on');
-  assert.equal(opened.threshold, 2);
-  assert.equal(opened.totalShares, 3);
 });

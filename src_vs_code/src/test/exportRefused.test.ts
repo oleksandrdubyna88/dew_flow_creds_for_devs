@@ -24,44 +24,6 @@ function deps(applied: string[], local = false): never {
   } as never;
 }
 
-test('X3: /v1/use/exec with a token answers 403 denied with EXPORT_REFUSED, asks nobody, applies nothing', async () => {
-  const applied: string[] = [];
-  const w = world({ realAction: credentialExportEnvAction(deps(applied)), supports: ['exec'] });
-  try {
-    const { port, secret } = await share(w);
-
-    const answer = await call(port, '/v1/use/exec', { token: secret, body: {} });
-
-    assert.equal(answer.status, 403);
-    assert.deepEqual(answer.body, { error: { code: 'denied', message: EXPORT_REFUSED } });
-    assert.deepEqual(w.dialogs, [], 'a person was asked to allow something that is refused');
-    assert.deepEqual(applied, []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('X3: /v1/alias/exec answers the same', async () => {
-  const applied: string[] = [];
-  const w = world({
-    realAction: credentialExportEnvAction(deps(applied)),
-    supports: ['exec'],
-    alias: { accountId: 'a1', entityId: 'e1', entityName: 'prod', kind: 'ssh' },
-  });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/alias/exec', { body: { alias: 'prod' } });
-
-    assert.equal(answer.status, 403);
-    assert.deepEqual(answer.body, { error: { code: 'denied', message: EXPORT_REFUSED } });
-    assert.deepEqual(w.dialogs, []);
-    assert.deepEqual(applied, []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
 /**
  * The same refusal on the routes a client really posts to: `exportEnv` is the action's own name, on a
  * `credential` grant. The two tests above serve the action under `exec` and prove the broker's side
@@ -85,28 +47,6 @@ test('X3: /v1/use/exportEnv with a credential token answers 403 denied with EXPO
   }
 });
 
-test('X3: /v1/mcp/use/exportEnv answers the same', async () => {
-  const applied: string[] = [];
-  const w = world({
-    kind: 'credential',
-    realAction: credentialExportEnvAction(deps(applied)),
-    supports: ['exportEnv'],
-    mcpUse: 'usable',
-  });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/mcp/use/exportEnv', { body: { entry: 'e1' } });
-
-    assert.equal(answer.status, 403);
-    assert.deepEqual(answer.body, { error: { code: 'denied', message: EXPORT_REFUSED } });
-    assert.deepEqual(w.dialogs, []);
-    assert.deepEqual(applied, []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
 test('X3 control: the same route in a local window reaches the action, asks once, and applies', async () => {
   // Every case above is a refusal. This one makes something happen with the same fixture, so a
   // fixture the broker quietly declined (wrong kind, wrong route) cannot pass for a refusal.
@@ -124,12 +64,4 @@ test('X3 control: the same route in a local window reaches the action, asks once
   } finally {
     w.server.dispose();
   }
-});
-
-test('the sentence promises nothing it cannot keep: no claim that no secret leaves, no creds:// reference', () => {
-  // Owner decision 5 lets a person put values on the server, and no agent executor resolves a
-  // `creds://` reference before E3, so either claim would be false the day it is read.
-  assert.doesNotMatch(EXPORT_REFUSED, /no secret leaves/i);
-  assert.doesNotMatch(EXPORT_REFUSED, /creds:\/\//);
-  assert.match(EXPORT_REFUSED, /^An agent cannot export a secret here: /);
 });

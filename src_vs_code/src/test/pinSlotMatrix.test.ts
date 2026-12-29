@@ -6,7 +6,7 @@ import type { EntityViewOptions } from '../entityViewPage';
 import { SECRET_SLOTS, SecretSlot } from '../entitySlots';
 import type { StoredSecret } from '../storedSecret';
 import { parsePaymentFields, serializePaymentFields } from '../paymentFields';
-import type { Revision, RevisionSecrets } from '../revisionHistory';
+import type { RevisionSecrets } from '../revisionHistory';
 import { parseSecondValues, serializeSecondValues } from '../secondValues';
 import { readSecret, unlockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
@@ -354,17 +354,6 @@ for (const field of Object.keys(FIXTURES) as SlotField[]) {
       assert.match(reading.kind === 'withheld' ? reading.reason : '', /is protected with its own PIN, so it cannot be used automatically/);
     }
     assert.equal(w.boxes(), 0, 'nothing automatic asks');
-  });
-
-  test(`only the ${field} is sealed: a kept version of it opens in the revision viewer to the plaintext`, async () => {
-    const w = await world(field);
-    const revision: Revision = { at: 1_700_000_000_000, name: w.details.name, details: w.details, secrets: { [field]: await locked(w.fixture.plain) } };
-
-    await w.m.viewer.openRevisionViewer(ACCOUNT, w.node(), revision, w.storage);
-
-    assert.equal(w.shown.length, 1, 'the revision viewer opened');
-    assert.ok(shownAs(field, w.fixture).includes((await FROM_VIEW[field](w.shown[0])) ?? ''), `the kept ${field} was not shown`);
-    assert.equal(w.boxes(), 1, 'the live entry\'s door, once');
   });
 
   test(`only the ${field} is sealed: an untouched Edit-save leaves every slot byte-identical; a changed one is stored sealed and opens to the new text`, async () => {

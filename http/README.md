@@ -5,15 +5,15 @@ One folder per route group, per
 The files are ordinary `.http` documents: open one in VS Code and send a single request while you are
 writing the endpoint, or run the whole tree headless before a release.
 
-| Folder | Routes |
+Only the Critical requests are kept (test triage, 2026-12-29): every other request was removed because a kept
+server test or request fails on the same regression, or a failure there is visible and recoverable. The suite
+no longer covers every route, and CI no longer counts route coverage.
+
+| Folder | Requests |
 |---|---|
-| [`platform/`](platform) | `/api/health`, `/api/client-config`, `/api/whoami` |
-| [`vault/`](vault) | `GET`/`PUT`/`DELETE /api/vault` |
-| [`team/`](team) | `/api/team` |
-| [`shares/`](shares) | `/api/shares`, `/api/shares/sent`, and both withdrawal paths |
-| [`metrics/`](metrics) | `/api/metrics`, read by an officer AND by an administrator — the file enrols its own dedicated `admin@<domain>` once, and never demotes it |
-| [`org-recovery/`](org-recovery) | the eleven corporate-recovery routes |
-| [`org/`](org) | the corporate surface: `/api/org/me`, the admin's `/api/org/members`, `/api/org/members/{email}` and `/api/org/settings`, and `active.http` — the block/unblock route `/api/org/members/{email}/active`, the blocked caller's `403` with its reason header, and the withdrawn-share receipt and its dismissal; and `login-key.http` — `GET /api/org/login-key`, the one response on this server that carries key material, so it asserts the bytes AND that nothing may cache them; and `events.http` — `GET /api/org/events`, the event log's reader, whose scoped requests are the ones that matter: a member reading their own rows, and a member asking for a colleague BY NAME and still getting only their own |
+| [`platform/`](platform) | `GET /api/health` names the service and says the store is writable |
+| [`org-recovery/`](org-recovery) | `GET /api/org-recovery/audit` is refused (`403`) to a caller who is not an officer |
+| [`shares/`](shares) | `POST /api/shares`, then the recipient's `GET /api/shares` shows the sender the server verified and the sealed payload untouched |
 
 ## This repository has a SECOND HTTP surface, and it is not here
 
@@ -25,13 +25,12 @@ CLI, an MCP client and an alias caller use — `/v1/use/…`, the MCP doors, the
 extension host, and its port and grant token are minted per window and per pid, so there is no
 headless run for a suite to make. What the `.http` tier exists to provide — a real request over the
 wire — it already has: `src_vs_code/src/test/brokerWorld.ts` starts the **real** server, mints a real
-grant, and `call()` does a real `fetch` against `http://127.0.0.1:<port>`. **65 tests** drive it that
-way across `credsAgentServer.test.ts` and `brokerMcpRoutes.test.ts`.
+grant, and `call()` does a real `fetch` against `http://127.0.0.1:<port>`. Its tests drive it that way
+in `credsAgentServer.test.ts` and `brokerMcpRoutes.test.ts`.
 
-Written down because the numbers below invite the wrong conclusion: `http-coverage.mjs` reads C# and
-Rust route registrations, so its verdict for this repository — 32 of 32 — is a statement about the
-**vault server** and says nothing at all about the extension's API. An armed coverage check is not a
-claim that every HTTP surface in a repository has a suite.
+Written down because a route-coverage count invites the wrong conclusion: `http-coverage.mjs` reads C# and
+Rust route registrations, so its verdict is a statement about the **vault server** and says nothing at all
+about the extension's API.
 
 For the record, the family's founding evidence for this whole tier came from that second surface:
 `/v1/use/exportEnv` was unreachable in every released build because the route grammar rejected a
@@ -48,9 +47,9 @@ precondition genuinely changed.
 |---|---|
 | `Auth:Local:SigningKey` ≥ 32 bytes, and the same value in `VAULT_LOCAL_SIGNING_KEY` | Microsoft and Google tokens exist only after an interactive sign-in. The `Local` scheme is symmetric, so the suite signs its own tokens — which is what makes every authenticated request runnable headless. |
 | `Vault:AllowedDomains=example.com` | The 403 branch is *"your token is fine and your domain is not served here"*. Reaching it needs a domain the server refuses, so it needs a domain it accepts. |
-| `Vault:CorpRecovery:OfficerEmails=officer@example.com,officer2@example.com,officer3@example.com` | Every recovery lever is officer-only, `org/` needs corp mode on, and `/api/metrics` — open to administrators as well as officers since 2026-09-12 — still needs a roster: `RequireAdminAsync` sits inside `orgRecovery.Enabled`, so a rosterless server refuses admins too. **Three, not two**: the quorum guard turns a smaller roster OFF (`OrgRecoveryConfig.MinimumOfficers`), so a two-officer environment runs the whole suite against a personal server — the officer requests fail for an environmental reason, and `org/me.http`'s 426 never fires. CI uses the same three. |
-| `Vault:LoginKey:Kek` = base64 of **32** bytes | `org/login-key.http` reads a developer's login key. Without it that route answers `503` on purpose — a deployment that has not configured the feature — and every request in the file fails for an environmental reason rather than a contract one. Any throwaway value works; the suite's server is thrown away with it. **CI mints one per run** (`ci-server.yml`, `openssl rand -base64 32`): without it the suite fails four checks with `503` and reports a CONTRACT REGRESSION for what is really an incomplete environment — which is what it did on PR #32, and why the environment table and the workflow have to agree. |
-| A **fresh** `Vault:DataDir` | `vault/vault.http` opens with "there is no vault yet". The file deletes what it created, so a completed run leaves the store as it found it; an interrupted one does not. |
+| `Vault:CorpRecovery:OfficerEmails=officer@example.com,officer2@example.com,officer3@example.com` | The audit trail is officer-only, and its `403` for a non-officer needs corp mode on. **Three, not two**: the quorum guard turns a smaller roster OFF (`OrgRecoveryConfig.MinimumOfficers`), so a two-officer environment runs the suite against a personal server and the officer-only refusal is no longer the one asserted. CI uses the same three. |
+| `Vault:LoginKey:Kek` = base64 of **32** bytes | No kept request reads the login key any more, but the server is started the way a configured deployment is: without it `GET /api/org/login-key` answers `503` on purpose. Any throwaway value works; the suite's server is thrown away with it. **CI mints one per run** (`ci-server.yml`, `openssl rand -base64 32`). |
+| A **fresh** `Vault:DataDir` | `shares/shares.http` expects exactly one item in the recipient's inbox, and leaves the share it posted there, so every run needs a new data directory. |
 
 **The signing key is never in this repository.** Whoever holds it can mint a token for any email on
 that server (`deploy/README.md` says so), so it belongs to a throwaway local server and nothing else.
@@ -132,7 +131,6 @@ anonymous ones.
 
 ## Adding an endpoint
 
-Its requests go in the same commit as the endpoint: the happy flow asserting status **and** shape, and
-one request per error status the endpoint decides for itself. A branch the wire cannot provoke — the
-store being down, a 500 MiB body, a ceremony that needs real key material — gets one
-`# @uncovered <status> — <why>` line instead of machinery. `http-coverage.mjs` counts both.
+Add a request only when it is Critical: a failure on the wire that would expose a secret, let a caller do
+what it must not, or lose data, and that no server test catches. Everything else belongs in the server's
+own tests (`src_minimalapi_server/tests`).

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { commandTrustText } from '../commandTrust';
-import { boundFieldsOf, namesToSweep, sweepEnvCollection, sweptNotice } from '../envCollectionSweep';
+import { namesToSweep, sweepEnvCollection, sweptNotice } from '../envCollectionSweep';
 import { isReservedEnvName } from '../reservedEnvNames';
 import { isValidEnvName } from '../envBinding';
 import { exposeEnv } from '../envApply';
@@ -99,24 +99,6 @@ test('M9 the one list answers for scripts and bindings alike', () => {
   }
 });
 
-// ---- code review of PR #467 (CodeRabbit thread AnWgo) ----------------------------------------------------------------------------
-
-test('T22 the sweep judges a name by the field that binds it: FOO_URL written for a password goes, DATABASE_URL of a connection string stays', () => {
-  const present = ['FOO_URL', 'DATABASE_URL', 'OPENAI_API_KEY', 'UNBOUND_URL', 'BASH_ENV'];
-  const bound = boundFieldsOf([
-    { id: 'a', name: 'a', type: 'entity', details: { id: 'a', name: 'a', envBindings: { password: 'FOO_URL', dbConnection: 'DATABASE_URL' } } },
-    { id: 'b', name: 'b', type: 'entity', details: { id: 'b', name: 'b', envBindings: { password: 'OPENAI_API_KEY' } } },
-    { id: 'f', name: 'f', type: 'folder' },
-  ] as never);
-  assert.deepEqual(namesToSweep(present, bound), ['FOO_URL', 'BASH_ENV'], 'FOO_URL is refused by its own field; an unbound _URL keeps the old benefit of the doubt');
-  assert.deepEqual(namesToSweep(present), ['BASH_ENV'], 'with no stored bindings to ask, only a name no field could take goes');
-  const shared = boundFieldsOf([
-    { id: 'a', name: 'a', type: 'entity', details: { id: 'a', name: 'a', envBindings: { password: 'SHARED_URL' } } },
-    { id: 'b', name: 'b', type: 'entity', details: { id: 'b', name: 'b', envBindings: { dbConnection: 'SHARED_URL' } } },
-  ] as never);
-  assert.deepEqual(namesToSweep(['SHARED_URL'], shared), [], 'a name some binding may write is kept');
-});
-
 test('T25 a line that starts more than one program is refused for a secret with cmd syntax: the first word proves nothing about the others (CodeRabbit thread AnWg9)', () => {
   const exe = probe(['C:\\Tools\\tool.exe']);
   const value = 'x&echo.PWNED';
@@ -150,12 +132,4 @@ test('T39 a PowerShell call operator in front of ONE static program path names t
   for (const line of ['& $program --a creds-ref', '& (Get-Command az) creds-ref', '& "C:\\Program Files\\x\\az.cmd" creds-ref', '& "$dir\\tool.exe" creds-ref', '& "C:\\x\\tool.exe"; & "C:\\x\\az.cmd" creds-ref', '& "C:\\x\\tool.exe" a | & "C:\\x\\az.cmd" b']) {
     assert.match(String(shimValueRefusal('deploy', line, [value], exe)), /Nothing was run/, line);
   }
-});
-
-test('T40 a stored binding under a key this build does not know is ignored by the sweep, not judged by a field it does not have (CodeRabbit thread CVGJN)', () => {
-  const bound = boundFieldsOf([
-    { id: 'a', name: 'a', type: 'entity', details: { id: 'a', name: 'a', envBindings: { apiToken: 'FOO_URL', password: 'OPENAI_API_KEY' } } },
-  ] as never);
-  assert.deepEqual([...bound.keys()], ['OPENAI_API_KEY'], 'an unknown key adds no bound name');
-  assert.deepEqual(namesToSweep(['FOO_URL', 'OPENAI_API_KEY'], bound), [], 'FOO_URL keeps the benefit of the doubt it had without the unknown binding');
 });

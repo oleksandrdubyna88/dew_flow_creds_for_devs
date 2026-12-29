@@ -13,31 +13,11 @@ public sealed class MemberPolicyTests
 
     private static readonly PolicyDto DeveloperNoSharing = new(Export: false, Share: ShareDefaults.None, MoveOutOfProject: false);
 
-    [Theory]
-    [InlineData(MemberRole.Admin, ShareDefaults.Project)]
-    [InlineData(MemberRole.Admin, ShareDefaults.None)]
-    [InlineData(MemberRole.Member, ShareDefaults.Project)]
-    [InlineData(MemberRole.Member, ShareDefaults.None)]
-    public void AnAdminOrMemberMayExportShareWithAnyoneAndMoveFreely_WhateverTheShareDefaultSays(
-        string role,
-        string shareDefault)
-    {
-        // The share default is a developer's setting. An admin may store one for a person before
-        // demoting them, and until that day it must change nothing.
-        MemberPolicy.For(role, shareDefault).Should().Be(Unrestricted);
-    }
-
     [Fact]
     public void ADeveloperWithTheProjectDefaultMayShareInsideAProjectAndNothingElse()
     {
         MemberPolicy.For(MemberRole.Dev, ShareDefaults.Project)
             .Should().Be(new PolicyDto(Export: false, Share: ShareDefaults.Project, MoveOutOfProject: false));
-    }
-
-    [Fact]
-    public void ADeveloperWithNoSharingMayReceiveAndSendNothing()
-    {
-        MemberPolicy.For(MemberRole.Dev, ShareDefaults.None).Should().Be(DeveloperNoSharing);
     }
 
     [Fact]

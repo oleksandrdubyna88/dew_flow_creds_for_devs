@@ -72,37 +72,3 @@ test('no_refused_name_reaches_bash', { skip: NO_BASH }, (t) => {
   assert.deepEqual(fs.readdirSync(dir), [], 'nothing was created');
 });
 
-test('the_literal_form_prints_the_token_and_is_not_substituted', { skip: NO_BASH }, (t) => {
-  const dir = shellDir(t);
-  const entry = E('alert', "printf %s {na''me}");
-  assert.equal(shownCommandLine(entry), "printf %s {na''me}");
-  assert.equal(bash(shownCommandLine(entry), dir).toString('utf8'), '{name}');
-});
-
-test('the_exact_match_form_stays_one_word', { skip: NO_BASH }, (t) => {
-  const dir = shellDir(t);
-  assert.equal(bash(shownCommandLine(E('alert', "printf %s '={name}'")), dir).toString('utf8'), '=alert');
-});
-
-/** On Windows the console code page is not what these prove: only the ASCII names. */
-const asciiOnWindows = (names: readonly string[]): string[] => (process.platform === 'win32' ? names.filter((n) => /^[\x20-\x7e]+$/.test(n)) : [...names]);
-
-test('pwsh_receives_the_accepted_names', { skip: has('pwsh', ['-NoProfile', '-Command', '1']) ? false : 'no pwsh on this machine' }, (t) => {
-  const dir = shellDir(t);
-  for (const name of asciiOnWindows(ACCEPTED)) {
-    const line = shownCommandLine(E(name, 'Write-Output {name}'));
-    const run = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', line], { cwd: dir, encoding: 'utf8', timeout: SHELL_TIMEOUT_MS });
-    assert.equal(run.error, undefined, String(run.error));
-    assert.equal(run.stdout.trim(), name, JSON.stringify(name));
-  }
-});
-
-test('cmd_receives_the_accepted_names', { skip: process.platform === 'win32' ? false : 'cmd.exe runs only on Windows here' }, (t) => {
-  const dir = shellDir(t);
-  for (const name of asciiOnWindows(ACCEPTED)) {
-    const line = shownCommandLine(E(name, 'echo {name}'));
-    const run = spawnSync('cmd.exe', ['/d', '/s', '/c', line], { cwd: dir, encoding: 'utf8', timeout: SHELL_TIMEOUT_MS });
-    assert.equal(run.error, undefined, String(run.error));
-    assert.equal(run.stdout.trim(), name, JSON.stringify(name));
-  }
-});

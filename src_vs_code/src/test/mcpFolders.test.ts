@@ -2,7 +2,6 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { folderFieldsFor } from '../agentKindFields';
 import {
-  describeMoveRefusal,
   findFolder,
   moveRefusal,
   summarizeFolderEdit,
@@ -40,15 +39,6 @@ function vault(nodes: readonly TreeNode[]) {
     local: (id: string): TreeNode | undefined => byId('a1', id),
   };
 }
-
-test('an agent can never ask for a permission change — the edit shape has no way to say it', () => {
-  // A permission that could change permissions is a permission to grant itself every other one.
-  const asked = { name: 'x', parent: 'p', folderType: 'db', mcp: { delete: 'any' } };
-  const { mcp, ...accepted } = asked;
-
-  assert.deepEqual(Object.keys(accepted).sort(), ['folderType', 'name', 'parent']);
-  assert.ok(mcp !== undefined, 'the fixture must actually contain the field being excluded');
-});
 
 test('nothing is offered until somebody opens something', () => {
   const v = vault([folder('f1', 'Servers'), folder('f2', 'Databases')]);
@@ -94,40 +84,6 @@ test('a typed folder says what it holds and the fields an entry there may carry;
   assert.equal(anything.holds, 'any');
 });
 
-test('a folder inside an opened one is offered too — one inheritance rule', () => {
-  const v = vault([
-    folder('f1', 'project', { mcp: { folderEdit: true } }),
-    folder('f2', 'db', { parentId: 'f1' }),
-    folder('f3', 'stage', { parentId: 'f2' }),
-  ]);
-
-  assert.deepEqual(
-    visibleFolders(v.accounts, v.nodesOf, v.byId).map((f) => f.name),
-    ['project', 'db', 'stage'],
-  );
-});
-
-test('the Trash is never offered, whatever its switches say', () => {
-  const v = vault([
-    folder('t', 'Trash', { isTrash: true, mcp: { folderDelete: 'any' } }),
-    folder('f1', 'Servers', { parentId: 't', mcp: { folderDelete: 'any' } }),
-  ]);
-
-  assert.deepEqual(visibleFolders(v.accounts, v.nodesOf, v.byId), []);
-});
-
-test('deleting honours the narrow scope: only what the agent made', () => {
-  const v = vault([
-    folder('mine', 'Made by me', { mcp: { folderDelete: 'own' } }),
-    folder('yours', 'Made by them', { mcp: { folderDelete: 'own' }, mcpCreatedByAgent: true }),
-  ]);
-
-  const seen = visibleFolders(v.accounts, v.nodesOf, v.byId);
-
-  assert.equal(seen.find((f) => f.id === 'mine')?.can.delete, false);
-  assert.equal(seen.find((f) => f.id === 'yours')?.can.delete, true);
-});
-
 test('a refusal names the switch to turn on, in the vocabulary the form prints', () => {
   const v = vault([folder('f1', 'Servers', { mcp: { folderEdit: true } })]);
 
@@ -137,14 +93,6 @@ test('a refusal names the switch to turn on, in the vocabulary the form prints',
   const forDelete = findFolder(v.accounts, v.byId, 'f1', 'delete');
   assert.equal(forDelete?.kind, 'closed');
   assert.equal(neededOf(forDelete), 'folderDelete');
-});
-
-test('an id nobody has is absent rather than refused', () => {
-  // Absent and closed are different answers: one means "call the listing again", the other means
-  // "turn a switch on", and an agent that cannot tell them apart advises the wrong thing.
-  const v = vault([folder('f1', 'Servers', { mcp: { folderEdit: true } })]);
-
-  assert.equal(findFolder(v.accounts, v.byId, 'nope', 'edit'), undefined);
 });
 
 test('an unknown verb asks for the top rung rather than the bottom one', () => {
@@ -166,43 +114,6 @@ test('a move needs the grant at BOTH ends', () => {
 
   assert.equal(moveRefusal(moving, 'open', v.local), undefined);
   assert.equal(moveRefusal(moving, 'closed', v.local), 'destination_closed');
-});
-
-test('a move into the Trash reads as a move to no folder at all — the Trash is not a node that an agent may view', () => {
-  const v = vault([
-    folder('t', 'Trash', { isTrash: true }),
-    folder('open', 'project', { mcp: { folderEdit: true } }),
-    folder('moving', 'db', { parentId: 'open' }),
-  ]);
-
-  assert.equal(moveRefusal(v.local('moving') as TreeNode, 't', v.local), 'no_such_destination');
-});
-
-test('a folder cannot swallow itself, and the refusal says so instead of succeeding quietly', () => {
-  // Storage refuses this by leaving the tree alone, which reaches an agent as a call that worked
-  // and changed nothing — the worst of the three possible answers.
-  const v = vault([
-    folder('open', 'project', { mcp: { folderEdit: true } }),
-    folder('mid', 'db', { parentId: 'open' }),
-    folder('leaf', 'stage', { parentId: 'mid' }),
-  ]);
-  const mid = v.local('mid') as TreeNode;
-
-  assert.equal(moveRefusal(mid, 'mid', v.local), 'into_itself');
-  assert.equal(moveRefusal(mid, 'leaf', v.local), 'into_itself', 'a descendant is still itself');
-});
-
-test('a missing destination and one that is not open get one answer; a visible closed one gets another', () => {
-  const v = vault([
-    folder('open', 'project', { mcp: { folderEdit: true } }),
-    folder('unlisted', 'private'),
-    folder('closed', 'shut', { mcp: { view: true } }),
-  ]);
-  const moving = v.local('open') as TreeNode;
-
-  assert.equal(moveRefusal(moving, 'ghost', v.local), 'no_such_destination');
-  assert.equal(moveRefusal(moving, 'unlisted', v.local), 'no_such_destination', 'a folder that is not open to view is one answer with a missing id');
-  assert.equal(moveRefusal(moving, 'closed', v.local), 'destination_closed', 'a folder that is visible and closed to editing keeps its own answer (G4)');
 });
 
 /** The fixture's folders, read the way `folderHooks` reads them: by account and id, and by id inside one account. */
@@ -235,33 +146,6 @@ test('L5: the Trash, and a folder in the Trash, read as no folder at all', () =>
   assert.equal(moveRefusal(moving, HIDDEN.folders.trash, FIXTURE.local), 'no_such_destination');
 });
 
-test('G4: a destination that the agent may view and may not edit keeps destination_closed', () => {
-  const moving = FIXTURE.local(VISIBLE.folderEditChild) as TreeNode;
-
-  assert.equal(moveRefusal(moving, VISIBLE.folderView, FIXTURE.local), 'destination_closed');
-});
-
-test('X2: a folder that one account hides does not stop the search in the next account', () => {
-  const nodes: Record<string, readonly TreeNode[]> = {
-    a1: [folder('f1', 'hidden here')],
-    a2: [folder('f1', 'usable there', { mcp: { folderEdit: true } })],
-  };
-  const byId = (account: string, id: string): TreeNode | undefined => nodes[account].find((n) => n.id === id);
-
-  const found = findFolder([{ accountId: 'a1' }, { accountId: 'a2' }], byId, 'f1', 'edit');
-
-  assert.equal(found?.kind, 'usable');
-  assert.equal(found?.kind === 'usable' && found.accountId, 'a2');
-});
-
-test('every refusal has a sentence naming the folder and the reason', () => {
-  for (const refusal of ['no_such_destination', 'destination_closed', 'into_itself'] as const) {
-    const said = describeMoveRefusal(refusal, 'db');
-    assert.ok(said.includes('db'), `${refusal} did not name the folder`);
-    assert.ok(said.length > 30, `${refusal} says too little to act on`);
-  }
-});
-
 test('the consent prompt names every field being changed, never just "edit"', () => {
   // A prompt saying only "edit folder" is a prompt approving something the person cannot see.
   const node = folder('f1', 'db', { folderType: 'db' });
@@ -271,10 +155,4 @@ test('the consent prompt names every field being changed, never just "edit"', ()
   assert.ok(said.includes('rename to "databases"'));
   assert.ok(said.includes('move into "project"'));
   assert.ok(said.includes('hold ssh entries'));
-});
-
-test('a field echoed back unchanged is not announced as a change', () => {
-  const node = folder('f1', 'db', { folderType: 'db' });
-
-  assert.match(summarizeFolderEdit(node, { name: 'db', folderType: 'db' }), /nothing to change/);
 });

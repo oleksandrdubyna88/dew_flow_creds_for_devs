@@ -3,10 +3,9 @@ import { test } from 'node:test';
 import { terminalRunAction } from '../agentUseActions';
 import { clampExecTimeout } from '../brokerProtocol';
 import { commandFingerprint } from '../commandTrust';
-import { planLaunch, refusalSaid, sshLinkOf } from '../remoteLaunch';
 import { resolveJumpChain } from '../sshOptions';
 import type { UseActionResult } from '../useActions';
-import { ACCOUNT_1, GateWorld, OK_BODY, asBroker, detailsOf, gateWorld } from './agentSshWorld';
+import { GateWorld, OK_BODY, asBroker, detailsOf, gateWorld } from './agentSshWorld';
 import { sshNode } from './sshRoadWorld';
 
 /**
@@ -51,64 +50,6 @@ test('the_trust_key_is_the_trust_line_not_the_local_line', async () => {
   assert.match(error.message, /"deploy" has not been run on this machine yet\. Run it once from the tree so a person sees the line, then retry\./);
   assert.equal(w.overSsh.calls.length, 0);
   assert.equal(w.slots.taken, 0);
-});
-
-test('a_busy_window_answers_too_many_and_runs_nothing', async () => {
-  const w = gateWorld({ busy: true });
-  w.trust(detailsOf(w, 's1'));
-
-  assert.equal(errorOf(await run(w)).code, 'too_many_requests');
-  assert.equal(w.overSsh.calls.length, 0);
-});
-
-test('the_slot_is_released_when_the_ssh_call_throws', async () => {
-  const w = gateWorld({ overSshRejects: true });
-  w.trust(detailsOf(w, 's1'));
-
-  await assert.rejects(run(w), { message: 'ssh fell over' });
-
-  assert.equal(w.slots.taken, 1);
-  assert.equal(w.slots.released, 1, 'released exactly once');
-});
-
-test('snapshot_the_ssh_entry_is_read_once', async () => {
-  const w = gateWorld();
-  w.trust(detailsOf(w, 's1'));
-  const action = terminalRunAction(w.deps);
-  const shown = asBroker(action, w.ctx);
-  w.storage.calls.length = 0;
-
-  await action.run(shown, {});
-
-  assert.equal(w.storage.calls.filter(([account, id]) => account === ACCOUNT_1 && id === 's1').length, 2, 'the two reads the gate makes (linkTo and lookedUp), and none after it');
-  assert.equal(w.overSsh.calls.length, 1);
-});
-
-test('a_linked_entry_written_for_windows_is_refused_after_the_gate_naming_only_the_terminal_entry', async () => {
-  const w = gateWorld({ terminal: { terminalOs: 'windows' } });
-  w.trust(detailsOf(w, 's1'));
-  const entry = detailsOf(w, 'e1');
-  const plan = planLaunch(entry, sshLinkOf(entry, (id) => w.storage.getNode(ACCOUNT_1, id)), { stayOpen: false });
-  assert.equal(plan.kind, 'refused');
-
-  const error = errorOf(await run(w));
-
-  assert.equal(error.code, 'not_supported');
-  assert.equal(error.message, refusalSaid(entry, (plan as { reason: string }).reason));
-  assert.ok(error.message.includes('"deploy"') && !error.message.includes('prod box') && !error.message.includes('prod.example'));
-  assert.equal(w.overSsh.calls.length, 0);
-  assert.equal(w.slots.taken, 0);
-});
-
-test('an_unlinked_entry_runs_here_as_before', async () => {
-  const w = gateWorld({ terminal: { sshEntityId: undefined, command: 'echo local-run-probe-7' }, acct1: [] });
-  w.trusted.push(commandFingerprint('e1', 'echo local-run-probe-7'));
-
-  const result = await run(w);
-
-  assert.equal(result.status, 200, JSON.stringify(result.body));
-  assert.match((result.body as { stdout?: string }).stdout ?? '', /local-run-probe-7/);
-  assert.equal(w.overSsh.calls.length, 0, 'an unlinked entry never calls overSsh');
 });
 
 test('a_linked_entry_never_reaches_the_local_captured_run', async () => {

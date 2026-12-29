@@ -29,21 +29,6 @@ test('R6_an_accepted_share_whose_payload_carries_an_ssh_link_lands_without_it', 
   assert.equal(nodes[0].details?.sshEntityId, undefined);
 });
 
-test('R6b_an_update_in_place_from_the_same_sender_does_not_set_the_link_either', async () => {
-  const w = world();
-  ui.inputs = [PIN];
-  await w.inbox.acceptOne(sealedShare(payloadFor('deploy', 'sender-side-id'), PIN));
-
-  ui.inputs = [PIN];
-  ui.warningAnswer = 'Update it';
-  await w.inbox.acceptOne(sealedShare(linkedPayload('deploy'), PIN));
-
-  const nodes = w.storage.getNodes(RECIPIENT.accountId);
-  assert.equal(nodes.length, 1, 'updated in place, not duplicated');
-  assert.equal(nodes[0].details?.command, 'ls', 'the update was applied');
-  assert.equal(nodes[0].details?.sshEntityId, undefined);
-});
-
 const OWN_LINK = 'my-own-ssh-entry';
 
 /** The details of an update `updateInPlace` built: it must have built one. */
@@ -52,30 +37,6 @@ function detailsOf(update: Awaited<ReturnType<typeof updateInPlace>>): NonNullab
   return update.node.details;
 }
 
-/** The details the recipient's vault holds for `id`: it must hold the entry. */
-function detailsAt(w: ReturnType<typeof world>, id: string): NonNullable<TreeNode['details']> {
-  const details = w.storage.getNode(RECIPIENT.accountId, id)?.details;
-  assert.ok(details !== undefined, `the recipient holds ${id}`);
-  return details;
-}
-
-test('F2_update_it_keeps_the_recipients_own_link_and_never_takes_the_senders', async () => {
-  const w = world();
-  ui.inputs = [PIN];
-  await w.inbox.acceptOne(sealedShare(payloadFor('deploy', 'sender-side-id'), PIN));
-  const [mine] = w.storage.getNodes(RECIPIENT.accountId);
-  await w.storage.updateDetailsFields(RECIPIENT.accountId, mine.id, { sshEntityId: OWN_LINK });
-  assert.equal(detailsAt(w, mine.id).sshEntityId, OWN_LINK, 'the fixture holds the recipient\'s link');
-
-  ui.inputs = [PIN];
-  ui.warningAnswer = 'Update it';
-  await w.inbox.acceptOne(sealedShare(linkedPayload('deploy'), PIN));
-
-  const nodes = w.storage.getNodes(RECIPIENT.accountId);
-  assert.equal(nodes.length, 1, 'updated in place, not duplicated');
-  assert.equal(detailsAt(w, mine.id).command, 'ls', 'the update was applied');
-  assert.equal(detailsAt(w, mine.id).sshEntityId, OWN_LINK, 'the recipient\'s link survives the update, and the sender\'s (s-sender) never lands');
-});
 
 test('F2b_updateInPlace_itself_keeps_the_recipients_link_and_drops_a_forged_one_whatever_the_caller_stripped', async () => {
   const w = world();

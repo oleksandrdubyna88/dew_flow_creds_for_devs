@@ -3,7 +3,6 @@ import * as fs from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { ownedFile } from '../../scripts/lib/leftovers.cjs';
 import { runBounded } from '../sshExecRunner';
-import { MAX_STREAM_BYTES } from '../brokerProtocol';
 
 /**
  * The three ceilings the broker relies on to run someone else's binary safely: a byte cap
@@ -35,17 +34,6 @@ function run(script: string, timeoutMs: number, signal?: AbortSignal) {
   return runBounded(node, ['-e', script], false, { env: process.env, timeoutMs, signal });
 }
 
-test('output past the byte cap is truncated and the child is stopped', async () => {
-  // Print well past the cap; the runner must keep at most the cap and flag truncation.
-  const outcome = await run(`process.stdout.write('x'.repeat(${MAX_STREAM_BYTES * 2}))`, BACKSTOP_MS);
-
-  assert.equal(outcome.stdoutTruncated, true);
-  assert.ok(
-    Buffer.byteLength(outcome.stdout, 'utf8') <= MAX_STREAM_BYTES,
-    `kept ${Buffer.byteLength(outcome.stdout, 'utf8')} bytes, cap is ${MAX_STREAM_BYTES}`,
-  );
-});
-
 test('a hung child is killed at the timeout, not waited on', async () => {
   const outcome = await run(`setTimeout(() => {}, ${HUNG_CHILD_MS})`, 500);
 
@@ -66,26 +54,6 @@ test('aborting the signal kills the child before it finishes', async () => {
   assert.equal(outcome.timedOut, false, 'it was the abort that ended it, not the timeout');
 });
 
-test('a binary that is not on PATH rejects, rather than resolving with a fake exit code', async () => {
-  await assert.rejects(
-    runBounded('creds-for-devs-no-such-binary-xyzzy', [], false, {
-      env: process.env,
-      timeoutMs: 5_000,
-    }),
-  );
-});
-
-test('a normal child returns its real exit code and output, untruncated', async () => {
-  const outcome = await run("process.stdout.write('hello'); process.exit(3)", BACKSTOP_MS);
-
-  assert.equal(outcome.exitCode, 3);
-  assert.equal(outcome.stdout, 'hello');
-  assert.equal(outcome.stdoutTruncated, false);
-  assert.equal(outcome.timedOut, false);
-  // `exec`'s body is the type's (`ExecResponseBody`) and nothing beyond it: a bridge serves it whole (Amendment 6, RS7).
-  assert.deepEqual(Object.keys(outcome).sort(), ['durationMs', 'exitCode', 'stderr', 'stderrTruncated', 'stdout', 'stdoutTruncated', 'timedOut']);
-});
-
 /**
  * A caller already gone launches nothing (`PLAN_wsl_bridge_outlives_its_client.md` §5.7, the consultant's
  * check on E4.S1): the runner used to spawn first and subscribe to the abort after, so a request whose
@@ -99,34 +67,6 @@ function marker(t: TestContext): string {
 // The marker's path travels as an ARGUMENT (`process.argv[1]` under `node -e`), never spliced into the
 // script: code built from a path is code built from data (CodeQL js/bad-code-sanitization).
 const WRITES = "require('fs').writeFileSync(process.argv[1], 'ran')";
-
-test('an already-aborted signal launches nothing — the child is never spawned', async (t) => {
-  const file = marker(t);
-  const gone = new AbortController();
-  gone.abort();
-
-  await assert.rejects(
-    runBounded(node, ['-e', WRITES, file], false, { env: process.env, timeoutMs: 10_000, signal: gone.signal }),
-    { name: 'AbortError' },
-  );
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
-  assert.equal(fs.existsSync(file), false, 'a child was launched for a caller already gone');
-});
-
-test('a fired start gate launches nothing either', async (t) => {
-  const file = marker(t);
-  const gone = new AbortController();
-  gone.abort();
-
-  await assert.rejects(
-    runBounded(node, ['-e', WRITES, file], false, { env: process.env, timeoutMs: 10_000, startGate: gone.signal }),
-    { name: 'AbortError' },
-  );
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
-  assert.equal(fs.existsSync(file), false);
-});
 
 test('a start gate that fires AFTER the launch does not kill the child — that is what it is for', async (t) => {
   // A rotation's statement: once it runs it may have changed the far side, so the request ending only

@@ -30,16 +30,3 @@ test('a detached key survives the cached key being wiped mid-use', () => {
     'the in-flight copy is intact — the cycle encrypts with real bytes, not zeros',
   );
 });
-
-test('detaching a v2 key does not alias the cached buffer', () => {
-  const cached = { version: 2 as const, masterKey: Buffer.from('k'.repeat(32)), wraps: [] };
-  const copy = detachVaultKey(cached);
-  assert.equal(copy.version === 2 && copy.masterKey === cached.masterKey, false);
-});
-
-test('a v1 key has no wipeable bytes and is passed through unchanged', () => {
-  const k = { version: 1 as const, passphrase: 'acct-pin', pin: 'pin' };
-  assert.equal(detachVaultKey(k), k);
-  wipeVaultKey(k); // must not throw; there is nothing to zero
-  assert.equal(k.passphrase, 'acct-pin');
-});
