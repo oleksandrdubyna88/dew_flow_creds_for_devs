@@ -66,7 +66,7 @@ test('an image is stored over one ssh: the command is a constant, the image is o
   const { argv, input = '' } = w.runs[0];
   assert.equal(argv[argv.length - 1], '/bin/sh');
   assert.ok(!argv.includes('-A') && !argv.some((word) => word.includes(DATA.slice(0, 40))), argv.join(' '));
-  assert.ok(!input.includes('work') && !input.includes('prod.example.com'), 'no text of the caller is in the script but the checked format and the base64');
+  assert.ok(!input.includes(BODY.session) && !input.includes(BODY.destination), 'no text of the caller is in the script but the checked format and the base64');
 });
 
 test('a host that echoes the image back leaks it into neither the answer nor a journal note, and its words are not passed on', async () => {
