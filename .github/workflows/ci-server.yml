@@ -32,10 +32,41 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # release.yml (at a tag) and nightly.yml call this file; neither publishes before it passed (#501).
+  workflow_call:
+    inputs:
+      # A caller gets a FULL run unless it asks otherwise, so a future caller on another event never gets the fast checks by accident.
+      full:
+        description: 'run every suite'
+        type: boolean
+        required: false
+        default: true
 
+# FAST OR FULL (owner 2026-12-29, #501): pull requests run no test suite; every suite runs before a store release.
+#
+# FAST (a pull request, a push to main): `build · test` checks formatting and builds the solution with every warning an error;
+# `compose · scripts` validates the compose stack and shell-checks the operator scripts; `workflows · actionlint` lints every
+# workflow. `http · contract suite` is SKIPPED, which a required check counts as passing.
+#
+# FULL adds the server's unit suite, the backup-archive harness, the contract suite, the restore-archive harness and the nginx
+# renders. Chosen exactly as in ci-clients.yml (read the note there): `inputs.full` true (a call: release.yml, nightly.yml), a manual
+# run, a tag ref, or a release-please pull request by its author, repository and branch. One expression, used again by anchor
+# (`*full`) in a job-level `if:`; in a step it is the STRING 'true' or 'false', so read it as `env.FULL == 'true'`.
+env:
+  FULL: &full >-
+    ${{ inputs.full == true
+        || github.event_name == 'workflow_dispatch'
+        || startsWith(github.ref, 'refs/tags/')
+        || (github.event_name == 'pull_request'
+            && github.event.pull_request.user.login == 'dew-flow-release-please[bot]'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && startsWith(github.head_ref, 'release-please--branches--main--components--')) }}
+
+# Only a pull request or a push to a branch is superseded by a newer one; a manual run and a call are never cancelled.
+# `github.workflow` is the CALLER's name in a call, so a release's or a nightly's suites never share a group with an ordinary run.
 concurrency:
-  group: ci-server-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-server-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 permissions:
   contents: read
@@ -77,6 +108,7 @@ jobs:
       # would abort — never use it.
       # No `.exe` suffix on Linux; the same binary is CredVaultServer.Tests.exe locally.
       - name: Test
+        if: env.FULL == 'true'
         run: ./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests
 
       # The tier the unit suite cannot reach: the archive verbs run as a PROGRAM. Seal a tree,
@@ -89,6 +121,7 @@ jobs:
       # It lives in THIS pipeline, on the server's own path filter, because it is the server's flow:
       # a server-only change must be what re-runs it. Node 22, set up above.
       - name: Integration test (backup archive through the server binary)
+        if: env.FULL == 'true'
         run: node src_minimalapi_server/scripts/backup-archive-itest.cjs
 
   # The tier neither the unit tests nor the compose validation can reach: real requests over the
@@ -96,8 +129,11 @@ jobs:
   # shape. Its first run found a 500 that 164 green tests could not see, because every envelope
   # they build happens to send the optional field a client may omit.
   # See http/README.md.
+  #
+  # FULL only (#501): the whole job is a test suite. Skipped in a fast run, which the required check counts as passing.
   contract:
     name: http · contract suite
+    if: *full
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -259,10 +295,13 @@ jobs:
           $SHELLCHECK -x .github/scripts/start-server-and-wait.sh
           # #471: the monotonic clock helper that start-server-and-wait.sh reads elapsed time from.
           $SHELLCHECK -x .github/scripts/lib/clock.sh
+          # #501: what the nightly full run counts as waiting.
+          $SHELLCHECK .github/scripts/nightly-waiting.sh
           # E2.4.S1: the bash helper and the kept part of its self-test. -x follows the one `source` of the self-test.
           $SHELLCHECK -x .github/scripts/lib/owned.sh .github/scripts/lib/owned.test.lib.sh .github/scripts/lib/owned.test.exit.sh
 
       - name: Drive restore-archive.sh as a program
+        if: env.FULL == 'true'
         run: |
           # Shellcheck reads it; this RUNS it, with docker shimmed. The design of that script is its
           # ORDER — verify before stopping, refuse before moving, roll back past the point of no
@@ -283,6 +322,7 @@ jobs:
           exit "$code"
 
       - name: Render the nginx config in every TLS mode and count the once-only directives
+        if: env.FULL == 'true'
         run: |
           # Runs the real entrypoint.sh against a private folder, with and without a certificate. A
           # block written twice (the real_ip block, once by the entrypoint and once by the TLS
@@ -301,6 +341,7 @@ jobs:
           exit "$code"
 
       - name: nginx itself accepts the config the entrypoint renders
+        if: env.FULL == 'true'
         run: |
           # The count above is a proxy; the parser is the authority. This runs the shipped entrypoint
           # inside the SAME image the stack pins (deploy/docker-compose.yml) in each TLS mode, with a

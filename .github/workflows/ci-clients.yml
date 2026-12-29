@@ -35,29 +35,69 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # release.yml (at a tag) and nightly.yml call this file; neither publishes before it passed (#501).
+  workflow_call:
+    inputs:
+      # A caller gets a FULL run unless it asks otherwise, so a future caller on another event never gets the fast checks by accident.
+      full:
+        description: 'run every suite'
+        type: boolean
+        required: false
+        default: true
 
+# FAST OR FULL (owner 2026-12-29, #501): pull requests run no test suite; every suite runs before a store release.
+#
+# FAST (a pull request, a push to main): the Linux leg builds the four test projects, and with them the code they reference, with every
+# warning an error (Directory.Build.props). No suite, no smoke, no macOS or Windows runner.
+#
+# FULL: all three legs run the shell self-test, the creds-mcp smoke and the four suites. Chosen by exactly these:
+#   - `inputs.full` true: a call (workflow_call) from release.yml or nightly.yml, true by default. A called workflow sees the CALLER's
+#     event name, so the expression never asks for `workflow_call`; on push and pull_request `inputs.full` is null;
+#   - a manual run (workflow_dispatch);
+#   - a tag ref;
+#   - a release-please pull request: opened by the release app (the pull request's AUTHOR, never `github.actor`, so a person pushing
+#     to that branch keeps it FULL), from this repository, on its release branch. All three are asked so that a fork or a person
+#     cannot buy the full run by naming a branch like the release branch.
+# The expression is written ONCE, here, and used again by anchor (`*full`) in the job-level `if:` of the FULL-only legs, which cannot
+# read `env`. In a step it is the STRING 'true' or 'false': read it as `env.FULL == 'true'`, never as a bare `env.FULL`.
+env:
+  FULL: &full >-
+    ${{ inputs.full == true
+        || github.event_name == 'workflow_dispatch'
+        || startsWith(github.ref, 'refs/tags/')
+        || (github.event_name == 'pull_request'
+            && github.event.pull_request.user.login == 'dew-flow-release-please[bot]'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && startsWith(github.head_ref, 'release-please--branches--main--components--')) }}
+
+# Only a pull request or a push to a branch is superseded by a newer one. A manual run and a call are never cancelled: a fast
+# push to main must not cancel a full run. `github.workflow` is the CALLER's name in a call, so a release's or a nightly's suites
+# never share a group with an ordinary run.
 concurrency:
-  group: ci-clients-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-clients-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 permissions:
   contents: read
 
+# THREE JOBS, NOT A MATRIX. A matrix job skipped by a job-level `if:` reports ONE check whose name keeps the unexpanded
+# `${{ matrix.os }}`, so the required "clients · build · test (macos-latest)" would never report and every pull request would wait
+# for it. Three literal names share one list of steps through a YAML anchor (`&client_steps`), so a step is still written once.
+#
+# The required names did not change (#501): "clients · build · test (macos-latest)" is the macOS leg itself, skipped in a fast run
+# (a skipped required check counts as passing); "clients · build · test (ubuntu-latest)" is the VERDICT at the end, over all three
+# legs, so a red Windows leg blocks a release-please pull request without a branch-protection change.
 jobs:
-  build-test:
-    name: clients · build · test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: clients · linux · build · test
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    defaults:
+    defaults: &client_defaults
       run:
         # bash on every leg, so one `run:` line serves three operating systems; the executables are the
         # same four, with the `.exe` the release workflow already spells.
         shell: bash
-    steps:
+    steps: &client_steps
       # This job builds and RUNS code from a pull request, so the checkout must not leave the
       # token behind in the local git config where that code could reach it. `contents: read` bounds
       # what the token can do; `persist-credentials: false` means the code never meets it at all.
@@ -80,6 +120,7 @@ jobs:
       # of its self-test: the traps, the exit chain, the signals and the removal - the cases that prove the helper never
       # removes a folder this run did not make (owned.test.lib.sh is its harness).
       - name: Self-test the shell helper
+        if: env.FULL == 'true'
         run: |
           if [ "$RUNNER_OS" = macOS ]; then /bin/bash .github/scripts/lib/owned.test.exit.sh; else bash .github/scripts/lib/owned.test.exit.sh; fi
       # The three test projects are built by name: the solution file does not carry all of them, and
@@ -96,23 +137,76 @@ jobs:
           dotnet build src_broker_client/tests/BrokerClient.Tests.csproj -c Release
           dotnet build src_service_defaults/tests/CredsForDevs.ServiceDefaults.Tests.csproj -c Release
       # The release smoke, on the `creds-mcp` this job just built (a dependency of its test project), on all three
-      # operating systems — so the script's Linux and macOS branches run on every pull request rather than for
-      # the first time on a tag, mid-matrix (own review of E5).
+      # operating systems — so the script's Linux and macOS branches run in every full run (a release pull request,
+      # the tag's own suites, the nightly) rather than for the first time on a tag, mid-matrix (own review of E5).
       - name: Smoke the built creds-mcp with the release script
+        if: env.FULL == 'true'
         run: .github/scripts/mcp-listen-smoke.sh ./src_mcp/src/bin/Release/net10.0/creds-mcp${{ runner.os == 'Windows' && '.exe' || '' }}
       # E2.3, macOS only: the Darwin half of the test-leftovers helper (its own `lstat` layout, `renamex_np`, the `kill` probe) is
       # proved by nothing on Linux or Windows; the Leftovers namespace runs first, through the test EXECUTABLE and never `dotnet test`.
       - name: Leftovers
-        if: runner.os == 'macOS'
+        if: env.FULL == 'true' && runner.os == 'macOS'
         run: ./src_service_defaults/tests/bin/Release/net10.0/CredsForDevs.ServiceDefaults.Tests --filter-namespace "CredsForDevs.Tests.Leftovers"
       # xUnit v3 on Microsoft Testing Platform: each test project is its own runner executable, and
       # `dotnet test` has no VSTest host here — it would abort with a tooling error, not a test result.
       # The executable is named by <AssemblyName>, which for the broker client is CredsBroker.Tests.
       - name: Test the CLI
+        if: env.FULL == 'true'
         run: ./src_cli/tests/bin/Release/net10.0/CredsCli.Tests${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Test the MCP server
+        if: env.FULL == 'true'
         run: ./src_mcp/tests/bin/Release/net10.0/CredsMcp.Tests${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Test the broker client
+        if: env.FULL == 'true'
         run: ./src_broker_client/tests/bin/Release/net10.0/CredsBroker.Tests${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Test the shared logging
+        if: env.FULL == 'true'
         run: ./src_service_defaults/tests/bin/Release/net10.0/CredsForDevs.ServiceDefaults.Tests${{ runner.os == 'Windows' && '.exe' || '' }}
+
+  # FULL only: skipped in a fast run, which a required check counts as passing. The same steps as the Linux leg (the anchor).
+  macos:
+    name: clients · build · test (macos-latest)
+    if: *full
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults: *client_defaults
+    steps: *client_steps
+
+  # FULL only, and not a required check by itself: the verdict below makes it one in a full run. Its old flake (the sweeps
+  # self-test T13-T15, 2026-11) went with the sweeps script; the shell helper's kept self-test is owned.test.exit.sh.
+  windows:
+    name: clients · build · test (windows-latest)
+    if: *full
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: *client_defaults
+    steps: *client_steps
+
+  # THE REQUIRED "clients · build · test (ubuntu-latest)" (#501): the verdict over all three legs. Fail-closed: anything but success
+  # is red, except a SKIP of a FULL-only leg in a fast run. `always()`, never `!cancelled()`: a required check that is SKIPPED counts
+  # as passing, so a cancelled run must report a failure here, not a skip. .github/scripts/release-gate.test.mjs fails when `needs`
+  # misses a job of this file or FULL_ONLY is not exactly the jobs with `if: *full`.
+  verdict:
+    name: clients · build · test (ubuntu-latest)
+    if: always()
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every leg that had to run passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          FULL_ONLY: '["macos", "windows"]'
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$NEEDS" | jq -r --arg full "$FULL" --argjson fullOnly "$FULL_ONLY" '
+            to_entries[]
+            | select(.value.result != "success"
+                     and (.value.result != "skipped" or $full == "true" or ((.key | IN($fullOnly[])) | not)))
+            | "\(.key) (\(.value.result))"')
+          if [ -n "$bad" ]; then
+            echo "::error title=not every leg passed::$(echo "$bad" | paste -sd ',' - | sed 's/,/, /g') (full run: $FULL); open that job in this run"
+            exit 1
+          fi
+          echo "every leg that had to run passed (full run: $FULL)"
