@@ -43,17 +43,18 @@ Three things worth knowing:
   package of THIS run. *Re-run all jobs* builds a new `.vsix`; for a version that is already
   published that run is red at the gallery gate, and that is correct.
 
-`workflow_dispatch` → *release* → `extension` **on a branch** is a **dry run**. It builds, tests, packages
-and checks that the publish credential authenticates (`vsce verify-pat`), and it **publishes
-nothing**: the publish step's guard reads the ref, and a branch ref is not an `extension-v*` tag. The
+`workflow_dispatch` → *release* → `extension` **on `main`** is a **dry run**. It builds, tests, packages
+and checks that the publish credential is accepted (the token exchange on the path `oidc`, `vsce
+verify-pat` on the path `pat`, nothing on the path `manual`), and it **publishes nothing**: only a
+*pushed* `extension-v*` tag publishes, and only a pushed tag makes the GitHub release public. The
 environment `marketplace` admits `main` and the tags `extension-v*` only, so a dispatch from any other
-branch is refused before a step runs. The dry run skips the version check against a tag and the GitHub
-release.
+branch is refused before a step runs.
 
-**Never dispatch on a tag.** A dispatch whose ref is an `extension-v*` tag passes the same ref-only
-guard and can publish that tagged version. (An event-aware guard is proposed; until it
-lands, this is a rule for people.) A repair is
-*Re-run failed jobs* on the tag's run, never a new dispatch.
+**Never dispatch on a tag.** GitHub then runs the workflow file of that tag. In a tag older
+than this rule (all up to `extension-v1.29.0`, and any newer one without the output `releases` in
+`release.yml`) that file checks the ref only, so a dispatch there can publish the tagged version and make
+its GitHub release public. A repair is *Re-run failed jobs* on the tag's run, never a new dispatch:
+a re-run keeps the event of the push.
 
 At the end of a dry run the gallery gate prints what the gallery serves for the manifest's version. Its
 output begins with "report only: this run published nothing". The manifest's version is usually
@@ -72,23 +73,64 @@ took.
 
 | `MARKETPLACE_AUTH` | Path |
 |---|---|
-| unset, or `pat` | The stored PAT (below). |
+| `oidc` | **Trusted publishing** (below). No stored credential. |
+| unset, or `pat` | The stored PAT, the dated rollback (below). |
 | `manual` | **Break-glass.** You uploaded this run's `.vsix` by hand; the job uploads nothing, and the gallery gate checks the gallery serves the artifact of this run. |
-| `entra` | Not built yet: the job is red. |
 | anything else | Red, listing the accepted values. |
 
 ```bash
 gh variable set MARKETPLACE_AUTH --env marketplace --body manual -R <owner>/<repo>
 ```
 
+### Trusted publishing: the path `oidc`
+
+The job asks GitHub for its OIDC token, and vsce exchanges it at the Marketplace for a credential that
+lives 15 minutes. Nothing is stored in GitHub. The Marketplace accepts the token because the publisher
+has a **policy** that names this repository, its workflow and its environment.
+
+**Make the policy, once.** Sign in at
+<https://marketplace.visualstudio.com/manage/publishers/remsoftdev> → *Trusted Publishing* → *Create*:
+
+| Field | Value |
+|---|---|
+| Policy name | `creds-for-devs release` (free text) |
+| Repository owner | `oleksandrdubyna88` |
+| Repository | `dew_flow_creds_for_devs` |
+| Workflow | `release.yml` (the file name only) |
+| Environment | `marketplace` — never leave it empty: other jobs of `release.yml` can get an OIDC token too, and this field keeps them out |
+
+These fields come from Microsoft's guide; nobody has checked them against the form yet.
+
+**Go over to it.** Check first that the PAT still works, so that there is a way back: dispatch *release*
+with `target: extension` on `main` while the switch is unset. Then:
+
+```bash
+gh variable set MARKETPLACE_AUTH --env marketplace --body oidc -R <owner>/<repo>
+gh workflow run release.yml --ref main -f target=extension -R <owner>/<repo>
+```
+
+The dry run must show the path `oidc` and *"The token exchange passed. Nothing was published."* If it is
+red, go back and compare the policy with the table. A green dry run proves the policy, not the right to
+upload: the first real release proves that.
+
+**Go back.** The variable belongs to the environment, so `--env marketplace` is needed: a repository
+variable of the same name changes nothing while the environment has one.
+
+```bash
+gh variable set MARKETPLACE_AUTH --env marketplace --body pat -R <owner>/<repo>
+```
+
+**Take the access away.** The switch only chooses the path. While the policy exists, the job
+`extension-marketplace` can get a Marketplace credential on every path. To stop that at once, delete the
+policy on the publisher's page.
+
 ### The stored PAT: the dated rollback
 
 `VSCE_PAT` — a Personal Access Token from **dev.azure.com** (not GitHub), scoped
 *Marketplace → Manage* (see "Get a Personal Access Token" below for which organisation) — is the one
-long-lived credential, and the publish path until the Entra path replaces it. It is a **dated
-rollback**, not the plan: Azure DevOps ends *global* PATs. Microsoft's announcement says 2027-01-27,
-and the VS Code publishing guide still says 2026-12-01, so assume that the stored PAT can stop on any
-day. Each publish on this path prints a warning to that effect.
+long-lived credential, and the publish path until the switch says `oidc`. It is a **dated
+rollback**, not the plan. Azure DevOps ends *global* PATs on 2027-01-27; the stored token is not a global
+one (below), so that date does not stop it. Each publish on this path prints a warning.
 
 ```bash
 gh secret set VSCE_PAT --repo <owner>/<repo>
@@ -96,8 +138,9 @@ gh secret set VSCE_PAT --repo <owner>/<repo>
 
 Tokens also expire on their own (a year at most).
 
-**Expiry of the stored token: not recorded yet.** Read it at dev.azure.com → *User settings → Personal
-access tokens*, note whether the token is global, and write both on this line.
+**Expiry of the stored token: 2027-08-23.** It is scoped to one organization, so it is not global (read by
+the owner on 2026-12-29 at dev.azure.com → *User settings → Personal access tokens*). Change this line
+when the token changes.
 
 ### When the publish step is red
 
@@ -105,7 +148,12 @@ The steps after the publish do not run, so the GitHub release stays a draft. A r
 not prove that the Marketplace has no such version: it may have accepted the upload before the client
 timed out. Before any upload by hand, ask the gallery for that exact version (the `curl` below); if it
 answers with a zip, the version is published and *Re-run failed jobs* lets the gate decide.
-The log of *Publish to the Marketplace with the stored PAT* shows `Publishing 'remsoftdev.creds-for-devs
+
+On the path `oidc`, a failed token exchange starts with `GitHub Actions OIDC token request failed` or
+`Marketplace OIDC token exchange failed`: compare the policy with the table above. To release now, go
+back to `pat` (above, with `--env marketplace`) and select *Re-run failed jobs*, while the PAT works.
+
+On the path `pat`, the log of *Publish to the Marketplace with the stored PAT* shows `Publishing 'remsoftdev.creds-for-devs
 v<version>'...` and then an `##[error]` line. These texts are read from the vsce 4.1.0 source, not yet
 observed:
 
@@ -233,8 +281,8 @@ The Marketplace authenticates through Azure DevOps, which is not obvious the fir
    scoped to one organization failed with a 403 that does not explain itself. A *global* token is the
    kind Azure DevOps is retiring (see the dated rollback above), and vsce's own 401 hint still asks for
    it. Microsoft's Marketplace team named an **organization-scoped token a temporary workaround** on
-   2026-10-21 (<https://github.com/microsoft/vsmarketplace/issues/2121>). This repository has not yet
-   published with one: check it with `npx vsce verify-pat remsoftdev`, the token in `VSCE_PAT` as in
+   2026-10-21 (<https://github.com/microsoft/vsmarketplace/issues/2121>). This repository publishes with
+   one. Check a new one with `npx vsce verify-pat remsoftdev`, the token in `VSCE_PAT` as in
    *First repair* above (never on the command line), before you rely on it.
 4. **Scopes: Custom defined → Marketplace → Manage.**
 5. Copy the token. It is shown once.
@@ -301,9 +349,9 @@ It is the only way to notice that something the extension needs was excluded by 
 
 ### The publish credential authenticates, with nothing published
 
-Dispatch *release* with `target: extension` on the branch `main`, never on a tag (the dry run above). Its
-`extension-marketplace` log must show a Node version that starts with `v22.`, the path `pat`, a passed
-`verify-pat`, and no `Publishing '…'` line. The gallery gate prints the gallery's answer for the
+Dispatch *release* with `target: extension` on `main` (the dry run above). Its `extension-marketplace`
+log must show a Node version that starts with `v22.`, the path it took, a passed `verify-pat` (path
+`pat`) or a passed token exchange (path `oidc`; the path `manual` has no credential to check), and no `Publishing '…'` line. The gallery gate prints the gallery's answer for the
 manifest's version, and `extension-release` is skipped. Do this before a release when the stored PAT
-is old, and after any change to the secret. It is the check that the PAT has not stopped; the expiry
-of the stored token is on the line "Expiry of the stored token" above.
+is old, and after any change to the secret, the policy or the switch. The expiry of the stored token is on
+the line "Expiry of the stored token" above.

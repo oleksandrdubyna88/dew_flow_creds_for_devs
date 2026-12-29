@@ -3,7 +3,7 @@
 //
 // `vsce publish --skip-duplicate` takes "this version already exists" as success, and a hand upload is a success nobody measured. Neither shows
 // WHICH package the Marketplace serves, and the GitHub release would then carry other bytes than the ones users install. So every path of the
-// release (the stored PAT, the Entra identity, the manual upload) ends here, and the release job needs this step green.
+// release (trusted publishing, the stored PAT, the manual upload) ends here, and the release job needs this step green.
 //
 //   node scripts/gallery-identity.cjs --version 1.24.2 --package creds-for-devs.vsix [--report-only]
 //
@@ -19,7 +19,7 @@
 // The version is in the address, so a newer version in the gallery changes nothing and an older tag can still be recovered. The gate never reads
 // "the newest version" of anything.
 //
-// `--report-only` is for a dry run (a dispatch on a branch, which publishes nothing). Its output begins "report only: this run published nothing". It
+// `--report-only` is for a dry run (a manual dispatch, which publishes nothing). Its output begins "report only: this run published nothing". It
 // asks ONCE, because ten minutes of waiting for a version that nobody published is waste, prints the answer, and asserts nothing (exit 0). The
 // answer is not the normal case of a 404: the manifest's version is usually ALREADY published, and the dry run REBUILT the .vsix, so `different` is
 // expected there, and there is nothing to reconcile. A usage error is still exit 2.
