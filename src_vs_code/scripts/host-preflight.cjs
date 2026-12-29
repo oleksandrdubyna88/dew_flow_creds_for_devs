@@ -160,11 +160,17 @@ async function displayProblem({ env, platform, exists, socketAnswers, say }) {
   return undefined;
 }
 
+/**
+ * The cache folder of one attempt: `.vscode-test` (git- and vsce-ignored), where a local run finds the editor it downloaded before; a
+ * RETRY gets a folder of its own, so it never builds on what a failed attempt half wrote.
+ */
+const cacheFor = (root, attempt) => (attempt === 1 ? join(root, '.vscode-test') : join(root, '.vscode-test', `retry-${attempt}`));
+
 /** Check 4: the download, the only retried thing. Answers `{ executablePath }` or `{ problem }`. */
 async function download({ testElectron, version, root, waits, wallMs, sleep, say }) {
-  const options = { version, cachePath: join(root, '.vscode-test'), extensionDevelopmentPath: root, timeout: 60_000 };
   let last = '';
   for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+    const options = { version, cachePath: cacheFor(root, attempt), extensionDevelopmentPath: root, timeout: 60_000 };
     say(`downloading VS Code ${version} (attempt ${attempt}/${DOWNLOAD_ATTEMPTS}, at most ${Math.round(wallMs / 60_000)} min) …`);
     const outcome = await oneDownload(testElectron.downloadAndUnzipVSCode, options, wallMs);
     if (outcome.timedOut) {
@@ -315,5 +321,6 @@ async function preflight({
 module.exports = { DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS_MS, DOWNLOAD_WALL_MS, parseArgs, displaySocket, runCommand, connectsTo, preflight };
 
 if (require.main === module) {
-  preflight({ argv: process.argv.slice(2) }).then((code) => { process.exitCode = code; });
+  // process.exit, not exitCode: a download that ran out of its wall clock cannot be cancelled, and must not hold the step open.
+  preflight({ argv: process.argv.slice(2) }).then((code) => process.exit(code), (reason) => { console.error(reason); process.exit(1); });
 }

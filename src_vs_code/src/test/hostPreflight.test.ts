@@ -77,6 +77,34 @@ test('a download that fails once and then comes down is not a failure', async ()
   assert.equal(tries, 2);
 });
 
+test('a download that runs out of its wall clock is final: not tried again, one sentence', async () => {
+  let tries = 0;
+  const w = world({
+    wallMs: 5,
+    importTestElectron: async () => ({
+      downloadAndUnzipVSCode: () => { tries += 1; return new Promise<string>(() => undefined); },
+      resolveCliArgsFromVSCodeExecutablePath: () => ['/never'],
+    }),
+  });
+  assert.equal(await preflight(w.seams), 1);
+  assert.equal(tries, 1);
+  assert.deepEqual(w.waited, []);
+  assert.ok(w.errors[0]?.includes('VS Code download failed: attempt 1/3 did not finish within'), w.errors.join(' / '));
+});
+
+test('a retry downloads into a cache folder of its own, never into what the failed attempt half wrote', async () => {
+  const caches: string[] = [];
+  const w = world({
+    root: '/repo/src_vs_code',
+    importTestElectron: async () => ({
+      downloadAndUnzipVSCode: async (options) => { caches.push(String(options['cachePath'])); if (caches.length < 3) throw new Error('reset'); return EDITOR; },
+      resolveCliArgsFromVSCodeExecutablePath: () => ['/cache/code/bin/code'],
+    }),
+  });
+  assert.equal(await preflight(w.seams), 0);
+  assert.deepEqual(caches, ['/repo/src_vs_code/.vscode-test', '/repo/src_vs_code/.vscode-test/retry-2', '/repo/src_vs_code/.vscode-test/retry-3']);
+});
+
 test('each broken setup stops at its own check, says what is broken, and downloads nothing it does not need', async () => {
   const cases: readonly [string, Partial<PreflightSeams>, string, number][] = [
     ['no package', { exists: (path) => path !== VSIX }, `the extension package is missing: ${VSIX} does not exist or is empty`, 0],
