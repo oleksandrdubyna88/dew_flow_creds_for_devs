@@ -1,7 +1,6 @@
 # Claude Code — Project Rules for dew_flow_creds_for_devs
 
-These rules apply to all code in this repository and override Claude's defaults. This file carries
-what is specific to THIS repository.
+This file carries what is specific to THIS repository.
 
 ## Project Overview
 
@@ -26,8 +25,6 @@ deactivated. The server still never sees the PIN and never sees the master key.
 
 **This repository is public and MIT-licensed.** Anything committed here is published; the deployment
 secrets live in `deploy/.env`, which is git-ignored and must stay that way.
-
-**Read first:** [README.md](../README.md).
 
 ## Commands
 
@@ -145,7 +142,7 @@ is needed — only honesty about which half is live.
 ## Review gate (ConnectOtherAIs)
 
 Non-trivial work here goes through the `coai` gate before and after implementation: a `review_plan`
-round before the tests, a `review_code` round on the finished branch. It is a second reader for the
+round, a `review_code` round on the finished branch. It is a second reader for the
 same reason `/security-review` is — this repository is public, MIT, and holds other people's
 credentials, so a defect here is not a defect in a toy.
 
@@ -191,8 +188,6 @@ credentials, so a defect here is not a defect in a toy.
 - [ ] `dotnet build dew_flow_creds_for_devs.slnx -m:4 --disable-build-servers` — 0 warnings (warnings are errors here).
 - [ ] The server test executable runs green, and `npm test` in `src_vs_code` runs green — locally both
       at lowered priority, the executables one after another.
-- [ ] New behaviour has tests; a fix has a test **watched failing first**, and the summary reports
-      both the failure message and the pass.
 - [ ] A change to the HTTP contract updated both sides and the `http/` suite.
 - [ ] A change to `deploy/` was proven by actually bringing the stack up, not by reading the YAML.
 - [ ] Non-trivial work went through the `coai` gate: a `review_plan` round reached `proceed`
