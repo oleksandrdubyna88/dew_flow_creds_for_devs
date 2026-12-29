@@ -220,7 +220,7 @@ function twoAccounts(first: readonly TreeNode[], second: readonly TreeNode[]): M
 const LOOKUP_ACTIONS: readonly string[] = ['exec', 'rotate', 'delete', 'frobnicate'];
 
 test('L1: an entry that the agent may not view answers as an id that does not exist, for every action', () => {
-  // The rule of the plan (research/PLAN_agent_refusal_names_unlisted_entry.md, rule A): the lookup names an entry, or says
+  // The rule of the plan (rule A): the lookup names an entry, or says
   // that it exists, only when the agent may view it. No switch, an explicit empty answer, the Trash, a config: one answer.
   for (const id of HIDDEN_ENTRIES_NO_PIN) {
     for (const action of LOOKUP_ACTIONS) {

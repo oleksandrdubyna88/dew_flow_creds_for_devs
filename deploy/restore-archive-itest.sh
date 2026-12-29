@@ -5,7 +5,7 @@
 #
 # WHAT THIS IS AND IS NOT. It is not the live-stack rehearsal: no image is pulled, no server runs,
 # and nothing here proves that a real archive from a real deployment restores onto a real host. That
-# rehearsal is a person's, it is named as open in research/module_deployment.md, and this harness
+# rehearsal is a person's, it is still open, and this harness
 # does not replace it.
 #
 # What it IS: the script's own decisions, exercised as a program rather than read. The ORDER it does
@@ -19,7 +19,7 @@
 # rather than "the script printed something reassuring".
 set -uo pipefail
 
-# A local run goes below interactive work (.agents/conventions/common/local-cpu-budget.md): the script
+# A local run goes below interactive work: the script
 # re-runs itself once under `nice -n 19`, and everything it starts inherits that. CI is exempt, read the
 # way the shared tool's isCi() reads it: CI unset, empty, "false" or "0" means a local run.
 # Git Bash (MSYS/Cygwin) maps nice 19 to the Windows Idle class, which the rule forbids; nice 10 maps to

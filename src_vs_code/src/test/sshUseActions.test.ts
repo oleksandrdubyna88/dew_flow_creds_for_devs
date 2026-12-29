@@ -134,7 +134,7 @@ test('a connection that did not ask for the agent is left exactly as it was', ()
   assert.equal(w.runs[0].program, 'ssh');
 }));
 
-// ---- rule B (`research/PLAN_agent_refusal_names_unlisted_entry_E2.md`): over the world of `secondEntryWorld.ts`, whose resolver is the product's --------
+// ---- rule B: over the world of `secondEntryWorld.ts`, whose resolver is the product's --------
 
 /** The journal lines of the two relations, written out. The line names the relation and the addressed entry, never the second entry. */
 const TOLD = '(the agent was told only that another entry stopped the call)';

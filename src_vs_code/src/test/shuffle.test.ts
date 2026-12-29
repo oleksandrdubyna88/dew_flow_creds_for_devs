@@ -20,8 +20,8 @@ import {
  * and a PIN are that short, 7 and 17 because they divide by neither two nor three, 50 because it
  * is the ceiling.</p>
  *
- * <p><b>And the documented examples are checked against the code.</b> `todo/ЗАДАЧА_варианты_
- * перемешивания_сид_фразы.md` teaches each method with a worked 12-word pair, and that document
+ * <p><b>And the documented examples are checked against the code.</b> The owner's task text
+ * teaches each method with a worked 12-word pair, and that text
  * feeds the help article. A worked example that has drifted from the method it claims to show is
  * worse than none: it teaches the wrong thing with authority, and the reader has no way to know.
  * These are those examples.</p>

@@ -106,8 +106,7 @@ public static class CallerIdentity
     /// Gemini session: set it in the <c>env</c> of the MCP server's entry in the client's config.
     /// <para><c>GEMINI_CLI_SESSION_ID</c> was a rung until 2026-09-24 and was removed: in Gemini CLI's
     /// source it is a telemetry attribute KEY and is never exported to a child's environment
-    /// (read, not run — the installed CLI refuses to authenticate here; see
-    /// <c>research/PLAN_consent_shows_the_tab_title.md</c> §2.3).</para>
+    /// (read, not run — the installed CLI refuses to authenticate here).</para>
     /// </remarks>
     public static readonly IReadOnlyList<string> SessionLadder =
     [

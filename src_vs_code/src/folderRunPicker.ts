@@ -4,7 +4,7 @@ import { PickerMessage, PickerPageState, pickerVisible, readPickerMessage, rende
 import { applyZoomDelta, pushUiScaleTo } from './uiScaleHost';
 
 /**
- * The folder run picker's panel (#463, `todo/PLAN_folder_run_picker.md` §1 and §4): the `vscode` half of the page that
+ * The folder run picker's panel (#463): the `vscode` half of the page that
  * `folderRunPickerPage.ts` writes. One picker per window: a new one disposes the open one. The page is assigned once.
  *
  * <p>The panel is registered in the window's OWN registry (`createFormPanelRegistry`, hooked to the lock by the caller with

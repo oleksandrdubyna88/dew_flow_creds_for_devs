@@ -13,8 +13,8 @@ import { loadEachWithVscode, loadWithVscode } from './vscodeStub';
 import { ACCOUNT, ModalAnswer, PIN, Sinks, carried, clickVscode, locked, memoryStorage, seedEntry, sinks, stored } from './pinWorld';
 
 /**
- * A rotated value the vault could not store waits in its own keychain item until the entry's PIN is entered
- * (`research/PLAN_rotation_quarantine.md`). Over the REAL `StorageManager` with every keychain read logged.
+ * A rotated value the vault could not store waits in its own keychain item until the entry's PIN is entered.
+ *Over the REAL `StorageManager` with every keychain read logged.
  *
  * <p>Q2 — the item and its exclusions: it is the entry's (deleted with it, with its account, by the orphan
  * sweep) and it is in nothing that leaves this machine — no sync or backup snapshot reads it, a bundle apply

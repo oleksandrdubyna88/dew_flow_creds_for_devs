@@ -1,6 +1,6 @@
 # Post-deploy checks — cred vault server
 
-Per [`.agents/conventions/common/release-deploy.md`](.agents/conventions/common/release-deploy.md) § Post-deploy checks.
+The checks to run after a deploy.
 Every item below is something a green build cannot tell you, because it is decided by the host rather
 than by the code: the reverse proxy, the certificate, an environment variable, and whether the deploy
 happened at all. Twelve is the cap; there are seven.
@@ -43,10 +43,8 @@ Last verified: 2026-10-04 · **the deployment**, immediately after `rsd server d
 **An authenticated round trip.** It is the check worth the most — `GET /api/whoami` and `GET /api/vault`
 prove authorization, storage and the proxy in one call — and it cannot run unattended today: Microsoft
 and Google tokens exist only after an interactive sign-in, and the `Local` scheme's key mints a token
-for *any* email, so putting it where CI can reach it is a decision nobody has made. The three options
-are recorded in
-[`todo/PLAN_prod_checks_and_http_contracts.md`](.agents/conventions/todo/PLAN_prod_checks_and_http_contracts.md)
-in the conventions repository. Until one is chosen, items 1–5 are what runs.
+for *any* email, so putting it where CI can reach it is a decision nobody has made. Until it is made,
+items 1–5 are what runs.
 
 **The extension.** It ships on its own clock, to the marketplace, and its post-deploy checks belong
 with it rather than with the server — the two halves are deployed separately, which is the whole reason
@@ -73,7 +71,7 @@ door, which is exactly the failure item 2 exists to catch.
 ## Running it
 
 ```bash
-node .agents/conventions/tools/post-deploy-check.mjs --target https://vault.example.com
+node tools/post-deploy-check.mjs --target https://vault.example.com
 ```
 
 Nothing is executed without `--target`; without it the check only reads this file's shape (the cap, a
@@ -81,5 +79,5 @@ command or an admitted `manual` on every item, the stamp). The prod-safe half of
 the same idea one level down:
 
 ```bash
-node .agents/conventions/tools/http-run.mjs --tag prod --target https://vault.example.com
+node tools/http-run.mjs --tag prod --target https://vault.example.com
 ```

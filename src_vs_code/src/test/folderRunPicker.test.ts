@@ -9,7 +9,7 @@ import { FOLDER, FolderWorld, FolderWorldOptions, L, T, choose, folderWorld, mod
 import { titleIn, until } from './vpnWorld';
 
 /**
- * The folder run picker's road (#463, `todo/PLAN_folder_run_picker_E1.md` S4): the real `credSshManager.runFolder` handler under
+ * The folder run picker's road (#463): the real `credSshManager.runFolder` handler under
  * the `vscode` stub, with the picker's panel faked by `fakePicker.ts` and answered here, message by message, as the page would.
  */
 

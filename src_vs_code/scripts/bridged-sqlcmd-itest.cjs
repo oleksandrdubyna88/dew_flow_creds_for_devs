@@ -1,4 +1,4 @@
-// Leg (w) of the E1.7 spec (`research/PLAN_remote_bridge_scoped_E1_S7_spec.md` §S7.12): the probe cases of PS1 and PE1-7 for the ODBC `sqlcmd` client as ASSERTIONS, through the REAL builder and the
+// Leg (w) of the E1.7 spec: the probe cases of PS1 and PE1-7 for the ODBC `sqlcmd` client as ASSERTIONS, through the REAL builder and the
 // REAL database client check. go-sqlcmd is only the rig's own administrator of the receiver.
 //
 //   npm run compile && node scripts/bridged-sqlcmd-itest.cjs        (`npm run itest:bridged-sqlcmd`)

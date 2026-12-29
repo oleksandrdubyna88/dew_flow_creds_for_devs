@@ -5,8 +5,7 @@ using FluentAssertions;
 namespace CredsBroker.Tests;
 
 /// <summary>
-/// The pointer rung's real readers, against real files in an owned folder
-/// (todo/PLAN_creds_cli_reachable_from_every_caller_E1.md §4, T7, T7a and T7b).
+/// The pointer rung's real readers, against real files in an owned folder.
 /// </summary>
 /// <remarks>
 /// Linux only, as the rung is: what is under test is what the kernel answers about a file's kind and about this

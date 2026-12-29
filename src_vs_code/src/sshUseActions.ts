@@ -455,8 +455,8 @@ export function sshExecAction(deps: SshUseDeps): UseAction {
           jump: () => resolveJumpHops(entity, (id) => deps.storage.getNode(ctx.accountId, id)?.details),
           remoteCommand: String((body as { command: string }).command),
           timeoutMs: clampExecTimeout((body as { timeoutMs?: unknown }).timeoutMs),
-          // The shipped road keeps today's argv and environment: the person's own agent may still be forwarded here. The plan that turns this to
-          // `true` is todo/PLAN_ssh_exec_own_agent_forwarding.md; it needs the owner, because a person may rely on it today (parent D17).
+          // The shipped road keeps today's argv and environment: the person's own agent may still be forwarded here. Turning this to
+          // `true` needs the owner, because a person may rely on it today (parent D17).
           ownAgentOnly: false,
         }),
       );

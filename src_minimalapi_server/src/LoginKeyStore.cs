@@ -63,8 +63,8 @@ public sealed record SealedLoginKey(string Iv, string Tag, string Data, long Cre
 ///
 /// <para><b>A missing KEK degrades this feature and nothing else.</b> The store is constructed on every
 /// deployment, personal ones included, and <see cref="RemoveAsync"/> works without a KEK because
-/// deleting a file is not decryption. Only sealing and opening need it. <c>module_server.md</c> records
-/// where that lesson came from: refusing to boot over an optional feature took ordinary vault sync down
+/// deleting a file is not decryption. Only sealing and opening need it.
+/// The lesson behind that: refusing to boot over an optional feature took ordinary vault sync down
 /// for everyone.</para>
 /// </summary>
 public sealed class LoginKeyStore(string dataDir, byte[] kek, ILogger<LoginKeyStore> log)

@@ -8,7 +8,7 @@ namespace CredsMcp.Tests;
 /// Defect D, the thread-scope backstop (E6/5.11 of PLAN_wsl_bridge_outlives_its_client.md). setpriv --pdeathsig KILL
 /// arms PR_SET_PDEATHSIG(SIGKILL) on the interop proxy, and the kernel sends that signal when the proxy's PARENT
 /// THREAD - the one that forked it - exits, not only when the whole process does (measured: a .NET-forked guarded
-/// child dies the instant its forking thread exits, research/RESULTS_wsl_bridge_orphans.md, Defect D).
+/// child dies the instant its forking thread exits).
 /// Process.Start forks on the calling thread, and the pump/relay reach it on a thread-pool worker that retires after
 /// a few idle seconds - which would have the kernel SIGKILL the Windows half under a LIVE client. So
 /// WindowsBridge.StartPiped forks every guarded child on one dedicated long-lived thread.

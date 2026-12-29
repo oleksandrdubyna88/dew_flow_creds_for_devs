@@ -12,8 +12,8 @@ namespace CredVaultServer.Tests;
 /// path, the signed headers, the continuation token — and a live service would test somebody's network
 /// and a set of credentials nobody should commit. The signatures themselves are pinned separately
 /// against the published vectors in <c>AwsSigV4Tests</c> and <c>AzureSharedKeyTests</c>.</para>
-/// <para>What none of this covers is a real service's answer to a real request. That gap is named in
-/// <c>research/module_tests.md</c> rather than papered over: nothing here proves AWS accepts what this
+/// <para>What none of this covers is a real service's answer to a real request. That gap is named
+/// rather than papered over: nothing here proves AWS accepts what this
 /// client sends, only that it sends what the specification says.</para>
 /// </remarks>
 public class BackupTargetTests

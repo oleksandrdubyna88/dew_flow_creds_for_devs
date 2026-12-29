@@ -7,7 +7,7 @@ namespace CredsCli.Tests;
 
 /// <summary>
 /// The setup command — the one line a person runs inside a distribution to write the pointer file — is RUN here, not
-/// read (todo/PLAN_creds_cli_reachable_from_every_caller_E1.md, E1.3, T13 and T14).
+/// read.
 /// </summary>
 /// <remarks>
 /// <para>A generated command that is only compared with a string proves the string. Each test runs the exact text

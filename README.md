@@ -7,10 +7,7 @@ VPN profiles, terminal commands, config files and secrets — with a broker that
 agent act on them over **SSH, database and VPN protocols**, which no HTTP proxy can broker.
 
 [Marketplace](https://marketplace.visualstudio.com/items?itemName=remsoftdev.creds-for-devs) ·
-[How the broker works](research/PLAN_agent_ssh_broker.md) ·
-[Security model](research/architecture.md) ·
-[Self-host the team server](deploy/README.md) ·
-[Security reviews](research/)
+[Self-host the team server](deploy/README.md)
 
 [![Marketplace](https://img.shields.io/visual-studio-marketplace/v/remsoftdev.creds-for-devs?label=marketplace)](https://marketplace.visualstudio.com/items?itemName=remsoftdev.creds-for-devs)
 [![Licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
@@ -278,58 +275,30 @@ They version separately, on separate tags, and each half has its own CI workflow
 [ci · extension](.github/workflows/ci-extension.yml) and [ci · server](.github/workflows/ci-server.yml)
 — because a change to one should never be blocked by the other's toolchain.
 
-## Where the real documentation lives
+## Where the documentation lives
 
-- [research/architecture.md](research/architecture.md) — how the two halves fit together, the trust
-  boundary, and the sequence of a sync
-- [research/module_extension.md](research/module_extension.md) — the extension's layers, crypto, and
-  sync algorithm
-- [research/module_server.md](research/module_server.md) — every endpoint, its authorization rule,
-  and the storage layout
-- [research/module_deployment.md](research/module_deployment.md) — the container stack, TLS, updates
-  and backups
-- [research/PLAN_agent_ssh_broker.md](research/PLAN_agent_ssh_broker.md) — the broker, end to end
-- [research/PLAN_mcp_server.md](research/PLAN_mcp_server.md) — the MCP surface, the switches, the journal
-- [research/PLAN_org_recovery.md](research/PLAN_org_recovery.md) — corporate break-glass, and why the
-  server still cannot open a vault alone
-- [research/SECURITY_REVIEW_2026-08-24.md](research/SECURITY_REVIEW_2026-08-24.md) — the pre-launch
-  review of the whole product, three critical findings and their fixes
-- [research/SECURITY_REVIEW_2026-08-23.md](research/SECURITY_REVIEW_2026-08-23.md) — the security,
-  reliability and architecture review, with what was fixed and what was not
-- [todo/](todo/) — what is still open, as executable plans
+- [deploy/README.md](deploy/README.md) — the container stack, TLS, updates and backups
+- [http/README.md](http/README.md) — the server's HTTP contract suite
+- [POST_DEPLOY.md](POST_DEPLOY.md) — what a deploy is checked against
 - [.agents/PROJECT.md](.agents/PROJECT.md) — the rules a contributor, human or agent, works under here
+
+Open work is tracked as [GitHub issues](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues).
 
 ## Building everything
 
 ```bash
-git submodule update --init .agents/conventions   # shared conventions
-npm ci --ignore-scripts --prefix .agents/conventions   # the resolver's packages (yaml, picomatch)
-
-# local runs: at most 8 workers, at lowered CPU priority (.agents/conventions/common/local-cpu-budget.md)
-LP=.agents/conventions/tools/low-priority.mjs
+# local runs: at most 8 workers, at lowered CPU priority
+LP=tools/low-priority.mjs
 node $LP dotnet build dew_flow_creds_for_devs.slnx -m:4 --disable-build-servers
 node $LP ./src_minimalapi_server/tests/bin/Debug/net10.0/CredVaultServer.Tests.exe   # Linux/macOS: no .exe
 
 cd src_vs_code && npm ci && npm run typecheck && npm test   # npm test lowers itself
 ```
 
-**A clone from before 2026-11-10.** The shared rules moved from `.claude/rules/shared` to `.agents/conventions`.
-A pull does not remove the old folder, and the resolver then refuses the non-empty `.claude/rules` (instruction
-loading stays INCOMPLETE). Once, after the pull: check that the old copy holds no local change (it is a copy of the
-release, so the first command should print nothing), then remove it and set up the new path.
-
-```bash
-git -C .claude/rules/shared status --porcelain   # must print nothing; save anything it lists first
-rm -rf .claude/rules
-git submodule sync
-git submodule update --init .agents/conventions
-npm ci --ignore-scripts --prefix .agents/conventions
-```
-
 ## Reporting a vulnerability
 
 Open a [security advisory](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/security/advisories/new)
-rather than a public issue. Everything in [research/](research/) that begins `SECURITY_REVIEW_` is a
+rather than a public issue. Each file in the [design notes kept in git history](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/tree/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research) that begins `SECURITY_REVIEW_` is a
 past pass over this code, findings and all, including the ones that were not fixed and why.
 
 ## Licence

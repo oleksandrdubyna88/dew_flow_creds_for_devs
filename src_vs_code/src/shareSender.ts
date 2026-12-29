@@ -13,7 +13,7 @@ import { isServerLocation } from './vaultTransport';
  * phone while impersonating them. What the victim then imports is an
  * attacker-chosen SSH key, VPN config or password, into their own vault.</p>
  *
- * <p>The cryptographic fix is sender signatures — `todo/PLAN_nas_sender_pki.md`,
+ * <p>The cryptographic fix is sender signatures,
  * a separate piece of work. This is the part that costs nothing and should not
  * wait for it: <b>when trust cannot be guaranteed, it must not be simulated in
  * the interface.</b> A name presented plainly is a claim the product is making

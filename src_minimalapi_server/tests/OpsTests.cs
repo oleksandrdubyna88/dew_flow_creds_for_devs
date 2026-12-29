@@ -25,7 +25,7 @@ public sealed class DataDirCheckTests
 
     // The whole-server half of this check — a UNC data dir stops the real Program, and says so in the run's
     // log — moved to StartupGuardTests on 2026-10-12, when a refusal stopped being an exception the factory
-    // could catch (research/PLAN_server_startup_refusal_is_logged.md). It also joins the server collection
+    // could catch. It also joins the server collection
     // there, which it never did here although it set the same process-wide variables.
 }
 

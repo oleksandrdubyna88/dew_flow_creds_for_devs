@@ -5,7 +5,7 @@ namespace CredsBroker.Tests;
 
 /// <summary>
 /// The pointer rung, as rules: which Windows binary a launch runs, and what is said when a pointer is there and
-/// cannot serve (todo/PLAN_creds_cli_reachable_from_every_caller_E1.md §4, T1–T6 and T8).
+/// cannot serve.
 /// </summary>
 /// <remarks>
 /// Pure: the readers are injected and no path here is ever opened, so these run the same on Linux, macOS and Windows.

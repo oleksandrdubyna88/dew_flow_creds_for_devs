@@ -17,7 +17,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-// The extension's leftovers wrapper (a layer over the mounted shared rules) and its exit module: every folder is an owned folder,
+// The extension's leftovers wrapper (a layer over tools/lib) and its exit module: every folder is an owned folder,
 // removed on every way out. Both are required by path from the extension's tree (D1: one wrapper, no copy).
 const { ownedDir } = require('../../src_vs_code/scripts/lib/leftovers.cjs');
 const harnessScope = require('../../src_vs_code/scripts/lib/harnessScope.cjs');

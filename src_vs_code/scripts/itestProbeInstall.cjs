@@ -1,5 +1,5 @@
 'use strict';
-// The install's stand-in of the rows (first built for probe P1 of E3.S3, `research/PLAN_person_roads_pin_host_key_E3_S3_spec.md`; the probe itself was
+// The install's stand-in of the rows (first built for probe P1 of E3.S3; the probe itself was
 // removed with the test triage): M6 uses it. The product's *Install creds on host* runs `installCommand()` on the host, which downloads the published
 // installer and runs it. A row must run that install to its end on the real `sshd` without fetching the installer and without writing outside the owned folder.
 //

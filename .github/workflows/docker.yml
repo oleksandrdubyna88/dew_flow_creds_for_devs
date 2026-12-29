@@ -53,7 +53,7 @@ jobs:
           # checked out to a push on main; this bounds what it could do with what it finds.
           persist-credentials: false
 
-      # common/test-leftovers.md §1, §3, §5: one random id per job; the owner segment of every name is the runner user's uid,
+      # Test leftovers: one random id per job; the owner segment of every name is the runner user's uid,
       # written as a literal (`u1001`, the uid of the hosted ubuntu-latest runner, the only runner this workflow runs on). The
       # FIRST command checks that uid, so on any other runner the job fails here with no image, container or volume made.
       # The record's pid is the job's runner worker, the parent of every step's shell: the only process that outlives a step.
@@ -74,8 +74,7 @@ jobs:
 
       # Pinned to SHAs, not tags: a tag can be repointed at any commit by whoever owns the action,
       # and every workflow naming it follows silently. The version comment is what keeps the line
-      # readable. (SonarCloud githubactions:S7637; the conventions repository pinned its own Sonar
-      # action the same way. `actions/*` is GitHub’s own and is not raised.)
+      # readable. (SonarCloud githubactions:S7637. `actions/*` is GitHub’s own and is not raised.)
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Build once, locally, and smoke-test THAT image. The publish step below reuses
@@ -111,7 +110,7 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/vault)
           [ "$code" = "401" ] || { echo "unauthenticated vault access returned $code, expected 401"; exit 1; }
 
-      # The carve-out's remover (common/test-leftovers.md section 5): after the last step that reads the container,
+      # The carve-out's remover: after the last step that reads the container,
       # on every path, by exact name. It never decides the verdict: continue-on-error, `|| true`, nothing here fails the job.
       # `shell: bash` makes the body run as `bash --noprofile --norc -eo pipefail`: without `|| true` the first failed removal
       # would end the step and the later ones would not run. The names stay unquoted, because the guard reads this raw text.

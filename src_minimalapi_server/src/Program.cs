@@ -32,7 +32,7 @@ if (BackupArchiveCommand.Handles(args))
 var builder = WebApplication.CreateBuilder(args);
 
 // First statement after the builder: a host that crashes while wiring itself up is
-// exactly when the log matters (.agents/conventions/common/logging-serilog.md).
+// exactly when the log matters.
 builder.AddCredVaultLogging("cred-vault-server");
 
 // ---------- configuration ----------
@@ -59,13 +59,13 @@ var maxInboxItems = config.GetValue("Vault:MaxInboxItems", 500);
 var shareMaxAgeDays = config.GetValue("Vault:ShareMaxAgeDays", 31);
 // Corporate break-glass recovery. Empty roster = the feature does not exist on this server;
 // a non-empty one enrols EVERY account here, which is why the roster is published to every
-// caller rather than to officers only. See OrgRecovery.cs and research/PLAN_org_recovery.md.
+// caller rather than to officers only. See OrgRecovery.cs.
 var orgRecovery = OrgRecoveryConfig.Read(
     SplitCsv(config["Vault:CorpRecovery:OfficerEmails"]),
     config.GetValue("Vault:CorpRecovery:Threshold", 2));
 // The key this deployment seals developers' login keys under, base64 of 32 bytes. Empty or malformed
-// disables ONE route and nothing else — the officer roster taught this lesson the expensive way
-// (module_server.md): refusing to boot over an optional feature took ordinary vault sync down for
+// disables ONE route and nothing else — the officer roster taught this lesson the expensive way:
+// refusing to boot over an optional feature took ordinary vault sync down for
 // everyone. What must hold instead of availability is narrower: no wrap is ever bound to a key this
 // server cannot reproduce, which is a fingerprint check in the client, not a boot refusal.
 var loginKeyKek = LoginKeyKek.Read(config["Vault:LoginKey:Kek"]);
@@ -109,8 +109,8 @@ var localEnabled = !string.IsNullOrWhiteSpace(localKey);
 // The five refusals (StartupGuards), BEFORE the store is constructed and before a host is built — and
 // caught HERE, at the top level: a refusal is logged at Fatal with its reason, the file is flushed, and
 // the process exits with a defined code. Uncaught, it was an unhandled exception: exit 139 under Native
-// AOT and a per-run file that did not say why (research/PLAN_server_startup_refusal_is_logged.md, and
-// .agents/conventions/common/logging-serilog.md, "Failures during startup must still be logged").
+// AOT and a per-run file that did not say why (failures during
+// startup must still be logged).
 try
 {
     StartupGuards.Check(
@@ -1798,7 +1798,7 @@ try
 catch (Exception ex)
 {
     // The last frame before "nobody above me": a startup or shutdown fault must reach the
-    // log rather than only the exit code (.agents/conventions/common/reliability.md).
+    // log rather than only the exit code.
     Log.Fatal(ex, "cred-vault-server terminated unexpectedly");
     throw;
 }

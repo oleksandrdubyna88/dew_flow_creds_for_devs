@@ -19,8 +19,8 @@ import type { StorageManager } from './storageManager';
  * set of assertions. A field added to `ExternalSecrets` and forgotten here now fails a test instead of
  * vanishing on somebody's import.</p>
  *
- * <p>It is the same lesson as the four hand-maintained secret lists in
- * `research/module_extension.md`: a table that walks itself cannot be half-updated. This is the fifth
+ * <p>It is the same lesson as the four hand-maintained secret lists:
+ * a table that walks itself cannot be half-updated. This is the fifth
  * such list, and the first with a test.</p>
  */
 

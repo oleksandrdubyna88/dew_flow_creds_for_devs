@@ -1,5 +1,5 @@
 'use strict';
-// The assertions of leg (w) of the E1.7 spec (`research/PLAN_remote_bridge_scoped_E1_S7_spec.md` §S7.12, §S7.7 item 5) and of the `container` platform: what each leg of a served ODBC `sqlcmd`
+// The assertions of leg (w) of the E1.7 spec and of the `container` platform: what each leg of a served ODBC `sqlcmd`
 // pair must show, as data over the lines the legs print. The legs (`psLegs.cjs`, `containerLegs.cjs`) build every launch through the REAL `buildDbQueryLaunch` under the verdict of the REAL client check
 // (`dbCandidates.cjs`); `dbAssert.cjs` reads what they printed and judges it against the expectations below.
 //

@@ -568,7 +568,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   // The relay that carries this agent into WSL, where a Linux kernel cannot open a named pipe.
   // Off unless asked for: it widens the agent's reach from one Windows user to every process in
-  // the distribution running as that user — see `research/PLAN_wsl_agent_relay.md`.
+  // the distribution running as that user.
   const wslRelay = new WslRelayManager(
     (args) => spawnWslRelay(args, (text) => log.info('wsl-relay', text)),
     (message) => log.info('wsl-relay', message),
@@ -841,7 +841,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
 
-  // ---------- corporate recovery (research/PLAN_org_recovery.md) ----------
+  // ---------- corporate recovery ----------
 
   /**
    * Session keypairs for recoveries THIS window started.

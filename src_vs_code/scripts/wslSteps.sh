@@ -40,8 +40,8 @@ case "$verb" in
   # build <build-dir> <repo> <project> <file>...: the inputs copied under <build-dir>, the project built there.
   # No AOT: the distribution has the SDK but not necessarily a native linker, and the code under test is
   # identical either way — only the packaging differs. No build servers: a compiler server or an MSBuild node
-  # left running would be a process of this run that no watch can see (its executable is the SDK's). Lowered
-  # (`nice -n 19`, at most 4 MSBuild nodes — common/local-cpu-budget.md): these harnesses only ever run on a
+  # left running would be a process of this run that no watch can see (its executable is the SDK's). Lowered:
+  # these harnesses only ever run on a
   # developer's machine, where a build must not starve the editor; a hosted runner has no distribution. The
   # whole output goes back, both streams: the harness prints it only when no executable came out, and a build
   # that failed is diagnosed from its first error, not its last five lines (checkpoint round, finding 4).

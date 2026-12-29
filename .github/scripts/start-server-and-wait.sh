@@ -3,7 +3,7 @@
 #
 #   .github/scripts/start-server-and-wait.sh <health-url> <timeout-seconds> -- <command> [args...]
 #
-# Why a script (research/PLAN_contract_suite_waits_for_a_built_server.md): the contract job's old inline wait,
+# Why a script: the contract job's old inline wait,
 # `for _ in $(seq 1 30); do curl … && break; sleep 2; done`, ended SILENTLY when nothing answered. On #240 a cold
 # `dotnet run` build took 67.3 s, the loop gave up at 60 s without failing, and the suite reported 370
 # `ECONNREFUSED` contract failures for a server that was merely still compiling. So: build in its own step, start
@@ -18,9 +18,8 @@
 #      the script never removes it. The claim names this script's shell: the next sweep of the test-leftovers rule
 #      collects folder and claim once that shell is gone and the folder is 10 minutes old — and it cannot tell that the
 #      SERVER outlives the script, so a log read later than about 10 minutes after the server started may be gone. Give
-#      START_SERVER_LOG (CI does) to keep the log where you say. Off CI under Git Bash (Windows) the folder needs Node and the
-#      shared rules mount (`git submodule update --init .agents/conventions`): without them the script stops before it starts
-#      anything — set START_SERVER_LOG there;
+#      START_SERVER_LOG (CI does) to keep the log where you say. Off CI under Git Bash (Windows) the folder needs Node:
+#      without it the script stops before it starts anything — set START_SERVER_LOG there;
 #   3. probes <health-url> every ${START_SERVER_POLL_SECONDS:-1} s (curl: connect 2 s, at most 5 s a probe, and
 #      never past the deadline):
 #        - 2xx while the process is alive   → exit 0, the server left running, its pid and log printed and, when

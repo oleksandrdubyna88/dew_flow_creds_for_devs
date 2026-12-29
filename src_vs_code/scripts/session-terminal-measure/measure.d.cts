@@ -1,4 +1,4 @@
-// Types for `measure.cjs`: the pure parts of the session-terminal measuring tool (S0 of todo/PLAN_open_terminal_attaches_a_session.md).
+// Types for `measure.cjs`: the pure parts of the session-terminal measuring tool.
 
 export interface MeasureOptions {
   target?: string;

@@ -8,7 +8,7 @@ import { stored } from '../storedSecret';
 import type { TreeNode } from '../types';
 
 /**
- * The share door goes past the door like every other (`research/PLAN_waiting_rotation_visible.md` W2, §3.2).
+ * The share door goes past the door like every other.
  *
  * <p>`payloadsFor` asked `admit` itself and dropped what it answered: a rotated value that waited beside the entry
  * went in at the share without a word, and one that could not go in — the slot changed after the rotation — was

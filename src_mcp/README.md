@@ -26,14 +26,13 @@ but the `mcp-v*` releases stay unsigned until the owner activates a signing prov
 App Control can block `creds-mcp.exe` on a machine that has it on. While no provider is active, the repository
 variable `ALLOW_UNSIGNED_RELEASES=true` lets a release ship unsigned, with a warning and an `UNSIGNED RELEASE`
 banner on the run; it must not be removed outside the activation cutover. Once a release carries a signature,
-check it in PowerShell with `Get-AuthenticodeSignature .\creds-mcp.exe`. The plan is
-[todo/PLAN_windows_code_signing.md](../todo/PLAN_windows_code_signing.md).
+check it in PowerShell with `Get-AuthenticodeSignature .\creds-mcp.exe`.
 
 ## Building and testing
 
 ```bash
-# from the repository root; local runs follow .agents/conventions/common/local-cpu-budget.md
-LP=.agents/conventions/tools/low-priority.mjs
+# from the repository root; local runs use at most 8 workers, at lowered CPU priority
+LP=tools/low-priority.mjs
 node $LP dotnet build   src_mcp/src/CredsMcp.csproj -m:4 --disable-build-servers
 node $LP dotnet build   src_mcp/tests/CredsMcp.Tests.csproj -m:4 --disable-build-servers
 node $LP ./src_mcp/tests/bin/Debug/net10.0/CredsMcp.Tests.exe      # run the executable, never `dotnet test`
@@ -42,4 +41,4 @@ node $LP ./src_mcp/tests/bin/Debug/net10.0/CredsMcp.Tests.exe      # run the exe
 Release binaries are built for all six RIDs by the `mcp-binaries` job in `.github/workflows/release.yml`
 on an `mcp-v*` tag, and the Windows ones pass through `mcp-sign`. The changelog is
 [RELEASES.md](RELEASES.md), written by release-please; never edit it by hand. More about the server:
-[research/PLAN_mcp_server.md](../research/PLAN_mcp_server.md) and the root [README.md](../README.md).
+the root [README.md](../README.md).

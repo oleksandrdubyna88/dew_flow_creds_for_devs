@@ -1,7 +1,7 @@
 'use strict';
 // The one exit module of every scenario harness (E2.2, plan change 7.1): it removes what the harness made on EVERY way out.
 //
-// A harness is a script, not a test file, so it has no test hook that closes its folders. The rule (common/test-leftovers.md, section 2)
+// A harness is a script, not a test file, so it has no test hook that closes its folders. The rule
 // asks teardown on every exit path. Four facts of Node and of the helper make a plain `finally` too weak:
 //
 //   - `process.exit()` ends the process at once. A `finally` around code that calls it never runs;

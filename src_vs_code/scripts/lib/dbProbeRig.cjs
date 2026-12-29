@@ -1,5 +1,5 @@
 'use strict';
-// The shared part of the database rig of E1.7 (the spec `research/PLAN_remote_bridge_scoped_E1_S7_spec.md` §S7.3, rules R1-R6): one client run, bounded, and the version each `sqlcmd` client says.
+// The shared part of the database rig of E1.7: one client run, bounded, and the version each `sqlcmd` client says.
 //
 // Nothing here logs the text of a password, and nothing is named for one: a credential of a rig is made at run time and is handed to a child by its
 // environment, and a log line holds a fixed phrase (R5).

@@ -1,5 +1,5 @@
 // Types for `leftovers.cjs`, the Node WRAPPER over the mounted test-leftovers reference
-// (`.agents/conventions/tools/lib/owned.mjs`). One `export` line per name the module exports: a test reads
+// (`tools/lib/owned.mjs`). One `export` line per name the module exports: a test reads
 // this file and compares the list with `Object.keys(require('./leftovers.cjs'))` in both directions, so a name
 // added to one and not the other is a red suite.
 
@@ -38,7 +38,7 @@ export interface OwnedDirOptions {
 export const REPO_TOKEN: string;
 /** The repository's row of the `## Tokens` table of the mounted rule. */
 export const REPO_ROW: string;
-/** The mounted reference's `tools/lib` folder — the one place the mount's location is written. */
+/** The reference's `tools/lib` folder — the one place its location is written. */
 export const REFERENCE_LIB: string;
 
 /** A fresh name `testsToDelete-<owner>-creds-<what>-<id>`; nothing is made. */

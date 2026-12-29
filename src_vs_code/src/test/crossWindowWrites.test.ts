@@ -19,8 +19,8 @@ after(() => scope.close());
  * <p>Both review providers raised this independently during S1.4 and it was deferred on purpose, with
  * one condition written into the plan it was deferred to:
  * <b>"the gap is currently a claim, and a claim about concurrency deserves a reproduction"</b>. This
- * file is that reproduction — step 1 of
- * `research/PLAN_cross_window_write_coordination.md`. The tests below it are the acceptance half:
+ * file is that reproduction — the first step of
+ * the cross-window write coordination. The tests below it are the acceptance half:
  * the same interleaving, with the lock, keeping the import.</p>
  *
  * <h3>How it is made deterministic</h3>

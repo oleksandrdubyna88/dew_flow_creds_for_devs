@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 
 /**
- * What the folder run picker remembers (#463, `todo/PLAN_folder_run_picker.md` §3): per (account, folder, search), which entries
+ * What the folder run picker remembers (#463): per (account, folder, search), which entries
  * it listed the last time and which of them were ticked. Pure; the store is passed in, as `treeExpansion.ts` does.
  *
  * <p>One `globalState` key on THIS computer: nothing calls `setKeysForSync`, so it does not travel with Settings Sync, and it is

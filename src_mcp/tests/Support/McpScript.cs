@@ -11,7 +11,7 @@ namespace CredsMcp.Tests.Support;
 /// <remarks>
 /// <para><b>The 2026-07-28 handshake is captured, not composed</b> (plan §7.3). The fixture is the four lines a
 /// real Claude Code 2.1.289 wrote to a <c>creds-mcp</c> on Windows on 2026-10-10, recorded by a transparent
-/// shim between the two (research/RESULTS_wsl_bridge_orphans.md, *The fixture*): <c>server/discover</c>,
+/// shim between the two: <c>server/discover</c>,
 /// <c>subscriptions/listen</c> with <c>toolsListChanged</c>, a second <c>server/discover</c>, <c>tools/list</c>
 /// — the sequence the 2026-10-09 shim recorded from 2.1.295 inside WSL, plus the version probe 2.1.289 sends
 /// first. Its <c>_meta</c> is the client's own, byte for byte.</para>

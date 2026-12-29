@@ -19,7 +19,7 @@ import { parseForward } from './sshOptions';
  * database is AES/ChaCha20 over an Argon2 or AES-KDF key, with a compressed, optionally
  * inner-encrypted XML payload — a real format, not a file to parse in an afternoon, and Argon2
  * is not in Node. Doing it badly would be worse than not doing it: KeePass exports CSV and XML,
- * both of which land in the generic CSV path below. See `research/PLAN_import.md`.</p>
+ * both of which land in the generic CSV path below.</p>
  */
 
 export interface ImportedEntity {

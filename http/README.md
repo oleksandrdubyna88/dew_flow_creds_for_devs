@@ -1,7 +1,6 @@
 # `http/` — the vault server's contract suite
 
-One folder per route group, per
-[`.agents/conventions/common/http-contracts.md`](../.agents/conventions/common/http-contracts.md).
+One folder per route group.
 The files are ordinary `.http` documents: open one in VS Code and send a single request while you are
 writing the endpoint, or run the whole tree headless before a release.
 
@@ -34,8 +33,7 @@ about the extension's API.
 
 For the record, the family's founding evidence for this whole tier came from that second surface:
 `/v1/use/exportEnv` was unreachable in every released build because the route grammar rejected a
-capital letter, and the first end-to-end run found it in seconds
-([testing.md](../.agents/conventions/common/testing.md)).
+capital letter, and the first end-to-end run found it in seconds.
 
 ## The environment this suite expects
 
@@ -61,8 +59,8 @@ running with an empty key produces a wall of 401s that reads exactly like an aut
 ```bash
 npm install --save-dev httpyac@6.16.7            # once per machine
 
-# a local run goes below interactive work (.agents/conventions/common/local-cpu-budget.md)
-LP=.agents/conventions/tools/low-priority.mjs
+# a local run goes below interactive work
+LP=tools/low-priority.mjs
 
 # BUILD first, on its own — never inside the wait for the server (see below)
 node $LP dotnet build src_minimalapi_server/src/CredVaultServer.csproj -c Release -m:4 --disable-build-servers
@@ -83,14 +81,13 @@ export VAULT_LOCAL_SIGNING_KEY="$(openssl rand -base64 48)"
     node ../../$LP bash ../../.github/scripts/start-server-and-wait.sh http://127.0.0.1:5099/api/health 60 -- \
     ./bin/Release/net10.0/CredVaultServer)
 
-node $LP node .agents/conventions/tools/http-run.mjs \
+node $LP node tools/http-run.mjs \
   --require-env VAULT_LOCAL_SIGNING_KEY --env local --target http://127.0.0.1:5099
 
 kill <the pid the start script printed>   # it IS the server: the script started the apphost itself
 ```
 
-**Why the server is built first and started through a script** (2026-10-12,
-[PLAN_contract_suite_waits_for_a_built_server.md](../research/PLAN_contract_suite_waits_for_a_built_server.md)):
+**Why the server is built first and started through a script** (2026-10-12):
 CI used to `dotnet run` — build AND start — inside a 60 s health wait that never failed. On #240 a cold build
 took 67.3 s, the wait gave up quietly, and the suite reported **370 failed checks, every one `ECONNREFUSED`**,
 for a server that was merely still compiling. `.github/scripts/start-server-and-wait.sh` lets only an answering
@@ -108,8 +105,8 @@ Where the server's log goes: CI sets `START_SERVER_LOG`; a run with no `START_SE
 The script never removes that folder, because the log is handed on. The next sweep of the test-leftovers rule collects it
 once the script has ended and the folder is 10 minutes old, that is about 10 minutes after the server started, and it
 cannot see that the server still runs, so read the log in that time or set `START_SERVER_LOG` to a file of your own. Under
-Git Bash on Windows the owned folder needs Node and the shared rules mount (`git submodule update --init
-.agents/conventions`); without them the script stops before it starts the server, so set `START_SERVER_LOG` there.
+Git Bash on Windows the owned folder needs Node; without it the script stops before it starts the server, so set
+`START_SERVER_LOG` there.
 
 The verdict is the **exit code**, not the log tail: `0` pass · `1` contract regression · `3`
 environment · `4` configuration · `5` no valid report. Exit `3` means the API was never exercised —
@@ -120,14 +117,12 @@ report it as *"the suite could not run"*, not as a finding about the server.
 Only the requests tagged `# @prod` are safe to send at something real: they read and change nothing.
 
 ```bash
-node .agents/conventions/tools/http-run.mjs --tag prod --target https://vault.example.com
+node tools/http-run.mjs --tag prod --target https://vault.example.com
 ```
 
 Today that subset still needs a token for everything except `/api/health` and `/api/client-config`,
-and this server has no machine identity — see the open question in
-[`todo/PLAN_prod_checks_and_http_contracts.md`](../.agents/conventions/todo/PLAN_prod_checks_and_http_contracts.md)
-in the conventions repository. Until that is decided, [`../POST_DEPLOY.md`](../POST_DEPLOY.md) runs the
-anonymous ones.
+and this server has no machine identity. Until that is decided, [`../POST_DEPLOY.md`](../POST_DEPLOY.md)
+runs the anonymous ones.
 
 ## Adding an endpoint
 

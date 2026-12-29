@@ -96,7 +96,7 @@ public sealed class HostRun
     /// </summary>
     /// <remarks>
     /// <para>Static because a refusal comes before there is a run to time: the host is refusing to begin
-    /// one. Measured on the vault server's 0.11.0 image (research/PLAN_server_startup_refusal_is_logged.md):
+    /// one. Measured on the vault server's 0.11.0 image:
     /// a refusal thrown from top-level code was an unhandled exception — exit 139 under Native AOT, and a
     /// per-run file that did not say why, or was empty.</para>
     /// <para>The reason is the exception's own message, which a startup guard writes for the operator; the

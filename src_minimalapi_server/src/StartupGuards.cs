@@ -24,8 +24,7 @@ public sealed record StartupSettings(
 /// <summary>
 /// The five reasons the server refuses to start rather than run in a state that looks like a network
 /// fault — in one place, so <c>Program.cs</c> catches every one of them in one catch, logs it at Fatal,
-/// flushes, and exits with <see cref="CredsForDevs.ServiceDefaults.HostRun.RefusedExitCode"/>
-/// (research/PLAN_server_startup_refusal_is_logged.md).
+/// flushes, and exits with <see cref="CredsForDevs.ServiceDefaults.HostRun.RefusedExitCode"/>.
 /// </summary>
 /// <remarks>
 /// <para>Each guard throws <see cref="InvalidOperationException"/> with the message it has always had —

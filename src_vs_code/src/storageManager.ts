@@ -525,7 +525,7 @@ export class StorageManager implements vscode.Disposable {
   /** Some fields of a node, composed at WRITE time — so a change that landed in between survives,
    *  which `updateNode` cannot promise. A PATCH, never a merge: a field the person CLEARED stays
    *  cleared. A FUNCTION patch is evaluated inside the lease, on the node as it is then (the PIN
-   *  mark and its `pinEpoch` move in one write). Both halves: `module_extension.md`, *Node writes*. */
+   *  mark and its `pinEpoch` move in one write). */
   async updateNodeFields(accountId: string, id: string, patch: Partial<TreeNode> | ((node: TreeNode) => Partial<TreeNode>)): Promise<void> {
     // Behind the lease, so the read and the write cannot be split by ANOTHER WINDOW either. Safe to
     // nest since `leasedQueue.ts` learned it is already held — without that this deadlocks, because

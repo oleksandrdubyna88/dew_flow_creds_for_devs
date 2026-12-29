@@ -15,8 +15,8 @@
 
 ## Documentation
 
-- [ ] `research/module_*.md`, README, CHANGELOG and the manifest (`package.json` / `.csproj`) updated where what they describe changed.
-- [ ] If this finishes a plan in `todo/`, it is promoted to `research/` here.
+- [ ] README, CHANGELOG and the manifest (`package.json` / `.csproj`) updated where what they describe changed.
+- [ ] The task is a GitHub issue of this repository, referenced here (`Refs #N`).
 - [ ] If a route changed: the `.http` contract suite has a request for it, and `POST_DEPLOY.md` still holds.
 
 ## The reviewer

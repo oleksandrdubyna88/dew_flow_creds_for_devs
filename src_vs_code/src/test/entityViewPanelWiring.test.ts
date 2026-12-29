@@ -9,8 +9,7 @@ import { test } from 'node:test';
  * <h3>Why a source scan, and what it is standing in for</h3>
  *
  * <p>`entityViewPanel.ts` imports `vscode` and builds a real webview panel, and nothing in this
- * repository drives a real webview: `research/module_tests.md` names that gap under *What none of
- * them covers* — "Nothing drives VS Code itself ... a webview that throws on open is caught by unit
+ * repository drives a real webview. It is a known gap: "Nothing drives VS Code itself ... a webview that throws on open is caught by unit
  * tests over the pure halves and by nothing else". So the halves are tested where they are pure
  * (`rowFlip.test.ts`, `paymentViewHost.test.ts`, `wovenPasswordForm.test.ts`), and what remains is
  * the question those cannot answer: is the store CONSTRUCTED, handed to BOTH hosts, and CLEARED.</p>

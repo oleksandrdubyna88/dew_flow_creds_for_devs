@@ -1,6 +1,6 @@
 /**
- * Which second entry a refusal is about, so that one chooser can decide whether the agent may be told about it (rule B of
- * `research/PLAN_agent_refusal_names_unlisted_entry.md`). `relation` says HOW the addressed entry uses it: the key it borrows, or a hop of its chain.
+ * Which second entry a refusal is about, so that one chooser can decide whether the agent may be told about it (rule B).
+ * `relation` says HOW the addressed entry uses it: the key it borrows, or a hop of its chain.
  */
 export interface SecondEntry {
   readonly id: string;
@@ -43,7 +43,7 @@ export function agentRefusal(
 
 /**
  * What `dependsOn` of `creds_list` holds in the place of a dependency that the agent may not view, once at the end of the list, for any
- * number of them and for an id that no node has (`research/PLAN_agent_list_fields_hidden_n1_n4_n6.md`, §2.2, D1 and D2). It is true for a
+ * number of them and for an id that no node has. It is true for a
  * hidden node and for a missing one, so the two read alike (rule A). A Remote Bridge never serves it (`bridgeScope.ts`, `narrowed`).
  */
 export const HIDDEN_DEPENDENCY = '(a dependency that is not open to agents)';

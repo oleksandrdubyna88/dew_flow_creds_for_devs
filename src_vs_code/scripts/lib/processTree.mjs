@@ -3,7 +3,7 @@
 //
 // Why. `spawnSync` waits for the coordinator only. A test's grandchild that outlives it keeps using folders its run
 // claimed, and a removal that follows would remove them in use. So the audit that removes may run only after the run has
-// PROVED its tree ended (decision [cadence e2d20eab 1] of `todo/PLAN_test_leftovers_E2.md`, D4).
+// PROVED its tree ended.
 //
 // Nothing here re-implements the mechanism: the reference's `tools/lib/proc.mjs` (imported, not copied) owns both halves.
 //
@@ -43,8 +43,8 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
-import { processProbe } from '../../../.agents/conventions/tools/lib/owned.mjs';
-import { MAX_TIMER_MS, killTree, run } from '../../../.agents/conventions/tools/lib/proc.mjs';
+import { processProbe } from '../../../tools/lib/owned.mjs';
+import { MAX_TIMER_MS, killTree, run } from '../../../tools/lib/proc.mjs';
 
 /** How long the confirmation waits for the tree to disappear, how often it first asks, and the longest it waits between two questions [E2.1 code 5]. */
 export const CONFIRM_TIMEOUT_MS = 5000;

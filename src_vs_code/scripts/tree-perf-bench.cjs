@@ -1,5 +1,5 @@
 // Performance bench for the sidebar tree and the storage layer — the numbers behind the
-// audit's §C items (todo/PLAN_audit_roadmap_2026_08_25.md, C1–C4).
+// audit's §C items.
 //
 //   npm run compile && node --import ./scripts/lower-priority.mjs scripts/tree-perf-bench.cjs
 //   BENCH_OUT=/path/to/another/out node --import ./scripts/lower-priority.mjs scripts/tree-perf-bench.cjs

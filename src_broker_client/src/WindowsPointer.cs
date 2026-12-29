@@ -61,7 +61,7 @@ public sealed record WindowsPointerRung(Func<string?> Path, Func<string, Pointer
 /// <para><b>Told, never guessed.</b> The Windows binary lives where the person's editor put it; from Linux that path
 /// can only be guessed (<c>/mnt/c/…</c>, the user's name, the editor's build). A file the person — or, later, the
 /// extension — writes holds the answer <c>wslpath</c> gave, and is read at each launch, so it has none of the lag of a
-/// PATH inherited once (research/architecture.md, "The MCP server inside WSL").</para>
+/// PATH inherited once ("The MCP server inside WSL").</para>
 /// <para>The names here are the ONE copy: the reader, the setup command, the could-not-start sentence and the help
 /// marker are built from them.</para>
 /// </remarks>

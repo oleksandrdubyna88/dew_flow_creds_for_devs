@@ -16,8 +16,7 @@ import type { StorageManager } from './storageManager';
 import { StoredSecret, carried, stored } from './storedSecret';
 
 /**
- * A rotated value the vault could not store, kept on this machine until the entry's PIN is entered
- * (`research/PLAN_rotation_quarantine.md`).
+ * A rotated value the vault could not store, kept on this machine until the entry's PIN is entered.
  *
  * <p>A rotation changes the far side FIRST and stores after. An entry protected with a PIN while the
  * statement ran refuses the unattended store — nothing automatic holds a PIN — and until this module the

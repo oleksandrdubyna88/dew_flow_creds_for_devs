@@ -411,7 +411,7 @@ What this costs: a person who keeps a vault on one computer on purpose sees the 
 
 `creds_list` and `creds_folders` named, in four fields, a node that the agent may not view, or gave its id. Each field now holds a fixed value in the place of such a node, the same
 value for a hidden node and for an id that points to nothing. No route, status, error code, field name or field type changes. See
-[PLAN_agent_list_fields_hidden_n1_n4_n6.md](../research/PLAN_agent_list_fields_hidden_n1_n4_n6.md).
+[PLAN_agent_list_fields_hidden_n1_n4_n6.md](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/PLAN_agent_list_fields_hidden_n1_n4_n6.md).
 
 | The answer | Before | After |
 |---|---|---|
@@ -4804,7 +4804,7 @@ inside it. Both numbers name their unit now.
 
 > A security, leak and performance pass over everything the MCP work added. Six findings, one of
 > them serious, all fixed and each reproduced before it was. The full write-up is
-> [research/SECURITY_REVIEW_2026-08-27.md](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/main/research/SECURITY_REVIEW_2026-08-27.md).
+> [research/SECURITY_REVIEW_2026-08-27.md](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/blob/4b52b2ff454a4d393afa3b6efdcd8ddf3d84561b/research/SECURITY_REVIEW_2026-08-27.md).
 
 ### Fixed
 

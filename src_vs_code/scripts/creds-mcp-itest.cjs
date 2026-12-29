@@ -285,8 +285,7 @@ function parsed(text) {
 }
 
 /**
- * Level 7 — an agent learns what a folder holds, and creates exactly that kind
- * (`research/PLAN_agent_creates_what_the_folder_holds.md`).
+ * Level 7 — an agent learns what a folder holds, and creates exactly that kind.
  *
  * <p>The case that produced it: an agent asked to store a PowerShell quota check in a Terminal
  * folder had a tool taking `host` and nothing a terminal entry is made of, so it stored the API
@@ -717,7 +716,7 @@ harnessScope.run(async (scope) => {
   ]);
   check('the window received the secret it supplied', created.length === 1 && created[0].secret === 'AGENT-SUPPLIED-4f21', JSON.stringify(created.map((c) => c.name)));
 
-  // ---- level 5: folders (research/PLAN_agent_folder_ops_itest.md) ----------
+  // ---- level 5: folders ----------
   //
   // The seam this whole script exists for, over the SECOND object. Until 0.90.0 the folder
   // surface had never been driven end to end, and it did not work in a single release that
