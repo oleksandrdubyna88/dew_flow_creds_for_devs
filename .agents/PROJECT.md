@@ -102,12 +102,12 @@ FAST checks: format, build with every warning an error, typecheck, lint, package
 change to documentation alone gets none of them. Beside them, CodeQL, actionlint and the repository checks of `docs · plans` (with the
 release gate's own test) run on every pull request. Those workflows run FULL (every suite they hold) on a release-please pull request, on
 a manual run, at the tag (`release.yml`'s `suites-extension`, `suites-server` and `suites-clients`), and in the nightly: `nightly.yml`
-runs them on `main` once a day while anything merged is not yet released, and keeps one issue labelled `nightly-full-run` open while they
-fail. Every job that makes a release visible waits for the three suites; `server-image` pushes the two platform images by DIGEST before
-that, untagged, and `server-manifest` tags them only after the suites passed. The first job of `release.yml`, `manual-ref`, refuses a
-manual run on a `server-v*`, `cli-v*` or `mcp-v*` tag, and a manual run of `server` from any ref but `main`, before anything is built
-(#507). `npm run itest:server` needs a server started by hand, runs in no workflow, and stays a manual check. Local test runs before a
-pull request are as the Definition of Done says.
+runs them on `main` once a day while anything merged is not yet released (not again on a commit that already passed, #511), and keeps one
+issue labelled `nightly-full-run` open while they fail. Every job that makes a release visible waits for the three suites; `server-image`
+pushes the two platform images by DIGEST before that, untagged, and `server-manifest` tags them only after the suites passed. The first
+job of `release.yml`, `manual-ref`, refuses a manual run on a `server-v*`, `cli-v*` or `mcp-v*` tag, and a manual run of `server` from any
+ref but `main`, before anything is built (#507). `npm run itest:server` needs a server started by hand, runs in no workflow, and stays a
+manual check. Local test runs before a pull request are as the Definition of Done says.
 
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call

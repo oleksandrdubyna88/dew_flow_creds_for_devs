@@ -402,9 +402,58 @@ test(':edge is moved only while the tested commit is main\'s head', () => {
 
 test('a nightly whose suites passed and whose preview failed opens the issue; one where all passed closes it', () => {
   const script = stepScript(read('nightly.yml'), 'Open, update or close the issue');
-  const env = { GH_REPO: 'o/r', DEFAULT_BRANCH: 'main', GITHUB_SHA: 'aaa', RUN_URL: 'url', WAITING: 'success', ANY: 'true', EXTENSION: 'success', SERVER: 'success', CLIENTS: 'success' };
+  const env = { GH_REPO: 'o/r', DEFAULT_BRANCH: 'main', GITHUB_SHA: 'aaa', RUN_URL: 'url', WAITING: 'success', ANY: 'true', PASSED: '', EXTENSION: 'success', SERVER: 'success', CLIENTS: 'success' };
   // Answers main's head and the number of the open issue; says every other call.
   const gh = (open) => `gh() { case "$*" in *git/ref/heads/main*) echo aaa ;; *issues?state=open*) echo "${open}" ;; *) echo "gh $1 $2 $3" ;; esac; }`;
   assert.match(runStep(script, { ...env, IMAGE: 'failure' }, gh('')).said, /^gh issue create /m);
   assert.match(runStep(script, { ...env, IMAGE: 'success' }, gh('7')).said, /^gh issue close 7$/m);
+  const skipped = { PASSED: 'true', EXTENSION: 'skipped', SERVER: 'skipped', CLIENTS: 'skipped', IMAGE: 'skipped' };
+  assert.doesNotMatch(runStep(script, { ...env, ...skipped }, gh('7')).said, /^gh issue /m, 'a skipped night leaves the issue as it is');
+});
+
+const NIGHT = { extension: 'full · extension', server: 'full · server', clients: 'full · clients', image: 'preview · server image' };
+
+/** The answer of full-run-passed.mjs for these check runs of one commit, each `[name, conclusion, minute, run]` (null: still running). */
+function alreadyPassed(runs, { slug = 'github-actions', total = runs.length } = {}) {
+  const checkRuns = runs.map(([name, conclusion, minute = 0, run = 1]) => ({
+    name, conclusion, status: conclusion === null ? 'in_progress' : 'completed', app: { slug }, html_url: 'url', check_suite: { id: run },
+    started_at: new Date(minute * 60_000).toISOString(), completed_at: conclusion === null ? null : new Date((minute + 1) * 60_000).toISOString(),
+  }));
+  const done = spawnSync('bash', ['-c', 'set -o pipefail; node "$SCRIPT" <(printf %s "$PAGES") | cat'], {
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: '/dev/stdout', SCRIPT: join(REPO, '.github', 'scripts', 'full-run-passed.mjs'), PAGES: JSON.stringify([{ total_count: total, check_runs: checkRuns }]) },
+    encoding: 'utf8', timeout: 30_000,
+  });
+  assert.ifError(done.error);
+  return { code: done.status, passed: /^passed=(.*)$/m.exec(done.stdout)?.[1] };
+}
+
+test('a night is skipped only when every suite really ran, passed and published on this commit', () => {
+  const suites = [[`${NIGHT.extension} / typecheck · test · package`, 'success', 1], [`${NIGHT.server} / build · test`, 'success', 1], [`${NIGHT.clients} / clients · build · test (ubuntu-latest)`, 'success', 1]];
+  const published = [`${NIGHT.image} / build · smoke · publish`, 'success', 9];
+  const skippedNight = Object.values(NIGHT).map((name) => [name, 'skipped', 20, 2]);
+  assert.equal(alreadyPassed(skippedNight).passed, 'false', 'suites that were skipped are not a pass');
+  assert.equal(alreadyPassed([...suites, published]).passed, 'true');
+  assert.equal(alreadyPassed([...suites, published, ...skippedNight]).passed, 'true', 'a skipped night after the pass changes nothing');
+  assert.equal(alreadyPassed([['build · test', 'success'], ['typecheck · test · package', 'success']]).passed, 'false', 'a fast push run');
+  assert.equal(alreadyPassed([...suites, [NIGHT.image, 'skipped', 9]]).passed, 'false', 'suites passed, no preview');
+  assert.equal(alreadyPassed([...suites, [published[0], 'failure', 9]]).passed, 'false', 'suites passed, the preview failed');
+  assert.equal(alreadyPassed([...suites, published, [`${NIGHT.server} / build · test`, 'failure', 30, 2]]).passed, 'false', 'a later full run failed');
+  assert.equal(alreadyPassed([...suites, published, ['suites · server / build · test', 'failure', 5, 2]]).passed, 'false', 'a release failed between the suites and the preview');
+  assert.equal(alreadyPassed([[`${NIGHT.server} / build · test`, 'failure', -30, 2], ...suites, published]).passed, 'true', 'an older failure is outweighed');
+  assert.equal(alreadyPassed([[`${NIGHT.server} / build · test`, 'failure', 0], ...suites, published]).passed, 'true', 'a failed attempt that was re-run');
+  assert.equal(alreadyPassed([published, ['suites · server / build · test', null, 30, 2]]).passed, 'false', 'a later full run is still going');
+  assert.equal(alreadyPassed([published], { slug: 'somebody-else' }).passed, 'false', 'another app may use any name');
+  assert.deepEqual(alreadyPassed([published], { total: 2 }), { code: 2, passed: undefined }, 'half an answer is no answer');
+});
+
+test('nightly.yml: the skip is for a scheduled night with an answer, and its names are the ones the proof is looked up by', () => {
+  const nightly = read('nightly.yml');
+  const jobs = jobBlocks(nightly);
+  for (const [job, name] of Object.entries(NIGHT)) assert.equal(jobKey(jobs.get(job), 'name'), name);
+  assert.match(read('docker.yml'), /\n {4}name: \$\{\{ inputs\.publish && 'build · smoke · publish' \|\| 'build · smoke' \}\}\n/);
+  for (const job of ['extension', 'server', 'clients']) {
+    assert.equal(jobKey(jobs.get(job), 'if'), "needs.waiting.outputs.any == 'true' && needs.waiting.outputs.passed != 'true'");
+  }
+  // A manual run never asks, and a step that failed says nothing: both leave `passed` empty, and the suites run.
+  assert.match(nightly, /\n {8}id: passed\n {8}if: github\.event_name == 'schedule' && steps\.count\.outputs\.any == 'true'\n {8}continue-on-error: true\n/);
 });
