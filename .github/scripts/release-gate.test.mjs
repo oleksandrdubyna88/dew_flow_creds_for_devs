@@ -5,8 +5,11 @@
 // each `suites-*` job is its CI file itself with nothing that could skip it or make it fast, and each CI file runs FULL when it is called.
 // A line read, not a YAML parse: the workflow files are written in one shape (two spaces per level), and the cases below prove the reader
 // sees a gate removed. It also checks the two required verdicts: each needs every job of its file, and lets a skip pass only for the jobs
-// that run in FULL alone. Reads files only: no folder is made, nothing is left behind.
+// that run in FULL alone. And what a run may publish (#507): a manual release run is refused from any ref but main before anything is
+// built, and the preview images come from the nightly alone, behind every suite. The scripts of those two are taken out of the files and
+// run with bash, `docker` and `gh` being shell functions of the case. No folder is made, nothing is left behind, nothing is published.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -211,4 +214,148 @@ test('the reader sees a job missing from the verdict, and a FULL_ONLY list out o
   assert.deepEqual(verdictFindings(missing), ['`verdict` does not need `windows`']);
   assert.deepEqual(verdictFindings(stale), ['`verdict` FULL_ONLY is ["linux","macos","windows"], the jobs with if: *full are ["macos","windows"]']);
   assert.deepEqual(verdictFindings(sometimes), ['`verdict` does not run always()']);
+});
+
+/** The `run: |` script of the step `name` in this text, as bash gets it. */
+function stepScript(text, name) {
+  const lines = text.split('\n');
+  const step = lines.findIndex((line) => line === `      - name: ${name}`);
+  const run = lines.findIndex((line, at) => at > step && line === '        run: |');
+  assert.ok(step >= 0 && run > step, `no step "${name}" with a script`);
+  const script = [];
+  for (const line of lines.slice(run + 1)) {
+    if (line !== '' && !line.startsWith('          ')) break;
+    script.push(line.slice(10));
+  }
+  return script.join('\n');
+}
+
+/** Runs a step's script as the runner does (`bash -e`), with `fakes` (shell functions) in place of the programs that reach outside. */
+function runStep(script, env, fakes = '') {
+  // Through a pipe: node gives a child sockets, and /dev/stdout (where the case reads the step's outputs) cannot be opened on one.
+  const done = spawnSync('bash', ['-c', 'set -o pipefail; bash --noprofile --norc -e -o pipefail -c "$STEP" 2>&1 | cat'], {
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: '/dev/stdout', GITHUB_STEP_SUMMARY: '/dev/null', ...env, STEP: `${fakes}\n${script}` }, encoding: 'utf8', timeout: 30_000,
+  });
+  return { code: done.status, said: done.stdout };
+}
+
+const STATUS_FUNCTION = /\b(always|failure|cancelled|success)\s*\(/i;
+const needsOf = (lines) => (jobKey(lines, 'needs') ?? '').replace(/[[\]\s]/g, '').split(',').filter(Boolean);
+
+/**
+ * What is wrong with the refusal of a manual run in this text of release.yml. Every job needs something, and a job that needs nothing else
+ * needs `manual-ref`: needs have no cycle, so every job is behind it; with no status function in any `if:`, a refusal skips them all.
+ */
+export function refFindings(text) {
+  const jobs = jobBlocks(text);
+  const guard = jobs.get('manual-ref');
+  if (guard === undefined) return ['there is no `manual-ref` job'];
+  const findings = [];
+  for (const key of ['if', 'needs', 'continue-on-error']) {
+    if (jobKey(guard, key) !== null) findings.push(`\`manual-ref\` has ${key}: it must run on every run, and its refusal must count`);
+  }
+  if (guard.some((line) => /^ {8}(if|continue-on-error):/.test(line))) findings.push('a step of `manual-ref` can be skipped or ignored');
+  // `github.ref_name` would read `main` for a branch AND for a tag of that name: the full ref tells them apart.
+  if (!guard.includes('          EVENT: ${{ github.event_name }}') || !guard.includes('          REF: ${{ github.ref }}')) {
+    findings.push('`manual-ref` does not read github.event_name and github.ref');
+  }
+  for (const [name, lines] of jobs) {
+    if (name === 'manual-ref') continue;
+    if (needsOf(lines).length === 0) findings.push(`\`${name}\` does not wait for \`manual-ref\``);
+    if (STATUS_FUNCTION.test(jobKey(lines, 'if') ?? '')) findings.push(`\`${name}\` has a status function in its if: it could run after a refusal`);
+  }
+  return findings;
+}
+
+test('release.yml: a manual run from any ref but main stops before anything is built, whatever the target', () => {
+  const text = read('release.yml');
+  assert.deepEqual(refFindings(text), []);
+  const script = stepScript(text, 'Refuse a manual run from any other ref');
+  const cases = [
+    ['push', 'refs/tags/server-v1.2.3', 0],
+    ['push', 'refs/tags/extension-v1.2.3', 0],
+    ['workflow_dispatch', 'refs/heads/main', 0],
+    ['workflow_dispatch', 'refs/heads/feat/x', 1],
+    ['workflow_dispatch', 'refs/heads/main2', 1],
+    ['workflow_dispatch', 'refs/tags/extension-v1.2.3', 1],
+    ['workflow_dispatch', 'refs/tags/main', 1],
+  ];
+  for (const [EVENT, REF, code] of cases) {
+    const ran = runStep(script, { EVENT, REF });
+    assert.equal(ran.code, code, `${EVENT} on ${REF}: ${ran.said}`);
+    if (code === 1) assert.match(ran.said, /::error title=release refused::A manual release run is accepted from main only/);
+  }
+});
+
+test('the reader sees a job that does not wait for the refusal, a refusal that can be skipped, and the wrong ref read', () => {
+  const text = read('release.yml');
+  const mutations = [
+    [text.replace('    name: publish extension\n    needs: manual-ref\n', '    name: publish extension\n'), ['`extension` does not wait for `manual-ref`']],
+    [text.replace("    if: startsWith(github.ref, 'refs/tags/cli-v') || inputs.target == 'cli'\n    permissions:", "    if: always() && inputs.target == 'cli'\n    permissions:"), ['`cli-sign` has a status function in its if: it could run after a refusal']],
+    [text.replace('    name: a manual run is from main\n', "    name: a manual run is from main\n    if: github.event_name == 'workflow_dispatch'\n"), ['`manual-ref` has if: it must run on every run, and its refusal must count']],
+    [text.replace('          REF: ${{ github.ref }}\n        run: |\n          case', '          REF: ${{ github.ref_name }}\n        run: |\n          case'), ['`manual-ref` does not read github.event_name and github.ref']],
+  ];
+  for (const [mutated, findings] of mutations) {
+    assert.notEqual(mutated, text, `a mutation did not apply: ${findings[0]}`);
+    assert.deepEqual(refFindings(mutated), findings);
+  }
+});
+
+/** What is wrong with where the preview images (`:edge`, `:sha-*`) come from: only the nightly's `image`, on main, behind every suite. */
+export function previewFindings(docker, nightly) {
+  const findings = [];
+  if (!/\n {6}publish:\n(?: {8}.*\n)*? {8}default: false\n/.test(docker)) findings.push('docker.yml: `publish` does not default to false');
+  // One group for every publish, so two never race for a tag, and no build-only run shares it: the INCOMING run's setting cancels.
+  if (!docker.includes("\n  group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}\n  cancel-in-progress: ${{ !inputs.publish }}\n")) {
+    findings.push('docker.yml: a publishing run does not have a concurrency group of its own that is never cancelled');
+  }
+  if (!docker.includes('          ref: ${{ github.event.workflow_run.head_sha || github.sha }}\n')) findings.push('docker.yml: the checkout does not name the commit');
+  for (const step of docker.split(/\n(?= {6}- )/).slice(1)) {
+    const publishes = /login-action|push: true|imagetools|secrets\./.test(step.replace(/^\s*#.*$/gm, ''));
+    if (publishes && !/\n {8}if: inputs\.publish( && [^|\n]+)?\n/.test(step)) findings.push(`docker.yml: ${step.split('\n')[0].trim()} can run without inputs.publish`);
+  }
+  const image = jobBlocks(nightly).get('image');
+  if (image === undefined) return [...findings, 'nightly.yml: there is no `image` job'];
+  if (jobKey(image, 'uses') !== './.github/workflows/docker.yml' || !image.includes('      publish: true')) findings.push('nightly.yml: `image` does not call docker.yml with publish');
+  for (const suite of ['waiting', 'extension', 'server', 'clients'].filter((one) => !needsOf(image).includes(one))) findings.push(`nightly.yml: \`image\` does not need \`${suite}\``);
+  if (jobKey(image, 'if') !== "needs.waiting.outputs.any == 'true' && github.ref == 'refs/heads/main'") findings.push('nightly.yml: `image` is not held to main and to a night that ran the suites');
+  return findings;
+}
+
+test('the preview images are published by the nightly alone, on main, behind every suite', () => {
+  const [docker, nightly] = [read('docker.yml'), read('nightly.yml')];
+  assert.deepEqual(previewFindings(docker, nightly), []);
+  const mutations = [
+    [docker.replace("        if: inputs.publish && steps.preview.outputs.exists == 'false'\n", "        if: github.ref == 'refs/heads/main'\n"), nightly, ["docker.yml: - name: Publish the commit's preview can run without inputs.publish"]],
+    [docker.replace("inputs.publish && 'publish' || ", ''), nightly, ['docker.yml: a publishing run does not have a concurrency group of its own that is never cancelled']],
+    [docker, nightly.replace('    needs: [waiting, extension, server, clients]\n', '    needs: [waiting, extension, clients]\n'), ['nightly.yml: `image` does not need `server`']],
+    [docker, nightly.replace(" && github.ref == 'refs/heads/main'\n", '\n'), ['nightly.yml: `image` is not held to main and to a night that ran the suites']],
+  ];
+  for (const [one, other, findings] of mutations) {
+    assert.ok(one !== docker || other !== nightly, `a mutation did not apply: ${findings[0]}`);
+    assert.deepEqual(previewFindings(one, other), findings);
+  }
+});
+
+test('a preview that exists is not pushed again, and only the registry\'s "not found" means it is absent', () => {
+  const script = stepScript(read('docker.yml'), "Is this commit's preview already there");
+  const PREVIEW = 'ghcr.io/o/cred-vault-server:sha-a';
+  assert.match(runStep(script, { PREVIEW }, 'docker() { echo "Name: x"; }').said, /^exists=true$/m);
+  assert.match(runStep(script, { PREVIEW }, `docker() { echo "ERROR: ${PREVIEW}: not found" >&2; return 1; }`).said, /^exists=false$/m);
+  for (const why of ['denied: denied', 'unexpected status from HEAD request: 503 Service Unavailable', 'lookup ghcr.io: host not found by the resolver']) {
+    const ran = runStep(script, { PREVIEW }, `docker() { echo "ERROR: ${why}" >&2; return 1; }`);
+    assert.equal(ran.code, 1, why);
+    assert.doesNotMatch(ran.said, /exists=/, why);
+  }
+});
+
+test(':edge is moved only while the tested commit is main\'s head', () => {
+  const script = stepScript(read('docker.yml'), "Point :edge at it, while it is still main's head");
+  const env = { IMAGE: 'img', GITHUB_SHA: 'aaa', GITHUB_REPOSITORY: 'o/r' };
+  const docker = 'docker() { echo "docker $*"; }';
+  assert.match(runStep(script, env, `${docker}; gh() { echo aaa; }`).said, /^docker buildx imagetools create -t img:edge img:sha-aaa$/m);
+  const behind = runStep(script, env, `${docker}; gh() { echo bbb; }`);
+  assert.equal(behind.code, 0);
+  assert.doesNotMatch(behind.said, /^docker /m);
+  assert.equal(runStep(script, env, `${docker}; gh() { return 1; }`).code, 1, 'an unanswered head is not a match');
 });

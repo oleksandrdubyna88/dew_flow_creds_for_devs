@@ -43,17 +43,17 @@ Three things worth knowing:
   package of THIS run. *Re-run all jobs* builds a new `.vsix`; for a version that is already
   published that run is red at the gallery gate, and that is correct.
 
-`workflow_dispatch` → *release* → `extension` **on a branch** is a **dry run**. It builds, tests, packages
+`workflow_dispatch` → *release* → `extension` **on `main`** is a **dry run**. It builds, tests, packages
 and checks that the publish credential authenticates (`vsce verify-pat`), and it **publishes
-nothing**: the publish step's guard reads the ref, and a branch ref is not an `extension-v*` tag. The
-environment `marketplace` admits `main` and the tags `extension-v*` only, so a dispatch from any other
-branch is refused before a step runs. The dry run skips the version check against a tag and the GitHub
+nothing**: the publish step's guard reads the ref, and a branch ref is not an `extension-v*` tag. A
+dispatch from any other ref, a branch or a tag, is refused by the first job, `manual-ref`, before
+anything is built. The dry run skips the version check against a tag and the GitHub
 release.
 
-**Never dispatch on a tag.** A dispatch whose ref is an `extension-v*` tag passes the same ref-only
-guard and can publish that tagged version. (An event-aware guard is proposed; until it
-lands, this is a rule for people.) A repair is
-*Re-run failed jobs* on the tag's run, never a new dispatch.
+**Never dispatch on a tag.** `manual-ref` refuses it, but GitHub runs the workflow file of the chosen
+ref: a tag older than that job (#507) does not have it, and a dispatch there can publish that tagged
+version again. For those tags this is still a rule for people. A repair is *Re-run failed jobs* on the
+tag's run, never a new dispatch.
 
 At the end of a dry run the gallery gate prints what the gallery serves for the manifest's version. Its
 output begins with "report only: this run published nothing". The manifest's version is usually

@@ -41,6 +41,35 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # A MANUAL RUN IS ACCEPTED FROM `main` ONLY (owner 2026-12-29, #507), whatever the target.
+  #
+  # Without this a dispatch on a `*-v*` TAG passes every ref guard below and publishes that tag again (`:latest`, a GitHub release, the
+  # Marketplace), and a dispatch of `server` on any branch pushes that branch's image. Every job below needs this one, itself or
+  # through the jobs it needs, and none has a status function in its `if:`: a refusal stops the run before anything is built.
+  # No `if:` here, ever: a skipped job skips everything behind it, and a pushed tag would release nothing. An allowlist, so an event
+  # added to `on:` later is refused until it is named here. scripts/release-gate.test.mjs checks the shape and runs this script.
+  # The limit: GitHub runs the workflow file OF THE CHOSEN REF, so a tag or a branch older than this job does not have it.
+  manual-ref:
+    name: a manual run is from main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Refuse a manual run from any other ref
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          case "$EVENT $REF" in
+            "push refs/tags/"*) echo "a pushed tag: $REF" ;;
+            "workflow_dispatch refs/heads/main") echo "a manual run from main" ;;
+            *)
+              echo "::error title=release refused::A manual release run is accepted from main only, and this one ($EVENT) is on $REF. Nothing was built or published. Run it from main; to repair a tag's release, use Re-run failed jobs on that tag's own run."
+              exit 1
+              ;;
+          esac
+
+  # ---------------------------------------------------------------------------
   # EVERY SUITE, AT THE TAG, BEFORE ANYTHING IS PUBLISHED (owner 2026-12-29, #501; as coai #1178).
   #
   # Pull requests run no test suites; the full suites run before a store release. These three jobs run the three CI files whole
@@ -54,18 +83,21 @@ jobs:
   # names: the four products are built from the one commit.
   suites-extension:
     name: suites · extension
+    needs: manual-ref
     uses: ./.github/workflows/ci-extension.yml
     permissions:
       contents: read
 
   suites-server:
     name: suites · server
+    needs: manual-ref
     uses: ./.github/workflows/ci-server.yml
     permissions:
       contents: read
 
   suites-clients:
     name: suites · clients
+    needs: manual-ref
     uses: ./.github/workflows/ci-clients.yml
     permissions:
       contents: read
@@ -74,6 +106,7 @@ jobs:
   # runner of that architecture and a manifest job stitches the two digests together.
   server-image:
     name: server image (${{ matrix.arch }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/server-v') || inputs.target == 'server'
     strategy:
       matrix:
@@ -160,6 +193,7 @@ jobs:
   # Each builds on a machine of its own kind — AOT links with the host toolchain.
   server-binaries:
     name: server binary (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/server-v')
     strategy:
       fail-fast: false
@@ -347,6 +381,7 @@ jobs:
   # and the server version independently.
   cli-binaries:
     name: creds cli (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/cli-v') || inputs.target == 'cli'
     strategy:
       fail-fast: false
@@ -617,6 +652,7 @@ jobs:
   # terminal and `creds-mcp` for their agent, and neither release should move the other.
   mcp-binaries:
     name: creds-mcp (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/mcp-v') || inputs.target == 'mcp'
     strategy:
       fail-fast: false
@@ -858,12 +894,13 @@ jobs:
   #   extension-marketplace  the ONLY place that publishes; ends at the gallery gate.      contents: read, environment `marketplace`
   #   extension-release      writes the notes and makes release-please's draft public.     contents: write
   #
-  # A `workflow_dispatch` with `target: extension` on a BRANCH is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing,
-  # because every `vsce publish` carries the tag condition in its own `if:`. That guard reads the ref only (plan D3): a dispatch on an
-  # `extension-v*` TAG ref passes it and can publish that tagged version, so nobody dispatches on a tag. A repair is *Re-run failed jobs* on the
+  # A `workflow_dispatch` with `target: extension` on `main` is a DRY RUN: it builds, tests, packages and authenticates, and uploads nothing,
+  # because every `vsce publish` carries the tag condition in its own `if:`. That guard reads the ref only (plan D3); a dispatch on any other
+  # ref, an `extension-v*` tag included, is refused by `manual-ref` before anything runs. A repair is *Re-run failed jobs* on the
   # tag's run: it is safe (`--skip-duplicate`), and it is green only when the public gallery serves the package THIS run built.
   extension:
     name: publish extension
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1031,7 +1068,7 @@ jobs:
             exit 1
           fi
 
-      # The tag guard: only an `extension-v*` tag uploads. A dispatch on a branch is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
+      # The tag guard: only an `extension-v*` tag uploads. A dispatch from main is a dry run (D3). `--skip-duplicate` lets a re-run of a published version
       # pass this step; it does NOT show which package is published, and the gallery gate below does.
       - name: Publish to the Marketplace with the stored PAT
         if: steps.mode.outputs.path == 'pat' && startsWith(github.ref, 'refs/tags/extension-v')
