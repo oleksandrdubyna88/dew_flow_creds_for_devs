@@ -52,6 +52,29 @@ test('a duplicate entity name is refused as ambiguous unless a folder path disam
   assert.match(byPath.ok ? '' : byPath.error, /has no|empty/i);
 });
 
+/** The risk: a command runs with the secret of the wrong account, and nothing says so (#506). */
+test('two accounts with one email: an entry in both is refused before any value is read, one in the second is found', async () => {
+  const reads: string[] = [];
+  const twoAccounts = (holders: readonly string[]): RefSource => ({
+    accounts: () => [
+      { accountId: 'g', email: 'me@corp.com', provider: 'google' },
+      { accountId: 'm', email: 'Me@corp.com', provider: 'microsoft' },
+    ],
+    entities: (accountId) => (holders.includes(accountId) ? [{ id: 'db', name: 'prod-db', path: ['prod-db'] }] : []),
+    fieldReading: (accountId) => {
+      reads.push(accountId);
+      return Promise.resolve({ kind: 'value', value: `secret-of-${accountId}` } as const);
+    },
+  });
+  const ref = 'creds://me@corp.com/prod-db/password';
+
+  const both = await resolveSecretRefs([ref], twoAccounts(['g', 'm']));
+  assert.match(both.ok ? '' : both.error, /ambiguous.*google.*microsoft/, 'the message names the entry of each account');
+  assert.deepEqual(reads, [], 'no value was read');
+
+  assert.deepEqual(await resolveSecretRefs([ref], twoAccounts(['m'])), { ok: true, values: { [ref]: 'secret-of-m' } });
+});
+
 /**
  * A reviewer's finding, and the reachable half of it: this resolver knew two answers where there
  * are three. A woven password IS stored and may not be used, and reporting that as "has no
