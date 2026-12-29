@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **One window writes at a time, also right after a crash or a restart.** A window that was closed hard leaves its lock behind. When two windows
   started together, both could decide to clear it, and the second one could clear the lock the first had just taken, so both wrote the
-  vault's data at once. A window now checks what it cleared, and puts back a lock that was not the old one.
-- **On Windows, a lock is removed even while a virus scanner reads it.** A busy file is tried again for a moment instead of failing the action.
+  vault's data at once. Now one window at a time may clear an old lock, and it checks again that the lock is old before it does.
+- **On Windows, a lock that another program has open for a moment** (a virus scanner) is tried again for a moment before the action fails.
 
 ### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing
 

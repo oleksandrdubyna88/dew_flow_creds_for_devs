@@ -1,4 +1,4 @@
-import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere, frozenHolder, lockState } from './bridgeBoard';
+import { type BoardEntry, type BoardFs, type BoardWatch, closeElsewhere, lockState } from './bridgeBoard';
 import { splitBridgeKey } from './bridgeSessions';
 import { entityKey } from './entityFlags';
 
@@ -56,24 +56,16 @@ async function whereHeld(deps: CloseAnywhereDeps, key: string): Promise<Where> {
 
 /**
  * The lock of `folder` when the board has no entry, read as `lockState` reads it for a close (no acquisition asked yet, so any live holder
- * is `taken`): a live holder is another window's; none (the folder gone, or a holder gone stale) is this window's to close; anything
- * else (a folder without `holder.json`, an empty or broken one, a read that failed) is unknown, and closes nothing.
+ * is `taken`): a live or frozen holder is another window's; none (the folder gone, or a holder gone stale whose process is gone too) is
+ * this window's to close; anything else (a folder without `holder.json`, an empty or broken one, a read that failed) is unknown, and
+ * closes nothing.
  */
 async function lockOf(board: Board, folder: string): Promise<Where> {
   const reading = await lockState(board.io, folder, '');
   if (reading.kind === 'taken') {
     return { kind: 'there', board, entry: { folder, id: reading.id } };
   }
-  return reading.kind === 'released' ? releasedOrFrozen(board, folder) : { kind: 'unknown', board };
-}
-
-/**
- * A lock with no live beat: this window's to close, unless its holder's process still runs. A frozen holder thaws with its bridge up, so it
- * is asked like a live one, and its restore record goes only when it lets the lock go (the F-M7-8 follow-up).
- */
-async function releasedOrFrozen(board: Board, folder: string): Promise<Where> {
-  const frozen = await frozenHolder(board.io, folder);
-  return frozen === undefined ? { kind: 'here' } : { kind: 'there', board, entry: { folder, id: frozen.id } };
+  return reading.kind === 'released' ? { kind: 'here' } : { kind: 'unknown', board };
 }
 
 /** This window's own Close. */

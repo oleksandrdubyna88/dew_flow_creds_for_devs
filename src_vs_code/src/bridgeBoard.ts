@@ -94,26 +94,30 @@ function objectOf(raw: string | undefined): Record<string, unknown> | undefined 
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
 }
 
-/** The lock's holder `{ id, at }`, or `undefined` when the file is absent, empty or not that shape. */
-function holderOf(raw: string | undefined): { readonly id: string; readonly at: number } | undefined {
+/** The lock's holder, with its process where one is written; `undefined` when the file is absent, empty or not that shape. */
+interface HolderRecord {
+  readonly id: string;
+  readonly at: number;
+  readonly pid?: unknown;
+}
+
+function holderOf(raw: string | undefined): HolderRecord | undefined {
   const record = objectOf(raw);
-  return record !== undefined && typeof record.id === 'string' && typeof record.at === 'number' ? { id: record.id, at: record.at } : undefined;
+  return record !== undefined && typeof record.id === 'string' && typeof record.at === 'number' ? { id: record.id, at: record.at, pid: record.pid } : undefined;
 }
 
 /**
- * The holder of `folder` when it went quiet past {@link LOCK_TTL_MS} while its process still runs: a window frozen (a debugger, a stall, a
- * PC that slept), not a dead one. It may thaw and beat again with its bridge up, so a Close asks it like a live holder (the F-M7-8
- * follow-up). `undefined` for a fresh holder, a dead one, or one that wrote no process id (an older build).
+ * Whether the window of `holder` may still have its bridge up: it beat within {@link LOCK_TTL_MS}, or its process still runs. The second is
+ * a frozen window (a debugger, a stall, a PC that slept): it may thaw and beat again, so a Close asks it like a live one (#505). A holder
+ * with no process id (an older build) that went quiet reads as dead. A process id that the system gave to another program reads as alive:
+ * the person is then told that the close is not confirmed, which is the safe answer.
  */
-export async function frozenHolder(io: BoardFs, folder: string): Promise<{ readonly id: string } | undefined> {
-  const raw = await io.readFile(nodePath.join(folder, HOLDER_FILE)).catch(() => undefined);
-  const holder = holderOf(raw);
-  return holder !== undefined && isFrozen(io, holder.at, objectOf(raw)?.pid) ? { id: holder.id } : undefined;
+function mayStillServe(io: BoardFs, holder: HolderRecord): boolean {
+  return io.now() - holder.at < LOCK_TTL_MS || runs(io, holder.pid);
 }
 
-/** Quiet past the TTL, with a process id that still runs. */
-function isFrozen(io: BoardFs, at: number, pid: unknown): boolean {
-  return io.now() - at >= LOCK_TTL_MS && typeof pid === 'number' && io.alive?.(pid) === true;
+function runs(io: BoardFs, pid: unknown): boolean {
+  return Number.isInteger(pid) && (pid as number) > 0 && io.alive?.(pid as number) === true;
 }
 
 /** The holder of `folder` while it is fresh (it beat within {@link LOCK_TTL_MS}), else `undefined`. */
@@ -205,7 +209,7 @@ export type LockReading =
   | { readonly kind: 'held' }
   /** No live holder: the folder is gone, or `holder.json` names another acquisition that went stale. */
   | { readonly kind: 'released' }
-  /** Another acquisition holds it NOW (a reloaded window took it again): not closed. */
+  /** Another acquisition holds it NOW, or went quiet while its process still runs ({@link mayStillServe}): not closed. */
   | { readonly kind: 'taken'; readonly id: string }
   /** `holder.json` cannot be read, is not a holder, or is not written yet in a folder that is there (a take in progress): never a close. */
   | { readonly kind: 'unknown' };
@@ -218,7 +222,7 @@ export async function lockState(io: BoardFs, folder: string, id: string): Promis
   } catch {
     return { kind: 'unknown' };
   }
-  return raw === undefined ? folderReading(io, folder) : readingOf(holderOf(raw), id, io.now());
+  return raw === undefined ? folderReading(io, folder) : readingOf(io, holderOf(raw), id);
 }
 
 /** No `holder.json`: released only when the folder is gone too; a folder without it is a take between its `mkdir` and its write. */
@@ -228,14 +232,14 @@ async function folderReading(io: BoardFs, folder: string): Promise<LockReading> 
 }
 
 /** A holder read back, as a {@link LockReading}. The asked acquisition still named, even stale, is `held`: a frozen holder may wake. */
-function readingOf(holder: { readonly id: string; readonly at: number } | undefined, id: string, now: number): LockReading {
+function readingOf(io: BoardFs, holder: HolderRecord | undefined, id: string): LockReading {
   if (holder === undefined) {
     return { kind: 'unknown' };
   }
   if (holder.id === id) {
     return { kind: 'held' };
   }
-  return now - holder.at < LOCK_TTL_MS ? { kind: 'taken', id: holder.id } : { kind: 'released' };
+  return mayStillServe(io, holder) ? { kind: 'taken', id: holder.id } : { kind: 'released' };
 }
 
 /**

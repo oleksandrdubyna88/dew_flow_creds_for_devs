@@ -42,7 +42,7 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     const folder = ownerFolderOf(ownersDir, key);
     const lock = new WindowLock(folder, io);
     const held = await lock.take();
-    if (held === undefined || !(await settled(lock, held))) {
+    if (held === undefined) {
       return undefined;
     }
     return ownedBridge({ lock, held, key, folder, board }, { onCloseRequest, onLost });
@@ -81,8 +81,8 @@ function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void
       await whileOurs();
       return;
     }
-    // The lock was broken under a live holder (a frozen host, or a claim moved aside with three windows at once): its connection must
-    // end now, not at its next retry, or two windows serve (the M7 review, 2026-12-04). The restore record stays.
+    // The lock was broken under this window while it was frozen: its connection must end now, not at its next retry, or two windows
+    // serve. The restore record stays, because nobody asked for a Close.
     obey(lostNow(was, released) ? calls.onLost : undefined);
   };
   const beat = setInterval(() => {
@@ -113,27 +113,6 @@ function lostNow(was: boolean, released: boolean): boolean {
 function obey(callback: (() => void) | undefined): void {
   callback?.();
 }
-
-/**
- * A holder that broke a stale lock waits one beat and a second before it serves, then asks again whether the lock is its own: a holder it
- * moved aside by mistake (three windows at once, `windowLock.ts`) learns at that beat that it lost, so two never serve at once (F-M7-7).
- */
-async function settled(lock: WindowLock, held: Holding): Promise<boolean> {
-  if (held.broke !== true) {
-    return true;
-  }
-  await sleep(BROKE_IN_WAIT_MS);
-  if (await lock.holds(held)) {
-    return true;
-  }
-  await lock.release(held);
-  return false;
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** How long a holder that broke in waits before it serves: one heartbeat of the holder it may have moved, and a second. */
-const BROKE_IN_WAIT_MS = HEARTBEAT_MS + 1_000;
 
 /**
  * The board's writer of one acquisition (F-M7-8): one write at a time, in order, so a later state never lands under an earlier one; only

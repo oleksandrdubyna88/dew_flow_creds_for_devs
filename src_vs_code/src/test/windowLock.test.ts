@@ -62,6 +62,7 @@ function fakeFs(): FakeFs {
       files.set(same(file), text);
       return Promise.resolve();
     },
+    writeNew: (file, text) => (files.has(same(file)) ? Promise.reject(Object.assign(new Error('EEXIST'), { code: 'EEXIST' })) : io.writeFile(file, text)),
     rename: (rawFrom, rawTo) => {
       const [from, to] = [same(rawFrom), same(rawTo)];
       if (dirs.has(from)) {
