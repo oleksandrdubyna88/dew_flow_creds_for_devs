@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through a Remote Bridge. Needs `creds-mcp` with the tool; with an older window the tool says so and sends nothing.
 - **A third button in its dialog, `Allow images for this session`.** It covers up to 100 more images for the same entry, session name and address,
   for up to 12 hours in this window. It is for images only: a command, a terminal and every other action ask as before. It ends when the window
-  closes, when you use *Forget Agent Approvals*, and when the entry's agent switches or address change. Each image is in the journal.
+  closes and when you run *Forget Agent Consents on This Machine*, and it does not count while the entry's agent switches or address are other
+  than the ones it was given for. Each image is in the journal.
 
 ## [1.30.0] — 2026-12-29 — Added — an agent can start a new Claude Code conversation with the first message Hello, so the conversation is saved and can be resumed later
 

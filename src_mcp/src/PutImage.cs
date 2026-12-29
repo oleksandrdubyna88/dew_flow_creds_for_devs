@@ -19,12 +19,15 @@ internal static class PutImage
     /// <summary>What the client sent.</summary>
     internal sealed record Call(string Entry, string Session, string Destination, int Port, string Format, string Data);
 
-    internal const string BadAddress = "destination must be \"user@host\" as creds_list gives it, and port must be a number from 1 to 65535.";
+    internal const string BadAddress =
+        "destination must be \"user@host\" from the user and host creds_list gives (the host alone when the entry has no user), and port must be a number from 1 to 65535.";
 
     internal const string Bridged = "creds_put_image does not work through a Remote Bridge. Nothing was sent.";
 
     internal const string Older =
         "No open window that knows creds_put_image has that entry, and at least one open window has a CredsForDevs that is older than the tool. Nothing was sent to it.";
+
+    internal const string Smaller = "The open window takes only smaller images or other formats than this one. Nothing was sent to it.";
 
     internal const string Cut =
         "The connection to the window was cut, or it did not answer in time. It is not known whether the image was stored.";
@@ -38,7 +41,7 @@ internal static class PutImage
     internal static Task<string> InvokeAsync(BrokerContract contract, UseTools.UseTool tool, CallerRecord caller, Call call, int? window, CancellationToken ct) =>
         Refusal(contract, call) is { } refusal
             ? Task.FromResult(UseTools.Failure(refusal, "Nothing was sent. Fix it and call again."))
-            : PostInAsync(contract, Endpoints.DirectoryHere(), contract.McpUseRoute(tool.Action), Body(contract, caller, call), call.Session, window, ct);
+            : PostInAsync(contract, Endpoints.DirectoryHere(), contract.McpUseRoute(tool.Action), Body(contract, caller, call), call, window, ct);
 
     /// <summary>What is wrong with the call as it stands, or null. The bridge is asked last: a bad call is a bad call everywhere.</summary>
     internal static string? Refusal(BrokerContract contract, Call call) =>
@@ -101,11 +104,11 @@ internal static class PutImage
 
     /// <summary>The post over a named announcement folder: the seam a test points at a folder of its own.</summary>
     internal static async Task<string> PostInAsync(
-        BrokerContract contract, string? directory, string route, string body, string session, int? window, CancellationToken ct)
+        BrokerContract contract, string? directory, string route, string body, Call call, int? window, CancellationToken ct)
     {
         var endpoints = Endpoints.Preferred(Endpoints.ReadLive(directory), window);
         using var client = BrokerClient.Create(contract);
-        var older = 0;
+        var seen = new HashSet<Probe>();
         foreach (var endpoint in endpoints)
         {
             if (!await client.IsOurBrokerAsync(endpoint.Port, ct))
@@ -113,34 +116,66 @@ internal static class PutImage
                 continue;
             }
 
-            if (!await TakesImagesAsync(client, contract, endpoint, ct))
+            var probe = await ProbeAsync(client, contract, endpoint, call, ct);
+            seen.Add(probe);
+            if (probe != Probe.Takes)
             {
-                older++;
                 continue;
             }
 
             var reply = await TryPostAsync(client, endpoint, route, body, ct);
             if (reply is null || !Windows.MeansNotMine(reply))
             {
-                return Answer(reply, session);
+                return Answer(reply, call);
             }
         }
 
-        return older > 0 ? UseTools.Failure(Older, UpdateHint) : UseTools.NoWindowFailure();
+        return NothingSent(seen);
     }
 
-    /// <summary>Whether this window serves the tool. A window that closes while it is asked reads as one that does not: it is sent nothing either way.</summary>
-    private static async Task<bool> TakesImagesAsync(BrokerClient client, BrokerContract contract, Endpoint endpoint, CancellationToken ct)
+    /// <summary>What a window said to the question before the upload. Only <see cref="Takes"/> is sent the image.</summary>
+    private enum Probe
+    {
+        Takes,
+        Older,
+        Smaller,
+        Gone,
+    }
+
+    private static string NothingSent(HashSet<Probe> seen)
+    {
+        if (seen.Contains(Probe.Older))
+        {
+            return UseTools.Failure(Older, UpdateHint);
+        }
+
+        return seen.Contains(Probe.Smaller) ? UseTools.Failure(Smaller, UpdateHint) : UseTools.NoWindowFailure();
+    }
+
+    private static async Task<Probe> ProbeAsync(BrokerClient client, BrokerContract contract, Endpoint endpoint, Call call, CancellationToken ct)
     {
         try
         {
-            return (await client.GetAsync(endpoint.Port, contract.ReadRoute("mcpPutImage", "/v1/mcp/put-image"), ct)).Status == 200;
+            var reply = await client.GetAsync(endpoint.Port, contract.ReadRoute("mcpPutImage", "/v1/mcp/put-image"), ct);
+            return reply.Status == 200 ? Fits(reply.Body, call) : Probe.Older;
         }
         catch (Exception e) when (IsLostConnection(e, ct))
         {
-            return false;
+            return Probe.Gone;
         }
     }
+
+    /// <summary>The window's own limits, not the ones this program was built with: the two are released apart.</summary>
+    private static Probe Fits(string body, Call call) =>
+        ObjectOf(body) is { } limits
+        && NumberOf(limits, "maxBytes") >= LengthOf(call.Data)
+        && limits["formats"] is JsonArray formats
+        && formats.Any(format => format is JsonValue value && value.TryGetValue<string>(out var name) && name == call.Format)
+            ? Probe.Takes
+            : Probe.Smaller;
+
+    /// <summary>How many bytes canonical base64 holds.</summary>
+    private static int LengthOf(string data) => (data.Length / 4 * 3) - data.AsSpan().Count('=');
 
     /// <summary>The one upload, or null when it was cut: another window is not tried then, because this one may have stored the image.</summary>
     private static async Task<BrokerReply?> TryPostAsync(BrokerClient client, Endpoint endpoint, string route, string body, CancellationToken ct)
@@ -159,7 +194,7 @@ internal static class PutImage
     private static bool IsLostConnection(Exception e, CancellationToken ct) =>
         e is HttpRequestException or IOException or OperationCanceledException && !ct.IsCancellationRequested;
 
-    internal static string Answer(BrokerReply? reply, string session)
+    internal static string Answer(BrokerReply? reply, Call call)
     {
         if (reply is null)
         {
@@ -171,20 +206,34 @@ internal static class PutImage
             return UseTools.Refused(reply);
         }
 
-        return IsStored(reply.Body) && SessionRule.Echoes(reply.Body, session) ? reply.Body : UseTools.Failure(NotConfirmed, Tell);
+        return IsReceipt(reply.Body, call) ? reply.Body : UseTools.Failure(NotConfirmed, Tell);
     }
 
-    private static bool IsStored(string body)
+    /// <summary>Whether this is the receipt of THIS image: the place the caller named, its size, and a path.</summary>
+    private static bool IsReceipt(string body, Call call) =>
+        ObjectOf(body) is { } answer
+        && answer["stored"]?.GetValueKind() == JsonValueKind.True
+        && TextOf(answer, "session") == call.Session
+        && TextOf(answer, "destination") == call.Destination
+        && NumberOf(answer, "port") == call.Port
+        && NumberOf(answer, "bytes") == LengthOf(call.Data)
+        && TextOf(answer, "path") is { Length: > 1 } path && path[0] == '/';
+
+    private static JsonObject? ObjectOf(string body)
     {
         try
         {
-            return JsonNode.Parse(body) is JsonObject answer
-                && answer.TryGetPropertyValue("stored", out var stored)
-                && stored?.GetValueKind() == JsonValueKind.True;
+            return JsonNode.Parse(body) as JsonObject;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
+
+    private static string? TextOf(JsonObject from, string name) =>
+        from[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static int? NumberOf(JsonObject from, string name) =>
+        from[name] is JsonValue value && value.TryGetValue<int>(out var number) ? number : null;
 }

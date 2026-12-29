@@ -37,7 +37,8 @@ export interface PutImageRequest {
 
 export type PutImageParse = { readonly ok: true; readonly request: PutImageRequest } | { readonly ok: false; readonly error: string };
 
-export const IMAGE_BAD_ADDRESS_SENTENCE = 'destination must be "user@host" as creds_list gives it, and port must be a number from 1 to 65535.';
+export const IMAGE_BAD_ADDRESS_SENTENCE = 
+  'destination must be "user@host" from the user and host creds_list gives (the host alone when the entry has no user), and port must be a number from 1 to 65535.';
 export const IMAGE_BAD_FORMAT_SENTENCE = `format must be one of: ${IMAGE_FORMATS.join(', ')}.`;
 export const IMAGE_BAD_DATA_SENTENCE = `data must be the plain base64 of an image of at most ${MAX_IMAGE_BYTES} bytes (3 MiB).`;
 export const IMAGE_NOT_THAT_FORMAT_SENTENCE = 'data is not an image of that format: its first bytes say otherwise.';

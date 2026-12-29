@@ -166,7 +166,7 @@ internal static class UseTools
             """
             Store one image on an SSH host as a file, so that a program in a tmux session there can read it. Give the entry's `id`
             from creds_list, the `session` name (1 to 64 letters, digits, "_" or "-", not beginning with "-"), the `destination`
-            ("user@host") and the `port` you believe the entry connects to, the `format` (png, jpg, gif or webp) and the `data`:
+            ("user@host" from the `user` and `host` of creds_list, or the host alone when the entry has no user) and the `port` you believe it connects to, the `format` (png, jpg, gif or webp) and the `data`:
             the plain base64 of the image, at most 3 MiB before the encoding.
 
             Nothing is sent when the entry connects to another server than `destination` and `port`, when it goes through a jump
