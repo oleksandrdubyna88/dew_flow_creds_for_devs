@@ -220,3 +220,14 @@ test('a filesystem problem is NOT another window — it is reported, not waited 
 
   await assert.rejects(() => new WindowLock(DIR, broken, () => 'A').take(), /ENOENT/);
 });
+
+test('a window killed while it broke a stale lock does not lock the profile for ever', async () => {
+  const io = fakeFs();
+  await lock(io, 'dead').take();
+  io.clock += LOCK_TTL_MS;
+  await io.mkdir(`${DIR}.break`); // a window began to break the stale lock, and was killed there
+
+  assert.equal(await lock(io, 'A').take(), undefined, 'a break that has just begun is another window at work');
+  io.clock += LOCK_TTL_MS;
+  assert.equal((await lock(io, 'A').take())?.id, 'A', 'one that is as old as a dead lock is cleared, and the lock is free to take');
+});
