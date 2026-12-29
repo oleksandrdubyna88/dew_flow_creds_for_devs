@@ -1,7 +1,8 @@
 import * as http from 'node:http';
 import { CallerLabel, callerFrom } from './brokerCaller';
 import { ErrorCode } from './brokerProtocol';
-import { McpUseLookup, McpUseTarget, consentRefusal, readMcpUse, readNamedBody } from './brokerRequests';
+import { McpUseLookup, McpUseTarget, UseRead, consentRefusal, readMcpUse, readNamedBody } from './brokerRequests';
+import type { ImageGrants } from './imageGrants';
 import { NO_GENERATOR_OUTCOME } from './secretKinds';
 import type { Slot } from './aliasThrottle';
 import type { CallTarget } from './useActions';
@@ -214,6 +215,7 @@ export async function handleMcpUse(
   res: http.ServerResponse,
   action: string,
   resolve: ResolveUse | undefined,
+  images?: ImageGrants,
 ): Promise<void> {
   const read = await readMcpUse(readBody, req, resolve, action);
   if (!read.ok) {
@@ -224,7 +226,9 @@ export async function handleMcpUse(
   // this machine's own record of the dialogs answered on it. Read BEFORE the throttle, because the
   // throttle is a budget of modals: five quiet calls used to refuse the sixth for a dialog nobody
   // was ever going to see.
-  const prompts = !read.preConsented;
+  // An image that "Allow images for this session" covers raises none either; a policy that is already quiet spends no use of that grant.
+  const quiet = read.preConsented ? POLICY_ANSWERED : imageAnswered(images, action, read);
+  const prompts = quiet === undefined;
   // The same throttle as the alias route, and for the same reason: everything below this line
   // can make the window ask a human, and the rate of prompts is what stops a local process
   // turning that into an attack on the person's patience.
@@ -236,11 +240,19 @@ export async function handleMcpUse(
   try {
     const caller = callerFrom(read.body);
     const grant = minted(door, read.target, 'mcp', caller, read.quiet);
-    quietly(door, grant, read.target, caller, prompts);
+    quietly(door, grant, read.target, caller, quiet);
     await door.perform(res, grant, action, read.body, caller, read.rungs, read.remembers);
   } finally {
     slot.release();
   }
+}
+
+/** Who answered for a call that raises no modal, in the journal's words. */
+const POLICY_ANSWERED = "this entry's consent policy";
+const IMAGES_ANSWERED = 'images allowed for this session';
+
+function imageAnswered(images: ImageGrants | undefined, action: string, read: Extract<UseRead, { ok: true }>): string | undefined {
+  return images?.take(action, read.target, read.body, read.rungs) === true ? IMAGES_ANSWERED : undefined;
 }
 
 /**
@@ -256,9 +268,9 @@ function quietly(
   grant: Grantish,
   target: McpUseTarget,
   caller: CallerLabel | undefined,
-  prompts: boolean,
+  answeredBy: string | undefined,
 ): void {
-  if (prompts) {
+  if (answeredBy === undefined) {
     return;
   }
   door.preConsent(grant);
@@ -267,7 +279,7 @@ function quietly(
     entityName: target.entityName,
     action: 'consent',
     outcome: 'allowed without a prompt',
-    detail: `${target.entityName} · this entry's consent policy`,
+    detail: `${target.entityName} · ${answeredBy}`,
     via: 'mcp',
     caller,
   });

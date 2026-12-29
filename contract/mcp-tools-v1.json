@@ -531,6 +531,49 @@
       }
     },
     {
+      "name": "creds_put_image",
+      "title": "Store an image on a host",
+      "description": "Store one image on an SSH host as a file, so that a program in a tmux session there can read it. Give the entry's `id`\nfrom creds_list, the `session` name (1 to 64 letters, digits, \"_\" or \"-\", not beginning with \"-\"), the `destination`\n(\"user@host\" from the `user` and `host` of creds_list, or the host alone when the entry has no user) and the `port` you believe it connects to, the `format` (png, jpg, gif or webp) and the `data`:\nthe plain base64 of the image, at most 3 MiB before the encoding.\n\nNothing is sent when the entry connects to another server than `destination` and `port`, when it goes through a jump\nhost, or when the bytes are not an image of that format. You cannot choose the path or run anything: the file gets a\nrandom name in `~/.coai-images` of the entry's user, readable by that user only, and images there that are a day old\nare deleted. The session is not looked up on the host.\n\nThe answer is `stored`, `session`, `destination`, `port`, `path` (the file on the host) and `bytes`. The person approves\nit when this entry's consent setting asks. In the dialog they can also allow later images for the same session\nname for up to 12 hours, and those calls ask nobody. When an answer says that it is not known whether the image was\nstored, do not send it again without asking.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "format": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "session",
+          "destination",
+          "port",
+          "format",
+          "data"
+        ]
+      },
+      "annotations": {
+        "title": "Store an image on a host",
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "creds_query",
       "title": "Run a query on a database",
       "description": "Run a SQL query against a database entry from the person's vault. Give the entry's\n`id` from creds_list and the `query`; you get the result back as text.\n\nThe password never reaches you or the command line — it goes to the client through its\nenvironment. When this entry's consent setting asks, the person approves the query and\nsees it in full before doing so — so write queries you would be comfortable showing them.",
