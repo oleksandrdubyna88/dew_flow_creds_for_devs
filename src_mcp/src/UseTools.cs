@@ -129,7 +129,8 @@ internal static class UseTools
             The answer echoes `start` as the window understood it. A window older than `start` opens the session without
             Claude Code; a window older than `name`, `sessionId` and `resumeIfSaved` opens nothing; the call says so. A
             window older than `greet` is asked once more without it (it refused before any dialog): its echo of `start` then
-            has no `greet`, and the answer adds `greetSkipped`, a sentence saying the new conversation got no first message.
+            has no `greet`, and the answer adds `greetSkipped`, a sentence saying Claude Code got no first message (a new, empty
+            conversation is then saved only once the person types in it; a resumed one needs nothing).
             The person's approval shows what will start. To end a session, use creds_end_session.
 
             The answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the

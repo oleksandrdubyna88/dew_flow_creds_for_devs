@@ -231,7 +231,7 @@ internal static class SessionRule
     internal const string GreetSkippedKey = "greetSkipped";
 
     internal const string GreetSkipped =
-        "That window's CredsForDevs is older than greet, so the new conversation got no first message, and Claude Code saves it only once the person sends one. Ask the person to type a message in Claude before leaving the session, and to update the CredsForDevs extension.";
+        "That window's CredsForDevs is older than greet, so the call was sent again without it and Claude Code got no first message. If this started a NEW, empty conversation that the person wants to resume later, Claude Code saves it only once they send a message in it; a resumed conversation or an already running session needs nothing. Ask the person to update the CredsForDevs extension.";
 
     /// <summary>
     /// A successful answer of a call that was posted again without <c>greet</c>, with <see cref="GreetSkippedKey"/> added, so a client is told
