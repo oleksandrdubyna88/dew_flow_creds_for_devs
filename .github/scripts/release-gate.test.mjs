@@ -444,6 +444,7 @@ test('a night is skipped only when every suite really ran, passed and published 
   assert.equal(alreadyPassed([published, ['suites · server / build · test', null, 30, 2]]).passed, 'false', 'a later full run is still going');
   assert.equal(alreadyPassed([published], { slug: 'somebody-else' }).passed, 'false', 'another app may use any name');
   assert.deepEqual(alreadyPassed([published], { total: 2 }), { code: 2, passed: undefined }, 'half an answer is no answer');
+  assert.deepEqual(alreadyPassed([[...published, null]]), { code: 2, passed: undefined }, 'a check run of no known run');
 });
 
 test('nightly.yml: the skip is for a scheduled night with an answer, and its names are the ones the proof is looked up by', () => {

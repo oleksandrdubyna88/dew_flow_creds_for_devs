@@ -25,6 +25,7 @@ const ended = (run) => Date.parse(run.completed_at);
 /** The decision over the commit's check runs. The proof that started last decides, a newer failure outweighs it, every doubt is false. */
 function decide(checkRuns) {
   const runs = checkRuns.filter((run) => run.app?.slug === 'github-actions' && OF_A_FULL_RUN.test(run.name));
+  if (runs.some((run) => !Number.isInteger(run.check_suite?.id))) throw new TypeError('a check run that names no check suite');
   const proofs = runs.filter((run) => run.name === PROOF);
   if (proofs.length === 0) return { passed: false, why: 'no full run published this commit' };
   if (runs.some((run) => run.status !== 'completed' || Number.isNaN(started(run)) || Number.isNaN(ended(run)))) {
@@ -37,9 +38,10 @@ function decide(checkRuns) {
   }
   // Newer than the proof: in its own run (one check suite), a job that started after it (a re-run); in another run, a job that ended after
   // the proof's run began, because that run may have tested the same suite before it.
-  const own = new Set(proof.map((run) => run.check_suite?.id));
-  const began = Math.min(...runs.filter((run) => own.has(run.check_suite?.id)).map(started));
-  const newer = runs.find((run) => !['success', 'skipped'].includes(run.conclusion) && (own.has(run.check_suite?.id) ? started(run) > latest : ended(run) >= began));
+  const own = new Set(proof.map((run) => run.check_suite.id));
+  const began = Math.min(...runs.filter((run) => own.has(run.check_suite.id)).map(started));
+  const isNewer = (run) => (own.has(run.check_suite.id) ? started(run) > latest : ended(run) >= began);
+  const newer = runs.find((run) => !['success', 'skipped'].includes(run.conclusion) && isNewer(run));
   if (newer !== undefined) return { passed: false, why: `a newer full run did not pass: ${newer.name}, ${newer.conclusion} ${newer.html_url}` };
   return { passed: true, why: `every suite passed on this commit and its preview is published: ${proof[0].html_url}` };
 }
