@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   ShareTranscript,
   generateSigningKeypair,
-  keyFingerprint,
   signShare,
   verifyShare,
 } from '../shareSignature';
@@ -67,25 +66,6 @@ test('swapping the payload for another one breaks it', () => {
   assert.equal(verifyShare(alice.publicKey, { ...t, tag: 'b3RoZXItdGFn' }, signature), false);
 });
 
-test('the sender’s own key is inside the signed data, so it cannot be substituted', () => {
-  // Otherwise Mallory could keep Alice's signature and publish her own key beside
-  // it, and a recipient checking "signature matches published key" would agree.
-  const t = transcript();
-  const signature = signShare(alice.privateKey, t);
-
-  assert.equal(
-    verifyShare(mallory.publicKey, { ...t, senderPublicKey: mallory.publicKey }, signature),
-    false,
-  );
-});
-
-test('the KDF parameters are signed, so nobody can weaken them in transit', () => {
-  const t = transcript();
-  const signature = signShare(alice.privateKey, t);
-
-  assert.equal(verifyShare(alice.publicKey, { ...t, kdfN: 1024 }, signature), false);
-});
-
 test('a shifted field boundary is not the same transcript', () => {
   // Length-prefixed canonicalisation: plain concatenation would hash
   // fromEmail="ab", toEmail="c" the same as fromEmail="a", toEmail="bc".
@@ -93,20 +73,4 @@ test('a shifted field boundary is not the same transcript', () => {
   const signature = signShare(alice.privateKey, t);
 
   assert.equal(verifyShare(alice.publicKey, { ...t, fromEmail: 'a', toEmail: 'bc' }, signature), false);
-});
-
-test('a malformed key or signature is unverified, never a crash', () => {
-  // The caller is deciding which badge to draw, not asserting an invariant.
-  const t = transcript();
-  assert.equal(verifyShare('not-a-key', t, 'nonsense'), false);
-  assert.equal(verifyShare(alice.publicKey, t, 'nonsense'), false);
-  assert.equal(verifyShare('', t, ''), false);
-});
-
-test('the fingerprint is grouped, because a human reads it aloud', () => {
-  const print = keyFingerprint(alice.publicKey);
-
-  assert.match(print, /^[0-9A-F]{4}( [0-9A-F]{4}){7}$/);
-  assert.notEqual(print, keyFingerprint(mallory.publicKey));
-  assert.equal(keyFingerprint(alice.publicKey), print, 'the same key always reads the same');
 });

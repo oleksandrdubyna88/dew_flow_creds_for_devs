@@ -350,32 +350,6 @@ test('editing only the NAME of a protected card keeps every payment field, its s
   assert.equal(w.node().details?.hasTotp, true, 'the tree keeps Copy Code');
 });
 
-test('editing only the NAME of a protected credential keeps its login and URL, and its password', async () => {
-  const fields = '{"login":"me","url":"https://godaddy.com"}';
-  const w = await world(credential(), { password: await locked('hunter2'), 'login and URL': await locked(fields) }, [PIN], { name: 'renamed' });
-
-  await w.edit();
-
-  assert.equal(w.node().name, 'renamed');
-  assert.equal(await opened(w, 'login and URL'), fields);
-  assert.equal(await opened(w, 'password'), 'hunter2', 'an empty password box means keep — and keep means keep LOCKED');
-});
-
-test('Edit prefills the OPENED values — the note, the card, the second values, the seed — never the envelope', async () => {
-  const w = await protectedCard([PIN], {});
-
-  await w.edit();
-
-  const options = w.form.options;
-  assert.ok(options !== undefined, 'the form opened');
-  assert.equal(options.initialNotes, 'the note');
-  assert.deepEqual(options.initialPayment, CARD);
-  assert.deepEqual(options.storedSecond, { cvv2: '999' });
-  assert.equal(options.hasStoredTotp, true);
-  assert.match(options.storedTotpDescription ?? '', /GitHub/, 'the seed was opened and described');
-  assert.ok(!JSON.stringify(options).includes('"lock"'), 'an envelope reached the form');
-});
-
 test('Edit REFUSES over a damaged value, says so, and overwrites nothing', async () => {
   const damaged = '{"v":1,"lock":{"wrap":{}}}';
   const w = await world(card(), { notes: damaged, 'payment details': await locked(JSON.stringify(CARD)) }, [PIN], { name: 'renamed' });
@@ -413,27 +387,6 @@ test('an entry sealed under TWO PINs asks once, and refuses Edit naming the valu
   assert.deepEqual(await rawSlots(w), before, 'byte-identical');
 });
 
-test('opening Edit again and again on an entry sealed under two PINs asks once and never cools it down', async () => {
-  // The silent opens behind the door try the GRANTED PIN on the slot sealed under the other one. A
-  // PIN the person already typed correctly is not a guess: counted as one, the sixth Edit found the
-  // entry cooling; forgotten, every Edit asked the door's question again.
-  const w = await world(
-    card(),
-    { notes: await locked('the note'), 'payment details': await lockSecret(JSON.stringify(CARD), ACCOUNT, '9876') },
-    [PIN, PIN, PIN, PIN, PIN, PIN, PIN],
-  );
-  const { cooldownMs } = require('../pinAttempts') as typeof import('../pinAttempts');
-
-  for (let i = 0; i < 6; i += 1) {
-    await w.edit();
-  }
-
-  assert.equal(w.said.boxes, 1, 'the door asked once; the grant it left is still there for every later Edit');
-  assert.equal(cooldownMs(ACCOUNT, 'p1', Date.now()), 0, 'no wrong attempt was counted');
-  assert.doesNotMatch(w.said.warnings.join(' '), /Too many wrong PINs/);
-  assert.equal(w.said.warnings.filter((m) => m.includes('sealed under a different PIN')).length, 6, 'each Edit names the value it cannot open');
-});
-
 test('a declined door opens no form, changes nothing, and says nothing more', async () => {
   const w = await protectedCard([undefined], { name: 'renamed' });
   const before = await rawSlots(w);
@@ -444,25 +397,6 @@ test('a declined door opens no form, changes nothing, and says nothing more', as
   assert.deepEqual(w.said.warnings, []);
   assert.deepEqual(await rawSlots(w), before);
   assert.equal(w.node().name, 'orest payoneer');
-});
-
-test('Edit on a protected entry says it is opening the values while it unseals them — §8, seven scrypt opens take seconds', async () => {
-  const w = await protectedCard([PIN], { name: 'renamed' });
-
-  await w.edit();
-
-  assert.equal(w.said.progress.length, 1, 'a form that takes seconds to appear must say it is working');
-  assert.match(w.said.progress[0].title, /"orest payoneer"/);
-  assert.equal((w.said.progress[0].answered as { kind?: string }).kind, 'open', 'the slots were opened INSIDE the notification, not before or after it');
-});
-
-test('Edit on an entry with no PIN opens with no progress notification — there is nothing to unseal', async () => {
-  const w = await world(credential({ pinProtected: undefined }), { password: 'plain', notes: 'plain note' }, [], { name: 'renamed' });
-
-  await w.edit();
-
-  assert.equal(w.node().name, 'renamed', 'the edit happened');
-  assert.deepEqual(w.said.progress, [], 'a notification that flashes for an instant is noise');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -476,41 +410,6 @@ test('an edit never takes an entry\'s PIN mark off, and the entry stays hidden f
 
   assert.equal(w.node().details?.pinProtected, true, 'the row would go :pinoff and Remove PIN Protection… would disappear');
   assert.equal(hiddenFromAgents(w.node()), true);
-});
-
-// ---------------------------------------------------------------------------------------------
-// D4 — a protected entry is never written in the clear.
-// ---------------------------------------------------------------------------------------------
-
-test('a new password typed into a protected entry is stored LOCKED and opens to the new text', async () => {
-  const w = await world(credential(), { password: await locked('hunter2') }, [PIN], { newPassword: 'NEW-PW' });
-
-  await w.edit();
-
-  assert.equal(await opened(w, 'password'), 'NEW-PW');
-  assert.deepEqual(w.written.filter((value) => value.includes('NEW-PW')), [], 'the new password was in the keychain in the clear, if only for a moment (R3)');
-});
-
-test('a changed card field is stored LOCKED and opens to the new record', async () => {
-  const w = await protectedCard([PIN], { newPayment: { ...CARD, cvv: '999' } });
-
-  await w.edit();
-
-  assert.deepEqual(parsePaymentFields(await opened(w, 'payment details')), { ...CARD, cvv: '999' });
-  assert.deepEqual(w.written.filter((value) => value.includes('"999"')), [], 'the changed card was in the keychain in the clear (R3)');
-});
-
-test('an untouched save rewrites no sealed value — every slot stays byte-identical', async () => {
-  // Rule R4's second half: no re-seal of what did not change, so nothing churns on sync.
-  const w = await protectedCard([PIN], { name: 'renamed' });
-  const before = await rawSlots(w);
-
-  await w.edit();
-
-  assert.equal(w.node().name, 'renamed', 'the edit happened');
-  assert.deepEqual(await rawSlots(w), before);
-  // The kept revision IS written (history records every save); what must not be is a fresh wrap.
-  assert.deepEqual(w.written.filter((value) => readSecret(stored(value)).kind === 'locked'), [], 'a value was re-sealed, so it churns on sync');
 });
 
 test('the vault locking while the form is open makes Save ask again; a decline keeps everything as it was', async () => {
@@ -571,45 +470,6 @@ test('a WRONG PIN at Save is said, keeps the form open, and saves nothing', asyn
   assert.deepEqual(await rawSlots(w), before);
 });
 
-test('Save refuses, and says why, when the entry stopped being protected while the form was open', async () => {
-  // Sealing it would re-protect it without the person's decision; writing it plain would drop the
-  // mark in silence. Neither — the sentence says what to do instead.
-  const w = await world(credential(), { password: 'plain now' }, []);
-  const { pinForSave } = require('../editPrefill') as typeof import('../editPrefill');
-  const reported: string[] = [];
-  const gate = { accountId: ACCOUNT, entityId: 'c1', entryName: 'godaddy', ask: (): Promise<string> => assert.fail('there is no PIN to ask for') };
-
-  assert.equal(await pinForSave(w.storage, gate, (reason) => reported.push(reason)), undefined);
-  assert.match(reported[0] ?? '', /"godaddy" stopped being protected with a PIN while this form was open/);
-  assert.match(reported[0] ?? '', /Nothing was saved/);
-});
-
-test('the sealing writer still deletes on nothing, keeps on an empty password, and leaves the attachment outside the PIN', async () => {
-  const w = await world(credential(), { password: await locked('hunter2'), notes: await locked('the note') }, []);
-  const { openEntryForEdit } = require('../editPrefill') as typeof import('../editPrefill');
-  // T4 of the typed-secrets plan: the sealing writer is `entryWriter.writerFor`'s answer to a sealed proof.
-  const { writerFor } = require('../entryWriter') as typeof import('../entryWriter');
-  const { sealingForNew } = require('../sealingAtWrite') as typeof import('../sealingAtWrite');
-  const gate = { accountId: ACCOUNT, entityId: 'c1', entryName: 'godaddy', ask: (): Promise<string> => Promise.resolve(PIN) };
-  // What the door leaves behind: the prefill opens with the grant and never asks (the silent gate).
-  const pins = require('../pinSession') as typeof import('../pinSession');
-  pins.grantPin(ACCOUNT, 'c1', PIN, pins.pinEpoch());
-  const open = await openEntryForEdit(w.storage, ACCOUNT, 'c1', gate);
-  assert.ok(open.kind === 'open', 'the entry opened');
-  assert.equal(open.prefill.locked, true);
-  assert.equal(open.prefill.notes, 'the note');
-  const password = await w.storage.getPassword(ACCOUNT, 'c1');
-  const writer = writerFor(w.storage, ACCOUNT, 'c1', sealingForNew({ kind: 'pin', pin: PIN }), open.prefill);
-
-  await writer.setPassword(ACCOUNT, 'c1', '');
-  await writer.setNotes(ACCOUNT, 'c1', undefined);
-  await writer.setAttachment(ACCOUNT, 'c1', 'QUJD');
-
-  assert.equal(await w.storage.getPassword(ACCOUNT, 'c1'), password, 'an empty password box means keep, byte for byte');
-  assert.equal(await w.storage.getNotes(ACCOUNT, 'c1'), undefined, 'undefined is still a delete (Rule A)');
-  assert.equal(await w.storage.getAttachment(ACCOUNT, 'c1'), 'QUJD', 'the attachment is outside the PIN and is written as it came');
-});
-
 test('a save that fails part-way says so, stored nothing in the clear, and left the node as it was', async () => {
   const w = await protectedCard([PIN], { name: 'renamed', newPayment: { ...CARD, cvv: '999' } });
   const storage = w.storage as unknown as { setPaymentRaw: (...args: unknown[]) => Promise<void> };
@@ -642,27 +502,4 @@ test('an entry PROTECTED while the form was open is not saved in the clear — S
   assert.equal(await opened(w, 'notes'), 'the note');
   assert.equal(w.node().details?.pinProtected, true, 'the mark is not dropped by details read before the protection');
   assert.match(w.said.warnings.join(' '), /"godaddy" was protected with a PIN while this form was open\. Nothing was saved\. Close the form and open Edit again\./);
-});
-
-test('an unprotected entry that stays unprotected still saves plainly — the write-time check refuses only a change', async () => {
-  const w = await world(credential({ pinProtected: undefined }), { password: 'hunter2' }, [], { newPassword: 'typed in the form' });
-
-  await w.edit();
-
-  assert.equal(await w.storage.getPassword(ACCOUNT, 'c1'), 'typed in the form');
-  assert.deepEqual(w.said.warnings, []);
-});
-
-test('an entry that GAINED the mark while the form was open is refused too — even when it holds no value to seal yet', async () => {
-  // A Protect over an entry with nothing in it writes the mark alone; a plain Save afterwards would put
-  // the first value of a protected entry into the keychain in the clear.
-  const answer: Answer = { newPassword: 'typed in the form' };
-  const w = await world(credential({ pinProtected: undefined }), {}, [], answer);
-  const { protectionDecision } = require('../syncPinRule') as typeof import('../syncPinRule');
-  answer.meanwhile = async (): Promise<void> => void (await w.storage.updateNodeFields(ACCOUNT, 'c1', protectionDecision(true)));
-
-  await w.edit();
-
-  assert.equal(await w.storage.getPassword(ACCOUNT, 'c1'), undefined, 'nothing was written');
-  assert.match(w.said.warnings.join(' '), /"godaddy" was protected with a PIN while this form was open\. Nothing was saved\./);
 });

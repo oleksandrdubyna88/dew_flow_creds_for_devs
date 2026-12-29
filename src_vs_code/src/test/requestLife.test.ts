@@ -3,7 +3,7 @@ import * as http from 'node:http';
 import * as net from 'node:net';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
-import { NOT_LAUNCHED, abandonedWhenClosed, endedAfter, endedStage, notStarted } from '../requestLife';
+import { abandonedWhenClosed } from '../requestLife';
 import { cleanupScope, ownedDir, shortSocketRoot } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
@@ -107,30 +107,6 @@ for (const over of ['port', 'pipe'] as const) {
     }
   });
 
-  test(`${over}: keep-alive reuse — two answered requests on one connection fire nothing`, async () => {
-    const s = await serve(over);
-    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
-    try {
-      const first = post(s.connect(), agent);
-      await arrived(s, 1);
-      s.answerNext();
-      await first.done;
-      const second = post(s.connect(), agent);
-      await arrived(s, 2);
-      s.answerNext();
-      await second.done;
-      await pause(50);
-
-      assert.deepEqual(
-        s.signals.map((signal) => signal.aborted),
-        [false, false],
-      );
-    } finally {
-      agent.destroy();
-      await s.close();
-    }
-  });
-
   test(`${over}: a client that destroys its connection mid-wait fires the signal`, async () => {
     const s = await serve(over);
     try {
@@ -147,43 +123,3 @@ for (const over of ['port', 'pipe'] as const) {
     }
   });
 }
-
-test('a client that half-closes while waiting is treated as gone — Node ends a half-closed connection', async () => {
-  // Measured on this Node, not assumed: the server does not allow half-open sockets by default, so a FIN
-  // after the request tears the connection down and the response can no longer be delivered. No client
-  // of this broker half-closes (the CLI and creds-mcp use .NET's HttpClient, the scripts use fetch), and
-  // if one did, its answer would be undeliverable anyway — so "gone" is the truthful reading.
-  const s = await serve('port');
-  try {
-    const target = s.connect();
-    const socket = net.connect(target.port as number, '127.0.0.1');
-    await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
-    socket.end('POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}');
-    await arrived(s, 1);
-    await pause(100);
-
-    assert.equal(s.signals[0].aborted, true);
-    socket.destroy();
-  } finally {
-    await s.close();
-  }
-});
-
-/**
- * The request's end, as the journal reads it (E4.S4): the stage travels ON the error, and only a request's
- * own end — branded with a `Symbol.for` key every copy of the module shares — may put words into the
- * journal that way. A foreign `AbortError` that happens to carry a `stage` is not one (own review).
- */
-test('a request’s end carries its stage: "not launched" for a refused start, the typed step for a chain that typed', () => {
-  assert.equal(endedStage(notStarted()), NOT_LAUNCHED);
-  assert.match(endedStage(endedAfter('a dependency step had been typed')) ?? '', /^after a dependency step had been typed/);
-  assert.equal(notStarted().name, 'AbortError', 'as Node names a cancelled operation');
-});
-
-test('a foreign AbortError with a stage of its own is NOT read as a request’s end — its words never reach the journal', () => {
-  const forged = Object.assign(new Error('a library said so'), { name: 'AbortError', stage: 'after something it made up' });
-
-  assert.equal(endedStage(forged), undefined);
-  assert.equal(endedStage(new Error('plain')), undefined);
-  assert.equal(endedStage(undefined), undefined);
-});

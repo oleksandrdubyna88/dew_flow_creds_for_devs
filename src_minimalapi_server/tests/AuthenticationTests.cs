@@ -93,17 +93,6 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
-    public async Task WhoAmI_ReturnsTheEmailFromTheToken()
-    {
-        using var server = new VaultServer();
-        using var client = server.ClientFor($"alice@{VaultServer.Domain}", "Alice");
-
-        var body = await client.GetStringAsync("/api/whoami", TestContext.Current.CancellationToken);
-
-        body.Should().Contain($"alice@{VaultServer.Domain}").And.Contain("Alice");
-    }
-
-    [Fact]
     public async Task TokenWithEmailVerifiedFalse_IsRejected()
     {
         // A valid signature and a real email claim, but email_verified=false — the

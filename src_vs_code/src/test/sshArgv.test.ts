@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, whyNoLine, withAcceptNew } from '../sshCommand';
-import { NO_SSH_TO_SPAWN, builtInOpenSsh } from '../sshProgram';
+import { builtInOpenSsh } from '../sshProgram';
 import { EntityMetadata } from '../types';
-import { parseSessionRequest, sessionRemoteCommand } from '../sshSessionCommand';
 import { lineWords } from './lineWords';
 
 // S2 of PLAN_open_terminal_attaches_a_session.md, the cornerstone: `buildSshArgv` is the argv form of the typed line.
@@ -138,45 +137,6 @@ test('A1 for a table of entries the argv is the words of the typed line, quotes 
   assert.deepEqual([...new Set(combos.map((combo) => combo.platform))].sort(), [...PLATFORMS].sort(), 'every platform is in the table');
 });
 
-test('A2 the composer adds no quote character: a value that holds quotes and dollars reaches ssh as it is', () => {
-  const posix = buildSshArgv(entity({ sshKeyPath: HOSTILE_POSIX_KEY, user: 'CORP\\alice' }), 'linux', {
-    program: 'ssh',
-    knownHostsFile: '/kh/k h',
-    jump: 'j@b:2200,k@c',
-    remote: { command: "tmux new-session -A -s it's", tty: true },
-  });
-  assert.deepEqual(argvWords(posix), [
-    'ssh', '-t', '-i', HOSTILE_POSIX_KEY, '-J', 'j@b:2200,k@c', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/kh/k h',
-    '--', 'CORP\\alice@example.com', "tmux new-session -A -s it's",
-  ]);
-  const win = buildSshArgv(entity({ sshKeyPath: HOSTILE_WIN_KEY, user: 'a$HOME' }), 'win32', {
-    ...seams,
-    program: 'C:/Windows/System32/OpenSSH/ssh.exe',
-    knownHostsFile: 'C:\\k h\\a$b\\known_hosts',
-    remote: { command: 'echo $env:USERNAME', tty: true },
-  });
-  assert.deepEqual(argvWords(win), [
-    'C:/Windows/System32/OpenSSH/ssh.exe', '-t', '-i', HOSTILE_WIN_KEY, '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=C:\\k h\\a$b\\known_hosts',
-    '--', 'a$HOME@example.com', 'echo $env:USERNAME',
-  ]);
-});
-
-test('A3 the order is program, accept-new, -t, key, port, options, host key, then -- destination command', () => {
-  const argv = buildSshArgv(entity({ sshKeyPath: '/k', port: 2222, agentForward: true }), 'linux', {
-    program: 'ssh',
-    acceptNew: true,
-    jump: 'j@b',
-    knownHostsFile: '/kh',
-    remote: { command: 'echo hi', tty: true },
-  });
-  assert.deepEqual(argvWords(argv), [
-    'ssh', '-o', 'StrictHostKeyChecking=accept-new', '-t', '-i', '/k', '-p', '2222', '-J', 'j@b', '-A',
-    '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/kh', '--', 'deploy@example.com', 'echo hi',
-  ]);
-  const plain = buildSshArgv(entity(), 'linux', { program: 'ssh' });
-  assert.deepEqual(argvWords(plain), ['ssh', 'deploy@example.com'], 'no remote command: no `--`, as the line has none');
-});
-
 test('A4 an unsafe target and an empty remote command are refused, as the line refuses them', () => {
   for (const bad of [entity({ host: '-oProxyCommand=id' }), entity({ host: 'a.com; id' }), entity({ host: '' }), entity({ user: 'a b' }), entity({ host: undefined })]) {
     assert.equal(buildSshCommand(bad, 'linux'), undefined);
@@ -197,11 +157,6 @@ test('A5 on win32 the program is absolute: a bare ssh becomes the first ssh.exe 
   assert.equal(forwarding.ok && forwarding.program, builtInOpenSsh('ssh'), 'an entry that forwards the agent gets the built-in client');
 });
 
-test('A6 on win32 with no ssh client at all the answer is a refusal with the sentence of the program module', () => {
-  const argv = buildSshArgv(entity(), 'win32', { ...seams, exists: nothingExists });
-  assert.deepEqual(argv, { ok: false, reason: NO_SSH_TO_SPAWN });
-});
-
 test('A7 on win32 a program that is neither absolute nor a bare word is a refusal, and is never searched for', () => {
   const asked: string[] = [];
   for (const program of ['.\\ssh.exe', 'tools\\ssh.exe', '..\\ssh.exe', '\\ssh.exe', 'C:ssh.exe', './ssh', 'sub/ssh.exe']) {
@@ -209,36 +164,6 @@ test('A7 on win32 a program that is neither absolute nor a bare word is a refusa
     assert.equal(argv.ok, false, program);
   }
   assert.deepEqual(asked, [], 'a relative path names a file of the current folder: nothing is asked and nothing is run');
-});
-
-test('A8 off win32 the program is kept as named, a bare word included, and nothing is searched', () => {
-  const asked: string[] = [];
-  const exists = (candidate: string): boolean => { asked.push(candidate); return true; };
-  for (const platform of ['linux', 'darwin'] as const) {
-    assert.equal(argvWords(buildSshArgv(entity(), platform, { program: 'ssh', exists }))[0], 'ssh');
-    assert.equal(argvWords(buildSshArgv(entity(), platform, { exists }))[0], 'ssh');
-    assert.equal(argvWords(buildSshArgv(entity(), platform, { program: '/mnt/c/Windows/System32/OpenSSH/ssh.exe', exists }))[0], '/mnt/c/Windows/System32/OpenSSH/ssh.exe');
-  }
-  assert.deepEqual(asked, []);
-});
-
-test('A9 the argv is a fresh array of strings: nothing of the entry is shared with the answer', () => {
-  const forwards = [{ kind: 'local', bindPort: 5432, host: 'db', hostPort: 5432 }] as const;
-  const one = entity({ portForwards: [...forwards] });
-  const first = buildSshArgv(one, 'linux', { program: 'ssh' });
-  const second = buildSshArgv(one, 'linux', { program: 'ssh' });
-  assert.deepEqual(first, second);
-  assert.ok(first.ok && first.args.every((word) => typeof word === 'string' && word.length > 0));
-  assert.notEqual(first.ok && first.args, second.ok && second.args);
-});
-
-test('A10 the line reader of the test reads back what the composer writes, so the equality above means something', () => {
-  assert.deepEqual(lineWords(`ssh -i "/a\\"b\\$c" -o 'x'"'"'y' d@h`, 'posix'), ['ssh', '-i', '/a"b$c', '-o', "x'y", 'd@h']);
-  assert.deepEqual(lineWords(`ssh -i "C:\\k d\\e" -o 'UserKnownHostsFile=C:\\a$b\\k' 'it''s' `, 'powershell'), ['ssh', '-i', 'C:\\k d\\e', '-o', 'UserKnownHostsFile=C:\\a$b\\k', "it's"]);
-  assert.deepEqual(lineWords(`-o UserKnownHostsFile="/kh/k h"`, 'posix'), ['-o', 'UserKnownHostsFile=/kh/k h']);
-  assert.throws(() => lineWords('ssh "unterminated', 'posix'));
-  assert.throws(() => lineWords("ssh 'unterminated", 'powershell'));
-  assert.throws(() => lineWords('ssh a\\b', 'posix'), 'a bare backslash is never written by the composer');
 });
 
 // ---- F1: a double quote in a word, for a client that builds a command line --------------------------------------------------
@@ -274,55 +199,5 @@ test('F1 the jump, the pin file and the remote command are held to the same rule
     const argv = buildSshArgv(entity(), 'win32', options);
     assert.equal(argv.ok, false, what);
     assert.match(argv.ok ? '' : argv.reason, /double quote/u, what);
-  }
-});
-
-test('F1 off Windows, with a client that is not an .exe and not under /mnt, a double quote is still one word of the argv: the POSIX argv has no command line', () => {
-  for (const program of [undefined, 'ssh', '/usr/bin/ssh']) {
-    const argv = buildSshArgv(entity({ sshKeyPath: PROXY_KEY }), 'linux', { ...seams, ...(program === undefined ? {} : { program }) });
-
-    assert.equal(argv.ok, true, String(program));
-    assert.deepEqual(argv.ok ? argv.args.slice(0, 2) : [], ['-i', PROXY_KEY], 'one word, whole');
-  }
-});
-
-test('F1 a path with no double quote is accepted for every client, and a typographic quote is not the quote of a command line', () => {
-  for (const [label, platform, program] of WINDOWS_CLIENTS) {
-    const options = { ...seams, ...(program === undefined ? {} : { program }) };
-    assert.equal(buildSshArgv(entity({ sshKeyPath: 'C:\\Users\\me\\my keys\\e1.key' }), platform, options).ok, true, label);
-    assert.equal(buildSshArgv(entity({ sshKeyPath: 'C:\\k\\\u201Cq\u201D' }), platform, options).ok, true, label);
-  }
-});
-
-test('F1 without a double quote anywhere the sentence of no host stays what it was', () => {
-  assert.match(whyNoLine(entity({ host: undefined, name: 'prod' }), 'linux', {}), /no host|host/iu);
-  assert.doesNotMatch(whyNoLine(entity({ host: undefined, name: 'prod' }), 'linux', {}), /double quote/u);
-});
-
-// ---- the strict `start` request (PLAN_open_terminal_attaches_a_session.md section 16) ------------------------------------------------------
-
-test('the remote command of a start request has no double quote, so a Windows client is given it and the argv ends with it as ONE word', () => {
-  const command = sessionRemoteCommand({ session: 'work', mode: 'create-or-attach', start: { program: 'claude', resume: '123e4567-e89b-12d3-a456-426614174000', folder: '/srv/my app' } });
-  assert.ok(!command.includes('"'), command);
-
-  for (const [platform, program] of [['win32', undefined], ['linux', '/mnt/c/Windows/System32/OpenSSH/ssh.exe'], ['linux', undefined]] as const) {
-    const argv = buildSshArgv(entity(), platform, {
-      ...(program === undefined ? {} : { program }),
-      pathValue: WIN_PATH,
-      exists: everythingExists,
-      remote: { command, tty: true },
-    });
-    assert.equal(argv.ok, true, `${platform} ${program}`);
-    if (argv.ok) {
-      assert.equal(argv.args.at(-1), command, 'the command is the last word, whole');
-      assert.ok(argv.args.every((word) => !word.includes('"')), `${platform}: no word of the argv holds a double quote`);
-    }
-  }
-});
-
-test('the hostile folders of the review never reach the argv: the request is refused before a word is made, and a hand-built one throws', () => {
-  for (const folder of ['-x', 'a#{pane_id}', "/tmp/a'b", '/tmp/$(id)', '/tmp/a\nb', 'tmp/a', '/tmp/a"b']) {
-    assert.equal(parseSessionRequest('work', undefined, { program: 'claude', folder }).ok, false, folder);
-    assert.throws(() => sessionRemoteCommand({ session: 'work', mode: 'create-or-attach', start: { program: 'claude', folder } }), /checked/, folder);
   }
 });

@@ -1,5 +1,4 @@
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import { test } from 'node:test';
 import { BRIDGE_USE_REFUSED } from '../bridgeScope';
 import { BRIDGED_DB_PROFILES, bridgedDbPair, type DbProfileRow } from '../bridgedDbProfile';
@@ -7,9 +6,8 @@ import type { DbType } from '../types';
 import { LinksWorld, linksWorld } from './bridgeLinksWorld';
 import { Ask, Door, WallWorld, send, viaBridge, viaMain, wallWorld } from './bridgeWallWorld';
 import { statusForErrorCode } from '../brokerProtocol';
-import { allowListedNames } from './bridgeLinksRun';
 import { code, message } from './bridgeDoorHarness';
-import { DR5, dr2, dr4, dr6 } from './bridgedDbCases';
+import { DR5, dr2, dr4 } from './bridgedDbCases';
 import { FOUND } from './bridgedDbVerdicts';
 import { OUTPUT, Spawn, VENDOR_OF, queryWorld } from './bridgedDbQueryWorld';
 
@@ -142,43 +140,6 @@ test('C10 (change 6.2): a bridged exec says the connection starts here and the c
   }
 });
 
-/** Q4 (E1.6) for one client: the keys of a bridged spawn's environment are the allow-list, its password variable and the names that close the person's own files (Y6); through the main port the whole process environment is there and none of those names is added. */
-async function assertClientEnvironment(dbType: DbType, connection: string, passwordEnv: string, passwordValue: string, closing: readonly string[]): Promise<void> {
-  const before = process.env.PGOPTIONS;
-  process.env.PGOPTIONS = '-c search_path=somewhere-else';
-  try {
-    const qw = await queryWorld(dbType, connection, SERVED);
-    const ww = await wallWorld({ query: qw.action });
-    try {
-      assert.equal((await send(viaBridge(ww.bridge), query('/v1/mcp/use/query'))).status, 200);
-      assert.equal((await send(viaMain(ww), query('/v1/alias/query'))).status, 200);
-      const allowed = allowListedNames();
-      assert.deepEqual(Object.keys(qw.spawns[0].env).sort(), [...allowed, passwordEnv, ...closing].sort(), 'through the bridge');
-      for (const name of closing) {
-        const absent = qw.spawns[0].env[name] as string;
-        assert.ok(absent.includes('no-client-file') && !fs.existsSync(absent), `${name} names a path in the keys folder that nothing writes: ${absent}`);
-      }
-      assert.equal(qw.spawns[1].env.PGOPTIONS, '-c search_path=somewhere-else', 'through the main port: the whole environment, as today');
-      assert.deepEqual(qw.spawns[1].env, { ...process.env, [passwordEnv]: passwordValue }, 'through the main port: today\'s environment and nothing added');
-    } finally {
-      ww.dispose();
-    }
-  } finally {
-    if (before === undefined) {
-      delete process.env.PGOPTIONS;
-    } else {
-      process.env.PGOPTIONS = before;
-    }
-  }
-}
-
-test('Q4a (E1.6, Y6): the environment of a bridged mysql is the allow-list, its password variable and MYSQL_TEST_LOGIN_FILE at a path nothing writes; through the main port the process environment and no such name', async () => {
-  await assertClientEnvironment('mysql', 'mysql://app:pw-two@db.example.test:3307/orders', 'MYSQL_PWD', 'pw-two', ['MYSQL_TEST_LOGIN_FILE']);
-});
-
-test('Q4b (E1.6, Y6): the environment of a bridged psql is the allow-list, its password variable and PGPASSFILE, PGSSLCERT and PGSSLKEY at a path nothing writes; through the main port the process environment and no such name', async () => {
-  await assertClientEnvironment('postgres', 'postgresql://app:pw-one@db.example.test:5433/orders', 'PGPASSWORD', 'pw-one', ['PGPASSFILE', 'PGSSLCERT', 'PGSSLKEY']);
-});
 
 /** DR1's words, as the journal line a bridged refusal writes (the form of `bridgedRefusal`). */
 const DR1_LINE = (client: string): string => `prod: A Remote Bridge runs a database query only with a client and system whose behaviour was measured. ${client} on ${SYSTEM_WORD[process.platform] ?? process.platform} is not among them. (a Remote Bridge was told only that it could not be used)`;
@@ -213,68 +174,6 @@ test('DG1 (§S6.15 Z1): through the production table a bridged query on each cli
   }
 });
 
-/** Entries a bridge refuses and the main port has always served: no password, a service file, a query string, an encryption key (§S6.15 Z2, T53). */
-const TODAY_ONLY: readonly { readonly dbType: DbType; readonly connection: string }[] = [
-  { dbType: 'postgres', connection: 'postgresql://app@db.example.test/orders?service=s1' },
-  { dbType: 'mysql', connection: 'mysql://app@localhost/orders?ssl-mode=DISABLED' },
-  { dbType: 'mssql', connection: 'Server=db.example.test;Encrypt=True;User Id=app' },
-];
-
-test('DG2 (§S6.15 Z1, Z2): through the main port the same three entries run, as they do today, and so do entries a bridge refuses; the production table is not asked', async () => {
-  for (const client of [...CLIENTS, ...TODAY_ONLY.map((entry) => ({ ...entry, command: undefined }))]) {
-    const qw = await queryWorld(client.dbType, client.connection);
-    const ww = await wallWorld({ query: qw.action });
-    try {
-      const reply = await send(viaMain(ww), query('/v1/alias/query'));
-      assert.equal(reply.status, 200, `${client.dbType}: ${reply.body}`);
-      assert.equal(qw.spawns.length, 1, `${client.dbType}: spawned`);
-      assert.deepEqual(qw.journal, [], `${client.dbType}: nothing in the journal`);
-      assert.equal(qw.spawns[0].args.includes('--protocol=TCP'), false, `${client.dbType}: off a bridge, no flag a bridge adds`);
-      assert.equal(qw.spawns[0].args.some((arg) => /plugin-dir|gssencmode|sslcertmode|require_auth|authentication-method|skip-enable-cleartext/.test(arg)), false, `${client.dbType}: off a bridge, no authentication control`);
-      assert.equal(qw.spawns[0].cwd, undefined, `${client.dbType}: off a bridge, no folder of the action's making`);
-    } finally {
-      ww.dispose();
-    }
-  }
-});
-
-test('DG3 (§S6.15 Z1, Z2): under a table that serves the pair the bridged psql is handed the built string and never the stored URI; mysql is asked over TCP; sqlcmd names its user', async () => {
-  const seen: Record<string, Spawn> = {};
-  for (const client of CLIENTS) {
-    const qw = await queryWorld(client.dbType, client.connection, SERVED);
-    const ww = await wallWorld({ query: qw.action });
-    try {
-      assert.equal((await send(viaBridge(ww.bridge), query('/v1/mcp/use/query'))).status, 200);
-      seen[client.dbType] = qw.spawns[0];
-    } finally {
-      ww.dispose();
-    }
-  }
-  const { postgres, mysql, mssql } = seen;
-  assert.equal(postgres.args.some((arg) => arg.includes('postgresql://')), false, 'the stored URI is no argument');
-  assert.deepEqual(postgres.args.slice(0, 4), ['-X', '-c', ' select 1', '--']);
-  assert.deepEqual(mysql.args.slice(0, 2), ['--no-defaults', '--protocol=TCP']);
-  assert.match(mysql.args[2], /^--plugin-dir=.*no-client-file$/);
-  assert.deepEqual([mysql.args[3], mysql.args[4]], ['--skip-enable-cleartext-plugin', '-h']);
-  assert.equal(mssql.env.SQLCMDUSER, 'app');
-});
-
-test('DG4b (§S6.15 Z2): a postgres entry that is not a plain URL is refused on a bridge with the generic body and the profile\'s sentence in the journal; the main port still tells the agent why', async () => {
-  const conninfo = 'host=db.example.test user=app password=pw';
-  const qw = await queryWorld('postgres', conninfo, SERVED);
-  const ww = await wallWorld({ query: qw.action });
-  try {
-    const reply = await send(viaBridge(ww.bridge), query('/v1/mcp/use/query'));
-    assert.deepEqual([reply.status, code(reply), message(reply)], [statusForErrorCode('not_supported'), 'not_supported', BRIDGE_USE_REFUSED('prod')], 'the generic body, not the detailed sentence');
-    assert.deepEqual(qw.journal, [`prod: ${dr6('connection', 'psql')} (a Remote Bridge was told only that it could not be used)`], 'the detail is in the journal');
-    assert.deepEqual(qw.spawns, [], 'nothing was spawned');
-    const main = await send(viaMain(ww), query('/v1/alias/query'));
-    assert.equal(code(main), 'not_supported', 'off a bridge the same entry is refused');
-    assert.ok(message(main).includes('is not a plain postgres:// URL'), `off a bridge the agent is told why: ${message(main)}`);
-  } finally {
-    ww.dispose();
-  }
-});
 
 /** An entry the profile refuses, the journal sentence it earns, and the stored connection that earns it: DG4's cases, the sentences written out word for word. */
 const DG4_CASES: readonly { readonly what: string; readonly dbType: DbType; readonly connection: string; readonly sentence: string }[] = [

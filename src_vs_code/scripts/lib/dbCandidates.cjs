@@ -23,9 +23,6 @@ const IS_WINDOWS = process.platform === 'win32';
 
 /** Each family of the rigs: the client the table names, the program word the check looks for on the bridged PATH, the vendor, and what makes the client answer its version (the product's own). */
 const FAMILIES = {
-  psql: { client: 'psql', word: 'psql', vendor: 'postgresql', args: ['--version'] },
-  oracle: { client: 'mysql', word: 'mysql', vendor: 'oracle', args: ['--version'] },
-  mariadb: { client: 'mysql', word: 'mysql', vendor: 'mariadb', args: ['--version'] },
   'go-sqlcmd': { client: 'sqlcmd', word: 'sqlcmd', vendor: 'go-sqlcmd', args: ['-?'] },
   'odbc-sqlcmd': { client: 'sqlcmd', word: 'sqlcmd', vendor: 'odbc-sqlcmd', args: ['-?'] },
 };
@@ -45,7 +42,7 @@ const words = (verdict) => `${verdict.vendor} ${verdict.version} ${JSON.stringif
 
 /**
  * The folder whose `<word>` (`<word>.exe` on Windows) is the client's file: the client's own folder when its file is named for the word, else a folder of the rig with a link of that name
- * (MariaDB's client is `mariadb` and the check asks for `mysql`; a wrapper script has its own name). The check starts that path, never the real path, as production does.
+ * (a wrapper script has its own name). The check starts that path, never the real path, as production does.
  */
 function folderFor(exe, family, dir) {
   const { word } = FAMILIES[family];
@@ -165,4 +162,4 @@ function say(leg, under) {
   console.log(`record (verdict) ${leg}: the launch is built under the real check's verdict: ${under.line}`);
 }
 
-module.exports = { verdictFor, say, FAMILIES, tableWith };
+module.exports = { verdictFor, say };

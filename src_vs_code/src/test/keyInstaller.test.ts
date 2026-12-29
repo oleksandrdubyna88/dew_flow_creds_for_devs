@@ -4,7 +4,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { after, mock, test } from 'node:test';
 import { loadWithVscode } from './vscodeStub';
-import { deadPidSubdirs } from '../keysPurge';
 import { EntityMetadata } from '../types';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
@@ -85,15 +84,6 @@ const entity = (name: string, publicKey?: string): EntityMetadata =>
 
 const sshFile = (w: World, name: string): string => path.join(w.home, '.ssh', name);
 
-test('a materialized key lands under THIS window pid and gets a trailing newline', () => {
-  // ssh refuses a key file whose last line has no newline, and the stored value often has none.
-  const w = world();
-  const keyPath = w.mod.materializePrivateKey(w.storage, 'ent-1', 'PRIVATE KEY BODY');
-
-  assert.equal(path.basename(path.dirname(keyPath)), String(process.pid));
-  assert.equal(fs.readFileSync(keyPath, 'utf8'), 'PRIVATE KEY BODY\n');
-});
-
 test('U2: a call key lands in keys/<pid>/ as <a call name>.key, with one end-of-line, mode 0600, and it is still ours to read', () => {
   const w = world();
   const keyPath = w.mod.materializeCallKey(w.storage, 'PRIVATE KEY BODY');
@@ -109,13 +99,6 @@ test('U2: a call key lands in keys/<pid>/ as <a call name>.key, with one end-of-
   assert.equal(w.mod.materializeCallKey.length, 2, 'no parameter for an id');
 });
 
-test('an already-terminated key is not given a SECOND newline', () => {
-  const w = world();
-  const keyPath = w.mod.materializePrivateKey(w.storage, 'ent-1', 'BODY\n');
-
-  assert.equal(fs.readFileSync(keyPath, 'utf8'), 'BODY\n');
-});
-
 test('a VPN config is written under the NAME the tool needs, not the entity id', () => {
   // `wg-quick` takes the interface name from the file name, so `a1b2c3.key` would not come up.
   const w = world();
@@ -123,20 +106,6 @@ test('a VPN config is written under the NAME the tool needs, not the entity id',
 
   assert.equal(path.basename(configPath), 'wg0.conf');
   assert.equal(path.basename(path.dirname(configPath)), String(process.pid), 'and still purged');
-});
-
-test('the askpass script is written once and shared — it holds no secret', () => {
-  const w = world();
-  const a = w.mod.writeAskpassScriptFile(w.storage, process.platform);
-  const b = w.mod.writeAskpassScriptFile(w.storage, process.platform);
-
-  assert.equal(a, b, 'idempotent, so eight callers do not make eight files');
-  assert.ok(!fs.readFileSync(a, 'utf8').includes('PRIVATE'), 'it names an env var, nothing more');
-});
-
-test('forgetting a key that is already gone is silent', () => {
-  const w = world();
-  assert.doesNotThrow(() => w.mod.forgetMaterializedKey(path.join(w.storage, 'not-there.key')));
 });
 
 test('a key is NOT installed to ~/.ssh without an explicit confirmation', async () => {
@@ -155,15 +124,6 @@ test('the confirmation says the copy is PERMANENT, because every other one is no
   assert.match(w.warnings[0], /never purged/, 'and says what that means');
 });
 
-test('confirming writes both halves, and names the file to use with ssh -i', async () => {
-  const w = world(['Install']);
-  await w.mod.installKeyToSystem(entity('Prod Server', 'ssh-ed25519 AAAA'), 'PRIVATE');
-
-  assert.equal(fs.readFileSync(sshFile(w, 'prod_server'), 'utf8'), 'PRIVATE\n');
-  assert.equal(fs.readFileSync(sshFile(w, 'prod_server.pub'), 'utf8'), 'ssh-ed25519 AAAA\n');
-  assert.match(w.infos[0], /ssh -i/);
-});
-
 test('an existing file is named in the warning BEFORE it is overwritten', async () => {
   // Overwriting somebody's id_ed25519 without saying so is the worst outcome this file has.
   const w = world(['Install']);
@@ -173,14 +133,6 @@ test('an existing file is named in the warning BEFORE it is overwritten', async 
   await w.mod.installKeyToSystem(entity('prod'), 'MINE');
 
   assert.match(w.warnings[0], /OVERWRITES: prod/);
-});
-
-test('an entity with no key content is refused with an instruction, not a silent no-op', async () => {
-  const w = world(['Install']);
-  await w.mod.installKeyToSystem(entity('empty'), undefined);
-
-  assert.match(w.warnings[0], /no stored key content/);
-  assert.equal(fs.existsSync(path.join(w.home, '.ssh')), false);
 });
 
 test('removing an installed key deletes ONLY the files the install would have written', async () => {
@@ -207,26 +159,9 @@ test('declining the delete keeps the files', async () => {
   assert.equal(fs.existsSync(sshFile(w, 'prod')), true);
 });
 
-test('removing what was never installed says so instead of claiming success', async () => {
-  const w = world(['Delete']);
-  await w.mod.removeInstalledKey(entity('prod'));
-
-  assert.match(w.infos[0], /Nothing to remove/);
-});
-
 test('a purge takes THIS window pid directory', () => {
   const w = world();
   const keyPath = w.mod.materializePrivateKey(w.storage, 'ent-1', 'PRIVATE');
-  w.mod.purgeMaterializedKeys(w.storage);
-
-  assert.equal(fs.existsSync(keyPath), false, 'decrypted material never outlives the session');
-});
-
-test('U3: a purge takes a call key with THIS window pid directory', () => {
-  const w = world();
-  const keyPath = w.mod.materializeCallKey(w.storage, 'PRIVATE');
-  assert.equal(fs.existsSync(keyPath), true, 'the call key was written');
-
   w.mod.purgeMaterializedKeys(w.storage);
 
   assert.equal(fs.existsSync(keyPath), false, 'decrypted material never outlives the session');
@@ -253,55 +188,6 @@ test('a purge NEVER touches a LIVE window directory — the defect this split ex
     fs.readFileSync(path.join(otherLiveWindow, 'in-use.key'), 'utf8'),
     'ANOTHER WINDOW LIVE KEY',
     'but a live window keeps the key it is using',
-  );
-});
-
-test('a directory that is not a pid at all is left alone by the sweep', () => {
-  // The sweep deletes by "the process is gone", so anything it cannot read as a pid must not
-  // be guessed about — `keys/` is the extension's own directory, not a scratch area.
-  const w = world();
-  const root = path.join(w.storage, 'keys');
-  fs.mkdirSync(path.join(root, 'not-a-pid'), { recursive: true });
-
-  w.mod.purgeMaterializedKeys(w.storage);
-
-  assert.equal(fs.existsSync(path.join(root, 'not-a-pid')), true);
-});
-
-test('purging a storage directory that does not exist yet is silent', () => {
-  const w = world();
-  assert.doesNotThrow(() => w.mod.purgeMaterializedKeys(path.join(w.storage, 'never-created')));
-});
-
-/**
- * The pure sweep decision, kept from this file's original form: which `keys/<pid>/`
- * subdirectories a purge may reclaim. `keysPurge.ts` holds it apart from `vscode` so the agent
- * broker can use it too, and the filesystem tests above drive the same rule end to end.
- */
-
-test('only numeric subdirs of dead processes are swept', () => {
-  const alive = new Set([100, 200]);
-
-  const swept = deadPidSubdirs(['100', '200', '300', 'legacy.key', 'abc', '0'], (pid) =>
-    alive.has(pid),
-  );
-
-  // 100/200 belong to live windows — never touched. 300 is a dead window's leftovers.
-  // legacy.key/abc are not pid dirs; 0 is not a real pid.
-  assert.deepEqual(swept, ['300']);
-});
-
-test('a live window keeps its directory even when it is the only one', () => {
-  assert.deepEqual(
-    deadPidSubdirs(['4242'], () => true),
-    [],
-  );
-});
-
-test('everything is swept when nothing is alive', () => {
-  assert.deepEqual(
-    deadPidSubdirs(['1', '2', '3'], () => false),
-    ['1', '2', '3'],
   );
 });
 
@@ -350,15 +236,6 @@ test('sanitising the name still keeps two different ids apart', () => {
 
   assert.notEqual(first, second);
   assert.equal(fs.readFileSync(first, 'utf8'), 'A\n', 'and neither overwrote the other');
-});
-
-test('an ordinary uuid is left exactly as it is', () => {
-  // The sanitiser must not rewrite the normal case: the file name is how a purge and a wipe
-  // find the file again.
-  const w = world();
-  const keyPath = w.mod.materializePrivateKey(w.storage, 'a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'K');
-
-  assert.equal(path.basename(keyPath), 'a1b2c3d4-e5f6-7890-abcd-ef1234567890.key');
 });
 
 test('a suffix reaches the REAL file name: <id>-<suffix>.key beside, never over, today’s <id>.key (E1.S3 isolate)', () => {

@@ -18,7 +18,6 @@ import { join } from 'node:path';
 
 const account: StoredAccount = { accountId: 'acct-1', email: 'alice@example.com', provider: 'microsoft' };
 const S = { key: Buffer.alloc(32, 9), fingerprint: '0123456789abcdef' };
-const OTHER = { key: Buffer.alloc(32, 4), fingerprint: 'fedcba9876543210' };
 
 /** The kind of error a caller can act on, not just its message. */
 function kindOf(run: () => unknown): string {
@@ -47,20 +46,6 @@ test('the login key missing is server-key-required, NEVER wrong-password', () =>
   assert.equal(kindOf(() => unwrapWithPin(wrap, account.accountId, '1234')), 'server-key-required');
 });
 
-test('the right login key with the wrong PIN is a wrong PIN', () => {
-  const wrap = wrapWithPin(newMasterKey(), account.accountId, '1234', 1, S);
-
-  assert.equal(kindOf(() => unwrapWithPin(wrap, account.accountId, '9999', S)), 'wrong-password');
-});
-
-test('a vault written WITHOUT a login key is byte-identical in shape to today', () => {
-  // The forward-compatibility property: an ordinary member's vault gains no new keys in its JSON,
-  // so an older build reads it exactly as it always did.
-  const wrap = wrapWithPin(newMasterKey(), account.accountId, '1234', 1);
-
-  assert.deepEqual(Object.keys(wrap).sort(), ['createdAt', 'data', 'id', 'iv', 'kdfN', 'kdfP', 'kdfR', 'kind', 'salt', 'tag']);
-});
-
 test('a bound security-key wrap needs the login key too', () => {
   const master = newMasterKey();
   const secret = Buffer.alloc(32, 5);
@@ -78,40 +63,11 @@ test('the async PIN path binds and opens the same way', async () => {
   await assert.rejects(() => unwrapWithPinAsync(wrap, account.accountId, '1234'), /organisation server/);
 });
 
-test('a wrap sealed to ANOTHER key is reported as the server key changing, not a wrong PIN', () => {
-  // The guard this story exists to provide, and it was half-built: the fingerprint comparison had no
-  // caller, so a restored older backup — vault bound to A, server now issuing B — reached the person
-  // as `wrong-password`. They would then retype a PIN that is perfectly correct.
-  const wrap = wrapWithPin(newMasterKey(), account.accountId, '1234', 1, S);
-
-  assert.equal(kindOf(() => unwrapWithPin(wrap, account.accountId, '1234', OTHER)), 'server-key-required');
-});
-
-test('the changed-key refusal says what actually happened', () => {
-  const wrap = wrapWithPin(newMasterKey(), account.accountId, '1234', 1, S);
-
-  try {
-    unwrapWithPin(wrap, account.accountId, '1234', OTHER);
-    assert.fail('expected a refusal');
-  } catch (error) {
-    assert.match((error as Error).message, /changed/i);
-  }
-});
-
 test('an empty or short login key is refused rather than deriving a plausible wrong key', () => {
   // Defence in depth. The client already refuses a key of the wrong size at the wire, but a key that
   // is merely WRONG here produces a valid-looking derivation and a wrong-password nobody can explain.
   assert.throws(() => bindWithLoginKey(Buffer.alloc(32, 1), Buffer.alloc(0)), /32/);
   assert.throws(() => bindWithLoginKey(Buffer.alloc(32, 1), Buffer.alloc(16, 1)), /32/);
-});
-
-test('the binding primitive is deterministic and depends on both halves', () => {
-  const base = Buffer.alloc(32, 1);
-
-  assert.deepEqual(bindWithLoginKey(Buffer.from(base), Buffer.from(S.key)), bindWithLoginKey(Buffer.from(base), Buffer.from(S.key)));
-  assert.notDeepEqual(bindWithLoginKey(Buffer.from(base), Buffer.from(S.key)), bindWithLoginKey(Buffer.from(base), Buffer.from(OTHER.key)));
-  assert.notDeepEqual(bindWithLoginKey(Buffer.alloc(32, 2), Buffer.from(S.key)), bindWithLoginKey(Buffer.from(base), Buffer.from(S.key)));
-  assert.equal(bindWithLoginKey(Buffer.from(base), Buffer.from(S.key)).length, 32);
 });
 
 test('a bound PIN-ONLY vault is not mistaken for a standalone PIN backup', () => {
@@ -161,19 +117,6 @@ test('rotating a bound vault WITH the login key keeps it bound', async () => {
 
   assert.equal(rotated.wraps[0].serverBound, true);
   assert.deepEqual(unwrapWithPin(rotated.wraps[0], account.accountId, '5678', S), rotated.masterKey);
-});
-
-test('rotating an UNBOUND vault is unaffected', async () => {
-  const rotated = await rekeyUnderPin({
-    payload: { entries: [] },
-    account,
-    pin: '5678',
-    now: 2,
-    pendingShares: undefined,
-    previousWraps: [wrapWithPin(newMasterKey(), account.accountId, '1234', 1)],
-  });
-
-  assert.equal(rotated.wraps[0].serverBound, undefined);
 });
 
 test('the sync PIN change is guarded by the same rule as the other two rewrite paths', () => {

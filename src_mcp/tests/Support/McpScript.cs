@@ -32,17 +32,6 @@ internal static class McpScript
     internal static JsonNode ClaudeCodeMeta() =>
         JsonNode.Parse(ClaudeCodeHandshake()[^1])!["params"]!["_meta"]!.DeepClone();
 
-    /// <summary>The 2025-06-18 handshake, which ends on end-of-stream today.</summary>
-    internal static IReadOnlyList<string> LegacyHandshake() =>
-    [
-        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2-probe","version":"1.0"}}}""",
-        """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
-        """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""",
-    ];
-
-    /// <summary>The request ids of <see cref="LegacyHandshake"/>.</summary>
-    internal static readonly string[] LegacyReplyIds = ["1", "2"];
-
     /// <summary>A 2026-07-28 <c>tools/call</c>, carrying the captured client's metadata.</summary>
     internal static string ToolCall(string id, string tool, JsonObject arguments) =>
         new JsonObject

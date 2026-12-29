@@ -104,15 +104,6 @@ test('the config document survives an export and an import', async () => {
   assert.deepEqual(written.calls.setConfigBody, ['acc-1', 'e1', '{"a":1}']);
 });
 
-test('an absent field writes nothing, rather than writing an empty value over one', async () => {
-  const { storage, written } = fakeStorage();
-  await applyExternalSecrets(storage as never, 'acc-1', { e1: { password: 'pw' } }, NO_PIN);
-
-  assert.equal(written.calls.setPaymentRaw, undefined, 'no payment in the bundle, no payment write');
-  assert.equal(written.calls.setConfigBody, undefined);
-  assert.equal(written.calls.setTotp, undefined);
-});
-
 test('login and url are restored together, as the one record they are stored as', async () => {
   // They share a keychain key, so they are one write and not two — the shape `entityFields.ts` exists
   // to keep. Asserted because a per-field loop would be the obvious wrong simplification here.

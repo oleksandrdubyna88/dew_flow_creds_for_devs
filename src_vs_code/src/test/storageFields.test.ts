@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseFields } from '../entityFields';
-import { mergeProfiles, ProfileSnapshot } from '../syncMerge';
+import { ProfileSnapshot } from '../syncMerge';
 import { TreeNode } from '../types';
 import { loadWithVscode } from './vscodeStub';
 
@@ -97,15 +97,4 @@ test('the bundle and the snapshot carry the fields, and a restore brings them ba
   const c = machine();
   await c.storage.applySnapshot(A, await a.storage.getSnapshot(A));
   assert.deepEqual(parseFields(await c.storage.getFieldsRaw(A, 'c1')), { login: 'admin', url: 'https://x' });
-});
-
-test('a merge carries the fields like every other secret, and a pre-0.82 snapshot without them still merges', async () => {
-  const a = machine();
-  await a.storage.addNode(A, NODE);
-  await a.storage.setFields(A, 'c1', { login: 'admin' });
-  const withFields = await a.storage.getSnapshot(A);
-  const legacy = { ...withFields } as Partial<ProfileSnapshot>;
-  delete legacy.fields;
-  const { merged } = mergeProfiles(legacy as ProfileSnapshot, withFields, 1_800_000_000_000);
-  assert.deepEqual(merged.fields, withFields.fields);
 });

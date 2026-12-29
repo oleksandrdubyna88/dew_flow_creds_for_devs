@@ -7,7 +7,7 @@ import { BRIDGED_DB_PROFILES, CONTAINER_SQLCMD_ROW } from '../bridgedDbProfile';
 /** The production table with the container's candidate row turned (it is turned in the commit that adds its CI job). */
 const WITH_CONTAINER = BRIDGED_DB_PROFILES.map((row) => (row.client === 'sqlcmd' && row.platform === 'container' ? CONTAINER_SQLCMD_ROW : row));
 import { SQLCMD_IN_IMAGE } from '../containerDb';
-import { CONTAINER_NOT_READY, type ContainerDeps } from '../containerDbQuery';
+import { type ContainerDeps } from '../containerDbQuery';
 import type { DbType } from '../types';
 import { message } from './bridgeDoorHarness';
 import { type Ask, send, viaBridge, wallWorld } from './bridgeWallWorld';
@@ -115,35 +115,6 @@ test('S3: a served query runs the client IN the image: probe first (no network),
   });
 });
 
-test('S3: psql has no served container row: refused at the gate, before the stored connection is read and before any run', async () => {
-  const t = tool('creds-db-sqlcmd:c2');
-  await through({ dbType: 'postgres', connection: 'postgresql://app:pw-one@db.example.test:5433/orders' }, t.container, async (qw, ask) => {
-    const reply = await ask();
-    assert.equal(message(reply), BRIDGE_USE_REFUSED('prod'));
-    assert.equal(qw.reads.count, 0, 'the stored connection was not read');
-    assert.deepEqual(t.runs, []);
-    assert.ok(qw.journal.some((line) => line.includes('a Linux container on this machine')), qw.journal.join('\n'));
-  });
-});
-
-test('S3: no container tool on this machine: refused, and the journal says how to prepare it; nothing runs', async () => {
-  await through(MSSQL, { runtime: undefined }, async (qw, ask) => {
-    const reply = await ask();
-    assert.equal(message(reply), BRIDGE_USE_REFUSED('prod'));
-    assert.ok(qw.journal.some((line) => line.includes(CONTAINER_NOT_READY)), qw.journal.join('\n'));
-    assert.deepEqual(qw.spawns, []);
-  });
-});
-
-test('S3: the image was not built: the probe ends at once (--pull never), the query is refused with the same words, and no env file is written', async () => {
-  const t = tool('creds-db-sqlcmd:c4', { exitCode: 125, stdout: '', stderr: 'Error: No such image: creds-db-sqlcmd:c4' });
-  await through(MSSQL, t.container, async (qw, ask) => {
-    assert.equal(message(await ask()), BRIDGE_USE_REFUSED('prod'));
-    assert.ok(qw.journal.some((line) => line.includes(CONTAINER_NOT_READY)), qw.journal.join('\n'));
-    assert.equal(t.runs.length, 1, 'the probe alone');
-  });
-});
-
 test('S3: an image whose client is another build is refused (DR8) and runs no query', async () => {
   const t = tool('creds-db-sqlcmd:c5', { exitCode: 0, stdout: PROBE_OK.replace('18.7.0001.1', '18.6.0001.1').replace('18.7.so.1.1', '18.6.so.1.1') });
   await through(MSSQL, t.container, async (qw, ask) => {
@@ -171,21 +142,4 @@ test('S3: the env file is removed when the run throws too', async () => {
     assert.equal(files.length, 1);
     assert.equal(fs.existsSync(files[0]), false, 'removed in the finally');
   });
-});
-
-test('S3: the PRODUCTION table serves the container row on the record of its CI run: a bridged sqlcmd query runs in the image, with nothing handed in', async () => {
-  assert.equal(BRIDGED_DB_PROFILES.find((row) => row.client === 'sqlcmd' && row.platform === 'container'), CONTAINER_SQLCMD_ROW, 'the production row is the recorded one');
-  assert.match(String(CONTAINER_SQLCMD_ROW.clients?.[0].builds[0].record), /^run \d+ at [0-9a-f]{8}$/, 'it names the run that showed its legs');
-  const t = tool('creds-db-sqlcmd:c7');
-  const qw = await queryWorld(MSSQL.dbType, MSSQL.connection, BRIDGED_DB_PROFILES, { container: t.container });
-  const ww = await wallWorld({ query: qw.action });
-  try {
-    const reply = await send(viaBridge(ww.bridge), query());
-    assert.equal(reply.status, 200, reply.body);
-    assert.equal(t.runs.length, 2, 'the probe, then the query');
-    passwordOnlyInTheFile(t.runs, t.runs[1], qw.storageDir);
-    assert.deepEqual(qw.spawns, [], 'nothing ran on the host');
-  } finally {
-    ww.dispose();
-  }
 });

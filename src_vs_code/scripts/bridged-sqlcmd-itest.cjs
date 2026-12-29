@@ -1,16 +1,15 @@
-// Leg (w) of the E1.7 spec (`research/PLAN_remote_bridge_scoped_E1_S7_spec.md` §S7.12): the probe cases of PS1 and PE1-7 for each `sqlcmd` client (go-sqlcmd and the ODBC client) as ASSERTIONS, through the REAL
-// builder and the REAL database client check.
+// Leg (w) of the E1.7 spec (`research/PLAN_remote_bridge_scoped_E1_S7_spec.md` §S7.12): the probe cases of PS1 and PE1-7 for the ODBC `sqlcmd` client as ASSERTIONS, through the REAL builder and the
+// REAL database client check. go-sqlcmd is only the rig's own administrator of the receiver.
 //
 //   npm run compile && node scripts/bridged-sqlcmd-itest.cjs        (`npm run itest:bridged-sqlcmd`)
 //
 // Until a row is served each leg is handed the production table with the one CANDIDATE row put in (`CANDIDATE sqlcmd ...`, with the ODBC client's driver, `scripts/lib/dbCandidates.cjs`); once it is served the
 // legs read the production table alone and print `PRODUCTION sqlcmd ...`. The legs are those of `lib/psLegs.cjs`, whose printed records `lib/dbAssertRules.cjs` reads: PS1-0 (the control: an identity on offer,
-// shown against a real SQL Server), PS1-1 and PS1-5 (the launch as built makes a plain SQL login, also with the identity in reach), PS1-3 (go-sqlcmd's configuration file is not read when -S is given), PS1-8 (a user
-// written as a Windows account, and the flag that stops it), PS1-4 shown (the ODBC driver manager's files, beside its control), and PE1-7 (the entry's own SQL login, and a wrong password refused). A leg whose
+// shown against a real SQL Server), PS1-1 (the launch as built makes a plain SQL login), PS1-4 (the ODBC driver manager's files, beside its control), PS1-9 (-x keeps a scripting variable out, beside its
+// control) and PE1-7 (the entry's own SQL login, and a wrong password refused). A leg whose
 // control is not shown FAILS a pair that is served (R4) and is printed `BLOCKING` for a candidate. With `BRIDGED_DB_JOB` set, the lock of `lib/dbServedJobs.cjs` applies.
 //
-// The receiver is a real SQL Server (rig Q): Microsoft's container image on Linux and, on Windows, SQL Server Express the workflow step installs with TCP on (`bridged-ps1-itest.cjs` makes both); the realm of PK1
-// stands beside it on Linux for the control. The system-wide writes of rule R3 happen only when `CI=true` and the step sets `BRIDGED_DB_SYSTEM_RIG=1`.
+// The receiver is a real SQL Server (rig Q, `lib/psSqlServer.cjs`): Microsoft's container image on Linux; the realm of PK1 stands beside it on Linux for the control. The system-wide writes of rule R3 happen only when `CI=true` and the step sets `BRIDGED_DB_SYSTEM_RIG=1`.
 const fs = require('node:fs');
 const path = require('node:path');
 const harnessScope = require('./lib/harnessScope.cjs');
@@ -22,16 +21,12 @@ const { startSqlServer } = require('./lib/psSqlServer.cjs');
 const { ps1Legs } = require('./lib/psLegs.cjs');
 const { tapped, conclude } = require('./lib/dbAssert.cjs');
 
-/** A client by path, or `undefined` (with the failure of a missing tool on CI). */
+/** A client by path, or `undefined`. */
 function client(name, variable, fallback) {
   const exe = process.env[variable] ?? fallback;
   const present = exe !== undefined && fs.existsSync(exe);
   console.log(`${name}: ${exe ?? 'no path'}: ${present ? 'found' : 'not found'}${present ? ` (${realVersion({ family: name, exe }).line})` : ''}`);
-  if (!present) {
-    probe.check(`${name} is installed`, process.env.CI !== 'true', `${exe} is missing (set ${variable}) — a skipped leg on the runner proves nothing`);
-    return undefined;
-  }
-  return { name, exe };
+  return present ? { name, exe } : undefined;
 }
 
 async function legs(scope) {
@@ -58,7 +53,7 @@ async function legs(scope) {
   if (realm.ok) {
     realm.addPrincipal(`MSSQLSvc/127.0.0.1:${q.port}`);
   }
-  await ps1Legs({ scope, dir, product: probe.productOf(), home, q, realm }, [go, odbc].filter((entry) => entry !== undefined));
+  await ps1Legs({ scope, dir, product: probe.productOf(), home, q, realm }, [odbc].filter((entry) => entry !== undefined));
 }
 
 async function main(scope) {

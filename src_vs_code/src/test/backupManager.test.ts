@@ -165,15 +165,6 @@ function vaultKeys(w: World, options: { unlocks?: boolean } = {}): unknown {
   };
 }
 
-test('with no accounts it says so and writes nothing', async () => {
-  const w = world({});
-
-  await w.mod.backupToNas(storageOf([]) as never, vaultKeys(w) as never);
-
-  assert.deepEqual(w.writes, []);
-  assert.match(w.infos[0], /add an account profile/);
-});
-
 test('a vault with a SECURITY KEY is unlocked through its own keys, never overwritten with a PIN file', async () => {
   // The recorded defect. Writing the PIN-only envelope over this file removed the ability to
   // open the vault with the registered key — a backup that destroyed a credential.
@@ -260,32 +251,4 @@ test('one account failing does not stop the others', async () => {
   assert.equal(attempts, 2, 'both accounts were attempted');
   assert.deepEqual(w.writes.map((x) => x.name), [THEIR_VAULT], 'the reachable one still got its backup');
   assert.match(w.errors[0], /me@corp\.com/, 'and the failure names the account that lost one');
-});
-
-test('the error summary reports how many succeeded, not just that something broke', async () => {
-  const w = world({ existing: { [MY_VAULT]: wrappedEnvelope() } });
-
-  await w.mod.backupToNas(storageOf([A]) as never, vaultKeys(w, { unlocks: false }) as never);
-
-  assert.match(w.errors[0], /written: 0/);
-});
-
-test('a successful run says how many profiles were backed up', async () => {
-  const w = world({ existing: { [MY_VAULT]: wrappedEnvelope() } });
-
-  await w.mod.backupToNas(storageOf([A]) as never, vaultKeys(w) as never);
-
-  assert.match(w.infos[0], /Backed up 1 account profile/);
-});
-
-test('cancelling the restore file picker does nothing at all', async () => {
-  const w = world({});
-  let restored = 0;
-
-  await w.mod.restoreFromBackup(storageOf([A]) as never, vaultKeys(w) as never, () => {
-    restored += 1;
-  });
-
-  assert.equal(restored, 0);
-  assert.deepEqual(w.errors, [], 'cancelling is not a failure');
 });

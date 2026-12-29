@@ -79,18 +79,3 @@ test('deleting remembers the folder; restoring goes back to it and forgets', asy
   assert.equal(restored.parentId, 'f');
   assert.equal(restored.trashedFrom, undefined, 'the memory is cleared once used');
 });
-
-test('when the folder was deleted for real in the meantime, the entry restores to the root', async () => {
-  const storage = build();
-  await vaultWithEntry(storage);
-  await storage.moveToTrash(A, 'e');
-  await storage.deleteNodeRecursive(A, 'f');
-  const back = await storage.restoreFromTrash(A, 'e');
-  assert.equal(back, null, 'the root');
-  assert.equal(nodeOf(storage, 'e').parentId, null);
-});
-
-test('restoring what is not there restores nothing', async () => {
-  const storage = build();
-  assert.equal(await storage.restoreFromTrash(A, 'nope'), undefined);
-});

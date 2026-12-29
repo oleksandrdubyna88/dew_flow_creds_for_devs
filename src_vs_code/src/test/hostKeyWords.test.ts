@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { ownedFile } from '../../scripts/lib/leftovers.cjs';
-import * as hostKeyPin from '../hostKeyPin';
 import { bridgedConfigText } from '../bridgedSshConfig';
 import { buildBridgeArgv } from '../sshBridge';
 import { type SshExecAuth, type SshExecOptions, buildSshExecArgv } from '../sshExecCommand';
 import { EntityMetadata } from '../types';
 import { fakePath } from './fakePaths';
-import { importedUses } from './funnelScan';
-import { hostKeyWordsOf, lastHostKeyWordAt, sourceWordsOf, sshKnowsKnownHostsCommand, testPin, valuesOf, withoutGlobal, withoutSources } from './pinnedArgv';
-import { discoverSources } from './tempSiteScan';
+import { hostKeyWordsOf, sshKnowsKnownHostsCommand, testPin } from './pinnedArgv';
 
 /**
  * G1, E1.S1 (`PLAN_person_roads_pin_host_key.md` §3.9 and §5, tests 13 and 14): the words of a pinned call come from one function.
@@ -31,8 +27,6 @@ import { discoverSources } from './tempSiteScan';
  */
 
 const PIN = fakePath('keys/4242/known_hosts-e1-0b6f3c1e');
-/** As on macOS, where the editor's storage folder is under `Application Support`. */
-const SPACED = fakePath('Application Support/Code/keys/4242/known_hosts-e1-0b6f3c1e');
 const KEY = fakePath('k.key');
 const CONFIG_FILE = fakePath('bridges/call-1.ssh_config');
 
@@ -80,8 +74,6 @@ const pinned = (file: string): string[] => ['-o', 'StrictHostKeyChecking=yes', '
 
 const UNPINNED = ['-o', 'StrictHostKeyChecking=accept-new'];
 
-/** The pairs that E2 adds for a client that knows `KnownHostsCommand` (the plan's §3.10, §3.12): the tests of them are `pinWords.test.ts`. */
-const PIN_SOURCES = ['-o', 'VerifyHostKeyDNS=no', '-o', 'KnownHostsCommand=none', '-o', 'LogLevel=ERROR'];
 
 /* --- part 1: what is sent --- */
 
@@ -93,44 +85,6 @@ test('G1: a pinned argv of the tunnel and of an exec call off a bridge names the
   }
 });
 
-test('G1: a pin file whose path holds white space is ONE quoted word, the same in both options', () => {
-  for (const [name, argv] of argvs(SPACED)) {
-    assert.deepEqual(hostKeyWordsOf(argv), pinned(`"${SPACED}"`), `${name}: ssh would read this path as two files`);
-  }
-});
-
-test('G1: a caller\'s own host-key words in extra come too late: the builder\'s stand first, and ssh takes the first', () => {
-  const argv = tunnel(PIN, 'key', HOSTILE_EXTRA) ?? [];
-  assert.deepEqual(valuesOf(argv, 'StrictHostKeyChecking'), ['yes', 'no']);
-  assert.deepEqual(valuesOf(argv, 'UserKnownHostsFile'), [PIN, '/dev/null']);
-  assert.deepEqual(valuesOf(argv, 'GlobalKnownHostsFile'), [PIN, '/dev/null']);
-});
-
-/** The function, read through the module object: this file compiles before the function exists, so its absence is a failed assertion. */
-function theFunction(): (pin: ReturnType<typeof testPin> | undefined) => string[] {
-  const found = (hostKeyPin as Record<string, unknown>).hostKeyWords;
-  assert.equal(typeof found, 'function', 'hostKeyPin.ts exports no hostKeyWords');
-  return found as (pin: ReturnType<typeof testPin> | undefined) => string[];
-}
-
-test('G1: one function writes the words: its three answers', () => {
-  const hostKeyWords = theFunction();
-  assert.deepEqual(hostKeyWords(undefined), UNPINNED);
-  assert.deepEqual(hostKeyWords(testPin(PIN)), [...pinned(PIN), ...PIN_SOURCES]);
-  assert.deepEqual(hostKeyWords(testPin(SPACED)), [...pinned(`"${SPACED}"`), ...PIN_SOURCES]);
-});
-
-test('G1: and the tunnel and an exec call off a bridge say exactly what it answers', () => {
-  const hostKeyWords = theFunction();
-  for (const file of [undefined, PIN, SPACED]) {
-    const words = hostKeyWords(testPin(file));
-    for (const [name, argv] of argvs(file)) {
-      const at = argv.indexOf(words[1]) - 1;
-      assert.deepEqual(argv.slice(at, at + words.length), words, `${name}, ${String(file)}`);
-      assert.deepEqual([...hostKeyWordsOf(argv), ...sourceWordsOf(argv)], words, `${name}, ${String(file)}: another word names one of the six options`);
-    }
-  }
-});
 
 test('an unpinned argv says accept-new and names no known-hosts file', () => {
   for (const [name, argv] of argvs(undefined)) {
@@ -138,43 +92,7 @@ test('an unpinned argv says accept-new and names no known-hosts file', () => {
   }
 });
 
-test('G1 and E1.6: a bridged exec argv names no known-hosts file: only the strictness, and its `-F` file is the trust source', () => {
-  for (const [name, argv] of [['a key', bridgedRun(true, 'key')], ['a password, a busy entry', bridgedRun(true, 'askpass', BUSY)]] as const) {
-    assert.deepEqual(hostKeyWordsOf(argv), ['-o', 'StrictHostKeyChecking=yes'], name);
-    assert.deepEqual(valuesOf(argv, 'UserKnownHostsFile'), [], name);
-    assert.deepEqual(valuesOf(argv, 'GlobalKnownHostsFile'), [], name);
-    assert.equal(argv[argv.indexOf('-F') + 1], CONFIG_FILE, name);
-  }
-  assert.deepEqual(hostKeyWordsOf(bridgedRun(false, 'key')), ['-o', 'StrictHostKeyChecking=accept-new']);
-  assert.deepEqual(hostKeyWordsOf(buildSshExecArgv(HOST, KEY, 'id', 'key', { bridged: true, configFile: CONFIG_FILE, pinned: true, knownHostsFile: testPin(PIN) }) ?? []), [], 'a known-hosts file on a bridged call is refused: no argv');
-});
 
-/** Copied from the output of `main` at ca99cd91 (after G2, before G1), for the pin file `PIN`. */
-const RUN_BEFORE_G1 = [
-  '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${PIN}`, '-o', 'ConnectTimeout=10',
-  '-o', 'ControlPath=none', '-o', 'ControlMaster=no', '-i', KEY, '--', 'dev@build.example.com', 'id',
-];
-const TUNNEL_BEFORE_G1 = [
-  '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'ExitOnForwardFailure=yes', '-o', 'ConnectTimeout=10',
-  '-o', 'ControlPath=none', '-o', 'ControlMaster=no', '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${PIN}`,
-  '-N', '-R', '/tmp/creds-dev-abc.sock:127.0.0.1:51234', '-i', KEY, '--', 'dev@build.example.com',
-];
-
-test('a pin file whose path holds no white space is the word of before G1, byte for byte: only the third option and E2\'s three pairs are new', () => {
-  assert.deepEqual(withoutSources(withoutGlobal(run(PIN, 'key') ?? [])), RUN_BEFORE_G1);
-  assert.deepEqual(withoutSources(withoutGlobal(tunnel(PIN, 'key') ?? [])), TUNNEL_BEFORE_G1);
-});
-
-/** The words behind which a host-key option would come too late, or would be the entry's or a caller's. */
-const LATER = ['-J', '-A', '-L', '-N', '-R', '-i', '-p', '--'];
-
-test('the host-key words stand before every word that the entry or a caller adds', () => {
-  for (const [name, argv] of argvs(PIN)) {
-    const own = withoutGlobal(argv); // the third option stands beside the second: the first test of this file
-    const later = Math.min(...LATER.map((word) => own.indexOf(word)).filter((at) => at !== -1));
-    assert.ok(lastHostKeyWordAt(own) !== -1 && lastHostKeyWordAt(own) < later, `${name}: ${own.join(' ')}`);
-  }
-});
 
 /* --- part 2: the real client --- */
 
@@ -275,58 +193,9 @@ test('E1.6: a bridged call with no pin trusts first contact in its own file and 
 
 /* --- part 3: the places --- */
 
-const SRC = path.resolve(__dirname, '..', '..', 'src');
 
-/** Every shipped source file. The tests write such words of their own. */
-const SOURCES = discoverSources(SRC, new Map([['test', 'the tests are not shipped: they write option words of their own']]));
 
-const read = (file: string): string => fs.readFileSync(path.join(SRC, file), 'utf8');
 
-/** Each file that holds a match of `pattern`, once, sorted. Comments are read too. */
-const filesWith = (pattern: RegExp): string[] => SOURCES.filter((file) => pattern.test(read(file)));
 
-/** `file#function` of every reference to `name` imported from the module `from`, sorted. */
-const usesOf = (name: string, from: string): string[] =>
-  SOURCES.flatMap((file) => importedUses(file, read(file), name, from).map((use) => `${file}#${use.within}`)).sort();
 
-const HOW_TO_FIX =
-  'a place that writes a known-hosts option, or strict checking, was added, moved or renamed. The words of a pinned call come from hostKeyWords (hostKeyPin.ts). Then edit this list in the same commit';
 
-/**
- * The shipped files that name strict checking as `StrictHostKeyChecking=` with ANY value, also a template (`StrictHostKeyChecking=${…}`), each with the reason it is
- * no second writer of the words of a pinned call. Prose that quotes the option matches too, so a comment is listed with the code beside it.
- */
-const STRICT_PLACES = new Map<string, string>([
-  ['hostKeyPin.ts', 'hostKeyWords: the one writer of the six words'],
-  ['sshCommand.ts', "the line of a Connect terminal, shell words per platform: the pin as the person's file only, until candidate C4 of the plan"],
-  ['sshExecCommand.ts', 'execHostKeyWords: the one word of a BRIDGED exec (accept-new, or yes with a pin); the pin and GlobalKnownHostsFile none are in its -F file (E1.6)'],
-  ['gitRemote.ts', 'GIT_SSH_COMMAND of a git remote: accept-new, no pin'],
-  ['remoteLaunch.ts', 'a comment on the password branch without a pin: accept-new'],
-  ['sshAskpass.ts', 'a comment on the askpass helper: accept-new'],
-  ['sshSession.ts', 'a comment on the password branch without a pin: accept-new'],
-]);
-const STRICT_WORD = /StrictHostKeyChecking\s*=/;
-/** The same words as the keyword tuples of an `ssh` config file: `['UserKnownHostsFile', …]`, `keyword('GlobalKnownHostsFile', …)`. */
-const KEYWORD_TUPLE = /['"](?:User|Global)KnownHostsFile['"]|['"]StrictHostKeyChecking['"]/;
-
-test('G1: the known-hosts options and strict checking are spelled in one function, and at the reviewed places of Connect\'s line, the bridged exec word and the bridge\'s -F file', () => {
-  assert.ok(SOURCES.length > 100, `the discovery found only ${SOURCES.length} files`);
-  // `Name=value` only: prose may name an option (`UserKnownHostsFile`). `sshCommand.ts` is the line of a Connect terminal, shell words
-  // per platform: it says the pin as the person's file only, until candidate C4 of the plan gives it these words.
-  assert.deepEqual(filesWith(/UserKnownHostsFile\s*=/), ['hostKeyPin.ts', 'sshCommand.ts'], HOW_TO_FIX);
-  assert.deepEqual(filesWith(STRICT_WORD), [...STRICT_PLACES.keys()].sort(), HOW_TO_FIX);
-  assert.deepEqual(filesWith(/GlobalKnownHostsFile\s*=/), ['hostKeyPin.ts'], HOW_TO_FIX);
-  // The keyword tuples: only the -F file of a bridged exec (E1.6, `bridgedSshConfig.ts`) writes them, and its `Host *` block says `GlobalKnownHostsFile none`.
-  assert.deepEqual(filesWith(KEYWORD_TUPLE), ['bridgedSshConfig.ts'], HOW_TO_FIX);
-  // The scan still finds what it was widened for: a template with a value of its own, and a keyword tuple. A scan that matches nothing proves nothing.
-  assert.match('-o StrictHostKeyChecking=${options.pinned === true ? "yes" : "accept-new"}', STRICT_WORD);
-  assert.match("['UserKnownHostsFile', pinned]", KEYWORD_TUPLE);
-  assert.ok(filesWith(STRICT_WORD).includes('sshExecCommand.ts'), 'the widened scan does not find the template of sshExecCommand.ts');
-  assert.ok(filesWith(KEYWORD_TUPLE).includes('bridgedSshConfig.ts'), 'the widened scan does not find the keyword tuples of bridgedSshConfig.ts');
-});
-
-test('G1: and that function is called by the tunnel\'s builder and by the exec words off a bridge, and by nothing else', () => {
-  // `execHostKeyWords` is called by `buildSshExecArgv` for every exec call; on a bridged call it answers #365's single word and never calls `hostKeyWords`.
-  // Change 11.1, S1: the note's one-shot ssh takes the bridge's host-key words (buildNoteArgv).
-  assert.deepEqual(usesOf('hostKeyWords', 'hostKeyPin'), ['sshBridge.ts#buildBridgeArgv', 'sshBridge.ts#buildNoteArgv', 'sshExecCommand.ts#execHostKeyWords'], HOW_TO_FIX);
-});

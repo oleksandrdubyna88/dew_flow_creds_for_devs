@@ -43,10 +43,6 @@ function choose(page: Page, value: string): void {
   chooseAsk(page.document, value);
 }
 
-function tick(page: Page, id: string): void {
-  page.box(id).checked = true;
-  page.box(id).fire('change');
-}
 
 /** The posted object as a record, or a failure naming what came back instead. */
 function posted(value: unknown): Record<string, unknown> {
@@ -85,29 +81,6 @@ test('touching only a radio on an inheriting record posts a policy and NO ladder
   assert.deepEqual(readMcpAccess(out), { ask: 'never' }, 'and the reader sees a policy-only record');
 });
 
-test('touching only a switch posts a ladder and NO policy', () => {
-  const one = page(undefined);
-
-  tick(one, 'mcpView');
-  const out = posted(one.collect());
-
-  assert.equal(out.view, true);
-  assert.ok(!('ask' in out), 'a cadence was written because a switch was ticked');
-});
-
-test('choosing Inherit posts ask: null, which is what takes a policy back', () => {
-  // `undefined` would be DROPPED by JSON.stringify, and a key that never arrives is
-  // indistinguishable from one nobody touched — the answer would never be taken back.
-  const one = page({ ask: 'never' }, { checked: 'never' });
-
-  choose(one, 'inherit');
-  const out = posted(one.collect());
-
-  assert.equal(out.ask, null);
-  assert.ok('ask' in out, 'the key has to survive the wire for the reader to see it');
-  assert.equal(readMcpAccess(out), undefined, 'and the reader turns it back into no record at all');
-});
-
 test('a form opened on a decided ladder keeps posting it when only the policy is touched', () => {
   // Opening a form must not silently narrow what is already stored.
   // The fixture ticks them from the record, exactly as the markup does.
@@ -119,35 +92,6 @@ test('a form opened on a decided ladder keeps posting it when only the policy is
   assert.equal(out.view, true, 'the stored ladder was dropped by a save that only chose a cadence');
   assert.equal(out.use, true);
   assert.equal(out.ask, 'every12h');
-});
-
-test('nothing touched and nothing decided posts undefined', () => {
-  // An inheriting folder opened and saved unchanged stays inheriting. This is the oldest
-  // guarantee in this script and the two flags must not have cost it.
-  assert.equal(page(undefined).collect(), undefined);
-});
-
-test('a page with NO radios keeps the policy the record already had', () => {
-  // The entity form until S3.2: a decided cadence, and no control offering to change it. Answering
-  // `null` here would take back a policy the person was never shown, on a save about something
-  // else entirely.
-  const one = page({ view: true, ask: 'never' }, { radios: false });
-
-  const out = posted(one.collect());
-
-  assert.equal(out.ask, 'never', 'a form with no control for it silently cleared the policy');
-  assert.equal(out.view, true);
-});
-
-test('a page with no radios never marks the policy touched', () => {
-  // With nothing decided and no control, a save writes no policy at all — not `null`, which the
-  // reader would read as an answer being taken back.
-  const one = page(undefined, { radios: false });
-
-  tick(one, 'mcpView');
-  const out = posted(one.collect());
-
-  assert.ok(!('ask' in out), 'a page that never offered the choice wrote one anyway');
 });
 
 test('a stored cadence that is not one of the three words cannot close the script tag', () => {

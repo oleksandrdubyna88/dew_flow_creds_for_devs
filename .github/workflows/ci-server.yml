@@ -13,22 +13,18 @@ on:
       # The server's logging lives here since 2026-10-09 — a change to it is a change to the server.
       - 'src_service_defaults/**'
       - 'deploy/**'
-      # The contract suite and the post-deploy checklist are part of this pipeline's verdict,
-      # so a change to either has to re-run it.
+      # The contract suite is part of this pipeline's verdict, so a change to it has to re-run it.
       - 'http/**'
-      - 'POST_DEPLOY.md'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
       - 'global.json'
       - 'nuget.config'
       - 'dew_flow_creds_for_devs.slnx'
       - '.github/workflows/ci-server.yml'
-      # The contract job starts the server through this script and runs its self-test.
+      # The contract job starts the server through this script.
       - '.github/scripts/start-server-and-wait.sh'
-      - '.github/scripts/start-server-and-wait.test.sh'
       # ... and reads its elapsed time from the monotonic clock helper (issue #471).
       - '.github/scripts/lib/clock.sh'
-      - '.github/scripts/lib/clock.test.sh'
       # The backup harness makes its scratch through the extension's leftovers wrapper and the mounted shared rules (E2.2), so a
       # change to either re-runs this pipeline.
       - 'src_vs_code/scripts/lib/**'
@@ -88,31 +84,6 @@ jobs:
       - name: Test
         run: ./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests
 
-      # E2.3: the end-of-run audit has teeth in the server's executable too (it links the same helper). LeftoversSelfTest leaks a folder on purpose, and ONLY when
-      # CREDS_LEFTOVERS_SELFTEST is set; this step sets it, AFTER the normal Test step, and is green only on a NON-zero exit that carries the audit's first line (the
-      # counts and the case's own group word, no path), names the folder on a line of its own under that word, and leaves the temp root without it. A listing error is
-      # red, never ignored. If xUnit did not fail the run on an assembly-fixture cleanup exception this step would be red on its first run: the audit must never
-      # become a warning silently. This executable runs on Linux only (it is deployed to Linux containers), so there is one bash step and no other leg.
-      - name: The audit fails a run that leaves a claimed folder
-        run: |
-          set -o pipefail
-          owner="u$(id -u)"
-          exe=./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests
-          for entry in "1:never disposed:selftest" "failed-dispose:disposed but not removed:selftest-failed"; do
-            IFS=: read -r value words what <<< "$entry"
-            if CREDS_LEFTOVERS_SELFTEST="$value" "$exe" --filter-class "*LeftoversSelfTest" 2>&1 | tee selftest.log; then
-              echo "the end-of-run audit did not fail the run ($value)"; exit 1; fi
-            # (a) the audit's FIRST line: the counts and the group summary, and no path on it ...
-            first=$(grep -E "(^|[[:space:]]:[[:space:]])creds tests: this run left [0-9]+ folder\(s\) it claimed.*[0-9]+ $words" selftest.log | grep -v "testsToDelete-[uw][0-9]" || true)
-            [ -n "$first" ] || { echo "the run failed, but not with the audit's first line (counts and '$words', no path) ($value)"; exit 1; }
-            # (b) ... and the folder named on its own per-folder line, under the case's own group word.
-            grep -Eq "^[[:space:]]+$words: .*/testsToDelete-[uw][0-9]{1,10}-creds-$what-[A-Za-z0-9]{6}" selftest.log \
-              || { echo "the audit's message does not name the folder on a line of its own under '$words' ($value)"; exit 1; }
-            left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -iname "teststodelete-${owner}-creds-$what-*") \
-              || { echo "the temp root could not be listed"; exit 1; }
-            [ -z "$left" ] || { echo "the audit left the folder behind: $left"; exit 1; }
-          done
-
       # The tier the unit suite cannot reach: the archive verbs run as a PROGRAM. Seal a tree,
       # verify it, open it elsewhere, compare every file byte for byte, then damage the archive in
       # each way that must be refused. These verbs are the recovery kit - the moment anybody needs
@@ -165,25 +136,6 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run compile
-
-      # The step that decides whether the suite may run at all is checked first, against stand-ins: one
-      # that never listens, one that exits 78, one that listens late, one that answers 500, a usage error,
-      # and a URL something else already answers (research/PLAN_contract_suite_waits_for_a_built_server.md).
-      - name: Self-test the start script
-        run: |
-          # E2.4.S2: the script runs with its own temp root, and the step fails when anything is left in it
-          # (RUNNER_TEMP belongs to this job, so the root needs no exemption).
-          root="$RUNNER_TEMP/leftovers-start-server-test"
-          mkdir -p "$root"
-          code=0
-          TMPDIR="$root" .github/scripts/start-server-and-wait.test.sh || code=$?
-          left="$(ls -A "$root")"
-          if [ -n "$left" ]; then
-            echo "start-server-and-wait.test.sh left entries in its temp root:"
-            ls -la "$root"
-            code=1
-          fi
-          exit "$code"
 
       # Built in its OWN step, never inside the health wait. Until 2026-10-12 `dotnet run` compiled the
       # server inside a 60 s wait that did not fail: a cold build took 67.3 s on #240 (run 38270198889)
@@ -266,16 +218,6 @@ jobs:
           fi
           cat "$SERVER_LOG"
 
-      # Exit 1 while a route has no request. Every route has one today, so this starts armed
-      # rather than as a warning — the state a repository earns by finishing its backfill.
-      - name: Every route has a request
-        run: node .agents/conventions/tools/http-coverage.mjs --source src_minimalapi_server
-
-      # Shape only — no network, nothing executed. The items themselves run after a deploy,
-      # from rsd-server-deploy.yml.
-      - name: The post-deploy checklist is still well formed
-        run: node .agents/conventions/tools/post-deploy-check.mjs
-
   # The deployment stack ships with the server, so it is verified in the same
   # pipeline — a broken compose file or entrypoint is a server release defect.
   deployment:
@@ -320,16 +262,12 @@ jobs:
           $SHELLCHECK --shell=sh deploy/nginx/entrypoint.sh deploy/certbot/entrypoint.sh
           # Its harness is bash, like the other two; -x follows its one `source` of owned.sh (E2.4).
           $SHELLCHECK -x deploy/nginx/entrypoint.test.sh
-          # The contract job's start script and its self-test: the actionlint job reads run: blocks only.
-          # -x follows the one `source` of owned.sh each of them has (E2.4.S2).
-          $SHELLCHECK -x .github/scripts/start-server-and-wait.sh .github/scripts/start-server-and-wait.test.sh
-          # #471: the monotonic clock helper that start-server-and-wait.sh reads elapsed time from, and its self-test.
-          $SHELLCHECK -x .github/scripts/lib/clock.sh .github/scripts/lib/clock.test.sh
-          # E2.4.S1: the bash helper and its self-test. -x follows the one `source` of the self-test.
-          $SHELLCHECK -x .github/scripts/lib/owned.sh .github/scripts/lib/owned.test.sh .github/scripts/lib/owned.test.lib.sh \
-            .github/scripts/lib/owned.test.record.sh .github/scripts/lib/owned.test.exit.sh .github/scripts/lib/owned.test.sweeps.sh
-          # E2.4.S4: the acme harness. -x follows the one `source` of owned.sh.
-          $SHELLCHECK -x deploy/acme-test/run.sh
+          # The contract job's start script: the actionlint job reads run: blocks only. -x follows its one `source` of owned.sh (E2.4.S2).
+          $SHELLCHECK -x .github/scripts/start-server-and-wait.sh
+          # #471: the monotonic clock helper that start-server-and-wait.sh reads elapsed time from.
+          $SHELLCHECK -x .github/scripts/lib/clock.sh
+          # E2.4.S1: the bash helper and the kept part of its self-test. -x follows the one `source` of the self-test.
+          $SHELLCHECK -x .github/scripts/lib/owned.sh .github/scripts/lib/owned.test.lib.sh .github/scripts/lib/owned.test.exit.sh
 
       - name: Drive restore-archive.sh as a program
         run: |

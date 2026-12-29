@@ -41,26 +41,6 @@ internal sealed class StubTransport : HttpMessageHandler
         return this;
     }
 
-    /// <summary>
-    /// "I stored exactly what you just sent me" — a <c>200</c> whose length is the previous request's.
-    /// </summary>
-    /// <remarks>
-    /// The post-upload <c>HEAD</c> compares the stored length against what was sent, and a test that
-    /// drives a whole run cannot know the archive's size before the run makes it. Answering from the
-    /// request rather than from a literal is what lets it assert the SUCCESS path at all — a literal
-    /// would only ever be able to assert the mismatch.
-    /// </remarks>
-    public StubTransport AnswerStored()
-    {
-        _answers.Enqueue(() =>
-        {
-            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
-            response.Content.Headers.ContentLength = _lastBodyLength;
-            return response;
-        });
-        return this;
-    }
-
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {

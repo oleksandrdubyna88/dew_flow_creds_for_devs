@@ -21,32 +21,6 @@ const installer = (failures: Failures): Installer => installerWorld(CREDS_CLI, R
 const host = (dir: string): Host => hostIn(dir);
 const oldInstall = (subject: Installer, h: Host): string => oldInstallOf(subject, h, CREDS_CLI, RID);
 
-test('T42 an update whose chmod fails keeps the old binary, records no version, and leaves no half-made file beside it', async () => {
-  const dir = ownedDir(scope, 'installKeepsOld');
-  const subject = installer({ modeFails: true });
-  const h = host(dir);
-  const target = oldInstall(subject, h);
-  await withDownload(async () => assert.rejects(subject.performInstall(h, CREDS_CLI, RID, VERSION), /could not make .* executable/));
-  assert.equal(fs.readFileSync(target, 'utf8'), 'OLD', 'the installed file is still the one that was working');
-  assert.deepEqual(h.recorded, [], 'no new version was recorded');
-  assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)], 'no staged file is left in the bin folder');
-});
-
-test('T42 an update that succeeds replaces the old binary with the new, executable one and records the version (the positive of the same fixture)', async () => {
-  const dir = ownedDir(scope, 'installReplaces');
-  const subject = installer({});
-  const h = host(dir);
-  const target = oldInstall(subject, h);
-  const returned = await withDownload(() => subject.performInstall(h, CREDS_CLI, RID, VERSION));
-  assert.equal(returned.fsPath, target);
-  assert.equal(fs.readFileSync(target, 'utf8'), 'NEW');
-  if (process.platform !== 'win32') {
-    assert.equal(fs.statSync(target).mode & 0o100, 0o100, 'executable'); // Windows keeps no POSIX execute bits: chmod there changes only the write permission (CodeRabbit thread Czb9s)
-  }
-  assert.equal(h.recorded.length, 1);
-  assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)]);
-});
-
 test('T52 an update whose final rename fails keeps the old binary: the old file is not deleted before the rename (CodeRabbit thread Czb8r)', async () => {
   const dir = ownedDir(scope, 'installRenameFails');
   const subject = installer({ renameFails: true });

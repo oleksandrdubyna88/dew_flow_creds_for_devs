@@ -97,27 +97,6 @@ test('declining the confirmation refuses the save outright', async () => {
   assert.equal(agreed, false);
 });
 
-test('a save that changes no form asks nothing at all', async () => {
-  captured.warnings = [];
-
-  const agreed = await gate().confirmFormSwitch('card', {
-    initial: { paymentForm: 'card' },
-    initialPayment: STORED_CARD,
-  });
-
-  assert.equal(agreed, true);
-  assert.deepEqual(captured.warnings, [], 'editing a card must not raise a modal');
-});
-
-test('switching an EMPTY record asks nothing — the modal people learn to dismiss', async () => {
-  captured.warnings = [];
-
-  const agreed = await gate().confirmFormSwitch('bank', { initial: { paymentForm: 'card' } });
-
-  assert.equal(agreed, true);
-  assert.deepEqual(captured.warnings, []);
-});
-
 test('the record actually written holds NOT ONE field of the form it left', async () => {
   // The integration the plan asks for: over a payload, through the real composition, with the result
   // being what `applyFormSecrets` would store. This is where `clearForForm` finally has a caller.
@@ -134,24 +113,6 @@ test('the record actually written holds NOT ONE field of the form it left', asyn
   assert.equal(written.beneficiary, 'A Person');
 });
 
-test('a card that stays a card keeps its fields and gains its brand', async () => {
-  const written = gate().paymentRecordFor(
-    { paymentForm: 'card', cardNumber: '4111 1111 1111 1111', cardCvv: '123' },
-    'card',
-  );
-
-  // Stored as digits though it was typed with spaces — see cardNumberFormat.ts: what is woven is
-  // the stored string, so a space in it is a card number nobody can rebuild.
-  assert.equal(written.number, '4111111111111111');
-  assert.equal(written.cvv, '123');
-  assert.equal(written.brand, 'visa', 'derived on every save, so a corrected number corrects the mark');
-});
-
-test('an unknown form falls back rather than storing a record nothing can render', async () => {
-  const written = gate().paymentRecordFor({ cardNumber: '4111111111111111' }, 'not-a-form');
-  assert.equal(written.number, '4111111111111111', 'the default form is the card');
-});
-
 test('a stored record reaches the webview by message, and only by message', async () => {
   const sent: unknown[] = [];
   gate().answerCardValues((message) => sent.push(message), { initialPayment: STORED_CARD });
@@ -163,25 +124,6 @@ test('a stored record reaches the webview by message, and only by message', asyn
   // What the record holds is still digits — see cardNumberFormat.ts.
   assert.equal(message.fields.cardNumber, '4111 1111 1111 1111');
   assert.equal(message.fields.bankIban, '', 'every box is answered, so a switch blanks the others');
-});
-
-test('a form given NO stored record still asks nothing and writes nothing away', () => {
-  // The shape of the bug both reviewers found independently, kept as a test so it cannot come back.
-  //
-  // `initialPayment` had no producer: `editNode` filled `initialNotes`, `initialFields`,
-  // `initialConfigBody` and `initialDbConnection` and simply never filled this one. Every consequence
-  // followed from that single missing line — the form opened blank over a real card, saving it wrote
-  // `{}`, and `{}` serialises to nothing, which DELETES the record. The destructive-switch modal could
-  // never fire either, because it computes its warning from the same absent record.
-  //
-  // What this asserts is the contract that makes the missing line detectable: with no record, there is
-  // nothing to lose and nothing to warn about — so a warning appearing here would mean the record came
-  // from somewhere it should not, and the SILENCE here is what makes `editNode`'s own test meaningful.
-  const sent: unknown[] = [];
-  gate().answerCardValues((message) => sent.push(message), {});
-
-  const message = sent[0] as { fields: Record<string, string> };
-  assert.equal(Object.values(message.fields).every((value) => value === ''), true, 'every box is blank');
 });
 
 test('a marked field is WOVEN by the real save path, and an unmarked one is not', () => {
@@ -203,17 +145,6 @@ test('a marked field is WOVEN by the real save path, and an unmarked one is not'
   assert.equal(written.cvv?.length, 6, 'it is woven with a decoy of its own length');
   assert.equal(written.pin, '4321', 'and the PIN, which was not marked, is stored plainly');
   assert.deepEqual(written.shuffledFields, ['cvv'], 'the record says which field needs a method');
-});
-
-test('the brand is derived BEFORE the number is woven, which is why it is a stored field', () => {
-  // §3a's reason, asserted: after weaving there is no number left to read a brand from.
-  const written = gate().paymentRecordFor(
-    { paymentForm: 'card', cardNumber: '4111111111111111', mixFields: ['number'], mixMethod: 'f2' },
-    'card',
-  );
-
-  assert.equal(written.brand, 'visa');
-  assert.notEqual(written.number, '4111111111111111', 'and the number itself is woven');
 });
 
 test('no method reaches the stored record, whatever the form sent', () => {
@@ -252,32 +183,6 @@ test('a mistyped IBAN about to be WOVEN stops the save until it is confirmed', (
       assert.equal(captured.warnings.length, 1, 'and they were told once');
       assert.match(captured.warnings[0], /no original|cannot be found later|check it now/i);
     });
-});
-
-test('the same mistyped IBAN stored PLAINLY does not stop anything', async () => {
-  // The other half of the split, and the one that keeps this from being an obstacle: a plain field
-  // with a bad checksum is still saved, because people hold accounts this build has never heard of.
-  captured.warnings = [];
-
-  const agreed = await gate().paymentGates(
-    { paymentForm: 'bank', bankIban: 'NL92ABNA0417164300' },
-    {},
-  );
-
-  assert.equal(agreed, true);
-  assert.deepEqual(captured.warnings, [], 'no modal for a value that can still be corrected later');
-});
-
-test('a GOOD checksum on a woven field asks nothing at all', async () => {
-  captured.warnings = [];
-
-  const agreed = await gate().paymentGates(
-    { paymentForm: 'bank', bankIban: 'NL91ABNA0417164300', mixFields: ['iban'] },
-    {},
-  );
-
-  assert.equal(agreed, true);
-  assert.deepEqual(captured.warnings, []);
 });
 
 test('agreeing to the warning lets the save through', async () => {

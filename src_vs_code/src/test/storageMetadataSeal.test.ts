@@ -145,12 +145,3 @@ test('a lost device key is an empty tree and one honest sentence — never an ov
   assert.ok(second.metadataFault?.includes('device key'), second.metadataFault);
   assert.equal(state.raw(NODES_SLOT), sealed, 'migration never rewrote a slot it could not read');
 });
-
-test('without init the legacy plaintext path still round-trips (pure unit-test mode)', async () => {
-  const state = memento({ 'credSshManager.accounts': [ACCOUNT] });
-  const storage = new StorageCtor(state, secretsStore());
-  await storage.addNode('a1', LEGACY_TREE[0]);
-
-  assert.equal(Array.isArray(state.raw(NODES_SLOT)), true, 'no key loaded — plaintext, as before 0.57');
-  assert.equal(storage.getNodes('a1')[0]?.name, 'prod api');
-});

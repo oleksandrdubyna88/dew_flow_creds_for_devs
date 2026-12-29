@@ -111,9 +111,6 @@ internal static partial class HostProcess
         return (perl, ["-MPOSIX", "-e", Script, "--", file, .. args], true);
     }
 
-    /// <summary>The <c>perl</c> the group wrapper needs, or null.</summary>
-    internal static string? PerlPath => FindPerl();
-
     private static string? FindPerl() =>
         (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Append("/usr/bin").Select(dir => Path.Combine(dir, "perl")).FirstOrDefault(File.Exists);
@@ -208,8 +205,6 @@ internal static partial class HostProcess
                 lock (_gate) return [.. _tied];
             }
         }
-
-        public string? TempPath => temp?.Path;
 
         public void AddTied(Folder folder)
         {
@@ -355,13 +350,6 @@ internal static partial class HostProcess
         return reader.ReadToEnd();
     }
 
-    /// <summary>The owned temp folder a child was given (<c>TMPDIR</c>, <c>TEMP</c>, <c>TMP</c>), or null when it named its own or was not started here.</summary>
-    internal static string? TempOf(Process process) => Children.TryGetValue(process, out var child) ? child.TempPath : null;
-
-    /// <summary>The registered folders a child is tied to (a test's view of the ties).</summary>
-    internal static IReadOnlyList<string> TiedFolders(Process process) =>
-        Children.TryGetValue(process, out var child) ? [.. child.Tied.Select(f => f.Path)] : [];
-
     /// <summary>The variables a child's runtime reads for its temp folder: <c>TMPDIR</c> on Linux and macOS, <c>TEMP</c> and <c>TMP</c> on Windows.</summary>
     private static readonly string[] TempVariables = ["TMPDIR", "TEMP", "TMP"];
 
@@ -479,30 +467,6 @@ internal sealed class CollectingSink : ILogEventSink
             lock (_events)
             {
                 return [.. _events.Select(e => e.RenderMessage())];
-            }
-        }
-    }
-
-    /// <summary>The level of every event, in order.</summary>
-    internal IReadOnlyList<LogEventLevel> Levels
-    {
-        get
-        {
-            lock (_events)
-            {
-                return [.. _events.Select(e => e.Level)];
-            }
-        }
-    }
-
-    /// <summary>The exceptions the events carried, in order.</summary>
-    internal IReadOnlyList<Exception> Exceptions
-    {
-        get
-        {
-            lock (_events)
-            {
-                return [.. _events.Select(e => e.Exception).OfType<Exception>()];
             }
         }
     }

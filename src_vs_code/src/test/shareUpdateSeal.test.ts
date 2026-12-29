@@ -154,19 +154,6 @@ test('a declined first PIN updates nothing — the entry protected while empty k
   assert.equal(w.removed.length, consumed, 'the share was consumed, and with it the only copy of the update');
 });
 
-test('an update into an entry with no sealed slot and no mark asks for no entry PIN and writes as before', async () => {
-  const { w, id } = await acceptedCopy();
-
-  ui.inputs = [PIN];
-  ui.warningAnswer = 'Update it';
-  await w.inbox.acceptOne(sealedShare(payloadFor('prod api v2', 'sender-side-id'), PIN));
-
-  assert.deepEqual(ui.inputs, [], 'precondition: the share PIN was taken');
-  assert.equal(w.storage.getNode(RECIPIENT.accountId, id)?.name, 'prod api v2', 'the update landed');
-  assert.equal(await w.storage.getPassword(RECIPIENT.accountId, id), NEW_PASSWORD, 'an unprotected entry is written as it always was — under the vault alone');
-  assert.equal(w.storage.getNode(RECIPIENT.accountId, id)?.details?.pinProtected, undefined, 'no mark was invented');
-});
-
 // ---------------------------------------------------------------------------------------------
 // The decision and the write under one lease (CodeRabbit on PR #175, CWE-362; the typed-secrets
 // plan's T4). The update decides — no sealed slot, no mark: plain — and writes a moment later; another

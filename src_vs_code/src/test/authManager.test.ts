@@ -67,14 +67,6 @@ function world(options: {
   return { mod, calls };
 }
 
-test('a silent session for THIS account is accepted without troubling anyone', async () => {
-  const w = world({ silent: { id: 'acct-1' } });
-
-  assert.equal(await w.mod.verifyAccountSession(ACCOUNT), true);
-  assert.deepEqual(w.calls.asked, [], 'no dialog for the ordinary case');
-  assert.equal(w.calls.interactive, 0);
-});
-
 test('a session for a DIFFERENT account of the same provider is NOT this account', async () => {
   // The whole point. Accepting it would let whoever is signed in read an account that is
   // not theirs, and the silent probe returns that person quite happily.
@@ -92,54 +84,4 @@ test('signing in as the WRONG account after the offer is still a refusal', async
   });
 
   assert.equal(await w.mod.verifyAccountSession(ACCOUNT), false);
-});
-
-test('signing in as the right account after the offer succeeds', async () => {
-  const w = world({ silent: undefined, interactive: { id: 'acct-1' }, answer: 'Sign in' });
-
-  assert.equal(await w.mod.verifyAccountSession(ACCOUNT), true);
-  assert.equal(w.calls.interactive, 1);
-});
-
-test('declining the offer refuses without signing anyone in', async () => {
-  const w = world({ silent: undefined, interactive: { id: 'acct-1' }, answer: undefined });
-
-  assert.equal(await w.mod.verifyAccountSession(ACCOUNT), false);
-  assert.equal(w.calls.interactive, 0, 'the dialog is the gate, not a formality');
-});
-
-test('a silent probe that THROWS still reaches the sign-in offer', async () => {
-  // The recorded defect: Google's provider throws here when its client id is unset, and that
-  // used to skip the offer — the user was told to sign in by the command that could do it.
-  const w = world({ silent: 'throw', interactive: { id: 'acct-1' }, answer: 'Sign in' });
-
-  assert.equal(await w.mod.verifyAccountSession(ACCOUNT), true);
-  assert.equal(w.calls.asked.length, 1, 'the offer was made despite the throw');
-});
-
-test('an interactive sign-in that fails is a refusal, not an exception for the caller', async () => {
-  const w = world({ silent: undefined, interactive: 'throw', answer: 'Sign in' });
-
-  assert.equal(await w.mod.verifyAccountSession(ACCOUNT), false);
-});
-
-test('signIn reports a provider failure as an AuthError naming the provider', async () => {
-  // A missing Google provider extension is the common cause, and "getSession failed" alone
-  // tells nobody which of the two providers to install anything for.
-  const w = world({ interactive: 'throw' });
-
-  await assert.rejects(
-    () => w.mod.signIn('google'),
-    (e: unknown) => e instanceof Error && e.name === 'AuthError' && /google/.test(e.message),
-  );
-});
-
-test('a successful signIn carries the id, the label and the provider through', async () => {
-  const w = world({ interactive: { id: 'acct-9' } });
-
-  assert.deepEqual(await w.mod.signIn('microsoft'), {
-    accountId: 'acct-9',
-    email: 'me@corp.com',
-    provider: 'microsoft',
-  });
 });

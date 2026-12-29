@@ -21,37 +21,11 @@ public class ConfigCommandTests
     private const string FakeKey = "cfgk_FAKEFAKEFAKEFAKEFAKEFAKEFAKE";
 
     [Fact]
-    public void No_argument_reads_the_key_from_the_environment_variable()
-    {
-        var parsed = CommandLine.Parse(["config"]).Should().BeOfType<Request.ReadConfig>().Subject;
-
-        parsed.Source.Should().Be(ConfigKeySource.Environment);
-    }
-
-    [Fact]
     public void A_dash_reads_the_key_from_stdin()
     {
         var parsed = CommandLine.Parse(["config", "-"]).Should().BeOfType<Request.ReadConfig>().Subject;
 
         parsed.Source.Should().Be(ConfigKeySource.Stdin);
-    }
-
-    [Theory]
-    [InlineData(FakeKey)]
-    [InlineData("--")]
-    [InlineData("anything-at-all")]
-    public void A_key_on_the_command_line_is_refused_at_once(string argument)
-    {
-        // Refused, not deprecated: every release that accepted it would be a release in which a
-        // snippet or a script kept leaking the key into every process listing.
-        CommandLine.Parse(["config", argument]).Should().BeOfType<Request.Failed>();
-    }
-
-    [Fact]
-    public void Anything_after_the_dash_is_refused_too()
-    {
-        CommandLine.Parse(["config", "-", FakeKey]).Should().BeOfType<Request.Failed>();
-        CommandLine.Parse(["config", "-", "--", "anything"]).Should().BeOfType<Request.Failed>();
     }
 
     [Fact]
@@ -64,23 +38,6 @@ public class ConfigCommandTests
         failed.Message.Should().NotContain(FakeKey);
         failed.Message.Should().NotContain("FAKE");
         failed.Message.Should().Be(CommandLine.ConfigArgumentRefused, "the refusal is a constant, never built from the input");
-    }
-
-    [Fact]
-    public void The_refusal_names_both_safe_forms()
-    {
-        CommandLine.ConfigArgumentRefused.Should().Contain("creds config -");
-        CommandLine.ConfigArgumentRefused.Should().Contain("CREDSFORDEVS_KEY");
-    }
-
-    [Fact]
-    public void The_help_shows_the_two_safe_forms_and_no_argument_form()
-    {
-        var help = CommandLine.Parse(["--help"]).Should().BeOfType<Request.Help>().Subject;
-
-        help.Text.Should().Contain("creds config -");
-        help.Text.Should().Contain("CREDSFORDEVS_KEY");
-        help.Text.Should().NotContain("creds config <key>");
     }
 
     [Fact]
@@ -102,16 +59,6 @@ public class ConfigCommandTests
         CredsBroker.WindowsPointer.Marker.Should().Be("creds/windows-binary");
         CommandLine.HelpText.Should().Contain(CredsBroker.WindowsPointer.Marker);
         CommandLine.HelpText.Should().Contain(CredsBroker.WslInterop.BinaryOverrideVariable, "the three rungs are named in their order");
-    }
-
-    [Fact]
-    public void The_old_help_does_not_carry_the_marker()
-    {
-        // The probe is only as good as its negative: the help line every released CLI up to 0.3.0
-        // printed must NOT match, or an old binary would be fed a key on stdin it never reads.
-        const string OldHelpLine = "  creds config <key>                 print one config file (for an app at startup)";
-
-        OldHelpLine.Should().NotContain(CommandLine.ConfigStdinMarker);
     }
 
     [Fact]

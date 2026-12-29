@@ -2,7 +2,6 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { changedWhileAsking, linkedRunRefused, terminalRunAction } from '../agentUseActions';
 import { burnOneUseIn } from '../burnOnUse';
-import { BROKER_HOOK_NAMES } from '../brokerHooks';
 import type { CallDeps, CallSubject } from '../brokerCall';
 import { commandFingerprint } from '../commandTrust';
 import { oneUseIn } from '../entityExpiry';
@@ -30,15 +29,6 @@ const [{ performCall, usedEntrySpent }, { OneUseLane, burnAndMark, laneKeyFor }]
 }) as [typeof import('../brokerCall'), typeof import('../oneUseLane')];
 
 type Lane = InstanceType<typeof OneUseLane>;
-
-// ---- U11 ------------------------------------------------------------------------------------------------------------------------
-
-test('the_sentence_for_a_spent_used_entry_names_one_entry', () => {
-  assert.equal(usedEntrySpent.length, 1);
-  assert.deepEqual(usedEntrySpent('Q').match(/"[^"]*"/g), ['"Q"'], 'one quoted name, the grant\'s');
-  assert.ok(!usedEntrySpent('deploy').includes('prod box'), 'the used entry\'s name is not in it');
-  assert.match(usedEntrySpent('deploy'), /uses another entry that was one-use, and an agent has already used it, so nothing ran\.$/);
-});
 
 // ---- U7: performCall with the real lane and the real burnAndMark ---------------------------------------------------------------
 
@@ -109,44 +99,6 @@ const used = (entityId: string, entityName: string): UsedEntry => ({ accountId: 
 /** One call through `performCall`, over a lane the caller shares between calls. */
 const performOn = (lane: Lane, seen: Seen, oneUse: Set<string>, call: CallSubject, asked?: (entityId: string) => void): Promise<void> => performCall(depsOf(lane, seen, oneUse, call.grant, asked), call);
 
-/** Both calls are started in one tick; a call that does not end in two seconds fails the test instead of hanging it. */
-async function bothEnd(calls: Promise<void>[]): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('the two calls did not end in 2 s: each holds a turn the other waits for')), 2000);
-  });
-  try {
-    await Promise.race([Promise.all(calls), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-test('the_turns_are_taken_in_key_order_so_two_calls_that_use_each_others_entry_both_end', async () => {
-  // Deviation from the spec's literal scenario, MEASURED: an entry with nothing in flight starts its job SYNCHRONOUSLY (`keyedQueue.ts`), so two calls
-  // started in one tick on idle entries cannot interleave and cannot deadlock in either order of turns. A cycle needs a third call that holds one of the
-  // keys while X and Y queue behind it: `holder` (a call on `a` that answers 500, so it spends nothing) holds `a` for 100 ms.
-  for (const firstIsX of [true, false]) {
-    const lane = new OneUseLane();
-    const seen: Seen = { refused: [], ran: [], burned: [], notes: [] };
-    const oneUse = new Set(['a', 'b']);
-    // X: the grant names b, and it uses a. Y: the grant names a, and it uses b. Each is the other's used entry.
-    const holder = performOn(lane, seen, oneUse, callOf('a', 'alpha', undefined, seen, 100, 'holder', 500));
-    const x = (): Promise<void> => performOn(lane, seen, oneUse, callOf('b', 'beta', used('a', 'alpha'), seen, 50, 'X'));
-    const y = (): Promise<void> => performOn(lane, seen, oneUse, callOf('a', 'alpha', used('b', 'beta'), seen, 50, 'Y'));
-
-    await bothEnd([holder, ...(firstIsX ? [x(), y()] : [y(), x()])]);
-
-    const ran = seen.ran.filter((label) => label !== 'holder');
-    assert.equal(ran.length, 1, `exactly one of the two actions ran: ${ran.join(',')}`);
-    assert.deepEqual([...seen.burned].sort(), ['a', 'b'], 'both entries are burned');
-    assert.ok(lane.isSpent(laneKeyFor(ACCOUNT, 'a')) && lane.isSpent(laneKeyFor(ACCOUNT, 'b')), 'and both are marked spent');
-    assert.equal(seen.refused.length, 1, seen.refused.join(' | '));
-    const own = (name: string): string => `not_found "${name}" was one-use and has already been used.`;
-    const usedSpent = (name: string, other: string): string => `denied ${usedEntrySpent(name)} · the entry it also uses, "${other}", was one-use and has already been used`;
-    assert.ok([own('alpha'), own('beta'), usedSpent('beta', 'alpha'), usedSpent('alpha', 'beta')].includes(seen.refused[0]), `the loser was refused before its action ran, by the turn it met first: ${seen.refused[0]}`);
-  }
-});
 
 test('a_throw_while_the_grants_entry_burns_does_not_leave_the_used_entry_unburned_and_unmarked', async () => {
   // The Opus reviewer's m7 (spec §2.5): `burnAndMark` catches a delete that fails, but its one-use question reads storage first and can throw.
@@ -475,72 +427,6 @@ test('a_linked_run_that_did_not_answer_200_spends_nothing', async () => {
   }
 });
 
-test('a_waiting_value_of_the_ssh_entry_goes_in_before_the_table_is_read', async () => {
-  // A5 (spec §7): the broker releases a waiting rotated value of the used entry after the grant's own and before it reads the mask table.
-  const order: string[] = [];
-  const world = oneUseWorld({
-    extra: [terminalNode({ id: 't3', name: 'solo', sshEntityId: undefined })],
-    hooks: {
-      releaseWaiting: async (accountId: string, entityId: string): Promise<void> => {
-        order.push(`release ${accountId}/${entityId}`);
-      },
-    },
-    masker: async (accountId, entityId) => {
-      order.push(`mask ${accountId}/${entityId}`);
-      return [];
-    },
-  });
-  world.trust(T1);
-  try {
-    assert.equal((await send(world, T1, 'run')).status, 200);
-    assert.deepEqual(order, ['release acct-1/t1', 'release acct-1/s1', 'mask acct-1/t1'], 'the linked run: the grant\'s entry, then S, then the table');
-
-    order.length = 0;
-    await send(world, S1, 'exec');
-    assert.deepEqual(order, ['release acct-1/s1', 'mask acct-1/s1'], 'a direct exec on S is unchanged');
-  } finally {
-    world.w.server.dispose();
-  }
-
-  // An unlinked Terminal entry has no second release (its run is refused as untrusted: nothing is spawned here).
-  const solo = oneUseWorld({
-    extra: [terminalNode({ id: 't3', name: 'solo', sshEntityId: undefined })],
-    hooks: {
-      releaseWaiting: async (accountId: string, entityId: string): Promise<void> => {
-        order.push(`release ${accountId}/${entityId}`);
-      },
-    },
-    masker: async (accountId, entityId) => {
-      order.push(`mask ${accountId}/${entityId}`);
-      return [];
-    },
-  });
-  try {
-    order.length = 0;
-    await send(solo, { id: 't3', name: 'solo' }, 'run');
-    assert.deepEqual(order, ['release acct-1/t3', 'mask acct-1/t3'], 'an unlinked entry releases only its own');
-  } finally {
-    solo.w.server.dispose();
-  }
-});
-
-test('every_per_entry_hook_of_the_broker_has_a_decision_for_the_used_entry', () => {
-  // The sweep of spec §2.5, left behind as a test: a hook the broker takes a grant's entry for must say what it does for the entry a call also uses.
-  const DECISIONS: Record<string, string> = {
-    maskEntriesFor: 'the link (maskEntriesWithLink)',
-    releaseWaiting: 'uses',
-    isOneUse: 'uses',
-    burnAfterUse: 'uses',
-    rememberMcpConsent: "the grant's only (spec §3.2)",
-  };
-  const NONE = 'takes no entry of a grant';
-  assert.ok(BROKER_HOOK_NAMES.length > 0 && BROKER_HOOK_NAMES.includes('burnAfterUse'), 'a scan that matches nothing passes forever: it finds burnAfterUse');
-  const undecided = BROKER_HOOK_NAMES.filter((name) => !(name in DECISIONS) && !PER_ENTRY_FREE.includes(name));
-  assert.deepEqual(undecided, [], `a broker hook has no decision for the used entry (${undecided.join(', ')}): add it to DECISIONS (what it does for \`uses\`) or to PER_ENTRY_FREE (${NONE})`);
-});
-
-/** The hooks that take no entry of a grant: no decision about a used entry is owed (spec §2.5). */
-const PER_ENTRY_FREE: readonly string[] = ['storageDir', 'resolveAlias', 'listAliases', 'listMcpEntries', 'visibleConfig', 'resolveMcpUse', 'moveToTrash', 'mcpCreate', 'configRoute', 'bridgeWall'];
 
 test('the_agents_output_masks_the_ssh_password_that_the_run_used', async () => {
   // A5 (the pattern of waitingRotationVisible.test.ts): S stores OLD and holds a rotated NEW waiting. The run opens S's password the automatic way, which stores

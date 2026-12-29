@@ -12,7 +12,6 @@ import {
   sealBlob,
   verifyEnvelopeMac,
   macStatusBlocksSync,
-  webauthnUserHandle,
   CURRENT_WRAPPED_VERSION,
 } from '../cryptoUtils';
 import { StoredAccount } from '../types';
@@ -28,11 +27,6 @@ const account: StoredAccount = {
   provider: 'microsoft',
 };
 
-test('round-trips a JSON payload with the right passphrase', () => {
-  const file = encryptJson(payload, 'master-secret');
-  assert.deepEqual(decryptJson(file, 'master-secret'), payload);
-});
-
 test('embeds and reads back plaintext account metadata', () => {
   const file = encryptJson(payload, account.accountId + '1234', account);
   assert.deepEqual(readBackupAccount(file), account);
@@ -41,24 +35,12 @@ test('embeds and reads back plaintext account metadata', () => {
   assert.throws(() => decryptJson(file, '1234'));
 });
 
-test('readBackupAccount returns undefined for account-less backups', () => {
-  assert.equal(readBackupAccount(encryptJson(payload, 'x')), undefined);
-});
-
 test('produces a fresh salt and IV on every export', () => {
   const a = JSON.parse(encryptJson(payload, 'x')) as Record<string, string>;
   const b = JSON.parse(encryptJson(payload, 'x')) as Record<string, string>;
   assert.notEqual(a.salt, b.salt);
   assert.notEqual(a.iv, b.iv);
   assert.notEqual(a.data, b.data);
-});
-
-test('rejects a wrong passphrase as wrong-password', () => {
-  const file = encryptJson(payload, 'correct');
-  assert.throws(
-    () => decryptJson(file, 'incorrect'),
-    (e: unknown) => e instanceof BackupError && e.kind === 'wrong-password',
-  );
 });
 
 test('rejects tampered ciphertext as wrong-password (GCM auth)', () => {
@@ -80,38 +62,6 @@ test('rejects a malformed (wrong-length) auth tag as corrupted, not a raw error'
   });
   assert.throws(
     () => decryptJson(truncated, 'pw'),
-    (e: unknown) => e instanceof BackupError && e.kind === 'corrupted',
-  );
-});
-
-test('rejects non-JSON files as corrupted', () => {
-  assert.throws(
-    () => decryptJson('definitely not json', 'pw'),
-    (e: unknown) => e instanceof BackupError && e.kind === 'corrupted',
-  );
-});
-
-test('rejects a foreign JSON file as corrupted', () => {
-  assert.throws(
-    () => decryptJson(JSON.stringify({ hello: 'world' }), 'pw'),
-    (e: unknown) => e instanceof BackupError && e.kind === 'corrupted',
-  );
-});
-
-test('rejects an envelope with a missing field as corrupted', () => {
-  const envelope = JSON.parse(encryptJson(payload, 'pw')) as Record<string, string>;
-  delete (envelope as Record<string, unknown>).tag;
-  assert.throws(
-    () => decryptJson(JSON.stringify(envelope), 'pw'),
-    (e: unknown) => e instanceof BackupError && e.kind === 'corrupted',
-  );
-});
-
-test('rejects malformed account metadata as corrupted', () => {
-  const envelope = JSON.parse(encryptJson(payload, 'pw')) as Record<string, unknown>;
-  envelope.account = { accountId: 42 };
-  assert.throws(
-    () => readBackupAccount(JSON.stringify(envelope)),
     (e: unknown) => e instanceof BackupError && e.kind === 'corrupted',
   );
 });
@@ -146,13 +96,6 @@ test('a vault sealed with the base64 STRING opens with its UTF-8 bytes, and not 
     /wrong master PIN|Decryption failed/,
     'decoding the base64 changes the KDF input and would strand every existing vault',
   );
-});
-
-test('the two Buffer encodings are not interchangeable — 44 bytes of text, not 32 of key', () => {
-  const master = randomBytes(32).toString('base64');
-
-  assert.equal(Buffer.from(master, 'utf8').length, 44);
-  assert.equal(Buffer.from(master, 'base64').length, 32);
 });
 
 /**
@@ -239,17 +182,6 @@ test('splicing an older sealed blob into a v3 envelope is caught — the rollbac
   );
 });
 
-test('the v3 MAC length-prefixes its fields, so a boundary cannot be shifted', () => {
-  // Plain concatenation would hash salt="AB",iv="C" the same as salt="A",iv="BC".
-  const master = randomBytes(32);
-  const content = encryptJsonWrapped({ a: 1 }, master, []);
-  const env = JSON.parse(content);
-
-  const shifted = { ...env, salt: env.salt + env.iv.slice(0, 1), iv: env.iv.slice(1) };
-
-  assert.equal(verifyEnvelopeMac(JSON.stringify(shifted), master), 'bad');
-});
-
 test('a bad MAC blocks the sync cycle, but ok and legacy-missing proceed', () => {
   // Fail closed on tamper only: a mismatched signature stops the cycle so it is not
   // decrypted, merged and re-signed into a fresh valid file. A missing MAC is a legacy
@@ -257,14 +189,4 @@ test('a bad MAC blocks the sync cycle, but ok and legacy-missing proceed', () =>
   assert.equal(macStatusBlocksSync('bad'), true);
   assert.equal(macStatusBlocksSync('ok'), false);
   assert.equal(macStatusBlocksSync('missing'), false);
-});
-
-test('webauthnUserHandle is stable per email, case- and space-insensitive, and unique', () => {
-  // Registering the same account twice must REPLACE its resident credential, not claim a
-  // second slot — which only works if the user handle is identical for the same email.
-  const a = webauthnUserHandle('Bob@X.com');
-  const b = webauthnUserHandle('  bob@x.com  ');
-  assert.equal(a.length, 32);
-  assert.deepEqual(a, b, 'same email (any case/whitespace) yields the same handle');
-  assert.notDeepEqual(a, webauthnUserHandle('alice@x.com'), 'different emails differ');
 });

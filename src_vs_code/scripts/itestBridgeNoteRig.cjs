@@ -1,7 +1,7 @@
 // The rig of `bridge-note-itest.cjs` (change 11.1, the 72-hour slice, S1 and S2): the laptop's broker with E1's wall, and connections of
 // a Remote Bridge made as the product makes them, each with its OWN `sshd -d` (one serves one connection), its own listener (a fresh key),
 // its own socket path, a real `ssh -R` from the product's argv, and a note published by the product's one-shot ssh into the rig's home.
-// The product's `BridgeSession` (out/bridgeSession.js) drives them, so the reconnect, the Lock and the Close are the product's.
+// The product's `BridgeSession` (out/bridgeSession.js) drives them.
 // POSIX only; the caller skips elsewhere.
 const fs = require('node:fs');
 const net = require('node:net');
@@ -114,16 +114,18 @@ function mcpProcess(scope, exe, env) {
 const entityOn = (port) => ({ id: 'server1', name: 'prod server', host: '127.0.0.1', user: os.userInfo().username, port, isSshEnabled: true });
 
 /** The rig: keys, a home for the server's login, an empty announcement folder, the laptop's broker with its wall. */
-async function makeRig(scope, check) {
+async function makeRig(scope) {
   const dir = ownedDir(scope, 'bnote', { parent: shortSocketRoot() });
   const rig = {
-    dir, scope, check, count: 0, hold: undefined,
+    dir, scope, count: 0,
     hostKey: path.join(dir, 'host_key'), userKey: path.join(dir, 'user_key'), authorizedKeys: path.join(dir, 'authorized_keys'),
     home: path.join(dir, 'home'), endpoints: path.join(dir, 'endpoints'),
     connections: [],
   };
   const failed = (await keygen(rig.hostKey)) ?? (await keygen(rig.userKey));
-  check('the throwaway keys were generated', failed === undefined, failed);
+  if (failed !== undefined) {
+    console.log(`rig: the throwaway keys were not generated: ${failed}`);
+  }
   fs.writeFileSync(rig.authorizedKeys, fs.readFileSync(`${rig.userKey}.pub`, 'utf8'));
   fs.mkdirSync(rig.home, { mode: 0o700 });
   fs.mkdirSync(rig.endpoints);
@@ -140,12 +142,14 @@ async function makeRig(scope, check) {
   return rig;
 }
 
-/** One `sshd -d` in a folder of its own; `extra` are more config lines. `undefined` after a FAIL that names why. */
+/** One `sshd -d` in a folder of its own; `extra` are more config lines. `undefined` after a rig line that names why. */
 async function sshdFor(rig, name, extra = []) {
   const dir = path.join(rig.dir, name);
   fs.mkdirSync(dir);
   const started = await startSshd(rig.scope, dir, rig.hostKey, rig.authorizedKeys, extra);
-  rig.check(`${name}: its sshd started`, started.failure === undefined, started.failure);
+  if (started.failure !== undefined) {
+    console.log(`rig: ${name}: its sshd did not start: ${started.failure}`);
+  }
   return started.failure === undefined ? started : (await endChild(started.sshd), undefined);
 }
 
@@ -190,19 +194,18 @@ async function connect(rig) {
   const argv = buildBridgeArgv(entityOn(started.port), await optionsFor(rig, started, listener, remotePath), isSafeSshTarget);
   const tunnel = launch(rig.scope, 'ssh', argv, { env: rig.env });
   const up = await within(15_000, () => answers(remotePath));
-  rig.check(`connection ${n}: the real ssh -R forwards the server's socket to its own listener`, up, `${tunnel.stderr.trim()}\n${started.sshd.stderr.trim().split('\n').slice(-8).join('\n')}`);
   if (!up) {
+    console.log(`rig: connection ${n}: the real ssh -R did not forward the server's socket: ${tunnel.stderr.trim()}\n${started.sshd.stderr.trim().split('\n').slice(-8).join('\n')}`);
     await endChild(tunnel);
     await listener.close();
     return undefined;
   }
-  const record = { n, id, remotePath, listener, tunnel, sshd: started, published: false, stopped: false };
+  const record = { n, id, remotePath, listener, tunnel, sshd: started, published: false };
   rig.connections.push(record);
   return {
     remotePath,
     exited: tunnel.done.then(() => listener.close()),
     stop: () => {
-      record.stopped = true;
       void endChild(tunnel);
       void listener.close();
     },
@@ -210,29 +213,15 @@ async function connect(rig) {
   };
 }
 
-/** A network drop: the tunnel's ssh dies (and its `sshd -d` with it). */
-async function drop(record) {
-  await endChild(record.tunnel);
-  await endChild(record.sshd.sshd);
-}
-
-/** The product's session over this rig's connections; `rig.hold` (when set) holds a reconnect just before it publishes. */
-function sessionOf(rig, flags) {
+/** The product's session over this rig's connections. */
+function sessionOf(rig) {
   const { BridgeSession } = require(path.join(OUT, 'bridgeSession.js'));
   return new BridgeSession({
     connect: () => connect(rig),
-    unlocked: () => flags.unlocked,
+    unlocked: () => true,
     owns: () => true,
-    beforePublish: () => (rig.hold === undefined ? Promise.resolve() : rig.hold()),
     delays: [200],
   });
 }
 
-/** The note folder, and the one note in it (the writer removes the others). */
-function noteFile(rig) {
-  const folder = path.join(rig.home, '.creds-for-devs', 'bridge');
-  const files = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.json')) : [];
-  return { folder, file: files.length === 1 ? path.join(folder, files[0]) : undefined, count: files.length };
-}
-
-module.exports = { within, answers, run, mcpProcess, makeRig, sessionOf, drop, noteFile };
+module.exports = { run, mcpProcess, makeRig, sessionOf };

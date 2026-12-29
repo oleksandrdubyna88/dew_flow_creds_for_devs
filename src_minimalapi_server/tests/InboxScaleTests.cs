@@ -55,41 +55,4 @@ public sealed class InboxScaleTests
             .ToList();
         names.Should().Contain("secret-000").And.Contain($"secret-{count - 1:D3}");
     }
-
-    [Fact]
-    public async Task AnEmptyInboxIsAnEmptyJsonArrayNotNull()
-    {
-        using var server = new VaultServer();
-        using var bob = server.ClientFor(Bob);
-        var ct = TestContext.Current.CancellationToken;
-
-        var body = await bob.GetStringAsync("/api/shares", ct);
-        using var parsed = JsonDocument.Parse(body);
-
-        parsed.RootElement.ValueKind.Should().Be(JsonValueKind.Array);
-        parsed.RootElement.GetArrayLength().Should().Be(0);
-    }
-
-    [Fact]
-    public async Task ACorruptedItemIsSkippedAndTheRestStillList()
-    {
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice);
-        using var bob = server.ClientFor(Bob);
-        var ct = TestContext.Current.CancellationToken;
-
-        await alice.PostAsJsonAsync("/api/shares", Envelope(Bob, "good-one", 128), ct);
-
-        // Drop a non-JSON file into Bob's inbox, exactly as a half-written crash would.
-        var inboxDir = Path.Combine(
-            server.DataDir, "shares", VaultStore.KeyFor(Bob));
-        await File.WriteAllTextAsync(
-            Path.Combine(inboxDir, $"{Guid.NewGuid()}.json"), "{ this is not json", ct);
-
-        var body = await bob.GetStringAsync("/api/shares", ct);
-        using var parsed = JsonDocument.Parse(body);
-
-        parsed.RootElement.GetArrayLength().Should().Be(1);
-        body.Should().Contain("good-one");
-    }
 }

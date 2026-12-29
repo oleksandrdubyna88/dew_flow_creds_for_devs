@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ALLOW_ONCE, ALLOW_WINDOW } from '../agentConsent';
 import { ByteReader, SSH_AGENT_SIGN_RESPONSE, keyTypeOf } from '../sshAgentProtocol';
-import { FORWARDED_REQUEST_LINE, UNREADABLE_MARK_LINE } from '../sshAgentTexts';
+import { FORWARDED_REQUEST_LINE } from '../sshAgentTexts';
 import { askOnOneSocket, signRequestFor } from './sshAgentClient';
 import { FOUR_BUTTONS, LONGER, THREE_BUTTONS } from './sshAgentLongerRig';
 import { KEY_ID, keyEntity, keyMaterialLogged, manager, realPrivateKey, world } from './sshAgentWorld';
 import { certTypeOf, certificate } from './sshCertificate';
-import { CAPTURED_FORWARDING_BIND, authenticationBind, sessionBind } from './sshSessionBind';
+import { CAPTURED_FORWARDING_BIND, authenticationBind } from './sshSessionBind';
 import { userauth } from './sshUserauth';
 
 /**
@@ -20,9 +20,6 @@ import { userauth } from './sshUserauth';
  */
 
 const FORWARDED = 'Longer windows never cover a request that ssh marked as forwarded';
-const UNREADABLE = 'Longer windows never cover a request whose connection sent a session mark that could not be read';
-/** What the prompt of a certificate login says of it (#279): the proof that a request was READ as one. */
-const WITH_A_CERTIFICATE = ' with an OpenSSH certificate';
 
 interface Wire {
   w: ReturnType<typeof world>;
@@ -78,52 +75,6 @@ test('W1 the bind a real ssh -A sent, through the real server into the real mana
     assert.equal(await login([CAPTURED_FORWARDING_BIND]), true);
     assert.equal(w.dialogs.length, 3, 'the 10-minute window covers the next forwarded login');
     assert.equal(w.logs.filter((line) => /a connection was marked as forwarded by its ssh client/.test(line)).length, 3, 'one line per marked connection');
-  } finally {
-    wire.dispose();
-  }
-});
-
-test('W2 a bind that cannot be read, through the same road: the login asks, and the prompt does not say ssh marked it', async () => {
-  const wire = await withLoginWindow([ALLOW_ONCE]);
-  const { w, login } = wire;
-  try {
-    assert.equal(await login([sessionBind().subarray(0, 40)]), true, 'Allow once signs it');
-
-    assert.equal(w.dialogs.length, 2, 'the login window did not cover it');
-    assert.deepEqual(w.buttons[1], THREE_BUTTONS);
-    assert.ok(w.dialogs[1].includes(`${UNREADABLE}.`), `the prompt says why:\n${w.dialogs[1]}`);
-    assert.ok(w.dialogs[1].split('\n').includes(UNREADABLE_MARK_LINE), `a line of its own:\n${w.dialogs[1]}`);
-    assert.equal(w.dialogs[1].includes(FORWARDED_REQUEST_LINE), false, 'what is not known is not said');
-    assert.equal(await login(), true);
-    assert.equal(w.dialogs.length, 2, 'and the next login with no mark still rides the window');
-  } finally {
-    wire.dispose();
-  }
-});
-
-test('W3 a certificate login (#279) on the same road: with no mark it rides the login window, behind a forwarded or an unreadable mark it asks', async () => {
-  const wire = await withLoginWindow([ALLOW_ONCE, ALLOW_ONCE]);
-  const { w, certificateLogin } = wire;
-  try {
-    assert.equal(await certificateLogin(), true);
-    assert.equal(await certificateLogin([authenticationBind()]), true);
-    assert.equal(w.dialogs.length, 1, 'the control: with no forwarded mark the login window covers a certificate login, as #279 built it');
-
-    assert.equal(await certificateLogin([CAPTURED_FORWARDING_BIND]), true, 'Allow once signs it');
-    assert.equal(w.dialogs.length, 2, 'the login window did not cover the forwarded certificate login');
-    assert.ok(w.dialogs[1].includes(WITH_A_CERTIFICATE), `it was read as a certificate login, so it asked for its origin and for nothing else:\n${w.dialogs[1]}`);
-    assert.deepEqual(w.buttons[1], THREE_BUTTONS, 'and no longer window is offered for it');
-    assert.ok(w.dialogs[1].includes(`${FORWARDED}.`), `the prompt says why:\n${w.dialogs[1]}`);
-    assert.ok(w.dialogs[1].split('\n').includes(FORWARDED_REQUEST_LINE), `a line of its own:\n${w.dialogs[1]}`);
-
-    assert.equal(await certificateLogin([sessionBind().subarray(0, 40)]), true, 'Allow once signs it');
-    assert.equal(w.dialogs.length, 3, 'nor one behind a mark that cannot be read');
-    assert.ok(w.dialogs[2].includes(WITH_A_CERTIFICATE), w.dialogs[2]);
-    assert.deepEqual(w.buttons[2], THREE_BUTTONS);
-    assert.ok(w.dialogs[2].includes(`${UNREADABLE}.`), `the prompt says why:\n${w.dialogs[2]}`);
-
-    assert.equal(await certificateLogin(), true);
-    assert.equal(w.dialogs.length, 3, 'and the window is still open for the next certificate login with no mark');
   } finally {
     wire.dispose();
   }

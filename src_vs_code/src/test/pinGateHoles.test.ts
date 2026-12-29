@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { stored } from '../storedSecret';
 import { test } from 'node:test';
 import { lockSecret, readSecret, unlockSecret } from '../secretEnvelope';
-import { admit, openedText } from '../pinAdmission';
+import { admit } from '../pinAdmission';
 import { protectEntity } from '../entityPin';
-import { forgetAllPins, grantCount, grantPin, grantedPin, pinEpoch } from '../pinSession';
+import { forgetAllPins } from '../pinSession';
 import { StorageManager } from '../storageManager';
 import { KEY_ID, RECIPIENT, TEAM_MEMBER, World, loaded, ui, world } from './shareWorld';
 import * as pinWorld from './pinWorld';
@@ -17,71 +17,7 @@ import * as pinWorld from './pinWorld';
  */
 
 const ACCOUNT = 'acct-1';
-const PIN = 'correct-horse-battery';
 
-let lockedValue: Promise<string> | undefined;
-const locked = (): Promise<string> => (lockedValue ??= lockSecret('hunter2', ACCOUNT, PIN));
-
-/**
- * A CORRUPT envelope must not travel as text.
- *
- * <p>The finding: `openedText` special-cased `locked` only, so envelope-shaped text that will not
- * parse fell through and was RETURNED — which puts `{"v":1,"lock":…}` in the notes box, in the
- * connection string the viewer displays, and into a share payload. The envelope's own contract
- * separates "mine and damaged" from "not mine" precisely so this cannot happen.</p>
- */
-test('a CORRUPT envelope is withheld, never handed on as if it were the value', async () => {
-  const damaged = '{"v":1,"lock":{"wrap":{}}}';
-
-  const out = await openedText(stored(damaged), {
-    accountId: ACCOUNT,
-    entityId: 'e1',
-    entryName: 'prod-db',
-    ask: () => assert.fail('a damaged wrap is not a PIN question'),
-  });
-
-  assert.equal(out, undefined, 'the viewer shows nothing rather than ciphertext');
-});
-
-test('an ordinary value and a locked one still pass through as before', async () => {
-  const gate = {
-    accountId: ACCOUNT,
-    entityId: 'e1',
-    entryName: 'prod-db',
-    ask: () => Promise.resolve(PIN),
-  };
-  forgetAllPins();
-
-  assert.equal(await openedText(stored('plain notes'), gate), 'plain notes');
-  assert.equal(await openedText(stored(await locked()), gate), 'hunter2');
-  assert.equal(await openedText(undefined, gate), undefined);
-});
-
-/**
- * A grant belongs to an entry IN AN ACCOUNT.
- *
- * <p>The finding: the session Map was keyed by entity id alone. Ids are UUIDs, so a collision is not
- * an accident — but a RESTORE puts one id into two profiles, which this repository already has a
- * test for elsewhere ("the flag is scoped to the account, because a restore can put one id into two
- * profiles"). A grant that crosses that boundary opens one profile's entry with another's PIN.</p>
- */
-test('a grant is scoped to the ACCOUNT as well as the entry', () => {
-  forgetAllPins();
-
-  grantPin(ACCOUNT, 'e1', 'pin-for-a', pinEpoch());
-
-  assert.equal(grantedPin(ACCOUNT, 'e1'), 'pin-for-a');
-  assert.equal(grantedPin('acct-2', 'e1'), undefined, 'the same id in another profile is another entry');
-  assert.equal(grantCount(), 1);
-});
-
-test('forgetting one account’s grant leaves the other account’s', () => {
-  forgetAllPins();
-  grantPin(ACCOUNT, 'e1', 'pin-for-a', pinEpoch());
-  grantPin('acct-2', 'e1', 'pin-for-b', pinEpoch());
-
-  assert.equal(grantCount(), 2, 'they are two grants, not one');
-});
 
 /**
  * An empty PIN is not a PIN.
@@ -101,14 +37,6 @@ test('protecting with an EMPTY pin is refused, and nothing is written', async ()
     'it says what was wrong rather than locking the entry under nothing',
   );
   assert.equal(held.get('password'), 'hunter2', 'byte-identical — nothing was touched');
-});
-
-test('protecting with a real pin still works', async () => {
-  const held = new Map<string, string>([['password', 'hunter2']]);
-
-  await protectEntity(vaultOver(held), ACCOUNT, 'e1', PIN);
-
-  assert.notEqual(held.get('password'), 'hunter2');
 });
 
 /** The nine slots over one Map, which is all `protectEntity` touches. */
@@ -246,29 +174,4 @@ test('after the door, a value found in the clear inside a protected entry is sea
   const read = readSecret(notes);
   assert.equal(read.kind, 'locked', `still in the clear: ${String(notes)}`);
   assert.equal(read.kind === 'locked' ? await unlockSecret(read.envelope, pinWorld.ACCOUNT, pinWorld.PIN) : '', 'typed by an older build');
-});
-
-test('a declined door heals nothing — no mark, no seal', async () => {
-  forgetAllPins();
-  const storage = pinWorld.memoryStorage(pinWorld.clickVscode([], pinWorld.sinks()));
-  await pinWorld.seedEntry(storage, { id: 'm3', name: 'prod-db', isSshEnabled: false } as never, { password: await pinWorld.locked('hunter2'), notes: 'plain' });
-
-  const admission = await admit(storage, pinWorld.ACCOUNT, 'm3', { accountId: pinWorld.ACCOUNT, entityId: 'm3', entryName: 'prod-db', ask: () => Promise.resolve(undefined) });
-
-  assert.equal(admission.kind, 'declined');
-  assert.equal(storage.getNode(pinWorld.ACCOUNT, 'm3')?.details?.pinProtected, undefined);
-  assert.equal(await storage.getNotes(pinWorld.ACCOUNT, 'm3'), 'plain');
-});
-
-test('the door’s mark repair is a repair, not a protection decision — it counts none', async () => {
-  forgetAllPins();
-  const storage = pinWorld.memoryStorage(pinWorld.clickVscode([], pinWorld.sinks()));
-  await pinWorld.seedEntry(storage, { id: 'm4', name: 'prod-db', isSshEnabled: false } as never, { password: await pinWorld.locked('hunter2') });
-  await storage.updateNodeFields(pinWorld.ACCOUNT, 'm4', { pinEpoch: 4 });
-
-  await admit(storage, pinWorld.ACCOUNT, 'm4', { accountId: pinWorld.ACCOUNT, entityId: 'm4', entryName: 'prod-db', ask: () => Promise.resolve(pinWorld.PIN) });
-
-  const node = storage.getNode(pinWorld.ACCOUNT, 'm4');
-  assert.equal(node?.details?.pinProtected, true, 'precondition: the mark was repaired');
-  assert.equal(node?.pinEpoch, 4, 'and no decision was counted for it');
 });

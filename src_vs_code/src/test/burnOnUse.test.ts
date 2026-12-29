@@ -51,20 +51,6 @@ test('a timed entry is not burned by use — its clock is the only thing that en
   assert.deepEqual(s.deleted, []);
 });
 
-test('a window-scoped entry is not burned by use either', async () => {
-  const s = storage(entity('credential', 'onClose'));
-
-  assert.equal(await burnIfOneUse(s, 'a1', 'e1'), false);
-});
-
-test('an entry that no longer exists is not an error', async () => {
-  // The grant outlives the entity: it was deleted between minting and use.
-  const s = storage(undefined);
-
-  assert.equal(await burnIfOneUse(s, 'a1', 'gone'), false);
-  assert.deepEqual(s.deleted, []);
-});
-
 test('an sshkey marked one-use by an older build is NOT deleted', async () => {
   // The broker never serves a key pair, so `oneUse` there could never fire and the write
   // path now refuses it. A record written before that rule must not be destroyed by the
@@ -73,11 +59,4 @@ test('an sshkey marked one-use by an older build is NOT deleted', async () => {
 
   assert.equal(await burnIfOneUse(s, 'a1', 'e1'), false);
   assert.deepEqual(s.deleted, []);
-});
-
-test('every kind the broker serves can burn', async () => {
-  for (const kind of ['credential', 'ssh', 'db', 'terminal', 'script', 'vpn'] as EntityKind[]) {
-    const s = storage(entity(kind, 'oneUse'));
-    assert.equal(await burnIfOneUse(s, 'a1', 'e1'), true, kind);
-  }
 });

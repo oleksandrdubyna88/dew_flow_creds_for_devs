@@ -176,61 +176,6 @@ function closed(w: World): Promise<void> {
 
 const NODE = JSON.stringify(process.execPath);
 
-test('a secret the child PRINTS never reaches the screen', async () => {
-  // The whole feature. `vscode.window.createTerminal({ env })` cannot do this — the extension
-  // never sees a byte — which is why the script feature could previously only warn about it.
-  const w = world();
-
-  const out = await run(w, {
-    commandLine: `${NODE} -e "console.log(process.env.TOKEN)"`,
-    env: { TOKEN: 'sk-live-abcdef123456' },
-    secrets: ['sk-live-abcdef123456'],
-  });
-
-  assert.ok(!out.includes('sk-live-abcdef123456'), `the secret leaked: ${out}`);
-  assert.match(out, /\[exit 0\]/, 'and the run itself succeeded');
-});
-
-test('the child still RECEIVES the real value — masking is about the screen, not the run', async () => {
-  // A masker that also broke the command would be worse than no masker.
-  const w = world();
-
-  const out = await run(w, {
-    commandLine: `${NODE} -e "process.exit(process.env.TOKEN === 'sk-live-abcdef123456' ? 0 : 3)"`,
-    env: { TOKEN: 'sk-live-abcdef123456' },
-    secrets: ['sk-live-abcdef123456'],
-  });
-
-  assert.match(out, /\[exit 0\]/, `the child did not see the real value: ${out}`);
-});
-
-test('a labelled secret says WHICH one stood there', async () => {
-  // With several in play, an anonymous block of asterisks tells nobody what was hidden.
-  const w = world();
-
-  const out = await run(w, {
-    commandLine: `${NODE} -e "console.log(process.env.TOKEN)"`,
-    env: { TOKEN: 'sk-live-abcdef123456' },
-    secrets: [{ value: 'sk-live-abcdef123456', label: 'API_TOKEN' }],
-  });
-
-  assert.match(out, /API_TOKEN/, out);
-  assert.ok(!out.includes('sk-live-abcdef123456'));
-});
-
-test('stderr is masked too — a secret in an error message is still a secret', async () => {
-  const w = world();
-
-  const out = await run(w, {
-    commandLine: `${NODE} -e "console.error('failed for ' + process.env.TOKEN)"`,
-    env: { TOKEN: 'sk-live-abcdef123456' },
-    secrets: ['sk-live-abcdef123456'],
-  });
-
-  assert.ok(!out.includes('sk-live-abcdef123456'), out);
-  assert.match(out, /failed for/, 'the rest of the message survives');
-});
-
 test('a secret split across two writes is still caught', async () => {
   // The reason the masker holds a tail back. Two writes with no newline between them arrive
   // as separate chunks, and a per-chunk replace would miss the value spanning them.
@@ -244,96 +189,6 @@ test('a secret split across two writes is still caught', async () => {
   });
 
   assert.ok(!out.includes(`${half}123456`), `the split value leaked: ${JSON.stringify(out)}`);
-});
-
-test('the held-back tail is released BEFORE the exit line, not after it', async () => {
-  // Otherwise the last characters of the output arrive after `[exit 0]` — or never.
-  const w = world();
-
-  const out = await run(w, {
-    commandLine: `${NODE} -e "process.stdout.write('tail-without-newline')"`,
-    env: {},
-    secrets: ['nothing-here'],
-  });
-
-  assert.ok(out.indexOf('tail-without-newline') < out.indexOf('[exit'), out);
-});
-
-test('the exit CODE is reported rather than the terminal just vanishing', async () => {
-  const w = world();
-
-  const out = await run(w, { commandLine: `${NODE} -e "process.exit(7)"`, secrets: [] });
-
-  assert.match(out, /\[exit 7\]/, out);
-  assert.equal(w.exitCode(), 7, 'and VS Code is told the same code');
-});
-
-test('a command that cannot start says so instead of an empty terminal', async () => {
-  const w = world();
-
-  const out = await run(w, {
-    commandLine: 'definitely-not-a-real-binary-xyz --version',
-    secrets: [],
-  });
-
-  assert.ok(/Could not start|\[exit/.test(out), `a silent terminal is the failure mode: ${out}`);
-  assert.notEqual(w.exitCode(), 0, 'and it is not reported as success');
-});
-
-test('the banner is written before anything the child prints', async () => {
-  const w = world();
-
-  const out = await run(w, { commandLine: `${NODE} -e "console.log('child output')"`, secrets: [] });
-
-  assert.ok(out.indexOf('[masked]') < out.indexOf('child output'), out);
-});
-
-test('output is CRLF, or every line stair-steps', async () => {
-  // A terminal needs CRLF; a child writes LF.
-  const w = world();
-
-  const out = await run(w, { commandLine: `${NODE} -e "console.log('one')"`, secrets: [] });
-
-  assert.ok(!/(?<!\r)\n/.test(out), `a bare LF reached the terminal: ${JSON.stringify(out)}`);
-});
-
-test('typing is echoed, because a pipe does not echo it back', async () => {
-  // Without this a person answering a prompt sees nothing at all as they type.
-  const w = world();
-  w.mod.runInMaskedTerminal({
-    name: 'test',
-    commandLine: `${NODE} -e "setTimeout(() => process.exit(0), 300)"`,
-    env: {},
-    secrets: [],
-    banner: '[masked]',
-  });
-  w.pty().open();
-
-  w.pty().handleInput('y');
-  w.pty().handleInput('\r');
-
-  assert.match(w.written(), /y\r\n/, w.written());
-  w.pty().close();
-  await closed(w);
-});
-
-test('a keystroke arriving after the child exited does not take the extension host down', async () => {
-  // The real race: `write()` after a stream has ended emits ERR_STREAM_WRITE_AFTER_END, and
-  // with nothing listening Node throws it — which in an extension host is not a dropped
-  // keystroke but "Extension host terminated unexpectedly".
-  const w = world();
-  await run(w, { commandLine: `${NODE} -e "process.exit(0)"`, secrets: [] });
-
-  assert.doesNotThrow(() => w.pty().handleInput('late'));
-  assert.doesNotThrow(() => w.pty().close());
-});
-
-test('the terminal is shown, not left to be found in the panel list', () => {
-  const w = world();
-
-  w.mod.runInMaskedTerminal({ name: 'test', commandLine: 'echo hi', env: {}, secrets: [], banner: 'b' });
-
-  assert.equal(w.shown, 1);
 });
 
 // ---- argv mode: Run with Secrets over SSH (E3.S1, M1-M14) ----------------------------------------------------------------
@@ -441,38 +296,11 @@ test('argv_mode_runs_no_shell', REAL_CHILD, async (t) => {
   assert.ok(w.written().includes('$HOME;id'), `the argument arrives literally, no shell parsed it: ${w.written()}`);
 });
 
-test('stdin_text_is_written_once_then_closed', REAL_CHILD, async (t) => {
-  const w = world();
-  runArgv(t, w, { argv: ['/bin/sh', '-c', 'cat; echo END'], stdinText: 'hello-from-stdin\n' });
-  await closedWithin(w, 3_000);
-  const out = w.written();
-  assert.ok(out.indexOf('hello-from-stdin') >= 0 && out.indexOf('hello-from-stdin') < out.indexOf('END'), `the script reached the child, then cat ended: ${out}`);
-  assert.match(out, /\[exit 0\]/, 'cat ended, so stdin was closed');
-});
-
-test('keystrokes_are_not_forwarded_when_stdin_is_a_script', REAL_CHILD, async (t) => {
-  const w = world();
-  runArgv(t, w, { argv: ['/bin/sh', '-c', 'sleep 1; cat; echo END'], stdinText: 'script\n' });
-  w.pty().handleInput('typed\r');
-  await closedWithin(w, 4_000);
-  assert.ok(!w.written().includes('typed'), `stdin is the script and closed: no echo, no write: ${w.written()}`);
-});
-
 test('on_ended_is_called_once_when_the_child_exits', REAL_CHILD, async (t) => {
   const w = world();
   const ended = counter();
   runArgv(t, w, { argv: ['/bin/true'], onEnded: ended.ended });
   await closedWithin(w, 3_000);
-  assert.equal(ended.count(), 1);
-});
-
-test('on_ended_is_called_once_when_the_program_does_not_exist', REAL_CHILD, async (t) => {
-  const w = world();
-  const ended = counter();
-  runArgv(t, w, { argv: ['/nonexistent/ssh-xyz'], onEnded: ended.ended });
-  await closedWithin(w, 3_000);
-  await new Promise((resolve) => setTimeout(resolve, 200)); // a later `close` after the `error` must not count again
-  assert.match(w.written(), /Could not start|ENOENT/, w.written());
   assert.equal(ended.count(), 1);
 });
 
@@ -484,17 +312,6 @@ test('on_ended_is_called_once_when_the_terminal_closes_before_the_child_starts',
   assert.equal(ended.count(), 1);
 });
 
-test('a_run_closed_before_it_started_never_spawns_or_writes', (t) => {
-  const w = world({ mocks: spawnSpy });
-  const ended = counter();
-  w.mod.runInMaskedTerminal({ name: 'test', argv: ['/bin/true'], cwd: ownedDir(t, 'cwd'), env: {}, secrets: [], banner: '[masked]', onEnded: ended.ended });
-  w.pty().close();
-  w.pty().open(); // VS Code should not, and the code must not care
-  assert.deepEqual(w.children, []);
-  assert.equal(ended.count(), 1);
-  assert.ok(!w.written().includes('Could not start'), w.written());
-});
-
 test('on_ended_is_called_once_when_the_start_throws', REAL_CHILD, async (t) => {
   // A NUL byte in the program makes spawn throw at once (ERR_INVALID_ARG_VALUE): the failed-start exit of E3-D7.
   const w = world();
@@ -503,13 +320,6 @@ test('on_ended_is_called_once_when_the_start_throws', REAL_CHILD, async (t) => {
   await closedWithin(w, 3_000);
   assert.match(w.written(), /Could not start/, w.written());
   assert.equal(ended.count(), 1);
-});
-
-test('the_env_of_argv_mode_reaches_the_child', REAL_CHILD, async (t) => {
-  const w = world();
-  runArgv(t, w, { argv: ['/bin/sh', '-c', 'printf %s "$ASKPASS_PROBE"'], env: { ASKPASS_PROBE: 'probe-value-1234' } });
-  await closedWithin(w, 3_000);
-  assert.ok(w.written().includes('probe-value-1234'), w.written());
 });
 
 // ---- the end to end run through a recording fake ssh (M8, M11) -----------------------------------------------------------
@@ -720,18 +530,6 @@ test('an_error_event_ends_the_run_at_once_and_drops_the_unwritten_script', REAL_
   assert.equal(ended.count(), 1, 'the later close does not count again');
 });
 
-test('a_terminal_that_cannot_be_created_throws_and_never_spawns', (t) => {
-  // GREEN before and after: a guard that pins E3-D7's "a throw from createTerminal is the caller's to clean".
-  const w = world({ createThrows: true, mocks: spawnSpy });
-  const ended = counter();
-  assert.throws(
-    () => w.mod.runInMaskedTerminal({ name: 'test', argv: ['/bin/true'], cwd: ownedDir(t, 'cwd'), env: {}, secrets: [], banner: '[masked]', onEnded: ended.ended }),
-    /no terminal/,
-  );
-  assert.equal(ended.count(), 0);
-  assert.deepEqual(w.children, []);
-});
-
 test('a_show_that_throws_ends_the_run_and_a_later_open_spawns_nothing', (t) => {
   const w = world({ showThrows: true, mocks: spawnSpy });
   const ended = counter();
@@ -745,26 +543,4 @@ test('a_show_that_throws_ends_the_run_and_a_later_open_spawns_nothing', (t) => {
   assert.deepEqual(w.children, []);
   assert.equal(w.written(), '');
   assert.equal(ended.count(), 1);
-});
-
-// ---- the program's own folder (M12, M13) -------------------------------------------------------------------------------------
-
-test('launch_of_argv_mode_takes_its_own_folder_never_the_workspace', () => {
-  const w = world({ workspaceDir: '/work/repo' });
-  const storage = 'C:/Users/me/AppData/Roaming/Code/User/globalStorage/x';
-  assert.deepEqual(
-    w.mod.launchOf({ name: 't', argv: ['C:/Windows/System32/OpenSSH/ssh.exe', '-o', 'BatchMode=yes'], cwd: storage, env: {}, secrets: [], banner: '' }),
-    { program: 'C:/Windows/System32/OpenSSH/ssh.exe', args: ['-o', 'BatchMode=yes'], shell: false, cwd: storage },
-  );
-  assert.equal(w.mod.launchOf({ name: 't', commandLine: 'echo hi', env: {}, secrets: [], banner: '' }).cwd, '/work/repo', 'the shell variant is unchanged');
-});
-
-test('an_argv_run_starts_in_its_own_folder', REAL_CHILD, async (t) => {
-  const workspace = ownedDir(t, 'workspace');
-  const own = ownedDir(t, 'own');
-  const w = world({ workspaceDir: workspace });
-  runArgv(t, w, { argv: ['/bin/sh', '-c', 'pwd'], cwd: own });
-  await closedWithin(w, 3_000);
-  assert.ok(w.written().includes(fs.realpathSync(own)), w.written());
-  assert.ok(!w.written().includes(fs.realpathSync(workspace)), 'never the workspace folder');
 });

@@ -27,10 +27,6 @@ internal static class FakeChild
     /// <summary>A child that echoes stdin to stdout and leaves on end-of-stream — <c>relay-pipe</c>'s ordinary shape.</summary>
     internal static string Echo(string directory) => Script(directory, "echo", "exec cat\n", "findstr \"^\"\r\n");
 
-    /// <summary>A child that answers the first line it is given and then leaves on its own — a Windows half that ends first.</summary>
-    internal static string Oneshot(string directory) =>
-        Script(directory, "oneshot", "read line && echo \"$line\"\n", "set /p line=\r\necho %line%\r\n");
-
     private static string Script(string directory, string name, string shell, string batch)
     {
         if (OperatingSystem.IsWindows())

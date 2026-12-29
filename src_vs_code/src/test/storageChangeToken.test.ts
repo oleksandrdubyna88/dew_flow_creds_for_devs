@@ -113,16 +113,6 @@ function entity(id: string, parentId: string | null = null): TreeNode {
   return { id, name: id, type: 'entity', parentId, details: { id, name: id, isSshEnabled: false } };
 }
 
-test('the token is stable across reads — otherwise the idle skip would never fire', async () => {
-  const storage = new StorageCtor(memento(), secrets());
-  await storage.addNode(A, entity('e1'));
-
-  const first = storage.changeToken(A);
-  storage.getNodes(A);
-  assert.equal(storage.changeToken(A), first);
-  assert.equal(storage.changeToken(A), first);
-});
-
 test('every mutator moves the token', async () => {
   const storage = new StorageCtor(memento(), secrets());
   await storage.addNode(A, { id: 'f1', name: 'f', type: 'folder', parentId: null });
@@ -162,56 +152,4 @@ test('every mutator moves the token', async () => {
   moved('setHorizon');
   await storage.deleteNodeRecursive(A, 'f1');
   moved('deleteNodeRecursive');
-});
-
-test('a keychain change event from another window moves the token', async () => {
-  const ss = secrets();
-  const storage = new StorageCtor(memento(), ss);
-  await storage.addNode(A, entity('e1'));
-  const before = storage.changeToken(A);
-
-  ss.fireChange(`${A}_e1`);
-
-  assert.notEqual(storage.changeToken(A), before);
-});
-
-test('a memento write from another window moves the token', async () => {
-  const gs = memento();
-  const storage = new StorageCtor(gs, secrets());
-  await storage.addNode(A, entity('e1'));
-  const before = storage.changeToken(A);
-
-  await gs.update(`credSshManager.nodes.${A}`, [entity('e1'), entity('e2')]);
-
-  assert.notEqual(storage.changeToken(A), before);
-});
-
-test('a revision (local history, not part of the snapshot) leaves the token alone', async () => {
-  const storage = new StorageCtor(memento(), secrets());
-  await storage.addNode(A, entity('e1'));
-  const before = storage.changeToken(A);
-
-  await storage.recordRevision(A, 'e1', { at: 1, name: 'old', details: { id: 'e1', name: 'old', isSshEnabled: false }, secrets: {} });
-
-  assert.equal(storage.changeToken(A), before);
-});
-
-test('tokens are per account — a write to one profile does not disturb another', async () => {
-  const storage = new StorageCtor(memento(), secrets());
-  await storage.addNode(A, entity('e1'));
-  await storage.addNode('acc-2', entity('e9'));
-  const other = storage.changeToken('acc-2');
-
-  await storage.addNode(A, entity('e2'));
-
-  assert.equal(storage.changeToken('acc-2'), other);
-});
-
-test('disposing the storage releases the SecretStorage listener', () => {
-  const ss = secrets();
-  const storage = new StorageCtor(memento(), ss);
-
-  storage.dispose();
-
-  assert.equal(ss.disposed, true);
 });

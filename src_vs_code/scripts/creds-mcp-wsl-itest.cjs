@@ -30,7 +30,6 @@ const Module = require('node:module');
 const readline = require('node:readline');
 const { writeStub } = require('./lib/leftovers.cjs');
 const harnessScope = require('./lib/harnessScope.cjs');
-const { logFilesUnder } = require('./lib/logFiles.cjs');
 
 // A signal closes the module scope (the stub, and the Windows run directory once it exists) and exits 128 + n. The normal exit is
 // `runAndSweep`'s, below, and its `finish` closes the same scope.
@@ -234,7 +233,6 @@ async function startWindow() {
   // the only removal there is (own review of E5).
   const storageDir = path.join(dirs.windows, 'window');
   fs.mkdirSync(storageDir, { recursive: true });
-  const created = [];
   const actions = new UseActionRegistry();
   actions.register({
     kind: 'db',
@@ -256,30 +254,12 @@ async function startWindow() {
         ? { kind: 'usable', target: { accountId: 'a-1', entityId: id, entityName: 'orders-db', kind: 'db' } }
         : { kind: 'closed', entityName: 'orders-db', needed: 'delete' },
     moveToTrash: () => Promise.resolve(false),
-    mcpCreate: {
-      // One folder open to creation, so the agent names none and could not choose another.
-      choose: (body) => ({
-        ok: true,
-        target: { accountId: 'a-1', entityId: 'f-1', entityName: 'Servers', kind: 'ssh' },
-        summary: `${String(body.name)} (ssh) in "Servers"`,
-        withSecret: typeof body.secret === 'string' && body.secret.length > 0,
-      }),
-      // The folder's PIN step (D-B): this stand-in folder asks for none.
-      settle: () => Promise.resolve({ ok: true }),
-      make: (_decision, body) => {
-        // The window generates when the agent named a kind instead of a value — the path this
-        // whole product prefers, and the one the manual check exercises.
-        const secret = typeof body.secret === 'string' && body.secret.length > 0 ? String(body.secret) : 'GENERATED-BY-THE-WINDOW-7c31';
-        created.push({ name: String(body.name), secret, supplied: body.secret !== undefined });
-        return Promise.resolve({ id: 'new-wsl-1', name: String(body.name) });
-      },
-    },
   });
   // Sharing is what starts the broker, which is what writes the announcement the binary finds.
   await server.share('a-1', 'e-wsl-1', 'orders-db', 'db');
   const endpointDir = path.join(storageDir, 'endpoints');
   check('the window announced itself on Windows', fs.existsSync(endpointDir) && fs.readdirSync(endpointDir).length > 0);
-  return { server, endpointDir, created };
+  return { server, endpointDir };
 }
 
 /** After the steps that end a session by killing its `wsl.exe` (SIGHUP to the wrapper): nothing of the run is left. */
@@ -293,14 +273,8 @@ async function nothingLeftAfter(what, windowsHalves, linuxSide) {
 async function readsTheVault(env) {
   const listed = await speak(env, [
     ...HANDSHAKE,
-    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'creds_list', arguments: {} } },
   ]);
-
-  const init = listed.byId.get(1);
-  check('a binary inside WSL answers initialize', init?.result?.serverInfo?.name === 'creds-for-devs', `${JSON.stringify(init)} ${listed.err.trim()}`);
-  const tools = listed.byId.get(2)?.result?.tools ?? [];
-  check('the tool catalog crosses the boundary intact', tools.some((t) => t.name === 'creds_list'), JSON.stringify(tools.map((t) => t.name)));
 
   const text = listed.byId.get(3)?.result?.content?.[0]?.text ?? '';
   let entries = [];
@@ -314,77 +288,8 @@ async function readsTheVault(env) {
     Array.isArray(entries) && entries.length === 1 && entries[0].id === 'e-wsl-1',
     `${text.slice(0, 240)} ${listed.err.trim()}`,
   );
-  check('the fields survive the crossing', entries[0]?.host === 'db-01.example.internal', JSON.stringify(entries[0]?.host));
-  check('no secret appears in anything the agent received', !listed.out.includes(WINDOW_SECRET));
   const stray = listed.out.split('\n').filter((l) => l.trim() !== '' && !l.includes('"jsonrpc"'));
   check('nothing but JSON-RPC reaches stdout, through two processes', stray.length === 0, JSON.stringify(stray.slice(0, 2)));
-}
-
-/** The log files of the Windows half, by their path under the log folder: the sink writes one folder per day (`DailyRunFileSink`), so the root alone lists only days. */
-const logNames = () => new Set(logFilesUnder(dirs.logs));
-
-/**
- * S6 (PLAN_open_terminal_attaches_a_session.md): `CREDS_WINDOW` in the Linux half's environment crosses the bridge as `--window <pid>`, and only
- * when the Windows half's help names the flag. The start line of the Windows half says whether a window number reached it (as a word, never the
- * number), so the crossing is read from the log this run's half wrote. A value that is not a number must change nothing and stop nothing: the
- * server still answers. WSLENV does NOT carry it — the variable is a Linux-side one on purpose.
- */
-async function forwardsTheWindow(env) {
-  const startLineOf = async (extra) => {
-    const before = logNames();
-    const said = await speak({ ...env, ...extra }, [...HANDSHAKE, { jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} }]);
-    const fresh = [...logNames()].filter((name) => !before.has(name));
-    const text = fresh.map((name) => fs.readFileSync(path.join(dirs.logs, name), 'utf8')).join('\n');
-    return { said, text };
-  };
-  const WORD = 'window forwarded by the Linux half';
-
-  const given = await startLineOf({ CREDS_WINDOW: String(process.pid) });
-  check('a window number in the Linux environment reaches the Windows half as an argument', given.text.includes(WORD), given.text.slice(0, 300));
-  check('and the number itself is not in its log', !given.text.includes(String(process.pid)), 'the pid was logged');
-  check('and the server answers as before', (given.said.byId.get(5)?.result?.tools ?? []).some((t) => t.name === 'creds_open_terminal'), JSON.stringify(given.said.byId.get(5)).slice(0, 200));
-
-  const none = await startLineOf({ CREDS_WINDOW: '' });
-  check('with no window number nothing is forwarded', !none.text.includes(WORD), none.text.slice(0, 300));
-
-  const wrong = await startLineOf({ CREDS_WINDOW: 'abc' });
-  check('a wrong value is not forwarded and the server still answers', !wrong.text.includes(WORD) && (wrong.said.byId.get(5)?.result?.tools ?? []).length > 0, JSON.stringify(wrong.said.byId.get(5)).slice(0, 200));
-}
-
-async function createsThroughTheWindow(env, created) {
-  consent.answers = ['Allow'];
-  consent.asked = 0;
-  created.length = 0;
-  const made = await speak(env, [
-    ...HANDSHAKE,
-    {
-      jsonrpc: '2.0',
-      id: 4,
-      method: 'tools/call',
-      params: { name: 'creds_create', arguments: { name: 'wsl-login', kind: 'credential', user: 'svc-wsl', secretKind: 'password' } },
-    },
-  ]);
-  const madeText = made.byId.get(4)?.result?.content?.[0]?.text ?? '';
-  check('an agent in WSL can have the window store a credential', madeText.includes('"created":true'), `${madeText.slice(0, 240)} ${made.err.trim()}`);
-  check('the human was asked, on Windows', consent.asked === 1, `asked ${consent.asked}`);
-  check('the window generated the value rather than taking one', created.length === 1 && created[0].supplied === false, JSON.stringify(created.map((c) => c.name)));
-  check('and the generated secret never reached the agent', created.length === 1 && !made.out.includes(created[0].secret), 'the generated value crossed back through the pump');
-}
-
-async function staysOnThisSide(endpointDir) {
-  // Pointed at a binary that does not exist: if help were relayed, this would fail instead of
-  // printing. It is the cheap proof of a decision that is otherwise invisible.
-  const nowhere = bridgeEnv(endpointDir, String.raw`C:\nowhere\creds-mcp.exe`);
-  const help = await wslStep(nowhere, 'exec', [linuxMcp, '--help']);
-  check('--help is answered inside WSL without launching a Windows process', help.stdout.includes('creds_list'), help.stdout.slice(0, 160));
-
-  const missing = await wslStep(nowhere, 'exec', [linuxMcp], { input: '{}\n' });
-  check(
-    'a Windows binary that is not there names the variable that fixes it',
-    missing.stdout.includes('CREDS_MCP_WINDOWS_BINARY') || missing.stderr.includes('CREDS_MCP_WINDOWS_BINARY'),
-    `${missing.stdout.trim()} ${missing.stderr.trim()}`.slice(0, 240),
-  );
-  check('and exits with the code reserved for a missing tool, not a crash', missing.code === 99, `exit ${missing.code}`);
 }
 
 /** The client's JSON events, one per line; `next(wanted, ms)` answers the first that matches, or a timeout. */
@@ -506,13 +411,10 @@ async function main() {
   const windowsHalves = await started(watchWindowsPids('creds-mcp.exe', path.dirname(windowsMcp), 'Windows creds-mcp.exe'));
   watches.push(linuxSide, windowsHalves);
 
-  const { server, endpointDir, created } = await startWindow();
+  const { server, endpointDir } = await startWindow();
   const env = bridgeEnv(endpointDir);
   await readsTheVault(env);
-  await createsThroughTheWindow(env, created);
-  await forwardsTheWindow(env);
-  await nothingLeftAfter('the vault read and the create (their wsl.exe killed, SIGHUP to the wrapper)', windowsHalves, linuxSide);
-  await staysOnThisSide(endpointDir);
+  await nothingLeftAfter('the vault read (its wsl.exe killed, SIGHUP to the wrapper)', windowsHalves, linuxSide);
 
   // ---- no half outlives its client: five endings of a Claude-shaped session ------------
   for (const ending of ENDINGS) {

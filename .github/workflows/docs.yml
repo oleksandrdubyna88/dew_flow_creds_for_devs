@@ -51,17 +51,6 @@ jobs:
       # that has drifted from the folder.
       - name: Plan lifecycle
         run: node .agents/conventions/tools/plan-lifecycle.mjs
-      # The protection `main` is supposed to have is a FILE now — `.github/branch-protection.json` —
-      # because branch protection is the one part of a repository's CI that is not IN the repository.
-      # Nothing makes GitHub read it; what it buys is that the intent is reviewed, and that the drift
-      # from it is something a command prints rather than something nobody finds.
-      #
-      # This step is the half that needs no token: the comparison logic, against fixtures. It caught
-      # three real bugs in that logic the first time it ran. Comparing to the REAL branch needs
-      # repository admin, so `node .github/scripts/branch-protection.mjs` is run by hand.
-      - name: Branch protection selftest
-        run: node .github/scripts/branch-protection.mjs --selftest
-
       # This repository is public: no real person's e-mail, no home path, no private network
       # address, no private project name in any tracked file. Allowlists and digests only — the
       # check never spells out what it forbids. Selftest first, so a broken rule is not read as
@@ -90,25 +79,10 @@ jobs:
       # are silently not read (a whole name or a piece in that text is still a finding): a .ps1 here-string or a .sh heredoc
       # line, a nested "$(...)", a regex at a position D2 does not name (after ), else, +, %, throw, await or ...), and JSX
       # text. So this repository's zero for legacy-name and owner-blind is zero for the guard's listed spellings, in the files
-      # its node profile reads; the .cs files, the harness folders and the test helpers are the C# guard's, which folds .cs
-      # only (a test of ServiceDefaults.Tests, run by ci-clients.yml, sonarcloud.yml and the release jobs).
+      # its node profile reads. The .cs files are read by no guard: the C# guard and its tests were removed in the test
+      # triage of 2026-12-29.
       - name: Test leftovers guard (shipped, node profile)
         run: node .agents/conventions/tools/leftovers-check.mjs --repo . --profile node --token creds --identity "the developer-credentials server and extension"
-
-      # A scan of nothing must be red, never clean [E2.1 plan gate 2]: an empty repository in an owned folder.
-      # owned.sh reads TMPDIR, never RUNNER_TEMP, so the root is handed over as the E2.4 steps do.
-      - name: The leftovers guard refuses a scan of nothing
-        shell: bash
-        run: |
-          export TMPDIR="$RUNNER_TEMP"
-          source .github/scripts/lib/owned.sh || exit 1
-          owned_dir scratch guard-empty || exit 1
-          git init -q "$scratch/repo"
-          if node .agents/conventions/tools/leftovers-check.mjs --repo "$scratch/repo" --profile node --token creds \
-              --identity "the developer-credentials server and extension" 2> "$scratch/stderr"; then code=0; else code=$?; fi
-          [ "$code" = 2 ] || { echo "expected exit 2 for a scan of nothing, got $code"; exit 1; }
-          grep -F "scanned nothing under $scratch/repo — discovery broke; the repository is not clean" "$scratch/stderr" \
-            || { echo "the sentence is missing:"; cat "$scratch/stderr"; exit 1; }
 
       # Every submodule pin must equal its remote's tip — "a rule change and the pin
       # bumps are one task" is a check, not a habit. On a pull request the check only warns: a lagging

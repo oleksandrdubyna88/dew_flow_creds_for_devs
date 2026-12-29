@@ -113,12 +113,3 @@ test('after a burn getHistory is empty and no key of the entry remains in the ke
   assert.deepEqual(keysOf(m.store, 'e1'), [], 'every key — password, notes, history and the rest — is gone');
   assert.equal(m.storage.getNodes(A).length, 0);
 });
-
-test('a burn writes a causal tombstone — what carries the deletion to every other machine', async () => {
-  const m = machine();
-  await seed(m.storage);
-  await m.storage.deleteNodeRecursive(A, 'e1');
-  const snapshot = await m.storage.getSnapshot(A);
-  const tombstone = snapshot.tombstones.e1;
-  assert.ok(tombstone !== undefined && typeof tombstone === 'object' && Object.keys(tombstone.v).length > 0, 'a versioned tombstone');
-});

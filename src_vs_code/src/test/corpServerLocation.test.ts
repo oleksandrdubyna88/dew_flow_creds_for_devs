@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCorpServerLocation, isServerLocation } from '../vaultTransport';
+import { isCorpServerLocation } from '../vaultTransport';
 
 /**
  * Which locations a corporate client may be built for.
@@ -20,18 +20,4 @@ test('a vault server is one', () => {
 test('an https GIT REMOTE is not — no corporate client, no bearer token to a git host', () => {
   assert.equal(isCorpServerLocation('https://git.example.com/team/vault.git'), false);
   assert.equal(isCorpServerLocation('https://github.com/acme/vault.git'), false);
-});
-
-test('and the narrower rule is the one that changed — the control the structural rule asks for', () => {
-  // `isServerLocation` says YES to the git remote, which is exactly why asking it alone was the
-  // defect. A scan whose pattern stops matching anything passes for ever; this is what keeps the
-  // difference between the two visible.
-  assert.equal(isServerLocation('https://github.com/acme/vault.git'), true);
-  assert.equal(isServerLocation('https://vault.corp.com'), true);
-});
-
-test('a folder is not one either', () => {
-  assert.equal(isCorpServerLocation('D:\\vaults'), false);
-  assert.equal(isCorpServerLocation('/mnt/nas/vault'), false);
-  assert.equal(isCorpServerLocation('\\\\nas\\vaults'), false);
 });

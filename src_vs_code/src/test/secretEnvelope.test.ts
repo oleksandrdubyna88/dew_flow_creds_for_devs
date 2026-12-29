@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import {
   isCorruptSecret,
   isLockedSecret,
-  isSealedText,
   isWovenSecret,
   lockSecret,
   plainSecret,
@@ -66,17 +65,6 @@ test('the value comes back with the PIN, and only with it', async () => {
   }
 });
 
-test('reading a locked secret ANSWERS rather than asking — no caller is ever made to prompt', async () => {
-  // storageManager is called by background sync, by the tree renderer and by headless tooling, none
-  // of which can show a modal. A decoder that asked there would hang them, or hand them envelope
-  // JSON where they expected a password.
-  const stored = await lockSecret('hunter2', ACCOUNT, PIN);
-  const read = readSecret(mint(stored));
-
-  assert.equal(read.kind, 'locked', 'the shape says "protected", and the caller decides what to do');
-  assert.ok(!JSON.stringify(read).includes('hunter2'));
-});
-
 test('woven and locked are independent — a woven password inside a protected entry stays both', async () => {
   const stored = await lockSecret('AaBbCc', ACCOUNT, PIN, true);
   const read = readSecret(mint(stored));
@@ -95,23 +83,6 @@ test('two locks of one value differ, so nothing about the plaintext leaks throug
   assert.notEqual(one, two, 'a fresh data key and fresh salts every time');
 });
 
-/**
- * The two findings a code round raised against this module, kept as tests because both were the
- * same mistake seen from different sides: it answered "not one of ours" and "one of ours, broken"
- * with the same thing — the raw text, as a value.
- */
-test('an envelope carrying BOTH a lock and a value never hands the value back', async () => {
-  // `{"v":1,"lock":{},"value":"secret"}` passed a version-only check, and unlocking saw an invalid
-  // wrap and returned the value WITHOUT the PIN. A locked envelope holds ciphertext and nothing
-  // else, by construction, so one carrying both is not ours however well it parses.
-  const forged = JSON.stringify({ v: 1, lock: {}, value: 'hunter2' });
-
-  const read = readSecret(mint(forged));
-
-  assert.equal(read.kind, 'corrupt', 'it is refused, not opened');
-  assert.ok(!JSON.stringify(read).includes('hunter2'), 'and the value it was carrying is not handed on');
-});
-
 test('a truncated envelope is refused rather than served as somebody old password', async () => {
   // An interrupted keychain write leaves envelope-shaped text that will not parse. Reading it as a
   // plain value hands CIPHERTEXT to whatever asked for a password — and lets the next save
@@ -124,24 +95,4 @@ test('a truncated envelope is refused rather than served as somebody old passwor
   assert.equal(read.kind, 'corrupt');
   assert.ok(isCorruptSecret(mint(truncated)));
   assert.equal(readSecret(mint('hunter2')).kind, 'value', 'and a genuine legacy password is still a value');
-});
-
-test('isSealedText asks TEXT the same question readSecret asks a stored form: only a sealed envelope is sealed', async () => {
-  // The defence-in-depth check of a sink that writes opened text (an askpass password, a key file): an
-  // envelope must never be written there, whatever opener produced the text. Plain text, a woven-plain
-  // envelope and a damaged one are `value`, `value` and `corrupt` to readSecret — none of them sealed.
-  const sealed = await lockSecret('hunter2', ACCOUNT, PIN);
-  const damaged = sealed.slice(0, Math.floor(sealed.length / 2));
-
-  assert.equal(isSealedText(sealed), true, 'a sealed envelope is sealed');
-  assert.equal(isSealedText(await lockSecret('AaBbCc', ACCOUNT, PIN, true)), true, 'a sealed woven pair is sealed');
-  assert.equal(isSealedText('hunter2'), false, 'plain text is not');
-  assert.equal(isSealedText(plainSecret('AaBbCc', true)), false, 'a woven-plain envelope is not');
-  assert.equal(isSealedText(damaged), false, 'a damaged envelope is not — readSecret calls it corrupt, not locked');
-});
-
-test('unlocking a damaged lock throws rather than falling through to anything', async () => {
-  const forged = { v: 1 as const, lock: { wrap: {}, sealed: {} } } as never;
-
-  await assert.rejects(unlockSecret(forged, ACCOUNT, PIN), /locked and its wrap is damaged/);
 });

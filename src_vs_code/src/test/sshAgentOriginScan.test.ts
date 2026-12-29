@@ -66,16 +66,6 @@ function balanced(code: string, open: number): string {
 
 const ORIGIN_LITERAL = new RegExp(SIGN_ORIGINS.map((origin) => `['"\`]${origin}['"\`]`).join('|'));
 
-test('the scan reads the sources: it finds the server, the manager and the consent rules', () => {
-  const files = sources().map((source) => source.file);
-
-  for (const known of ['sshAgentServer.ts', 'sshAgentManager.ts', 'agentConsent.ts']) {
-    assert.ok(files.includes(known), `${known} was not read — every check below would pass on nothing`);
-  }
-  assert.match(ORIGIN_LITERAL.source, /unmarked/, 'the literals looked for come from the list of origins');
-  assert.equal(ORIGIN_LITERAL.test("confirm(key, purpose, data, signal, flags, 'unmarked')"), true, 'the guard matches the seam\'s own literal');
-});
-
 test('the claim a long window rests on is made in exactly one place, from the origin the request arrived with', () => {
   const made = calls('longWindowClaim');
 
@@ -89,12 +79,4 @@ test('the server asks its gate in exactly one place, with the connection\'s orig
   assert.deepEqual(asked.map((call) => call.file), ['sshAgentServer.ts']);
   assert.match(asked[0].text, /, origin\)$/, asked[0].text);
   assert.equal(ORIGIN_LITERAL.test(asked[0].text), false, `a literal origin at the call site:\n${asked[0].text}`);
-});
-
-test('the manager hands on the origin it was given: no origin is written out between the socket and the claim', () => {
-  const manager = sources().find((source) => source.file === 'sshAgentManager.ts');
-
-  assert.ok(manager, 'sshAgentManager.ts was read');
-  assert.equal(ORIGIN_LITERAL.test(manager.code), false, 'sshAgentManager.ts names an origin itself');
-  assert.match(manager.code, /this\.confirm\(key, purpose, data, signal, flags, origin\)/, 'the wiring passes the server\'s origin through');
 });

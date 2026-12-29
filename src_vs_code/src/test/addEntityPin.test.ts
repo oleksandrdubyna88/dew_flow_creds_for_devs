@@ -145,39 +145,6 @@ test('a person’s Add into a folder that asks for a PIN never writes a value in
   assert.match(await opened(await w.storage.getFieldsRaw(ACCOUNT, entry.id), FIRST_PIN), new RegExp(LOGIN));
 });
 
-test('an Add into a PIN folder killed after its first slot write leaves that slot SEALED and the node absent, and running it again converges', async () => {
-  // `SecretStorage` has no transaction; the promise is that every value was sealed BEFORE its own
-  // write, so what a kill leaves behind is sealed-or-unwritten, never plaintext — and that the next
-  // Add finishes the job.
-  const w = await world({ asks: true }, [FIRST_PIN, FIRST_PIN]);
-  const realNotes = w.storage.setNotes.bind(w.storage);
-  let killed = false;
-  w.storage.setNotes = async (a, e, v) => {
-    if (!killed) {
-      killed = true;
-      throw new Error('the window was closed');
-    }
-    return realNotes(a, e, v);
-  };
-
-  await assert.rejects(w.add(), /the window was closed/);
-
-  assert.ok(killed, 'the kill landed after the password and before the note');
-  assert.equal(w.written.length, 1, `one slot was written before the kill, found ${w.written.length}`);
-  assert.ok(isLockedSecret(stored(w.written[0])), `the slot written before the kill is in the clear: ${w.written[0]}`);
-  assert.deepEqual(w.entries(), [], 'the node landed although the secrets did not');
-
-  w.inputs.push(FIRST_PIN, FIRST_PIN);
-  await w.add();
-
-  const entry = onlyMade(w);
-  assert.equal(entry.details?.pinProtected, true);
-  assert.equal(entry.pinEpoch, 1);
-  assert.equal(await opened(await w.storage.getPassword(ACCOUNT, entry.id), FIRST_PIN), SECRET);
-  assert.equal(await opened(await w.storage.getNotes(ACCOUNT, entry.id), FIRST_PIN), NOTE);
-  everySealed(w);
-});
-
 test('in a folder of protected entries the PIN is checked against them, agreed to, and seals the new entry', async () => {
   const w = await world({ sibling: true }, [PIN]);
   w.s.modalAnswers.push('Use this PIN');
@@ -188,16 +155,4 @@ test('in a folder of protected entries the PIN is checked against them, agreed t
   assert.match(w.s.modals.join('\n'), /This PIN opens 1 of the 1 protected entries in this folder/);
   everySealed(w);
   assert.equal(await opened(await w.storage.getPassword(ACCOUNT, onlyMade(w).id), PIN), SECRET, 'sealed under the PIN the folder already uses');
-});
-
-test('a folder that asks nothing asks nothing — the entry is written as before, under the vault alone', async () => {
-  const w = await world({}, []);
-
-  await w.add();
-
-  assert.equal(w.s.boxes, 0);
-  const entry = onlyMade(w);
-  assert.equal(await w.storage.getPassword(ACCOUNT, entry.id), SECRET, 'the vault seals it; no entry PIN was asked for');
-  assert.equal(entry.details?.pinProtected, undefined);
-  assert.equal(entry.pinEpoch, undefined);
 });

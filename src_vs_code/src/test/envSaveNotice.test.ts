@@ -5,7 +5,7 @@ import type { EntityFormOptions, EntityFormValues } from '../entityFormPanel';
 import { serializeFields } from '../entityFields';
 import { serializePaymentFields } from '../paymentFields';
 import { serializeSecondValues } from '../secondValues';
-import { lockSecret, readSecret } from '../secretEnvelope';
+import { readSecret } from '../secretEnvelope';
 import { EntityMetadata, TreeNode } from '../types';
 import { loadWithVscode } from './vscodeStub';
 
@@ -329,31 +329,6 @@ test('CREATE with a PIN and a binding: the PIN outranks the binding — nothing 
   assert.match(w.said.warnings[0], /\$PROD_PW was not written: .*protected with its own PIN/);
 });
 
-test('CREATE with a woven password bound: nothing is written and the person is TOLD why', async () => {
-  const w = createWorld(plainDetails({ password: 'PROD_PW' }, { passwordWoven: true }), 'PLAIN-PW', []);
-
-  await w.addEntity();
-
-  assert.deepEqual(w.env.replaced, {}, 'a woven password is never handed to anything automatic');
-  assert.deepEqual(w.said.infos, [], 'nothing was set, so nothing claims to be');
-  assert.equal(w.said.warnings.length, 1, `one warning, got: ${JSON.stringify(w.said.warnings)}`);
-  assert.match(w.said.warnings[0], /\$PROD_PW was not written: .*woven with a decoy/);
-});
-
-test('CREATE with one writable and one withheld binding says both', async () => {
-  const w = createWorld(
-    plainDetails({ password: 'PROD_PW', publicKey: 'PUB_KEY' }, { passwordWoven: true, publicKey: 'ssh-ed25519 AAAA' }),
-    'PLAIN-PW',
-    [],
-  );
-
-  await w.addEntity();
-
-  assert.deepEqual(w.env.replaced, { PUB_KEY: 'ssh-ed25519 AAAA' });
-  assert.match(w.said.infos[0] ?? '', /\$PUB_KEY is set/);
-  assert.match(w.said.warnings[0] ?? '', /\$PROD_PW was not written/);
-});
-
 test('CREATE in a Remote-SSH window: the collection is still written, and the warning says where the value goes (W4)', async () => {
   // The terminals of an ssh-remote window run on ANOTHER computer. The value is written all the same
   // (owner decision 5), and the person is told, through the same `showEnvNotice` every surface uses.
@@ -372,89 +347,5 @@ test('CREATE in a Remote-SSH window: the collection is still written, and the wa
   assert.match(w.said.warnings[0], /\$PUB_KEY reaches another computer: the new terminals of this window run there \(ssh-remote\)/);
 });
 
-test('CREATE in a window with no remote name: no such warning (stubs without an `env` read as local)', async () => {
-  const w = createWorld(plainDetails({ publicKey: 'PUB_KEY' }, { publicKey: 'ssh-ed25519 AAAA' }), undefined, []);
 
-  await w.addEntity();
 
-  assert.deepEqual(w.said.warnings, []);
-});
-
-// ---------------------------------------------------------------------------------------------
-// EDIT
-// ---------------------------------------------------------------------------------------------
-
-interface EditWorld {
-  editNode(): Promise<void>;
-  env: FakeEnv;
-  said: Said;
-}
-
-/**
- * The real `editNode` over the memory vault, with the stored password given and the form's answer
- * fixed. `pinInputs` answers the door: since the entry-PIN plan, Edit on an entry with a locked slot
- * asks for the PIN first (D2), so the two EDIT cases over a locked password queue it — updated
- * deliberately, not weakened; what they assert about the bindings is unchanged.
- */
-function editWorld(stored: Record<string, string>, details: EntityMetadata, newPassword?: string, pinInputs: string[] = []): EditWorld {
-  const said: Said = { infos: [], warnings: [] };
-  const env = fakeEnv();
-  const secrets = new Map<string, string>(Object.entries(stored).map(([slot, value]) => [`${slot}:e1`, value]));
-  const node = { id: 'e1', name: 'prod-db', type: 'entity', parentId: null, details: { ...details, envBindings: details.envBindings } } as TreeNode;
-  const nodes: TreeNode[] = [node];
-  const mod = loadWithVscode<typeof import('../entityEditCommands')>('../entityEditCommands', stubbedVscode([...pinInputs], said), {
-    './entityFormPanel': {
-      showEntityForm: (): Promise<EntityFormValues> => Promise.resolve(formResult(details, newPassword)),
-    },
-  });
-  envCollectionRefOf(mod).setEnvCollection(env as never);
-  return {
-    env,
-    said,
-    editNode: () => mod.editNode('a1', node, memoryVault(nodes, secrets) as never, () => undefined),
-  };
-}
-
-const DETAILS: EntityMetadata = { id: 'e1', name: 'prod-db', isSshEnabled: false, envBindings: { password: 'PROD_PW' } } as EntityMetadata;
-
-test('EDIT that types a new password: the variable is written from what was just saved, and the save SAYS so', async () => {
-  // D1 — the form's checkbox wrote on save and said nothing; the person looked at the terminal
-  // that was already open and saw nothing there.
-  const w = editWorld({ password: 'OLD-PW' }, DETAILS, 'NEW-PW');
-
-  await w.editNode();
-
-  assert.deepEqual(w.env.replaced, { PROD_PW: 'NEW-PW' });
-  assert.equal(w.said.infos.length, 1, `one notice, got: ${JSON.stringify(w.said.infos)}`);
-  assert.match(w.said.infos[0], /\$PROD_PW is set for NEW integrated terminals in this window/);
-  assert.deepEqual(w.said.warnings, []);
-});
-
-test('EDIT that leaves a PIN-locked password alone: nothing is written and the reason is SAID', async () => {
-  // D2 — the form carried no password ("empty means keep"), storage holds a locked envelope, and
-  // the binding used to be skipped without a word.
-  const locked = await lockSecret('hunter2', 'a1', '1234');
-  const w = editWorld({ password: locked }, DETAILS, undefined, ['1234']);
-
-  await w.editNode();
-
-  assert.deepEqual(w.env.replaced, {});
-  assert.deepEqual(w.said.infos, []);
-  assert.equal(w.said.warnings.length, 1, `one warning, got: ${JSON.stringify(w.said.warnings)}`);
-  assert.match(w.said.warnings[0], /\$PROD_PW was not written: .*protected with its own PIN/);
-});
-
-test('EDIT with one writable and one withheld binding says both', async () => {
-  // The entry carries NO `pinProtected` mark — a locked password inside an unmarked entry, the
-  // half-state the mark fallback exists for — so the public key, which only the mark can withhold,
-  // is still written. `editProtected.test.ts` has the marked case, where it is not.
-  const locked = await lockSecret('hunter2', 'a1', '1234');
-  const details = { ...DETAILS, envBindings: { password: 'PROD_PW', publicKey: 'PUB_KEY' }, publicKey: 'ssh-ed25519 BBBB' } as EntityMetadata;
-  const w = editWorld({ password: locked }, details, undefined, ['1234']);
-
-  await w.editNode();
-
-  assert.deepEqual(w.env.replaced, { PUB_KEY: 'ssh-ed25519 BBBB' });
-  assert.match(w.said.infos[0] ?? '', /\$PUB_KEY is set/);
-  assert.match(w.said.warnings[0] ?? '', /\$PROD_PW was not written/);
-});

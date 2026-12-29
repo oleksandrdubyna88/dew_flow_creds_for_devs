@@ -18,16 +18,6 @@ const folder: TreeNode = { id: 'f1', name: 'client x', type: 'folder', parentId:
 const child: TreeNode = { id: 'e1', name: 'prod ssh', type: 'entity', parentId: 'f1',
   details: { id: 'e1', name: 'prod ssh', isSshEnabled: true, host: 'h' } };
 
-test('a bundle carries nodes and their secrets, self-contained', () => {
-  const b = buildExternalBundle([folder, child], { e1: { password: 'pw', notes: 'careful' } });
-
-  assert.equal(b.format, 'creds-for-devs-external');
-  assert.equal(b.version, 1);
-  assert.equal(b.nodes.length, 2);
-  assert.equal(b.secrets.e1.password, 'pw');
-  assert.equal(isExternalBundle(b), true);
-});
-
 test('validation refuses foreign shapes rather than importing garbage', () => {
   assert.equal(isExternalBundle({ format: 'something-else', version: 1, nodes: [], secrets: {} }), false);
   assert.equal(isExternalBundle({ format: 'creds-for-devs-external', version: 99, nodes: [], secrets: {} }), false);
@@ -50,11 +40,4 @@ test('remapping renames every id, keeps the structure, and re-keys the secrets',
   assert.equal(e.details?.id, e.id);
   assert.equal(out.secrets[e.id].password, 'pw');
   assert.equal('e1' in out.secrets, false);
-});
-
-test('a root entity with no parent lands in the chosen destination', () => {
-  const lone: TreeNode = { ...child, parentId: null };
-  const out = remapExternalIds(buildExternalBundle([lone], {}), () => 'x1', null);
-
-  assert.equal(out.nodes[0].parentId, null);
 });

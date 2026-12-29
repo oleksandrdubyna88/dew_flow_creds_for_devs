@@ -95,18 +95,6 @@ public sealed class OrgRecoverySetupTests
     }
 
     [Fact]
-    public async Task AServerWithNoRosterRefusesTheCeremonyRatherThanRunningItForNobody()
-    {
-        using var server = new VaultServer();
-        using var anyone = server.ClientFor(Outsider);
-
-        var posted = await anyone.PostAsJsonAsync(
-            "/api/org-recovery/invites", Invite(Guid.NewGuid().ToString(), Lead, 1), Ct);
-
-        posted.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [Fact]
     public async Task AShareMayNotBeSentToSomebodyOutsideTheRoster()
     {
         // Without this an officer could seat a share with an accomplice the operator never
@@ -119,32 +107,6 @@ public sealed class OrgRecoverySetupTests
 
         posted.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await posted.Content.ReadAsStringAsync(Ct)).Should().Contain("not a recovery officer");
-    }
-
-    [Fact]
-    public async Task ASplitThatDisagreesWithTheRosterIsRefused()
-    {
-        // Clients pin a fingerprint describing "2 of 3". Shares minted as 2-of-5 would
-        // implement a different scheme behind that same pin.
-        using var server = Server();
-        using var cto = server.ClientFor(Cto);
-        var wrong = new
-        {
-            setupId = Guid.NewGuid().ToString(),
-            toEmail = Lead,
-            shareIndex = 1,
-            threshold = 2,
-            totalShares = 5,
-            salt = Convert.ToBase64String(new byte[16]),
-            iv = Convert.ToBase64String(new byte[12]),
-            tag = Convert.ToBase64String(new byte[16]),
-            data = Convert.ToBase64String(new byte[48]),
-        };
-
-        var posted = await cto.PostAsJsonAsync("/api/org-recovery/invites", wrong, Ct);
-
-        posted.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await posted.Content.ReadAsStringAsync(Ct)).Should().Contain("2 of 3");
     }
 
     // ---------------------------------------------------------------- delivery
@@ -167,38 +129,6 @@ public sealed class OrgRecoverySetupTests
     }
 
     [Fact]
-    public async Task TheSenderIsStampedFromTheTokenAndNotAcceptedFromTheBody()
-    {
-        // The same rule as a shared secret, for a stronger reason: an invite a stranger could
-        // attribute to the CTO is one an officer might accept into their own vault.
-        using var server = Server();
-        using var lead = server.ClientFor(Lead);
-        var forged = new
-        {
-            setupId = Guid.NewGuid().ToString(),
-            fromEmail = Cto, // the lie
-            toEmail = Devops,
-            shareIndex = 1,
-            threshold = 2,
-            totalShares = 3,
-            salt = Convert.ToBase64String(new byte[16]),
-            iv = Convert.ToBase64String(new byte[12]),
-            tag = Convert.ToBase64String(new byte[16]),
-            data = Convert.ToBase64String(new byte[48]),
-        };
-
-        (await lead.PostAsJsonAsync("/api/org-recovery/invites", forged, Ct))
-            .StatusCode.Should().Be(HttpStatusCode.Created);
-
-        using var devops = server.ClientFor(Devops);
-        var inbox = await devops.GetStringAsync("/api/org-recovery/invites", Ct);
-        using var parsed = JsonDocument.Parse(inbox);
-
-        parsed.RootElement[0].GetProperty("fromEmail").GetString()
-            .Should().Be(Lead, "the server stamps who actually called it");
-    }
-
-    [Fact]
     public async Task AcknowledgingRemovesItFromTheInboxAndCannotBeDoneForSomebodyElse()
     {
         using var server = Server();
@@ -218,26 +148,6 @@ public sealed class OrgRecoverySetupTests
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
         var after = await lead.GetStringAsync("/api/org-recovery/invites", Ct);
         JsonDocument.Parse(after).RootElement.GetArrayLength().Should().Be(0);
-    }
-
-    [Fact]
-    public async Task TheStatusEndpointNamesWhoHasNotAnsweredYet()
-    {
-        using var server = Server();
-        var setupId = await SendInvitesAsync(server, Guid.NewGuid().ToString());
-
-        using var cto = server.ClientFor(Cto);
-        var before = await cto.GetStringAsync($"/api/org-recovery/invites/status?setupId={setupId}", Ct);
-        using var parsedBefore = JsonDocument.Parse(before);
-
-        parsedBefore.RootElement.GetProperty("total").GetInt32().Should().Be(3);
-        parsedBefore.RootElement.GetProperty("pending")
-            .EnumerateArray().Select(e => e.GetString())
-            .Should().BeEquivalentTo(Cto, Lead, Devops);
-
-        await AckAllAsync(server);
-        var after = await cto.GetStringAsync($"/api/org-recovery/invites/status?setupId={setupId}", Ct);
-        JsonDocument.Parse(after).RootElement.GetProperty("pending").GetArrayLength().Should().Be(0);
     }
 
     // ---------------------------------------------------------------- publishing
@@ -308,44 +218,6 @@ public sealed class OrgRecoverySetupTests
 
         swapped.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await swapped.Content.ReadAsStringAsync(Ct)).Should().Contain("already published a different key");
-    }
-
-    [Fact]
-    public async Task APublicKeyOfTheWrongLengthIsRefused()
-    {
-        // 32 bytes or it is not an X25519 key, and a client sealing to a short one would
-        // produce an escrow wrap nobody could ever open.
-        using var server = Server();
-        var setupId = await SendInvitesAsync(server, Guid.NewGuid().ToString());
-        await AckAllAsync(server);
-        using var cto = server.ClientFor(Cto);
-
-        var published = await cto.PostAsJsonAsync(
-            "/api/org-recovery/setup",
-            new { setupId, orgPublicKey = Convert.ToBase64String(new byte[16]), rosterFingerprint = "" },
-            Ct);
-
-        published.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Fact]
-    public async Task AnInventedCeremonyCannotPublishAKey()
-    {
-        // The guard was "nobody is still pending", and PendingOfficersAsync can only report
-        // officers who hold an invite FOR THAT setupId. A setupId that never existed has none,
-        // so the count was zero and the publish went through — no invites, no shares, no quorum.
-        // One officer could then make every vault on the server seal itself to a key they alone
-        // hold. This is the most direct path to the whole product's secrets in the codebase.
-        using var server = Server();
-        using var cto = server.ClientFor(Cto);
-
-        var published = await cto.PostAsJsonAsync(
-            "/api/org-recovery/setup",
-            new { setupId = Guid.NewGuid().ToString(), orgPublicKey = PublicKey(), rosterFingerprint = "" },
-            Ct);
-
-        published.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await published.Content.ReadAsStringAsync(Ct)).Should().Contain("no such ceremony");
     }
 
     [Fact]

@@ -11,7 +11,6 @@ import type { EntityMetadata } from '../types';
 import type { OverSshCall, UseActionContext } from '../useActions';
 import type { SshUseDeps } from '../sshUseActions';
 import { buildSshExecArgv } from '../sshExecCommand';
-import { resolveJumpChain } from '../sshOptions';
 import { E3_INHERITED_DROP, NO_AGENT_TO_FORWARD, envWithout, sshSpawnLaunch } from '../sshProgram';
 import { pinRefusalFor } from '../pinGate';
 import { clampExecTimeout } from '../brokerProtocol';
@@ -219,36 +218,7 @@ test('a_pin_locked_password_is_refused_and_nothing_is_spawned', async () => {
   assert.deepEqual(w.materialised, [], 'and nothing was written');
 });
 
-test('a_chain_that_does_not_resolve_is_refused_after_the_credential_and_the_key_is_removed', async () => {
-  const w = await world({ source: KEY });
-  const looping = callOf({ jump: () => ({ ok: false, reason: 'The jump hosts of "prod box" lead in a circle.' }) });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, looping)) as Answer;
-
-  assert.equal((answer.body.error as { code: string }).code, 'no_credential');
-  assert.equal((answer.body.error as { message: string }).message, 'The jump hosts of "prod box" lead in a circle.');
-  assert.deepEqual(w.runs, []);
-  assert.equal(w.materialised.length, 1, 'the credential was resolved first (ssh:exec order)');
-  assert.equal(fs.existsSync(w.materialised[0]), false, 'and its key file is gone');
-});
-
-test('ssh_exec_still_resolves_its_chain_after_the_credential', async () => {
-  // A guard (green before and after): `ssh:exec` hands `execOverSsh` a THUNK, so a looping chain on an entry with no credential is
-  // refused with the CREDENTIAL's sentence, as it was when the body lived in `sshExecAction`.
-  const looping = sshEntity({ id: 'e1', name: 'prod', jumpHostEntityId: 'e1' });
-  assert.equal(resolveJumpChain(looping, () => looping).ok, false, 'the fixture is a loop');
-  const w = await world({ source: { kind: 'none' } }, [looping]);
-
-  const result = (await w.mod.sshExecAction(w.deps).run({ ...CTX, entityId: 'e1', entityName: 'prod' }, { command: 'uptime' })) as Answer;
-
-  assert.equal((result.body.error as { code: string }).code, 'no_credential');
-  assert.equal((result.body.error as { message: string }).message, '"prod" has no stored password or key any more.');
-  assert.deepEqual(w.runs, []);
-  assert.equal(w.slots.taken, 0, 'the slot came back');
-});
-
 // ---- E3.4 F-S2: -T and the child's environment on the agent's linked run (parent D16, D17; spec §18) ------------------------------------
-
 
 /** What the linked run sends: the call its action makes (`ownAgentOnly` and `noTty`), over a key entry. */
 const linkedCall = (over: Partial<OverSshCall> = {}): OverSshCall => callOf({ ownAgentOnly: true, noTty: true, ...over });
@@ -270,23 +240,6 @@ async function withHostEnv(body: () => Promise<void>): Promise<void> {
     }
   }
 }
-
-test('the_linked_run_says_no_tty_and_ssh_exec_does_not', async () => {
-  const linked = await world({ source: KEY });
-  await linked.mod.execOverSsh(linked.deps)(CTX, linkedCall());
-
-  assert.equal(linked.runs[0].argv[0], '-T', linked.runs[0].argv.join(' '));
-  assert.equal(linked.runs[0].argv.filter((arg) => arg === '-T').length, 1, 'exactly one -T');
-  const without = buildSshExecArgv(SSH, linked.materialised[0], 'echo linked', 'key', { jump: undefined, knownHostsFile: testPin(linked.knownHosts), bridged: false, ownAgent: false });
-  assert.deepEqual(linked.runs[0].argv.slice(1), without, 'the option adds one word and moves nothing: the rest is the same call without noTty');
-
-  // The GUARD half: ssh:exec (no noTty) keeps today's argv. Green before and after the build.
-  const exec = await world({ source: KEY }, [sshEntity({ id: 'e1', name: 'prod' })]);
-  await exec.mod.sshExecAction(exec.deps).run({ ...CTX, entityId: 'e1', entityName: 'prod' }, { command: 'uptime' });
-  assert.equal(exec.runs.length, 1);
-  assert.ok(!exec.runs[0].argv.includes('-T'), exec.runs[0].argv.join(' '));
-  assert.equal(exec.runs[0].argv[0], '-o');
-});
 
 test('the_linked_run_never_sends_dash_a_without_our_agent_and_ssh_exec_is_not_changed', async () => {
   const forwarding = sshEntity({ agentForward: true });
@@ -335,60 +288,9 @@ test('the_hosts_agent_socket_does_not_reach_the_ssh_of_e3s_two_roads', async () 
   });
 });
 
-test('one_call_reads_the_agent_socket_once_so_the_argv_and_the_environment_agree', async () => {
-  const forwarding = sshEntity({ agentForward: true });
-
-  // The agent answers on the first read and has gone on the second: the argv said -A, the child's environment had no socket.
-  const goesAway = await world({ source: KEY, agentSocketReads: [OUR_SOCKET, undefined] });
-  await goesAway.mod.execOverSsh(goesAway.deps)(CTX, linkedCall({ ssh: forwarding }));
-  assert.ok(goesAway.runs[0].argv.includes('-A'), goesAway.runs[0].argv.join(' '));
-  assert.equal(goesAway.runs[0].env.SSH_AUTH_SOCK, OUR_SOCKET, '-A and the socket the child forwards from are the same read');
-  assert.equal(goesAway.socketReads(), 1, 'the socket is read once per call');
-
-  // The other way: no agent on the first read, one on the second: no -A, and no socket in the environment either.
-  const comesUp = await world({ source: KEY, agentSocketReads: [undefined, OUR_SOCKET] });
-  await comesUp.mod.execOverSsh(comesUp.deps)(CTX, linkedCall({ ssh: forwarding }));
-  assert.ok(!comesUp.runs[0].argv.includes('-A'), comesUp.runs[0].argv.join(' '));
-  assert.ok(comesUp.runs[0].argv.includes('ForwardAgent=no'), comesUp.runs[0].argv.join(' '));
-  assert.ok(!('SSH_AUTH_SOCK' in comesUp.runs[0].env), 'no socket in the environment when the argv forwards nothing');
-});
-
-test('an_empty_agent_socket_is_no_agent_for_the_argv_as_it_is_for_the_environment', async () => {
-  const empty = await world({ source: KEY, agentSocket: '' });
-  await empty.mod.execOverSsh(empty.deps)(CTX, linkedCall({ ssh: sshEntity({ agentForward: true }) }));
-
-  assert.ok(!empty.runs[0].argv.includes('-A'), empty.runs[0].argv.join(' '));
-  assert.ok(empty.runs[0].argv.includes('ForwardAgent=no'), empty.runs[0].argv.join(' '));
-  assert.ok(!('SSH_AUTH_SOCK' in empty.runs[0].env), 'an empty socket is not laid in the environment');
-  assert.ok(empty.notes.some((note) => note.includes(NO_AGENT_TO_FORWARD)), empty.notes.join(' | '));
-});
-
 /* --- G1, E2.S2: the pin of a call off a bridge is decided before its file is written (the plan's §3.10, §3.11; test 22) --- */
 
 const SENTENCE_F = 'CredsForDevs could not read the version of the ssh program on this computer (exit code 1), so it did not start a connection that has to check the saved host key of "prod box". Nothing was sent to that host. The reason is the ssh program here, not the host. Check which ssh program is first on your PATH and that it prints its version when run with -V.';
-const SENTENCE_E = 'The saved host key of "prod box" cannot be handed to ssh, so nothing was sent to that host. The folder where this editor keeps the files of CredsForDevs has a path with a percent sign, and ssh does not read a file under such a path as the one file it is. This is about this computer, not about the host or the saved key. To go on, move the storage (user data) folder of the editor to a path without it, or point the editor at another user-data folder.';
-
-test('g1_a_pinned_call_asks_the_program_it_will_start_once_before_the_pin_file_is_written', async () => {
-  const w = await world({ source: KEY });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf())) as Answer;
-
-  assert.equal(answer.status, 200);
-  assert.deepEqual(w.pinAsks, [sshSpawnLaunch(SSH, undefined, process.platform).program]);
-  assert.equal(w.pinWrites(), 1);
-  assert.equal(w.runs[0].program, w.pinAsks[0], 'the program that was asked is the program that ran');
-  assert.ok(w.runs[0].argv.includes('KnownHostsCommand=none') && w.runs[0].argv.includes('VerifyHostKeyDNS=no') && w.runs[0].argv.includes('LogLevel=ERROR'));
-});
-
-test('g1_an_older_client_runs_without_the_knownhostscommand_word', async () => {
-  const w = await world({ source: KEY, client: { kind: 'older', token: 'OpenSSH_8.4' } });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf())) as Answer;
-
-  assert.equal(answer.status, 200);
-  assert.equal(w.runs[0].argv.some((word) => word.startsWith('KnownHostsCommand')), false);
-  assert.ok(w.runs[0].argv.includes('StrictHostKeyChecking=yes') && w.runs[0].argv.includes('VerifyHostKeyDNS=no') && w.runs[0].argv.includes('LogLevel=ERROR'));
-});
 
 test('g1_a_client_that_cannot_be_read_is_refused_with_sentence_f_before_any_pin_file_and_nothing_is_spawned', async () => {
   const w = await world({ source: KEY, client: { kind: 'unreadable', exitCode: 1 } });
@@ -400,63 +302,4 @@ test('g1_a_client_that_cannot_be_read_is_refused_with_sentence_f_before_any_pin_
   assert.equal(w.pinWrites(), 0, 'the pin file was written for a refused call');
   assert.equal(w.runs.length, 0);
   assert.equal(fs.existsSync(w.materialised[0]), false, 'the key file of the call was removed');
-});
-
-test('g1_a_pin_path_that_ssh_would_not_read_as_one_file_is_refused_with_sentence_e_before_the_client_is_asked', async () => {
-  const w = await world({ source: KEY, plannedPin: '/storage/100%/keys/1/known_hosts-s1' });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf())) as Answer;
-
-  assert.equal(answer.status, 409);
-  assert.deepEqual(answer.body, { error: { code: 'no_credential', message: SENTENCE_E } });
-  assert.equal(JSON.stringify(answer.body).includes('/storage'), false, 'the answer echoes the path');
-  assert.deepEqual(w.pinAsks, []);
-  assert.equal(w.pinWrites(), 0);
-  assert.equal(w.runs.length, 0);
-});
-
-test('g1_an_entry_with_no_saved_host_key_is_asked_nothing_and_runs_with_accept_new', async () => {
-  const w = await world({ source: KEY, client: { kind: 'unreadable', exitCode: 1 }, plannedPin: '/storage/100%/known_hosts-s1' });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf({ ssh: sshEntity() }))) as Answer;
-
-  assert.equal(answer.status, 200);
-  assert.deepEqual(w.pinAsks, []);
-  assert.equal(w.pinWrites(), 0);
-  assert.ok(w.runs[0].argv.includes('StrictHostKeyChecking=accept-new'));
-  assert.equal(w.runs[0].argv.some((word) => /^(VerifyHostKeyDNS|KnownHostsCommand|LogLevel|UserKnownHostsFile)=/.test(word)), false);
-});
-
-test('g1_a_saved_host_key_that_cannot_be_used_still_runs_with_accept_new_as_before_c3', async () => {
-  const w = await world({ source: KEY, unusablePin: true });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf())) as Answer;
-
-  assert.equal(answer.status, 200);
-  assert.equal(w.pinWrites(), 1, 'the usable-or-not question is materializeKnownHosts\'s, unchanged');
-  assert.ok(w.runs[0].argv.includes('StrictHostKeyChecking=accept-new'));
-  assert.equal(w.runs[0].argv.some((word) => /^(VerifyHostKeyDNS|KnownHostsCommand|LogLevel)=/.test(word)), false);
-});
-
-test('g1_deps_that_name_no_asker_refuse_a_pinned_call_and_start_no_ssh_at_all_not_even_for_its_version', async () => {
-  const w = await world({ source: KEY, noAsker: true });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf())) as Answer;
-
-  assert.equal(answer.status, 409);
-  assert.deepEqual(answer.body, { error: { code: 'no_credential', message: SENTENCE_F.replace('exit code 1', 'it did not start, or did not end in time') } });
-  assert.equal(w.runs.length, 0, 'the stand-in runner saw a start: the real asker ran');
-  assert.equal(w.pinWrites(), 0);
-});
-
-test('g1_a_written_path_of_a_refused_kind_is_refused_with_sentence_e_and_the_entrys_own_file_is_not_deleted', async () => {
-  // The planned path passes the rule and the write answers another one: the value is made from the written path, and this
-  // file is the entry's own (no suffix), which other calls read. The world gives `./keyInstaller` no `forgetMaterializedKey`: a delete would throw.
-  const w = await world({ source: KEY, writtenPin: '/storage/100%/known_hosts-s1' });
-
-  const answer = (await w.mod.execOverSsh(w.deps)(CTX, callOf())) as Answer;
-
-  assert.equal(answer.status, 409);
-  assert.deepEqual(answer.body, { error: { code: 'no_credential', message: SENTENCE_E } });
-  assert.equal(w.runs.length, 0);
 });

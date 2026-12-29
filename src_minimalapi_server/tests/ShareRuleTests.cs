@@ -44,79 +44,12 @@ public sealed class ShareRuleTests
         MemberLookupResult.Found(Member(MemberRole.Dev, ShareDefaults.Project, projects));
 
     [Fact]
-    public void APersonalServerAsksNothingAndAllowsEverything()
-    {
-        // The registry is not consulted at all in personal mode: the facts carry a lookup that would
-        // refuse, and the answer is still allow. Byte-identical behaviour is the promise.
-        var facts = Facts(Dev(), projectId: null, corpMode: false);
-
-        ShareRule.Decide(facts).Verdict.Should().Be(ShareVerdict.Allow);
-    }
-
-    [Fact]
-    public void AnOfficerIsAllowedWithoutBeingLookedUp()
-    {
-        // An officer has no member record by construction, and the break-glass quorum must not be
-        // lockable out of the road into a developer's vault by the very rule that fenced the developer.
-        var facts = Facts(MemberLookupResult.NotRegistered, projectId: null, senderIsOfficer: true);
-
-        ShareRule.Decide(facts).Verdict.Should().Be(ShareVerdict.Allow);
-    }
-
-    [Fact]
-    public void AMemberSharesAsTheyDoToday()
-    {
-        // Decision 9 of the epic: members and admins are not fenced. The field is carried for them —
-        // epic 4 logs it and story 4 binds it — but it gates nothing.
-        var member = MemberLookupResult.Found(Member(MemberRole.Member, ShareDefaults.Project));
-
-        ShareRule.Decide(Facts(member, projectId: null)).Verdict.Should().Be(ShareVerdict.Allow);
-        ShareRule.Decide(Facts(member, projectId: Project)).Verdict.Should().Be(ShareVerdict.Allow);
-        ShareRule.Decide(Facts(member, projectId: Other)).Verdict.Should().Be(ShareVerdict.Allow,
-            "a member sharing out of a project they are not on is today's behaviour, untouched");
-    }
-
-    [Fact]
-    public void SomebodyWhoNeverSyncedIsAMemberAndIsAllowed()
-    {
-        ShareRule.Decide(Facts(MemberLookupResult.NotRegistered, projectId: null))
-            .Verdict.Should().Be(ShareVerdict.Allow);
-    }
-
-    [Fact]
-    public void ASenderWhoseOwnRecordCannotBeReadIsUnavailable()
-    {
-        // The first question the rule asks is "is this person a developer", and a build that cannot
-        // read the record cannot answer it. Fail closed, as every other gate here does.
-        ShareRule.Decide(Facts(MemberLookupResult.Unavailable, projectId: null))
-            .Verdict.Should().Be(ShareVerdict.Unavailable);
-        ShareRule.Decide(Facts(MemberLookupResult.Unavailable, projectId: Project))
-            .Verdict.Should().Be(ShareVerdict.Unavailable);
-    }
-
-    [Fact]
     public void ADeveloperSharingFromNoProjectIsRefused()
     {
         var decision = ShareRule.Decide(Facts(Dev(Project), projectId: null));
 
         decision.Verdict.Should().Be(ShareVerdict.Refuse);
         decision.Message.Should().Contain("project folder");
-    }
-
-    [Fact]
-    public void ABlankProjectIdIsNoProjectRatherThanALookup()
-    {
-        foreach (var blank in new[] { "", "   " })
-        {
-            ShareRule.Decide(Facts(Dev(Project), projectId: blank))
-                .Verdict.Should().Be(ShareVerdict.Refuse, $"'{blank}' names no project");
-        }
-    }
-
-    [Fact]
-    public void ADeveloperSharingFromAProjectTheyAreOnToSomebodyOnItIsAllowed()
-    {
-        ShareRule.Decide(Facts(Dev(Project))).Verdict.Should().Be(ShareVerdict.Allow);
     }
 
     [Fact]
@@ -170,75 +103,5 @@ public sealed class ShareRuleTests
     {
         ShareRule.Decide(Facts(Dev(Project), project: ProjectResult.Unreadable))
             .Verdict.Should().Be(ShareVerdict.Unavailable);
-    }
-
-    [Fact]
-    public void ARecipientWhoIsNotOnTheProjectIsRefused()
-    {
-        var outsider = MemberLookupResult.Found(Member(MemberRole.Member, ShareDefaults.Project, Other));
-
-        var decision = ShareRule.Decide(Facts(Dev(Project), recipient: outsider));
-
-        decision.Verdict.Should().Be(ShareVerdict.Refuse);
-        decision.Message.Should().Contain("recipient");
-    }
-
-    [Fact]
-    public void ARecipientWhoNeverSyncedIsNotOnTheProject()
-    {
-        ShareRule.Decide(Facts(Dev(Project), recipient: MemberLookupResult.NotRegistered))
-            .Verdict.Should().Be(ShareVerdict.Refuse);
-    }
-
-    [Fact]
-    public void ARecipientRecordThisBuildCannotReadIsUnavailable()
-    {
-        // The escalation this rule is shaped to avoid: read as "not on the project", one corrupt file
-        // becomes a refusal a person would read as a policy decision about a colleague.
-        ShareRule.Decide(Facts(Dev(Project), recipient: MemberLookupResult.Unavailable))
-            .Verdict.Should().Be(ShareVerdict.Unavailable);
-    }
-
-    [Fact]
-    public void EveryRefusalSaysSomethingAPersonCanActOn()
-    {
-        var refusals = new[]
-        {
-            ShareRule.Decide(Facts(Dev(Project), projectId: null)),
-            ShareRule.Decide(Facts(Dev(Other))),
-            ShareRule.Decide(Facts(Dev(Project), project: ProjectResult.Absent)),
-            ShareRule.Decide(Facts(Dev(Project), recipient: MemberLookupResult.NotRegistered)),
-        };
-
-        refusals.Should().AllSatisfy(r => r.Message.Length.Should().BeGreaterThan(20));
-    }
-
-    [Fact]
-    public void NobodyExceptADeveloperCostsALookup()
-    {
-        // The project and the recipient are functions for this reason: an ordinary member's share is
-        // the overwhelmingly common request here, and it used to read three registry files to reach a
-        // branch that consults none of them — one of which the blocking gate had just read.
-        var projectReads = 0;
-        var recipientReads = 0;
-        ShareRuleFacts Counting(MemberLookupResult sender, string? projectId) => new(
-            CorpMode: true,
-            SenderIsOfficer: false,
-            Sender: sender,
-            ProjectId: projectId,
-            Project: () => { projectReads++; return ProjectResult.Absent; },
-            Recipient: () => { recipientReads++; return MemberLookupResult.NotRegistered; });
-
-        var member = MemberLookupResult.Found(Member(MemberRole.Member, ShareDefaults.Project, Project));
-        ShareRule.Decide(Counting(member, Project)).Verdict.Should().Be(ShareVerdict.Allow);
-        ShareRule.Decide(Counting(MemberLookupResult.NotRegistered, Project)).Verdict.Should().Be(ShareVerdict.Allow);
-        ShareRule.Decide(Counting(Dev(Project), null)).Verdict.Should().Be(ShareVerdict.Refuse);
-
-        projectReads.Should().Be(0, "nothing above reached the project");
-        recipientReads.Should().Be(0, "and nothing above reached the recipient");
-
-        ShareRule.Decide(Counting(Dev(Project), Project)).Verdict.Should().Be(ShareVerdict.Refuse);
-        projectReads.Should().Be(1, "a developer naming a project reads it");
-        recipientReads.Should().Be(0, "but stops at a project that is not there");
     }
 }

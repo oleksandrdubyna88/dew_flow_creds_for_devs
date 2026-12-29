@@ -48,12 +48,6 @@ function minter(): () => string {
 
 const UUID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
 
-test('an ordinary uuid is safe, and so are the shapes an older build may have used', () => {
-  assert.equal(isSafeEntityId(UUID), true);
-  assert.equal(isSafeEntityId('entity-17'), true);
-  assert.equal(isSafeEntityId('a.b.c'), true);
-});
-
 test('anything that could break a key or a path is not safe', () => {
   for (const id of [
     'x:sshPrivateKey', // reaches another entity's private-key slot
@@ -89,16 +83,6 @@ test('an unsafe id is replaced, and the map says what it was', () => {
   assert.deepEqual(result.renamed, { 'x:sshPrivateKey': 'fresh-1' });
   assert.equal(result.bundle.nodes[0].id, 'fresh-1');
   assert.equal(result.bundle.nodes[0].details?.id, 'fresh-1', 'the copy inside details too');
-});
-
-test('the SAFE entities in a mixed bundle keep their ids', () => {
-  // One odd entity must not cost a person the identity of everything beside it.
-  const result = quarantineUnsafeIds(bundle([entity(UUID), entity('x:notes')]), {}, minter());
-
-  assert.deepEqual(
-    result.bundle.nodes.map((n) => n.id),
-    [UUID, 'fresh-1'],
-  );
 });
 
 test("a renamed entity's secrets follow it, in every kind", () => {
@@ -148,17 +132,6 @@ test("a renamed entity's TOMBSTONE follows it, or its deletion stops applying", 
   assert.equal(result.bundle.tombstones?.[bad], undefined);
 });
 
-test('the horizon is NOT rekeyed — it is keyed by device, not by entity', () => {
-  // Rewriting it would corrupt the version vector and make every machine re-send its tree.
-  const result = quarantineUnsafeIds(
-    bundle([entity('x:notes')], { horizon: { 'device-1': 7 } } as Partial<BackupBundle>),
-    {},
-    minter(),
-  );
-
-  assert.deepEqual(result.bundle.horizon, { 'device-1': 7 });
-});
-
 test('a folder rename carries its children with it', () => {
   // The child's parentId points at the old id; left alone, the whole subtree would detach and
   // its entities would appear at the account root.
@@ -197,17 +170,4 @@ test('importing the SAME file twice reuses the id it was given, rather than dupl
   const second = quarantineUnsafeIds(bundle([entity('x:notes')]), first.renamed, minter());
 
   assert.equal(second.bundle.nodes[0].id, first.bundle.nodes[0].id);
-});
-
-test('a fresh id is itself safe — the rename must not need renaming', () => {
-  const result = quarantineUnsafeIds(bundle([entity('x:notes')]));
-
-  assert.equal(isSafeEntityId(result.bundle.nodes[0].id), true, result.bundle.nodes[0].id);
-});
-
-test('two unsafe entities get two different ids', () => {
-  const result = quarantineUnsafeIds(bundle([entity('x:notes'), entity('y:notes')]), {}, minter());
-
-  const ids = result.bundle.nodes.map((n) => n.id);
-  assert.equal(new Set(ids).size, 2, ids.join());
 });

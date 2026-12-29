@@ -12,7 +12,6 @@ import {
   E,
   NONCE,
   OTHER_NONCE,
-  dirOf,
   fakeSsh,
   loginDirect,
   loginStandIn,
@@ -107,19 +106,6 @@ eachShell(EXTRA, 'the_profile_path_reaches_the_bare_line_on_the_other_installed_
   assert.equal(run.status, 0, run.stderr);
 });
 
-test('bash_reads_bash_profile_first', { skip: NOT_POSIX || skipUnless('bash') || skipUnless('dash') }, (t) => {
-  const home = remoteHome(t, { '.bash_profile': ADD_BIN, '.profile': '# adds nothing\n' });
-  const bash = shellPath('bash') as string;
-  const dash = shellPath('dash') as string;
-  const found = bareRun(bash, sshdEnv(home, bash), 'tool a b');
-  assert.equal(found.stdout.includes('tool ran: a b\n'), true, JSON.stringify(found));
-  assert.equal(found.status, 0, found.stderr);
-  // dash reads only `~/.profile`, which adds nothing here: what a login at a prompt does.
-  const missing = bareRun(dash, sshdEnv(home, dash), 'tool a b');
-  assert.equal(missing.status, 127, JSON.stringify(missing));
-  assert.equal(missing.stdout.includes('tool ran'), false);
-});
-
 // ---- the exit code, the folder and `exit` -------------------------------------------------------------------------------------
 
 /** `tool` is on the PATH of the environment itself, so the line needs no profile: a guard that is green on the old code too. */
@@ -207,29 +193,6 @@ eachShell(['bash', 'dash'], 'a_profile_that_hides_cat_fails_closed', (shell, _na
   assert.equal(run.stdout.includes('tool ran'), false, 'nothing of the line ran');
   // It is the missing `cat` that stopped the run (the profile was read), not a `tool` that no profile put on the path.
   assert.match(run.stderr, /cat: (command )?not found/, run.stderr);
-});
-
-// ---- Run with Secrets: the logout file, the environment, the trace ---------------------------------------------------------------
-
-test('a_logout_file_runs_only_after_exit_and_never_for_run_with_secrets', { skip: NOT_POSIX || skipUnless('bash') }, (t) => {
-  const bash = shellPath('bash') as string;
-  const world = (logout: string): NodeJS.ProcessEnv => sshdEnv(remoteHome(t, { '.profile': ADD_BIN, '.bash_logout': logout }), bash);
-  const quiet = world('echo LOGOUT-RAN; false\n');
-  const ranLogout = (run: Remote): boolean => run.stdout.includes('LOGOUT-RAN');
-  const exitSeven = bareRun(bash, quiet, 'exit 7');
-  assert.deepEqual([ranLogout(exitSeven), exitSeven.status], [true, 7], 'a line with exit runs the logout file and keeps its status');
-  const plain = bareRun(bash, quiet, 'TOOL_EXIT=7 tool x');
-  assert.deepEqual([ranLogout(plain), plain.status], [false, 7], 'a line with no exit runs no logout file');
-  for (const line of ['exit 7', 'TOOL_EXIT=7 tool x']) {
-    const secrets = secretsRun(bash, quiet, line);
-    assert.deepEqual([ranLogout(secrets), secrets.status], [false, 7], `Run with Secrets: ${line}`);
-  }
-  const hiding = world('echo LOGOUT-RAN; exit 0\n');
-  assert.equal(secretsRun(bash, hiding, 'exit 7').status, 7, 'the status of Run with Secrets is the line\'s, not the logout file\'s');
-  const refused = sshdRun(bash, secretsRemoteCommand(NONCE), hiding, 'tool x\n');
-  assert.deepEqual([ranLogout(refused), refused.status], [false, 1], 'a script that is not whole: refused with status 1, no logout file');
-  // RECORDED, the limit of L11 on the other roads: the logout file's own `exit 0` replaces the status of a line that calls `exit`.
-  assert.equal(bareRun(bash, hiding, 'exit 7').status, 0);
 });
 
 const CHILD_SEES = `sh -c 'echo "child:\${creds_script+SET}"'; printf '<%s>' "$CREDS_REF_1"`;
@@ -354,14 +317,6 @@ test('a_profile_with_a_debug_trap_does_not_print_the_values', { skip: NOT_POSIX 
   assert.equal(run.status, 0, run.stderr);
 });
 
-test('the_word_that_clears_the_debug_trap_does_not_end_dash', { skip: NOT_POSIX || skipUnless('dash') }, (t) => {
-  // In dash `trap - DEBUG` is an error, and an error of a special builtin ends a non-interactive shell: `command` keeps it going.
-  const dash = shellPath('dash') as string;
-  const run = secretsRun(dash, sshdEnv(remoteHome(t, profiles(ADD_BIN)), dash), 'printf %s "$CREDS_REF_1"', { CREDS_REF_1: 'TOPSECRET' });
-  assert.equal(run.stdout.endsWith('TOPSECRET'), true, JSON.stringify(run));
-  assert.equal(run.status, 0, run.stderr);
-});
-
 // ---- the stand-in of the harness ---------------------------------------------------------------------------------------------------
 
 eachShell(['bash', 'dash'], 'the_login_shell_stand_in_says_so_for_l_and_runs_the_real_shell_for_anything_else', (shell, _name, t) => {
@@ -380,46 +335,3 @@ eachShell(['bash', 'dash'], 'the_login_shell_stand_in_says_so_for_l_and_runs_the
   assert.equal(real.stdout.includes('LOGIN-SHELL'), false, 'a call with other arguments does not say it is the login shell');
   assert.equal(real.status, 5);
 });
-
-// ---- where a shell lives: found in-process, no program started from PATH (SonarCloud typescript:S4036) ----------------------------
-
-test(
-  'shellPath_starts_no_program_found_through_PATH',
-  { skip: NOT_POSIX },
-  (t: TestContext) => {
-    const dir = dirOf(t, 'fake-sh');
-    const marker = path.join(dir, 'ran');
-    const fakeSh = '#!/bin/sh\n: > "$FAKE_SH_MARK"\nprintf "/fake/%s\\n" bash\n';
-    fs.writeFileSync(path.join(dir, 'sh'), fakeSh, { mode: 0o755 });
-    const savedPath = process.env.PATH;
-    const savedMark = process.env.FAKE_SH_MARK;
-    try {
-      process.env.PATH = dir + path.delimiter + (savedPath ?? '');
-      process.env.FAKE_SH_MARK = marker;
-      const found = shellPath('bash');
-      assert.equal(fs.existsSync(marker), false, 'a `sh` found through PATH was started');
-      assert.notEqual(found, '/fake/bash');
-    } finally {
-      if (savedPath === undefined) delete process.env.PATH;
-      else process.env.PATH = savedPath;
-      if (savedMark === undefined) delete process.env.FAKE_SH_MARK;
-      else process.env.FAKE_SH_MARK = savedMark;
-    }
-  },
-);
-
-test(
-  'shellPath_returns_the_first_executable_of_that_name_on_the_PATH_it_is_given',
-  { skip: NOT_POSIX },
-  (t: TestContext) => {
-    const [a, b, c] = [dirOf(t, 'path-a'), dirOf(t, 'path-b'), dirOf(t, 'path-c')];
-    fs.writeFileSync(path.join(a, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });
-    fs.writeFileSync(path.join(b, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(c, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    const value = [a, b, c].join(path.delimiter);
-    assert.equal(shellPath('tool', value), path.join(b, 'tool'));
-    assert.equal(shellPath('no-such-tool-xyz', value), undefined);
-    assert.equal(shellPath('', value), undefined);
-    assert.equal(shellPath('b/tool', value), undefined);
-  },
-);

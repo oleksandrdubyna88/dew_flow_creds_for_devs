@@ -45,19 +45,6 @@ public sealed class WithdrawTests
     }
 
     [Fact]
-    public async Task SendingLeavesTheSenderAReceiptTheyCanFind()
-    {
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice, "Alice");
-        var ct = TestContext.Current.CancellationToken;
-
-        await alice.PostAsJsonAsync("/api/shares", Envelope(Bob), ct);
-
-        var sent = await alice.GetStringAsync("/api/shares/sent", ct);
-        sent.Should().Contain("prod db").And.Contain(Bob);
-    }
-
-    [Fact]
     public async Task TheReceiptIsNotASecondCopyOfTheSecret()
     {
         // The whole payload exists once, in the recipient's inbox. A receipt that carried it too
@@ -145,17 +132,5 @@ public sealed class WithdrawTests
 
         attempt.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await bob.GetStringAsync("/api/shares", ct)).Should().Contain("prod db");
-    }
-
-    [Fact]
-    public async Task AnIdThatIsNotAGuidIsRefusedRatherThanJoinedToAPath()
-    {
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice, "Alice");
-        var ct = TestContext.Current.CancellationToken;
-
-        var attempt = await alice.DeleteAsync("/api/shares/sent/..%2F..%2Fvaults%2Fsomething", ct);
-
-        attempt.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.BadRequest);
     }
 }

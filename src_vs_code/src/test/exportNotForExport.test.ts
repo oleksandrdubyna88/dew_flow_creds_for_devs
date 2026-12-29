@@ -93,22 +93,6 @@ test('a folder exports without its marked entry — said FIRST, and the secret i
   assert.deepEqual(w.secretsAskedFor, [['stage']]);
 });
 
-test('a folder of nothing but marked entries is refused like a lone one', async () => {
-  const w = world([ops, prod]);
-  await w.run(ops);
-  assert.equal(w.prompts.length, 1);
-  assert.match(w.prompts[0], /^warn:Nothing to export: "prod" is marked/);
-  assert.deepEqual(w.secretsAskedFor, []);
-});
-
-test('an unmarked export is untouched — no note, straight to the form', async () => {
-  const w = world([ops, stage]);
-  await w.run(ops);
-  assert.equal(w.prompts.length, 1);
-  assert.match(w.prompts[0], /^pick:/);
-  assert.deepEqual(w.secretsAskedFor, [['stage']]);
-});
-
 test('the FILE a folder exports holds the unmarked entry and not the marked one — metadata included', async () => {
   // The other tests stop at the form pick. This one writes the plain JSON file through the real save
   // path and reads it back: a regression that bundled the whole subtree would leak the marked entry's

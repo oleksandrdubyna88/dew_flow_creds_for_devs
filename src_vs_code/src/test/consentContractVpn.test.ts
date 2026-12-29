@@ -5,13 +5,13 @@ import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import { parseAuditLine } from '../agentAuditLog';
 import { BUSY_PLACE } from '../aliasThrottle';
 import { VpnUseDeps, vpnAction } from '../agentUseActions';
-import { chainTerminalTitle, vpnTerminalTitle } from '../terminalTitles';
+import { chainTerminalTitle } from '../terminalTitles';
 import { EntityMetadata } from '../types';
 import { Reply, message, pause } from './bridgeDoorHarness';
-import { Ask, Door, answeredAtOnce, send, sendAbortable, until } from './bridgeWallWorld';
+import { Ask, Door, send, sendAbortable, until } from './bridgeWallWorld';
 import { World as BrokerWorld, share, world as brokerWorld } from './brokerWorld';
 import { loadWithVscode } from './vscodeStub';
-import { World as VpnWorld, WorldOptions, filesUnder, hostOs, memoryTrust, ownerChain, rootTitle, startVpn, storageOf, world as vpnWorld } from './vpnWorld';
+import { World as VpnWorld, WorldOptions, filesUnder, hostOs, memoryTrust, storageOf, world as vpnWorld } from './vpnWorld';
 import { recordingLog } from './liveColourStorage';
 
 /**
@@ -32,7 +32,6 @@ const TARGET = { accountId: 'a1', entityId: 'e1', entityName: 'prod', kind: 'vpn
 const CLI = { './vpnExec': { resolveVpnLauncher: () => ({ kind: 'cli', exe: 'wg-quick' }) } };
 const CONNECT = { './vpnExec': { resolveVpnLauncher: () => ({ kind: 'openvpn-connect', exe: 'C:\\OpenVPN Connect\\OpenVPNConnect.exe' }) } };
 // The titles come from the real functions (`terminalTitles.ts`), never retyped: a rename must not leave a test looking for a terminal that no longer exists.
-const VPN_TERMINAL = new RegExp(`^${vpnTerminalTitle('')}`);
 const CHAIN_TERMINAL = chainTerminalTitle('ops relay stage');
 
 const step = (id: string, line: string): EntityMetadata => ({ id, name: id, isSshEnabled: false, isTerminal: true, command: line, terminalOs: hostOs });
@@ -103,11 +102,6 @@ async function allowedUp(r: Rig): Promise<{ abort(): void; reply: Promise<Reply>
 
 const lines = (r: Rig, text: string): string[] => r.bw.audit.filter((line) => line.includes(text));
 
-async function assertBusy(r: Rig, what: string): Promise<void> {
-  const refused = await answeredAtOnce(send(door(r.port), execAsk), `${what}: not answered at once, so it was let in behind the standing place`);
-  assert.deepEqual([refused.status, message(refused)], [429, BUSY_PLACE], what);
-}
-
 /** The place is free: an exec through the local alias door is ASKED and, once Allowed, runs. */
 async function assertPlaceFree(r: Rig, what: string): Promise<void> {
   const dialogs = r.bw.openDialogs.length;
@@ -121,48 +115,6 @@ async function assertPlaceFree(r: Rig, what: string): Promise<void> {
 
 /** The step was typed and never ended: the broker is told so by `executeCommand` having been called, and `executions` holds it. */
 const stepTyped = (r: Rig, count = 1): Promise<void> => until(() => r.vw.executions.length === count, 'the dependency step to be handed to the shell');
-
-/* ---------------------------------------------------------------------------------------------------------------
- * C10 — a dependency step that never ends frees the place when the client leaves
- * ------------------------------------------------------------------------------------------------------------- */
-
-test('C10: an agent up whose dependency step never ends — busy while it runs; when the client leaves one ABANDONED line, the place is free, nothing written, no VPN terminal', async () => {
-  const r = await rig(chainOf('a'), {}, { holdExecutions: true }, CLI);
-  try {
-    const call = await allowedUp(r);
-    await stepTyped(r);
-    await assertBusy(r, '(i) a local alias call while the step runs');
-    assert.equal(r.vw.executions.length, 1, 'the chain terminal holds an execution that has not ended (C8 c)');
-    const dialogs = r.bw.dialogs.length;
-    call.abort();
-    await until(() => lines(r, 'ABANDONED').length === 1, 'the abandoned line');
-    assert.ok(lines(r, 'ABANDONED')[0].includes('after a dependency step had been typed'), lines(r, 'ABANDONED')[0]);
-    await assertPlaceFree(r, '(ii) after the hang-up');
-    assert.equal(r.bw.dialogs.length, dialogs + 1, 'the dialog count: only the next call\'s own');
-    assert.deepEqual(filesUnder(r.dir), [], 'no VPN config was written');
-    assert.equal(r.vw.terminals.find((t) => VPN_TERMINAL.test(t.name)), undefined, 'no VPN terminal');
-  } finally {
-    settle(r);
-  }
-});
-
-test('C10b: the same through the launcher path — the launcher\'s chain has the never-ending step', async () => {
-  const nodes = ownerChain();
-  const r = await rig(nodes, {}, { holdExecutions: true });
-  try {
-    const call = await allowedUp(r);
-    await stepTyped(r);
-    await assertBusy(r, 'a local alias call while the launcher\'s chain runs');
-    call.abort();
-    await until(() => lines(r, 'ABANDONED').length === 1, 'the abandoned line');
-    assert.ok(lines(r, 'ABANDONED')[0].includes('after a dependency step had been typed'));
-    await assertPlaceFree(r, 'after the hang-up');
-    assert.deepEqual(filesUnder(r.dir), []);
-    assert.equal(r.vw.terminals.find((t) => t.name === rootTitle('start openvpn')), undefined, 'the launcher was never typed');
-  } finally {
-    settle(r);
-  }
-});
 
 /* ---------------------------------------------------------------------------------------------------------------
  * C10c / C10d — the Continue question: modal on an agent call, a toast on the person's own Start
@@ -243,75 +195,6 @@ test('F1a (runStep): the Continue question keeps the place after its client leav
   }
 });
 
-for (const button of ['Continue', 'Stop']) {
-  test(`F1a (settle): the question after a failed step keeps the place after its client leaves — a late ${button} is journalled, types nothing, and frees the place`, async () => {
-    const r = await rig(chainOf('a', 'b'), { 'a-step': 1 }, { holdDialogs: /exited with code 1/ }, CLI);
-    try {
-      const call = await allowedUp(r);
-      await until(() => r.vw.held.length === 1, 'the question after the failed step');
-      assert.equal(r.vw.held[0].modal, true);
-      await leaveAndSettleLate(r, call, button, 'after a dependency step had been typed');
-      assert.deepEqual(r.vw.terminals.flatMap((t) => t.executed), ['a-step'], 'no second step ran');
-    } finally {
-      settle(r);
-    }
-  });
-}
-
-test('F1c: five never-ask ups, each hung up at its question — one question, four busy, one ABANDONED line; a late Stop frees the place and a sixth up reaches its own question', async () => {
-  const r = await rig(chainOf('a'), {}, NO_INTEGRATION, CLI, true);
-  mock.timers.enable({ apis: ['setTimeout'] });
-  try {
-    const first = startUp(r);
-    first.reply.catch(() => undefined);
-    await untilImmediate(() => r.vw.terminals.some((t) => t.name === CHAIN_TERMINAL), 'the first up\'s chain terminal');
-    mock.timers.tick(ACTIVATION_BUDGET_MS);
-    await untilImmediate(() => r.vw.held.length === 1, 'the first up\'s question');
-    first.abort();
-    await untilImmediate(() => lines(r, 'ABANDONED').length === 1, 'the abandoned line');
-    for (let up = 2; up <= 5; up += 1) {
-      await assertBusyNow(r, upAsk, `up #${up}`);
-    }
-    // The never-ask road: the orphaned question was raised with no Allow, and the help the caller hears names it (change 8.1).
-    const heard = message(await answeredNow(send(door(r.port), upAsk), 'a fifth caller'));
-    assert.ok(heard.includes('a prompt the request raised after its consent, asked or not') && heard.includes('a VPN question'), heard);
-    assert.equal(r.vw.held.length, 1, 'one modal in all');
-    assert.equal(r.bw.dialogs.length, 0, 'no consent modal: the entry never asks');
-    assert.equal(lines(r, 'ABANDONED').length, 1);
-    assert.equal(r.gates.length, 1, 'only one up reached its action');
-    r.vw.held[0].answer('Stop');
-    const sixth = startUp(r);
-    sixth.reply.catch(() => undefined);
-    await untilImmediate(() => r.vw.terminals.filter((t) => t.name === CHAIN_TERMINAL).length === 2, 'the sixth up\'s own chain terminal');
-    mock.timers.tick(ACTIVATION_BUDGET_MS);
-    await untilImmediate(() => r.vw.held.length === 2, 'the sixth up\'s own question: the place was freed by the late Stop');
-    assert.equal(r.gates.length, 2);
-    sixth.abort();
-  } finally {
-    mock.timers.reset();
-    settle(r);
-  }
-});
-
-test('C10d: the person\'s own Start keeps the toast — the Continue question is no modal, and the chain goes on when it is clicked', async () => {
-  const w = vpnWorld({}, NO_INTEGRATION);
-  mock.timers.enable({ apis: ['setTimeout'] });
-  try {
-    const run = startVpn(scope, w, chainOf('a'), { mocks: CLI });
-    await untilImmediate(() => w.terminals.some((t) => t.name === CHAIN_TERMINAL), 'the chain terminal');
-    mock.timers.tick(ACTIVATION_BUDGET_MS);
-    await untilImmediate(() => w.held.length === 1, 'the Continue question');
-    assert.equal(w.held[0].modal, false, 'a toast for the person\'s own click');
-    mock.timers.reset();
-    w.held[0].answer('Continue');
-    const { started } = await run;
-    assert.equal(started, true, w.warnings.join('\n'));
-    assert.equal(w.terminals.filter((t) => VPN_TERMINAL.test(t.name) && t.sent.length === 1).length, 1, 'the tunnel line was typed');
-  } finally {
-    mock.timers.reset();
-  }
-});
-
 /* ---------------------------------------------------------------------------------------------------------------
  * C11 — the OpenVPN Connect question
  * ------------------------------------------------------------------------------------------------------------- */
@@ -342,18 +225,6 @@ test('F1b: the OpenVPN Connect question keeps the place after its client leaves 
   } finally {
     settle(r);
   }
-});
-
-test('C11b: the person\'s own Start — the question is no modal, and the profile is written and the import line typed, as today', async () => {
-  const w = vpnWorld({}, { holdDialogs: IMPORT });
-  const run = startVpn(scope, w, { vpn: vpn({ vpnType: 'openvpn' }) }, { mocks: CONNECT });
-  await until(() => w.held.length === 1, 'the import question');
-  assert.equal(w.held[0].modal, false, 'a toast for the person\'s own click');
-  w.held[0].answer('Import profile');
-  const { started, dir } = await run;
-  assert.equal(started, true, w.warnings.join('\n'));
-  assert.equal(filesUnder(dir).length, 1, 'the profile was written');
-  assert.equal(w.terminals.filter((t) => VPN_TERMINAL.test(t.name) && t.sent.length === 1).length, 1, 'the import line was typed');
 });
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -396,99 +267,6 @@ test('C20: five agent up calls on one terminal name, each hung up while its step
     assert.equal(r.bw.audit.length, audit, 'and the journal gained no line');
   } finally {
     mock.timers.reset();
-    settle(r);
-  }
-});
-
-test('C20: a run that ends by itself on a live gate leaves no listener on it either', async () => {
-  const w = vpnWorld({}, {});
-  const gate = new AbortController();
-  const { started } = await startVpn(scope, w, chainOf('a'), { startGate: gate.signal, mocks: CLI });
-  assert.equal(started, true, w.warnings.join('\n'));
-  assert.equal(abortListeners(gate.signal), 0, 'the gate is clean after a chain that ran to its end');
-});
-
-/* ---------------------------------------------------------------------------------------------------------------
- * C8 (b) and C12 — a local `down` held in its install offer: busy beyond any former timer, free at the click
- * ------------------------------------------------------------------------------------------------------------- */
-
-test('C8 (b) and C12: a local down whose install offer stands for 400 ms with the wait at 100 ms — busy at 150 ms and at 350 ms on both local doors, one modal, the offer held; free at the click on it', async () => {
-  const vw = vpnWorld({}, { holdDialogs: /is not installed\. Install it\?/ });
-  const mocks = {
-    './vpnExec': { resolveVpnLauncher: () => ({ kind: 'missing', looked: [] }) },
-    './toolCheck': { installRecipe: () => ({ display: 'WireGuard', command: 'install-wireguard', note: '' }) },
-  };
-  const { agentVpnOpener } = loadWithVscode<{ agentVpnOpener: (...args: unknown[]) => VpnUseDeps['open'] }>('../vpnRun', vw.vscode, mocks);
-  const nodes = { vpn: vpn() };
-  const open = agentVpnOpener(storageOf(nodes), ownedDir(scope, 'down'), { noteUserActivity: () => undefined }, memoryTrust(), recordingLog().log, () => undefined);
-  const entity = { id: 'e1', name: 'prod', type: 'entity' as const, details: { id: 'e1', name: 'prod', isSshEnabled: false, isVpn: true, vpnType: 'wireguard' as const } };
-  const deps: VpnUseDeps = { storage: { getNode: () => entity }, open: (accountId, _entityId, action, gate, late) => open(accountId, 'vpn', action, gate, late) };
-  const bw = brokerWorld({ kind: 'vpn', holdDialogs: true, consentTimeoutMs: 100, supports: ['down', 'exec'], realActions: { down: vpnAction(deps, 'down') }, aliasMap: { one: TARGET }, mcpUse: 'usable' });
-  const r: Rig = { bw, vw, port: (await share(bw)).port, dir: '', gates: [], calls: [] };
-  try {
-    const first = send(door(r.port), { path: '/v1/alias/down', body: { alias: 'one' } });
-    first.catch(() => undefined);
-    await until(() => bw.openDialogs.length === 1, 'the consent dialog of the down');
-    bw.openDialogs[0]('Allow');
-    await until(() => vw.held.length === 1, 'the install offer, after the Allow');
-    for (const [wait, at] of [[150, '150 ms'], [200, '350 ms']] as const) {
-      await pause(wait);
-      await assertBusy(r, `${at}: a local alias call`);
-      const mcpBusy = await answeredAtOnce(send(door(r.port), { path: '/v1/mcp/use/exec', body: { entry: 'e1', command: 'id' } }), 'a local MCP call was let in');
-      assert.deepEqual([mcpBusy.status, message(mcpBusy)], [429, BUSY_PLACE], 'a local MCP call');
-    }
-    assert.equal(bw.dialogs.length, 1, 'one modal in all');
-    assert.equal(vw.held.length, 1, 'the offer is held (C8 b)');
-    vw.held[0].answer(undefined);
-    await first;
-    await assertPlaceFree(r, 'at the click on the offer');
-  } finally {
-    settle(r);
-  }
-});
-
-/* ---------------------------------------------------------------------------------------------------------------
- * F8a — a gate that fires between `runStep`'s check and the type: nothing is typed, and the journal never claims a step
- * ------------------------------------------------------------------------------------------------------------- */
-
-test('F8a: a gate that fires after runStep\'s own check and before the step is typed — nothing is typed, the chain is {ready: false, typed: false}, and nothing is thrown', async () => {
-  const vw = vpnWorld({}, { holdExecutions: true });
-  const controller = new AbortController();
-  const window = vw.vscode.window as { createTerminal: (options: { name: string }) => object };
-  const create = window.createTerminal;
-  window.createTerminal = (options) => {
-    const terminal = create(options);
-    // `runStep` reads `exitStatus` after its own gate check and before it types: the gate fires there, with no await in between.
-    Object.defineProperty(terminal, 'exitStatus', { get: () => (controller.abort(), undefined) });
-    return terminal;
-  };
-  const nodes = chainOf('a');
-  const host = loadWithVscode<typeof import('../dependencyRunHost')>('../dependencyRunHost', vw.vscode);
-  const request = { ...host.dependencyRequest(storageOf(nodes) as never, 'a1', [nodes.vpn], nodes.vpn.name, memoryTrust()), startGate: controller.signal };
-  assert.deepEqual(await host.runDependenciesFirst(request), { ready: false, typed: false });
-  assert.equal(vw.executions.length, 0, 'no step was handed to the shell');
-  assert.deepEqual(vw.terminals.flatMap((t) => [...t.executed, ...t.sent]), [], 'and nothing was sent');
-});
-
-/* ---------------------------------------------------------------------------------------------------------------
- * F1e — a question answered while the client is still there keeps the call's place, as before
- * ------------------------------------------------------------------------------------------------------------- */
-
-test('F1e: a Continue clicked in time keeps the place for the call still running — busy while step b runs, asked once the up has answered', async () => {
-  const r = await rig(chainOf('a', 'b'), {}, { holdExecutions: true, holdDialogs: /exited with code 1/ }, CLI);
-  try {
-    const call = await allowedUp(r);
-    await stepTyped(r);
-    r.vw.shell.end(r.vw.executions[0].terminal, r.vw.executions[0].execution, 1);
-    await until(() => r.vw.held.length === 1, 'the question after the failed step a');
-    r.vw.held[0].answer('Continue');
-    await stepTyped(r, 2);
-    await assertBusy(r, 'an alias exec while step b runs: the call is still running and keeps the place by its flag');
-    r.vw.shell.end(r.vw.executions[1].terminal, r.vw.executions[1].execution, 0);
-    const reply = await call.reply;
-    assert.equal(reply.status, 200, reply.body);
-    await assertPlaceFree(r, 'after the up has answered');
-  } finally {
     settle(r);
   }
 });

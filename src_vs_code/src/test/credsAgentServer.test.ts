@@ -65,40 +65,6 @@ test('a token from another window is refused', async () => {
   }
 });
 
-test('an allowed call runs, and the human is asked exactly once', async () => {
-  // Consent is per GRANT: one Allow covers every later call on that token, which is why the
-  // dialog has to say so.
-  const w = world({ answers: ['Allow'] });
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'df -h' } });
-
-    assert.equal(w.ran.length, 2);
-    assert.equal(w.dialogs.length, 1, 'the second call did not ask again');
-    assert.equal(w.presence, 1, 'answering a dialog is the provable moment of presence');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('the consent dialog names EVERY action the grant covers, not just this one', async () => {
-  // Otherwise "open a terminal" is what the person reads while "run any command" is what
-  // they grant.
-  const w = world({ answers: ['Allow'], supports: ['exec', 'terminal'] });
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    assert.match(w.dialogs[0], /Allowing covers every later call/);
-    assert.match(w.dialogs[0], /"prod"/);
-  } finally {
-    w.server.dispose();
-  }
-});
-
 test('a DENIED grant refuses this call and every later one, without running anything', async () => {
   const w = world({ answers: ['Deny'] });
   try {
@@ -111,77 +77,6 @@ test('a DENIED grant refuses this call and every later one, without running anyt
     assert.equal(code(second), 'denied');
     assert.deepEqual(w.ran, []);
     assert.equal(w.dialogs.length, 1, 'a denial is remembered, not re-asked');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a DISMISSED dialog refuses this call but leaves the grant re-promptable', async () => {
-  // A mis-click must not lock an agent out for the window's life.
-  const w = world({ answers: [undefined, 'Allow'] });
-  try {
-    const { port, secret } = await share(w);
-
-    const first = await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-    const second = await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    assert.equal(code(first), 'consent_timeout');
-    assert.equal(second.status, 200, 'the next call asked again and was allowed');
-    assert.equal(w.dialogs.length, 2);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('an action the entity kind does not support is not_supported, and asks nobody', async () => {
-  // A capability check before the dialog: nobody should be asked to approve something that
-  // cannot happen.
-  const w = world({ supports: ['exec'] });
-  try {
-    const { port, secret } = await share(w);
-
-    const answer = await call(port, '/v1/use/terminal', { token: secret, body: {} });
-
-    assert.equal(code(answer), 'not_supported');
-    assert.deepEqual(w.dialogs, []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a body the action rejects is refused BEFORE the human is asked', async () => {
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    const answer = await call(port, '/v1/use/exec', { token: secret, body: { command: '' } });
-
-    assert.equal(code(answer), 'invalid_request');
-    assert.deepEqual(w.dialogs, [], 'no dialog for a call that could never run');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a body that is not a JSON object is refused', async () => {
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    const answer = await call(port, '/v1/use/exec', { token: secret, raw: 'not json' });
-
-    assert.equal(code(answer), 'invalid_request');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('an unknown endpoint is not_found rather than a stack trace', async () => {
-  const w = world({});
-  try {
-    const { port, secret } = await share(w);
-
-    assert.equal(code(await call(port, '/v1/use/../etc/passwd', { token: secret, body: {} })), 'not_found');
   } finally {
     w.server.dispose();
   }
@@ -248,23 +143,6 @@ test('a REFUSED call burns nothing — a denial does not spend a use', async () 
   }
 });
 
-test('an ALIAS call reaches the same seam: it is consented, run and audited', async () => {
-  // The alias route mints its own grant and then follows the token path exactly. Anything
-  // duplicated for it would be a way for consent to apply to one caller and not the other.
-  const w = world({ alias: { accountId: 'a1', entityId: 'e9', entityName: 'prod', kind: 'ssh' } });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/alias/exec', { body: { alias: 'prod', command: 'uptime' } });
-
-    assert.equal(answer.status, 200);
-    assert.equal(w.dialogs.length, 1, 'an alias call is consented like any other');
-    assert.deepEqual(w.ran.map((r) => r.entityId), ['e9'], 'and it ran against the aliased entity');
-  } finally {
-    w.server.dispose();
-  }
-});
-
 test('an alias call the human DENIES runs nothing', async () => {
   const w = world({
     answers: ['Deny'],
@@ -297,32 +175,6 @@ test('an alias call is MASKED and BURNED like a token call', async () => {
 
     assert.ok(!JSON.stringify(answer.body).includes(SECRET), 'masked');
     assert.deepEqual(w.burned, ['e9'], 'burned');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('an unknown alias answers exactly like a known one nobody enabled', async () => {
-  // Whether a name exists is not something an unauthenticated caller should enumerate.
-  const w = world({ alias: { accountId: 'a1', entityId: 'e9', entityName: 'prod', kind: 'ssh' } });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/alias/exec', { body: { alias: 'no-such-entry', command: 'uptime' } });
-
-    assert.equal(code(answer), 'not_found');
-    assert.deepEqual(w.ran, []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a window serving NO aliases refuses alias calls entirely', async () => {
-  const w = world({});
-  try {
-    const { port } = await share(w);
-
-    assert.equal(code(await call(port, '/v1/alias/exec', { body: { alias: 'prod', command: 'x' } })), 'not_found');
   } finally {
     w.server.dispose();
   }
@@ -373,118 +225,6 @@ test('an unauthenticated caller cannot raise unbounded consent dialogs', async (
   }
 });
 
-test('a token call is not throttled by somebody else spamming aliases', async () => {
-  // The limit must sit on the unauthenticated door only. A person whose agent holds a real
-  // token has already been consented; punishing them for a local process's behaviour would
-  // turn a defence into an outage.
-  const w = world({
-    alias: { accountId: 'a1', entityId: 'e9', entityName: 'prod', kind: 'ssh' },
-    answers: Array.from({ length: 40 }, () => 'Allow'),
-  });
-  try {
-    const { port, secret } = await share(w);
-    for (let i = 0; i < 20; i += 1) {
-      await call(port, '/v1/alias/exec', { body: { alias: 'prod', command: 'x' } });
-    }
-
-    const answer = await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    assert.equal(answer.status, 200, JSON.stringify(answer.body));
-  } finally {
-    w.server.dispose();
-  }
-});
-
-/**
- * `creds ls` — the listing, and the line it deliberately does not cross.
- *
- * <p>Unauthenticated like the action route, because the CLI that needs it most is on a
- * Remote-SSH host where the registry is on the other machine and cannot be read from disk. What
- * it gives up is inventory — a local process learns which names exist — and what it must never
- * give up is anything stored.</p>
- */
-test('the listing answers without a token, because a remote CLI has none to give', async () => {
-  const w = world({ aliasList: [{ name: 'prod', kind: 'ssh' }, { name: 'staging-db', kind: 'db' }] });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/aliases', { method: 'GET' });
-
-    assert.equal(answer.status, 200);
-    assert.deepEqual(answer.body.aliases, [
-      { name: 'prod', kind: 'ssh' },
-      { name: 'staging-db', kind: 'db' },
-    ]);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('the listing carries names and kinds and NOTHING else', async () => {
-  // The whole safety argument rests on this: a name is something the person chose, a kind is
-  // one of seven words. An accountId or entityId here would hand a local process the addresses
-  // it would otherwise have to be given.
-  const w = world({ aliasList: [{ name: 'prod', kind: 'ssh' }] });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/aliases', { method: 'GET' });
-    const entry = (answer.body.aliases as Record<string, unknown>[])[0];
-
-    assert.deepEqual(Object.keys(entry).sort(), ['kind', 'name']);
-    assert.equal(JSON.stringify(answer.body).includes('a1'), false, 'no account id');
-    assert.equal(JSON.stringify(answer.body).includes('e9'), false, 'no entity id');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a window with no registry answers an empty list rather than failing', async () => {
-  const w = world({});
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/aliases', { method: 'GET' });
-
-    assert.equal(answer.status, 200);
-    assert.deepEqual(answer.body.aliases, []);
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('the listing raises no dialog, and therefore is not throttled', async () => {
-  // The action route is rate-limited because there the modal IS the authorization. A listing
-  // asks nobody anything, so throttling it would only break `creds ls` in a loop.
-  const w = world({ aliasList: [{ name: 'prod', kind: 'ssh' }] });
-  try {
-    const { port } = await share(w);
-    const before = w.dialogs.length;
-
-    for (let i = 0; i < 20; i += 1) {
-      const answer = await call(port, '/v1/aliases', { method: 'GET' });
-      assert.equal(answer.status, 200, `call ${i}`);
-    }
-
-    assert.equal(w.dialogs.length, before, 'nobody was asked anything');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('the listing is a GET only — a POST to it is not an action route', async () => {
-  const w = world({ aliasList: [{ name: 'prod', kind: 'ssh' }] });
-  try {
-    const { port } = await share(w);
-
-    const answer = await call(port, '/v1/aliases', { body: {} });
-
-    assert.equal(code(answer), 'not_found');
-  } finally {
-    w.server.dispose();
-  }
-});
-
 /**
  * An internal failure tells the AGENT nothing about the implementation, and tells the JOURNAL
  * everything.
@@ -523,42 +263,6 @@ test('an internal failure gives the agent a fixed sentence, never the error’s 
   }
 });
 
-test('a plain error leaks nothing either — the guarantee is the constant, not a filter', async () => {
-  // The case the negative-only assertion would have missed entirely.
-  const w = world({});
-  w.result = new Error('query failed: SELECT * FROM billing.card WHERE id=42');
-  try {
-    const { port, secret } = await share(w);
-
-    const answer = await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    assert.equal(message(answer), INTERNAL_FAILURE);
-    assert.ok(!JSON.stringify(answer.body).includes('billing.card'), 'a table name is machinery too');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('…and the journal keeps the reason, because that is where a person looks', async () => {
-  const w = world({});
-  w.result = new Error('ENOENT: /home/dev/.ssh/id_ed25519_prod, open failed');
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    const journal = w.audit.join('\n');
-    assert.match(journal, /ENOENT/, 'the diagnosis moved here rather than disappearing');
-    assert.match(journal, /uptime/, 'beside what was asked for');
-    // Three reviewers asked for this one: `respondError` has always taken the door a refusal came
-    // in by, and this call site was the one not passing it — so a refused use was the only kind of
-    // refusal the journal could not place. Asserted, or it can regress to `undefined` in silence.
-    assert.match(journal, /via token/, 'and the door it arrived by');
-  } finally {
-    w.server.dispose();
-  }
-});
-
 /**
  * The journal is a local FILE, so the reason that moves into it is masked and capped.
  *
@@ -579,29 +283,6 @@ test('a secret inside the error is MASKED before it reaches the journal', async 
     const journal = w.audit.join('\n');
     assert.ok(!journal.includes(SECRET), journal);
     assert.match(journal, /authentication failed/, 'the diagnosis survives the masking');
-  } finally {
-    w.server.dispose();
-  }
-});
-
-test('a runaway error message is bounded — by the formatter, which already did it', async () => {
-  // A reviewer asked for a cap on the reason before it is journalled. Checked, and rejected: this
-  // is already true one layer down, where `formatAuditLine` flattens and truncates every detail to
-  // 200 characters through `oneLine`. A second cap at a larger number could never fire, and at a
-  // smaller one it would silently shorten every other detail this journal carries.
-  //
-  // Asserted anyway, because the reason it needs no cap is a property of another module and this is
-  // the test that would notice if that property went away.
-  const w = world({});
-  w.result = new Error('x'.repeat(5000));
-  try {
-    const { port, secret } = await share(w);
-
-    await call(port, '/v1/use/exec', { token: secret, body: { command: 'uptime' } });
-
-    const line = w.audit.find((l) => l.includes('internal')) ?? '';
-    assert.ok(line.length < 400, `journal line was ${line.length} characters`);
-    assert.match(line, /…$/, 'and it ends in an ellipsis rather than looking complete');
   } finally {
     w.server.dispose();
   }

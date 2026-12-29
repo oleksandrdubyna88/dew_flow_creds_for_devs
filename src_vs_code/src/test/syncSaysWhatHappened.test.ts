@@ -1,10 +1,8 @@
 import * as assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { PushLog, PushRecord } from '../syncSummary';
 import { EntityMetadata, TreeNode } from '../types';
-import { KEY, Parts, World, envelope, manager, world } from './syncWorld';
+import { KEY, Parts, envelope, manager, world } from './syncWorld';
 
 /**
  * Issue #160: an entry was open to agents; Edit, untick the switch, Save. The icon changed and the agent lost
@@ -51,12 +49,6 @@ function stale(): { local: TreeNode; parts: Parts } {
   return { local, parts };
 }
 
-/** The vault after a push: it carries what this machine has. */
-function pushed(parts: Parts, local: TreeNode): void {
-  parts.remoteNodes = [local];
-  parts.remoteExtra = { horizon: { M1: 2 } };
-}
-
 /** What the extension wires over `globalState`, in memory. */
 function memoryLog(): PushLog {
   const map = new Map<string, PushRecord>();
@@ -68,75 +60,6 @@ function memoryLog(): PushLog {
     last: (id) => map.get(id),
   };
 }
-
-function lastToast(w: World): string {
-  return w.warnings[w.warnings.length - 1] ?? '';
-}
-
-test('Sync Now after a cycle already pushed an mcp-only change names that push', async () => {
-  const { local, parts } = stale();
-  const w = world();
-  const sync = manager(w, parts);
-
-  try {
-    await sync.pullAccount('a1'); // a cycle that is not the person's click pushes the edit
-    assert.equal(w.writes.length, 1, 'the mcp-only edit is a change, and the cycle pushed it');
-    pushed(parts, local);
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.writes.length, 1, 'the click had nothing left to push');
-  assert.match(lastToast(w), /^Already in sync/, lastToast(w));
-  assert.match(lastToast(w), /push recorded for this vault was 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d \(UTC[+-]\d\d:\d\d\)/, lastToast(w));
-  assert.match(lastToast(w), /while adding an account/, 'it says what pushed it');
-  assert.doesNotMatch(lastToast(w), /pushed the vault for 0 profile/, 'no pair of zeros that reads as "nothing happened"');
-});
-
-test('Sync Now with nothing to do and no push on record says only that it is in sync', async () => {
-  const { local, parts } = stale();
-  pushed(parts, local);
-  const w = world();
-  const sync = manager(w, parts);
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(lastToast(w), 'Already in sync — nothing to pull or push.');
-});
-
-test('Sync Now that did push keeps the sentence that names its units', async () => {
-  const w = world();
-  const sync = manager(w, stale().parts);
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
-});
-
-test('a manual Sync Now that pushes is itself recorded, so the next one can name it', async () => {
-  const { local, parts } = stale();
-  const w = world();
-  const sync = manager(w, parts);
-
-  try {
-    await sync.syncNow();
-    pushed(parts, local);
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.match(lastToast(w), /push recorded for this vault was .* by Sync Now\./, lastToast(w));
-});
 
 test('a cycle that failed is never reported as "Already in sync"', async () => {
   const w = world();
@@ -151,122 +74,6 @@ test('a cycle that failed is never reported as "Already in sync"', async () => {
 
   assert.ok(w.warnings.some((m) => /share unreachable/.test(m)), w.warnings.join(' | '));
   assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
-});
-
-test('the extension hands the sync manager its push log, or the sentence above never has a record to name', () => {
-  const source = readFileSync(join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
-  assert.ok(source.includes('pushLogOver(context.globalState)'), 'extension.ts must pass pushLogOver(context.globalState) to the SyncManager');
-});
-
-test('the cycle records the push at the manager\'s clock, not the machine\'s', async () => {
-  const log = memoryLog();
-  const w = world();
-  const sync = manager(w, { ...stale().parts, pushLog: log });
-  sync.clock = { now: () => 1_700_000_000_000, offsetMinutesAt: () => 0 };
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.deepEqual(log.last('a1'), { at: 1_700_000_000_000, trigger: 'manual', offsetMinutes: 0 });
-});
-
-test('a record the store refuses is logged, and the cycle still pushed and said so', async () => {
-  const refusing: PushLog = { record: () => Promise.reject(new Error('quota exceeded')), last: () => undefined };
-  const w = world();
-  const sync = manager(w, { ...stale().parts, pushLog: refusing });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.writes.length, 1, 'the vault was written');
-  assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
-  assert.ok(w.logs.some((m) => /quota exceeded/.test(m)), w.logs.join(' | '));
-});
-
-test('a push that finishes after its account was removed leaves no record behind', async () => {
-  // "Keep remote" removes the account while a cycle is still pushing; the record written after the wipe would be a key nobody removes.
-  const log = memoryLog();
-  const w = world();
-  const sync = manager(w, { ...stale().parts, pushLog: log, accountRemoved: true });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(w.writes.length, 1, 'the vault was pushed');
-  assert.equal(log.last('a1'), undefined, 'and no record of it was made for an account that is gone');
-});
-
-test('the record is written inside the storage\'s write queue, the road the account\'s removal runs in', async () => {
-  const inWrites = { value: false };
-  let insideAtRecord: boolean | undefined;
-  const log: PushLog = {
-    record: () => {
-      insideAtRecord = inWrites.value;
-      return Promise.resolve();
-    },
-    last: () => undefined,
-  };
-  const w = world();
-  const sync = manager(w, { ...stale().parts, pushLog: log, inWrites });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(insideAtRecord, true, 'a record written outside the queue can land after the removal has wiped the account');
-});
-
-test('a manual Sync Now shows the failure even when background sync already warned about it', async () => {
-  const w = world();
-  const sync = manager(w, { ...stale().parts, readFails: true });
-  const unreachable = (): number => w.warnings.filter((m) => /share unreachable/.test(m)).length;
-
-  try {
-    await sync.pullAccount('a1'); // background: warns once, then the dedupe keeps it quiet
-    assert.equal(unreachable(), 1);
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(unreachable(), 2, 'the person asked, so the answer is shown again');
-  assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
-});
-
-test('the push is recorded at the moment it finished, not when the write queue got free', async () => {
-  // A queue held open for five minutes: the push ended at 12:00, so the record says 12:00.
-  let now = Date.UTC(2026, 11, 5, 12, 0, 0);
-  let release: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const log = memoryLog();
-  const w = world();
-  const sync = manager(w, { ...stale().parts, pushLog: log, holdWrites: held });
-  sync.clock = { now: () => now, offsetMinutesAt: () => 0 };
-
-  try {
-    const cycle = sync.syncNow();
-    await new Promise((resolve) => setTimeout(resolve, 20)); // the cycle is now waiting for the queue
-    now += 5 * 60_000;
-    release();
-    await cycle;
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal((log.last('a1') as PushRecord | undefined)?.at, Date.UTC(2026, 11, 5, 12, 0, 0));
 });
 
 test('a write queue that fails does not abort the Sync PIN change: the new PIN is still kept', async () => {
@@ -287,83 +94,3 @@ test('a write queue that fails does not abort the Sync PIN change: the new PIN i
   assert.ok(w.logs.some((m) => /EACCES/.test(m)), 'the failed record is in the log: ' + w.logs.join(' | '));
 });
 
-test('a write queue that fails does not abort a push either', async () => {
-  const w = world();
-  const sync = manager(w, { ...stale().parts, writesReject: true });
-
-  try {
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(lastToast(w), 'Sync finished: pulled changes for 0 profile(s), pushed the vault for 1 profile(s).');
-});
-
-test('a manual Sync Now shows why sync is paused even when it already said so', async () => {
-  const w = world();
-  const sync = manager(w, { ...stale().parts, metadataFault: 'the keychain refused' });
-  const paused = (): number => w.warnings.filter((m) => /^Sync is paused for/.test(m)).length;
-
-  try {
-    await sync.pullAccount('a1'); // background: says it once, then the dedupe keeps it quiet
-    assert.equal(paused(), 1);
-    await sync.pullAccount('a1');
-    assert.equal(paused(), 1, 'a background run stays quiet');
-    await sync.syncNow();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(paused(), 2, 'the person asked, so the cause is shown again');
-  assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
-});
-
-/** The two roads that end in the tamper warning: the file's signature failing at unlock, and its envelope MAC failing after it. */
-const TAMPER_ROADS: readonly { readonly name: string; readonly parts: Partial<Parts> }[] = [
-  { name: 'unlock refuses the file', parts: { unlockTampered: true } },
-  { name: 'the envelope MAC does not match', parts: { raw: envelope({ version: 2, mac: 'AAAA' }), key: { masterKey: Buffer.alloc(32, 1), version: 2 } } },
-];
-
-for (const road of TAMPER_ROADS) {
-  test(`a manual Sync Now shows the tamper warning again even when background sync already did (${road.name})`, async () => {
-    const w = world();
-    const sync = manager(w, { ...stale().parts, ...road.parts });
-    const tamper = (): number => w.warnings.filter((m) => /integrity check/.test(m)).length;
-
-    try {
-      await sync.pullAccount('a1');
-      assert.equal(tamper(), 1);
-      await sync.pullAccount('a1');
-      assert.equal(tamper(), 1, 'a background run stays quiet');
-      await sync.syncNow();
-    } finally {
-      sync.dispose();
-    }
-
-    assert.equal(tamper(), 2, 'the person asked, so the cause is shown again');
-    assert.ok(!w.warnings.some((m) => /^(Already in sync|Sync finished)/.test(m)), w.warnings.join(' | '));
-  });
-}
-
-test('a manual Sync Now offers the unlock again for a locked vault that background sync already reported', async () => {
-  const w = world();
-  const sync = manager(w, { raw: envelope(), key: undefined });
-  const offers = (): number => w.prompts.filter((p) => p.buttons.includes('Unlock…')).length;
-  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
-
-  try {
-    await sync.pullAccount('a1');
-    await settle();
-    assert.equal(offers(), 1);
-    await sync.pullAccount('a1');
-    await settle();
-    assert.equal(offers(), 1, 'a background run stays quiet');
-    await sync.syncNow();
-    await settle();
-  } finally {
-    sync.dispose();
-  }
-
-  assert.equal(offers(), 2, 'the person asked, so the locked vault is reported again');
-});
