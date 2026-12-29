@@ -228,6 +228,38 @@ internal static class SessionRule
     internal static bool IsOlderThanGreet(string? message, JsonNode? start) =>
         message == ShapeBeforeGreet && start is JsonObject fields && FlagOf(fields, GreetKey) is true;
 
+    internal const string GreetSkippedKey = "greetSkipped";
+
+    internal const string GreetSkipped =
+        "That window's CredsForDevs is older than greet, so the new conversation got no first message, and Claude Code saves it only once the person sends one. Ask the person to type a message in Claude before leaving the session, and to update the CredsForDevs extension.";
+
+    /// <summary>
+    /// A successful answer of a call that was posted again without <c>greet</c>, with <see cref="GreetSkippedKey"/> added, so a client is told
+    /// the greeting it asked for was not sent; a refusal, or a body that is not an object, as it came.
+    /// </summary>
+    internal static string WithGreetSkipped(string answer)
+    {
+        if (Answer.IsRefusal(answer))
+        {
+            return answer;
+        }
+
+        try
+        {
+            return JsonNode.Parse(answer) is JsonObject body ? Added(body) : answer;
+        }
+        catch (JsonException)
+        {
+            return answer;
+        }
+    }
+
+    private static string Added(JsonObject body)
+    {
+        body[GreetSkippedKey] = GreetSkipped;
+        return body.ToJsonString();
+    }
+
     /// <summary>A copy of <c>start</c> without <c>greet</c>: what a window older than it is asked instead.</summary>
     internal static JsonObject WithoutGreet(JsonObject start)
     {

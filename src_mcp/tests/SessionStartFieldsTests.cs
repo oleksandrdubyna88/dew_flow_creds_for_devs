@@ -61,8 +61,8 @@ public sealed class SessionStartFieldsTests
         SessionRule.Normalised(Start($$"""{"program":"claude","sessionId":"{{Id}}","greet":false}"""))!.Select(p => p.Key).Should().Equal("program", "sessionId");
     }
 
-    private static BrokerReply Refused(string message) =>
-        new(400, new JsonObject { ["error"] = new JsonObject { ["code"] = "invalid_request", ["message"] = message } }.ToJsonString());
+    private static BrokerReply Refused(string message, int status = 400, string code = "invalid_request") =>
+        new(status, new JsonObject { ["error"] = new JsonObject { ["code"] = code, ["message"] = message } }.ToJsonString());
 
     private const string ShapeOf129 = "start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.";
 
@@ -75,9 +75,23 @@ public sealed class SessionStartFieldsTests
         UseTools.StartWithoutGreet(Refused(ShapeOf129), Start($$"""{"program":"claude","sessionId":"{{Id}}"}""")).Should().BeNull("no greet was sent");
         UseTools.StartWithoutGreet(Refused(SessionRule.GrantNotAllowed), greeted).Should().BeNull("a refusal after the dialog is never asked again");
         UseTools.StartWithoutGreet(Refused(SessionRule.StartBadShape), greeted).Should().BeNull("a window that knows greet refused something else");
+        UseTools.StartWithoutGreet(Refused(ShapeOf129, 500, "internal"), greeted).Should().BeNull("only the 400 of validate is before any dialog");
+        UseTools.StartWithoutGreet(Refused(ShapeOf129, 400, "denied"), greeted).Should().BeNull();
         UseTools.StartWithoutGreet(new BrokerReply(200, ShapeOf129), greeted).Should().BeNull();
         UseTools.StartWithoutGreet(null, greeted).Should().BeNull();
         greeted!.AsObject().ContainsKey("greet").Should().BeTrue("the caller's start is not changed");
+    }
+
+    [Fact]
+    public void A_session_opened_without_the_greeting_says_so_and_a_refusal_stays_as_it_came()
+    {
+        var opened = SessionRule.WithGreetSkipped("""{"opened":true,"session":"work"}""");
+
+        using var doc = JsonDocument.Parse(opened);
+        doc.RootElement.GetProperty("session").GetString().Should().Be("work");
+        doc.RootElement.GetProperty(SessionRule.GreetSkippedKey).GetString().Should().Be(SessionRule.GreetSkipped);
+        const string refusal = """{"error":"x","hint":"y"}""";
+        SessionRule.WithGreetSkipped(refusal).Should().Be(refusal);
     }
 
     [Fact]
