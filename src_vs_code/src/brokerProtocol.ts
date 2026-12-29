@@ -193,7 +193,7 @@ export interface TerminalResponseBody {
   session?: string;
   sessionMode?: 'create-or-attach' | 'attach-only';
   /** What a new session was told to run, as the window checked it (`program`, and each other field that was sent, the ids in lower case): the echo that `creds-mcp` compares. */
-  start?: { program: 'claude'; resume?: string; folder?: string; name?: string; sessionId?: string; resumeIfSaved?: true };
+  start?: { program: 'claude'; resume?: string; folder?: string; name?: string; sessionId?: string; resumeIfSaved?: true; greet?: true };
   reused?: boolean;
   terminal?: string;
   window?: TerminalWindow;

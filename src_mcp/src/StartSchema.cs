@@ -55,6 +55,7 @@ internal static class StartSchema
         "name" => Text("The name Claude Code shows for the conversation (--name); allowed with resume.", $"^[A-Za-z0-9_][A-Za-z0-9_-]{{0,{SessionRule.NameMax - 1}}}$"),
         "sessionId" => Text("The id a new conversation gets (--session-id); not together with resume.", IdPattern),
         "resumeIfSaved" => new() { ["type"] = "boolean", ["description"] = "With sessionId: resume that conversation when it was saved, else start a new one with that id." },
+        "greet" => new() { ["type"] = "boolean", ["description"] = "With sessionId: a NEW conversation is started with the fixed first message Hello, so Claude Code saves it once it has read that message; a resumed one never gets it." },
         _ => throw new InvalidOperationException($"The schema of start has no words for the field {key}."),
     };
 

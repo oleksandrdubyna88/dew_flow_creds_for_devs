@@ -29,7 +29,7 @@ import { E3_INHERITED_DROP, envWithout, hasAgentSocket, sshSpawnLaunch } from '.
 import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
-import { SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
+import { SESSION_GREETING, SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
 import { END_SESSION_TIMEOUT_MS, endSessionAnswer, endSessionCommand, endSessionNameOf, endSessionSummary } from './sshEndSession';
 import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
 import { WslRelayManager } from './wslRelayManager';
@@ -616,11 +616,15 @@ function sessionSummary(request: SessionRequest): string {
   return request.start === undefined ? head : `${head}; a new session starts Claude Code${startDetail(request.start)}; an existing session is only attached`;
 }
 
-/** The id and the folder of a start, in the words of the consent text: ` resuming "<id>" in "<folder>"`, each only when it was sent. Both are of the checked alphabet. */
+/**
+ * The id, the folder and the first message of a start, in the words of the consent text: ` resuming "<id>" in "<folder>" with the first message
+ * "Hello" if the conversation is new`, each only when it was sent. The id and the folder are of the checked alphabet; the message is a constant.
+ */
 function startDetail(start: SessionStart): string {
   const resume = start.resume === undefined ? '' : ` resuming "${start.resume}"`;
   const folder = start.folder === undefined ? '' : ` in "${start.folder}"`;
-  return `${resume}${folder}`;
+  const greet = start.greet === true ? ` with the first message "${SESSION_GREETING}" if the conversation is new` : '';
+  return `${resume}${folder}${greet}`;
 }
 
 /**

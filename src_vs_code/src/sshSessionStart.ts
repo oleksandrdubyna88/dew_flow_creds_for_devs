@@ -34,7 +34,8 @@ export function isSessionName(value: unknown): value is string {
 
 /**
  * What a new session runs, checked: the program, and optionally the id to resume or the id to start with (both lower case), the folder to
- * start in and the name Claude shows. `resumeIfSaved` (with `sessionId` only) resumes that conversation when it was saved.
+ * start in and the name Claude shows. `resumeIfSaved` (with `sessionId` only) resumes that conversation when it was saved. `greet` (with
+ * `sessionId` only) gives a NEW conversation the fixed first message `SESSION_GREETING`, so Claude Code saves it at once.
  */
 export interface SessionStart {
   readonly program: typeof SESSION_START_PROGRAM;
@@ -43,11 +44,18 @@ export interface SessionStart {
   readonly name?: string;
   readonly sessionId?: string;
   readonly resumeIfSaved?: true;
+  readonly greet?: true;
 }
+
+/**
+ * The first message of a new conversation started with `greet`. A constant of letters, never the caller's text: it needs no quoting in any
+ * login shell, and Claude Code saves a conversation only once it has a message, so `--resume` finds it even when nobody typed.
+ */
+export const SESSION_GREETING = 'Hello';
 
 export const SESSION_START_NEEDS_SESSION_SENTENCE = 'start needs session.';
 export const SESSION_START_ATTACH_ONLY_SENTENCE = 'start cannot be used with sessionMode "attach-only": a reconnect never starts anything.';
-export const SESSION_START_BAD_SHAPE_SENTENCE = 'start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.';
+export const SESSION_START_BAD_SHAPE_SENTENCE = 'start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved and greet only.';
 export const SESSION_START_BAD_PROGRAM_SENTENCE = 'start.program must be "claude".';
 export const SESSION_START_BAD_RESUME_SENTENCE = 'start.resume must be a session id: 8-4-4-4-12 hexadecimal digits.';
 export const SESSION_START_BAD_FOLDER_SENTENCE =
@@ -58,8 +66,10 @@ export const SESSION_START_BAD_SESSION_ID_SENTENCE = 'start.sessionId must be a 
 export const SESSION_START_BAD_RESUME_IF_SAVED_SENTENCE = 'start.resumeIfSaved must be true or false.';
 export const SESSION_START_RESUME_IF_SAVED_NEEDS_ID_SENTENCE = 'start.resumeIfSaved needs start.sessionId.';
 export const SESSION_START_BOTH_IDS_SENTENCE = 'start takes resume or sessionId, not both.';
+export const SESSION_START_BAD_GREET_SENTENCE = 'start.greet must be true or false.';
+export const SESSION_START_GREET_NEEDS_ID_SENTENCE = 'start.greet needs start.sessionId.';
 
-const FIELDS: ReadonlySet<string> = new Set(['program', 'resume', 'folder', 'name', 'sessionId', 'resumeIfSaved']);
+const FIELDS: ReadonlySet<string> = new Set(['program', 'resume', 'folder', 'name', 'sessionId', 'resumeIfSaved', 'greet']);
 const ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const LOWER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FOLDER = /^\/[A-Za-z0-9 ._+@/-]{0,1023}$/;
@@ -98,7 +108,7 @@ function sentRefusal(fields: Fields, key: string, passes: (value: unknown) => bo
 /**
  * The sentence that refuses the `start` of a call, or `undefined` when it may be sent. `start` is any JSON value; `undefined` is
  * "not sent". Judged in this order: a session to start in, a mode that starts, the shape, the program, the id to resume, the folder,
- * the name, the id to start with, `resumeIfSaved`, and the fields against each other.
+ * the name, the id to start with, `resumeIfSaved`, `greet`, and the fields against each other.
  */
 export function startRefusal(session: unknown, sessionMode: unknown, start: unknown): string | undefined {
   if (start === undefined) {
@@ -115,6 +125,7 @@ function fieldsRefusal(fields: Fields, anId: (value: unknown) => boolean): strin
     ['name', isSessionName, SESSION_START_BAD_NAME_SENTENCE],
     ['sessionId', anId, SESSION_START_BAD_SESSION_ID_SENTENCE],
     ['resumeIfSaved', isFlag, SESSION_START_BAD_RESUME_IF_SAVED_SENTENCE],
+    ['greet', isFlag, SESSION_START_BAD_GREET_SENTENCE],
   ];
   const own = rules.map(([key, passes, sentence]) => sentRefusal(fields, key, passes, sentence)).find((said) => said !== undefined);
   return programRefusal(fields) ?? own ?? togetherRefusal(fields);
@@ -124,8 +135,12 @@ function togetherRefusal(fields: Fields): string | undefined {
   if (fields.resumeIfSaved === true && !has(fields, 'sessionId')) {
     return SESSION_START_RESUME_IF_SAVED_NEEDS_ID_SENTENCE;
   }
-  return bothIdsRefusal(fields);
+  return greetRefusal(fields) ?? bothIdsRefusal(fields);
 }
+
+/** `greet` gives a NEW conversation its first message, so it needs the id of one: never with `resume` alone or with no id. */
+const greetRefusal = (fields: Fields): string | undefined =>
+  fields.greet === true && !has(fields, 'sessionId') ? SESSION_START_GREET_NEEDS_ID_SENTENCE : undefined;
 
 const bothIdsRefusal = (fields: Fields): string | undefined =>
   has(fields, 'resume') && has(fields, 'sessionId') ? SESSION_START_BOTH_IDS_SENTENCE : undefined;
@@ -140,13 +155,14 @@ const lower = (text: string): string => text.toLowerCase();
 
 /**
  * The checked `start` of a call that `startRefusal` passed: the ids in lower case, a field that was not sent left out, and
- * `resumeIfSaved` only when it is true. `undefined` for no start.
+ * `resumeIfSaved` and `greet` only when they are true. `undefined` for no start.
  */
 export function startOf(start: unknown): SessionStart | undefined {
   if (!isObject(start)) {
     return undefined;
   }
   const flag = start.resumeIfSaved === true ? { resumeIfSaved: true as const } : {};
+  const greet = start.greet === true ? { greet: true as const } : {};
   return {
     program: SESSION_START_PROGRAM,
     ...sent(start, 'resume', lower),
@@ -154,13 +170,17 @@ export function startOf(start: unknown): SessionStart | undefined {
     ...sent(start, 'name'),
     ...sent(start, 'sessionId', lower),
     ...flag,
+    ...greet,
   };
 }
 
 /** True for a start that is already the checked kind: known fields only, the ids in lower case, no `false` flag. A hand-built one is not. */
 export function isSessionStart(value: unknown): value is SessionStart {
-  return isObject(value) && shapeRefusal(value) === undefined && fieldsRefusal(value, isLowerId) === undefined && value.resumeIfSaved !== false;
+  return isObject(value) && hasNoFalseFlag(value) && shapeRefusal(value) === undefined && fieldsRefusal(value, isLowerId) === undefined;
 }
+
+/** A checked start keeps a flag only when it is true: a `false` one is a hand-built start. */
+const hasNoFalseFlag = (fields: Fields): boolean => fields.resumeIfSaved !== false && fields.greet !== false;
 
 /** ` <flag> <value>` for a value that is there, else nothing. */
 const option = (flag: string, value: string | undefined): string => (value === undefined ? '' : ` ${flag} ${value}`);
@@ -169,13 +189,17 @@ const option = (flag: string, value: string | undefined): string => (value === u
  * The line the login shell runs. With `resumeIfSaved` it has two commands: Claude Code ends with an error for an id it never saved
  * ("No conversation found"), and then starts a new conversation with that id. For a saved id `--session-id` is refused ("already in
  * use"), so the second command can neither overwrite nor fork one. `||` is read by sh, bash, zsh, fish and csh.
+ *
+ * <p>With `greet` the fixed word `SESSION_GREETING` is the last word of the `--session-id` command only: a NEW conversation gets it as its
+ * first message (Claude Code's positional prompt). The `--resume` command never gets it, and `greet` is refused without `sessionId`.</p>
  */
 function claudeLine(start: SessionStart): string {
   const named = option('--name', start.name);
+  const greeting = start.greet === true ? ` ${SESSION_GREETING}` : '';
   if (start.resumeIfSaved === true) {
-    return `${start.program} --resume ${start.sessionId}${named} || exec ${start.program} --session-id ${start.sessionId}${named}`;
+    return `${start.program} --resume ${start.sessionId}${named} || exec ${start.program} --session-id ${start.sessionId}${named}${greeting}`;
   }
-  return `exec ${start.program}${option('--resume', start.resume)}${option('--session-id', start.sessionId)}${named}`;
+  return `exec ${start.program}${option('--resume', start.resume)}${option('--session-id', start.sessionId)}${named}${greeting}`;
 }
 
 /** The words after the session name of a new session's command: ` -c '<folder>'`, then ` -- ` and the login shell that runs claude. */
