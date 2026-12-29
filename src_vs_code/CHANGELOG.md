@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.31.0] — 2026-12-29 — Added — an agent can put an image on a server; Fixed — creds:// references with two accounts of one email
+
+An agent can now store one image on the server of an SSH entry, so that a program in a tmux session there can open it. You allow it in a dialog, for
+one image or for the images of that session. It needs `creds-mcp` 0.16.0 or later. A `creds://` reference is now looked up in every account that
+uses its email, and is refused when it fits more than one entry.
+
 ### Added — an agent can put an image on a server, for a session that runs there
 
 - **`creds_put_image`.** Stores one image (PNG, JPEG, GIF or WebP, at most 3 MiB) on the host of an SSH entry and answers its path, so that a
