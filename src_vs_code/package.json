@@ -2,7 +2,7 @@
   "name": "creds-for-devs",
   "displayName": "CredsForDevs",
   "description": "Your coding agent can run the migration — and can never be handed the password. SSH hosts, keys, databases, VPNs, secrets and config files in VS Code, with optional end-to-end encrypted team sync.",
-  "version": "1.29.0",
+  "version": "1.30.0",
   "publisher": "remsoftdev",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -93,7 +93,8 @@
     "typescript-eslint": "^8.72.1"
   },
   "overrides": {
-    "minimatch": "^11.0.5"
+    "minimatch": "^11.0.10",
+    "glob": "^14.0.7"
   },
   "contributes": {
     "configuration": {

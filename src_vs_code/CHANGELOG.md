@@ -13,12 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vault's data at once. Now one window at a time may clear an old lock, and it checks again that the lock is old before it does.
 - **On Windows, a lock that another program has open for a moment** (a virus scanner) is tried again for a moment before the action fails.
 
+## [1.30.0] — 2026-12-29 — Added — an agent can start a new Claude Code conversation with the first message Hello, so the conversation is saved and can be resumed later
+
 ### Added — `start.greet`: a new conversation gets a first message, so it is saved without typing
+
+Claude Code keeps a conversation only after it has received a message. Before this release, a session that an agent started in a
+tmux window and that nobody typed into was not kept, so a later "resume this conversation" found nothing. Now the agent can ask for
+the word `Hello` to be sent as the first message when the conversation is created; Claude Code then keeps it, and resuming it later
+works. The word is always exactly `Hello`, the agent cannot change it, and the dialog that asks for your consent shows it.
 
 - **`start` takes `greet: true`** (with `sessionId` only). A NEW conversation started with `--session-id` gets the fixed first message `Hello`;
   Claude Code saves the conversation once it has read that message, so a later `--resume` of that id finds it even when nobody typed in the
   session. The answer confirms the launch, not that Claude read the message. The `--resume` command never
   gets it, the word is a constant (no text of the caller reaches the command), and the consent dialog names it. Needs `creds-mcp` 0.15.0.
+
+## [1.29.0] — 2026-12-29 — Added — `start` names and resumes a conversation; `creds_end_session`; Fixed — a session started with `start` finds `claude`; an update replaces a running program; Changed — the title of a session terminal
 
 ### Fixed — a session started with `start` finds `claude`; an update replaces a running program
 
