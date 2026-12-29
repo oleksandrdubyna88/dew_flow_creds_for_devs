@@ -6,6 +6,7 @@ import { CALLER_DISCLAIMER, CallerLabel, callerLine } from './brokerCaller';
 import type { ConsentOutcome } from './brokerMcpDoor';
 import { describeLimits, grantLimits } from './grantLimits';
 import { Grant, GrantRegistry, GrantScope } from './grantRegistry';
+import type { WiderAllow } from './imageGrants';
 import { ASK_WINDOW_MS } from './mcpConsentPolicy';
 import { localRequestTimeLine } from './requestTime';
 import { ABANDONED, SharedPrompts } from './sharedPrompt';
@@ -82,10 +83,11 @@ export function coverageOf(scope: GrantScope, remembers: boolean): ConsentCovera
  * <p>The stamp must never be wider than the sentence the person read. A dialog that said *this call
  * only* writes nothing whatever the entry's policy says at the click — the policy can turn to
  * `every12h` while the modal is open, and the write re-reads it. A call that raised no dialog
- * (`asked` false) writes nothing either, so a quiet call cannot slide the window forward.</p>
+ * (`asked` false) writes nothing either, so a quiet call cannot slide the window forward. And a person
+ * who chose the narrower button of the question (`wider`) chose it instead of the entry's window.</p>
  */
 export function opensWindow(question: ConsentQuestion, asked: boolean): boolean {
-  return asked && question.coverage === 'every12h';
+  return asked && question.coverage === 'every12h' && question.wider?.chosen !== true;
 }
 
 /** One consent question, as the broker asks it. */
@@ -107,7 +109,30 @@ export interface ConsentQuestion {
   readonly coverage: ConsentCoverage;
   /** Where a bridged call runs when its action decides it per entry (`UseAction.bridgedSite`: a stored command or script, S4); else the action's fixed site. */
   readonly site?: RunSite;
+  /** A second way to allow, with its own button and sentence (`imageGrants.ts`). The gate marks the click; the broker keeps it behind the launch gate. */
+  readonly wider?: WiderAllow;
 }
+
+/** Whether this click is the question's own wider button. */
+const isWider = (question: ConsentQuestion, choice: string | undefined): boolean => choice !== undefined && choice === question.wider?.button;
+
+/** Whether this is a click that allows the call: Allow, or the question's own wider button. */
+const allows = (question: ConsentQuestion, choice: string | undefined): boolean => choice === 'Allow' || isWider(question, choice);
+
+/** The wider button's own sentence, after the one that says what a plain Allow covers. */
+const widerTail = (question: ConsentQuestion): string => question.wider?.tail ?? '';
+
+/** Mark the wider button as the one clicked, when it was; what the journal says of the click. */
+function markChoice(question: ConsentQuestion, choice: string | undefined): string {
+  if (question.wider === undefined || !isWider(question, choice)) {
+    return 'first use consented';
+  }
+  question.wider.chosen = true;
+  return `first use consented: "${question.wider.button}"`;
+}
+
+/** Keep what the wider button promised, when that was the click. Called behind the launch gate, never from the dialog. */
+export const keepWider = (question: ConsentQuestion): void => question.wider?.keep();
 
 /** Whether the question's call may prompt again, read now. A flag that cannot be read keeps nothing: the place is not held on a guess. */
 function followsUp(question: ConsentQuestion): boolean {
@@ -155,7 +180,7 @@ function choiceOf(end: DialogEnd): string | undefined {
 
 /** Whether an Allow keeps the place: the person Allowed, and the call may put a prompt of its own on screen next. */
 function keepsPlace(question: ConsentQuestion, end: DialogEnd): boolean {
-  return choiceOf(end) === 'Allow' && followsUp(question);
+  return allows(question, choiceOf(end)) && followsUp(question);
 }
 
 /** The notice a person sees when they click a dialog whose call had already ended: said once, in words, because the click did nothing. */
@@ -238,7 +263,7 @@ export class ConsentGate {
    */
   private shown(question: ConsentQuestion): Promise<DialogEnd> {
     // The executor runs synchronously, so a modal that throws before it opens becomes the rejection the handler below reads as a failed end.
-    return new Promise<string | undefined>((resolve) => resolve(vscode.window.showWarningMessage(this.wording(question), { modal: true }, ...consentButtons(question.grant.bridge !== undefined)))).then(
+    return new Promise<string | undefined>((resolve) => resolve(vscode.window.showWarningMessage(this.wording(question), { modal: true }, ...consentButtons(question.grant.bridge !== undefined, question.wider?.button)))).then(
       (choice): DialogEnd => ({ kind: 'answered', choice }),
       (error: unknown): DialogEnd => ({ kind: 'failed', error }),
     );
@@ -259,18 +284,19 @@ export class ConsentGate {
    */
   private apply(question: ConsentQuestion, end: DialogEnd): ConsentOutcome {
     const choice = choiceOf(end);
-    if (choice !== 'Allow' && choice !== 'Deny') {
+    const allowed = allows(question, choice);
+    if (!allowed && choice !== 'Deny') {
       return 'dismissed';
     }
     // Agent traffic after this deliberately does NOT postpone auto-lock: a long unattended run is
     // exactly what the idle window exists to catch.
     this.deps.onUserPresent();
-    return choice === 'Allow' ? this.allow(question) : this.deny(question);
+    return allowed ? this.allow(question, markChoice(question, choice)) : this.deny(question);
   }
 
-  private allow(question: ConsentQuestion): 'allowed' {
+  private allow(question: ConsentQuestion, detail: string): 'allowed' {
     this.deps.grants.allow(question.grant.secret);
-    this.line(question, 'ALLOWED', 'first use consented');
+    this.line(question, 'ALLOWED', detail);
     return 'allowed';
   }
 
@@ -286,7 +312,7 @@ export class ConsentGate {
    */
   private ignored(question: ConsentQuestion, end: DialogEnd): void {
     const choice = choiceOf(end);
-    if (choice === 'Allow' || choice === 'Deny') {
+    if (choice === 'Deny' || allows(question, choice)) {
       this.line(question, 'ignored', `"${choice}" answered after its call had ended; the answer changed nothing`);
       void vscode.window.showInformationMessage(LATE_ANSWER_NOTICE);
     }
@@ -324,6 +350,7 @@ export class ConsentGate {
       `"${shownName(grant)}" using its stored credential.\n${localRequestTimeLine(new Date())}${bridgeLine(question)}\n\n${summary}\n\n` +
       `${CALLER_DISCLAIMER}\n\n` +
       this.coverageTail(question) +
+      widerTail(question) +
       'Each call is logged in the "CredsForDevs: Agent Access" output panel.'
     );
   }

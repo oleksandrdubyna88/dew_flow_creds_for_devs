@@ -26,9 +26,13 @@ internal sealed class StubBroker : IAsyncDisposable
     private readonly TaskCompletionSource _postArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _postClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _accepting;
+    private readonly Func<string, string, (int Status, string Body)?>? _script;
 
-    internal StubBroker()
+    /// <param name="script">How the window answers instead: by the request's method and path ("GET /v1/health") and its body.
+    /// Null for a request cuts its connection without an answer.</param>
+    internal StubBroker(Func<string, string, (int Status, string Body)?>? script = null)
     {
+        _script = script;
         _listener.Start();
         _accepting = AcceptAsync();
     }
@@ -87,6 +91,11 @@ internal sealed class StubBroker : IAsyncDisposable
         {
             var stream = client.GetStream();
             var head = await ReadHeadAsync(stream);
+            if (_script is not null)
+            {
+                await AnswerScriptAsync(stream, head, _script);
+                return;
+            }
             if (head.StartsWith("GET ", StringComparison.Ordinal))
             {
                 await AnswerHealthAsync(stream);
@@ -96,6 +105,16 @@ internal sealed class StubBroker : IAsyncDisposable
             _postArrived.TrySetResult();
             await HoldUntilClosedAsync(stream);
             _postClosed.TrySetResult();
+        }
+    }
+
+    private static async Task AnswerScriptAsync(NetworkStream stream, string head, Func<string, string, (int Status, string Body)?> script)
+    {
+        var body = new byte[ContentLength(head)];
+        await stream.ReadExactlyAsync(body);
+        if (script(string.Join(' ', head.Split(' ').Take(2)), Encoding.UTF8.GetString(body)) is { } answer)
+        {
+            await AnswerAsync(stream, answer.Status, answer.Body);
         }
     }
 
@@ -131,10 +150,13 @@ internal sealed class StubBroker : IAsyncDisposable
         }
     }
 
-    private static async Task AnswerHealthAsync(NetworkStream stream)
+    internal static string HealthBody => $$"""{"ok":true,"service":"{{BrokerContract.Current.Service}}"}""";
+
+    private static Task AnswerHealthAsync(NetworkStream stream) => AnswerAsync(stream, 200, HealthBody);
+
+    private static async Task AnswerAsync(NetworkStream stream, int status, string body)
     {
-        var body = $$"""{"ok":true,"service":"{{BrokerContract.Current.Service}}"}""";
-        var reply = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}";
+        var reply = $"HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}";
         await stream.WriteAsync(Encoding.UTF8.GetBytes(reply));
     }
 

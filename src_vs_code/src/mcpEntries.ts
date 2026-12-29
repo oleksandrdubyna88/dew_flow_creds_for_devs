@@ -473,6 +473,7 @@ const KNOWN_USE_ACTIONS = new Set([
   'exec',
   'terminal',
   'endSession',
+  'putImage',
   'query',
   'run',
   'exportEnv',

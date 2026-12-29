@@ -75,7 +75,7 @@ cd deploy && cp .env.example .env && $EDITOR .env && docker compose up -d
 | Path | Role |
 |------|------|
 | `src_vs_code/src/` | Extension logic. Every module that needs a unit test imports **no** `vscode` |
-| `src_vs_code/src/test/` | `node:test` suites — run directly against compiled `out/`, no VS Code harness |
+| `src_vs_code/src/test/` | `node:test` suites — run directly against compiled `out/`, no VS Code harness; the one exception is `src/test/host/`, the real-editor scenarios `scripts/run-host.cjs` runs inside a real VS Code before a release |
 | `src_minimalapi_server/src/` | `Program.cs` (pipeline + endpoints), `VaultStore`, `TokenIdentity`, `Models` |
 | `src_minimalapi_server/tests/` | xUnit v3 on Microsoft Testing Platform, in-process via `WebApplicationFactory` |
 | `deploy/` | The one-command Docker stack: app + nginx + certbot, and the operator scripts |
@@ -96,6 +96,19 @@ the workflows, and because "merged" reads like "shipped" until you check.
 
 All four are `.github/workflows/release.yml`, triggered on `tags:`.
 
+**The CI of an ordinary pull request runs no product test suite; a release runs every suite CI runs, and publishes no release until they pass (#501).**
+In the three product CI workflows (`ci · extension`, `ci · server`, `ci · clients`), an ordinary pull request and a push to `main` get the
+FAST checks: format, build with every warning an error, typecheck, lint, package. Each of them runs only when its paths changed, so a
+change to documentation alone gets none of them. Beside them, CodeQL, actionlint and the repository checks of `docs · plans` (with the
+release gate's own test) run on every pull request. Those workflows run FULL (every suite they hold) on a release-please pull request, on
+a manual run, at the tag (`release.yml`'s `suites-extension`, `suites-server` and `suites-clients`), and in the nightly: `nightly.yml`
+runs them on `main` once a day while anything merged is not yet released (not again on a commit that already passed, #511), and keeps one
+issue labelled `nightly-full-run` open while they fail. Every job that makes a release visible waits for the three suites; `server-image`
+pushes the two platform images by DIGEST before that, untagged, and `server-manifest` tags them only after the suites passed. The first
+job of `release.yml`, `manual-ref`, refuses a manual run on a `server-v*`, `cli-v*` or `mcp-v*` tag, and a manual run of `server` from any
+ref but `main`, before anything is built (#507). `npm run itest:server` needs a server started by hand, runs in no workflow, and stays a
+manual check. Local test runs before a pull request are as the Definition of Done says.
+
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call
 `sign-windows.yml` of `dew_flow_release_signing` (pinned by commit, `v1.1.0`) after the build legs and before the
@@ -114,9 +127,10 @@ nothing about the project's own version, so bumping one and not the other instal
 silently wrong; it drifted for fourteen releases, 0.98.0 against a shipped 1.7.0. No test checks this, so
 check both files by hand.
 
-**A push to `main` publishes nothing deployable.** `ci · server` green triggers `docker image`,
-which pushes `edge` and `sha-<commit>` — useful for a probe, but the deploy takes a **version**,
-so those tags never reach the host on their own.
+**A push to `main` publishes nothing.** `ci · server` green triggers `docker image`, which builds and smokes the image and
+pushes nothing. The previews `edge` and `sha-<commit>` are published by the nightly, after every suite passed on that commit, so
+`edge` moves once a day at most, or when a person runs the nightly by hand (#507) — useful for a probe, but the deploy takes a **version**, so those tags never reach the
+host on their own.
 
 **Deploying is a separate, manual step:** the `rsd server deploy` workflow (`workflow_dispatch`)
 takes a version — or `rollback` — and runs `deploy/update.sh` on the host, which rewrites

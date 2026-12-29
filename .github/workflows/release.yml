@@ -40,10 +40,85 @@ permissions:
   contents: read
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # A MANUAL RUN DOES NOT PUBLISH A TAG AGAIN, AND PUBLISHES THE SERVER FROM `main` ONLY (owner 2026-12-29, #507).
+  #
+  # Without this, for the server, the cli and the mcp: a dispatch on one of their TAGS passes every ref guard below and publishes that tag
+  # again (`:latest`, the assets of its GitHub release), and a dispatch of `server` on any BRANCH pushes that branch's image as
+  # `:manual-<date>`. A dispatch of `cli` or `mcp` on a branch builds artifacts of the run and publishes nothing, so it stays allowed.
+  # THE EXTENSION IS NOT DECIDED HERE: its jobs carry their own guards, and what a dispatch may do on its tags is #500's.
+  #
+  # Every job of those three, and every suite, needs this one, itself or through the jobs it needs, and none has a status function in its
+  # `if:`: a refusal stops them before anything is built. No `if:` here, ever: a skipped job skips everything behind it, and a pushed tag
+  # would release nothing. scripts/release-gate.test.mjs checks the shape and runs this script.
+  # The limit: GitHub runs the workflow file OF THE CHOSEN REF, so a tag or a branch older than this job does not have it.
+  manual-ref:
+    name: a manual run may publish from here
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Refuse a manual run that would publish from the wrong ref
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          refuse() {
+            echo "::error title=release refused::$1 Nothing was published. Run it from main; to repair a tag's release, use Re-run failed jobs on that tag's own run."
+            exit 1
+          }
+          if [ "$EVENT $REF" = "workflow_dispatch refs/heads/main" ]; then echo "a manual run from main"; exit 0; fi
+          # From here without case: `startsWith` and `==` in the `if:` of the jobs below ignore it, so `CLI-v1.2.3` is a cli tag to them.
+          shopt -s nocasematch
+          case "$EVENT $REF" in
+            "push refs/tags/"*) echo "a pushed tag: $REF"; exit 0 ;;
+            "workflow_dispatch refs/tags/extension-v"*) ;;
+            "workflow_dispatch refs/tags/"*) refuse "A manual run on $REF would publish that release again." ;;
+            "workflow_dispatch "*) ;;
+            *) refuse "The event $EVENT on $REF is not one a release knows." ;;
+          esac
+          if [[ $TARGET == server ]]; then refuse "The server image is published by hand from main only, and this run is on $REF."; fi
+          echo "a manual run of $TARGET on $REF: this workflow publishes nothing of the server, the cli or the mcp from it"
+
+  # ---------------------------------------------------------------------------
+  # EVERY SUITE, AT THE TAG, BEFORE ANYTHING IS PUBLISHED (owner 2026-12-29, #501; as coai #1178).
+  #
+  # Pull requests run no test suites; the full suites run before a store release. These three jobs run the three CI files whole
+  # (FULL: `inputs.full` defaults to true in a call) on the exact commit the tag names, in the tag's context, in PARALLEL with the
+  # build legs, so a release takes no longer. Every job that makes something VISIBLE waits for all three: `server-manifest` (the
+  # ghcr :version and :latest tags), `server-release`, `cli-release`, `mcp-release` (the GitHub releases), `extension-marketplace`
+  # (the Marketplace) and `extension-release`. None of them has a status function in its `if:`, so GitHub's implicit success()
+  # skips each one when a suite failed or was cancelled. A flaky suite: "Re-run failed jobs" re-runs it and whatever was skipped
+  # behind it. A real failure: the tag is burned; fix the cause or remove the change, and cut a new version.
+  # No `if:` and no `with:` here, ever: scripts/release-gate.test.mjs checks it. All three run on every tag, whichever product it
+  # names: the four products are built from the one commit.
+  suites-extension:
+    name: suites · extension
+    needs: manual-ref
+    uses: ./.github/workflows/ci-extension.yml
+    permissions:
+      contents: read
+
+  suites-server:
+    name: suites · server
+    needs: manual-ref
+    uses: ./.github/workflows/ci-server.yml
+    permissions:
+      contents: read
+
+  suites-clients:
+    name: suites · clients
+    needs: manual-ref
+    uses: ./.github/workflows/ci-clients.yml
+    permissions:
+      contents: read
+
   # Native AOT does not cross-compile under qemu, so each architecture builds on a
   # runner of that architecture and a manifest job stitches the two digests together.
   server-image:
     name: server image (${{ matrix.arch }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/server-v') || inputs.target == 'server'
     strategy:
       matrix:
@@ -99,7 +174,7 @@ jobs:
 
   server-manifest:
     name: publish server manifest
-    needs: server-image
+    needs: [server-image, suites-extension, suites-server, suites-clients]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -130,6 +205,7 @@ jobs:
   # Each builds on a machine of its own kind — AOT links with the host toolchain.
   server-binaries:
     name: server binary (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/server-v')
     strategy:
       fail-fast: false
@@ -226,7 +302,7 @@ jobs:
   # server-v0.8.0 and cli-v0.2.0 did exactly that.
   server-release:
     name: publish server release
-    needs: server-binaries
+    needs: [server-binaries, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/server-v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -317,6 +393,7 @@ jobs:
   # and the server version independently.
   cli-binaries:
     name: creds cli (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/cli-v') || inputs.target == 'cli'
     strategy:
       fail-fast: false
@@ -524,7 +601,7 @@ jobs:
   # a measure is applied at only SOME of its sites.
   cli-release:
     name: publish cli release
-    needs: [cli-binaries, cli-sign]
+    needs: [cli-binaries, cli-sign, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/cli-v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -587,6 +664,7 @@ jobs:
   # terminal and `creds-mcp` for their agent, and neither release should move the other.
   mcp-binaries:
     name: creds-mcp (${{ matrix.rid }})
+    needs: manual-ref
     if: startsWith(github.ref, 'refs/tags/mcp-v') || inputs.target == 'mcp'
     strategy:
       fail-fast: false
@@ -763,7 +841,7 @@ jobs:
 
   mcp-release:
     name: publish mcp release
-    needs: [mcp-binaries, mcp-sign]
+    needs: [mcp-binaries, mcp-sign, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/mcp-v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -910,7 +988,7 @@ jobs:
   # The plan and its owner steps: issue #500.
   extension-marketplace:
     name: publish to the Marketplace
-    needs: extension
+    needs: [extension, suites-extension, suites-server, suites-clients]
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
     runs-on: ubuntu-latest
     # The gallery gate may ask for ten minutes before it gives up.
@@ -1084,7 +1162,7 @@ jobs:
   # Needs BOTH jobs: a failed publish, or a gallery that serves other bytes, never makes the release public. Only a pushed tag gets here.
   extension-release:
     name: GitHub release for the extension
-    needs: [extension, extension-marketplace]
+    needs: [extension, extension-marketplace, suites-extension, suites-server, suites-clients]
     if: needs.extension.outputs.releases == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

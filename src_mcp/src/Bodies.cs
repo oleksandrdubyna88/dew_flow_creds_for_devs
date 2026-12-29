@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CredsBroker;
@@ -28,7 +29,19 @@ internal static class Bodies
     /// The same road for a body that carries a nested object — the create call's `fields`, which is
     /// the kind's own JSON shape and cannot be a string without the window parsing it twice.
     /// </summary>
-    internal static string Compose(IEnumerable<KeyValuePair<string, JsonNode>> fields, CallerRecord caller, BrokerContract contract)
+    internal static string Compose(IEnumerable<KeyValuePair<string, JsonNode>> fields, CallerRecord caller, BrokerContract contract) =>
+        Compose(fields, caller, contract, McpJsonContext.Default);
+
+    /// <summary>
+    /// The same road for a body of megabytes of base64: nothing in it is escaped that JSON itself does not need escaped. The default encoder
+    /// is for text that may land in a web page; this goes to a JSON parser.
+    /// </summary>
+    internal static string ComposePlain(IEnumerable<KeyValuePair<string, JsonNode>> fields, CallerRecord caller, BrokerContract contract) =>
+        Compose(fields, caller, contract, Plain);
+
+    private static readonly McpJsonContext Plain = new(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+    private static string Compose(IEnumerable<KeyValuePair<string, JsonNode>> fields, CallerRecord caller, BrokerContract contract, McpJsonContext json)
     {
         var body = new Dictionary<string, JsonNode>();
         foreach (var (key, value) in fields)
@@ -43,6 +56,6 @@ internal static class Bodies
             body[contract.CallerField()] = CallerIdentity.ToJson(caller);
         }
 
-        return JsonSerializer.Serialize(body, McpJsonContext.Default.DictionaryStringJsonNode);
+        return JsonSerializer.Serialize(body, json.DictionaryStringJsonNode);
     }
 }

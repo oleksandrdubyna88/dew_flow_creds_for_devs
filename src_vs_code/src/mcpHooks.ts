@@ -15,6 +15,7 @@ import { McpUseLookup } from './brokerRequests';
 import { McpVaultSource, accountOnly, findUsableEntry, preConsentedFor, rememberMcpConsent, remembersFor } from './mcpEntries';
 import { ConsentStampStore, ConsentStamps, consentStampsFor } from './mcpConsentPolicy';
 import type { BrokerHooks } from './brokerHooks';
+import { ImageGrants } from './imageGrants';
 import { McpAccess, ladderKey } from './mcpAccess';
 import { resolveKind } from './entityKind';
 import { CreateRequest } from './mcpCreate';
@@ -206,12 +207,14 @@ export function mcpUseHooks(
   storage: Pick<McpVaultSource, 'getAccounts' | 'getNode'>,
   state: ConsentStampStore,
   now: () => number = Date.now,
-): Required<Pick<BrokerHooks, 'resolveMcpUse' | 'rememberMcpConsent'>> {
+): Required<Pick<BrokerHooks, 'resolveMcpUse' | 'rememberMcpConsent' | 'imageGrants'>> {
   const stamps = consentStampsFor(state);
   return {
     resolveMcpUse: (entryId, action, server) => mcpUseLookup(storage, entryId, action, stamps, now(), server),
     rememberMcpConsent: (accountId, entityId, rungs, serverEntityId) =>
       rememberMcpConsent(storage, stamps, accountId, entityId, rungs, now(), serverEntityId),
+    // This window's own, in memory: the same clock, and ended by the same Forget as the stamps.
+    imageGrants: new ImageGrants(now, () => stamps.forgottenAt()),
   };
 }
 

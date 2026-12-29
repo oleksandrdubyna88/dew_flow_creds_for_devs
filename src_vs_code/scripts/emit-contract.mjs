@@ -28,6 +28,7 @@ const bridgeNote = await import(pathToFileURL(join(extensionRoot, 'out', 'bridge
 // relay's descriptions name them from ONE place. Both of its kind lists had drifted from `ENTITY_KINDS`
 // (each omitted payment) while they were literals a human kept in step.
 const kindsModule = await import(pathToFileURL(join(extensionRoot, 'out', 'agentKindFields.js')).href);
+const putImageModule = await import(pathToFileURL(join(extensionRoot, 'out', 'putImageRequest.js')).href);
 const typesModule = await import(pathToFileURL(join(extensionRoot, 'out', 'types.js')).href);
 
 // Every error code the broker can answer with, and the HTTP status it rides on. Taken by
@@ -96,6 +97,8 @@ const reads = {
   // with less behind them than any other — no vault, no switch, the same table on every window.
   mcpKinds: read('/v1/mcp/kinds'),
   mcpKindHelp: read('/v1/mcp/kind-help'),
+  // What a window takes as an image (#515). Asked before an image is sent: a window without it is older and is sent nothing.
+  mcpPutImage: read('/v1/mcp/put-image'),
 };
 
 // The one authenticated route here that is not a use, and the only POST that reads. It is NOT in
@@ -145,6 +148,8 @@ const mcpActions = [
   'rotate',
   // Ending a tmux session is `creds_end_session`'s, a tool of the MCP server only: the CLI has no verb for it.
   'endSession',
+  // Storing one image on a host is `creds_put_image`'s, a tool of the MCP server only (#515).
+  'putImage',
 ];
 
 // WHO is asking, as a client REPORTS it: an optional object in every body that performs
@@ -190,6 +195,8 @@ const contract = {
   mcpDeleteRoute,
   mcpCreateRoute,
   mcpActions,
+  // The one action with a larger body, and what may be in it. Additive, so `version` stays 1.
+  putImage: { maxBytes: putImageModule.MAX_IMAGE_BYTES, formats: [...putImageModule.IMAGE_FORMATS] },
   mcpFolderPrefix,
   mcpFolderActions,
   // Additive, so `version` stays 1: no route moves, no status changes, no verb changes, and a

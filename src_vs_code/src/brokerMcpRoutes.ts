@@ -14,6 +14,9 @@ import {
   handleMcpDelete,
   handleMcpUse,
 } from './brokerMcpDoor';
+import { readBodyUpTo } from './brokerRequests';
+import type { ImageGrants } from './imageGrants';
+import { MAX_PUT_IMAGE_BODY_BYTES, PUT_IMAGE_ACTION } from './putImageRequest';
 import {
   isMcpCreateRoute,
   isMcpDeleteRoute,
@@ -41,7 +44,12 @@ export interface McpRouteDeps {
   moveToTrash: ((accountId: string, entityId: string) => Promise<boolean>) | undefined;
   create: McpCreateHooks | undefined;
   folders: McpFolderHooks | undefined;
+  /** What "Allow images for this session" covers in this window; absent, every image follows the entry's own policy. */
+  images?: ImageGrants;
 }
+
+/** The one route with a larger body: an image. Every other keeps the reader it was given. */
+const readerFor = (action: string, usual: ReadBody): ReadBody => (action === PUT_IMAGE_ACTION ? readBodyUpTo(MAX_PUT_IMAGE_BODY_BYTES) : usual);
 
 export async function answerMcpRoute(
   deps: McpRouteDeps,
@@ -51,7 +59,7 @@ export async function answerMcpRoute(
 ): Promise<boolean> {
   const action = parseMcpUseRoute(pathname);
   if (action !== undefined) {
-    await handleMcpUse(deps.door, deps.readBody, req, res, action, deps.resolveUse);
+    await handleMcpUse(deps.door, readerFor(action, deps.readBody), req, res, action, deps.resolveUse, deps.images);
     return true;
   }
   return (await answerEntryRoute(deps, req, res, pathname)) || answerFolderRoute(deps, req, res, pathname);

@@ -93,7 +93,10 @@ export const LOCAL_BUTTONS = ['Allow', 'Deny'] as const;
 /** A bridged modal puts Deny first (parent Q5), intended to put Deny under a stray Enter; M10 measures which button Enter takes. */
 export const BRIDGED_BUTTONS = ['Deny', 'Allow'] as const;
 
-/** The buttons of one modal: the bridged order through a Remote Bridge, today's order everywhere else. Pure data, so a test reads the lists. */
-export function consentButtons(bridged: boolean): readonly string[] {
-  return bridged ? BRIDGED_BUTTONS : LOCAL_BUTTONS;
+/** The buttons of one modal: the bridged order through a Remote Bridge, today's order everywhere else, with the one wider Allow a local question may offer between the two. Pure data, so a test reads the lists. */
+export function consentButtons(bridged: boolean, wider?: string): readonly string[] {
+  if (bridged) {
+    return BRIDGED_BUTTONS;
+  }
+  return wider === undefined ? LOCAL_BUTTONS : [LOCAL_BUTTONS[0], wider, LOCAL_BUTTONS[1]];
 }

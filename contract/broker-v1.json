@@ -55,6 +55,11 @@
       "method": "GET",
       "path": "/v1/mcp/kind-help",
       "authenticated": false
+    },
+    "mcpPutImage": {
+      "method": "GET",
+      "path": "/v1/mcp/put-image",
+      "authenticated": false
     }
   },
   "configRead": {
@@ -75,8 +80,18 @@
     "up",
     "down",
     "rotate",
-    "endSession"
+    "endSession",
+    "putImage"
   ],
+  "putImage": {
+    "maxBytes": 3145728,
+    "formats": [
+      "png",
+      "jpg",
+      "gif",
+      "webp"
+    ]
+  },
   "mcpFolderPrefix": "/v1/mcp/folder/",
   "mcpFolderActions": [
     "create",

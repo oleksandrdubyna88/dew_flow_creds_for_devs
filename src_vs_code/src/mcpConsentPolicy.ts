@@ -219,6 +219,11 @@ export class ConsentStamps {
     });
   }
 
+  /** When Forget was last run on this machine, read fresh: the image grants of a window (`imageGrants.ts`) end by the same mark. */
+  forgottenAt(): number | undefined {
+    return forgottenMark(this.store.get(FORGOTTEN_KEY));
+  }
+
   /** What is on record right now — read fresh, for the reason in the class docblock. */
   private live(): Record<string, ConsentStamp> {
     return readStamps(this.store.get(STAMPS_KEY), this.store.get(FORGOTTEN_KEY));
@@ -273,12 +278,17 @@ export function consentStampsFor(store: ConsentStampStore): ConsentStamps {
  * and a string is not half-repaired, it is dropped: the consequence of dropping one is a dialog.</p>
  */
 function readStamps(raw: unknown, forgottenAt: unknown): Record<string, ConsentStamp> {
-  const forgotten = typeof forgottenAt === 'number' && Number.isFinite(forgottenAt) ? forgottenAt : undefined;
+  const forgotten = forgottenMark(forgottenAt);
   const entries = Object.entries((raw ?? {}) as Record<string, unknown>).flatMap(([key, value]) => {
     const stamp = readStamp(value);
     return stamp === undefined || wasForgotten(stamp, forgotten) ? [] : [[key, stamp] as const];
   });
   return Object.fromEntries(entries);
+}
+
+/** The stored mark, or nothing when it is not a time. */
+function forgottenMark(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
 }
 
 /** A stamp taken at or before the last Forget was revoked, whoever writes it back afterwards. */

@@ -24,7 +24,8 @@ import { OneUseLane, burnAndMark } from './oneUseLane';
 import { ReadRouteSources, readRouteBody } from './brokerReadRoutes';
 import { describeError } from './describeError';
 import { BrokerDoor, ConsentOutcome, DURING_CONSENT, mcpDoor } from './brokerMcpDoor';
-import { ConsentGate, coverageOf, opensWindow } from './brokerConsent';
+import { ConsentGate, coverageOf, keepWider, opensWindow } from './brokerConsent';
+import { offerImages } from './imageGrants';
 import { abandonedWhenClosed } from './requestLife';
 import { consentRecordOf, recordConsent } from './brokerConsentMemory';
 import { McpFolderHooks } from './brokerFolderDoor';
@@ -244,19 +245,16 @@ export class CredsAgentServer implements vscode.Disposable {
     signal: AbortSignal,
     view: DoorView,
   ): Promise<boolean> {
-    return answerMcpRoute(
-      {
-        door: this.doorFor(signal, view),
-        readBody,
-        resolveUse: view.resolveUse(this.hooks.resolveMcpUse),
-        moveToTrash: this.hooks.moveToTrash,
-        create: this.hooks.mcpCreate,
-        folders: this.folderHooks,
-      },
-      req,
-      res,
-      pathname,
-    );
+    const deps = {
+      door: this.doorFor(signal, view),
+      readBody,
+      resolveUse: view.resolveUse(this.hooks.resolveMcpUse),
+      moveToTrash: this.hooks.moveToTrash,
+      create: this.hooks.mcpCreate,
+      folders: this.folderHooks,
+      images: this.hooks.imageGrants,
+    };
+    return answerMcpRoute(deps, req, res, pathname);
   }
 
   /** The folder verbs, supplied after construction; absent = this window serves no folder route. */
@@ -538,7 +536,7 @@ export class CredsAgentServer implements vscode.Disposable {
     // that raised no modal must not slide this entry's quiet window forward — that is how "once
     // every twelve hours" quietly becomes "once, ever".
     const asked = this.grants.get(grant.secret)?.status !== 'allowed';
-    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant) };
+    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
     const consent = await this.gate.consent(question, who.signal);
     if (consent !== 'allowed') {
       this.notAllowed(res, consent, { grant, action, summary }, who);
@@ -547,7 +545,7 @@ export class CredsAgentServer implements vscode.Disposable {
     // Only an `allowed` from a request still there gets here; `prepared` writes the answer down after the launch gate has
     // let the call through, so an Allow the gate then refuses (a scope narrowed meanwhile) stamps nothing; and only a dialog that
     // said it opened the window writes one (`opensWindow`).
-    await this.prepared(res, { grant, useAction, action, body, via: who.via, caller: who.caller, summary, uses, site: question.site, signal: who.signal, spend: who.spend }, () => this.remember(who.via, grant, opensWindow(question, asked), rungs));
+    await this.prepared(res, { grant, useAction, action, body, via: who.via, caller: who.caller, summary, uses, site: question.site, signal: who.signal, spend: who.spend }, () => { keepWider(question); return this.remember(who.via, grant, opensWindow(question, asked), rungs); });
   }
 
   /** The capability check and the body's validation — both before anybody is asked anything. */

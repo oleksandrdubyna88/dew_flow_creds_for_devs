@@ -1,7 +1,7 @@
 name: docs · plans
 
-# The repository's own checks that gate neither product pipeline: the branch-protection file and public
-# hygiene. They run in seconds, and a finding should not read as "the server is broken".
+# The repository's own checks that gate neither product pipeline: the branch-protection file, public hygiene and the
+# release gate's shape (#501). They run in seconds, and a finding should not read as "the server is broken".
 #
 # The job keeps the check name `plan lifecycle · submodule pin` because branch protection on `main`
 # requires that name; there is no plan folder and no submodule any more. Renaming the job means
@@ -42,3 +42,8 @@ jobs:
         run: node .github/scripts/public-hygiene.mjs --selftest
       - name: Public hygiene
         run: node .github/scripts/public-hygiene.mjs
+
+      # #501: every job that publishes waits for every suite at the tag, and each CI file runs FULL when called. The gate runs only
+      # while a release is cut, so its shape is checked here, on every pull request; it reads the workflow files and nothing else.
+      - name: The release gate
+        run: node --test .github/scripts/release-gate.test.mjs

@@ -210,19 +210,20 @@ test('the MCP action prefix travels too, and is a prefix rather than eight more 
   }
 });
 
-test('the MCP action list is the CLI verb set PLUS rotate and endSession, and says so', () => {
+test('the MCP action list is the CLI verb set PLUS rotate, endSession and putImage, and says so', () => {
   // Not the same set, and the difference is the point: the CLI has no `rotate`, because rotation
   // is a thing an agent asks for with a placeholder and not a shape a terminal command has; nor has it `endSession`, which ends a
-  // tmux session on a host for `creds_end_session`.
+  // tmux session on a host for `creds_end_session`, nor `putImage`, which stores an image there for `creds_put_image`.
   const { mcpActions, routes } = load();
   const cliActions = new Set(Object.values(routes).map((r) => r.replace('/v1/use/', '')));
 
   assert.ok(mcpActions.includes('rotate'));
   assert.ok(mcpActions.includes('endSession'));
+  assert.ok(mcpActions.includes('putImage'));
   for (const action of cliActions) {
     assert.ok(mcpActions.includes(action), action);
   }
-  assert.equal(mcpActions.length, cliActions.size + 2);
+  assert.equal(mcpActions.length, cliActions.size + 3);
 });
 
 test('a body shaped exactly as the contract describes it — either shape — is read back whole', () => {

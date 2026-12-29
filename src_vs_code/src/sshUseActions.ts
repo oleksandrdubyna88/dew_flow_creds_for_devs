@@ -146,7 +146,7 @@ function agentAwareLaunch(
   return { program: launch.program, env: { ...env, ...launch.env } };
 }
 
-function fail(code: ErrorCode, message: string): UseActionResult {
+export function fail(code: ErrorCode, message: string): UseActionResult {
   return { status: statusForErrorCode(code), body: errorBody(code, message) };
 }
 
@@ -198,7 +198,7 @@ function unusableEntity(ctx: UseActionContext, entity: EntityMetadata): UseActio
 }
 
 /** The live entity behind a grant, re-read on every call — never a snapshot. */
-function entityFor(deps: SshUseDeps, ctx: CallTarget): EntityMetadata | undefined {
+export function entityFor(deps: SshUseDeps, ctx: CallTarget): EntityMetadata | undefined {
   return deps.storage.getNode(ctx.accountId, ctx.entityId)?.details;
 }
 
@@ -465,7 +465,7 @@ export function sshExecAction(deps: SshUseDeps): UseAction {
 }
 
 /** One ssh run for an agent: the refusals that come before a slot, then the slot, released whatever `work` does. */
-async function inExecSlot(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, work: () => Promise<UseActionResult>): Promise<UseActionResult> {
+export async function inExecSlot(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata, work: () => Promise<UseActionResult>): Promise<UseActionResult> {
   const unusable = refusedBeforeSlot(deps, ctx, entity);
   if (unusable !== undefined) {
     return unusable;

@@ -31,6 +31,7 @@ public sealed record BrokerContract(
     [property: JsonPropertyName("mcpCreateRoute")] string? McpCreateRoute,
     [property: JsonPropertyName("configRead")] ConfigReadRoute? ConfigRead,
     [property: JsonPropertyName("caller")] CallerContract? Caller,
+    [property: JsonPropertyName("putImage")] PutImageContract? PutImage,
     [property: JsonPropertyName("entityKinds")] string[]? EntityKinds,
     [property: JsonPropertyName("agentCreatableKinds")] string[]? AgentCreatableKinds,
     [property: JsonPropertyName("errors")] Dictionary<string, int> Errors,
@@ -163,6 +164,9 @@ public sealed record BrokerContract(
 
     public int CallerMaxFieldChars() => Caller is { MaxFieldChars: > 0 } block ? block.MaxFieldChars : 80;
 
+    /// <summary>What an image of <c>creds_put_image</c> may be, with a fallback for the reason every accessor here has one.</summary>
+    public PutImageContract PutImageLimits() => PutImage is { MaxBytes: > 0, Formats.Length: > 0 } ? PutImage : new(3 * 1024 * 1024, ["png", "jpg", "gif", "webp"]);
+
     /// <summary>
     /// The exit code for a named mechanism failure.
     /// </summary>
@@ -206,6 +210,11 @@ public sealed record CallerContract(
     [property: JsonPropertyName("flatPrefix")] string? FlatPrefix,
     [property: JsonPropertyName("maxFieldChars")] int MaxFieldChars,
     [property: JsonPropertyName("maxLabelChars")] int MaxLabelChars);
+
+/// <summary>The largest image, in bytes, and the formats a window stores.</summary>
+public sealed record PutImageContract(
+    [property: JsonPropertyName("maxBytes")] int MaxBytes,
+    [property: JsonPropertyName("formats")] string[] Formats);
 
 /// <summary>
 /// One route that answers without a credential and performs nothing.
