@@ -19,7 +19,8 @@ name: nightly · full suites
 #
 # A FAILURE IS VISIBLE TWICE: the run is red, and `report` keeps ONE open issue labelled `nightly-full-run` (opened by this
 # workflow's bot) with the link to the last failed run. It is closed when a later nightly RAN the suites, all three passed and the
-# preview image was published; a night with nothing waiting runs nothing and leaves it open. `report` acts on the default branch only, and only for a run of main's CURRENT
+# preview image was published; a night with nothing waiting runs nothing and leaves it open. `report` acts on the default branch
+# only, and only for a run of main's CURRENT
 # head: a re-run of an older night must not close, or overwrite, what a newer one found.
 on:
   schedule:

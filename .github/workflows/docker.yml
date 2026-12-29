@@ -29,11 +29,6 @@ on:
         type: boolean
         default: false
 
-# A publishing run has a group of its own and is never cancelled: a build-only run of the same ref must not stop it halfway.
-concurrency:
-  group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}
-  cancel-in-progress: ${{ !inputs.publish }}
-
 permissions:
   contents: read
 
@@ -42,6 +37,11 @@ jobs:
     name: build · smoke · publish
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A publishing run has a group of its own and is never cancelled: a build-only run of the same ref must not stop it halfway, and
+    # two publishing runs must not race for a tag. On the job, so a call has it as surely as a run of this file.
+    concurrency:
+      group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}
+      cancel-in-progress: ${{ !inputs.publish }}
     # A failed or cancelled server pipeline produces no image.
     # Of the chained runs only a PUSH to main builds. `ci · server` also runs for pull requests, and a
     # workflow_run chained to it would otherwise check out a pull request's head — from a fork,

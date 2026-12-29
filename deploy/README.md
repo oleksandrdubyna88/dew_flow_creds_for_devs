@@ -198,7 +198,7 @@ no second account and no second credential to manage.
 | `:latest` | a `server-v*` tag only | on releases only |
 
 A push to `main` publishes no image. The nightly runs when something merged is not released yet, so not every commit has a
-`:sha-<commit>`, and right after a release `:edge` can be older than `:latest`. To move it sooner, run the workflow
+`:sha-<commit>`, and after a release `:edge` can be older than `:latest` until a night after the next merge. To move it sooner, run the workflow
 *nightly · full suites* by hand on `main`.
 
 `:latest` deliberately does **not** follow `main`, so pinning it never picks up an untagged commit.

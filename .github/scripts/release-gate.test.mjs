@@ -306,7 +306,7 @@ export function previewFindings(docker, nightly) {
   const findings = [];
   if (!/\n {6}publish:\n(?: {8}.*\n)*? {8}default: false\n/.test(docker)) findings.push('docker.yml: `publish` does not default to false');
   // One group for every publish, so two never race for a tag, and no build-only run shares it: the INCOMING run's setting cancels.
-  if (!docker.includes("\n  group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}\n  cancel-in-progress: ${{ !inputs.publish }}\n")) {
+  if (!docker.includes("\n    concurrency:\n      group: docker-${{ inputs.publish && 'publish' || github.event.workflow_run.head_sha || github.ref }}\n      cancel-in-progress: ${{ !inputs.publish }}\n")) {
     findings.push('docker.yml: a publishing run does not have a concurrency group of its own that is never cancelled');
   }
   if (!docker.includes('          ref: ${{ github.event.workflow_run.head_sha || github.sha }}\n')) findings.push('docker.yml: the checkout does not name the commit');
@@ -319,6 +319,11 @@ export function previewFindings(docker, nightly) {
   if (jobKey(image, 'uses') !== './.github/workflows/docker.yml' || !image.includes('      publish: true')) findings.push('nightly.yml: `image` does not call docker.yml with publish');
   for (const suite of ['waiting', 'extension', 'server', 'clients'].filter((one) => !needsOf(image).includes(one))) findings.push(`nightly.yml: \`image\` does not need \`${suite}\``);
   if (jobKey(image, 'if') !== "needs.waiting.outputs.any == 'true' && github.ref == 'refs/heads/main'") findings.push('nightly.yml: `image` is not held to main and to a night that ran the suites');
+  const report = jobBlocks(nightly).get('report') ?? [];
+  // always(): without it a failed `image` skips `report`, and nobody is told.
+  if (!needsOf(report).includes('image') || !(jobKey(report, 'if') ?? '').startsWith('always() && ') || !report.includes('          IMAGE: ${{ needs.image.result }}')) {
+    findings.push('nightly.yml: `report` does not hear of a failed `image`');
+  }
   return findings;
 }
 
@@ -329,6 +334,9 @@ test('the preview images are published by the nightly alone, on main, behind eve
     [docker.replace("        if: inputs.publish && steps.preview.outputs.exists == 'false'\n", "        if: github.ref == 'refs/heads/main'\n"), nightly, ["docker.yml: - name: Publish the commit's preview can run without inputs.publish"]],
     [docker.replace("inputs.publish && 'publish' || ", ''), nightly, ['docker.yml: a publishing run does not have a concurrency group of its own that is never cancelled']],
     [docker, nightly.replace('    needs: [waiting, extension, server, clients]\n', '    needs: [waiting, extension, clients]\n'), ['nightly.yml: `image` does not need `server`']],
+    [docker.replace('github.event.workflow_run.head_sha || github.sha }}\n', 'github.event.workflow_run.head_sha || github.ref }}\n'), nightly, ['docker.yml: the checkout does not name the commit']],
+    [docker, nightly.replace("    if: needs.waiting.outputs.any == 'true' && github.ref", "    if: always() && needs.waiting.outputs.any == 'true' && github.ref"), ['nightly.yml: `image` is not held to main and to a night that ran the suites']],
+    [docker, nightly.replace('clients, image]\n', 'clients]\n'), ['nightly.yml: `report` does not hear of a failed `image`']],
     [docker, nightly.replace(" && github.ref == 'refs/heads/main'\n", '\n'), ['nightly.yml: `image` is not held to main and to a night that ran the suites']],
   ];
   for (const [one, other, findings] of mutations) {
@@ -358,4 +366,13 @@ test(':edge is moved only while the tested commit is main\'s head', () => {
   assert.equal(behind.code, 0);
   assert.doesNotMatch(behind.said, /^docker /m);
   assert.equal(runStep(script, env, `${docker}; gh() { return 1; }`).code, 1, 'an unanswered head is not a match');
+});
+
+test('a nightly whose suites passed and whose preview failed opens the issue; one where all passed closes it', () => {
+  const script = stepScript(read('nightly.yml'), 'Open, update or close the issue');
+  const env = { GH_REPO: 'o/r', DEFAULT_BRANCH: 'main', GITHUB_SHA: 'aaa', RUN_URL: 'url', WAITING: 'success', ANY: 'true', EXTENSION: 'success', SERVER: 'success', CLIENTS: 'success' };
+  // Answers main's head and the number of the open issue; says every other call.
+  const gh = (open) => `gh() { case "$*" in *commits/main*) echo aaa ;; *issues?state=open*) echo "${open}" ;; *) echo "gh $1 $2 $3" ;; esac; }`;
+  assert.match(runStep(script, { ...env, IMAGE: 'failure' }, gh('')).said, /^gh issue create /m);
+  assert.match(runStep(script, { ...env, IMAGE: 'success' }, gh('7')).said, /^gh issue close 7$/m);
 });

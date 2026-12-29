@@ -105,7 +105,8 @@ a manual run, at the tag (`release.yml`'s `suites-extension`, `suites-server` an
 runs them on `main` once a day while anything merged is not yet released, and keeps one issue labelled `nightly-full-run` open while they
 fail. Every job that makes a release visible waits for the three suites; `server-image` pushes the two platform images by DIGEST before
 that, untagged, and `server-manifest` tags them only after the suites passed. A manual run of `release.yml` is accepted from `main` only,
-for every target: its first job, `manual-ref`, refuses any other ref before anything is built (#507). `npm run itest:server` needs a server started by hand, runs in no workflow, and stays a manual check. Local test runs before a pull request are as the Definition of Done says.
+for every target: its first job, `manual-ref`, refuses any other ref before anything is built (#507). `npm run itest:server` needs a server
+started by hand, runs in no workflow, and stays a manual check. Local test runs before a pull request are as the Definition of Done says.
 
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call
