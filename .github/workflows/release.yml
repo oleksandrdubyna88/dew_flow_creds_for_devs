@@ -828,11 +828,13 @@ jobs:
   #   extension-marketplace  the ONLY place that publishes; ends at the gallery gate.      contents: read, id-token: write, environment `marketplace`
   #   extension-release      writes the notes and makes release-please's draft public.     contents: write
   #
-  # Only a PUSHED `extension-v*` tag releases. A `workflow_dispatch` is always a DRY RUN, on a branch and on a tag: it builds, tests, packages
-  # and authenticates, and uploads nothing. The condition reads the event AND the ref, and three places carry it: every `vsce publish`, the
-  # gallery gate (report-only on its negation) and the job `extension-release`. Never in one place only: a dispatch on a tag would then make the
-  # draft public with nothing in the Marketplace. A repair is *Re-run failed jobs* on the tag's run, which keeps the event `push`: it is safe
-  # (`--skip-duplicate`), and it is green only when the public gallery serves the package THIS run built.
+  # Only a PUSHED `extension-v*` tag releases. A `workflow_dispatch` of this file is a DRY RUN, on a branch and on a tag: it builds, tests and
+  # packages, checks the credential of the paths `oidc` and `pat`, and uploads nothing. The job `extension` decides that ONCE, as its output
+  # `releases`, from the event AND the ref. Every `vsce publish`, the dry checks, the gallery gate and the job `extension-release` read it, so
+  # they cannot disagree: a gate that let the draft become public with nothing in the Marketplace would be worse than no gate.
+  # A dispatch on a tag made BEFORE this rule runs THAT tag's file, which can still publish: dispatch on `main`.
+  # A repair is *Re-run failed jobs* on the tag's run, which keeps the event `push`: it is safe (`--skip-duplicate`), and it is green only when
+  # the public gallery serves the package THIS run built.
   extension:
     name: publish extension
     if: startsWith(github.ref, 'refs/tags/extension-v') || inputs.target == 'extension'
@@ -843,6 +845,8 @@ jobs:
     # The notes job titles the release with it, and a step of this job cannot be read from another job. It is empty on a dispatch.
     outputs:
       version: ${{ steps.version.outputs.version }}
+      # Does this run release? The one place that decides it.
+      releases: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v') }}
     defaults:
       run:
         working-directory: src_vs_code
@@ -996,7 +1000,7 @@ jobs:
       # drops it. The module is not a public API: when a vsce bump moves it, this dry run is red and a release is not touched. A pass proves the
       # policy and the permission, not the right to upload; only a release proves that.
       - name: The Marketplace accepts this job's OIDC token
-        if: steps.mode.outputs.path == 'oidc' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v'))
+        if: steps.mode.outputs.path == 'oidc' && needs.extension.outputs.releases != 'true'
         run: |
           if ! node -e "
             const { getOIDCCredential } = require('@vscode/vsce/out/oidc');
@@ -1010,7 +1014,7 @@ jobs:
           fi
 
       - name: Publish to the Marketplace with trusted publishing
-        if: steps.mode.outputs.path == 'oidc' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v')
+        if: steps.mode.outputs.path == 'oidc' && needs.extension.outputs.releases == 'true'
         run: |
           if ! npx --no-install vsce publish --oidc --skip-duplicate --packagePath creds-for-devs.vsix; then
             echo "::error::${OIDC_HINT}"
@@ -1036,7 +1040,7 @@ jobs:
       # The guard: only a pushed `extension-v*` tag uploads. `--skip-duplicate` lets a re-run of a published version
       # pass this step; it does NOT show which package is published, and the gallery gate below does.
       - name: Publish to the Marketplace with the stored PAT
-        if: steps.mode.outputs.path == 'pat' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v')
+        if: steps.mode.outputs.path == 'pat' && needs.extension.outputs.releases == 'true'
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
@@ -1044,7 +1048,7 @@ jobs:
             echo "::error::VSCE_PAT secret is not set — see docs/PUBLISHING.md."
             exit 1
           fi
-          echo "::warning::published with the stored PAT, the dated rollback (docs/PUBLISHING.md): Azure DevOps ends global PATs."
+          echo "::warning::publishing with the stored PAT, the dated rollback: it has an expiry date (docs/PUBLISHING.md)."
           if ! npx --no-install vsce publish --skip-duplicate --packagePath creds-for-devs.vsix; then
             echo "::error::If this is a 401 or a 403, the stored PAT is retired or expired — docs/PUBLISHING.md"
             exit 1
@@ -1060,7 +1064,7 @@ jobs:
         timeout-minutes: 15
         env:
           VERSION: ${{ needs.extension.outputs.version }}
-          REPORT_ONLY: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v')) && '--report-only' || '' }}
+          REPORT_ONLY: ${{ needs.extension.outputs.releases != 'true' && '--report-only' || '' }}
         run: |
           if [ -n "${REPORT_ONLY}" ]; then
             VERSION=$(node -p "require('./package.json').version")
@@ -1072,7 +1076,7 @@ jobs:
   extension-release:
     name: GitHub release for the extension
     needs: [extension, extension-marketplace]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/extension-v')
+    if: needs.extension.outputs.releases == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
