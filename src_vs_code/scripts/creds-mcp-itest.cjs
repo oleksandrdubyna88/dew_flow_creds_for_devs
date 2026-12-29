@@ -137,8 +137,11 @@ function secretStore() {
 let fails = 0;
 /** How many checks have RUN: "the suite is green" and "the suite ran" are different claims. */
 let checksRun = 0;
+/** One line per check: a CR or LF inside a value the run read must not forge another check line. */
+const oneLine = (value) => String(value).replace(/[\r\n]+/g, ' ');
 const check = (what, ok, extra) => {
-  console.log(`${ok ? '  ok' : 'FAIL'}  ${what}${ok || extra === undefined ? '' : `  (${extra})`}`);
+  const detail = ok || extra === undefined ? '' : '  (' + oneLine(extra) + ')';
+  console.log(`${ok ? '  ok' : 'FAIL'}  ${oneLine(what)}${detail}`);
   checksRun += 1;
   if (!ok) fails += 1;
 };

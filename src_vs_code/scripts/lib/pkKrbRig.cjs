@@ -207,7 +207,8 @@ async function startRealm(scope, dir, home) {
   }
   const missing = Object.keys(needed).filter((name) => tool[name] === undefined);
   if (missing.length > 0) {
-    return { ok: false, why: `a Kerberos tool is missing: ${missing.map((name) => `${name} (the ${needed[name]} package)`).join(', ')} is not in ${TOOLS.join(', ')}` };
+    const named = missing.map((name) => name + ' (the ' + needed[name] + ' package)').join(', ');
+    return { ok: false, why: `a Kerberos tool is missing: ${named} is not in ${TOOLS.join(', ')}` };
   }
   fs.mkdirSync(dir, { recursive: true }); // the caller names the folder; nothing before this made it (the first CI run: ENOENT on its `krb5.conf`)
   const port = await freePort();

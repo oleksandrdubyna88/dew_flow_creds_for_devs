@@ -9,13 +9,35 @@ const { login } = require('./itestSshd.cjs');
 
 const lastDialog = () => global.__AGENT_DIALOGS__[global.__AGENT_DIALOGS__.length - 1] ?? { message: '', buttons: [] };
 
+/**
+ * Loads the leg's key and checks the socket path fits a unix socket. Answers the rig the scenario runs with — a new
+ * value, `rig` with the agent's `socket` — or throws when the scenario may not run.
+ */
+async function legServes(rig, world) {
+  const loaded = await world.manager.load('a1', { id: `e-window-${rig.folder}`, name: `itest ${rig.label} key`, isSshEnabled: false, isSshKey: true });
+  if (loaded.ok !== true) {
+    throw new Error(`rig: the real manager did not load the ${rig.label} key for the login window: ${loaded.reason}`);
+  }
+  const socket = world.published.SSH_AUTH_SOCK;
+  if (typeof socket !== 'string' || socket.length >= 104) {
+    throw new Error(`rig: the ${rig.label} login-window agent socket path does not fit a unix socket: ${String(socket)}`);
+  }
+  return { ...rig, socket };
+}
+
 /** An in-memory `SecretStorage` for the vault of a leg. */
 function mapSecretStorage() {
   const stored = new Map();
   return {
     get: (key) => Promise.resolve(stored.get(key)),
-    store: (key, value) => Promise.resolve(void stored.set(key, value)),
-    delete: (key) => Promise.resolve(void stored.delete(key)),
+    store: (key, value) => {
+      stored.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key) => {
+      stored.delete(key);
+      return Promise.resolve();
+    },
     keys: () => Promise.resolve([...stored.keys()]),
     onDidChange: () => ({ dispose() {} }),
   };
@@ -79,22 +101,6 @@ function loginWorld({ OUT, itestStorage }) {
       manager.dispose();
     };
     return { vaultKeys, manager, published, close };
-  }
-
-  /**
-   * Loads the leg's key and checks the socket path fits a unix socket. Answers the rig the scenario runs with — a new
-   * value, `rig` with the agent's `socket` — or throws when the scenario may not run.
-   */
-  async function legServes(rig, world) {
-    const loaded = await world.manager.load('a1', { id: `e-window-${rig.folder}`, name: `itest ${rig.label} key`, isSshEnabled: false, isSshKey: true });
-    if (loaded.ok !== true) {
-      throw new Error(`rig: the real manager did not load the ${rig.label} key for the login window: ${loaded.reason}`);
-    }
-    const socket = world.published.SSH_AUTH_SOCK;
-    if (typeof socket !== 'string' || socket.length >= 104) {
-      throw new Error(`rig: the ${rig.label} login-window agent socket path does not fit a unix socket: ${String(socket)}`);
-    }
-    return { ...rig, socket };
   }
 
   /** Login 1 of a leg: answered `ALLOW_LONGER` and "1 hour", it opens the 1-hour login window the leg's scenario relies on. */
