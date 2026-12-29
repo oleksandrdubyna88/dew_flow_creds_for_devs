@@ -96,13 +96,17 @@ the workflows, and because "merged" reads like "shipped" until you check.
 
 All four are `.github/workflows/release.yml`, triggered on `tags:`.
 
-**The CI of an ordinary pull request runs no test suite; a release runs every suite, and publishes nothing until they pass (#501).**
+**The CI of an ordinary pull request runs no product test suite; a release runs every suite CI runs, and publishes no release until they pass (#501).**
 In the three product CI workflows (`ci · extension`, `ci · server`, `ci · clients`), an ordinary pull request and a push to `main` get the
-FAST checks: format, build with every warning an error, typecheck, lint, package. Beside them, CodeQL, actionlint and the repository checks
-of `docs · plans` run on every pull request. Those workflows run FULL (every suite) on a release-please pull request, on a manual run, at
-the tag (`release.yml`'s `suites-extension`, `suites-server` and `suites-clients`, which every publishing job waits for), and in the
-nightly: `nightly.yml` runs them on `main` once a day while anything merged is not yet released, and keeps one issue labelled
-`nightly-full-run` open while they fail. Local test runs before a pull request are as the Definition of Done says.
+FAST checks: format, build with every warning an error, typecheck, lint, package. Each of them runs only when its paths changed, so a
+change to documentation alone gets none of them. Beside them, CodeQL, actionlint and the repository checks of `docs · plans` (with the
+release gate's own test) run on every pull request. Those workflows run FULL (every suite they hold) on a release-please pull request, on
+a manual run, at the tag (`release.yml`'s `suites-extension`, `suites-server` and `suites-clients`), and in the nightly: `nightly.yml`
+runs them on `main` once a day while anything merged is not yet released, and keeps one issue labelled `nightly-full-run` open while they
+fail. Every job that makes a release visible waits for the three suites; `server-image` pushes the two platform images by DIGEST before
+that, untagged, and `server-manifest` tags them only after the suites passed. The `:edge` and `:sha-*` preview images of `docker.yml`
+follow a green FAST `ci · server` on `main`: a preview is not a release, and was not tested. `npm run itest:server` needs a server started
+by hand, runs in no workflow, and stays a manual check. Local test runs before a pull request are as the Definition of Done says.
 
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call
