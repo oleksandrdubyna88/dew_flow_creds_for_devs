@@ -18,7 +18,7 @@ export interface SshExecOptions {
    * and `-o ForwardAgent=no`. `true` or absent: today's argv.
    */
   ownAgent?: boolean;
-  /** A call that carries its command and forwards nothing of the person's: no `-A`, `-o ForwardAgent=no` over a config's yes, no port forward of the entry. */
+  /** A call that carries its command and forwards nothing of the person's: no `-A`, `-o ForwardAgent=no` over a config's yes, no port forward of the entry or of a config, no X11 and no tunnel. */
   noForwarding?: boolean;
   /**
    * A bridged call only (E1.6): the relative name of the per-call `-F` file, `c.conf`. The spawn's `cwd` is the folder that holds it. A bridged
@@ -58,6 +58,9 @@ export interface SshExecOptions {
  */
 export const NO_CONNECTION_SHARING: readonly string[] = ['-o', 'ControlPath=none', '-o', 'ControlMaster=no'];
 
+/** The channels a config file can open besides the agent's: its port forwards, X11 and a tunnel. */
+const NO_CONFIG_FORWARDS: readonly string[] = ['-o', 'ClearAllForwardings=yes', '-o', 'ForwardX11=no', '-o', 'Tunnel=no'];
+
 /**
  * The options of a bridged call, in this order. `ForwardAgent=no` alone is not enough: a multiplexed session inherits the
  * master's forwarded agent and authenticates nothing itself, so connection sharing is off: the two options of
@@ -69,9 +72,7 @@ export const NO_CONNECTION_SHARING: readonly string[] = ['-o', 'ControlPath=none
 export const BRIDGED_SSH_OPTIONS: readonly string[] = [
   '-o', 'ForwardAgent=no',
   ...NO_CONNECTION_SHARING,
-  '-o', 'ClearAllForwardings=yes',
-  '-o', 'ForwardX11=no',
-  '-o', 'Tunnel=no',
+  ...NO_CONFIG_FORWARDS,
 ];
 
 /**
@@ -141,6 +142,10 @@ function composedEntity(entity: EntityMetadata, options: SshExecOptions): Entity
 function ownAgentWords(entity: EntityMetadata, options: SshExecOptions): string[] {
   return options.bridged !== true && (options.noForwarding === true || agentForwardTakenAway(entity, options)) ? ['-o', 'ForwardAgent=no'] : [];
 }
+
+/** For a call that forwards nothing: what a config file could still open is off too. A bridged call has the same among its six. */
+const configForwardWords = (options: SshExecOptions): readonly string[] =>
+  options.bridged !== true && options.noForwarding === true ? NO_CONFIG_FORWARDS : [];
 
 /** The words that say how the host's key is trusted. On a bridge the pin is in the file's destination block, so no word names `UserKnownHostsFile`; off a bridge they are `hostKeyWords`'s (G1, §3.9). */
 function execHostKeyWords(options: SshExecOptions): string[] {
@@ -225,7 +230,7 @@ export function buildSshExecArgv(
   // The same shared composer the human path uses — see `sshOptions.ts`. A bridged call is one fresh connection: the composer gets the
   // entry with its forwards and `-A` off, and BRIDGED_SSH_OPTIONS tells ssh to share no connection and clear what a config file adds.
   // `-A` would win over `-o ForwardAgent=no` in either order (S3.14 item 3), so the entry's own flag is taken away, not out-voted.
-  argv.push(...sshOptionArgv(composedEntity(entity, options), options.jump), ...ownAgentWords(entity, options));
+  argv.push(...sshOptionArgv(composedEntity(entity, options), options.jump), ...ownAgentWords(entity, options), ...configForwardWords(options));
   // Every run shares no connection (G2). A bridged call says the same two options among its six (BRIDGED_SSH_OPTIONS, first in its words), in the same place.
   argv.push(...(bridged ? bridgedWords(auth, options.configFile as string) : NO_CONNECTION_SHARING));
   if (keyPath !== undefined && keyPath.length > 0) {

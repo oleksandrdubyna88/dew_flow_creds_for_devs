@@ -63,16 +63,19 @@ test('an image is stored over one ssh: the command is a constant, the image is o
   assert.deepEqual(rest, { stored: true, session: 'work', destination: 'deploy@prod.example.com', port: 22, bytes: PNG.length });
   assert.match(String(path), /^\/home\/you\/\.coai-images\/[0-9a-f]{32}\.png$/u);
   assert.equal(w.runs.length, 1);
-  const { argv, input = '' } = w.runs[0];
+  const { argv, input } = w.runs[0];
   assert.equal(argv[argv.length - 1], '/bin/sh');
+  const missing = ['ForwardAgent=no', 'ClearAllForwardings=yes', 'ForwardX11=no', 'Tunnel=no'].filter((off) => !argv.includes(off));
+  assert.deepEqual(missing, [], 'a forward in ~/.ssh/config is off too');
   assert.ok(!argv.includes('-A') && !argv.some((word) => word.includes(DATA.slice(0, 40))), argv.join(' '));
-  assert.ok(!input.includes(BODY.session) && !input.includes(BODY.destination), 'no text of the caller is in the script but the checked format and the base64');
+  assert.ok(!String(input).includes(BODY.session) && !String(input).includes(BODY.destination), 'no text of the caller is in the script but the checked format and the base64');
 });
 
 test('a host that echoes the image back leaks it into neither the answer nor a journal note, and its words are not passed on', async () => {
   const { answer, w } = await put({ source: KEY_SOURCE, answers: (input) => ({ exitCode: 1, stdout: `${input}\n${DATA}`, stderr: `${DATA} /home/you/secret` }) });
 
   assert.equal(answer.status, 500);
+  assert.match(String(answer.body.error?.message), /may or may not be stored/, 'an end with no word of the script is not called a failure to store');
   const said = JSON.stringify([answer, w.notes, w.warnings, w.infos]);
   assert.ok(!said.includes(DATA.slice(0, 40)) && !said.includes('/home/you'), said);
 });

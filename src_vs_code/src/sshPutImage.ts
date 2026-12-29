@@ -62,6 +62,7 @@ base64 -d > "$part" <<'COAI_IMAGE_END' || no decode
 ${bytes.toString('base64').replace(/.{76}/gu, '$&\n')}
 COAI_IMAGE_END
 [ "$(($(wc -c < "$part")))" -eq ${bytes.length} ] || no size
+chmod 600 "$part" || no folder
 [ ! -e "$file" ] && mv -- "$part" "$file" || no name
 echo "${STORED}$here/$file"
 `;
@@ -80,7 +81,7 @@ const linesAfter = (stdout: string, word: string): string[] =>
 
 const FOLDER = `The folder ~/${IMAGE_FOLDER} on the host is not a private folder of that user (a link, a file or somebody else's), so nothing was stored.`;
 
-/** What the script itself said stopped it. A word it does not have reads as "not stored". */
+/** What the script itself said stopped it. A word it does not have reads as "not confirmed". */
 const REASONS: ReadonlyMap<string, string> = new Map([
   ['home', 'The home folder on the host could not be opened, so nothing was stored.'],
   ['folder', FOLDER],
@@ -90,7 +91,8 @@ const REASONS: ReadonlyMap<string, string> = new Map([
   ['size', 'The image did not arrive whole, so it was not kept.'],
 ]);
 
-const NOT_STORED = 'The host did not store the image.';
+/** The script can end after the file has its name and before it says so. */
+const NOT_CONFIRMED = 'The host did not confirm that it stored the image; the image may or may not be stored.';
 export const IMAGE_NO_ANSWER_SENTENCE = 'No answer in time; the image may or may not be stored.';
 export const IMAGE_NO_CONNECTION_SENTENCE = 'ssh could not connect or authenticate, or the connection was lost; the image was not confirmed as stored.';
 
@@ -107,7 +109,7 @@ export function storeOutcome(run: ExecResponseBody, name: string, format: ImageF
 
 const whyNot = ({ exitCode, stdout }: ExecResponseBody): string => (exitCode === 255 ? IMAGE_NO_CONNECTION_SENTENCE : saidWhy(stdout));
 
-const saidWhy = (stdout: string): string => linesAfter(stdout, FAILED).map((word) => REASONS.get(word)).find((said) => said !== undefined) ?? NOT_STORED;
+const saidWhy = (stdout: string): string => linesAfter(stdout, FAILED).map((word) => REASONS.get(word)).find((said) => said !== undefined) ?? NOT_CONFIRMED;
 
 /** The answer of a stored image: what the caller sent about the place, and the file. */
 export function putImageAnswer(request: PutImageRequest, path: string): PutImageResponseBody {

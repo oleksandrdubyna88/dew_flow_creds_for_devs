@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for up to 12 hours in this window. It is for images only: a command, a terminal and every other action ask as before. It ends when the window
   closes and when you run *Forget Agent Consents on This Machine*, and it does not count while the entry's agent switches or address are other
   than the ones it was given for. Each image is in the journal.
+- **`creds_end_session` ignores forwards of your `~/.ssh/config` too.** It already forwarded nothing of the entry; now it, like `creds_put_image`,
+  also opens no port forward, X11 channel or tunnel that the config file names.
 
 ### Fixed — a `creds://` reference no longer uses the wrong account when two accounts share an email
 
