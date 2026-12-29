@@ -22,7 +22,7 @@ interface FakeFs extends LockFs {
   clock: number;
 }
 
-/** A folder moves with its files, as on a real filesystem: the stale break reads what it moved (F-M7-7). */
+/** A folder moves with its files, as on a real filesystem: a stale lock's holder file must not be left for the claim that follows. */
 function moveFiles(files: Map<string, string>, from: string, to: string): void {
   for (const [file, text] of [...files].filter(([name]) => name.startsWith(`${from}/`))) {
     files.delete(file);

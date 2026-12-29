@@ -41,7 +41,7 @@ export function bridgeWallOf(vault: McpVaultSource, scopes: BridgeScopes, refSou
 
 /**
  * The log line of each bridged alias listing (#505, F-M7-3: an alias turned on in another window was not served). It holds counts and
- * whether the list changed since this window started, never a name. It goes when the cause is known. Nothing is kept while the bridge flow is off.
+ * whether the list is the one this window started with, never a name. It goes when the cause is known. Nothing is kept while the bridge flow is off.
  */
 export function aliasListingTrace(flowOn: boolean, aliases: () => AliasMap, log: (line: string) => void): ((here: number, inScope: number) => void) | undefined {
   if (!flowOn) {
@@ -49,8 +49,8 @@ export function aliasListingTrace(flowOn: boolean, aliases: () => AliasMap, log:
   }
   const atStart = JSON.stringify(aliases());
   return (here, inScope) => {
-    const changed = JSON.stringify(aliases()) === atStart ? 'not changed' : 'changed';
-    log(`a bridged alias listing: ${here} alias(es) in this window, ${inScope} in the bridge's scope; the list has ${changed} since this window started`);
+    const compared = JSON.stringify(aliases()) === atStart ? 'the same as' : 'not the same as';
+    log(`a bridged alias listing: ${here} alias(es) in this window, ${inScope} in the bridge's scope; the list is ${compared} when this window started`);
   };
 }
 
