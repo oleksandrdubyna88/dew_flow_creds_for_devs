@@ -56,7 +56,7 @@ export function settingNotice(entryName: string): string {
   return (
     `The query for "${noticeName(entryName)}" was not run. Its database has a self-signed certificate, one of a private CA or one for another name, or no TLS, ` +
     'and that is not accepted through a Remote Bridge by default. If you know this database, you can turn on ' +
-    '"Accept Self Signed Database Certificates" in Settings; the text there says what the risk is.'
+    '"Accept Self Signed Database Certificates" in Settings (the "…" menu of CredsForDevs); the text there says what the risk is.'
   );
 }
 

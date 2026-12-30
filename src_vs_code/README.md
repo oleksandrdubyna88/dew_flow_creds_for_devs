@@ -1328,6 +1328,7 @@ also on the right-click menu where it applies.
 - **Sync & backup** — Sync Now (NAS) · Backup to NAS · Import / Restore · Snapshot Vault Now
   (the original spec's *Export Secrets (backup to NAS)* / *Import Secrets (restore backup)* —
   `extension.exportSecrets` / `extension.importSecrets` — still work)
+- **Settings** (the `…` menu) — a page with the checkbox *Accept Self Signed Database Certificates*
 - **Find and filter** — Filter Credentials… (with the `has:` / `mcp:` capability filters) ·
   Clear Filter (reveals and briefly tints the row you had selected) · Show Entry by id… · Go to the Original Folder
 - **Config entries** — Write Config File Here… · Show What Changed · Enable Code Access… ·

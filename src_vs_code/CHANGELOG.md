@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Not on in this release — database queries through the new Remote Bridge flow reach the databases near the server
 
-The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). One thing of this entry shows already: the setting
-*Accept Self Signed Database Certificates*. It has no effect while the flow is off.
+The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). One thing of this entry shows already: *Settings* in the
+`…` menu of the view, a page with the checkbox *Accept Self Signed Database Certificates* (the VS Code setting of the same name). The checkbox has
+no effect while the flow is off, and the page says so.
 
 What a later release turns on, for a VS Code on **Windows**:
 

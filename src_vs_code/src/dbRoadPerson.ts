@@ -1,12 +1,11 @@
 import * as vscode from 'vscode';
 import type { DbRoadPerson } from './bridgedDbRoad';
 import { type CertificateNotice, QuietNotices, certKeyText, certificateNotice, settingNotice } from './dbRoadNotices';
+import { acceptsSelfSigned } from './dbCertSetting';
 import { describeError } from './describeError';
 
 /** The person's side of the road to a database through a Remote Bridge: the checkbox and the two notices. The words and the pause are `dbRoadNotices.ts`'s. */
 
-const SECTION = 'credSshManager';
-const SETTING = 'acceptSelfSignedDatabaseCertificates';
 const OPEN_SETTINGS = 'Open Settings';
 const TRUST_NEW = 'Trust the new one';
 
@@ -16,13 +15,10 @@ export interface DbRoadPersonDeps {
   readonly now?: () => number;
 }
 
-/** The User value alone: `get` would answer the merged one, and a repository's settings file must not decide this even if the scope in the manifest changed. */
-const acceptsSelfSigned = (): boolean => vscode.workspace.getConfiguration(SECTION).inspect<boolean>(SETTING)?.globalValue === true;
-
 /** Never "acted": the click opened a page, and the next refusal must not cover it with the same notice. */
 async function showSetting(entryName: string): Promise<boolean> {
   if ((await vscode.window.showWarningMessage(settingNotice(entryName), OPEN_SETTINGS)) === OPEN_SETTINGS) {
-    await vscode.commands.executeCommand('workbench.action.openSettings', `@id:${SECTION}.${SETTING}`);
+    await vscode.commands.executeCommand('credSshManager.openSettings');
   }
   return false;
 }

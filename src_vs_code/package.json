@@ -955,6 +955,12 @@
         "icon": "$(lock)"
       },
       {
+        "command": "credSshManager.openSettings",
+        "title": "Settings",
+        "category": "CredsForDevs",
+        "icon": "$(settings-gear)"
+      },
+      {
         "command": "credSshManager.showMcpLog",
         "title": "MCP logs",
         "category": "CredsForDevs",
@@ -1419,6 +1425,11 @@
           "submenu": "credSshManager.install",
           "when": "view == credSshManagerView",
           "group": "tools@3"
+        },
+        {
+          "command": "credSshManager.openSettings",
+          "when": "view == credSshManagerView",
+          "group": "tools@4"
         }
       ],
       "view/item/context": [
