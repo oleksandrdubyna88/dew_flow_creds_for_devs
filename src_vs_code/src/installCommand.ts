@@ -86,9 +86,14 @@ export function bashInstall(target: InstallTarget, rid?: Rid): string {
  *
  * <p>`%LOCALAPPDATA%\\Programs` rather than anywhere under `Program Files`: no elevation, and the
  * PATH entry it adds is the user's own. The same reasoning as `~/.local/bin` above.</p>
+ *
+ * <p><b>One statement, `& { … }`, and never loose lines (#526).</b> A terminal may hand a paste to PowerShell line by line,
+ * and a `throw` then ends only its own line: the archive was unpacked, copied and put on PATH after the checksum mismatch had
+ * been reported. Inside the block nothing runs before the closing brace, and the first failure ends all of it.</p>
  */
 export function powershellInstall(target: InstallTarget, rid?: Rid): string {
   return [
+    '& {',
     "$ErrorActionPreference = 'Stop'",
     `$repo = '${RELEASES_REPO}'`,
     rid === undefined
@@ -112,6 +117,7 @@ export function powershellInstall(target: InstallTarget, rid?: Rid): string {
     "if ($path -notlike \"*$dest*\") { [Environment]::SetEnvironmentVariable('Path', \"$path;$dest\", 'User') }",
     'Remove-Item $tmp -Recurse -Force',
     `Write-Host "installed: $dest\\${target}.exe - open a NEW terminal for the PATH change"`,
+    '}',
   ].join('\n');
 }
 
