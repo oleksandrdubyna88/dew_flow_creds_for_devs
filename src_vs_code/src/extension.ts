@@ -305,7 +305,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // locks, so a session already open stops being one. See corpBindingWiring.ts.
   const loginKeys = new LoginKeySession((a) => transports.orgLoginKeyFor(a), evictAndLock(vaultKeys, blocked), (m) => log.info('corp', m));
   const corpPolicyOf = (accountId: string): CorpPolicyState | undefined => provider.orgPolicy.get(accountId);
-  wireDevBinding({ session: loginKeys, keys: vaultKeys, sync, blocked, policyOf: corpPolicyOf, storedPin: (a) => vaultKeys.storedPin(a), heartbeatOf: (id) => context.globalState.get<number>(policyHeartbeatKey(id)) });
+  wireDevBinding({ session: loginKeys, keys: vaultKeys, sync, blocked, transports, policyOf: corpPolicyOf, storedPin: (a) => vaultKeys.storedPin(a), heartbeatOf: (id) => context.globalState.get<number>(policyHeartbeatKey(id)) });
 
   // Corporate escrow and the developer binding, both attached to the sync cycle after the transports
   // exist. See corpBindingWiring.ts for what each answer means and why "could not ask" changes nothing.

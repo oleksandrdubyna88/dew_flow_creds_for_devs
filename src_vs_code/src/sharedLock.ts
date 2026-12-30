@@ -116,8 +116,13 @@ export class SharedLock {
     this.shut();
     const failed = this.published();
     this.events.closed({ by: 'here' });
+    this.unsaid('stamp' in before ? before.stamp : undefined, failed);
+  }
+
+  /** The stamp could not be changed, so nothing told the other windows: the record goes, and it opens this window no more. */
+  private unsaid(stamp: string | undefined, failed: string | undefined): void {
     if (failed !== undefined) {
-      this.refused = 'stamp' in before ? before.stamp : undefined;
+      this.refused = stamp;
       void this.quietly(() => this.ports.secrets.delete(OPEN_RECORD_KEY));
       this.events.othersNotLocked(failed);
     }
@@ -239,6 +244,7 @@ export class SharedLock {
       return;
     }
     if (this.shared) {
+      this.used(); // the others are open already; this unlock is a use all of them count
       return;
     }
     try {
@@ -269,7 +275,7 @@ export class SharedLock {
     }
     await this.ports.wait(SECOND_LOOK_MS);
     if (await this.tooOld()) {
-      this.published();
+      this.unsaid(this.stampNow(), this.published());
     }
   }
 

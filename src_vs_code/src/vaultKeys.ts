@@ -108,10 +108,13 @@ export class VaultKeys extends VaultLock {
     this.clearCache();
   }
 
+  /** Accounts whose vault this window has bound to an organisation since it opened it: the cached wraps do not say so yet. */
+  private readonly boundHere = new Set<string>();
+
   protected passable(account: string): Buffer | undefined {
     for (const [accountId, key] of this.cache) {
       if (accountHash(accountId) === account) {
-        return unboundKey(key);
+        return this.boundHere.has(accountId) ? undefined : unboundKey(key);
       }
     }
     return undefined;
@@ -200,7 +203,16 @@ export class VaultKeys extends VaultLock {
 
   async savePin(account: StoredAccount, pin: string): Promise<void> {
     await this.secrets.store(pinKey(account.accountId), pin);
-    this.cache.delete(account.accountId);
+    this.clearCache(account.accountId);
+  }
+
+  /** The PIN a person typed during an unlock. A lock that comes while it is stored wins: the PIN goes again. */
+  private async savePinUnder(account: StoredAccount, pin: string, ticket: Ticket): Promise<void> {
+    await this.savePin(account, pin);
+    if (!this.shared.stands(ticket)) {
+      await this.secrets.delete(pinKey(account.accountId));
+      throw new LockArrivedError();
+    }
   }
 
   /**
@@ -208,7 +220,7 @@ export class VaultKeys extends VaultLock {
    * kept for this machine, a code that lives on disk is a code that stopped being an
    * offline factor.
    */
-  async promptRecoveryCode(account: StoredAccount): Promise<string | undefined> {
+  private async promptRecoveryCode(account: StoredAccount): Promise<string | undefined> {
     return vscode.window.showInputBox({
       title: `Unlock ${account.email} with the recovery code`,
       prompt: 'The printed code — RC1-XXXXX-…  Dashes, spaces and case do not matter.',
@@ -225,16 +237,20 @@ export class VaultKeys extends VaultLock {
    * key — so no automatic path would ever reach the code. It goes through `remember`, so
    * the caller's follow-up "set a new PIN" finds the master key already cached and needs
    * no second gesture.</p>
+   *
+   * <p>It asks for the code itself, after the ticket is taken: a lock while the box is open wins, as on every other road (#464).</p>
    */
-  async unlockWithRecoveryCode(
-    account: StoredAccount,
-    vaultContent: string,
-    typed: string,
-  ): Promise<VaultKey | RecoveryCodeError | 'no-recovery-code' | 'refused'> {
+  async unlockWithRecoveryCode(account: StoredAccount, vaultContent: string): Promise<VaultKey | RecoveryCodeError | 'no-recovery-code' | 'refused' | 'cancelled'> {
     // As every other road: an account the organisation deactivated is not opened by its paper code either. The sentence is shown there.
     if (this.refusedByStanding(account, true)) {
       return 'refused';
     }
+    const ticket = this.shared.ticket(true);
+    const typed = await this.promptRecoveryCode(account);
+    return typed === undefined ? 'cancelled' : this.openWithCode(account, vaultContent, typed, ticket);
+  }
+
+  private openWithCode(account: StoredAccount, vaultContent: string, typed: string, ticket: Ticket): VaultKey | RecoveryCodeError | 'no-recovery-code' {
     const parsed = parseRecoveryCode(typed);
     if (isRecoveryCodeError(parsed)) {
       return parsed;
@@ -244,10 +260,8 @@ export class VaultKeys extends VaultLock {
     if (wrap === undefined) {
       return 'no-recovery-code';
     }
-    const ticket = this.shared.ticket(true);
-    const master = unwrapWithRecoveryCode(wrap, parsed.secret);
-    const key = this.remember(account, master, wraps, vaultContent, ticket);
-    this.shared.opened(ticket, true);
+    const key = this.remember(account, unwrapWithRecoveryCode(wrap, parsed.secret), wraps, vaultContent, ticket);
+    this.openOrWipe(() => this.forgetOpened(account, key), { interactive: true, ownVault: true }, { ticket, proven: true });
     return key;
   }
 
@@ -282,12 +296,18 @@ export class VaultKeys extends VaultLock {
     try {
       const key = await this.unlockInner(account, vaultContent, options, attempt);
       if (key !== undefined) {
-        this.noteOpened(() => wipe(key), options, attempt);
+        this.noteOpened(() => this.forgetOpened(account, key), options, attempt);
       }
       return key;
     } catch (error) {
       return this.lockWon(error, options.interactive);
     }
+  }
+
+  /** The unlock lost at its last step: neither the caller's copy nor the cached key stays. */
+  private forgetOpened(account: StoredAccount, key: VaultKey): void {
+    wipe(key);
+    this.clearCache(account.accountId);
   }
 
   /**
@@ -400,10 +420,10 @@ export class VaultKeys extends VaultLock {
     // Another window of this computer may hold the key of a vault that no saved PIN opens: one touch, not one per window (#464).
     if (!needsGesture && storedPin === undefined) {
       const passed = await this.passedKey(account, wraps, vaultContent!);
-      this.shared.requireStanding(ticket);
       if (passed !== undefined) {
-        return this.remember(account, passed, wraps, vaultContent!, ticket);
+        return this.remember(account, passed, wraps, vaultContent!, ticket); // which zeroes it when a lock came
       }
+      this.shared.requireStanding(ticket);
     }
 
     // The cascade broke three times while it lived inline here; the decision is
@@ -520,7 +540,10 @@ export class VaultKeys extends VaultLock {
       // which saved first and threw second.
       const verified = this.remember(account, master, wraps, vaultContent!, ticket);
       attempt.proven = true;
-      await this.savePin(account, pin);
+      await this.savePinUnder(account, pin, ticket).catch((error: unknown) => {
+        wipe(verified);
+        throw error;
+      });
       return verified;
     }
     return undefined;
@@ -565,6 +588,7 @@ export class VaultKeys extends VaultLock {
     wraps?: readonly KeyWrap[],
   ): Promise<string> {
     if (key.version === 2) {
+      this.noteBinding(account, wraps);
       return encryptJsonWrapped(payload, key.masterKey, wrapsToWrite(key, wraps), account, shares);
     }
     const cached = this.cache.get(account.accountId);
@@ -579,9 +603,16 @@ export class VaultKeys extends VaultLock {
     return init.content;
   }
 
-  /** The file is written either way; its new key stays here only if no lock came meanwhile. */
+  /** What this write says about the vault: bound to an organisation from now on, or free of it. A write that names no wraps changes nothing. */
+  private noteBinding(account: StoredAccount, wraps: readonly KeyWrap[] | undefined): void {
+    if (wraps !== undefined) {
+      this.boundHere[isBoundVault(wraps) ? 'add' : 'delete'](account.accountId);
+    }
+  }
+
+  /** The file is written either way; its new key stays here only in an open window, and only if no lock came meanwhile. */
   private keepUpgraded(account: StoredAccount, key: VaultKey, ticket: Ticket): void {
-    if (this.shared.stands(ticket)) {
+    if (!this.isLocked() && this.shared.stands(ticket)) {
       this.cache.set(account.accountId, key);
     } else {
       wipe(key);
@@ -630,8 +661,7 @@ export class VaultKeys extends VaultLock {
     ticket: Ticket,
   ): VaultKey {
     try {
-      // A lock that came while the vault was being opened wins (#464): the key is gone before it is cached.
-      this.shared.requireStanding(ticket);
+      this.requireStillAllowed(account, ticket);
       // Throws BackupError('tampered'). Before the cache, deliberately — see above.
       requireIntactEnvelope(vaultContent, masterKey);
     } catch (error) {
@@ -643,6 +673,14 @@ export class VaultKeys extends VaultLock {
     // Cache the original; hand back a detached copy, so a later lock() wiping the cached
     // Buffer cannot zero the key a caller is still using. See detachVaultKey.
     return detachVaultKey(key);
+  }
+
+  /** A lock that came while the vault was being opened wins (#464), and so does the organisation's word that came meanwhile. */
+  private requireStillAllowed(account: StoredAccount, ticket: Ticket): void {
+    this.shared.requireStanding(ticket);
+    if (this.refusedByStanding(account, false)) {
+      throw new LockArrivedError();
+    }
   }
 
   private async resolvePin(
@@ -662,7 +700,7 @@ export class VaultKeys extends VaultLock {
       return undefined;
     }
     this.shared.requireStanding(ticket); // a lock while the box was open: the PIN is not saved
-    await this.savePin(account, entered);
+    await this.savePinUnder(account, entered, ticket);
     return entered;
   }
 }

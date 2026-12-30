@@ -29,7 +29,10 @@ export interface BindingWiring {
   readonly keys: {
     loginKeys: { resolve: (account: StoredAccount) => Promise<{ key: Buffer } | undefined> } | undefined;
     standingOf: ((account: StoredAccount) => string) | undefined;
+    onDidLock(listener: () => void): unknown;
   };
+  /** Every request to the account's server says whether the account is active; a deactivated one gets no further than its first. */
+  readonly transports: { onStanding: ((account: StoredAccount, active: boolean) => void) | undefined };
   /** The sync cycle — it asks for the whole context once per write. */
   readonly sync: { resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined };
   /** The accounts an answer of the server said are deactivated, as every window of this computer knows them. */
@@ -56,6 +59,8 @@ export function wireDevBinding(w: BindingWiring): void {
   const gate = standingGate(w.policyOf, w.heartbeatOf);
   w.keys.standingOf = (account) => (w.blocked.has(account.accountId) ? describeLocked('deactivated', account.email) : gate(account));
   w.session.onActive = (account) => w.blocked.remove(account.accountId);
+  w.transports.onStanding = (account, active) => (active ? w.blocked.remove(account.accountId) : w.session.blocked(account));
+  w.keys.onDidLock(() => w.session.forgetAll());
   w.sync.resolveBinding = async (account) => bindingContext(w, account);
 }
 

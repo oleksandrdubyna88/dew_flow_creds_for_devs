@@ -82,6 +82,10 @@ const REASON_HEADER = 'X-Creds-Reason';
 /** Its one value today: an administrator set this account to inactive. */
 const ACCOUNT_DEACTIVATED = 'account-deactivated';
 
+function saysDeactivated(response: Response): boolean {
+  return response.status === 403 && response.headers.get(REASON_HEADER) === ACCOUNT_DEACTIVATED;
+}
+
 /**
  * What a 403 means, in the sender's own words rather than ours.
  *
@@ -95,7 +99,7 @@ const ACCOUNT_DEACTIVATED = 'account-deactivated';
  * was that their colleague had been deactivated.</p>
  */
 async function refusedMessage(account: StoredAccount, location: string, response: Response): Promise<string> {
-  if (response.headers.get(REASON_HEADER) === ACCOUNT_DEACTIVATED) {
+  if (saysDeactivated(response)) {
     return `${account.email} has been deactivated by an administrator on ${location} (403). Ask an administrator to re-activate the account.`;
   }
   const said = (await response.text().catch(() => '')).trim().slice(0, REFUSAL_QUOTE_LIMIT);
@@ -174,7 +178,17 @@ export class ServerTransport implements VaultTransport {
     private readonly timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
     /** Told once, if this extension turns out to be behind the server it is talking to. */
     private readonly warn: (message: string) => void = () => undefined,
+    /** Told what this server says about the CALLER's own account: active with every answer it serves, or deactivated (#464). */
+    private readonly standing: (account: StoredAccount, active: boolean) => void = () => undefined,
   ) {}
+
+  private hearStanding(account: StoredAccount, response: Response): void {
+    if (response.ok) {
+      this.standing(account, true);
+    } else if (saysDeactivated(response)) {
+      this.standing(account, false);
+    }
+  }
 
   /** The contract version the server last reported, or 0 if it has never said. */
   serverContract = 0;
@@ -265,6 +279,7 @@ export class ServerTransport implements VaultTransport {
         `Vault server rejected the ${account.provider} token for ${account.email} (401). Sign in again.`,
       );
     }
+    this.hearStanding(account, response);
     if (response.status === 403) {
       throw new Error(await refusedMessage(account, this.location, response));
     }

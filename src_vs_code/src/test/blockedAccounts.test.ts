@@ -4,6 +4,7 @@ import { BLOCKED_PREFIX, BlockedAccounts } from '../blockedAccounts';
 import { bridgeStanding, evictAndLock, wireDevBinding } from '../corpBindingWiring';
 import { LoginKeySession } from '../devLoginKeySession';
 import type { LoginKeyOutcome } from '../orgLoginKeyClient';
+import { ServerTransport } from '../serverTransport';
 import type { StoredAccount } from '../types';
 import { secretStorage } from './vaultKeysWorld';
 
@@ -13,12 +14,17 @@ import { secretStorage } from './vaultKeysWorld';
  */
 const WORK: StoredAccount = { accountId: 'work', email: 'me@corp.test', provider: 'google' };
 
-function windowOver(stored: Map<string, string>): { answer: LoginKeyOutcome; locks: number; blocked: BlockedAccounts; session: LoginKeySession; keys: { standingOf: ((account: StoredAccount) => string) | undefined; loginKeys: never } } {
+function windowOver(stored: Map<string, string>): { lockElsewhere: () => void; transports: { onStanding: ((account: StoredAccount, active: boolean) => void) | undefined }; answer: LoginKeyOutcome; locks: number; blocked: BlockedAccounts; session: LoginKeySession; keys: { standingOf: ((account: StoredAccount) => string) | undefined; loginKeys: never } } {
   const blocked = new BlockedAccounts(secretStorage(stored));
-  const keys = { standingOf: undefined, loginKeys: undefined as never };
-  const self = { answer: { kind: 'blocked' } as LoginKeyOutcome, locks: 0, blocked, keys, session: undefined as unknown as LoginKeySession };
-  self.session = new LoginKeySession(() => ({ fetchLoginKey: () => Promise.resolve(self.answer) }) as never, evictAndLock({ clearCache: () => undefined, lock: () => void (self.locks += 1) }, blocked));
-  wireDevBinding({ session: self.session, keys, sync: { resolveBinding: undefined }, blocked, policyOf: () => undefined, storedPin: () => Promise.resolve(undefined), heartbeatOf: () => undefined });
+  const lockListeners: (() => void)[] = [];
+  const keys = { standingOf: undefined, loginKeys: undefined as never, onDidLock: (listener: () => void) => lockListeners.push(listener) };
+  const transports = { onStanding: undefined as ((account: StoredAccount, active: boolean) => void) | undefined };
+  const self = { lockElsewhere: () => lockListeners.forEach((listener) => listener()), transports, answer: { kind: 'blocked' } as LoginKeyOutcome, locks: 0, blocked, keys, session: undefined as unknown as LoginKeySession };
+  self.session = new LoginKeySession(() => ({ fetchLoginKey: () => Promise.resolve(self.answer) }) as never, evictAndLock({ clearCache: () => undefined, lock: () => {
+    self.locks += 1;
+    lockListeners.forEach((listener) => listener());
+  } }, blocked));
+  wireDevBinding({ session: self.session, keys, sync: { resolveBinding: undefined }, blocked, transports, policyOf: () => undefined, storedPin: () => Promise.resolve(undefined), heartbeatOf: () => undefined });
   return self;
 }
 
@@ -60,4 +66,37 @@ test('a bridge asks the server about its account before it connects', async () =
   window.answer = { kind: 'none' };
   assert.equal(await standing(WORK.accountId), '');
   assert.notEqual(await standing('gone'), '');
+});
+
+test('any request to the server may be the first to hear of a deactivation: it locks once, and the next served answer lifts it', async () => {
+  const window = windowOver(new Map());
+  window.answer = { kind: 'issued', key: Buffer.alloc(32, 7), fingerprint: 'f' } as LoginKeyOutcome;
+  await window.session.resolve(WORK);
+  const bodies = new Map([[403, { 'X-Creds-Reason': 'account-deactivated' }], [200, undefined]]);
+  const answers = [403, 403, 200];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => {
+    const status = answers.shift() as number;
+    return Promise.resolve(new Response('{}', { status, headers: bodies.get(status) }));
+  };
+  try {
+    const server = new ServerTransport('https://vault.example.com', () => Promise.resolve('token'), undefined, undefined, (account, active) => window.transports.onStanding?.(account, active));
+    await assert.rejects(server.readVault(WORK), /deactivated by an administrator/);
+    await assert.rejects(server.readVault(WORK), /deactivated by an administrator/);
+    assert.equal(window.locks, 1);
+    assert.match(said(window), /deactivated/);
+    assert.equal(window.session.current(WORK.accountId), undefined, 'the server half of the key is gone');
+    await server.readVault(WORK);
+    assert.equal(said(window), '');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a lock drops the login keys this window holds, whoever locked', async () => {
+  const window = windowOver(new Map());
+  window.answer = { kind: 'issued', key: Buffer.alloc(32, 7), fingerprint: 'f' } as LoginKeyOutcome;
+  assert.ok(await window.session.resolve(WORK));
+  window.lockElsewhere();
+  assert.equal(window.session.current(WORK.accountId), undefined);
 });

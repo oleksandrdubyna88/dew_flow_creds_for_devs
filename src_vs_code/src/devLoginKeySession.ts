@@ -102,6 +102,11 @@ export class LoginKeySession {
     this.held.delete(accountId);
   }
 
+  /** The vaults locked: the servers' halves of bound vaults' keys go as well, and are asked for again at the next unlock (#464). */
+  forgetAll(): void {
+    [...this.held.keys()].forEach((accountId) => this.forget(accountId));
+  }
+
   private take(
     account: StoredAccount,
     outcome: LoginKeyOutcome,
@@ -131,8 +136,8 @@ export class LoginKeySession {
     }
   }
 
-  /** The moment the epic exists for. Nothing this window holds for them survives it. */
-  private blocked(account: StoredAccount): void {
+  /** The moment the epic exists for. Nothing this window holds for them survives it. Any request of the account may hear it first. */
+  blocked(account: StoredAccount): void {
     this.log?.(`${account.email} is deactivated on this server`);
     this.forget(account.accountId);
     this.onBlocked(account);

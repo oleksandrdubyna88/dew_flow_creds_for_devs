@@ -170,7 +170,7 @@ export abstract class VaultLock {
     }
   }
 
-  private openOrWipe(wipe: () => void, options: UnlockOptions, attempt: Attempt): void {
+  protected openOrWipe(wipe: () => void, options: UnlockOptions, attempt: Attempt): void {
     try {
       this.settle(options, attempt);
     } catch (error) {

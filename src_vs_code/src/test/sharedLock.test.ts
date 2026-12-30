@@ -1,10 +1,13 @@
 import * as assert from 'node:assert/strict';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { encryptJson } from '../cryptoUtils';
+import { encryptJson, encryptJsonWrapped } from '../cryptoUtils';
 import { OPEN_RECORD_KEY, formatRecord, parseRecord, recentEnough } from '../lockRecord';
-import { ASK_PREFIX, BOX_PREFIX } from '../keyPassing';
+import { ASK_PREFIX, BOX_PREFIX, accountHash, openBox, sealFor } from '../keyPassing';
+import { wrapWithPin, wrapWithRecoveryCode } from '../keyWrap';
+import { generateRecoveryCode } from '../recoveryCode';
 import { Computer, Window, computer, keyOnlyVault, settled } from './sharedWindows';
 import { ACCOUNT, PIN, vaultWithTwoWraps } from './vaultKeysWorld';
 
@@ -289,4 +292,116 @@ test('extension.ts joins this window to the others, and hangs the idle lock on t
   for (const call of [/^\s*const lockLink = wireSharedLock\(\{ secrets: context\.secrets, vaultKeys, blocked,/m, /^\s*context\.subscriptions\.push\(lockLink, wireIdleLock\(vaultKeys, lockNow\)\);/m]) {
     assert.match(source, call);
   }
+});
+
+test('a lock while the recovery code is asked wins, although the code is right', async (t) => {
+  const pc = computer(t);
+  const other = await pc.open();
+  const code = generateRecoveryCode();
+  const master = randomBytes(32);
+  const content = encryptJsonWrapped({ nodes: [] }, master, [wrapWithRecoveryCode(master, code.secret, Date.now())]);
+  const A = await pc.open(async () => {
+    other.keys.lock();
+    return code.formatted;
+  });
+  await assert.rejects(A.keys.unlockWithRecoveryCode(ACCOUNT, content), /locked while you were unlocking/);
+  await settled();
+  assert.deepEqual([A.keys.isLocked(), A.cache.size, pc.stored.size], [true, 0, 0]);
+
+  const B = await pc.open(types(code.formatted));
+  assert.equal(typeof (await B.keys.unlockWithRecoveryCode(ACCOUNT, content)), 'object', 'the fixture: without a lock the same code opens it');
+});
+
+test('a key made in a locked window is not kept', async (t) => {
+  const pc = computer(t);
+  const { A, B } = await twoOpen(pc);
+  B.keys.lock(); // while the caller was still reading what it is about to write
+  await A.keys.encrypt({ nodes: [] }, { version: 1, passphrase: 'acct-2' + PIN, pin: PIN }, { ...ACCOUNT, accountId: 'acct-2' }, undefined);
+  assert.equal(A.cache.size, 0);
+});
+
+test('a lock while the typed PIN is being stored takes the PIN and the key away again', async (t) => {
+  const pc = computer(t);
+  const [A, B] = [await pc.open(types(PIN)), await pc.open()];
+  pc.onStore = (_value, key) => {
+    if (key.includes('syncPin')) {
+      B.keys.lock();
+    }
+  };
+  assert.equal(await A.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, OWN), undefined);
+  await settled();
+  assert.deepEqual([A.keys.isLocked(), A.cache.size, [...pc.stored.keys()]], [true, 0, []]);
+});
+
+test('an account that is deactivated while its PIN is asked is not opened', async (t) => {
+  const pc = computer(t);
+  let standing = '';
+  const A = await pc.open(async () => {
+    standing = 'deactivated';
+    return PIN;
+  });
+  A.keys.standingOf = () => standing;
+  assert.equal(await A.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, OWN), undefined);
+  assert.deepEqual([A.keys.isLocked(), A.cache.size], [true, 0]);
+});
+
+test('an unlock in an open window counts as a use in all of them', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { B } = await twoOpen(pc);
+  const A = await pc.open();
+  t.mock.timers.tick(719 * MINUTE);
+  assert.ok(await A.keys.unlock({ ...ACCOUNT, accountId: 'acct-2' }, keyOnlyVault().content, OWN));
+  await settled();
+  t.mock.timers.tick(3 * MINUTE);
+  assert.equal(await B.keys.surelyDueForAutoLock(720), false);
+});
+
+test('an expired record that cannot be voided is taken away, and the person is told', POSIX_OWNER, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  (await pc.open()).keys.unlockWithNothingToCheck(); // makes the stamp, to be write-protected before the record names it
+  fs.chmodSync(pc.stampFile, 0o400);
+  await twoOpen(pc);
+  t.mock.timers.tick(722 * MINUTE);
+  fs.chmodSync(path.dirname(pc.stampFile), 0o500);
+  const C = await pc.open();
+  await settled();
+  assert.deepEqual([C.keys.isLocked(), C.news.includes('others-not-locked'), pc.stored.has(OPEN_RECORD_KEY)], [true, true, false]);
+});
+
+test('a window that bound the vault itself no longer passes its key on', async (t) => {
+  const pc = computer(t);
+  const [A, B] = [await pc.open(), await pc.open()];
+  const { content, master } = keyOnlyVault();
+  const key = await A.keys.unlock(ACCOUNT, content, OWN);
+  assert.ok(key);
+  await settled();
+  const bound = [wrapWithPin(master, ACCOUNT.accountId, PIN, Date.now(), { key: Buffer.alloc(32, 7), fingerprint: '0123456789abcdef' })];
+  await A.keys.encrypt({ nodes: [] }, key, ACCOUNT, undefined, bound);
+  assert.equal(await B.keys.unlock(ACCOUNT, content, { interactive: false }), undefined, 'even to a window that still holds the old file');
+});
+
+test('a box opens only the request it was made for, whole and unchanged; an unsigned file takes no passed key', async (t) => {
+  const pair = generateKeyPairSync('x25519');
+  const ask = { publicKey: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'), account: accountHash('acct-1'), stamp: '1:2:a', endsAt: 5 };
+  const secret = randomBytes(32);
+  const box = sealFor('id-1', ask, secret);
+  assert.deepEqual(openBox('id-1', ask, pair.privateKey, box), secret);
+  const flipped = Buffer.from(box.sealed, 'base64url');
+  flipped[0] ^= 1;
+  assert.equal(openBox('id-2', ask, pair.privateKey, box), undefined, 'another request');
+  assert.equal(openBox('id-1', { ...ask, stamp: '1:2:b' }, pair.privateKey, box), undefined, 'another stamp');
+  assert.equal(openBox('id-1', { ...ask, account: accountHash('acct-2') }, pair.privateKey, box), undefined, 'another account');
+  assert.equal(openBox('id-1', ask, pair.privateKey, { ...box, sealed: flipped.toString('base64url') }), undefined, 'a changed box');
+
+  const pc = computer(t);
+  const [A, B] = [await pc.open(), await pc.open()];
+  const { content } = keyOnlyVault();
+  assert.ok(await A.keys.unlock(ACCOUNT, content, OWN));
+  await settled();
+  const { mac, ...unsigned } = JSON.parse(content) as Record<string, unknown>;
+  assert.ok(mac, 'the fixture: the file is signed');
+  assert.equal(await B.keys.unlock(ACCOUNT, JSON.stringify(unsigned), { interactive: false }).catch(() => undefined), undefined);
+  assert.equal(B.cache.size, 0);
 });

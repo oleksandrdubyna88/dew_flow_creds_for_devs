@@ -278,14 +278,10 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       );
       return;
     }
-    const typed = await vaultKeys.promptRecoveryCode(account);
-    if (typed === undefined) {
-      return;
-    }
     try {
-      const key = await vaultKeys.unlockWithRecoveryCode(account, raw, typed);
-      if (key === 'refused') {
-        return; // the organisation's sentence is on the screen already
+      const key = await vaultKeys.unlockWithRecoveryCode(account, raw);
+      if (key === 'refused' || key === 'cancelled') {
+        return; // the organisation's sentence is on the screen already, or the person closed the box
       }
       if (isRecoveryCodeError(key) || key === 'no-recovery-code') {
         void vscode.window.showErrorMessage(
