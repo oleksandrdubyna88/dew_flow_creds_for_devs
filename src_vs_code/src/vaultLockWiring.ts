@@ -90,8 +90,9 @@ export function wireSharedLock(wiring: LockWiring): { readonly started: Promise<
   });
   const forgotten = storage.onDidChangeProfile((change) => forgetRemoved(blocked, change), failed);
   const look = setInterval(() => void vaultKeys.isLocked(), LOOK_EVERY_MS);
-  const notices = [vaultKeys.onDidLock(sayLock), vaultKeys.onDidUnlock((origin) => sayUnlock(origin.followed))];
-  const started = blocked.load(storage.getAccounts().map((account) => account.accountId)).then(() => vaultKeys.start()).catch(failed);
+  let starting = true; // a window that starts while the vaults are open just starts open: nothing happened that a person must be told
+  const notices = [vaultKeys.onDidLock(sayLock), vaultKeys.onDidUnlock((origin) => sayUnlock(origin.followed && !starting))];
+  const started = blocked.load(storage.getAccounts().map((account) => account.accountId)).then(() => vaultKeys.start()).catch(failed).finally(() => (starting = false));
   return {
     started,
     dispose: () => {
@@ -109,15 +110,15 @@ function forgetRemoved(blocked: BlockedAccounts, change: ProfileChange): void {
   }
 }
 
-/** Said in the window a person looks at; the status bar of every other window shows the lock. */
+/** Said in every window that follows (the owner's choice, 2026-12-30): a person finds the reason in each window they come to. */
 function sayLock(origin: LockOrigin): void {
-  if (origin.by === 'elsewhere' && vscode.window.state.focused) {
+  if (origin.by === 'elsewhere') {
     void vscode.window.showInformationMessage('Vaults locked: they were locked in another VS Code window of this computer.');
   }
 }
 
 function sayUnlock(followed: boolean): void {
-  if (followed && vscode.window.state.focused) {
+  if (followed) {
     void vscode.window.showInformationMessage('Vaults open: they were unlocked in another VS Code window of this computer.');
   }
 }

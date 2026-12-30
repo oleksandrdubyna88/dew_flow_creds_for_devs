@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Vaults that were open and recently used come back open** after a restart. If they were not used for longer than the auto-lock time
   (12 hours by default), VS Code starts locked.
 - **The first click after the auto-lock time locks the vaults.** Until now it counted as use and kept them open.
+- **Every window that follows says so** in a message, so you find the reason in each window you come to.
 - **What opens its own window only:** a backup file you chose, an account that has no vault yet, and the PIN of a vault in the old format.
 - **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
   an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
