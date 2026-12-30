@@ -106,7 +106,7 @@ export function binaryPath(host: InstallHost, product: CredsProduct, rid: CredsR
 
 /**
  * The Windows `creds` a WSL relay is started with, or `''`. The stable copy too when the recorded one is gone: another window
- * may have moved it while this one still remembers the old record.
+ * may have moved it while this one still remembers the old record. With nothing recorded here, another's copy is not taken up.
  */
 export function credsForWsl(host: InstallHost): string {
   const rid = ridFor(process.platform, process.arch);
@@ -114,8 +114,10 @@ export function credsForWsl(host: InstallHost): string {
     return '';
   }
   const recorded = binaryPath(host, CREDS_CLI, rid).fsPath;
-  return fs.existsSync(recorded) ? recorded : movedCopy(stableFolderOf(host), binaryNameFor(CREDS_CLI, rid));
+  return fs.existsSync(recorded) ? recorded : movedSince(host, binaryNameFor(CREDS_CLI, rid));
 }
+
+const movedSince = (host: InstallHost, name: string): string => (recordedVersion(host.state, CREDS_CLI) === '' ? '' : movedCopy(stableFolderOf(host), name));
 
 function movedCopy(folder: string | undefined, name: string): string {
   if (folder === undefined || !fs.existsSync(path.join(folder, MARKER_FILE))) {

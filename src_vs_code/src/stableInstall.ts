@@ -187,8 +187,9 @@ const stays = (file: string | undefined): Promise<boolean> =>
 const removeIfEmpty = (folder: string): Promise<void> => fs.promises.rmdir(folder).catch(() => undefined);
 
 /**
- * `source` copied beside its place and made executable, the old program and marker kept aside, the marker written and the copy
- * renamed into the name. A failure puts everything back; the marker is there before anything the caller does next.
+ * `source` copied beside its place and made executable, the old marker and program kept aside, the marker written and the copy
+ * renamed into the name. A failure puts everything back. The old program goes aside before the new marker is written, so that a
+ * killed window never leaves it beside a marker that describes another.
  */
 export async function place(source: string, folder: string, name: string, claim: Claim): Promise<Placement> {
   const created = (await fs.promises.mkdir(folder, { recursive: true })) !== undefined;
@@ -211,8 +212,8 @@ export async function place(source: string, folder: string, name: string, claim:
     const marker: Marker = { installedBy: INSTALLED_BY, ...claim, sha256: await sha256Of(staged), folderCreated: created || claim.folderCreated === true };
     const mark = (pathEntryAdded: boolean): Promise<void> => writeWhole(markerFile, `${JSON.stringify({ ...marker, pathEntryAdded })}\n`);
     kept.push(await copyAside(markerFile));
-    await mark(claim.pathEntryAdded);
     kept.push(await moveAside(target));
+    await mark(claim.pathEntryAdded);
     await fs.promises.rename(staged, target);
     const commit = async (): Promise<boolean> => (await Promise.all(kept.map((one) => stays(one.aside)))).includes(true);
     return { mark, commit, undo };

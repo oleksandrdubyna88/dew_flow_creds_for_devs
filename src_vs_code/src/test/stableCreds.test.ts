@@ -73,9 +73,11 @@ test('a move owns the entry before writing it, the path follows the record, an u
   assert.deepEqual([record(w).location, record(w).pathEntryAdded, w.entries], ['stable', true, ['/usr/x', w.places.folder]]);
   const rid = ridFor('linux', 'x64') as CredsRid;
   const host = { ...hostIn(path.dirname(path.dirname(w.places.storageBinary))), state: w.places.state, stable: w.places.folder };
-  assert.equal(installerWorld(CREDS_CLI, rid).subject.binaryPath(host, CREDS_CLI, rid).fsPath, w.program);
+  const { binaryPath, credsForWsl } = installerWorld(CREDS_CLI, rid).subject;
+  assert.equal(binaryPath(host, CREDS_CLI, rid).fsPath, w.program);
   assert.deepEqual(await dropStorageCopy(w.places), []);
   assert.equal(fs.existsSync(w.places.storageBinary), false, 'one copy of the program');
+  assert.equal(credsForWsl({ ...host, state: { get: () => undefined, update: () => Promise.resolve() } }), '', 'with no creds installed here, another’s is not picked up');
 
   const next = path.join(path.dirname(w.places.folder), 'next');
   fs.writeFileSync(next, 'NEWER');
