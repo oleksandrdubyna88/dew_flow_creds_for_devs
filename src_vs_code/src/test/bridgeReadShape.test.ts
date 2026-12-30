@@ -122,19 +122,14 @@ const FORBIDDEN = [PLANTED.S1, PLANTED.S2, PLANTED.S3a, PLANTED.S3b, PLANTED.S4a
 
 /** What the main port still serves, whole: the control that shows the test can see what it looks for. */
 const SERVED_WHOLE_LOCALLY = [
-  `Password=${PLANTED.S1}`,
-  `?password=${PLANTED.S2}`,
-  `postgresql://u:${PLANTED.S3a}/${PLANTED.S3b}@h/d`,
-  `postgresql://u@${PLANTED.S4b}@h/d`,
   `deploy ${PLANTED.REFERENCE}`,
   `"folder":"${PLANTED.FOLDER}"`,
 ];
 
+/** The passwords of the stored connection strings: the main port does not serve them either. */
+const PASSWORDS = [PLANTED.S1, PLANTED.S2, PLANTED.S3a, PLANTED.S3b, PLANTED.S4a, PLANTED.S4b];
 
-
-
-
-test('RS3: five strings through the wall — none crosses a bridge, and the main port is the control that shows the test can see them', async () => {
+test('RS3: five strings through the wall — none crosses a bridge, and the main port is the control that shows the test can see them, without a password', async () => {
   const ww = await wallWorld({ fullVault: true, scope: ALL_IN_SCOPE });
   try {
     for (const { ask, text } of await walkedThroughBridge(ww)) {
@@ -149,6 +144,7 @@ test('RS3: five strings through the wall — none crosses a bridge, and the main
     const main = await bodyOf(ww, 'main', '/v1/mcp/entries');
     assert.equal(main, JSON.stringify({ entries: await visibleMcpEntries(ww.vault) }), 'the main port serves visibleMcpEntries, untouched');
     assert.deepEqual(SERVED_WHOLE_LOCALLY.filter((whole) => !main.includes(whole)), [], 'the main port still serves these whole');
+    assert.deepEqual(PASSWORDS.filter((word) => main.includes(word)), [], 'the main port serves a password');
   } finally {
     ww.dispose();
   }
