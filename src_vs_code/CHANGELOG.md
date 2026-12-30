@@ -24,6 +24,15 @@ installed `creds` offers **Add creds to PATH**. Nothing is added without that cl
   this made it.
 - **Remove creds before you uninstall the extension.** Uninstalling leaves the stable folder and the PATH entry behind.
 
+### Fixed — a request that is too long gets an answer, not a dropped connection (#486)
+
+A request over 64 KiB was cut off before the window could answer it: an agent saw `An error occurred invoking 'creds_exec'`.
+
+- The window now answers that the request is too long, what the limit is and what to do instead. Nothing runs and nobody is
+  asked. The limit is the same; the image route keeps its own larger one.
+- `creds-mcp` and `creds` from the next release say the same before they send anything, so they say it beside an older window
+  too.
+
 ### Not on in this release — a Remote Bridge of the new flow stays open through one failed read, and a query goes to the address its question named
 
 The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What changes for a later release that turns it on:

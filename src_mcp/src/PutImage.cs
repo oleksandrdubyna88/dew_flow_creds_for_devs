@@ -182,7 +182,7 @@ internal static class PutImage
     {
         try
         {
-            return await client.PostAliasAsync(endpoint.Port, route, body, ct);
+            return await client.PostImageAsync(endpoint.Port, route, body, ct);
         }
         catch (Exception e) when (IsLostConnection(e, ct))
         {

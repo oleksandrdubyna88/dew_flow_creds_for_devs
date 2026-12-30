@@ -773,6 +773,7 @@ internal static class UseTools
             "denied" => "Ask the person to allow it, or to turn the switch on in the entry's Agent access section — unless the message says it cannot be done by an agent at all, in which case the person does it themselves.",
             "not_found" => "Call creds_list again — the entry may have been deleted or the window closed.",
             "not_supported" => "Either that action does not apply to this kind of entry, or the window cannot generate the kind of secret you asked for — the message says which. If it is the generator, you can offer to make the value yourself and let the person decide.",
+            "payload_too_large" => "Make the call again with less in it: the same call again is refused the same way.",
             "too_many_requests" => "Too many prompts too quickly. Wait a moment and make one call, not several.",
             "consent_timeout" => "Nobody answered the prompt. Ask the person to look at their editor.",
             "tool_missing" => "The machine is missing a program this needs — the message says which.",

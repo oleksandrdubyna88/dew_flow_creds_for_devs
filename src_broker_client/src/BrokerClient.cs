@@ -147,6 +147,11 @@ public sealed class BrokerClient : IDisposable
 
     public async Task<BrokerReply> PostAsync(GrantToken token, string route, string requestJson, CancellationToken ct = default)
     {
+        if (TooLong(requestJson) is { } refused)
+        {
+            return refused;
+        }
+
         using var cts = Bounded(CallTimeout, ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, Url(token.Port, route))
         {
@@ -167,7 +172,14 @@ public sealed class BrokerClient : IDisposable
     /// prefix rather than the same one with an optional field: a reader of either side can tell
     /// at a glance which calls carry a copied secret and which lean on the consent modal.
     /// </remarks>
-    public async Task<BrokerReply> PostAliasAsync(int port, string route, string requestJson, CancellationToken ct = default)
+    public async Task<BrokerReply> PostAliasAsync(int port, string route, string requestJson, CancellationToken ct = default) =>
+        TooLong(requestJson) ?? await PostImageAsync(port, route, requestJson, ct);
+
+    /// <summary>
+    /// The same post with no limit of this client's: only the image upload, whose route reads megabytes and whose window was
+    /// asked for its limits first.
+    /// </summary>
+    public async Task<BrokerReply> PostImageAsync(int port, string route, string requestJson, CancellationToken ct = default)
     {
         using var cts = Bounded(CallTimeout, ct);
         using var content = new StringContent(requestJson, Encoding.UTF8, "application/json");
@@ -208,6 +220,15 @@ public sealed class BrokerClient : IDisposable
         var body = await response.Content.ReadAsStringAsync(cts.Token);
         return new BrokerReply((int)response.StatusCode, body);
     }
+
+    /// <summary>
+    /// The window's own refusal of a body over its limit, answered here and nothing sent; <c>null</c> for a body that fits.
+    /// A window of 1.32.0 and older cuts the connection on such a body instead of answering, so it is never sent one (#486).
+    /// </summary>
+    private BrokerReply? TooLong(string requestJson) =>
+        Encoding.UTF8.GetByteCount(requestJson) <= contract.MaxRequestBodyBytes()
+            ? null
+            : new BrokerReply(413, $$$"""{"error":{"code":"payload_too_large","message":"{{{BrokerContract.TooLong(contract.MaxRequestBodyBytes())}}}"}}""");
 
     /// <summary>
     /// The caller's token, bounded by this call's own ceiling — a LINKED source, so a session that ends cancels

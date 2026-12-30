@@ -157,8 +157,8 @@ test('only the image route takes a large body', async () => {
     const large = 'A'.repeat(MAX_REQUEST_BODY_BYTES);
 
     assert.equal((await image(port, { data: large })).status, 200);
-    await assert.rejects(image(port, { data: 'A'.repeat(MAX_PUT_IMAGE_BODY_BYTES) }));
-    await assert.rejects(call(port, '/v1/mcp/use/exec', { body: { entry: 'e1', command: large } }));
+    assert.equal((await image(port, { data: 'A'.repeat(MAX_PUT_IMAGE_BODY_BYTES) })).status, 413);
+    assert.equal((await call(port, '/v1/mcp/use/exec', { body: { entry: 'e1', command: large } })).status, 413);
     assert.equal(w.ran.length, 1);
   } finally {
     w.server.dispose();

@@ -15,6 +15,14 @@ export const SERVICE_NAME = 'creds-for-devs-agent';
 /** Anything larger is refused while reading, never buffered. */
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
+/**
+ * What a caller is told when its request is over the limit of its route. The .NET clients say the same words before they send
+ * (`BrokerContract.TooLong`). It carries the limit and no part of the body, which can hold a secret.
+ */
+export function requestTooLong(limit: number): string {
+  return `The request is too long: a request may hold at most ${limit} bytes, counted as it is sent (encoded, so a quote, a new line or a non-English letter takes more than one byte). Nothing was done. Shorten the command or the text, or split the work into several smaller calls.`;
+}
+
 /** Ceilings the broker enforces regardless of what a client asks for. */
 export const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
 export const MAX_EXEC_TIMEOUT_MS = 120_000;

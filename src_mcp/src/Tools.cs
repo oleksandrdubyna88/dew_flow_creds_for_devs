@@ -66,6 +66,11 @@ internal static class Tools
         var query = $"{route}?id={Uri.EscapeDataString(entry)}"
             + (string.IsNullOrEmpty(language) ? "" : $"&language={Uri.EscapeDataString(language)}")
             + (string.IsNullOrEmpty(variant) ? "" : $"&variant={Uri.EscapeDataString(variant)}");
+        if (query.Length > MaxAddressBytes)
+        {
+            return TooLongAddress();
+        }
+
         var read = await Windows.ReadAllAsync(contract, query, ct);
         if (read.Bodies.Count == 0)
         {
@@ -126,9 +131,24 @@ internal static class Tools
     internal static async Task<string> KindHelpAsync(BrokerContract contract, string kind, CancellationToken ct = default)
     {
         var route = contract.ReadRoute("mcpKindHelp", "/v1/mcp/kind-help");
-        var read = await Windows.ReadAllAsync(contract, $"{route}?kind={Uri.EscapeDataString(kind)}", ct);
+        var query = $"{route}?kind={Uri.EscapeDataString(kind)}";
+        if (query.Length > MaxAddressBytes)
+        {
+            return TooLongAddress();
+        }
+
+        var read = await Windows.ReadAllAsync(contract, query, ct);
         return read.Bodies.Count == 0 ? NoAnswer(read.RouteRefused) : read.Bodies[0];
     }
+
+    /// <summary>
+    /// The longest address a read is asked with. A window reads it as a header and cuts the connection over 16 KiB, and what
+    /// goes into it is an id and a word or two. Escaped, so it is ASCII and its length is its bytes.
+    /// </summary>
+    private const int MaxAddressBytes = 8 * 1024;
+
+    private static string TooLongAddress() =>
+        UseTools.Failure(BrokerContract.TooLong(MaxAddressBytes), "Call again with the id or the word alone.");
 
     internal const string ListDescription =
         """
