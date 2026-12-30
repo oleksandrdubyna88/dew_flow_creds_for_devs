@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a config with non-ASCII text arrives intact on Windows, and the code snippets read it as UTF-8
+
+On Windows `creds` wrote in the console's code page, so a character the page did not have arrived as `?`, with exit code
+0. It now writes UTF-8 to every pipe and file (CLI 0.7.0). WSL was affected too. (#530)
+
+- The C#, F#, VB.NET, Python, Scala and PowerShell snippets now read that output as UTF-8. The other languages already
+  did. Copy the snippet again, after updating `creds`: with an older `creds` the new .NET, Python and Scala snippets read
+  non-ASCII text wrongly.
+- **A .NET or PowerShell snippet you pasted earlier needs the update if your config is not pure ASCII.** With the new
+  `creds`, characters that arrived correctly before (`é` on a console with code page 437, Cyrillic with 866) arrive
+  garbled, with no error. On Chinese, Japanese, Korean and Thai Windows the same goes for a pasted Python or Scala
+  snippet. Configs that are pure ASCII are not affected.
+- The PowerShell snippet writes the config file as UTF-8 in Windows PowerShell 5.1 too, which used the system code page.
+
 ### Security — the copied Windows install command stops at a checksum mismatch
 
 The PowerShell text of *Copy install command for another machine…* was many separate lines. When a terminal passed a paste to

@@ -389,6 +389,11 @@ jobs:
       - name: Windows parsers (cmd.exe askpass, PowerShell 5.1 and 7 quoting), and what ssh.exe resolves for the extension's argvs (G2)
         run: node --test out/test/windowsParsers.test.js out/test/sshAskpass.test.js out/test/hostShell.test.js out/test/noConnectionSharing.test.js
 
+      # The PowerShell config snippet (#530) reads what creds prints and writes it to a file: non-ASCII text under a 437 console, in
+      # PowerShell 5.1 and 7. The name pattern keeps the rest of that test file (a C++ compiler among it) on Ubuntu.
+      - name: The PowerShell config snippet keeps non-ASCII text (#530)
+        run: node --test --test-name-pattern="PowerShell snippet" out/test/configSnippet.test.js
+
       # Windows refuses to rename or remove a folder while any program has a file in it open, and Linux does not, so the lock between windows
       # (`windowLock.ts`) runs here too, on real files.
       - name: The lock between windows, the write queue over it, and Close on Windows (#505)

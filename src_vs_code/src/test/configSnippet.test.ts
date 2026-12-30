@@ -235,7 +235,8 @@ test('C++ has a Windows branch — _putenv_s, _popen, _pclose — that restores 
 
 // ---------- the snippets RUN: a real pwsh for the PowerShell body, a real compiler for the C++ one ----------
 
-const THREE_LINE_DOCUMENT = ['{', '  "ConnectionStrings": {', '    "Default": "Server=db;Database=app"', '  }', '}'];
+// Text a console code page does not hold: a fake that prints it as `creds` does (UTF-8) catches a reader that decodes it otherwise (#530).
+const DOCUMENT = ['{', '  "ConnectionStrings": {', '    "Default": "Server=db;Database=app;Password=é-ключ-🔑"', '  }', '}'];
 
 /** Nothing spawned here may hold the suite: a probe, a shell, a compiler or the built program gets a minute. */
 const SPAWN_TIMEOUT_MS = 60_000;
@@ -258,18 +259,18 @@ function has(command: string, args: string[]): boolean {
 
 /**
  * A `creds` first on PATH for one child: it reads its key from STDIN (`-`) or from `CREDSFORDEVS_KEY`,
- * refuses when it got neither, and prints the three-line document — line by line, as the real binary
- * writes a file's body. A `.cmd` on Windows, a shell script elsewhere.
+ * refuses when it got neither, and prints the document's UTF-8 bytes, as the real binary does.
+ * A `.cmd` on Windows, a shell script elsewhere.
  */
 function fakeCreds(dir: string): void {
+  fs.writeFileSync(path.join(dir, 'document.json'), DOCUMENT.join('\n') + '\n');
   if (process.platform === 'win32') {
     // `creds config -`: the verb is the first argument, the dash the second — exactly as the sh fake reads `$2`.
-    const lines = ['@echo off', 'set "KEY=%CREDSFORDEVS_KEY%"', 'if "%~2"=="-" set /p KEY=', 'if "%KEY%"=="" exit /b 7', ...THREE_LINE_DOCUMENT.map((line) => `echo ${line}`)];
+    const lines = ['@echo off', 'set "KEY=%CREDSFORDEVS_KEY%"', 'if "%~2"=="-" set /p KEY=', 'if "%KEY%"=="" exit /b 7', 'type "%~dp0document.json"'];
     fs.writeFileSync(path.join(dir, 'creds.cmd'), lines.join('\r\n') + '\r\n');
     return;
   }
-  const quoted = THREE_LINE_DOCUMENT.map((line) => `'${line}'`).join(' ');
-  const lines = ['#!/bin/sh', 'KEY="$CREDSFORDEVS_KEY"', 'if [ "$2" = "-" ]; then read -r KEY; fi', '[ -n "$KEY" ] || exit 7', `printf '%s\\n' ${quoted}`];
+  const lines = ['#!/bin/sh', 'KEY="$CREDSFORDEVS_KEY"', 'if [ "$2" = "-" ]; then read -r KEY; fi', '[ -n "$KEY" ] || exit 7', 'cat "$(dirname "$0")/document.json"'];
   fs.writeFileSync(path.join(dir, 'creds'), lines.join('\n') + '\n', { mode: 0o755 });
 }
 
@@ -282,7 +283,11 @@ function childEnv(dir: string): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Run the real PowerShell body under `shell` against the fake `creds`; the BYTES it wrote to the config file. */
+/**
+ * Run the real PowerShell body under `shell` against the fake `creds`, in a console whose code page is 437 (a
+ * stock Windows one, set here and put back); the BYTES it wrote to the config file. The snippet must leave that
+ * code page as it found it.
+ */
 function writtenByPowerShell(shell: string): Buffer {
   const dir = ownedDir(scope, 'pwsh');
   fakeCreds(dir);
@@ -290,7 +295,23 @@ function writtenByPowerShell(shell: string): Buffer {
   const script = path.join(dir, 'snippet.ps1');
   fs.writeFileSync(script, snippetFor('powershell', 'default', { ...CONTEXT, fileName: file }).code);
 
-  execFileSync(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { env: childEnv(dir), stdio: 'pipe', timeout: SPAWN_TIMEOUT_MS });
+  const wrapper = path.join(dir, 'under437.ps1');
+  const after = path.join(dir, 'codepage.txt');
+  fs.writeFileSync(
+    wrapper,
+    [
+      '$was = [Console]::OutputEncoding',
+      'try {',
+      '  [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)',
+      `  & '${script}'`,
+      `  Set-Content -Path '${after}' -Value ([Console]::OutputEncoding.CodePage)`,
+      '} finally { [Console]::OutputEncoding = $was }',
+    ].join('\n'),
+  );
+
+  execFileSync(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], { env: childEnv(dir), stdio: 'pipe', timeout: SPAWN_TIMEOUT_MS });
+
+  assert.equal(fs.readFileSync(after, 'utf8').trim(), '437', 'the snippet left another code page on the console');
 
   return fs.readFileSync(file);
 }
@@ -301,11 +322,11 @@ const UTF8_BOM = [0xef, 0xbb, 0xbf];
 function documentWritten(written: Buffer): void {
   assert.notDeepEqual([...written.subarray(0, 3)], UTF8_BOM, 'a byte-order mark was written — a strict JSON reader rejects the file');
   const text = written.toString('utf8');
-  assert.deepEqual(text.split(/\r?\n/).filter((line) => line !== ''), THREE_LINE_DOCUMENT, `the file on disk reads:\n${text}`);
+  assert.deepEqual(text.split(/\r?\n/).filter((line) => line !== ''), DOCUMENT, `the file on disk reads:\n${text}`);
 }
 
 test(
-  'the PowerShell snippet writes a multi-line config with its lines intact — run through a real pwsh',
+  'the PowerShell snippet writes a multi-line config with its lines and its non-ASCII text intact — run through a real pwsh',
   { skip: !has('pwsh', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']) },
   () => {
     // `$configText` is an ARRAY of lines (PowerShell splits a native command's output), and
@@ -316,7 +337,7 @@ test(
 );
 
 test(
-  'the PowerShell snippet under Windows PowerShell 5.1 writes the same lines and no byte-order mark',
+  'the PowerShell snippet under Windows PowerShell 5.1 writes the same lines and text, in UTF-8 with no byte-order mark',
   { skip: process.platform !== 'win32' || !has('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']) },
   () => {
     // `-Encoding utf8` was offered for 5.1 and refused by the code round: there it ADDS a byte-order mark,
