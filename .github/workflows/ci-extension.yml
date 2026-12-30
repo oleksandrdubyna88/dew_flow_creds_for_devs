@@ -461,12 +461,12 @@ jobs:
           if ((Get-FileHash $image -Algorithm SHA256).Hash -ne $env:IMAGE_SHA256) { throw "$env:IMAGE_URL is not the pinned image" }
           wsl --import creds-ci (Join-Path $env:RUNNER_TEMP 'creds-ci') $image --version 2
           wsl --set-default creds-ci
-          wsl -e bash -c 'apt-get -qq -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates dotnet-sdk-10.0 nodejs openssh-client'
+          wsl -e bash -c 'apt-get -qq -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates dotnet-sdk-10.0 nodejs python3 openssh-client'
           # An ordinary default user, as a person has: /etc/wsl.conf is read when the distribution starts again.
           wsl -e bash -c 'useradd -m -s /bin/bash creds && printf "[user]\ndefault=creds\n" > /etc/wsl.conf'
           wsl --terminate creds-ci
           wsl --list --verbose
-          wsl -e bash -lc 'id && dotnet --version && node --version && ssh -V'
+          wsl -e bash -lc 'id && dotnet --version && node --version && python3 --version && ssh -V'
 
       - name: Install
         run: npm ci
