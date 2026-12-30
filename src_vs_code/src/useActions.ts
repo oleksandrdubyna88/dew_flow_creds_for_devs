@@ -52,10 +52,19 @@ export function bridgedSiteFor(action: Pick<UseAction, 'bridgedSite'>, target: C
   return targetBridge(target) === undefined ? undefined : action.bridgedSite?.(target);
 }
 
-/** The read of the address a bridged dialog names (`UseAction.bridgedTarget`); `undefined` off a bridge and for an action with none, whose dialog then waits for nothing. */
-export function bridgedTargetFor(action: Pick<UseAction, 'bridgedTarget'>, target: CallTarget): (() => Promise<string | undefined>) | undefined {
+/** The address a bridged dialog names: `read` for the dialog, which says with `named` what it showed, and `shown` for the run (`UseActionContext.address`). */
+export interface NamedTarget {
+  /** Absent off a bridge and for an action that names no address: the dialog then waits for nothing. */
+  readonly read?: () => Promise<string | undefined>;
+  named(address: string | undefined): void;
+  shown(): string | undefined;
+}
+
+/** {@link NamedTarget} of `UseAction.bridgedTarget`. */
+export function bridgedTargetFor(action: Pick<UseAction, 'bridgedTarget'>, target: CallTarget): NamedTarget {
   const read = targetBridge(target) === undefined ? undefined : action.bridgedTarget;
-  return read === undefined ? undefined : () => read(target);
+  let shown: string | undefined;
+  return { read: read && (() => read(target)), named: (address) => void (shown = address), shown: () => shown };
 }
 
 /** Where in the vault the grant points; the live entity is re-read per call. */
@@ -111,6 +120,11 @@ export interface UseActionContext {
    * bridged run of a stored command or script, which refuses when the entry would now run elsewhere (S4). INTERNAL: no contract names it.
    */
   readonly site?: RunSite;
+  /**
+   * The `host:port` the dialog of this call named (`UseAction.bridgedTarget`). The run refuses when the entry would now be reached elsewhere. Absent
+   * when no dialog was shown or the address could not be read, which the dialog then said. INTERNAL: no contract names it.
+   */
+  readonly address?: string;
 }
 
 /**

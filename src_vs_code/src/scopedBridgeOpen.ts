@@ -79,7 +79,7 @@ async function pickScope(host: ScopedBridgeHost, accountId: string, server: { id
     return undefined;
   }
   const scope = host.scopes.read(accountId, server.id);
-  const items = entries.map((entry) => ({ label: entry.name, description: `${entry.kind}${entry.folder === '' ? '' : ` · ${entry.folder}`}`, detail: scopePickDetail(entry.kind), picked: scope.entries.has(entry.id), id: entry.id }));
+  const items = entries.map((entry) => ({ label: entry.name, description: `${entry.kind}${entry.folder === '' ? '' : ` · ${entry.folder}`}`, detail: scopePickDetail(entry), picked: scope.entries.has(entry.id), id: entry.id }));
   const chosen = await vscode.window.showQuickPick(items, { canPickMany: true, title: `Account ${account}: what may the agent on "${server.name}" use?`, placeHolder: 'Only entries of this account are listed. Tick what this bridge may reach' });
   if (chosen === undefined || chosen.length === 0) {
     return undefined;

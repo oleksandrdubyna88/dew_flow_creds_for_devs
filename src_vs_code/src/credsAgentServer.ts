@@ -536,7 +536,8 @@ export class CredsAgentServer implements vscode.Disposable {
     // that raised no modal must not slide this entry's quiet window forward — that is how "once
     // every twelve hours" quietly becomes "once, ever".
     const asked = this.grants.get(grant.secret)?.status !== 'allowed';
-    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), target: bridgedTargetFor(useAction, grant), wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
+    const target = bridgedTargetFor(useAction, grant);
+    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), target, wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
     const consent = await this.gate.consent(question, who.signal);
     if (consent !== 'allowed') {
       this.notAllowed(res, consent, { grant, action, summary }, who);
@@ -545,7 +546,7 @@ export class CredsAgentServer implements vscode.Disposable {
     // Only an `allowed` from a request still there gets here; `prepared` writes the answer down after the launch gate has
     // let the call through, so an Allow the gate then refuses (a scope narrowed meanwhile) stamps nothing; and only a dialog that
     // said it opened the window writes one (`opensWindow`).
-    await this.prepared(res, { grant, useAction, action, body, via: who.via, caller: who.caller, summary, uses, site: question.site, signal: who.signal, spend: who.spend }, () => { keepWider(question); return this.remember(who.via, grant, opensWindow(question, asked), rungs); });
+    await this.prepared(res, { grant, useAction, action, body, via: who.via, caller: who.caller, summary, uses, site: question.site, address: target.shown(), signal: who.signal, spend: who.spend }, () => { keepWider(question); return this.remember(who.via, grant, opensWindow(question, asked), rungs); });
   }
 
   /** The capability check and the body's validation — both before anybody is asked anything. */

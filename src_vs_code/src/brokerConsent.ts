@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { CONSENT_TIMEOUT_MS } from './agentConsent';
 import type { AuditDoor, AuditEntry } from './agentAuditLog';
 import { RunSite, TunnelledDb, bridgeCoverageLine, bridgeModalLine, bridgeQuotedName, bridgeRunSite, consentButtons } from './bridgeConsentText';
+import type { NamedTarget } from './useActions';
 import { CALLER_DISCLAIMER, CallerLabel, callerLine } from './brokerCaller';
 import type { ConsentOutcome } from './brokerMcpDoor';
 import { describeLimits, grantLimits } from './grantLimits';
@@ -110,7 +111,7 @@ export interface ConsentQuestion {
   /** Where a bridged call runs when its action decides it per entry (`UseAction.bridgedSite`: a stored command or script, S4); else the action's fixed site. */
   readonly site?: RunSite;
   /** Reads the address a bridged call connects to through the server (`UseAction.bridgedTarget`). Asked only when a dialog is about to be shown; absent, the dialog is shown at once. */
-  readonly target?: () => Promise<string | undefined>;
+  readonly target?: NamedTarget;
   /** What `target` answered. Set by the gate alone. */
   readonly tunnelled?: TunnelledDb;
   /** A second way to allow, with its own button and sentence (`imageGrants.ts`). The gate marks the click; the broker keeps it behind the launch gate. */
@@ -235,12 +236,14 @@ export class ConsentGate {
 
   /** Ask now, or, for a call that names a database behind the server, once its address was read. */
   private ask(question: ConsentQuestion, stillWanted: () => boolean): Promise<ConsentOutcome> {
-    return question.target === undefined ? this.raised(question, stillWanted) : this.askWithTarget(question, question.target, stillWanted);
+    const read = question.target?.read;
+    return read === undefined ? this.raised(question, stillWanted) : this.askWithTarget(question, read, stillWanted);
   }
 
   /** The clients may have left during the read; then no dialog is shown and none is counted. */
   private async askWithTarget(question: ConsentQuestion, target: () => Promise<string | undefined>, stillWanted: () => boolean): Promise<ConsentOutcome> {
     const tunnelled = { address: await readTarget(target) };
+    question.target?.named(tunnelled.address);
     return stillWanted() ? this.raised({ ...question, tunnelled }, stillWanted) : 'timeout';
   }
 
