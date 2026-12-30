@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using CredsForDevs.Tests.Leftovers;
 using FluentAssertions;
 
 namespace CredVaultServer.Tests;
@@ -262,5 +263,138 @@ public sealed class OrgRecoverySetupTests
 
         published.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await published.Content.ReadAsStringAsync(Ct)).Should().Contain("did not run that ceremony");
+    }
+
+    // ---------------------------------------------------------------- what an acknowledgement is
+
+    private static async Task<HttpResponseMessage> PublishAsync(VaultServer server, string setupId)
+    {
+        using var cto = server.ClientFor(Cto);
+        return await cto.PostAsJsonAsync(
+            "/api/org-recovery/setup", new { setupId, orgPublicKey = PublicKey(), rosterFingerprint = "" }, Ct);
+    }
+
+    /// <summary>What the 72-hour sweep does, without the wait.</summary>
+    private static Task SweepAllInvitesAsync(VaultServer server) =>
+        new OrgRecoveryStore(server.DataDir).PruneInvitesOlderThanAsync(TimeSpan.FromHours(-1), Ct);
+
+    private static async Task AckOldestAsync(VaultServer server, string officer, string setupId)
+    {
+        using var client = server.ClientFor(officer);
+        using var inbox = JsonDocument.Parse(await client.GetStringAsync("/api/org-recovery/invites", Ct));
+        var id = inbox.RootElement.EnumerateArray()
+            .First(item => item.GetProperty("setupId").GetString() == setupId).GetProperty("id").GetString();
+        (await client.PostAsync($"/api/org-recovery/invites/{id}/ack", null, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task AnInviteTheSweepDeletedIsNotAnAcknowledgement()
+    {
+        using var server = Server();
+        var nobodyAnswered = await SendInvitesAsync(server, Guid.NewGuid().ToString());
+        await SweepAllInvitesAsync(server);
+        (await PublishAsync(server, nobodyAnswered)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        // A replacement counts instead of what was acknowledged before it: another share was sent, and nobody stored it.
+        var replaced = await SendInvitesAsync(server, Guid.NewGuid().ToString());
+        await AckAllAsync(server);
+        using var cto = server.ClientFor(Cto);
+        await cto.PostAsJsonAsync("/api/org-recovery/invites", Invite(replaced, Lead, 2), Ct);
+        await SweepAllInvitesAsync(server);
+        var status = await cto.GetStringAsync($"/api/org-recovery/invites/status?setupId={replaced}", Ct);
+        status.Should().Contain(Lead).And.NotContain(Devops);
+        (await PublishAsync(server, replaced)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task AcceptingALaterSetUpTakesBackTheWordForAnEarlierOneAndItsInvite()
+    {
+        // An officer's vault keeps one share: storing the later one overwrote the earlier.
+        using var server = Server();
+        var first = await SendInvitesAsync(server, Guid.NewGuid().ToString());
+        await AckOldestAsync(server, Cto, first);
+        await AckOldestAsync(server, Lead, first);
+        var second = await SendInvitesAsync(server, Guid.NewGuid().ToString());
+        await AckOldestAsync(server, Lead, second);
+        await AckOldestAsync(server, Devops, second);
+
+        // Devops never answered the first one; the invite would only overwrite the share just stored.
+        using var devops = server.ClientFor(Devops);
+        (await devops.GetStringAsync("/api/org-recovery/invites", Ct)).Should().Be("[]");
+        using var cto = server.ClientFor(Cto);
+        (await cto.GetStringAsync($"/api/org-recovery/invites/status?setupId={first}", Ct))
+            .Should().Contain(Lead).And.Contain(Devops);
+        (await PublishAsync(server, first)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        await AckOldestAsync(server, Cto, second);
+        (await PublishAsync(server, second)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ALateAnswerLeavesTheOfficerCountedNowhereHoweverOftenItIsRepeated()
+    {
+        using var owned = DarwinLayout.FreshOwnedScope();
+        var store = new OrgRecoveryStore(owned.Dir("recovery"));
+        EscrowInviteItem InviteOf(string setupId) => new() { SetupId = setupId, FromEmail = Cto, ToEmail = Lead };
+        var (first, second) = (InviteOf(Guid.NewGuid().ToString()), InviteOf(Guid.NewGuid().ToString()));
+        await store.SendInviteAsync(first, Ct);
+        await store.SendInviteAsync(second, Ct);
+        Task<IReadOnlyList<string>> PendingOf(EscrowInviteItem invite) => store.PendingOfficersAsync(invite.SetupId, [Lead], Ct);
+
+        // The sweep deleted the file while the PIN was typed: the share is stored all the same, over the one before.
+        (await store.AcknowledgeInviteAsync(Lead, first.Id, Ct)).Should().BeTrue();
+        await store.PruneInvitesOlderThanAsync(TimeSpan.FromHours(-1), Ct);
+        (await store.AcknowledgeInviteAsync(Lead, second.Id, Ct)).Should().BeTrue();
+        (await store.AcknowledgeInviteAsync(Lead, second.Id, Ct)).Should().BeTrue("a retry after a lost response");
+        (await PendingOf(first)).Should().Equal(Lead);
+        (await PendingOf(second)).Should().BeEmpty();
+
+        // The answer for the FIRST arrives again, late: which share the vault holds is unknown, and repeating either answer
+        // does not make it known.
+        foreach (var late in new[] { first, first, second, first })
+        {
+            await store.AcknowledgeInviteAsync(Lead, late.Id, Ct);
+            (await PendingOf(first)).Should().Equal(Lead);
+            (await PendingOf(second)).Should().Equal(Lead);
+        }
+
+        // A replaced invite whose file is gone may still be the share that was stored last.
+        var (replaced, fresh) = (InviteOf(first.SetupId), InviteOf(first.SetupId));
+        await store.SendInviteAsync(replaced, Ct);
+        await store.SendInviteAsync(fresh, Ct);
+        (await store.AcknowledgeInviteAsync(Lead, fresh.Id, Ct)).Should().BeTrue();
+        (await PendingOf(first)).Should().BeEmpty("a fresh invite settles the doubt");
+        (await store.AcknowledgeInviteAsync(Lead, replaced.Id, Ct)).Should().BeFalse();
+        (await PendingOf(first)).Should().Equal(Lead);
+    }
+
+    [Fact]
+    public async Task OfficersWhoAnswerAtTheSameMomentAllCount_AndARecordOfAnOlderServerCountsNobody()
+    {
+        using var owned = DarwinLayout.FreshOwnedScope();
+        var dir = owned.Dir("recovery");
+        var store = new OrgRecoveryStore(dir);
+        var officers = Enumerable.Range(0, 16).Select(n => $"officer{n}@example.com").ToArray();
+        var setupId = Guid.NewGuid().ToString();
+        var invites = officers.Select(to => new EscrowInviteItem { SetupId = setupId, FromEmail = Cto, ToEmail = to }).ToArray();
+        foreach (var invite in invites)
+        {
+            await store.SendInviteAsync(invite, Ct);
+        }
+
+        await Task.WhenAll(invites.Select(i => Task.Run(() => store.AcknowledgeInviteAsync(i.ToEmail, i.Id, Ct), Ct)));
+        (await store.PendingOfficersAsync(setupId, officers, Ct)).Should().BeEmpty();
+
+        var older = Guid.NewGuid().ToString();
+        await File.WriteAllTextAsync(
+            Path.Combine(dir, "org-recovery", "ceremonies", older + ".json"),
+            $$"""{"setupId":"{{older}}","initiatorEmail":"{{Cto}}","invited":["{{officers[0]}}"],"startedAt":1}""",
+            Ct);
+        (await store.PendingOfficersAsync(older, officers, Ct)).Should().Equal(officers);
+        var late = new EscrowInviteItem { SetupId = older, FromEmail = Cto, ToEmail = officers[0] };
+        await store.AppendInviteAsync(late, Ct);
+        (await store.AcknowledgeInviteAsync(officers[0], late.Id, Ct)).Should().BeTrue();
+        (await store.PendingOfficersAsync(older, officers, Ct)).Should().Equal(officers);
     }
 }

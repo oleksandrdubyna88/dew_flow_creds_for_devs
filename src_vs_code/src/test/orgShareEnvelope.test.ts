@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import { test } from 'node:test';
-import { SharePayload, openSharePayload, sealSharePayload } from '../orgShareEnvelope';
+import { SharePayload, openSharePayload, openWaitingInvite, sealSharePayload } from '../orgShareEnvelope';
 
 /**
  * The envelope one officer's Shamir share travels in: sealed under a one-time PIN told out of
@@ -51,4 +51,14 @@ test('the sealed blob carries no plaintext of the share', () => {
   const wire = JSON.stringify(blob);
   assert.equal(wire.includes(original.share), false);
   assert.equal(wire.includes(String(original.shareIndex)) && wire.includes('shareIndex'), false);
+});
+
+test('of several waiting invites the PIN chooses: its own, and the newest when it opens more than one', () => {
+  const sent = (id: string, createdAt: number, pin: string) => ({ ...sealSharePayload(payload(), RECIPIENT, pin), id, createdAt });
+  const [older, newer, again] = [sent('older', 1, 'pin-a'), sent('newer', 2, 'pin-b'), sent('again', 3, 'pin-b')];
+  const opens = (pin: string): string | undefined => openWaitingInvite([older, newer, again], RECIPIENT, pin)?.invite.id;
+
+  assert.equal(opens('pin-a'), 'older');
+  assert.equal(opens('pin-b'), 'again');
+  assert.equal(opens('pin-c'), undefined);
 });
