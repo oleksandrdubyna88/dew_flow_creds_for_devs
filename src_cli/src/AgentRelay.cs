@@ -168,8 +168,9 @@ internal static class AgentRelay
     /// crash, which is the common case rather than the rare one.</para>
     /// <para><b>A failed dial alone says nothing about what may be removed</b> (issue #491): a regular file refuses a
     /// connection exactly as a dead socket does, and the relay deleted it. So the entry is asked what it is, without
-    /// following a link, and only a socket that REFUSES the connection is a corpse — a datagram server or another
-    /// user's socket fails differently, and is left.</para>
+    /// following a link, and only a socket that REFUSES the connection is a corpse: a socket whose dial fails any
+    /// other way (a datagram server, one this user may not connect to) is left. A link is never removed, though one
+    /// that leads to a serving relay is reported as busy, like the socket itself.</para>
     /// </remarks>
     internal static async Task<SocketOccupant> LookAsync(string path)
     {
