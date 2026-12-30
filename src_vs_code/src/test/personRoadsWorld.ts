@@ -369,6 +369,7 @@ function connectionOptionsOfGraph(): ConnectionOptionsOf {
 function storageOf(w: World, parts: Parts, entry: { details: Record<string, unknown> }): Record<string, unknown> {
   return {
     getAccounts: () => [],
+    getAccount: () => undefined,
     getNodes: () => [],
     getNode: () => ({ id: ROW.node.id, name: ROW.node.name, details: entry.details }),
     updateDetailsFields: (_accountId: string, _nodeId: string, updated: Record<string, unknown>): Promise<void> => {

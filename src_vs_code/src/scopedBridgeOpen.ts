@@ -61,16 +61,26 @@ const toPerson: Tell = {
 
 const toLog = (log: (message: string) => void): Tell => ({ warn: (message) => log(message), error: (message) => log(message) });
 
-/** The scope pick: every bridgeable entry of the account, the current scope ticked. `undefined` when the person dismissed it. */
+/** The account as its row in the tree names it: the address and the provider, since one address may be signed in with both. */
+function accountNamed(storage: StorageManager, accountId: string): string {
+  const account = storage.getAccount(accountId);
+  return account === undefined ? accountId : `${account.email} (${account.provider})`;
+}
+
+/**
+ * The scope pick: every bridgeable entry of the server's account, the current scope ticked. It names the account, first so that a cut
+ * title still shows it: an entry of another account is never here, and without the name it looks lost. `undefined` when dismissed.
+ */
 async function pickScope(host: ScopedBridgeHost, accountId: string, server: { id: string; name: string }): Promise<{ ids: string[]; revision: string } | undefined> {
   const entries = (await host.listBridgeable(accountId)).filter((entry) => entry.id !== server.id);
+  const account = accountNamed(host.storage, accountId);
   if (entries.length === 0) {
-    void vscode.window.showWarningMessage(`No entry of this account is opened to agents, so the bridge to "${server.name}" would serve nothing. Open an entry to agents first (Edit, Agent access).`);
+    void vscode.window.showWarningMessage(`No entry of the account ${account} is opened to agents, so the bridge to "${server.name}" would serve nothing. Open an entry to agents first (Edit, Agent access).`);
     return undefined;
   }
   const scope = host.scopes.read(accountId, server.id);
   const items = entries.map((entry) => ({ label: entry.name, description: `${entry.kind}${entry.folder === '' ? '' : ` · ${entry.folder}`}`, detail: scopePickDetail(entry.kind), picked: scope.entries.has(entry.id), id: entry.id }));
-  const chosen = await vscode.window.showQuickPick(items, { canPickMany: true, title: `What may the agent on "${server.name}" use?`, placeHolder: 'Only these entries are reachable through this bridge' });
+  const chosen = await vscode.window.showQuickPick(items, { canPickMany: true, title: `Account ${account}: what may the agent on "${server.name}" use?`, placeHolder: 'Only entries of this account are listed. Tick what this bridge may reach' });
   if (chosen === undefined || chosen.length === 0) {
     return undefined;
   }

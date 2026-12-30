@@ -17,6 +17,8 @@ What a later release turns on, for a VS Code on **Windows**:
   *Database "localhost:5432", as seen from "<server>"*. The client still runs on your computer, in a container that has no network, and its
   connection goes through ssh to the server and from there to the database. The password is not sent to the agent. The server must allow TCP
   forwarding (`AllowTcpForwarding` in its `sshd_config`).
+- **The list of a bridge's entries names its account.** Only entries of the server's own account can go through its bridge, and the list now says
+  which account that is.
 - **SQL Server, PostgreSQL, MySQL and MariaDB.** MongoDB is still refused. Run *Prepare Database Container* again after the update: the
   container now holds the clients of all these types.
 - **Self-signed certificates, by a checkbox.** A certificate of a public CA for the right name is always accepted. With
