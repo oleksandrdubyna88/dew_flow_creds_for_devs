@@ -1,0 +1,82 @@
+name: tmp · WSL 2 probe (#489)
+
+# THROWAWAY, removed before the pull request: can a hosted Windows runner run WSL 2, and do the three WSL harnesses pass there?
+on:
+  push:
+    branches: [ci/critical-checks-489]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: src_vs_code/package-lock.json
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+
+      - name: What WSL the image has
+        shell: pwsh
+        env:
+          WSL_UTF8: '1'
+        run: |
+          wsl --version; wsl --status; wsl --list --verbose; "exit: $LASTEXITCODE"
+          systeminfo | Select-String 'Hyper-V|OS Name|OS Version'
+          (Get-CimInstance Win32_Processor).Name
+          exit 0
+
+      - name: A WSL 2 distribution with the tools the harnesses name
+        shell: pwsh
+        env:
+          WSL_UTF8: '1'
+          IMAGE_URL: https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz
+          IMAGE_SHA256: e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tar = Join-Path $env:RUNNER_TEMP 'ubuntu-base.tar.gz'
+          Invoke-WebRequest -Uri $env:IMAGE_URL -OutFile $tar
+          if ((Get-FileHash $tar -Algorithm SHA256).Hash -ne $env:IMAGE_SHA256) { throw 'not the pinned image' }
+          wsl --import creds-ci (Join-Path $env:RUNNER_TEMP 'creds-ci') $tar --version 2
+          wsl --set-default creds-ci
+          wsl -e bash -c 'set -e; uname -a; export DEBIAN_FRONTEND=noninteractive; apt-get -qq update; apt-get -qq install -y --no-install-recommends ca-certificates curl dotnet-sdk-10.0 nodejs python3 openssh-client > /tmp/apt.log || { tail -40 /tmp/apt.log; exit 1; }; useradd -m -s /bin/bash creds; printf "[user]\ndefault=creds\n" > /etc/wsl.conf'
+          wsl --terminate creds-ci
+          wsl --list --verbose
+          wsl -e bash -lc 'id; dotnet --version; node --version; python3 --version; ssh -V; command -v ssh-add ssh-keygen; /mnt/c/Windows/System32/cmd.exe /d /c ver'
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet build src_cli/src/CredsCli.csproj -m:4
+          dotnet build src_mcp/src/CredsMcp.csproj -m:4
+          Set-Location src_vs_code
+          npm ci
+          npm run compile
+
+      - name: creds-mcp from inside WSL
+        working-directory: src_vs_code
+        run: node scripts/creds-mcp-wsl-itest.cjs
+
+      - name: The SSH agent relay from inside WSL
+        if: always()
+        working-directory: src_vs_code
+        run: node scripts/wsl-agent-relay-itest.cjs
+
+      - name: Set Up in WSL and Remove
+        if: always()
+        working-directory: src_vs_code
+        run: node scripts/wsl-setup-itest.cjs
