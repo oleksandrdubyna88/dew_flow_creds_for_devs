@@ -4,6 +4,9 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>creds</AssemblyName>
     <RootNamespace>CredsCli</RootNamespace>
+    <!-- The number a build nobody stamped reports (`creds` prints it as not a release). The SDK default, 1.0.0, reads as a
+         release. release.yml's -p:Version overrides this. -->
+    <Version>0.0.0</Version>
     <!-- Native AOT, the same choice and for the same reason as the server: the trim/AOT
          analyzers then run on EVERY build, so an incompatible pattern fails at compile time
          rather than on a release runner. It matters more here than there — this binary starts
