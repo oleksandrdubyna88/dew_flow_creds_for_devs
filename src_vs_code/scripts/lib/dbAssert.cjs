@@ -1,5 +1,5 @@
 'use strict';
-// The assertion engine of leg (w) and of the container legs (E1.7 spec §S7.12, §S7.7, rule R4): it reads the lines the legs print, judges each expectation of `dbAssertRules.cjs` against them, applies the lock
+// The assertion engine of leg (w) (E1.7 spec §S7.12, §S7.7, rule R4): it reads the lines the legs print, judges each expectation of `dbAssertRules.cjs` against them, applies the lock
 // of `dbServedJobs.cjs`, and says what each pair rests on. It never builds a verdict, a launch or a table: the legs do, through the real client check and the real builder
 // (`dbCandidates.cjs`), and print which table they were handed:
 //
@@ -118,7 +118,7 @@ function assessFamily(family, ledger) {
   const unique = [...new Map(seen.map((entry) => [`${entry.vendor}|${entry.version}|${entry.tag}|${entry.driver ?? ''}`, entry])).values()];
   const clients = unique.map((client) => {
     const served = seen.filter((entry) => keyOf(entry) === keyOf(client)).every((entry) => entry.mode === 'PRODUCTION');
-    const results = judgeAll(rulesFor(family, client.vendor, client.name, client.platform), ledger, client.name);
+    const results = judgeAll(rulesFor(family, client.vendor, client.name), ledger, client.name);
     const failed = results.filter((result) => result.status === 'FAIL' || (served && result.status !== 'pass' && result.status !== 'n/a'));
     return { ...client, served, results, failed, blocking: results.filter((result) => result.status === 'not shown' || result.status === 'not run') };
   });
@@ -185,9 +185,9 @@ function report(family, assessed, lock, log = console.log) {
 
 /**
  * The ending every assertion harness shares: the lines its legs printed, judged for `family`, the lock of this job applied to the PRODUCTION table (`out/bridgedDbProfile.js`), and the report. Answers the exit code.
- * `platform` is the row the legs are about: this runner's system, or `container` for the image's client (the container harness says so; never inferred from `process.platform`).
  */
-function conclude(family, lines, platform = process.platform) {
+function conclude(family, lines) {
+  const { platform } = process;
   const rows = require(path.join(__dirname, '..', '..', 'out', 'bridgedDbProfile.js')).BRIDGED_DB_PROFILES;
   const ledger = ledgerOf(lines);
   const assessed = assessFamily(family, ledger);

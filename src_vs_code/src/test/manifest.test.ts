@@ -41,7 +41,8 @@ const manifest: Manifest = JSON.parse(
  * Each of these is something the setting's reader ACTS on:
  * - the three relay settings decide whether, and which program, runs inside WSL as the user;
  * - the two grant settings are the bounds on how long, and how often, an AI agent's token works;
- * - `autoLockMinutes` is what bounds a long SSH login window (a window lasts at most until the vault locks).
+ * - `autoLockMinutes` is what bounds a long SSH login window (a window lasts at most until the vault locks);
+ * - `acceptSelfSignedDatabaseCertificates` decides whether a stored database password may go to a server that no public CA vouches for.
  *
  * Add a new security-relevant setting to this list — one line — and it is covered.
  */
@@ -52,6 +53,7 @@ const REPOSITORY_MUST_NOT_SET = [
   'credSshManager.agentGrantIdleMinutes',
   'credSshManager.agentGrantMaxCalls',
   'credSshManager.autoLockMinutes',
+  'credSshManager.acceptSelfSignedDatabaseCertificates',
 ];
 
 /**

@@ -6,6 +6,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Not on in this release — database queries through the new Remote Bridge flow reach the databases near the server
+
+The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). One thing of this entry shows already: *Settings* in the
+`…` menu of the view, a page with the checkbox *Accept Self Signed Database Certificates* (the VS Code setting of the same name). The checkbox has
+no effect while the flow is off, and the page says so.
+
+What a later release turns on, for a VS Code on **Windows**:
+
+- **The database is looked for from the bridge's server.** `localhost` in an entry means that server, not your computer. The consent dialog says it:
+  *Database "localhost:5432", as seen from "<server>"*. The client still runs on your computer, in a container that has no network, and its
+  connection goes through ssh to the server and from there to the database. The password is not sent to the agent. The server must allow TCP
+  forwarding (`AllowTcpForwarding` in its `sshd_config`).
+- **The list of a bridge's entries names its account.** Only entries of the server's own account can go through its bridge, and the list now says
+  which account that is.
+- **SQL Server, PostgreSQL, MySQL and MariaDB.** MongoDB is still refused. Run *Prepare Database Container* again after the update: the
+  container now holds the clients of all these types.
+- **Self-signed certificates, by a checkbox.** A certificate of a public CA for the right name is always accepted. With
+  `credSshManager.acceptSelfSignedDatabaseCertificates` on, so are a self-signed certificate, one of a private CA, one
+  for another name, and a PostgreSQL, MySQL or MariaDB with no TLS. It is off by default, it covers all databases, and only your User settings can turn it on: a repository's settings are ignored.
+- **The certificate is remembered** on your computer, for the entry, the server and the address. When the database shows another one, or a self-signed
+  one in place of a public one, the query is refused before the password is sent, and a notice in VS Code offers *Trust the new one*.
+  Only a certificate of a public CA for the right name takes the place of any other without a question.
+- **A SQL Server with no configured certificate makes a new one at each restart**, so it needs that click after each restart. To stop this, give it a
+  permanent certificate: on Linux with `mssql-conf set network.tlscert` and `network.tlskey`, on Windows in SQL Server Configuration Manager
+  (the *Certificate* tab of the properties of *Protocols*).
+- **A private CA.** The database must send the certificate of its CA together with its own, and its own must hold a name. Known limit: another
+  certificate of the same CA for the same name is accepted in its place.
+- **What the checkbox does not lift.** An entry that asks for a checked certificate (`verify-ca`, `verify-full`, `VERIFY_CA`, `VERIFY_IDENTITY`) still
+  needs one. A database with no TLS is refused if the entry asks for TLS or a certificate of it is remembered; a PostgreSQL with no TLS must
+  sign users in by SCRAM.
+- **Known limits of MySQL and MariaDB.** Without TLS, a MySQL 8 user can be refused with "Access denied" until that user has logged in once after the
+  server's start; a `sha256_password` user is always refused there. MariaDB users of the `ed25519` and `parsec` plugins cannot log in. A public
+  certificate for an IP address cannot be used. MySQL can block the bridge's server after about 100 refused queries in a row (`max_connect_errors`);
+  one query that works sets the count back.
+- **Known limit: the first certificate is taken without a question.** An agent that controls the database's address at that moment can show a
+  certificate of its own and get the password.
+- **Known limit: a database with no TLS cannot be recognised.** Somebody in its place never gets the password itself, but gets a login answer from
+  which a weak password can be guessed. Give such a database a certificate, or a long random password.
+
+Nothing changes for a VS Code on macOS or Linux: the client runs there as before and connects from that computer. (#519)
+
 ### Fixed — a woven seed phrase no longer shows which words are yours by how they are written (#524)
 
 A word typed with a capital was stored with it, beside a decoy that was all lower case, so the capitals named your

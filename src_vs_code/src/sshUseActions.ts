@@ -165,7 +165,7 @@ type Refuse = (code: ErrorCode, message: string, second?: SecondEntry) => UseAct
  * (`materializeCallKey`, rule C); the local folder stays in them, by decision. Those two files do not know which door asked, so the door is handled here, where every
  * such sentence passes.</p>
  */
-function bridgedRefusal(deps: SshUseDeps, ctx: UseActionContext): Refuse {
+export function bridgedRefusal(deps: SshUseDeps, ctx: UseActionContext): Refuse {
   return (code, message, second) => {
     if (ctx.bridge === undefined) {
       return agentSaid(deps, ctx, code, { message, second });
@@ -358,25 +358,59 @@ function finishCall(deps: SshUseDeps, materialized: string | undefined, files: B
   files?.remove();
 }
 
-/** The call, from the chain to the answer; `held` receives the files of a bridged call as soon as they exist. */
-async function runCall(
+/** The launch of a call, from the chain on, or the refusal; `held` receives the files of a bridged call as soon as they exist. */
+async function launchOf(
   deps: SshUseDeps,
   ctx: UseActionContext,
   call: OverSshCall,
   prepared: { keyPath?: string; env: NodeJS.ProcessEnv; auth: SshExecAuth },
   held: { files?: BridgedFiles },
-): Promise<UseActionResult> {
+): Promise<Launch | UseActionResult> {
   const refuse = bridgedRefusal(deps, ctx);
   const chain = call.jump();
   if (!chain.ok) {
     return refuse('no_credential', chain.reason, chain.second);
   }
-  const launch = ctx.bridge === undefined ? await localLaunch(deps, ctx, call, prepared, chain.value, refuse) : await bridgedLaunch({ ...bridgedParts(deps, ctx), ctx, call, prepared, chain, refuse }, held);
-  if (isResult(launch)) {
-    return launch;
+  return ctx.bridge === undefined ? localLaunch(deps, ctx, call, prepared, chain.value, refuse) : bridgedLaunch({ ...bridgedParts(deps, ctx), ctx, call, prepared, chain, refuse }, held);
+}
+
+/** The credential of a call, as `prepareAuth` resolved it. */
+type Prepared = { readonly keyPath?: string; readonly env: NodeJS.ProcessEnv; readonly auth: SshExecAuth };
+
+/** A call ready to start: `finish` must be called once, when its `ssh` is over or could not start. */
+export interface Ready {
+  readonly ok: true;
+  readonly launch: Launch;
+  finish(): void;
+}
+
+/** {@link launchOf}, a throw of which becomes the refusal. */
+async function safeLaunch(deps: SshUseDeps, ctx: UseActionContext, call: OverSshCall, prepared: Prepared, held: { files?: BridgedFiles }): Promise<Launch | UseActionResult> {
+  try {
+    return await launchOf(deps, ctx, call, prepared, held);
+  } catch (error) {
+    return bridgedRefusal(deps, ctx)('internal', `Could not run ssh: ${describeError(error)}`);
   }
-  const response: ExecResponseBody = await runSshExec(launch.argv, runOptions(deps, ctx, call, launch));
-  return { status: 200, body: response };
+}
+
+/** The credential, the files and the launch of a call. A refusal or a throw leaves no file. */
+export async function readied(deps: SshUseDeps, ctx: UseActionContext, call: OverSshCall): Promise<Ready | { ok: false; result: UseActionResult }> {
+  const prepared = await prepareAuth(deps, ctx, call.ssh, bridgedRefusal(deps, ctx));
+  if (!prepared.ok) {
+    return prepared;
+  }
+  const held: { files?: BridgedFiles } = {};
+  const finish = (): void => finishCall(deps, prepared.materialized, held.files);
+  let isReady = false;
+  try {
+    const launch = await safeLaunch(deps, ctx, call, prepared, held);
+    isReady = !isResult(launch);
+    return isResult(launch) ? { ok: false, result: launch } : { ok: true, launch, finish };
+  } finally {
+    if (!isReady) {
+      finish();
+    }
+  }
 }
 
 /** The two deps a bridged call needs, which `unguardedBridge` proved present before any slot; the check is given the guards that end its child with the window or the request. */
@@ -399,24 +433,23 @@ function runOptions(deps: SshUseDeps, ctx: UseActionContext, call: OverSshCall, 
  */
 export function execOverSsh(deps: SshUseDeps): OverSsh {
   return async (ctx, call) => {
-    const refuse = bridgedRefusal(deps, ctx);
-    const prepared = await prepareAuth(deps, ctx, call.ssh, refuse);
-    if (!prepared.ok) {
-      return prepared.result;
+    const ready = await readied(deps, ctx, call);
+    if (!ready.ok) {
+      return ready.result;
     }
-    const held: { files?: BridgedFiles } = {};
     try {
-      return await runCall(deps, ctx, call, prepared, held);
+      const response: ExecResponseBody = await runSshExec(ready.launch.argv, runOptions(deps, ctx, call, ready.launch));
+      return { status: 200, body: response };
     } catch (error) {
-      return refuse('internal', `Could not run ssh: ${describeError(error)}`);
+      return bridgedRefusal(deps, ctx)('internal', `Could not run ssh: ${describeError(error)}`);
     } finally {
-      finishCall(deps, prepared.materialized, held.files);
+      ready.finish();
     }
   };
 }
 
-/** What stops an exec before it takes a slot: an entity that cannot be connected to, or a bridged call with no per-call file. */
-function refusedBeforeSlot(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata): UseActionResult | undefined {
+/** What stops an exec before it takes a slot, and a tunnel before it writes a key: an entity that cannot be connected to, or a bridged call with no per-call file. */
+export function refusedBeforeSlot(deps: SshUseDeps, ctx: UseActionContext, entity: EntityMetadata): UseActionResult | undefined {
   return unusableEntity(ctx, entity) ?? unguardedBridge(deps, ctx, bridgedRefusal(deps, ctx));
 }
 

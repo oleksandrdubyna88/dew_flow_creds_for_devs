@@ -66,12 +66,28 @@ const SENTENCES: ReadonlyMap<string, (entryName: string) => string> = new Map<st
   ],
 ]);
 
+/** The database of a bridged call whose connection goes through the bridge's server: its `host:port`, or `undefined` when it could not be read. */
+export interface TunnelledDb {
+  readonly address: string | undefined;
+}
+
+/** What a bridged `query` says when its connection goes through the server: `localhost` is that server, not this computer, so the address never stands without it. */
+function tunnelledSentence(server: string, entry: string, db: TunnelledDb): string {
+  const where = db.address === undefined ? `The address of the database stored in "${entry}" could not be read.` : `Database "${db.address}", as seen from "${server}".`;
+  return `${where} The database client runs on this computer, in a container with no network, and its connection goes through that server. The password is not sent to the agent. The output goes back to the agent on that server.`;
+}
+
 /**
  * The line after the request time: through which server, and, true for the action at its site, where it runs and what goes back. The
  * server's name and the entry's pass `bridgeQuotedName`. An action at a site with no sentence names the bridge and claims no place.
+ * With `db` the connection goes through the server, and that sentence stands in place of the site's.
  */
-export function bridgeModalLine(bridge: BridgeContext, action: string, site: RunSite | undefined, entryName: string): string {
-  const through = `Through the Remote Bridge of "${bridgeQuotedName(bridge.serverName)}".`;
+export function bridgeModalLine(bridge: BridgeContext, action: string, site: RunSite | undefined, entryName: string, db?: TunnelledDb): string {
+  const server = bridgeQuotedName(bridge.serverName);
+  const through = `Through the Remote Bridge of "${server}".`;
+  if (db !== undefined) {
+    return `${through} ${tunnelledSentence(server, bridgeQuotedName(entryName), db)}`;
+  }
   const sentence = site === undefined ? undefined : SENTENCES.get(`${action}:${site}`);
   return sentence === undefined ? through : `${through} ${sentence(bridgeQuotedName(entryName))}`;
 }

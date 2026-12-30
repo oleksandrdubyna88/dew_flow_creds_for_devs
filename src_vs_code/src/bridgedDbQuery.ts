@@ -9,7 +9,8 @@ import { materializedKeyPath } from './materializedKeys';
 import { fieldReadingOf } from './secretOpener';
 import { automaticOpenerFor } from './automaticRead';
 import { runBounded } from './sshExecRunner';
-import { type ContainerDeps, containerCheck, spawnInContainer } from './containerDbQuery';
+import { CONTAINER_NOT_READY, type ContainerDeps, containerCheck } from './containerDbQuery';
+import { type DbRoad, queryFromServer } from './dbRoadQuery';
 import type { AgentUseDeps } from './agentUseActions';
 import type { DbType, EntityMetadata } from './types';
 import { UseActionContext, UseActionResult, launchGuards } from './useActions';
@@ -31,6 +32,8 @@ export type BridgedDbQueryDeps = Pick<AgentUseDeps, 'storage' | 'storageDir' | '
   readonly dbClient?: DbClientCheck;
   /** The window's container (S3): present on Windows, where a bridged client runs in a Linux container and never on the host. */
   readonly container?: ContainerDeps;
+  /** With the container: the tunnel from the bridge's server, the person's side and the remembered certificates (issue #519). */
+  readonly road?: DbRoad;
 };
 
 const fail = (code: ErrorCode, message: string): UseActionResult => ({ status: statusForErrorCode(code), body: errorBody(code, message) });
@@ -66,8 +69,8 @@ function gateRefusal(deps: Pick<AgentUseDeps, 'note'> & { profiles?: readonly Db
  * Steps 4 and 5: the connection the profile cannot build (a setting outside it, a missing user, password or host, a field outside its shape) is refused with the rule's own sentence in
  * the journal, and then the query `refuseQuery` refuses, with its own sentence for the agent, as today.
  */
-function inputRefusal(deps: Pick<AgentUseDeps, 'note'>, ctx: UseActionContext, dbType: DbType, stored: string, query: string): UseActionResult | undefined {
-  const connection = bridgedDbConnection(dbType, stored, ctx.entityName);
+function inputRefusal(deps: Pick<BridgedDbQueryDeps, 'note' | 'container'>, ctx: UseActionContext, dbType: DbType, stored: string, query: string): UseActionResult | undefined {
+  const connection = bridgedDbConnection(dbType, stored, ctx.entityName, deps.container === undefined ? undefined : 'container');
   if (!connection.ok) {
     return refused(deps, ctx, connection.sentence);
   }
@@ -125,14 +128,20 @@ async function afterInput(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbTyp
   return notOnPath(deps, dbType) ?? (await launched(deps, ctx, dbType, stored, query));
 }
 
-/** The container road (S3): the image's client is asked, the launch is built for its path in the image, and the run goes through the env file. */
+/** The container road: the image's client is asked, and the query goes from the bridge's server (issue #519). */
 async function inContainer(deps: BridgedDbQueryDeps & { container: ContainerDeps }, ctx: UseActionContext, dbType: DbType, stored: string, query: string): Promise<UseActionResult> {
   const verdict = await imageVerdict(deps, ctx, dbType);
   if (verdict?.ok === false) {
     return refused(deps, ctx, verdict.sentence);
   }
-  const launch = buildDbQueryLaunch(dbType, stored, query, { bridged: true, absentFile: materializedKeyPath(deps.storageDir, 'no-client-file'), verdict: goodVerdict(verdict) });
-  return launch === undefined ? refused(deps, ctx, DR9, 'internal') : spawnInContainer(deps, ctx, launch);
+  const good = goodVerdict(verdict);
+  return good === undefined ? refused(deps, ctx, DR9, 'internal') : onRoad(deps, ctx, { dbType, stored, query, verdict: good });
+}
+
+function onRoad(deps: BridgedDbQueryDeps & { container: ContainerDeps }, ctx: UseActionContext, asked: Parameters<typeof queryFromServer>[2]): Promise<UseActionResult> | UseActionResult {
+  const { road } = deps;
+  const { runtime } = deps.container;
+  return road === undefined || runtime === undefined ? refused(deps, ctx, CONTAINER_NOT_READY) : queryFromServer({ ...deps, road, runtime }, ctx, asked);
 }
 
 /** The image's verdict on this type's client, or `undefined` for a type with no profile client (the builder then answers no launch: DR9). */

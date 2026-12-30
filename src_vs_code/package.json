@@ -64,7 +64,7 @@
     "itest:put-image": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/put-image-itest.cjs",
     "itest:bridge-note": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridge-note-itest.cjs",
     "itest:bridged-sqlcmd": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridged-sqlcmd-itest.cjs",
-    "itest:bridged-container-sqlcmd": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridged-container-sqlcmd-itest.cjs",
+    "itest:bridged-db-road": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridged-db-road-itest.cjs",
     "icon": "node scripts/generate-icon.mjs",
     "icons:mcp": "npm run compile && node scripts/generate-mcp-icons.mjs",
     "icons:brands": "npm run compile && node scripts/generate-brand-icons.mjs",
@@ -195,6 +195,12 @@
           "minimum": 0,
           "scope": "application",
           "markdownDescription": "Lock the vaults after this many minutes **without you using them**. **`0` disables auto-lock.**\n\n\"Using them\" means an action of yours that touches a stored secret — opening or copying a credential, connecting, installing a key, editing an entry, or unlocking. It is **not** mouse movement, and it is **not** background sync: a sync cycle running on a timer is not you being present, so it does not postpone the lock. (It used to, which made this setting do nothing at all once `#credSshManager.autoSync#` was switched on.)\n\nLocking forgets the cached master key *and* refuses the saved Sync PIN until you unlock deliberately. Background sync pauses and says so; your credentials keep working locally, because they live in the OS keychain and are not protected by the vault key.\n\nA lock also ends every SSH signing window (*Allow for 10 minutes*, *Allow longer…*) in every VS Code window of this profile on this computer. At `0` no window longer than 10 minutes is offered (a login window lasts up to 12 hours), and setting it to `0` ends every open login window. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
+        },
+        "credSshManager.acceptSelfSignedDatabaseCertificates": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Accept databases that no public certificate authority vouches for, when an agent on a server queries them through a **Remote Bridge**. It covers all your database entries: a server with a self-signed certificate, with one of a private CA or with one for another name, and a PostgreSQL, MySQL or MariaDB with no TLS. Such databases usually run on the bridge's server or in its network. A certificate of a public CA for the right name is accepted without this setting.\n\nThe first certificate a database shows is remembered on this computer, for that entry, server and address. If the database shows another one later, or a self-signed one in place of a public one, the query is refused and you are asked whether to trust the new one. Only a certificate of a public CA for the right name takes the place of any other without a question.\n\n**The risk:** the first certificate is taken without a question. Somebody who controls the database's address at that moment, an agent on the server included, can show a certificate of their own and get the password. Without TLS nothing is remembered: somebody in the place of a PostgreSQL, MySQL or MariaDB never gets the password itself, but gets a login answer from which a weak password can be guessed.\n\nOther connections to databases (*Connect*, or a query that does not come through a Remote Bridge) do not use this setting. It has no effect while the new Remote Bridge flow is switched off, as it is in the released builds now. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
         },
         "credSshManager.readCliHelp": {
           "type": "boolean",
@@ -950,6 +956,12 @@
         "icon": "$(lock)"
       },
       {
+        "command": "credSshManager.openSettings",
+        "title": "Settings",
+        "category": "CredsForDevs",
+        "icon": "$(settings-gear)"
+      },
+      {
         "command": "credSshManager.showMcpLog",
         "title": "MCP logs",
         "category": "CredsForDevs",
@@ -1414,6 +1426,11 @@
           "submenu": "credSshManager.install",
           "when": "view == credSshManagerView",
           "group": "tools@3"
+        },
+        {
+          "command": "credSshManager.openSettings",
+          "when": "view == credSshManagerView",
+          "group": "tools@4"
         }
       ],
       "view/item/context": [
