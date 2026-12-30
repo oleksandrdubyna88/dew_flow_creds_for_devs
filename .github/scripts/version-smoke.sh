@@ -17,7 +17,7 @@
 # What it asserts:
 #   mcp — the FIRST line of `--version` equals `creds-mcp <X.Y.Z>`. Inside WSL a second line names the Windows
 #         half the bridge would start; it is not judged here, because no release runner is WSL.
-#   cli — the whole of `--version` equals `creds <X.Y.Z>`, one line; for 0.0.0, what a run that is not a tag
+#   cli — what `--version` prints, its trailing newline aside, equals `creds <X.Y.Z>` and nothing else; for 0.0.0, what a run that is not a tag
 #         stamps, the line ends ` (not a release build)`. The serving verb's log says the version too:
 #         `relay-pipe` runs with no agent announced (it ends at once with `noAgentAnnounced`), and its log's start
 #         line must hold `started: relay-pipe, version <X.Y.Z>, ` — the trailing comma stops `0.4.1` from

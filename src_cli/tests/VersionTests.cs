@@ -24,7 +24,7 @@ public sealed class VersionTests : IDisposable
         using var reaper = HostProcess.KillOnDispose(creds);
         creds.StandardInput.Close();
 
-        var stdout = await creds.StandardOutput.ReadToEndAsync(ct);
+        var stdout = await creds.StandardOutput.ReadToEndAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
         await creds.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
 
         creds.ExitCode.Should().Be(0);
