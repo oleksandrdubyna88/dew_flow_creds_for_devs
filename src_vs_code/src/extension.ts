@@ -107,6 +107,7 @@ import { onPath } from './installFlow';
 import { setEnvCollection, sweepAgainstStoredBindings } from './envCollectionRef';
 import { DoorsFor } from './entityEditCommands';
 import { envCollection } from './envCollectionRef';
+import { dbRoadOf } from './dbRoadWiring';
 import { aliasListingTrace, bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
 import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
@@ -640,9 +641,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   useActions.register(scriptRunAction(agentDeps));
   useActions.register(terminalRunAction(agentDeps));
   useActions.register(credentialExportEnvAction({ ...agentDeps, remoteName: vscode.env.remoteName }));
-  // S3: on Windows a bridged database client runs in a Linux container; the env files a killed run left go first.
-  const dbContainer = dbContainerAtActivation(process.platform, process.env, context.extensionPath, storageDir);
-  useActions.register(dbQueryAction({ ...agentDeps, container: dbContainer }));
+  const db = dbRoadOf(sshDeps, dbContainerAtActivation(process.platform, process.env, context.extensionPath, storageDir));
+  useActions.register(dbQueryAction({ ...agentDeps, ...db }));
   useActions.register(vpnAction(agentDeps, 'up'));
   useActions.register(vpnAction(agentDeps, 'down'));
 
@@ -660,7 +660,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     store: (ctx, slot, value, was) => storeRotated(storage, ctx, slot, value, was),
     onRotated: () => mutated(),
   };
-  useActions.register(rotateAction(dbQueryAction({ ...agentDeps, container: dbContainer }), 'query', rotateDeps));
+  useActions.register(rotateAction(dbQueryAction({ ...agentDeps, ...db }), 'query', rotateDeps));
   useActions.register(rotateAction(sshExecAction(sshDeps), 'command', rotateDeps));
   context.subscriptions.push(agentServer);
 
@@ -895,7 +895,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
   context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
-  registerDbContainerCommand(register, dbContainer, context.extensionPath, (message) => log.info('db-container', message));
+  registerDbContainerCommand(register, db.container, context.extensionPath, (message) => log.info('db-container', message));
   // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
   void vscode.commands.executeCommand('setContext', BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED);
   registerWslRelayCommands({ register, relaySettings, sshAgent, startRelay: (command, distros) => relayStart.start(command, distros), windowsCredsForWsl, wslRelay });

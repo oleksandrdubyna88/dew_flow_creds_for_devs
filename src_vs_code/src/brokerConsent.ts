@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { CONSENT_TIMEOUT_MS } from './agentConsent';
 import type { AuditDoor, AuditEntry } from './agentAuditLog';
-import { RunSite, bridgeCoverageLine, bridgeModalLine, bridgeQuotedName, bridgeRunSite, consentButtons } from './bridgeConsentText';
+import { RunSite, TunnelledDb, bridgeCoverageLine, bridgeModalLine, bridgeQuotedName, bridgeRunSite, consentButtons } from './bridgeConsentText';
 import { CALLER_DISCLAIMER, CallerLabel, callerLine } from './brokerCaller';
 import type { ConsentOutcome } from './brokerMcpDoor';
 import { describeLimits, grantLimits } from './grantLimits';
@@ -109,6 +109,10 @@ export interface ConsentQuestion {
   readonly coverage: ConsentCoverage;
   /** Where a bridged call runs when its action decides it per entry (`UseAction.bridgedSite`: a stored command or script, S4); else the action's fixed site. */
   readonly site?: RunSite;
+  /** Reads the address a bridged call connects to through the server (`UseAction.bridgedTarget`). Asked only when a dialog is about to be shown; absent, the dialog is shown at once. */
+  readonly target?: () => Promise<string | undefined>;
+  /** What `target` answered. Set by the gate alone. */
+  readonly tunnelled?: TunnelledDb;
   /** A second way to allow, with its own button and sentence (`imageGrants.ts`). The gate marks the click; the broker keeps it behind the launch gate. */
   readonly wider?: WiderAllow;
 }
@@ -183,6 +187,14 @@ function keepsPlace(question: ConsentQuestion, end: DialogEnd): boolean {
   return allows(question, choiceOf(end)) && followsUp(question);
 }
 
+/** How long a dialog waits for the address it shows. */
+export const TARGET_WAIT_MS = 3_000;
+
+/** The address, or `undefined` when the read failed or took too long: the question is asked either way, and says so. */
+function readTarget(target: () => Promise<string | undefined>): Promise<string | undefined> {
+  return withTimeout(new Promise<string | undefined>((resolve) => resolve(target())).catch(() => undefined), TARGET_WAIT_MS, { unref: true });
+}
+
 /** The notice a person sees when they click a dialog whose call had already ended: said once, in words, because the click did nothing. */
 export const LATE_ANSWER_NOTICE = 'That request had already ended, so this answer changed nothing.';
 
@@ -221,6 +233,17 @@ export class ConsentGate {
     return status === 'allowed' || status === 'denied' ? status : undefined;
   }
 
+  /** Ask now, or, for a call that names a database behind the server, once its address was read. */
+  private ask(question: ConsentQuestion, stillWanted: () => boolean): Promise<ConsentOutcome> {
+    return question.target === undefined ? this.raised(question, stillWanted) : this.askWithTarget(question, question.target, stillWanted);
+  }
+
+  /** The clients may have left during the read; then no dialog is shown and none is counted. */
+  private async askWithTarget(question: ConsentQuestion, target: () => Promise<string | undefined>, stillWanted: () => boolean): Promise<ConsentOutcome> {
+    const tunnelled = { address: await readTarget(target) };
+    return stillWanted() ? this.raised({ ...question, tunnelled }, stillWanted) : 'timeout';
+  }
+
   /**
    * Show the dialog and read how it ended.
    *
@@ -228,7 +251,7 @@ export class ConsentGate {
    * (a {@link DialogEnd} is never `undefined`), so there is no third reading. Whatever the dialog does after the timer settled the call (a click,
    * a dismissal, a rejection) is read by {@link lateAnswer} and by nothing else: {@link apply} is unreachable from there.</p>
    */
-  private async ask(question: ConsentQuestion, stillWanted: () => boolean): Promise<ConsentOutcome> {
+  private async raised(question: ConsentQuestion, stillWanted: () => boolean): Promise<ConsentOutcome> {
     this.deps.prompted?.(question);
     const dialog = this.shown(question);
     const end = await withTimeout(dialog, CONSENT_TIMEOUT_MS, { unref: true });
@@ -398,6 +421,6 @@ function shownName(grant: Grant): string {
 }
 
 /** Through a Remote Bridge, the line after the request time says which server, where THIS action runs and what goes back; the context's words and the call's own action, never the caller's. */
-function bridgeLine({ grant, action, site }: ConsentQuestion): string {
-  return grant.bridge === undefined ? '' : `\n${bridgeModalLine(grant.bridge.context, action, site ?? bridgeRunSite(action), grant.entityName)}`;
+function bridgeLine({ grant, action, site, tunnelled }: ConsentQuestion): string {
+  return grant.bridge === undefined ? '' : `\n${bridgeModalLine(grant.bridge.context, action, site ?? bridgeRunSite(action), grant.entityName, tunnelled)}`;
 }

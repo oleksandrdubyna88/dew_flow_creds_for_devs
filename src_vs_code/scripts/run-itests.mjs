@@ -83,7 +83,7 @@ const HARNESSES = [
   { name: 'session-terminal', script: 'session-terminal-itest.cjs', needs: 'OpenSSH with sshd, tmux and util-linux script (POSIX only; CI installs sshd and tmux)', windows: false },
   { name: 'put-image', script: 'put-image-itest.cjs', needs: 'OpenSSH with sshd (POSIX only; CI installs it)', windows: false },
   { name: 'bridged-sqlcmd', script: 'bridged-sqlcmd-itest.cjs', needs: 'leg (w) of the E1.7 spec: the PS1 rig (a SQL Server container, go-sqlcmd as its administrator, the ODBC sqlcmd under test) on a Linux CI runner with BRIDGED_DB_SYSTEM_RIG=1; elsewhere the legs print UNMEASURED', windows: false },
-  { name: 'bridged-container-sqlcmd', script: 'bridged-container-sqlcmd-itest.cjs', needs: 'the container row (change 11.1, S3): docker, the PS1 rig Q (a SQL Server container), PK1\'s realm and go-sqlcmd on a Linux CI runner with BRIDGED_DB_SYSTEM_RIG=1; elsewhere it prints UNMEASURED and the candidate run prints BLOCKING', windows: false },
+  { name: 'bridged-db-road', script: 'bridged-db-road-itest.cjs', needs: 'Linux with docker and the OpenSSH client: it starts PostgreSQL, MySQL, MariaDB, SQL Server and an OpenSSH server of its own', windows: false },
   {
     // The one harness outside this directory: it drives the SERVER binary, so it lives in the
     // server's tree and runs on the server's CI path filter. `itest:all` still covers it, because a

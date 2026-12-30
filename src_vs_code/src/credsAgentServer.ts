@@ -35,7 +35,7 @@ import { CallerLabel, callerForAudit, callerFrom } from './brokerCaller';
 import { grantLimits } from './grantLimits';
 import { answerConfigRead } from './brokerConfigRoute';
 import { Grant, GrantRegistry } from './grantRegistry';
-import { UseAction, UseActionRegistry, asksAfter, bridgedSiteFor } from './useActions';
+import { UseAction, UseActionRegistry, asksAfter, bridgedSiteFor, bridgedTargetFor } from './useActions';
 import { formatToken } from './grantToken';
 import { AuditDoor, AuditEntry, formatAuditLine } from './agentAuditLog';
 import { BrokerAuditWriter } from './brokerAuditWriter';
@@ -536,7 +536,7 @@ export class CredsAgentServer implements vscode.Disposable {
     // that raised no modal must not slide this entry's quiet window forward — that is how "once
     // every twelve hours" quietly becomes "once, ever".
     const asked = this.grants.get(grant.secret)?.status !== 'allowed';
-    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
+    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), target: bridgedTargetFor(useAction, grant), wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
     const consent = await this.gate.consent(question, who.signal);
     if (consent !== 'allowed') {
       this.notAllowed(res, consent, { grant, action, summary }, who);

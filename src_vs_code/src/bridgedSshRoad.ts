@@ -45,7 +45,7 @@ const programOf = (call: OverSshCall): string => sshSpawnLaunch(call.ssh, undefi
 function launchOf(call: OverSshCall, prepared: Prepared, files: BridgedFiles, refuse: Refuse): Launch | UseActionResult {
   const spawn = bridgedSpawn({
     destination: call.ssh, keyPath: prepared.keyPath, auth: prepared.auth, askpassEnv: prepared.env, remoteCommand: call.remoteCommand,
-    files, sourceEnv: process.env, platform: process.platform,
+    stdioTo: call.stdioTo, files, sourceEnv: process.env, platform: process.platform,
   });
   if (spawn === undefined) {
     return refuse('no_credential', sentences.argvRefused(call.ssh.name));

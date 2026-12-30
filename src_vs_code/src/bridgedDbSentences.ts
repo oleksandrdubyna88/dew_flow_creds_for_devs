@@ -1,5 +1,8 @@
 import type { DbType } from './types';
 import type { DbPlatform } from './bridgedDbProfile';
+import type { DbAddress, DbTlsRefusal } from './bridgedDbRoad';
+import type { DbProbeFailure } from './dbCertProbe';
+import type { TunnelFailure } from './dbTunnel';
 
 /**
  * The journal sentences of a bridged database `query` (the E1.6 spec §S6.15 Z3, DR1-DR6). Pure, no `vscode`.
@@ -106,8 +109,6 @@ const CONSTRAINTS: Readonly<Record<string, (client: string) => string>> = {
   sslmode: () => 'it must be one of disable, allow, prefer, require, verify-ca or verify-full',
   connect_timeout: () => 'it must be one to four digits',
   application_name: () => 'it must be 1 to 63 letters, digits, spaces, "_", "." or "-"',
-  encrypt: () => 'it must be true, false or strict',
-  trustservercertificate: () => 'it must be true or false',
   'ssl-mode': () => 'it must be DISABLED, PREFERRED or REQUIRED',
   'connection timeout': () => 'it must be one to five digits',
   'connect timeout': () => 'it must be one to five digits',
@@ -122,8 +123,17 @@ const CONSTRAINTS: Readonly<Record<string, (client: string) => string>> = {
 
 /** DR6: a field outside its shape, and the constraint it did not meet. `field` is the name of a field or of a profile setting, never a value; the constraint is fixed words, never the stored value. */
 export function DR6(entity: string, field: string, client: string): string {
-  const constraint = CONSTRAINTS[field]?.(client) ?? 'it must be in the form the profile carries';
+  return DR6Container(entity, field, client, CONSTRAINTS[field]?.(client) ?? 'it must be in the form the profile carries');
+}
+
+/** DR6 with a constraint of the container road, which takes values that a client on a system is not given. `constraint` is fixed words. */
+export function DR6Container(entity: string, field: string, client: string, constraint: string): string {
   return `The ${field} of "${entity}" has a form that cannot be given to ${client} through a Remote Bridge: ${constraint}.`;
+}
+
+/** DR6 for `host\\instance`. */
+export function DR6Instance(entity: string): string {
+  return `The host of "${entity}" names a SQL Server instance. Through a Remote Bridge an instance cannot be looked up: store the host and the port of that instance instead (Server=host,port).`;
 }
 
 /** DR6 for a value of a key=value string that begins with a quote, as an ADO string writes one (`Password="a"`): the profile builds from the value as written and does not read that form. */
@@ -157,3 +167,60 @@ export function DR8(client: string, token: string, platform: DbPlatform, builds:
 
 /** DR9: on a bridge the builder answered no launch: it was handed no good verdict, or it refused by a rule of its own. */
 export const DR9 = "No launch was built for this call after the profile's rules and the client check had passed it. No query was started.";
+
+/** The image answered the probe, but a program or a library of it is missing. */
+export const CLIENTS_UNLOADABLE =
+  'The database container is not complete (a program or a library is missing from it), so no query can run there. Run "CredsForDevs: Prepare Database Container" again with the current extension.';
+
+/** `wslc` is there and the image of this extension's recipe is not. */
+export const IMAGE_NOT_READY =
+  'The database container is not built yet, or an older version of the extension built it. Run "CredsForDevs: Prepare Database Container" once.';
+
+/** Who and where, for a sentence of the road: `server` is the name of the bridge's own SSH entry. */
+export interface RoadPlace {
+  readonly entry: string;
+  readonly address: DbAddress;
+  readonly server: string;
+}
+
+/** `The database of "prod" at localhost:5432, as seen from "web-1",`: the host and the port are all a sentence holds of the connection. */
+function placeWords({ entry, address, server }: RoadPlace): string {
+  const host = address.host.includes(':') ? `[${address.host}]` : address.host;
+  return `The database of "${entry}" at ${host}:${address.port}, as seen from "${server}",`;
+}
+
+const NOTHING_SENT = 'No password was sent.';
+
+const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
+  'not-accepted-by-setting':
+    'shows a self-signed certificate or one of a private CA, or uses no TLS. To accept such databases, turn on "Accept Self Signed Database Certificates" in the CredsForDevs settings.',
+  changed: 'shows another certificate than the one remembered. If the certificate was replaced on purpose, press "Trust the new one" in the notice and ask again.',
+  'tls-missing': 'does not offer TLS. TLS is needed here: the entry asks for it, a certificate of this database is remembered, or it is a SQL Server.',
+  'entry-asks-for-ca': 'has no certificate of a public CA for its name, and the entry itself asks for a checked one (sslmode verify-ca or verify-full, ssl-mode VERIFY_CA or VERIFY_IDENTITY).',
+  'ca-not-sent':
+    "has a certificate that its client cannot be held to: it comes from a private CA that the server does not send, or it has no plain name. Let the server send its CA's certificate too, and give its certificate a name.",
+};
+
+/** Why the server at the end of the tunnel was not accepted. */
+export function roadRefusal(why: DbTlsRefusal, place: RoadPlace): string {
+  return `${placeWords(place)} ${REFUSALS[why]} ${NOTHING_SENT}`;
+}
+
+/** What can end the road before the client runs. */
+export type RoadFailure = TunnelFailure | Exclude<DbProbeFailure, 'aborted'> | 'image-not-ready';
+
+const FAILURES: Readonly<Record<RoadFailure, (place: RoadPlace) => string>> = {
+  'forwarding-forbidden': ({ server }) => `"${server}" does not allow TCP forwarding, which a database query needs. Allow it in the server's sshd_config (AllowTcpForwarding, PermitOpen). ${NOTHING_SENT}`,
+  'nothing-answers': (place) => `${placeWords(place)} does not answer. Check the host and the port, and that the database runs. ${NOTHING_SENT}`,
+  'ssh-failed': ({ server }) => `The ssh connection to "${server}" for the database query failed. ${NOTHING_SENT}`,
+  closed: (place) => `${placeWords(place)} closed the connection before it showed a certificate. ${NOTHING_SENT}`,
+  'not-the-protocol': (place) => `${placeWords(place)} does not answer as this type of database does. Check the port and the type of the entry. ${NOTHING_SENT}`,
+  'tls-failed': (place) => `${placeWords(place)} could not set up TLS. ${NOTHING_SENT}`,
+  timeout: (place) => `${placeWords(place)} did not answer in time. ${NOTHING_SENT}`,
+  'image-not-ready': () => IMAGE_NOT_READY,
+};
+
+/** Why the road could not be used. */
+export function roadFailure(why: RoadFailure, place: RoadPlace): string {
+  return FAILURES[why](place);
+}

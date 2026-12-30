@@ -1,7 +1,8 @@
 import { DbType } from './types';
 import { parseDbConnectionString, withoutPassword } from './dbConnString';
-import { BridgedDbConnection, bridgedDbConnection, bridgedPsqlString } from './bridgedDbProfile';
+import { BuiltDbConnection as BuiltConnection, bridgedDbConnection, bridgedPsqlString } from './bridgedDbProfile';
 import { DbClientOk, DbVendor, VENDORS_OF } from './bridgedDbClient';
+import { type ContainerTarget, containerClientWords } from './containerDbLaunch';
 
 /**
  * Handing a query to a database CLI with the password never on a command line.
@@ -241,6 +242,8 @@ export interface DbQueryLaunch {
   args: string[];
   /** Merged over the parent environment by the caller. */
   env: Record<string, string>;
+  /** The container road only: the name that must mean 127.0.0.1 for this client (`containerDbLaunch.ts`). */
+  hostName?: string;
 }
 
 /**
@@ -300,6 +303,17 @@ function bridgedLaunch(
   return connection.ok && verdictFits(dbType, verdict) ? bridgedLaunchOf(cli, dbType, connection, query, closing, { absentFile: options.absentFile, verdict }) : undefined;
 }
 
+/** The launch of the container road: the same connection and gate, with the target and the TLS the road judged. No setting of the entry about TLS is in it. */
+function containerLaunch(cli: DbCli & { passwordEnv: string }, dbType: DbType, stored: string, query: string, options: { readonly container: ContainerTarget; readonly verdict?: DbClientOk }): DbQueryLaunch | undefined {
+  const connection = bridgedDbConnection(dbType, stored, '', 'container');
+  const { verdict } = options;
+  if (!connection.ok || !verdictFits(dbType, verdict)) {
+    return undefined;
+  }
+  const words = containerClientWords(verdict.vendor, connection, query, options.container);
+  return words === undefined ? undefined : { ...words, exe: verdict.file.path, env: { [cli.passwordEnv]: connection.password, ...words.env, ...userEnv(dbType, connection) } };
+}
+
 /** The launch of a built connection under a verdict that fits its client. */
 function bridgedLaunchOf(
   cli: DbCli & { passwordEnv: string },
@@ -314,15 +328,11 @@ function bridgedLaunchOf(
   if (args === undefined) {
     return undefined;
   }
-  const userEnv = BRIDGED_USER_ENV[dbType];
-  const user = userEnv === undefined ? {} : { [userEnv]: connection.user };
   const settingFlags = SETTING_FLAGS[verdict.vendor](connection.settings);
   return settingFlags === undefined
     ? undefined
-    : { exe: verdict.file.path, args: args(connection, query, options.absentFile, VENDOR_FLAGS[verdict.vendor](options.absentFile), settingFlags), env: { [cli.passwordEnv]: connection.password, ...closing, ...user } };
+    : { exe: verdict.file.path, args: args(connection, query, options.absentFile, VENDOR_FLAGS[verdict.vendor](options.absentFile), settingFlags), env: { [cli.passwordEnv]: connection.password, ...closing, ...userEnv(dbType, connection) } };
 }
-
-type BuiltConnection = Extract<BridgedDbConnection, { ok: true }>;
 
 /** The arguments of each client for a built connection. The ONE leading space on psql's -c is the first-character rule of `buildDbQueryLaunch`; `-X`: no `.psqlrc` of the person's (E1.6, parent §4.11). */
 const BRIDGED_ARGS: Partial<Record<DbType, (connection: BuiltConnection, query: string, absentFile: string, controls: readonly string[], settingFlags: readonly string[]) => string[]>> = {
@@ -333,6 +343,11 @@ const BRIDGED_ARGS: Partial<Record<DbType, (connection: BuiltConnection, query: 
 
 /** The variable that carries the user, for the client that has no flag for it (`sqlcmd`): always set, since a user is required. */
 const BRIDGED_USER_ENV: Partial<Record<DbType, string>> = { mssql: 'SQLCMDUSER' };
+
+function userEnv(dbType: DbType, connection: BuiltConnection): Record<string, string> {
+  const name = BRIDGED_USER_ENV[dbType];
+  return name === undefined ? {} : { [name]: connection.user };
+}
 
 /**
  * No option file at all: `--no-defaults` first, because it is honoured only there and Oracle's `load-data-local-dir` in an option file survives `--local-infile=0`. Then `--protocol=TCP`
@@ -370,10 +385,10 @@ export function buildDbQueryLaunch(
   dbType: DbType,
   connectionString: string,
   query: string,
-  options: { readonly bridged?: boolean; readonly absentFile?: string; readonly verdict?: DbClientOk } = {},
+  options: { readonly bridged?: boolean; readonly absentFile?: string; readonly verdict?: DbClientOk; readonly container?: ContainerTarget } = {},
 ): DbQueryLaunch | undefined {
   const bridged = options.bridged === true;
-  const closing = bridged ? clientFileNames(dbType, options.absentFile) : {};
+  const closing = bridged && options.container === undefined ? clientFileNames(dbType, options.absentFile) : {};
   if (closing === undefined) {
     return undefined;
   }
@@ -385,6 +400,9 @@ export function buildDbQueryLaunch(
   // launch may hand a client command to a process holding the password.
   if (refuseQuery(dbType, query) !== undefined) {
     return undefined;
+  }
+  if (options.container !== undefined) {
+    return containerLaunch({ ...cli, passwordEnv: cli.passwordEnv }, dbType, connectionString, query, { container: options.container, verdict: options.verdict });
   }
   if (bridged) {
     return bridgedLaunch({ ...cli, passwordEnv: cli.passwordEnv }, dbType, connectionString, query, closing, { absentFile: options.absentFile ?? '', verdict: options.verdict });

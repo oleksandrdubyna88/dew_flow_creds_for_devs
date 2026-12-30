@@ -1,0 +1,83 @@
+import * as assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { after, test } from 'node:test';
+import { cleanupScope } from '../../scripts/lib/leftovers.cjs';
+import type { DbTlsVerdict } from '../bridgedDbRoad';
+import { DbTlsInput, judgeDbTls } from '../dbCertRule';
+import { CA, MadeCertificate, NO_OPENSSL, SERVER, certificatesIn } from './dbCertWorld';
+
+const scope = cleanupScope();
+after(() => scope.close());
+
+const HOST = 'db.example.test';
+const skip = NO_OPENSSL;
+const hashOf = (made: MadeCertificate): string => createHash('sha256').update(made.der).digest('hex');
+
+function world() {
+  const make = certificatesIn(scope);
+  const ca = make('ca', '/CN=Private CA', CA);
+  return {
+    ca,
+    /** The same name as `ca`, another key. */
+    impostor: make('impostor', '/CN=Private CA', CA),
+    leaf: make('leaf', '/CN=db', SERVER(`DNS:other.example.test,DNS:${HOST}`), 'ca'),
+    sibling: make('sibling', '/CN=db', SERVER(`DNS:${HOST}`), 'ca'),
+    oddNames: make('odd', '/CN=db', SERVER('DNS:*.example.org,DNS:-F,DNS:.example.test'), 'ca'),
+    self: make('self', '/CN=SSL_Self_Signed_Fallback', 'basicConstraints=CA:FALSE'),
+  };
+}
+
+const W = skip === false ? world() : undefined;
+const w = (): NonNullable<typeof W> => W as NonNullable<typeof W>;
+
+const showing = (...chain: MadeCertificate[]): DbTlsInput['seen'] => ({ tls: true, chain: chain.map((made) => made.der), publiclyTrusted: false });
+const judge = (over: Partial<DbTlsInput>): DbTlsVerdict =>
+  judgeDbTls({ dbType: 'postgres', seen: { tls: false }, host: HOST, acceptsSelfSigned: true, remembered: undefined, entryTls: 'any', ...over });
+const whyNot = (over: Partial<DbTlsInput>): string => {
+  const verdict = judge(over);
+  return verdict.ok ? `accepted: ${verdict.tls.kind}` : verdict.why;
+};
+
+test('with the checkbox off nothing but a publicly trusted certificate is accepted, the remembered one neither', { skip }, () => {
+  const off = { acceptsSelfSigned: false };
+  assert.equal(whyNot({ ...off, seen: showing(w().self) }), 'not-accepted-by-setting');
+  assert.equal(whyNot({ ...off, seen: showing(w().leaf, w().ca) }), 'not-accepted-by-setting');
+  assert.equal(whyNot({ ...off, seen: showing(w().self), remembered: hashOf(w().self) }), 'not-accepted-by-setting');
+  assert.equal(whyNot(off), 'not-accepted-by-setting');
+  assert.deepEqual(judge({ ...off, seen: { tls: true, chain: [w().leaf.der], publiclyTrusted: true } }), { ok: true, tls: { kind: 'public', name: HOST } });
+});
+
+test('another certificate than the remembered one is refused, also one of the same CA', { skip }, () => {
+  const remembered = hashOf(w().leaf);
+  assert.deepEqual(judge({ seen: showing(w().leaf, w().ca), remembered }), { ok: true, tls: { kind: 'anchor', pem: w().ca.cert, name: HOST }, remember: remembered });
+  assert.deepEqual(judge({ seen: showing(w().sibling, w().ca), remembered }), { ok: false, why: 'changed', shown: hashOf(w().sibling) });
+  assert.equal(whyNot({ seen: showing(w().self), remembered }), 'changed');
+});
+
+test('no TLS is refused where a certificate is remembered, where the entry asks for TLS, and for SQL Server', () => {
+  assert.deepEqual(judge({}), { ok: true, tls: { kind: 'none' } });
+  assert.equal(whyNot({ remembered: 'a'.repeat(64) }), 'tls-missing');
+  assert.equal(whyNot({ entryTls: 'required' }), 'tls-missing');
+  assert.equal(whyNot({ entryTls: 'ca' }), 'tls-missing');
+  assert.equal(whyNot({ dbType: 'mssql' }), 'tls-missing');
+});
+
+test('an entry that asks for a CA check does not get a self-signed or a private one', { skip }, () => {
+  assert.equal(whyNot({ entryTls: 'ca', seen: showing(w().self) }), 'entry-asks-for-ca');
+  assert.equal(whyNot({ entryTls: 'ca', seen: showing(w().leaf, w().ca) }), 'entry-asks-for-ca');
+});
+
+test('the client is given as its anchor only a certificate that really signed the server\'s', { skip }, () => {
+  const alone = showing(w().leaf);
+  const forged = showing(w().leaf, w().impostor);
+  for (const seen of [alone, forged]) {
+    assert.deepEqual(judge({ seen }), { ok: true, tls: { kind: 'sent-alone' }, remember: hashOf(w().leaf) });
+    assert.equal(whyNot({ seen, dbType: 'mysql' }), 'ca-not-sent');
+    assert.equal(whyNot({ seen, dbType: 'mssql' }), 'ca-not-sent');
+  }
+  assert.deepEqual(judge({ seen: showing(w().self), dbType: 'mssql' }), { ok: true, tls: { kind: 'anchor', pem: w().self.cert, name: 'SSL_Self_Signed_Fallback' }, remember: hashOf(w().self) });
+});
+
+test('a wildcard, a name that reads as an option and a leading dot never reach the client as a name', { skip }, () => {
+  assert.deepEqual(judge({ seen: showing(w().oddNames, w().ca) }), { ok: true, tls: { kind: 'anchor', pem: w().ca.cert }, remember: hashOf(w().oddNames) });
+});

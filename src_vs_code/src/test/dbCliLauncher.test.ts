@@ -5,6 +5,7 @@ import { buildDbQueryLaunch, refuseQuery } from '../dbCliLauncher';
 import { REFUSED, stored } from './bridgedDbCases';
 import { verdictOf } from './bridgedDbVerdicts';
 import type { DbVendor } from '../bridgedDbClient';
+import type { JudgedTls } from '../bridgedDbRoad';
 
 
 // eslint-disable-next-line complexity
@@ -296,5 +297,107 @@ test('Q10 (§S6.15 Z4, T47, T51): a bridged launch of each refused connection of
   for (const refused of REFUSED) {
     const vendor = { postgres: 'postgresql', mysql: 'oracle', mssql: 'odbc-sqlcmd', mongodb: 'postgresql' }[refused.dbType] as DbVendor;
     assert.equal(buildDbQueryLaunch(refused.dbType, stored(refused), 'select 1', bridgedWith(vendor)), undefined, refused.id);
+  }
+});
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * The container road (#519): the client is told the tunnel's end and the judged TLS, whatever the entry says. What each word does to a real server was
+ * measured with the image's clients; these tests hold the words.
+ * ------------------------------------------------------------------------------------------------------------- */
+
+/** Local entries as people hold them: each asks for no TLS, or for any certificate. */
+const LOOSE = {
+  postgres: 'postgresql://alice:hunter2@db.example:6543/orders?sslmode=disable',
+  mysql: 'mysql://alice:hunter2@db.example:6543/orders?ssl-mode=PREFERRED',
+  mssql: 'Server=db.example,6543;Database=orders;User Id=alice;Password=hunter2;Encrypt=no;TrustServerCertificate=True',
+} as const;
+const IMAGE_VENDOR = { postgres: 'postgresql', mysql: 'oracle', mssql: 'odbc-sqlcmd' } as const;
+type RoadType = keyof typeof LOOSE;
+const ROAD_TYPES = ['postgres', 'mysql', 'mssql'] as const;
+
+const tunnelled = (dbType: RoadType, tls: JudgedTls): ReturnType<typeof buildDbQueryLaunch> =>
+  buildDbQueryLaunch(dbType, LOOSE[dbType], 'select 1', { bridged: true, verdict: verdictOf(IMAGE_VENDOR[dbType]), container: { tls, port: 7001 } });
+
+/** The arguments of a launch that must exist. */
+function argsOf(launch: ReturnType<typeof tunnelled>): readonly string[] {
+  assert.ok(launch !== undefined, 'a launch');
+  return launch.args;
+}
+
+/** The value after a flag. */
+const after = (args: readonly string[], flag: string): string => args[args.indexOf(flag) + 1];
+
+/** libpq's reading of the keyword string: the last value of a keyword wins. */
+const libpq = (launch: ReturnType<typeof tunnelled>): Record<string, string> =>
+  Object.fromEntries([...argsOf(launch).slice(-1)[0].matchAll(/(\w+)='([^']*)'/g)].map(([, key, value]) => [key, value]));
+
+const PUBLIC: JudgedTls = { kind: 'public', name: 'db.example' };
+const ANCHOR: JudgedTls = { kind: 'anchor', pem: 'the certificate', name: 'inner.example' };
+const NAMELESS: JudgedTls = { kind: 'anchor', pem: 'the certificate' };
+const SENT_ALONE: JudgedTls = { kind: 'sent-alone' };
+const NO_TLS: JudgedTls = { kind: 'none' };
+
+test('container road: every launch goes to the end of the tunnel, with no password and no TLS word of the entry in its arguments', () => {
+  const words = { postgres: "hostaddr='127.0.0.1' port='7001'", mysql: '-P 7001', mssql: '-S tcp:127.0.0.1,7001' };
+  for (const dbType of ROAD_TYPES) {
+    for (const tls of [PUBLIC, ANCHOR]) {
+      const text = argsOf(tunnelled(dbType, tls)).join(' ');
+      assert.ok(text.includes(words[dbType]), `${dbType}: ${text}`);
+      assert.doesNotMatch(text, /hunter2|6543|sslmode='disable'|PREFERRED|(?:^| )-C(?: |$)/, dbType);
+    }
+  }
+});
+
+test('container road, psql: each judged kind holds the server to a certificate or to SCRAM, and nothing in between', () => {
+  const held = (tls: JudgedTls): unknown[] => {
+    const said = libpq(tunnelled('postgres', tls));
+    return [said.sslmode, said.host, said.sslrootcert, said.require_auth, said.channel_binding, said.gssencmode];
+  };
+  const logins = 'password,md5,scram-sha-256';
+  assert.deepEqual(held(PUBLIC), ['verify-full', 'db.example', 'system', logins, undefined, 'disable']);
+  assert.deepEqual(held(ANCHOR), ['verify-full', 'inner.example', '/tmp/anchor.pem', logins, undefined, 'disable']);
+  assert.deepEqual(held(NAMELESS), ['verify-ca', '127.0.0.1', '/tmp/anchor.pem', logins, undefined, 'disable']);
+  assert.deepEqual(held(SENT_ALONE), ['require', '127.0.0.1', undefined, 'scram-sha-256', 'require', 'disable']);
+  assert.deepEqual(held(NO_TLS), ['disable', '127.0.0.1', undefined, 'scram-sha-256', undefined, 'disable']);
+});
+
+test('container road, mysql: each judged kind has one TLS mode, and no login method of the server gets the password', () => {
+  const tlsWords = (tls: JudgedTls): unknown[] => {
+    const launch = tunnelled('mysql', tls);
+    const args = argsOf(launch);
+    return [...args.filter((arg) => arg.startsWith('--ssl')), after(args, '-h'), launch?.hostName];
+  };
+  assert.deepEqual(tlsWords(PUBLIC), ['--ssl-mode=VERIFY_IDENTITY', '--ssl-ca=/etc/ssl/certs/ca-certificates.crt', 'db.example', 'db.example']);
+  assert.deepEqual(tlsWords(ANCHOR), ['--ssl-mode=VERIFY_IDENTITY', '--ssl-ca=/tmp/anchor.pem', 'inner.example', 'inner.example']);
+  assert.deepEqual(tlsWords(NAMELESS), ['--ssl-mode=VERIFY_CA', '--ssl-ca=/tmp/anchor.pem', '127.0.0.1', undefined]);
+  assert.deepEqual(tlsWords(NO_TLS), ['--ssl-mode=DISABLED', '127.0.0.1', undefined]);
+  for (const tls of [PUBLIC, ANCHOR, NAMELESS, NO_TLS]) {
+    const args = argsOf(tunnelled('mysql', tls));
+    for (const control of ['--no-defaults', '--skip-enable-cleartext-plugin', '--server-public-key-path=/opt/creds/nobodys-key.pem', '--skip-reconnect']) {
+      assert.ok(args.includes(control), `${tls.kind}: ${control}`);
+    }
+    assert.ok(!args.some((arg) => arg.startsWith('--get-server-public-key')), tls.kind);
+  }
+});
+
+test('container road, sqlcmd: always encrypted, held to the name, and to the anchor alone when there is one', () => {
+  for (const [tls, name] of [[PUBLIC, 'db.example'], [ANCHOR, 'inner.example']] as const) {
+    const args = argsOf(tunnelled('mssql', tls));
+    assert.ok(args.includes('-Nm'), tls.kind);
+    assert.equal(after(args, '-F'), name);
+  }
+  assert.deepEqual(tunnelled('mssql', ANCHOR)?.env, { SQLCMDPASSWORD: 'hunter2', SQLCMDUSER: 'alice', SSL_CERT_FILE: '/tmp/anchor.pem', SSL_CERT_DIR: '/nonexistent/none' });
+});
+
+test('container road: a client that cannot be held to its server has no launch', () => {
+  assert.equal(tunnelled('mysql', SENT_ALONE), undefined);
+  assert.equal(tunnelled('mysql', { kind: 'public', name: '10.0.0.5' }), undefined, 'mysql cannot be asked for an address and be sent to the tunnel');
+  for (const tls of [NAMELESS, SENT_ALONE, NO_TLS]) {
+    assert.equal(tunnelled('mssql', tls), undefined, tls.kind);
+  }
+  for (const dbType of ROAD_TYPES) {
+    for (const name of ['-C', 'a b', 'a\nb', "a' sslmode='disable", 'a;TrustServerCertificate=yes', '']) {
+      assert.equal(tunnelled(dbType, { kind: 'anchor', pem: 'x', name }), undefined, `${dbType}: ${JSON.stringify(name)}`);
+    }
   }
 });

@@ -1,0 +1,70 @@
+import { hostPort } from './bridgedDbAddress';
+import type { DbCertKey, DbRoadPerson } from './bridgedDbRoad';
+import { bridgeQuotedName } from './bridgeConsentText';
+
+/**
+ * The notices of the road to a database through a Remote Bridge: their words, and the rule that keeps an agent from flooding the person with
+ * them. Pure, no `vscode`; `dbRoadPerson.ts` shows them.
+ */
+
+/** How long a key stays quiet after its notice ended without a click on its button. */
+export const NOTICE_QUIET_MS = 10 * 60_000;
+
+export type CertificateNotice = Parameters<DbRoadPerson['certificateChanged']>[0];
+
+/**
+ * At most one open notice of a key, and a pause after one that was closed. A call that comes meanwhile shows nothing and changes nothing of
+ * the open notice; its line in the journal is the road's.
+ */
+export class QuietNotices {
+  private readonly open = new Set<string>();
+  private readonly quietUntil = new Map<string, number>();
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  /** `show` answers whether the key may show its next notice at once: the person acted on this one. A `show` that fails counts as closed. */
+  raise(key: string, show: () => PromiseLike<boolean>): void {
+    if (this.open.has(key) || this.now() < (this.quietUntil.get(key) ?? 0)) {
+      return;
+    }
+    this.open.add(key);
+    void new Promise<boolean>((resolve) => resolve(show())).then(
+      (acted) => this.closed(key, acted),
+      () => this.closed(key, false),
+    );
+  }
+
+  private closed(key: string, acted: boolean): void {
+    this.open.delete(key);
+    this.quietUntil.set(key, acted ? 0 : this.now() + NOTICE_QUIET_MS);
+  }
+}
+
+/** One text per remembered certificate. */
+export function certKeyText(key: DbCertKey): string {
+  return JSON.stringify([key.accountId, key.entityId, key.serverAccountId, key.serverEntityId, key.address.host, key.address.port]);
+}
+
+/** A name in a notice: cleaned as in the bridged dialog, and with no `[`, because a notice (unlike a modal) turns `[text](address)` into a link. */
+const noticeName = (name: string): string => bridgeQuotedName(name).replaceAll('[', '(').replaceAll(']', ')');
+
+const SHOWN_HEX = 16;
+const short = (fingerprint: string): string => `${fingerprint.slice(0, SHOWN_HEX)}…`;
+
+export function settingNotice(entryName: string): string {
+  return (
+    `The query for "${noticeName(entryName)}" was not run. Its database has a self-signed certificate, a certificate of a private CA, or no TLS, ` +
+    'and that is not accepted through a Remote Bridge by default. If you know this database, you can turn on ' +
+    '"Accept Self Signed Database Certificates" in Settings; the text there says what the risk is.'
+  );
+}
+
+export function certificateNotice(notice: Pick<CertificateNotice, 'key' | 'entryName' | 'serverName' | 'remembered' | 'shown'>): string {
+  return (
+    `The database of "${noticeName(notice.entryName)}" at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", ` +
+    'shows another certificate than the remembered one, so the query was not run. ' +
+    `Remembered: ${short(notice.remembered)} Shown: ${short(notice.shown)} ` +
+    'This is normal after a restart of a SQL Server with no configured certificate, which makes a new one each time, and after somebody ' +
+    'replaced the certificate. If neither happened, do not trust it: something else may be answering in place of the database, and it would get the password.'
+  );
+}

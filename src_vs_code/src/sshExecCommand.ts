@@ -1,3 +1,5 @@
+import { isIPv6 } from 'node:net';
+import type { DbAddress } from './bridgedDbRoad';
 import { CheckedPin, hostKeyWords } from './hostKeyPin';
 import { EntityMetadata } from './types';
 import { DEFAULT_SSH_PORT, isSafeSshTarget } from './sshCommand';
@@ -27,6 +29,25 @@ export interface SshExecOptions {
   configFile?: string;
   /** A bridged call only: the destination's host key is pinned in the file's destination block (strict checking), or not (`accept-new`). */
   pinned?: boolean;
+  /**
+   * A bridged call only: `-W <host>:<port>` ({@link stdioWord}), the connection's own input and output joined to that address as the server sees
+   * it, and NO remote command. Given with a command, off a bridge or in another shape, the call is refused (`undefined`).
+   */
+  stdioTo?: string;
+}
+
+/** The two shapes of a `-W` word: a name or an IPv4 address that cannot begin with `-`, or an IPv6 address in brackets (no zone). */
+const STDIO_WORD = /^(?:[A-Za-z0-9._][A-Za-z0-9._-]*|\[([0-9A-Fa-f:.]+)\]):([1-9][0-9]{0,4})$/;
+
+function isStdioWord(word: string): boolean {
+  const parts = STDIO_WORD.exec(word);
+  return parts !== null && Number(parts[2]) <= 65_535 && (parts[1] === undefined || isIPv6(parts[1]));
+}
+
+/** The `-W` word of an address, or `undefined` for one that is not a plain host name or IP address with a port of 1..65535. */
+export function stdioWord(to: DbAddress): string | undefined {
+  const word = `${to.host.includes(':') ? `[${to.host}]` : to.host}:${to.port}`;
+  return isStdioWord(word) ? word : undefined;
 }
 
 /**
@@ -181,6 +202,22 @@ function bridgedTarget(entity: EntityMetadata, keyPath: string | undefined, opti
 const targetOf = (user: string | undefined, host: string): string => (user ? `${user}@${host}` : host);
 
 /**
+ * The end of the argv: the target and the one command, or the `-W` word and the target alone.
+ *
+ * <p>`--` ends option parsing. Without it a host beginning with a dash is a FLAG to ssh's own getopt, and `-oProxyCommand=…` runs a LOCAL command
+ * before any authentication — proven against OpenSSH 10.3, which executed it. `shell: false` does not help: the injection is in ssh's parser, not
+ * a shell's.</p>
+ */
+function lastWords(target: string, remoteCommand: string, options: SshExecOptions): string[] | undefined {
+  if (options.stdioTo === undefined) {
+    return ['--', target, remoteCommand];
+  }
+  return isTunnelOf(remoteCommand, options) ? ['-W', options.stdioTo, '--', target] : undefined;
+}
+
+const isTunnelOf = (remoteCommand: string, options: SshExecOptions): boolean => options.bridged === true && remoteCommand === '' && isStdioWord(String(options.stdioTo));
+
+/**
  * `[(-o BatchMode=yes | -o NumberOfPasswordPrompts=1), -o
  *   StrictHostKeyChecking=accept-new, -o ConnectTimeout=10, (-i keyPath)?,
  *   (-p port)?, user@host, command]`. Returns `undefined` with no host.
@@ -215,7 +252,8 @@ export function buildSshExecArgv(
   }
   const bridged = options.bridged === true;
   const target = bridged ? bridgedTarget(entity, keyPath, options) : targetOf(entity.user, entity.host as string); // isSafeSshTarget above proved the host non-empty
-  if (target === undefined) {
+  const last = target === undefined ? undefined : lastWords(target, remoteCommand, options);
+  if (last === undefined) {
     return undefined;
   }
   const argv: string[] = [
@@ -239,10 +277,6 @@ export function buildSshExecArgv(
   if (entity.port !== undefined && entity.port !== DEFAULT_SSH_PORT) {
     argv.push('-p', String(entity.port));
   }
-  // `--` ends option parsing. Without it a host beginning with a dash is a FLAG to
-  // ssh's own getopt, and `-oProxyCommand=…` runs a LOCAL command before any
-  // authentication — proven against OpenSSH 10.3, which executed it. `shell: false`
-  // does not help: the injection is in ssh's parser, not a shell's.
-  argv.push('--', target, remoteCommand);
+  argv.push(...last);
   return argv;
 }

@@ -1,5 +1,6 @@
+import { isIPv6 } from 'node:net';
 import type { DbType } from './types';
-import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Quoted, KeyDialect, clientNameOf, settingWords } from './bridgedDbSentences';
+import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Instance, DR6Quoted, KeyDialect, clientNameOf, settingWords } from './bridgedDbSentences';
 import { cleanHost } from './dbConnString';
 import type { DbVendor } from './bridgedDbClient';
 
@@ -71,10 +72,10 @@ const SERVED_HOSTS: readonly DbProfileRow[] = [
 ];
 
 /**
- * The container on the laptop (change 11.1, S3): the ODBC `sqlcmd` of the image built from `containers/db-sqlcmd.Containerfile` (the same client and
+ * The container on the laptop (change 11.1, S3): the ODBC `sqlcmd` of the image built from `containers/db-clients.Containerfile` (the same client and
  * driver as the Linux row's 18.7, pinned by package revision). The image is another artifact than a runner (measured: an image whose `autoremove`
  * took a library the driver loads printed the right version and could not connect), so the row was turned on the record of the CI job that runs
- * the legs INSIDE that image through the product's own container road (`bridged-db-container`, `scripts/bridged-container-sqlcmd-itest.cjs`):
+ * the legs INSIDE that image through the product's own road (`bridged-db-container`, now `scripts/bridged-db-road-itest.cjs`):
  * run 45893005996 at a9311e09, all eleven legs shown with their controls (the lock, `scripts/lib/dbServedJobs.cjs`).
  */
 export const CONTAINER_SQLCMD_ROW: DbProfileRow = {
@@ -87,7 +88,22 @@ export const CONTAINER_SQLCMD_ROW: DbProfileRow = {
   }],
 };
 
-const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW];
+/** `psql` and Oracle's `mysql` in the same image (issue #519). A container holds no identity of the person, which is why they are served here and on no system. */
+export const CONTAINER_PSQL_ROW: DbProfileRow = {
+  client: 'psql',
+  platform: 'container',
+  served: true,
+  clients: [{ vendor: 'postgresql', builds: [{ version: '16.16', tag: '(Ubuntu 16.16-0ubuntu0.24.04.1)', record: 'run <pending>' }] }],
+};
+
+export const CONTAINER_MYSQL_ROW: DbProfileRow = {
+  client: 'mysql',
+  platform: 'container',
+  served: true,
+  clients: [{ vendor: 'oracle', builds: [{ version: '8.0.46', tag: '-0ubuntu0.24.04.6 for Linux on x86_64 ((Ubuntu))', record: 'run <pending>' }] }],
+};
+
+const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, CONTAINER_PSQL_ROW, CONTAINER_MYSQL_ROW];
 
 /** Every pair this code knows: the served rows above, and every other client and system refused. */
 export const BRIDGED_DB_PROFILES: readonly DbProfileRow[] = CLIENTS.flatMap((client) => SYSTEMS.map((platform) => SERVED.find((row) => row.client === client && row.platform === platform) ?? { client, platform, served: false }));
@@ -113,7 +129,8 @@ export type BridgedDbConnection =
   | { ok: true; host: string; port?: string; database?: string; user: string; password: string; settings: Readonly<Record<string, string>> }
   | { ok: false; sentence: string };
 
-type Built = Extract<BridgedDbConnection, { ok: true }>;
+export type BuiltDbConnection = Extract<BridgedDbConnection, { ok: true }>;
+type Built = BuiltDbConnection;
 type Pair = readonly [string, string];
 
 /**
@@ -132,6 +149,8 @@ interface Ctx {
   readonly dbType: DbType;
   readonly entity: string;
   readonly client: string;
+  /** The container road (issue #519) judges the server itself, so an entry may say there what a client on a system could not be given. */
+  readonly container: boolean;
 }
 
 /** The fields as the stored text gives them, before any rule. */
@@ -196,6 +215,9 @@ function authorityHost(base: string): string {
 /** A URI `new URL` refuses: no host after credentials, or a list of hosts with ports, is the host rule's; anything else is a form that cannot be given. */
 function unreadableUri(ctx: Ctx, base: string): Refusal {
   const host = authorityHost(base);
+  if (namesInstance(ctx, host)) {
+    return refused(DR6Instance(ctx.entity));
+  }
   return refused(host === '' || host.includes(',') ? DR5(ctx.entity) : shapeOf(ctx, 'connection'));
 }
 
@@ -226,8 +248,11 @@ function queryPair(ctx: Ctx, part: string): Pair | Refusal {
   const at = part.indexOf('=');
   const key = at > 0 ? decoded(part.slice(0, at)) : undefined;
   const value = decoded(part.slice(at + 1));
-  return key === undefined || value === undefined ? refused(unknownSetting(ctx, '')) : [key, value];
+  return key === undefined || value === undefined ? refused(unknownSetting(ctx, '')) : [spelled(ctx, key), value];
 }
+
+/** SQL Server's keys have no letter case of their own (`trustServerCertificate` in a URL). */
+const spelled = (ctx: Ctx, key: string): string => (ctx.container && ctx.dbType === 'mssql' ? key.toLowerCase() : key);
 
 /** The parts of a raw query read as pairs, or the refusal of the first that cannot be. */
 function readPairs(ctx: Ctx, query: string | undefined): readonly Pair[] | Refusal {
@@ -290,8 +315,12 @@ function kvPart(ctx: Ctx, fields: Fields, part: string): Fields | Refusal {
 }
 
 /** The host and port of a key-value string as the parser reads them: `host,port` or `host:port`, the `Port` key winning, a pasted scheme and path dropped. */
-function kvHostAndPort(raw: Fields): Fields {
+function kvHostAndPort(ctx: Ctx, raw: Fields): Fields {
   const server = raw.host ?? '';
+  return isBareIPv6(ctx, server) ? raw : splitServer(raw, server);
+}
+
+function splitServer(raw: Fields, server: string): Fields {
   const [, host, suffix] = /^(.*?)[,:](\d+)$/.exec(server) ?? [server, server, undefined];
   return { ...raw, host: cleanHost(host), port: emptyAsAbsent(raw.port) ?? suffix };
 }
@@ -305,7 +334,7 @@ function kvKey(part: string): string {
 }
 
 /** The settings a key-value string may hold (E1.7 §S7.9): only the `sqlcmd` dialect has any. */
-const kvSettings = (ctx: Ctx): ReadonlyMap<string, Setting> => (ctx.dbType === 'mssql' ? MSSQL_SETTINGS : new Map());
+const kvSettings = (ctx: Ctx): ReadonlyMap<string, Setting> => (ctx.dbType === 'mssql' ? settingsOf(ctx) : new Map());
 
 /** The pairs of the parts that are settings, each by its key as the profile spells it: a key given twice is refused whatever its value. */
 function kvPairs(ctx: Ctx, parts: readonly string[]): readonly Pair[] | Refusal {
@@ -322,7 +351,7 @@ function kvDraft(ctx: Ctx, text: string): Draft | Refusal {
   if (isRefusal(fields)) {
     return fields;
   }
-  return isRefusal(pairs) ? pairs : { fields: kvHostAndPort(fields), pairs };
+  return isRefusal(pairs) ? pairs : { fields: kvHostAndPort(ctx, fields), pairs };
 }
 
 function draftOf(ctx: Ctx, stored: string): Draft | Refusal {
@@ -343,6 +372,8 @@ interface Setting {
   readonly shape: RegExp;
   readonly written?: (value: string) => string;
   readonly carried: boolean;
+  /** The constraint in words, where it is another one than the setting has on a system. */
+  readonly words?: string;
 }
 
 const BOOLEAN = /^(?:true|false)$/i;
@@ -380,20 +411,51 @@ const MYSQL_SETTINGS: ReadonlyMap<string, Setting> = new Map([['ssl-mode', carri
 
 const SETTINGS: Readonly<Record<DbType, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: new Map() };
 
+/**
+ * On the container road the entry's TLS setting is read for its shape, and for {@link entryTlsOf}; the client never gets it. SQL Server's two keys are dropped:
+ * the road always encrypts and judges the certificate itself. `TrustServerCertificate=true` does not stand for the person's checkbox.
+ */
+const CONTAINER_SETTINGS: typeof SETTINGS = {
+  ...SETTINGS,
+  mysql: new Map([['ssl-mode', {
+    ...carried(/^(?:DISABLED|PREFERRED|REQUIRED|VERIFY_CA|VERIFY_IDENTITY)$/i, (value) => value.toUpperCase()),
+    words: 'it must be DISABLED, PREFERRED, REQUIRED, VERIFY_CA or VERIFY_IDENTITY',
+  }]]),
+  mssql: new Map([
+    ...MSSQL_SETTINGS,
+    ['encrypt', { ...dropped(/^(?:true|false|yes|no|optional|mandatory)$/i), words: 'it must be true, false, yes, no, optional or mandatory' }],
+    ['trustservercertificate', { ...dropped(/^(?:true|false|yes|no)$/i), words: 'it must be true, false, yes or no' }],
+    ['trust server certificate', { ...dropped(/^(?:true|false|yes|no)$/i), words: 'it must be true, false, yes or no' }],
+  ]),
+};
+
+const settingsOf = (ctx: Ctx): ReadonlyMap<string, Setting> => (ctx.container ? CONTAINER_SETTINGS : SETTINGS)[ctx.dbType];
+
+const ENTRY_TLS: Readonly<Record<string, 'required' | 'ca'>> = { require: 'required', REQUIRED: 'required', 'verify-ca': 'ca', 'verify-full': 'ca', VERIFY_CA: 'ca', VERIFY_IDENTITY: 'ca' };
+
+const askedMode = (settings: Readonly<Record<string, string>>): string => settings.sslmode ?? settings['ssl-mode'] ?? '';
+
+/** What the entry's own connection asks of the server, for the rule that judges it. `settings` are those of the built connection; SQL Server is always asked for TLS. */
+export function entryTlsOf(dbType: DbType, settings: Readonly<Record<string, string>>): 'any' | 'required' | 'ca' {
+  return dbType === 'mssql' ? 'required' : (ENTRY_TLS[askedMode(settings)] ?? 'any');
+}
+
 /** The pair a setting of the profile gives, `undefined` when the connection does not hold it, or the refusal of a value of the wrong shape. */
 function settingPair(ctx: Ctx, pairs: readonly Pair[], key: string, rule: Setting): Pair | undefined | Refusal {
   const value = pairs.find(([given]) => given === key)?.[1];
   if (value === undefined) {
     return undefined;
   }
-  return rule.shape.test(value) ? [key, writtenValue(rule, value)] : refused(shapeOf(ctx, key));
+  return rule.shape.test(value) ? [key, writtenValue(rule, value)] : refused(settingShape(ctx, key, rule));
 }
+
+const settingShape = (ctx: Ctx, key: string, rule: Setting): string => (rule.words === undefined ? shapeOf(ctx, key) : DR6Container(ctx.entity, key, ctx.client, rule.words));
 
 const writtenValue = (rule: Setting, value: string): string => rule.written?.(value) ?? value;
 
 /** The profile's settings, in the order the builder writes them whatever order the connection gave: only the ones that reach the client. A key outside the profile is refused first, then each value's shape. */
 function profileSettings(ctx: Ctx, pairs: readonly Pair[]): Readonly<Record<string, string>> | Refusal {
-  const rules = SETTINGS[ctx.dbType];
+  const rules = settingsOf(ctx);
   const outside = pairs.find(([key]) => !rules.has(key));
   if (outside !== undefined) {
     return refused(unknownSetting(ctx, outside[0]));
@@ -405,6 +467,12 @@ function profileSettings(ctx: Ctx, pairs: readonly Pair[]): Readonly<Record<stri
 const SOCKET_HOST = /(?:^[@/\\])|(?:[,/\\])/;
 const IPV6_HOST = /^\[([0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)\]$/;
 const NETWORK_HOST = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/;
+
+/** An IPv6 address written without brackets, with no zone: a key=value string on the container road may hold it (`Server=::1`). */
+const isBareIPv6 = (ctx: Ctx, host: string): boolean => ctx.container && isIPv6(host) && !host.includes('%');
+
+/** `host\instance`: the instance's port is found by a service that the tunnel does not reach. */
+const namesInstance = (ctx: Ctx, host: string): boolean => ctx.container && ctx.dbType === 'mssql' && host.includes('\\');
 
 /** A host `psql` or `mysql` is asked to reach over the network: letters, digits, `.`, `-` and `_` not beginning with `-`, or an IPv6 address in brackets (answered without them). */
 function networkHost(ctx: Ctx, host: string): string | Refusal {
@@ -432,7 +500,17 @@ function hostOf(ctx: Ctx, host: string | undefined): string | Refusal {
   if (hasControl(named)) {
     return refused(shapeOf(ctx, 'host'));
   }
-  return ctx.dbType === 'mssql' ? sqlcmdHost(ctx, named) : networkHost(ctx, named);
+  return ctx.container ? tunnelHost(ctx, named) : systemHost(ctx, named);
+}
+
+const systemHost = (ctx: Ctx, host: string): string | Refusal => (ctx.dbType === 'mssql' ? sqlcmdHost(ctx, host) : networkHost(ctx, host));
+
+/** The host the bridge's server is asked to connect to: `ssh` takes it, not the client, so every type may give an IPv6 address. */
+function tunnelHost(ctx: Ctx, host: string): string | Refusal {
+  if (namesInstance(ctx, host)) {
+    return refused(DR6Instance(ctx.entity));
+  }
+  return isBareIPv6(ctx, host) ? host : networkHost(ctx, host);
 }
 
 const portInRange = (port: string): boolean => /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
@@ -502,10 +580,10 @@ const failed = (refusal: Refusal): BridgedDbConnection => ({ ok: false, sentence
 /**
  * What `psql`, `mysql` or `sqlcmd` is to be given for the stored connection `stored` of the entry named `entityName`, or the journal sentence of the first rule it
  * breaks. The rules, in order: the dialect and its settings (a URI's query is read raw and every key must be in the profile, once), the host, the port, the user, the
- * password, the database. The sentence names the entry and, for a setting, a key from the lists of `bridgedDbSentences.ts`; it holds no value of the connection.
+ * password, the database. `platform` is where the client runs; only `container` changes a rule. The sentence names the entry and, for a setting, a key from the lists of `bridgedDbSentences.ts`; it holds no value of the connection.
  */
-export function bridgedDbConnection(dbType: DbType, stored: string, entityName: string): BridgedDbConnection {
-  const ctx: Ctx = { dbType, entity: entityName, client: clientNameOf(dbType) };
+export function bridgedDbConnection(dbType: DbType, stored: string, entityName: string, platform?: DbPlatform): BridgedDbConnection {
+  const ctx: Ctx = { dbType, entity: entityName, client: clientNameOf(dbType), container: platform === 'container' };
   const draft = draftOf(ctx, stored);
   if (isRefusal(draft)) {
     return failed(draft);
@@ -529,7 +607,14 @@ const POSTGRES_PORT = '5432';
  * server grants only by one of the three password methods PE1 logged in with (a method a later libpq adds is refused: the list never grows by itself). Constants: nothing of a stored
  * connection reaches them, and a stored connection that names one of the keys is refused (DP4).
  */
-const PSQL_CONTROLS: readonly Pair[] = [['gssencmode', 'disable'], ['sslcertmode', 'disable'], ['require_auth', 'password,md5,scram-sha-256']];
+export const PSQL_NO_IDENTITY: readonly Pair[] = [['gssencmode', 'disable'], ['sslcertmode', 'disable']];
+export const PSQL_PASSWORD_LOGINS = 'password,md5,scram-sha-256';
+const PSQL_CONTROLS: readonly Pair[] = [...PSQL_NO_IDENTITY, ['require_auth', PSQL_PASSWORD_LOGINS]];
+
+/** A keyword of a libpq connection string and its value. */
+export type DbKeyword = Pair;
+
+export const psqlString = (keywords: readonly DbKeyword[]): string => keywords.map(([key, value]) => `${key}=${quoted(value)}`).join(' ');
 
 /**
  * The one keyword string `psql` is given after `--` for a built connection: `host`, `port`, `dbname`, `user`, the settings, then `passfile`, `sslcert` and `sslkey`
@@ -545,5 +630,5 @@ export function bridgedPsqlString(connection: Built, absentFile: string): string
     ['passfile', absentFile], ['sslcert', absentFile], ['sslkey', absentFile],
     ...PSQL_CONTROLS,
   ];
-  return pairs.map(([key, value]) => `${key}=${quoted(value)}`).join(' ');
+  return psqlString(pairs);
 }
