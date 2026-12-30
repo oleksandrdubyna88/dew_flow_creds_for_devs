@@ -31,7 +31,7 @@ on:
 # FAST (a pull request, a push to main): install, typecheck, lint, the size ratchet and the package. Nothing else runs.
 #
 # FULL adds the unit suite, every integration test, the printable-key contract, and the jobs that run only then: bridged ssh on
-# the older images, the runner on Windows, PS1, the container road, and the real editor (`extension · a real editor`). Chosen exactly as in ci-clients.yml (read the note
+# the older images, the runner on Windows, Windows with WSL 2, PS1, the container road, and the real editor (`extension · a real editor`). Chosen exactly as in ci-clients.yml (read the note
 # there): `inputs.full` true (a call: release.yml, nightly.yml), a manual run, a tag ref, or a release-please pull request by
 # its author, repository and branch. One expression, used again by anchor (`*full`) in the job-level `if:` of the FULL-only
 # jobs; in a step it is the STRING 'true' or 'false', so read it as `env.FULL == 'true'`.
@@ -108,11 +108,8 @@ jobs:
       # that could never fail because it looked in the wrong directory. A test outside CI is
       # a document, not a test.
       #
-      # `npm run itest:server` is deliberately NOT here: it drives ServerTransport against a
-      # Cred Vault Server the operator starts by hand (see the header of
-      # scripts/server-transport-itest.cjs). Adding it would mean building and running the
-      # .NET server in this workflow; until someone does that, it stays a manual check rather
-      # than a step that fails for the wrong reason.
+      # `npm run itest:server` is not here: it needs a running Cred Vault Server, so it runs in the
+      # `http · contract suite` job of ci-server.yml, which starts one (#489).
       - name: Integration test (agent broker)
         if: env.FULL == 'true'
         run: npm run itest:agent
@@ -416,6 +413,86 @@ jobs:
       - name: Bridged run on Windows (a creds:// value in the child's environment, masked across two writes)
         run: node --test out/test/bridgedRunWindows.test.js
 
+  # WINDOWS WITH WSL 2 (#489): the three harnesses that need a real `wsl.exe`, a real Linux kernel and real Windows processes. A hosted
+  # windows-latest runner has WSL 2 and no distribution, so this job imports one from a pinned Ubuntu base image (today the one
+  # `scripts/wsl-setup-itest.cjs` imports for itself; nothing needs the two to stay the same) and installs in it what `itest:mcp-wsl`
+  # and `itest:wsl-relay` name: the .NET SDK (global.json's band), node, python3 and OpenSSH. With CI=true a harness that
+  # SKIPS is a FAIL (`runAndSweep` in scripts/wslStrays.cjs). One job for the three, so the distribution is made once.
+  #
+  # A KNOWN DEFECT OF THE HOSTED FLEET (actions/runner-images#14938, open): about 1-2 % of jobs that start WSL 2 freeze, and only the
+  # job's `timeout-minutes` ends them, with no log. "Re-run failed jobs" lands on another machine.
+  wsl-windows:
+    name: extension · Windows + WSL 2
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: src_vs_code/package-lock.json
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+
+      - name: Make the WSL 2 distribution the bridge harnesses run in
+        shell: pwsh
+        env:
+          # wsl.exe writes UTF-16 unless told otherwise, which the log shows as spaced-out letters. This step only: the harnesses read the default.
+          WSL_UTF8: '1'
+          IMAGE_URL: https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz
+          IMAGE_SHA256: e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $image = Join-Path $env:RUNNER_TEMP 'ubuntu-base.tar.gz'
+          Invoke-WebRequest -Uri $env:IMAGE_URL -OutFile $image -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash $image -Algorithm SHA256).Hash -ne $env:IMAGE_SHA256) { throw "$env:IMAGE_URL is not the pinned image" }
+          wsl --import creds-ci (Join-Path $env:RUNNER_TEMP 'creds-ci') $image --version 2
+          wsl --set-default creds-ci
+          wsl -e bash -c 'apt-get -qq -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates dotnet-sdk-10.0 nodejs python3 openssh-client'
+          # An ordinary default user, as a person has: /etc/wsl.conf is read when the distribution starts again.
+          wsl -e bash -c 'useradd -m -s /bin/bash creds && printf "[user]\ndefault=creds\n" > /etc/wsl.conf'
+          wsl --terminate creds-ci
+          wsl --list --verbose
+          wsl -e bash -lc 'id && dotnet --version && node --version && python3 --version && ssh -V'
+
+      - name: Install
+        run: npm ci
+
+      # The Windows halves, built where the harnesses look for them (Debug output); each harness copies them into a run directory of its own.
+      - name: Build the Windows creds and creds-mcp
+        id: build
+        run: |
+          dotnet build ../src_cli/src/CredsCli.csproj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build ../src_mcp/src/CredsMcp.csproj
+
+      # A step each, so that the log names the harness that failed. Each runs once the build succeeded, whatever the one before it
+      # said: the job is red if any failed, and one run tells about all three.
+      - name: Integration test (creds-mcp inside WSL, a window on Windows)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run itest:mcp-wsl
+
+      - name: Integration test (SSH agent relay into WSL)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run itest:wsl-relay
+
+      - name: Integration test (Set Up in WSL and Remove from WSL)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run itest:wsl-setup
+
   # PS1 (the E1.7 spec §S7.4; parent §7's probe table): what a bridged `sqlcmd` signs in with. A job of its own, so that the receiver it needs (Microsoft's SQL Server container on the
   # runner's docker, a throwaway CA that the harness puts in the runner's trust store with `sudo` and takes out again, rule R3; and PK1's throwaway Kerberos realm, for the control that
   # needs a ticket) never touches `build-test`. Only the ODBC `sqlcmd` is under test; go-sqlcmd is the rig's own administrator of the SQL Server, downloaded by an exact version and checked against a checksum written here (rule R7), as the release's own asset. The SQL Server image is pinned by
@@ -549,14 +626,14 @@ jobs:
   verdict:
     name: typecheck · test · package
     if: always()
-    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, bridged-ps1-linux, bridged-db-container]
+    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job that had to run passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "bridged-ps1-linux", "bridged-db-container"]'
+          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container"]'
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

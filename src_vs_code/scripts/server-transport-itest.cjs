@@ -1,5 +1,6 @@
 // Integration test: drives the extension's compiled ServerTransport against
-// a RUNNING Cred Vault Server started with the Local auth scheme.
+// a RUNNING Cred Vault Server started with the Local auth scheme. CI runs it in the
+// `http · contract suite` job of ci-server.yml, against the server that job starts.
 //
 //   # terminal 1 (repo root ../cred-vault-server/src)
 //   Vault__DataDir=/tmp/cv Vault__AllowedDomains=example.com \
@@ -8,7 +9,8 @@
 //
 //   # to run the event-log half too, the server needs a roster — corp mode is what creates the log:
 //   Vault__CorpRecovery__OfficerEmails=officer@example.com,officer2@example.com,officer3@example.com \
-//     Vault__CorpRecovery__Threshold=2 ...   (the checks SKIP loudly without it)
+//     Vault__CorpRecovery__Threshold=2 ...   (the checks SKIP loudly without it; with CI=true that is a FAIL)
+//   # a server started with another signing key: set VAULT_LOCAL_SIGNING_KEY to it for this script
 //
 //   # terminal 2
 //   npm run compile && node scripts/server-transport-itest.cjs
@@ -26,8 +28,8 @@ const EXT = path.join(__dirname, '..', 'out');
 // running this at 0.0.0 would hide exactly the refusal the user hit.
 const EXT_VERSION = require(path.join(__dirname, '..', 'package.json')).version;
 
-// Sign local-scheme JWTs (same shape the server validates).
-const KEY = 'itest-key-itest-key-itest-key-32x';
+// Sign local-scheme JWTs (same shape the server validates). CI mints a key per run; by hand the constant of the header.
+const KEY = process.env.VAULT_LOCAL_SIGNING_KEY || 'itest-key-itest-key-itest-key-32x';
 function jwt(email, name) {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const head = b64({ alg: 'HS256', typ: 'JWT' });
@@ -54,6 +56,11 @@ console.log(`target: ${BASE_URL}\n`);
 
 let fails = 0;
 const check = (what, ok) => { console.log(`${ok ? '  ok' : 'FAIL'}  ${what}`); if (!ok) fails++; };
+/** A check that cannot run on this server: a SKIP by hand, a FAIL on CI, where a skipped live check proves nothing. */
+const skipped = (why) => {
+  if (process.env.CI === 'true') check(`the outcome round-trip ran (${why})`, false);
+  else console.log(`  skip  the outcome round-trip: ${why}`);
+};
 
 // A rejection is exit 1 and the scope still removes the stub (the old IIFE had no `.catch`).
 harnessScope.run(async (scope) => {
@@ -86,13 +93,21 @@ harnessScope.run(async (scope) => {
 
   const inbox = await t.listShares(bob);
 
+  // Alice's share and no other: the server may already hold one for Bob (the contract suite leaves one, #489), and it lists an inbox
+  // in no promised order. The server gives the share its own id, so it is told by its ciphertext.
+  const mine = inbox.find((share) => share.item.data === item.data);
+  if (mine === undefined) {
+    check('the share arrives in the recipient\'s inbox', false);
+    return 1;
+  }
+
   // The recipient opens it with the PIN. `true` = came off a vault server, which is what
   // ShareInbox passes and what makes the server form honourable.
-  const opened = openShare(inbox[0].item, inbox[0].shareKeyId, 'PIN-9', EXT_VERSION, true);
+  const opened = openShare(mine.item, mine.shareKeyId, 'PIN-9', EXT_VERSION, true);
   check('payload decrypts with the right PIN', opened.secrets.dbConnection === 'mysql://u:secret@h/db');
 
-  const acceptedId = inbox[0].item.id;
-  await t.removeShare(bob, inbox[0], 'accepted');
+  const acceptedId = mine.item.id;
+  await t.removeShare(bob, mine, 'accepted');
 
   // THE LIVE CONTRACT CHECK. The word this client sends and the kind the server records are two
   // implementations of one agreement, and two suites each reading their own copy of the names prove
@@ -105,9 +120,9 @@ harnessScope.run(async (scope) => {
   const events = new OrgEventsClient(BASE_URL, (acc) => Promise.resolve(tokens[acc.accountId]));
   const page = await events.readEvents(bob, { kind: 'share.', limit: 50 });
   if (page.noLogHere) {
-    console.log('  skip  the outcome round-trip: this server is older than GET /api/org/events');
+    skipped('this server is older than GET /api/org/events');
   } else if (page.items.length === 0) {
-    console.log('  skip  the outcome round-trip: this server keeps no event log (no officer roster configured)');
+    skipped('this server keeps no event log (no officer roster configured)');
     console.log('        start it with Vault__CorpRecovery__OfficerEmails set to three addresses to run this check');
   } else {
     const row = page.items.find((e) => e.shareId === acceptedId && e.kind === 'share.accepted');

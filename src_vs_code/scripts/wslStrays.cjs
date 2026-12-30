@@ -190,7 +190,8 @@ async function sweepAll(strays) {
  *
  * <p>A harness that cannot run here throws `skip(...)` from `wslRun.cjs`: the reason is printed as a SKIP, the
  * sweep and the finish still run (a run directory may already exist), and the exit code is 0 — a skip is not a
- * failure, and it is never silent.</p>
+ * failure, and it is never silent. With `CI=true` (a hosted runner) a skip IS a failure: there the job exists to run
+ * these checks, and a green run that ran none of them would prove nothing (#489).</p>
  *
  * @param main the harness; it may throw, and a throw counts as one more failure
  * @param strays a getter answering every watch started so far, Linux side first (the watches start partway through `main`)
@@ -208,6 +209,10 @@ function runAndSweep({ main, strays, failures, finish, label }) {
         console.log(`SKIP — ${error.message}`);
         if (error.fix !== undefined) {
           console.log(`      ${error.fix}`);
+        }
+        if (process.env.CI === 'true') {
+          console.log(`FAIL the ${label} harness skipped on CI — a skipped live check on the runner proves nothing`);
+          threw = true;
         }
         return;
       }
