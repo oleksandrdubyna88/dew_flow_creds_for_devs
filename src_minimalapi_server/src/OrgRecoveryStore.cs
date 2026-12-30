@@ -25,6 +25,8 @@ public sealed class OrgRecoveryStore
     private readonly string _ceremoniesDir;
     private readonly string _setupPath;
     private readonly string _auditPath;
+    /// <summary>One change of a ceremony record at a time: officers acknowledge together, and each change reads, edits and replaces a file.</summary>
+    private readonly SemaphoreSlim _ceremonyGate = new(1, 1);
 
     public OrgRecoveryStore(string dataDir)
     {
@@ -79,62 +81,86 @@ public sealed class OrgRecoveryStore
         }
     }
 
-    /// <summary>Acknowledge — the officer has sealed the share into their own vault, durably.</summary>
-    public bool AcknowledgeInvite(string officerEmail, string inviteId)
+    /// <summary>
+    /// Acknowledge — the officer has sealed the share into their own vault, durably.
+    ///
+    /// <para>Recorded first, deleted second: a crash between the two leaves an invite that can be acknowledged again. A vault keeps
+    /// ONE share, so this one replaced whatever share the officer held: their word for every other ceremony is taken back, and
+    /// their invites that are not newer leave the inbox — accepting one of those would overwrite the share just stored.</para>
+    /// </summary>
+    public async Task<bool> AcknowledgeInviteAsync(string officerEmail, string inviteId, CancellationToken ct)
     {
-        var path = Path.Combine(InboxFor(officerEmail), inviteId + ".json");
-        if (!File.Exists(path))
+        var inbox = InboxFor(officerEmail);
+        await _ceremonyGate.WaitAsync(ct);
+        try
         {
-            return false;
+            var path = Path.Combine(inbox, inviteId + ".json");
+            var invite = File.Exists(path) ? await ReadInviteAsync(path, ct) : null;
+            if (invite is null)
+            {
+                return false;
+            }
+            await RecordStoredShareAsync(Officer(officerEmail), invite, ct);
+            await DropInvitesUpToAsync(inbox, invite, ct);
+            File.Delete(path);
+            return true;
         }
-        File.Delete(path);
-        return true;
+        finally
+        {
+            _ceremonyGate.Release();
+        }
+    }
+
+    /// <summary>The other ceremonies first: stopped half way, an officer counts for none rather than for two.</summary>
+    private async Task RecordStoredShareAsync(string officer, EscrowInviteItem invite, CancellationToken ct)
+    {
+        foreach (var path in Directory.EnumerateFiles(_ceremoniesDir, "*.json"))
+        {
+            var other = await ReadCeremonyAsync(Path.GetFileNameWithoutExtension(path), ct);
+            if (other is not null && other.SetupId != invite.SetupId && other.Acknowledged.Remove(officer))
+            {
+                await WriteCeremonyAsync(other, ct);
+            }
+        }
+        var ceremony = await ReadCeremonyAsync(invite.SetupId, ct);
+        if (ceremony is null
+            || ceremony.CountedInvites.GetValueOrDefault(officer) != invite.Id
+            || ceremony.Acknowledged.Contains(officer))
+        {
+            return;
+        }
+        ceremony.Acknowledged.Add(officer);
+        await WriteCeremonyAsync(ceremony, ct);
+    }
+
+    private static async Task DropInvitesUpToAsync(string inbox, EscrowInviteItem accepted, CancellationToken ct)
+    {
+        foreach (var path in Directory.EnumerateFiles(inbox, "*.json"))
+        {
+            var invite = await ReadInviteAsync(path, ct);
+            if (invite is not null && invite.Id != accepted.Id && invite.CreatedAt <= accepted.CreatedAt)
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     /// <summary>
-    /// Who has not yet acknowledged, for the initiator's poll.
+    /// Who has not yet acknowledged, for the initiator's poll and for the publish guard.
     ///
-    /// <para>Reads every officer's inbox rather than tracking state separately: the absence of
-    /// an invite file IS the acknowledgement, so there is nothing that can disagree with it.</para>
+    /// <para>Answered from the ceremony's record, never from which invites are left: the sweep deletes an invite nobody acted on,
+    /// and read as "stored" that would let a key be published whose quorum cannot be assembled. No record: everybody.</para>
     /// </summary>
     public async Task<IReadOnlyList<string>> PendingOfficersAsync(
         string setupId,
         IReadOnlyList<string> officerEmails,
         CancellationToken ct)
     {
-        var pending = new List<string>();
-        foreach (var officer in officerEmails)
-        {
-            await foreach (var invite in ListInvitesAsync(officer, ct))
-            {
-                if (invite.SetupId == setupId)
-                {
-                    pending.Add(officer);
-                    break;
-                }
-            }
-        }
-        return pending;
+        var acknowledged = (await ReadCeremonyAsync(setupId, ct))?.Acknowledged ?? [];
+        return [.. officerEmails.Where(officer => !acknowledged.Contains(Officer(officer)))];
     }
 
-    /// <summary>Drop every invite belonging to a ceremony — used when it is superseded or expires.</summary>
-    public async Task<int> DropInvitesAsync(string setupId, CancellationToken ct)
-    {
-        var dropped = 0;
-        foreach (var dir in SafeDirectories(_invitesDir))
-        {
-            foreach (var path in Directory.EnumerateFiles(dir, "*.json"))
-            {
-                var invite = await ReadInviteAsync(path, ct);
-                if (invite?.SetupId == setupId)
-                {
-                    File.Delete(path);
-                    dropped++;
-                }
-            }
-        }
-        return dropped;
-    }
+    private static string Officer(string email) => email.Trim().ToLowerInvariant();
 
     /// <summary>Remove invites nobody acted on. An unfinished ceremony must not linger forever.</summary>
     public async Task<int> PruneInvitesOlderThanAsync(TimeSpan maxAge, CancellationToken ct)
@@ -190,34 +216,43 @@ public sealed class OrgRecoveryStore
     private string CeremonyPath(string setupId) =>
         Path.Combine(_ceremoniesDir, setupId + ".json");
 
-    /// <summary>Record this ceremony, or add an officer to the one already recorded.</summary>
-    public async Task NoteInvitedAsync(
-        string setupId,
-        string initiatorEmail,
-        string toEmail,
-        CancellationToken ct)
+    /// <summary>
+    /// Record this ceremony, or add an officer to the one already recorded. The invite named here is the one that counts from now
+    /// on: what the officer acknowledged before was another share.
+    /// </summary>
+    public async Task NoteInvitedAsync(EscrowInviteItem invite, CancellationToken ct)
     {
-        var existing = await ReadCeremonyAsync(setupId, ct);
-        var invited = existing?.Invited ?? [];
-        if (!invited.Contains(toEmail))
+        var officer = Officer(invite.ToEmail);
+        await _ceremonyGate.WaitAsync(ct);
+        try
         {
-            invited.Add(toEmail);
+            // The FIRST inviter owns the ceremony; a later officer posting into it cannot take it over and then publish their own
+            // key against its quorum.
+            var ceremony = await ReadCeremonyAsync(invite.SetupId, ct) ?? new CeremonyRecord
+            {
+                SetupId = invite.SetupId,
+                InitiatorEmail = invite.FromEmail,
+                StartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            };
+            if (!ceremony.Invited.Contains(officer))
+            {
+                ceremony.Invited.Add(officer);
+            }
+            ceremony.CountedInvites[officer] = invite.Id;
+            ceremony.Acknowledged.Remove(officer);
+            await WriteCeremonyAsync(ceremony, ct);
         }
-        await AtomicWriteAsync(
-            CeremonyPath(setupId),
-            JsonSerializer.SerializeToUtf8Bytes(
-                new CeremonyRecord
-                {
-                    SetupId = setupId,
-                    // The FIRST inviter owns the ceremony; a later officer posting into it
-                    // cannot take it over and then publish their own key against its quorum.
-                    InitiatorEmail = existing?.InitiatorEmail ?? initiatorEmail,
-                    Invited = invited,
-                    StartedAt = existing?.StartedAt ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                },
-                AppJsonContext.Default.CeremonyRecord),
-            ct);
+        finally
+        {
+            _ceremonyGate.Release();
+        }
     }
+
+    private Task WriteCeremonyAsync(CeremonyRecord ceremony, CancellationToken ct) =>
+        AtomicWriteAsync(
+            CeremonyPath(ceremony.SetupId),
+            JsonSerializer.SerializeToUtf8Bytes(ceremony, AppJsonContext.Default.CeremonyRecord),
+            ct);
 
     public async Task<CeremonyRecord?> ReadCeremonyAsync(string setupId, CancellationToken ct)
     {

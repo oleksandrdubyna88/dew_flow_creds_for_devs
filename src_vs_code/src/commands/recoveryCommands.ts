@@ -13,7 +13,7 @@ import { SharePayload as EscrowShareShape } from '../orgShareEnvelope';
 import { openSharePayload } from '../orgShareEnvelope';
 import { describeError } from '../describeError';
 import { StoredAccount } from '../types';
-import { OrgRecoveryClient } from '../orgRecoveryClient';
+import { newestInvite, OrgRecoveryClient } from '../orgRecoveryClient';
 import { judgeOrgRecovery } from '../orgRecoveryPinning';
 import { showOrgRecoveryView } from '../orgRecoveryPanel';
 import { orgRecoveryNotice } from '../orgRecoveryPinning';
@@ -189,12 +189,11 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
       return;
     }
     try {
-      const invites = await client.listInvites(account);
-      if (invites.length === 0) {
+      const invite = newestInvite(await client.listInvites(account));
+      if (invite === undefined) {
         void vscode.window.showInformationMessage('No recovery shares are waiting for you.');
         return;
       }
-      const invite = invites[0];
       const pin = await vscode.window.showInputBox({
         title: `Recovery share from ${invite.fromEmail}`,
         prompt: 'The one-time PIN they told you out of band.',

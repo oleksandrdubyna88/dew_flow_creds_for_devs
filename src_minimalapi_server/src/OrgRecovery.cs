@@ -228,6 +228,14 @@ public sealed record CeremonyRecord
     public string InitiatorEmail { get; init; } = "";
     /// <summary>Distinct officers invited. A publish needs this to equal the roster size.</summary>
     public List<string> Invited { get; init; } = [];
+    /// <summary>
+    /// Officer to the id of the invite that counts for them: the last one sent. Absent in a record written before it existed,
+    /// and then no acknowledgement can count: such a ceremony has to be run again rather than be trusted. <c>set</c>, not
+    /// <c>init</c>: the generated reader gives an absent <c>init</c> property null, over the initializer.
+    /// </summary>
+    public Dictionary<string, string> CountedInvites { get; set; } = [];
+    /// <summary>Officers who said their counted share is stored. A missing invite file says nothing: a sweep deletes those too.</summary>
+    public List<string> Acknowledged { get; set; } = [];
     public long StartedAt { get; init; }
 }
 

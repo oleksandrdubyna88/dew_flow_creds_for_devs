@@ -1154,27 +1154,25 @@ app.MapPost("/api/org-recovery/invites", async (HttpContext ctx, CancellationTok
     // publish guard below has nothing to ask its question about: "is anybody still pending?"
     // can only be answered from invites that exist, so a ceremony nobody ever ran had nobody
     // pending and published unopposed.
-    await orgStore.NoteInvitedAsync(
-        request.SetupId, caller.Value.Email, request.ToEmail.Trim().ToLowerInvariant(), ct);
-    await orgStore.AppendInviteAsync(
-        new EscrowInviteItem
-        {
-            SetupId = request.SetupId,
-            FromEmail = caller.Value.Email, // stamped, never accepted from the body
-            ToEmail = request.ToEmail.Trim().ToLowerInvariant(),
-            ShareIndex = request.ShareIndex,
-            Threshold = request.Threshold,
-            TotalShares = request.TotalShares,
-            CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            Salt = request.Salt,
-            Iv = request.Iv,
-            Tag = request.Tag,
-            Data = request.Data,
-            KdfN = request.KdfN,
-            KdfR = request.KdfR,
-            KdfP = request.KdfP,
-        },
-        ct);
+    var invite = new EscrowInviteItem
+    {
+        SetupId = request.SetupId,
+        FromEmail = caller.Value.Email, // stamped, never accepted from the body
+        ToEmail = request.ToEmail.Trim().ToLowerInvariant(),
+        ShareIndex = request.ShareIndex,
+        Threshold = request.Threshold,
+        TotalShares = request.TotalShares,
+        CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        Salt = request.Salt,
+        Iv = request.Iv,
+        Tag = request.Tag,
+        Data = request.Data,
+        KdfN = request.KdfN,
+        KdfR = request.KdfR,
+        KdfP = request.KdfP,
+    };
+    await orgStore.NoteInvitedAsync(invite, ct);
+    await orgStore.AppendInviteAsync(invite, ct);
     ctx.Response.StatusCode = StatusCodes.Status201Created;
 });
 
@@ -1186,20 +1184,20 @@ app.MapGet("/api/org-recovery/invites", async (HttpContext ctx, CancellationToke
         ctx, orgStore.ListInvitesAsync(caller.Value.Email, ct), AppJsonContext.Default.EscrowInviteItem, ct);
 });
 
-app.MapPost("/api/org-recovery/invites/{id}/ack", (HttpContext ctx, string id) =>
+app.MapPost("/api/org-recovery/invites/{id}/ack", async (HttpContext ctx, string id, CancellationToken ct) =>
 {
     var caller = RequireOfficer(ctx);
-    if (caller is null) return Task.CompletedTask;
+    if (caller is null) return;
     if (!Guid.TryParse(id, out _))
     {
-        return Fail(ctx, StatusCodes.Status400BadRequest, "Malformed invite id.");
+        await Fail(ctx, StatusCodes.Status400BadRequest, "Malformed invite id.");
+        return;
     }
     // Only out of the CALLER's own inbox — the path names no owner, so a caller holding
     // somebody else's invite id has nothing to reach it with.
-    ctx.Response.StatusCode = orgStore.AcknowledgeInvite(caller.Value.Email, id)
+    ctx.Response.StatusCode = await orgStore.AcknowledgeInviteAsync(caller.Value.Email, id, ct)
         ? StatusCodes.Status204NoContent
         : StatusCodes.Status404NotFound;
-    return Task.CompletedTask;
 });
 
 app.MapGet("/api/org-recovery/invites/status", async (HttpContext ctx, CancellationToken ct) =>
