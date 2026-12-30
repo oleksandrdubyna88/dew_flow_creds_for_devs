@@ -1,5 +1,6 @@
 import { DbType } from './types';
-import { parseDbConnectionString, withoutPassword } from './dbConnString';
+import { parseDbConnectionString, safeDecode } from './dbConnString';
+import { withoutPassword } from './dbConnStringShown';
 import { BuiltDbConnection as BuiltConnection, bridgedDbConnection, bridgedPsqlString } from './bridgedDbProfile';
 import { DbClientOk, DbVendor, VENDORS_OF } from './bridgedDbClient';
 import { type ContainerTarget, containerClientWords } from './containerDbLaunch';
@@ -48,6 +49,17 @@ export function isSafePostgresUri(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * libpq reads a password from the query string too; the last one written wins, over the one in the authority as well. It left the argument list, so it
+ * travels by the environment. Not by `URL`: that reads a `+` as a space and ends the query at a `#`, and libpq
+ * does neither.
+ */
+function queryStringPassword(uri: string, name: string): Record<string, string> {
+  const options = uri.trim().replace(/^[^?]*\??/, '').split('&').map((option) => /^([^=]*)=?([\s\S]*)$/.exec(option) ?? []);
+  const word = options.filter(([, key]) => safeDecode(key) === 'password').at(-1)?.[2];
+  return word === undefined ? {} : { [name]: safeDecode(word) };
 }
 
 /** A backslash, spelled so no editor, shell or heredoc between here and the test can eat it. */
@@ -414,13 +426,15 @@ export function buildDbQueryLaunch(
   }
 
   switch (dbType) {
-    case 'postgres':
+    case 'postgres': {
       // A dbConnection is attacker-influenced data (sync / share / import). Refuse anything
       // that is not a plain postgres URL rather than hand psql a token it could read as an
       // option — the same class the ssh path already guards with isSafeSshHost + `--`.
-      if (!isSafePostgresUri(connectionString)) {
+      const shown = isSafePostgresUri(connectionString) ? withoutPassword(connectionString) : undefined;
+      if (shown === undefined) {
         return undefined;
       }
+      Object.assign(env, queryStringPassword(connectionString, cli.passwordEnv));
       // psql takes a whole URI, so everything the operator put in the query string —
       // sslmode, application_name — survives; decomposing into flags would drop it. `-c`
       // and the query stay OPTIONS; the URI is a positional AFTER `--`, so even a value
@@ -431,9 +445,10 @@ export function buildDbQueryLaunch(
       // platform, whatever a later character folds to. Do not trim it.
       return {
         exe: cli.exe,
-        args: ['-c', ' ' + query, '--', withoutPassword(connectionString)],
+        args: ['-c', ' ' + query, '--', shown],
         env,
       };
+    }
     case 'mysql': {
       const args = ['-h', parts.host ?? 'localhost'];
       if (parts.port !== undefined) {

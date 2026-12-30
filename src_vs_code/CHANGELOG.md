@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a SQL Server connection string is shown to an agent without its password
+
+A database entry that you opened to agents is listed with its connection string, and the password is meant to be cut out. That worked
+only for strings like `postgresql://user:password@host`. In `Server=…;Password=…` the password stayed, so an agent
+that may see the entry could read it: one on this computer, and one on a server you opened a Remote Bridge to. *Copy the connection string without the password* copied it too.
+
+- The password is now removed from `Server=…;Password=…` and ODBC strings, from JDBC, and from `?password=…` in an address.
+- Where the end of the password cannot be told for sure, for example `Password=x;rest` or a `/` in the password of an address, the string
+  is not shown at all, and a PostgreSQL query with such an address is refused. In an address write such a character percent-encoded.
+- Put a password with a `;` in quotes, or in braces for ODBC. Unquoted, `Password=x;rest=y` reads as two options, and the second one is
+  shown. A raw `&` in a `?password=…` does the same.
+- A PostgreSQL query no longer passes a `?password=…` or `&sslpassword=…` of the address on psql's command line. psql has no other way
+  to take `sslpassword`, so such a query needs a client key without a passphrase.
+
+**What to do:** if an entry with such a string was visible to agents, change its password.
+
 ### Not on in this release — database queries through the new Remote Bridge flow reach the databases near the server
 
 The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). One thing of this entry shows already: *Settings* in the
@@ -2689,7 +2705,6 @@ the agent may not view; each one is a question for the owner, and a test pins ea
   backup status now reports the destination kinds that are CONFIGURED, not only the ones the last
   run wrote to, so a deployment set up and not yet run can say where it will back up to.
 
-
 ### Changed
 
 - **An entry's PIN has its own floor: at least four characters, anything you like.** The PIN that
@@ -2748,7 +2763,6 @@ the agent may not view; each one is a question for the owner, and a test pins ea
   Filled by `creds-mcp` 0.6.0 and `creds` 0.1.6 (`contract/broker-v1.json` gained an additive
   `caller` block; the wire `version` stays 1). An older binary against this window reads *An agent*;
   this window's binaries against an older extension send a field it ignores.
-
 
 ## [1.6.0] — the audit's nine findings closed, and a second code where enrolment asks for two
 
