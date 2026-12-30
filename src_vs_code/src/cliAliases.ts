@@ -86,21 +86,15 @@ export function resolveAlias(map: AliasMap, name: string): CliAlias | undefined 
 }
 
 /**
- * Aliases whose entry no longer exists.
+ * The listing `creds ls` prints, sorted so it is stable between calls.
  *
- * <p>An alias pointing at a deleted entry would answer "not found" on every call, which reads
- * as a broken CLI rather than as a stale name. Swept rather than resolved lazily so that
- * `creds ls` never lists something that cannot work.</p>
+ * <p>A name whose entry is gone is left out: used, it would answer "not found", which reads as a broken CLI rather than as a stale
+ * name. It is the same question {@link aliasEntry} asks, so a listed name resolves. The stored map is not swept: an entry can be
+ * missing only for now, and its name is listed again when it is back.</p>
  */
-export function danglingAliases(map: AliasMap, exists: (a: CliAlias) => boolean): string[] {
+export function listAliases(storage: AliasNodeSource, map: AliasMap): { name: string; kind: string }[] {
   return Object.entries(map)
-    .filter(([, alias]) => !exists(alias))
-    .map(([name]) => name);
-}
-
-/** The listing `creds ls` prints, sorted so it is stable between calls. */
-export function listAliases(map: AliasMap): { name: string; kind: string }[] {
-  return Object.entries(map)
+    .filter(([, alias]) => storage.getNode(alias.accountId, alias.entityId) !== undefined)
     .map(([name, alias]) => ({ name, kind: alias.kind }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
