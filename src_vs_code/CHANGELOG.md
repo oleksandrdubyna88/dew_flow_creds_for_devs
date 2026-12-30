@@ -107,6 +107,22 @@ appends only the folder that is missing. Copy the command again if you keep it i
   that takes that one folder off your user PATH and deletes no file.
 - The Windows choices say *Install creds and add it to your user PATH*, and the command ends by saying what to reopen.
 
+### Added — *Add to PATH*: an installed `creds` can be found by name (#159)
+
+Install `creds` puts it in the extension's own folder, on nobody's PATH. It now offers **Add to PATH**, and the menu of an
+installed `creds` offers **Add creds to PATH**. Nothing is added without that click.
+
+- The program moves to one stable folder: `%LOCALAPPDATA%\Programs\creds` on Windows, `~/.local/bin` elsewhere. On Windows
+  that folder is appended to your user PATH, and the rest of the value stays as it is stored. New terminals of the window
+  find it at once; for VS Code itself and its MCP clients, quit VS Code fully and open it again.
+- On Linux and macOS no profile is edited. When your shell does not find `creds`, the line to add is shown.
+- A `creds` already in that folder is left alone until you choose **Replace it** or **Take it over**. Updates happen there.
+- WSL distributions you set up are pointed at the new place, and a running agent relay is restarted. The old copy stays
+  while a distribution still names it.
+- **Remove creds** takes back what was put there: the program, the PATH entry only if this added it, and the folder only if
+  this made it.
+- **Remove creds before you uninstall the extension.** Uninstalling leaves the stable folder and the PATH entry behind.
+
 ## [1.31.0] — 2026-12-29 — Added — an agent can put an image on a server; Fixed — creds:// references with two accounts of one email
 
 An agent can now store one image on the server of an SSH entry, so that a program in a tmux session there can open it. You allow it in a dialog, for

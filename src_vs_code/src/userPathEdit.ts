@@ -13,10 +13,11 @@
  * <p><b>One statement, `& { … }`</b>, for the reason `installCommand.ts` gives (#526): pasted line by line, a read that failed
  * would be followed by the write. No double quote appears in it, so it also survives being handed to `powershell.exe -Command`.</p>
  *
- * <p>Pure text. The block answers one word: `added` or `present`; `removed` or `absent`.</p>
+ * <p>Pure text. The block answers one word: `added` or `present`; `removed` or `absent`; for `check`, which writes nothing, `present`
+ * or `absent`.</p>
  */
 
-export type PathEdit = 'add' | 'remove';
+export type PathEdit = 'add' | 'remove' | 'check';
 
 /**
  * Tell the running programs that the user environment changed, so that one started from Explorer afterwards gets the new PATH.
@@ -41,6 +42,8 @@ const BRANCHES: Readonly<Record<PathEdit, readonly string[]>> = {
     BROADCAST,
     "'removed' }",
   ],
+  // The same matching, writing nothing: what the move asks before it claims an entry as its own.
+  check: ["if ($others.Count -lt $entries.Count) { 'present' } else { 'absent' }"],
 };
 
 /**

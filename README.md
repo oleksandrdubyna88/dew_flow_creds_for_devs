@@ -166,6 +166,25 @@ On Windows, *Copy install command for another machine…* copies a PowerShell co
 `%LOCALAPPDATA%\Programs\creds` and appends that folder to your user PATH; the rest of the value stays as it is stored.
 *Remove the creds folder from your user PATH*, a choice of the same menu item, copies the command that takes it off again.
 
+### Where `creds` lives
+
+The extension's own **Install** puts `creds` in the extension's storage and on no PATH. **Add to PATH** (after Install, or
+*Add creds to PATH* in the same menu) moves it to the stable folder and, on Windows, appends that folder to your user PATH.
+On Linux and macOS no shell profile is edited: the line to add is shown when your shell does not find `creds`. *Remove creds*
+takes back the program, the PATH entry only when the extension added it, and the folder only when the extension made it.
+Run it before you uninstall the extension, which leaves both behind.
+
+Other programs may rely on this:
+
+- **The stable location is public.** `%LOCALAPPDATA%\Programs\creds\creds.exe` on Windows and `~/.local/bin/creds`
+  elsewhere are where `creds` lives when a person chose *Add to PATH* or ran the copied install command.
+- **Inside WSL**, `<config home>/creds/windows-binary` is where a Linux `creds` learns where the Windows one is.
+- **The extension's storage folder is private.** Its path depends on the editor build, the profile and portable mode, so
+  looking there is best-effort and may miss. Look on PATH first, then in the stable location, and there last.
+
+A folder `CredsForDevs` put `creds` in also holds `creds.owner.json`, which records what it put there so that only that
+is taken away again.
+
 **What it does NOT install is a credential.** `creds` holds none and can obtain none: it relays a
 request to the VS Code window that minted the grant token, that window performs the action, and only
 the output comes back.

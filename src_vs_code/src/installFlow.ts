@@ -1,6 +1,9 @@
 /* eslint-disable complexity -- moved verbatim out of extension.ts (roadmap A1, 2026-08-28):
    the ceilings are a boundary for NEW code here; each function meets them when it is next touched for a reason of its own. */
-import { InstallHost } from './binaryInstaller';
+import { InstallHost, locked } from './binaryInstaller';
+import { addToPath, announceInstalled, consented, removeCredsInstall } from './addToPath';
+import { ADD_TO_PATH_CHOICE } from './stableCreds';
+import { NeedsConsent, Standing } from './stableInstall';
 import { system32Tool } from './programLookup';
 import { CredsProduct } from './credsInstall';
 import { CredsRid } from './credsInstall';
@@ -8,7 +11,7 @@ import * as vscode from 'vscode';
 import { performInstall } from './binaryInstaller';
 import { CREDS_CLI, CREDS_MCP } from './credsInstall';
 import { REMOVE_FROM_WSL_CHOICE, SET_UP_IN_WSL } from './wslCliInstall';
-import { offerCliInWsl, offerWslCleanup, setUpCliInWsl } from './wslCliSetup';
+import { WindowsBinary, offerCliInWsl, offerWslCleanup, setUpCliInWsl } from './wslCliSetup';
 import { offerMcpClientConfig } from './mcpInstallTarget';
 import { describeError } from './describeError';
 import { CredsAction } from './credsInstall';
@@ -31,6 +34,7 @@ export async function runInstall(
   product: CredsProduct,
   rid: CredsRid,
   version: string,
+  agreed?: Standing,
 ): Promise<void> {
   if (version === '') {
     return;
@@ -38,19 +42,29 @@ export async function runInstall(
   try {
     const target = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Installing ${product.label} ${version}…` },
-      () => performInstall(host, product, rid, version),
+      () => performInstall(host, product, rid, version, agreed),
     );
     if (product !== CREDS_MCP) {
       await vscode.env.clipboard.writeText(target.fsPath);
-      void vscode.window.showInformationMessage(`${product.label} ${version} installed at ${target.fsPath} — path copied.`);
+      announceInstalled(host, rid, `${product.label} ${version} installed at ${target.fsPath} — path copied.`);
       // E2: the same binary, offered to WSL — a pick on Windows with a distribution, nothing elsewhere.
-      await offerCliInWsl(target.fsPath, host.state);
+      await offerCliInWsl(windowsCreds(host, rid), host.state);
       return;
     }
     await offerMcpClientConfig(target.fsPath, { storageDir: host.storage.fsPath, state: host.state });
   } catch (error) {
+    if (error instanceof NeedsConsent) {
+      return consented(error, (standing) => runInstall(host, product, rid, version, standing), () =>
+        Promise.resolve(void vscode.window.showInformationMessage('Nothing was changed.')),
+      );
+    }
     void vscode.window.showErrorMessage(`Could not install ${product.label}: ${describeError(error)}`);
   }
+}
+
+/** The Windows program for the WSL setup, held still while it runs: its path is read then, not when the question was asked. */
+function windowsCreds(host: InstallHost, rid: CredsRid): WindowsBinary {
+  return (use) => locked(host, () => use(binaryPath(host, CREDS_CLI, rid).fsPath));
 }
 
 /**
@@ -71,16 +85,16 @@ export async function applyInstallChoice(
     await offerWslCleanup(host.state);
     return;
   }
+  if (picked === ADD_TO_PATH_CHOICE) {
+    await addToPath(host, rid);
+    return;
+  }
   if (picked.startsWith('Remove')) {
-    await removeInstall(host, product, rid);
-    void vscode.window.showInformationMessage(`${product.label} removed.`);
-    if (product === CREDS_CLI) {
-      await offerWslCleanup(host.state);
-    }
+    await remove(host, product, rid);
     return;
   }
   if (picked === SET_UP_IN_WSL) {
-    await setUpCliInWsl(binaryPath(host, product, rid).fsPath, host.state);
+    await setUpCliInWsl(windowsCreds(host, rid), host.state);
     return;
   }
   if (picked === 'Forget it') {
@@ -92,6 +106,15 @@ export async function applyInstallChoice(
     return;
   }
   await runInstall(host, product, rid, versionOf(action));
+}
+
+async function remove(host: InstallHost, product: CredsProduct, rid: CredsRid): Promise<void> {
+  if (product === CREDS_CLI) {
+    await removeCredsInstall(host, rid, () => offerWslCleanup(host.state));
+    return;
+  }
+  await removeInstall(host, product, rid);
+  void vscode.window.showInformationMessage(`${product.label} removed.`);
 }
 
 export async function copyInstalledPath(
