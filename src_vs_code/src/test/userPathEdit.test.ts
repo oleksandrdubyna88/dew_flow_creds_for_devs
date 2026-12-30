@@ -84,7 +84,7 @@ const world = [
   'function Remove-Item { }',
 ];
 
-test('the copied install line and its remove line leave the user PATH as it was', { skip }, () => {
+test('install then remove restores a user PATH that did not hold the folder', { skip }, () => {
   const before = `%USERPROFILE%\\bin;${F}-old`;
   const said = run([
     ...world,

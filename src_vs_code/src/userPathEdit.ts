@@ -29,6 +29,7 @@ const BROADCAST = "[Environment]::SetEnvironmentVariable(('creds-path-' + [guid]
 const BRANCHES: Readonly<Record<PathEdit, readonly string[]>> = {
   add: [
     "if ($others.Count -lt $entries.Count) { 'present' } else {",
+    "if ([string]$kind -eq 'ExpandString' -and [Environment]::ExpandEnvironmentVariables($folder) -ne $folder) { throw 'Windows would read that folder as another one. Your user PATH was not changed.' }",
     "$new = if ($path.EndsWith(';')) { $path + $folder + ';' } elseif ($path) { $path + ';' + $folder } else { $folder }",
     "$key.SetValue('Path', $new, $kind)",
     BROADCAST,
@@ -53,17 +54,22 @@ export function userPathEdit(edit: PathEdit, folder: string): string {
     `$folder = ${folder}`,
     "if (-not $folder -or $folder.Contains(';')) { throw 'That folder cannot be a PATH entry. Your user PATH was not changed.' }",
     "$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')",
+    "$stored = $key.GetValueNames() -contains 'Path'",
     '$kind = [Microsoft.Win32.RegistryValueKind]::ExpandString',
-    "if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }",
+    "if ($stored) { $kind = $key.GetValueKind('Path') }",
     "if (@('String', 'ExpandString') -notcontains [string]$kind) { throw 'Your user PATH is not a text value. It was not changed.' }",
-    "$path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')",
+    // A read that fails answers the default without an error, and an empty default would read as an empty PATH.
+    "$path = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')",
+    "if ($stored -and $null -eq $path) { throw 'Your user PATH could not be read. It was not changed.' }",
+    '$path = [string]$path',
     '$name = {',
     'param($entry)',
     '$text = $entry.Trim().Trim([char]34)',
     "if ([string]$kind -eq 'ExpandString') { $text = [Environment]::ExpandEnvironmentVariables($text) }",
     '$text.TrimEnd([char]92)',
     '}',
-    '$wanted = & $name $folder',
+    // The folder is a path on disk, never a reference: a `%…%` in a profile's name is not a variable.
+    '$wanted = $folder.TrimEnd([char]92)',
     "$entries = @($path -split ';')",
     '$others = @($entries | Where-Object { (& $name $_) -ne $wanted })',
     ...BRANCHES[edit],
