@@ -5,7 +5,7 @@ import { wallSuppliersOf } from '../bridgeWallSource';
 import type { EntityMetadata, TreeNode } from '../types';
 import { BRIDGED_DB_PROFILES, type DbProfileRow } from '../bridgedDbProfile';
 import { BRIDGE_USE_REFUSED } from '../bridgeScope';
-import { DR1 } from '../bridgedDbSentences';
+import { DR1, TYPE_NOT_SERVED } from '../bridgedDbSentences';
 import type { McpVaultSource } from '../mcpEntries';
 
 /**
@@ -81,7 +81,7 @@ test('BW3 (V5, T79): a database entry whose pair the table does not serve is ref
   assert.deepEqual(refusal({ kind: 'db', dbType: 'postgres' }, []), { code: 'not_supported', message: BRIDGE_USE_REFUSED('prod'), detail: DR1('psql', 'linux') }, 'an unserved psql');
   assert.deepEqual(refusal({ kind: 'db', dbType: 'mysql' }, SERVES_PSQL), { code: 'not_supported', message: BRIDGE_USE_REFUSED('prod'), detail: DR1('mysql', 'linux') }, 'a served psql does not serve mysql');
   assert.deepEqual(refusal({ kind: 'db', dbType: 'mssql' }, SERVES_PSQL, 'win32'), { code: 'not_supported', message: BRIDGE_USE_REFUSED('prod'), detail: DR1('sqlcmd', 'win32') }, 'nor does Linux serve Windows');
-  assert.deepEqual(refusal({ kind: 'db', dbType: 'mongodb' }, SERVES_PSQL), { code: 'not_supported', message: BRIDGE_USE_REFUSED('prod'), detail: DR1('mongosh', 'linux') }, 'a type with no client is not served');
+  assert.deepEqual(refusal({ kind: 'db', dbType: 'mongodb' }, SERVES_PSQL), { code: 'not_supported', message: BRIDGE_USE_REFUSED('prod'), detail: TYPE_NOT_SERVED }, 'a type with no client is not served');
   assert.equal(refusal({ kind: 'db', dbType: 'postgres' }, SERVES_PSQL), undefined, 'a served pair is not refused');
   assert.equal(refusal({ kind: 'db' }, []), undefined, 'a database entry with no type: nothing');
   assert.equal(refusal({ kind: 'ssh' }, []), undefined, 'an entry of another kind: nothing');

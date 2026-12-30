@@ -1,10 +1,10 @@
 import { BRIDGE_USE_REFUSED } from './bridgeScope';
 import type { BridgeContext } from './bridgeContext';
 import type { DbClientOk } from './bridgedDbClient';
-import { bridgedDbAddress } from './bridgedDbAddress';
+import { bridgedDbAddress, hostPort } from './bridgedDbAddress';
 import { type BuiltDbConnection, bridgedDbConnection, entryTlsOf } from './bridgedDbProfile';
 import { type DbCertKey, type DbRoadPerson, type DbTlsSeen, type DbTlsVerdict, type DbTunnel, type JudgedTls, PUBLIC_MARK, UNREADABLE_RECORD } from './bridgedDbRoad';
-import { DR9, type RoadFailure, type RoadPlace, roadFailure, roadRefusal } from './bridgedDbSentences';
+import { DR9, type RoadFailure, type RoadPlace, addressChanged, roadFailure, roadRefusal } from './bridgedDbSentences';
 import { type ErrorCode, errorBody, statusForErrorCode } from './brokerProtocol';
 import type { ContainerRuntime } from './containerDb';
 import { ContainerRunError, runThroughTunnel, sweepContainers } from './containerTunnel';
@@ -208,8 +208,17 @@ async function answered(call: Call, launch: DbQueryLaunch, tls: JudgedTls): Prom
   }
 }
 
+/** The entry may have been edited while its dialog stood: the person allowed the address they read there, and no other. */
+function refuseElsewhere(call: Call): void {
+  const { address } = call.ctx;
+  if (address !== undefined && address !== hostPort(call.key.address)) {
+    throw refuseCall(call, addressChanged(call.place, address));
+  }
+}
+
 async function run(deps: RoadDeps, ctx: UseActionContext, asked: RoadQuery): Promise<UseActionResult> {
   const call = callOf(deps, ctx, asked);
+  refuseElsewhere(call);
   const verdict = judged(call, await seenBy(call));
   const launch = launchFor(call, verdict.tls);
   remember(call, verdict.remember);

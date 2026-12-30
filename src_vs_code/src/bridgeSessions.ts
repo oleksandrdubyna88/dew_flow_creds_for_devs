@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import { type BoardFs, nodeBoardFs, ownerFolderOf, takeCloseRequest, writeState } from './bridgeBoard';
 import { BridgeSession, type BridgeConnection, type SessionState } from './bridgeSession';
-import { HEARTBEAT_MS, type Holding, type LockFs, WindowLock, nodeLockFs } from './windowLock';
+import { HEARTBEAT_MS, type Holding, LOCK_TTL_MS, type LockFs, WindowLock, nodeLockFs } from './windowLock';
 
 /**
  * The Remote Bridges of this window, one session each (change 11.1, the 72-hour slice, S2), and the rule that ONE window owns a bridge.
@@ -41,11 +41,12 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     await fs.promises.mkdir(ownersDir, { recursive: true });
     const folder = ownerFolderOf(ownersDir, key);
     const lock = new WindowLock(folder, io);
+    const since = io.now();
     const held = await lock.take();
     if (held === undefined) {
       return undefined;
     }
-    return ownedBridge({ lock, held, key, folder, board }, { onCloseRequest, onLost });
+    return ownedBridge({ lock, held, key, folder, board, since, now: io.now }, { onCloseRequest, onLost });
   };
 }
 
@@ -55,6 +56,32 @@ interface Owned {
   readonly key: string;
   readonly folder: string;
   readonly board: BoardFs;
+  /** Before the lock was taken: its first timestamp is no older. */
+  readonly since: number;
+  readonly now: () => number;
+}
+
+/**
+ * One beat: whether the lock is still ours, or `undefined` when it could not be read: one failed read is no lost lock (#520). It is given up, read
+ * or not, when the last refresh will be so old at the next beat that another window may take it, and then for good. A beat whose predecessor
+ * refreshed nothing, or still waits for the disk, judges that before it asks the disk itself; after a sleep the predecessor did refresh.
+ */
+function beating({ lock, held, since, now }: Owned): () => Promise<boolean | undefined> {
+  let refreshed = since;
+  let confirmed = true;
+  let lost = false;
+  const overdue = (): boolean => (lost ||= !confirmed && now() - refreshed >= LOCK_TTL_MS - HEARTBEAT_MS);
+  return async () => {
+    if (overdue()) {
+      return false;
+    }
+    const asked = now();
+    confirmed = false;
+    confirmed = await lock.beat(held).catch(() => false);
+    refreshed = confirmed ? asked : refreshed;
+    const still = await lock.holds(held).catch(() => undefined);
+    return lost ? false : still;
+  };
 }
 
 /** The heartbeat of one acquisition, and the {@link Ownership} its session sees. */
@@ -85,11 +112,10 @@ function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void
     // serve. The restore record stays, because nobody asked for a Close.
     obey(lostNow(was, released) ? calls.onLost : undefined);
   };
+  const stillOurs = beating(owned);
   const beat = setInterval(() => {
-    void lock
-      .beat(held)
-      .then(() => lock.holds(held))
-      .then(onBeat)
+    void stillOurs()
+      .then((still) => (still === undefined ? undefined : onBeat(still)))
       .catch(() => undefined);
   }, HEARTBEAT_MS);
   beat.unref();

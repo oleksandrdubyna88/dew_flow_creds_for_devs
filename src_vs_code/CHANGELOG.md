@@ -24,6 +24,16 @@ installed `creds` offers **Add creds to PATH**. Nothing is added without that cl
   this made it.
 - **Remove creds before you uninstall the extension.** Uninstalling leaves the stable folder and the PATH entry behind.
 
+### Not on in this release — a Remote Bridge of the new flow stays open through one failed read, and a query goes to the address its question named
+
+The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What changes for a later release that turns it on:
+
+- **One failed read of its lock file no longer closes a bridge**, for example while a scanner held the file. The bridge closes when another
+  window took it over, or when the lock was not refreshed for so long that another window may take it (#520).
+- **A database query goes only to the address the question named.** If the entry has another address when the query starts, the query
+  is refused, and nothing is sent.
+- **MongoDB says that it cannot be queried through a bridge yet**, in the log and in the list where you pick what a bridge may reach.
+
 ## [1.32.0] — 2026-12-30 — Security — a SQL Server connection string is shown to an agent without its password; Added — a Settings page; Fixed — a woven seed phrase gives nothing away by its spelling; the copied Windows command keeps your user PATH
 
 Two things to do after this update:

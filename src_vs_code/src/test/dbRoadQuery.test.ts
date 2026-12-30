@@ -55,6 +55,8 @@ type Changed = Parameters<DbRoadPerson['certificateChanged']>[0];
 interface World {
   shows: MadeCertificate | undefined;
   accepts: boolean;
+  /** The address the dialog named. */
+  address?: string;
   readonly certsDir: string;
   readonly changed: Changed[];
   readonly journal: string[];
@@ -83,7 +85,7 @@ function world(): World {
         storage: { getNode: () => ({ details: { id: 'server', name: 'web' } }) }, storageDir, signal: new AbortController().signal, acquireExecSlot: () => () => undefined,
         note: (line: string) => self.journal.push(line), road, runtime: { tool, image: 'image' },
       } as unknown as RoadDeps;
-      const ctx = { accountId: 'a', entityId: 'e', entityName: 'orders', signal: new AbortController().signal, bridge: { accountId: 'b', serverEntityId: 's', serverName: 'web' } } as unknown as UseActionContext;
+      const ctx = { accountId: 'a', entityId: 'e', entityName: 'orders', signal: new AbortController().signal, bridge: { accountId: 'b', serverEntityId: 's', serverName: 'web' }, address: self.address } as unknown as UseActionContext;
       const result = await queryFromServer(deps, ctx, { dbType: 'postgres', stored: `postgresql://app:${PASSWORD}@localhost:5432/x`, query: 'select 1', verdict: VERDICT });
       return { result, tunnels, clients: fs.readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('/opt/creds/psql')) };
     },
@@ -125,6 +127,17 @@ test('the_client_is_held_to_the_certificate_that_was_judged_and_a_changed_one_wa
   w.shows = SECOND;
   await refusedWithNothingSent(w);
   w.changed[0].trust();
+  assert.equal((await w.ask()).result.status, 200);
+});
+
+test('an_entry_edited_while_its_question_was_open_opens_no_tunnel_to_the_address_nobody_allowed', SKIP, async () => {
+  const w = world();
+  w.address = 'localhost:5433';
+  const { result, tunnels } = await w.ask();
+  assert.deepEqual([result.status === 200, tunnels], [false, 0]);
+  assert.doesNotMatch(JSON.stringify(result.body), /543|address/);
+  assert.match(w.journal.join('\n'), /localhost:5432.*not the one the question named \(localhost:5433\)/);
+  w.address = 'localhost:5432';
   assert.equal((await w.ask()).result.status, 200);
 });
 
