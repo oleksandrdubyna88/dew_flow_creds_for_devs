@@ -67,11 +67,6 @@ export function pinOrgRecovery(
   });
 }
 
-/** Forget the pin — for an account that moved to a different server. */
-export function forgetOrgRecovery(store: PinStore, accountId: string): Thenable<void> {
-  return store.update(pinKeyFor(accountId), {});
-}
-
 // eslint-disable-next-line complexity
 export function judgeOrgRecovery(
   store: PinStore,

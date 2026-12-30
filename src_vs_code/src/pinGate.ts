@@ -198,7 +198,7 @@ export function automaticPinRefusal(stored: StoredSecret | undefined, entryName:
  *
  * <p>Its own function because there are two ways to know. The WRAP inside a value is the truth and
  * is asked first. The entry's own MARK catches what the wrap cannot — a value that is plaintext at
- * this instant inside an entry that is protected — which `envApply.automaticFieldRefusal` asks
+ * this instant inside an entry that is protected — which {@link pinFieldRefusal} asks
  * about. Two ways to know, one thing to say: a second wording would be two answers to one question.</p>
  */
 export function pinRefusalFor(entryName: string): string {
@@ -218,7 +218,7 @@ export function pinRefusalFor(entryName: string): string {
  * plaintext (a value written by an older build, or arriving from another machine). Either signal
  * refuses; that cannot under-refuse, it can only refuse something the wrap would have allowed.</p>
  *
- * <p>It lived inside `envApply.automaticFieldRefusal` and was extracted here (entry-PIN plan §5.4)
+ * <p>It was extracted from the environment bindings (entry-PIN plan §5.4)
  * so the `creds://` reads, the TOTP reading and the SSH broker's key path ask the SAME question,
  * rather than each asking the wrap alone and forgetting the mark — the omission the code round of
  * 2026-09-12 found once, on the held-value road.</p>

@@ -1,4 +1,4 @@
-import { PAYMENT_FIELD_LABELS, PaymentFields, parsePaymentFields, wovenKeys } from './paymentFields';
+import { PAYMENT_FIELD_LABELS, PaymentFields, wovenKeys } from './paymentFields';
 
 /**
  * A record with a woven field cannot be edited in the form — and the reason is not tidiness.
@@ -22,11 +22,6 @@ import { PAYMENT_FIELD_LABELS, PaymentFields, parsePaymentFields, wovenKeys } fr
  */
 export function hasMixedField(fields: PaymentFields): boolean {
   return wovenKeys(fields).length > 0;
-}
-
-/** The same question against the stored JSON, for callers holding the raw record. */
-export function rawHasMixedField(raw: string | undefined): boolean {
-  return hasMixedField(parsePaymentFields(raw));
 }
 
 /**

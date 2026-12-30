@@ -33,17 +33,6 @@ export class SharingManager {
     private readonly onChanged: () => void,
   ) {}
 
-  /** Everyone discovered anywhere (deduped) — used for empty-state checks. */
-  get team(): TeamMember[] {
-    const seen = new Map<string, TeamMember>();
-    for (const members of this.teamByAccount.values()) {
-      for (const member of members) {
-        seen.set(`${member.location}|${member.account.accountId}`, member);
-      }
-    }
-    return [...seen.values()];
-  }
-
   /**
    * The team of ONE own account: the people sharing its location, minus that account
    * itself. Filtered here rather than in each transport, because only this layer knows

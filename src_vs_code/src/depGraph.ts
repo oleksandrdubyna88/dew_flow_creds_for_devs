@@ -427,7 +427,8 @@ function dependsOnLabel(node: TreeNode, index: DependencyIndex): RelationLabel |
   const missing = ids.length - names.length;
   if (names.length === 0) {
     // Every target is gone. Still worth a row marker: the alternative is an entry that quietly
-    // stops being related to anything, which reads as "I never set this up".
+    // stops being related to anything, which reads as "I never set this up". And only a marker,
+    // never a cleanup of the reference: the target may be a sync away from coming back.
     return { badge: '!', tooltip: missingText(missing) };
   }
   const tail = missing === 0 ? '' : ` (and ${missingText(missing).toLowerCase()})`;
@@ -438,26 +439,6 @@ function missingText(missing: number): string {
   return missing === 1
     ? '1 dependency no longer exists in this vault'
     : `${missing} dependencies no longer exist in this vault`;
-}
-
-/**
- * The named warning for a reference whose target is gone.
- *
- * <p>Deliberately the voice `sshOptions.ts:refuseHop` and `sshCredential.ts` already use, and
- * deliberately not a cleanup: the target may be a sync away from coming back, and a sweep that
- * erased the reference would make that unrecoverable to save a line of tooltip.</p>
- */
-export function describeDanglingDependencies(
-  node: TreeNode,
-  byId: (id: string) => TreeNode | undefined,
-): string {
-  const missing = dependsOnOf(node).filter((id) => byId(id) === undefined).length;
-  if (missing === 0) {
-    return '';
-  }
-  return missing === 1
-    ? `1 dependency of "${node.name}" no longer exists in this vault.`
-    : `${missing} dependencies of "${node.name}" no longer exist in this vault.`;
 }
 
 /**

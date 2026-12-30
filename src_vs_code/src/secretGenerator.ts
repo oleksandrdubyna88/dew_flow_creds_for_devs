@@ -372,8 +372,3 @@ export function generateKeyPairOf(type: SshKeyTypeId): { privateKey: string; pub
           });
   return { privateKey: pair.privateKey.toString(), publicKeyPem: pair.publicKey.toString() };
 }
-
-/** The old single-type entry point; kept so existing callers read unchanged. */
-export function generateEd25519(): { privateKey: string; publicKeyPem: string } {
-  return generateKeyPairOf('ed25519');
-}

@@ -37,7 +37,7 @@ export function isSecretKind(value: string): value is SecretKind {
  * The kinds a rotation or a creation can draw here.
  *
  * <p>Three, and each is a value that fits in one field. An SSH KEYPAIR is deliberately absent
- * even though `generateEd25519` exists: rotating one means installing the public half on the far
+ * even though `generateKeyPairOf` exists: rotating one means installing the public half on the far
  * side, which is a different operation with a different failure mode, not a longer password.
  * Promising it here and half-doing it would be worse than saying no.</p>
  */

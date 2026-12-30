@@ -17,9 +17,8 @@ import { ENTITY_KINDS, EntityKind } from './types';
  * <p><b>Why eleven colours for fifteen sections.</b> The rule is that no two sections VISIBLE AT
  * ONCE may share a colour — not that every section in the file must differ. `VPN`, `Database`,
  * `Terminal command` and `Script` are chosen by the entity's kind and can never appear beside one
- * another, so they reuse the three colours the SSH sections need. `sectionColorsAreDistinct`
- * below is what makes that a checked property rather than a claim, and it checks the WORST case:
- * a section counts as visible for a kind if it CAN be shown for it.</p>
+ * another, so they reuse the three colours the SSH sections need. The rule is about the WORST
+ * case: a section counts as visible for a kind if it CAN be shown for it.</p>
  */
 
 export type SectionGroup = 'main' | 'additional';
@@ -175,7 +174,7 @@ export const FORM_SECTIONS: readonly FormSection[] = [
     kinds: ['terminal'],
   },
   { id: 'scriptSection', legend: 'Script', group: 'main', color: 'depColor9', kinds: ['script'] },
-  // depColor9 again, and legitimately: `colorCollisionsForKind` checks what can be on screen
+  // depColor9 again, and legitimately: the colour rule is about what can be on screen
   // TOGETHER, and a config is never a script, a VPN or an SSH connection.
   {
     id: 'configSection',
@@ -215,7 +214,7 @@ export const FORM_SECTIONS: readonly FormSection[] = [
     group: 'main',
     // depColor11 — the last one free on this kind. `cardSection` has depColor4 and `bankSection`
     // depColor10, and although all three are mutually exclusive by their conditions,
-    // `colorCollisionsForKind` cannot see a condition: it asks what could be on screen for the KIND,
+    // the colour rule does not count a condition: it asks what could be on screen for the KIND,
     // so a payment's three forms genuinely need three colours.
     color: 'depColor11',
     kinds: ['payment'],
@@ -230,7 +229,7 @@ export const FORM_SECTIONS: readonly FormSection[] = [
     group: 'main',
     // depColor10, the one `advancedConnectionSection` and `dbSection` wear — and a payment is
     // neither. It cannot collide with `cardSection` either: the two are mutually exclusive by the
-    // condition below, but `colorCollisionsForKind` cannot see conditions, so this genuinely has to
+    // condition below, but the colour rule does not count conditions, so this genuinely has to
     // be a colour no OTHER payment section uses.
     color: 'depColor10',
     kinds: ['payment'],
@@ -245,22 +244,4 @@ export function isVisibleForKind(section: FormSection, kind: EntityKind): boolea
 
 export function sectionsForKind(kind: EntityKind): FormSection[] {
   return FORM_SECTIONS.filter((section) => isVisibleForKind(section, kind));
-}
-
-export function sectionsOf(group: SectionGroup): FormSection[] {
-  return FORM_SECTIONS.filter((section) => section.group === group);
-}
-
-/**
- * The property the whole colour scheme rests on: for this kind, no two sections that could both
- * be on screen wear the same colour. Returns the colliding pairs, so a failure names them.
- */
-export function colorCollisionsForKind(kind: EntityKind): string[] {
-  const byColor = new Map<DepColorKey, string[]>();
-  for (const section of sectionsForKind(kind)) {
-    byColor.set(section.color, [...(byColor.get(section.color) ?? []), section.id]);
-  }
-  return [...byColor.entries()]
-    .filter(([, ids]) => ids.length > 1)
-    .map(([color, ids]) => `${kind}: ${ids.join(' and ')} both use ${color}`);
 }

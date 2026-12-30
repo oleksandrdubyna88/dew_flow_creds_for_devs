@@ -31,20 +31,6 @@ export const SCRIPT_LANGUAGES: readonly ScriptLanguage[] = [
   { id: 'other', label: 'Other / plain text' },
 ];
 
-/** `${NAME}` -> the enabled variable's value; disabled and unknown stay as placeholders. */
-// eslint-disable-next-line complexity
-export function substituteScript(body: string, vars: readonly CommandArg[] | undefined): string {
-  const values = new Map<string, string>();
-  for (const v of vars ?? []) {
-    if (v.disabled !== true && v.name !== undefined && v.name.length > 0) {
-      values.set(v.name, v.value);
-    }
-  }
-  return body.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, name: string) =>
-    values.has(name) ? (values.get(name) as string) : whole,
-  );
-}
-
 const KEYWORDS: Record<string, string[]> = {
   bash: ['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'do', 'done', 'case', 'esac', 'function', 'return', 'exit', 'export', 'local', 'echo', 'set'],
   powershell: ['if', 'else', 'elseif', 'foreach', 'while', 'function', 'return', 'param', 'try', 'catch', 'finally', 'switch', 'Write-Host'],
@@ -140,10 +126,10 @@ export function highlightScript(code: string, language: string): string {
  * The variables a script needs, delivered as PROCESS ENVIRONMENT rather than substituted
  * into its text.
  *
- * <p>`substituteScript` (kept below for reading a finished command back) bakes the real
- * values into a string. That string was written to a file on disk and rendered into the
- * viewer — so a script whose variables held a token put that token in both places, every
- * run, every panel open. Here the body keeps no value at all: each `${NAME}` becomes the
+ * <p>Substituting the values into the text is what this replaced. That string was written to
+ * a file on disk and rendered into the viewer — so a script whose variables held a token put
+ * that token in both places, every run, every panel open. Here the body keeps no value at
+ * all: each `${NAME}` becomes the
  * way THAT language reads an environment variable, and the values travel separately, in
  * the child process's own environment — the same channel `sshAskpass.ts` uses for an SSH
  * password, and for the same reason.</p>

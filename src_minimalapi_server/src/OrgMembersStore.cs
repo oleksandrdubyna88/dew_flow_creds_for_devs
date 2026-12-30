@@ -50,11 +50,6 @@ public sealed class OrgMembersStore(string dataDir, ILogger<OrgMembersStore> log
     // bounded by the number of member files, and shrinks as they recover.
     private readonly ConcurrentDictionary<string, byte> _ioFailureLogged = new();
 
-    private int _diskReads;
-
-    /// <summary>How many times the store went to the disk — a test's way of seeing the cache work.</summary>
-    internal int DiskReads => Volatile.Read(ref _diskReads);
-
     private sealed record FileStat(DateTime LastWriteUtc, long Length);
 
     /// <summary>
@@ -106,7 +101,6 @@ public sealed class OrgMembersStore(string dataDir, ILogger<OrgMembersStore> log
     /// </summary>
     private MemberLookupResult ReadFromDisk(Target target)
     {
-        Interlocked.Increment(ref _diskReads);
         try
         {
             var stat = Stat(target.FilePath);
@@ -378,10 +372,15 @@ public sealed class OrgMembersStore(string dataDir, ILogger<OrgMembersStore> log
 
     /// <summary>
     /// Delete the record — <c>DELETE /api/vault</c> takes it with the vault, so the registry cannot
-    /// outgrow the people it describes. Under the same gate as the writes: a delete landing between an
-    /// upsert's read and its move would be undone by the move. Asynchronous because its caller is an
-    /// async handler, and a synchronous wait on the shared stripe would park a thread-pool thread
-    /// behind a vault write for the same stripe.
+    /// outgrow the people it describes. <b>The caller holds the per-person gate</b>
+    /// (<see cref="VaultStore.GateFor"/>), the same one the writes take: a delete landing between an
+    /// upsert's read and its move would be undone by the move.
+    /// </summary>
+    /// <remarks>
+    /// <para>It does not take the gate itself: `SemaphoreSlim` is not re-entrant, and account deletion is
+    /// one serialized unit — released between the vault, the login key and this record, a concurrent PUT
+    /// can recreate the vault in the gap and the removal then orphans it (audit 2026-09-09, finding #4,
+    /// and the review gate's finding against its first fix).</para>
     ///
     /// <para>Best-effort like <see cref="VaultStore.DeleteEverythingFor"/>, and unlike it, it says so: a
     /// file that could not be deleted is logged rather than silently left to be listed. <b>Never throws
@@ -390,33 +389,6 @@ public sealed class OrgMembersStore(string dataDir, ILogger<OrgMembersStore> log
     /// survives is a record with no vault; the admin list shows it, and the next <c>DELETE</c> or an admin
     /// removes it. That line is therefore the operator's ONE signal about the state, so it is at Error and
     /// names the person — a warning without a name is a line nobody acts on.</para>
-    /// </summary>
-    public async Task RemoveAsync(string email, CancellationToken ct)
-    {
-        var gate = VaultStore.GateFor(VaultStore.KeyFor(MemberRecord.Normalize(email)));
-        await gate.WaitAsync(ct);
-        try
-        {
-            RemoveWhileGateHeld(email);
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
-    /// <summary>
-    /// The removal WITHOUT taking the per-person gate, for a caller that already holds it.
-    /// </summary>
-    /// <remarks>
-    /// <para>`SemaphoreSlim` is not re-entrant, so `RemoveAsync` cannot be called from inside the gate
-    /// — and account deletion needs to be: released between the vault, the login key and this record,
-    /// a concurrent PUT can recreate the vault in the gap and the removal then orphans it (audit
-    /// 2026-09-09, finding #4, and the review gate's finding against its first fix). Splitting the
-    /// body out is what lets the whole deletion be one serialized unit.</para>
-    ///
-    /// <para>Still best-effort and still says so: a record the OS will not let us touch is logged at
-    /// Error naming the person, and the delete that already happened is not turned into a 500.</para>
     /// </remarks>
     public void RemoveWhileGateHeld(string email)
     {

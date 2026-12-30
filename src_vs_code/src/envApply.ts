@@ -9,7 +9,6 @@ import { EnvApplyResult, EnvWithheld } from './envApplyNotice';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
 import { FieldReading, readingOf, valueOf, withheld } from './fieldReading';
-import { pinFieldRefusal } from './pinGate';
 import { OpenedSecret, fieldReadingOf } from './secretOpener';
 import { automaticOpenerFor } from './automaticRead';
 import { StoredSecret, stored } from './storedSecret';
@@ -51,39 +50,6 @@ export function automaticRefusal(details: EntityMetadata, field: BindableField):
       + 'nothing here knows which of the two halves is yours. Open the entry, pick your method, and '
       + 'copy the row you recognise.'
     : '';
-}
-
-/**
- * Why NOTHING automatic may use this field, or `''` when it may — the policy as one sentence, for a
- * stored string already in hand.
- *
- * <p>`bindableFieldReading` asks the same two policies through the opener since the typed-secrets plan
- * (T3): the woven one here (`automaticRefusal`), the PIN one through `automaticRead.automaticOpenerFor`, which
- * asks `pinGate.pinFieldRefusal` — this function's second half — and refuses a damaged wrap as well.</p>
- *
- * <p>Two policies today. The woven one is a fact about the ENTRY (`passwordWoven` is a field) and
- * needs no value; the PIN one is a fact about the VALUE — the wrap is inside it, which is the whole
- * reason the mark cannot be lost — so it can only be decided after the read. Both come back as one
- * sentence, because to an automatic caller they are the same fact: the value is there and it may
- * not have it. A third policy belongs HERE, not at a call site: the code round of 2026-09-12 found
- * the held-value road asking the woven refusal alone, so a PIN-protected entry's plaintext, carried
- * in memory by the save, went into the environment collection and every later terminal in the
- * window read it without the PIN — the one thing the form's "PIN — on" banner promises cannot
- * happen. One function to ask is how a fourth road cannot make the same omission.</p>
- */
-export function automaticFieldRefusal(
-  details: EntityMetadata,
-  field: BindableField,
-  held: StoredSecret | undefined,
-): string {
-  const woven = automaticRefusal(details, field);
-  // The PIN's answer — the WRAP first, the MARK second, one sentence for both — is
-  // `pinGate.pinFieldRefusal` since the entry-PIN plan (§5.4), so that the `creds://` reads and the
-  // SSH broker's key path ask the same question this road does. The mark half was born here: an
-  // entry marked protected whose stored value was, at that instant, plaintext, because the EDIT path
-  // wrote a newly typed secret and never re-sealed it — and without the mark an edit would have
-  // handed a protected entry's new password to every terminal opened afterwards.
-  return woven !== '' ? woven : pinFieldRefusal(details, held);
 }
 
 /**
