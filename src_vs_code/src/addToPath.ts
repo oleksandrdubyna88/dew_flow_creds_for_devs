@@ -7,16 +7,18 @@ import { envCollectionIfSet } from './envCollectionRef';
 import { windowKind } from './hostShell';
 import {
   PathAnswer,
+  Question,
   consentQuestion,
   keptNote,
   moveFailedText,
   pathAnswer,
   posixMovedText,
+  removalQuestion,
   shellAdvice,
   windowsMovedText,
 } from './pathAnswer';
 import { CREDS_RECORD_KEY, CredsPlaces, InstallRecord, MoveFailed, RecordStore, dropStorageCopy, forgetCreds, moveCreds } from './stableCreds';
-import { NeedsConsent, Standing, there } from './stableInstall';
+import { NeedsConsent, there } from './stableInstall';
 import { loginShell } from './systemPath';
 import { hasWslRecords, repointWsl } from './wslCliSetup';
 
@@ -40,7 +42,7 @@ interface Done {
   readonly kept: readonly string[];
 }
 
-export async function addToPath(host: InstallHost, rid: CredsRid, agreed?: Standing): Promise<void> {
+export async function addToPath(host: InstallHost, rid: CredsRid, agreed?: string): Promise<void> {
   // A button left on screen after Remove offers nothing to move.
   if (host.state.get(CREDS_RECORD_KEY) === undefined) {
     return;
@@ -50,19 +52,21 @@ export async function addToPath(host: InstallHost, rid: CredsRid, agreed?: Stand
     void vscode.window.showErrorMessage('CredsForDevs: there is no stable folder for creds here (LOCALAPPDATA or HOME is not set).');
     return;
   }
+  let done: Done;
   try {
-    const done = await vscode.window.withProgress(
+    done = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Adding creds to PATH…' },
       () => locked(host, () => moved(host, places, agreed)),
     );
-    syncTerminalPath(host.state, places.folder);
-    await sayMoved(host, places, rid, done);
   } catch (error) {
-    await notMoved(host, rid, places, error, agreed);
+    return notMoved(host, rid, places, error, agreed);
   }
+  // Outside the `try`: the move has happened, and a clipboard that refuses is not a move that failed.
+  syncTerminalPath(host.state, places.folder);
+  await sayMoved(host, places, rid, done);
 }
 
-async function moved(host: InstallHost, places: CredsPlaces, agreed: Standing | undefined): Promise<Done> {
+async function moved(host: InstallHost, places: CredsPlaces, agreed: string | undefined): Promise<Done> {
   const { added } = await moveCreds(places, agreed);
   // The program has moved: what follows is said when it fails, and is not a failed move.
   const kept = await afterMove(host, places).catch((error: unknown) => {
@@ -114,9 +118,9 @@ async function offerProfileLine(): Promise<void> {
   }
 }
 
-async function notMoved(host: InstallHost, rid: CredsRid, places: CredsPlaces, error: unknown, agreed: Standing | undefined): Promise<void> {
+async function notMoved(host: InstallHost, rid: CredsRid, places: CredsPlaces, error: unknown, agreed: string | undefined): Promise<void> {
   if (error instanceof NeedsConsent) {
-    return consented(error, (standing) => addToPath(host, rid, standing), () =>
+    return consented(consentQuestion(error.standing, error.folder), () => addToPath(host, rid, error.seen), () =>
       say('Nothing was changed. Your creds stays in the folder of the extension and is not on your PATH.'),
     );
   }
@@ -130,19 +134,18 @@ async function say(text: string): Promise<void> {
   await vscode.window.showInformationMessage(text, 'OK');
 }
 
-/** *Replace it* / *Take it over*, or *Leave it*; a question that was only closed does nothing at all. */
-export async function consented(asked: NeedsConsent, yes: (standing: Standing) => Promise<void>, no: () => Promise<void>): Promise<void> {
-  const question = consentQuestion(asked.standing, asked.folder);
+/** The question's yes, or *Leave it*; a question that was only closed does nothing at all. */
+export async function consented(question: Question, yes: () => Promise<void>, no: () => Promise<void>): Promise<void> {
   const picked = await vscode.window.showWarningMessage(question.text, question.yes, 'Leave it');
   if (picked === question.yes) {
-    await yes(asked.standing);
+    await yes();
   } else if (picked === 'Leave it') {
     await no();
   }
 }
 
 /** *Remove creds*: what this installation put there, and nothing it did not. */
-export async function removeCredsInstall(host: InstallHost, rid: CredsRid, then: () => Promise<void>, agreed?: Standing): Promise<void> {
+export async function removeCredsInstall(host: InstallHost, rid: CredsRid, then: () => Promise<void>, agreed?: string): Promise<void> {
   try {
     await removeInstall(host, CREDS_CLI, rid, agreed);
     syncTerminalPath(host.state, stableFolderOf(host));
@@ -162,7 +165,7 @@ async function notRemoved(host: InstallHost, rid: CredsRid, then: () => Promise<
   if (error.standing === 'foreign') {
     return leftThere(host, rid, `The creds in ${error.folder} was not put there by CredsForDevs: it stays.`);
   }
-  await consented(error, (standing) => removeCredsInstall(host, rid, then, standing), () =>
+  await consented(removalQuestion(error.folder), () => removeCredsInstall(host, rid, then, error.seen), () =>
     leftThere(host, rid, `Nothing in ${error.folder} was changed. CredsForDevs no longer counts that creds as its install.`),
   );
 }

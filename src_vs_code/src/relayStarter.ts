@@ -19,12 +19,11 @@ export interface RelayStarter {
 export function followMovedBinary(current: () => string, running: () => boolean, restart: () => void, every = 5_000): { dispose(): void } {
   let last = current();
   const look = (): void => {
-    const now = current();
+    // No relay, no look at the disk.
+    const now = running() ? current() : '';
     if (now !== '' && now !== last) {
       last = now;
-      if (running()) {
-        restart();
-      }
+      restart();
     }
   };
   const timer = setInterval(look, every);

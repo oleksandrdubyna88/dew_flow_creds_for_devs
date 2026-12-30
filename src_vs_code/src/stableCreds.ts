@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { sweepAside } from './binaryReplace';
 import { CREDS_CLI, CredsAction, CredsProduct } from './credsInstall';
 import { describeError } from './describeError';
-import { Found, Placement, Standing, mayTouch, place, removeFrom, standingOf, there, tidyStable } from './stableInstall';
+import { Found, Placement, mayTouch, place, removeFrom, standingOf, there, tidyStable } from './stableInstall';
 import { SystemPath } from './systemPath';
 import { CliInstalls, WSL_DISTROS_KEY } from './wslCliInstall';
 
@@ -60,7 +60,7 @@ function installed(places: CredsPlaces): InstallRecord {
 }
 
 /** Whose the stable folder's program is, refusing one that was not agreed to. */
-export async function assertMayTouch(places: CredsPlaces, agreed?: Standing): Promise<Found> {
+export async function assertMayTouch(places: CredsPlaces, agreed?: string): Promise<Found> {
   const found = await standingOf(places.folder, nameOf(places), recordOf(places)?.installId);
   mayTouch(found, places.folder, agreed);
   return found;
@@ -78,13 +78,15 @@ interface Move {
   /** The user `PATH` does not name the folder now. */
   readonly entryAbsent: boolean;
   readonly folderCreated?: boolean;
+  /** What the add answered, once it did. */
+  answered?: 'added' | 'present';
 }
 
 /**
  * The storage copy into the stable folder, the folder onto the user `PATH`, the record after both. The marker says the entry is
  * ours BEFORE it is written, so a window killed in between does not lose that. Answers whether this call added the entry.
  */
-export async function moveCreds(places: CredsPlaces, agreed?: Standing): Promise<{ added: boolean }> {
+export async function moveCreds(places: CredsPlaces, agreed?: string): Promise<{ added: boolean }> {
   // Offered twice (a button left on screen): a copy kept for WSL is older than what the folder may hold by now.
   if (installed(places).location === 'stable') {
     return { added: false };
@@ -97,11 +99,17 @@ export async function moveCreds(places: CredsPlaces, agreed?: Standing): Promise
     await placed.commit();
     return { added };
   } catch (error) {
-    throw await undone(error, placed, places, move.entryAbsent);
+    throw await undone(error, placed, places, mayTakeBack(move));
   }
 }
 
-async function planned(places: CredsPlaces, agreed: Standing | undefined): Promise<Move> {
+/**
+ * Whether a failed move takes the `PATH` entry back: it was absent, and nobody else added it meanwhile (`present`). With no
+ * answer at all the write may have happened.
+ */
+const mayTakeBack = (move: Move): boolean => move.entryAbsent && move.answered !== 'present';
+
+async function planned(places: CredsPlaces, agreed: string | undefined): Promise<Move> {
   const record = installed(places);
   const installId = record.installId ?? crypto.randomUUID();
   // Saved before anything is written outside, so that a retry knows its own marker.
@@ -113,21 +121,22 @@ async function planned(places: CredsPlaces, agreed: Standing | undefined): Promi
 
 /** The `PATH` entry, the marker's answer about it, and the record. */
 async function switchOver(places: CredsPlaces, placed: Placement, move: Move): Promise<boolean> {
-  const added = (await places.paths.add(places.folder)) === 'added';
+  move.answered = await places.paths.add(places.folder);
+  const added = move.answered === 'added';
   const pathEntryAdded = added || move.before;
   await placed.mark(pathEntryAdded);
   await save(places, { version: move.version, installId: move.installId, location: 'stable', pathEntryAdded });
   return added;
 }
 
-async function undone(error: unknown, placed: Placement, places: CredsPlaces, entryAbsent: boolean): Promise<MoveFailed> {
-  const left = entryAbsent && (await places.paths.remove(places.folder).then(() => false, () => true));
+async function undone(error: unknown, placed: Placement, places: CredsPlaces, takeBack: boolean): Promise<MoveFailed> {
+  const left = takeBack && (await places.paths.remove(places.folder).then(() => false, () => true));
   await placed.undo();
   return new MoveFailed(describeError(error), left);
 }
 
 /** A new version into the stable folder. True when the old program is still running and stays aside. */
-export async function updateCreds(places: CredsPlaces, source: string, version: string, agreed?: Standing): Promise<boolean> {
+export async function updateCreds(places: CredsPlaces, source: string, version: string, agreed?: string): Promise<boolean> {
   const record = installed(places);
   const found = await assertMayTouch(places, agreed);
   const claim = { ...entryClaim(found, record), version, installId: record.installId ?? crypto.randomUUID() };
@@ -151,7 +160,7 @@ function entryClaim(found: Found, record: InstallRecord): { pathEntryAdded: bool
 }
 
 /** Take away what this installation put there, and forget it. */
-export async function removeCreds(places: CredsPlaces, agreed?: Standing): Promise<void> {
+export async function removeCreds(places: CredsPlaces, agreed?: string): Promise<void> {
   const record = recordOf(places);
   if (record?.location === 'stable') {
     await removeStableCopy(places, record, agreed);
@@ -161,10 +170,24 @@ export async function removeCreds(places: CredsPlaces, agreed?: Standing): Promi
   await forgetCreds(places);
 }
 
-async function removeStableCopy(places: CredsPlaces, record: InstallRecord, agreed: Standing | undefined): Promise<void> {
+async function removeStableCopy(places: CredsPlaces, record: InstallRecord, agreed: string | undefined): Promise<void> {
   const found = await assertMayTouch(places, agreed);
-  const ours = found.marker?.pathEntryAdded ?? record.pathEntryAdded === true;
-  await removeFrom(places.folder, nameOf(places), found.marker, ours ? () => places.paths.remove(places.folder) : undefined);
+  const { entry, marker } = claimsOf(found, record);
+  await removeFrom(places.folder, nameOf(places), marker, entry ? () => places.paths.remove(places.folder) : undefined);
+}
+
+/**
+ * The `PATH` entry and the folder go only on this installation's own word: its marker (a changed program included), or its
+ * record where the folder was emptied. A consent to remove another installation's program covers the program.
+ */
+const ownWord = (found: Found, installId: string | undefined): Found['marker'] => (found.marker?.installId === installId ? found.marker : undefined);
+
+function claimsOf(found: Found, record: InstallRecord): { entry: boolean; marker: Found['marker'] } {
+  const marker = ownWord(found, record.installId);
+  if (marker !== undefined) {
+    return { entry: marker.pathEntryAdded, marker };
+  }
+  return { entry: found.standing === 'free' && record.pathEntryAdded === true, marker };
 }
 
 /** A move that a killed window left half done: its marker is ours though the record still says storage. */

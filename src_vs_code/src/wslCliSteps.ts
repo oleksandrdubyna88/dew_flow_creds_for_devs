@@ -203,7 +203,7 @@ type PointerNow = 'ours' | 'done' | 'other' | Failed;
 
 /**
  * Point a recorded distribution at the program's new place — only the pointers that still name what this extension wrote.
- * One that names anything else means another installation set the distribution up since: then nothing is written.
+ * One that names anything else means another installation set the distribution up since (`elsewhere`).
  */
 export async function repointInDistro(run: StepRunner, distro: string, install: RecordedCliInstall, windowsBinary: string): Promise<Repoint> {
   const inWsl = await translate(run, distro, windowsBinary);
@@ -238,11 +238,13 @@ async function repointed(run: StepRunner, distro: string, install: RecordedCliIn
   if (unread !== undefined) {
     return unread;
   }
-  if (found.includes('other')) {
-    return { kind: 'elsewhere' };
-  }
+  // Ours are moved whatever the others name: the old program is about to go.
   const failure = await writePointers(run, distro, install.pointers.filter((_, at) => found[at] === 'ours'), inWsl);
-  return failure ?? { kind: 'written', record: { ...install, windowsBinary: inWsl } };
+  return failure ?? settled(install, inWsl, found);
+}
+
+function settled(install: RecordedCliInstall, inWsl: string, found: readonly PointerNow[]): Repoint {
+  return found.includes('other') ? { kind: 'elsewhere' } : { kind: 'written', record: { ...install, windowsBinary: inWsl } };
 }
 
 // ---------- Remove (E2.6) ----------

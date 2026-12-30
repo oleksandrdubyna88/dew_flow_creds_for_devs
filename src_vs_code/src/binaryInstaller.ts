@@ -25,7 +25,7 @@ import { latestRelease } from './githubReleases';
 import { wslChoicesFor } from './wslCliInstall';
 import { installLock } from './installLock';
 import { CredsPlaces, InstallRecord, RecordStore, assertMayTouch, pathChoices, removeCreds, tidyCreds, updateCreds } from './stableCreds';
-import { MARKER_FILE, Standing, stableFolder } from './stableInstall';
+import { MARKER_FILE, stableFolder } from './stableInstall';
 import { systemPathFor } from './systemPath';
 import { hasWslRecords } from './wslCliSetup';
 
@@ -307,7 +307,7 @@ export function performInstall(
   product: CredsProduct,
   rid: CredsRid,
   version: string,
-  agreed?: Standing,
+  agreed?: string,
 ): Promise<vscode.Uri> {
   return locked(host, async () => {
     const places = movedTo(host, product) === undefined ? undefined : placesFor(host, rid);
@@ -331,7 +331,7 @@ async function intoStorage(host: InstallHost, product: CredsProduct, rid: CredsR
   return replacedRunning;
 }
 
-async function intoStable(host: InstallHost, places: CredsPlaces, rid: CredsRid, version: string, agreed: Standing | undefined): Promise<boolean> {
+async function intoStable(host: InstallHost, places: CredsPlaces, rid: CredsRid, version: string, agreed: string | undefined): Promise<boolean> {
   await assertMayTouch(places, agreed); // before the download: a question is asked at once
   return download(host, CREDS_CLI, rid, version, (extracted) => updateCreds(places, extracted.fsPath, version, agreed));
 }
@@ -353,12 +353,24 @@ export async function tidyInstalled(storageDir: string, state: RecordStore, warn
   if (rid === undefined) {
     return;
   }
-  try {
+  const tidy = async (): Promise<void> => {
     await tidyStorage(path.join(storageDir, 'bin'), state, rid); // plain paths: a window-start cleanup asks nothing of the editor
     await tidyMoved(storageDir, state, rid);
+  };
+  try {
+    await whileNobodyInstalls(storageDir, state, tidy);
   } catch (error) {
     warn(`could not tidy the installed programs: ${describeError(error)}`);
   }
+}
+
+/**
+ * Another window holding the lock is installing, between its renames: it tidies after itself. With nothing recorded there is
+ * nothing to disturb, and no lock folder is made for it.
+ */
+function whileNobodyInstalls(storageDir: string, state: RecordedInstalls, tidy: () => Promise<void>): Promise<void> {
+  const recorded = [CREDS_MCP, CREDS_CLI].some((one) => recordedVersion(state, one) !== '');
+  return recorded ? installLock(storageDir).runOrSkip(tidy, () => undefined) : tidy();
 }
 
 const isMoved = (state: RecordedInstalls): boolean => recordOf(state, CREDS_CLI)?.location === 'stable';
@@ -379,12 +391,12 @@ async function tidyMoved(storageDir: string, state: RecordStore, rid: CredsRid):
     return;
   }
   const storageBinary = path.join(storageDir, 'bin', binaryNameFor(CREDS_CLI, rid));
-  // Tidying edits no PATH. Another window holding the lock is installing: it tidies after itself.
-  await installLock(storageDir).runOrSkip(() => tidyCreds({ state, folder, storageBinary, paths: systemPathFor(process.platform) }), () => undefined);
+  // Tidying edits no PATH.
+  await tidyCreds({ state, folder, storageBinary, paths: systemPathFor(process.platform) });
 }
 
 /** Take it away again, record included — a removal that left the record would read as installed. */
-export function removeInstall(host: InstallHost, product: CredsProduct, rid: CredsRid, agreed?: Standing): Promise<void> {
+export function removeInstall(host: InstallHost, product: CredsProduct, rid: CredsRid, agreed?: string): Promise<void> {
   return locked(host, async () => {
     const places = reachedStable(host, product, rid);
     return places === undefined ? removeFromStorage(host, product, rid) : removeCreds(places, agreed);

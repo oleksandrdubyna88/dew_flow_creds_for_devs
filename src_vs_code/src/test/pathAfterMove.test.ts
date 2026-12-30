@@ -49,16 +49,19 @@ test('the activation sweep keeps the folder appended to PATH, and still drops a 
   assert.deepEqual([dropped(2), dropped(1)], [[], ['PATH']]);
 });
 
-/** A distribution whose pointer holds `pointer`; answers what was written into it. */
-async function repoint(pointer: string): Promise<{ kind: string; written: string[] }> {
+/** A distribution whose pointers hold `held`; answers what was written into them. */
+async function repoint(...held: string[]): Promise<{ kind: string; written: string[] }> {
   const written: string[] = [];
-  const answers: Record<string, string> = { wslpath: '/mnt/c/new/creds.exe\n', cat: `${pointer}\n`, mktemp: '/home/u/.config/creds/windows-binary.aaaaaa\n' };
+  const pointers = held.map((_, at) => `/home/u/${at}/creds/windows-binary`);
+  const answers: Record<string, string> = { wslpath: '/mnt/c/new/creds.exe\n' };
   const run = (argv: readonly string[], _ms: number, input?: string): Promise<ProbeResult> => {
     const program = argv[argv.indexOf('-e') + 1];
     written.push(...(program === 'tee' ? [String(input)] : []));
-    return Promise.resolve({ kind: 'exited', code: 0, stdout: answers[program] ?? '', stderr: '' });
+    const cat = `${held[pointers.indexOf(argv[argv.length - 1])]}\n`;
+    const stdout = program === 'mktemp' ? argv[argv.length - 1].replace('XXXXXX', 'aaaaaa') : (answers[program] ?? cat);
+    return Promise.resolve({ kind: 'exited', code: 0, stdout, stderr: '' });
   };
-  const install = { linuxBinary: '/home/u/.local/bin/creds', pointers: ['/home/u/.config/creds/windows-binary'], windowsBinary: '/mnt/c/old/creds.exe' };
+  const install = { linuxBinary: '/home/u/.local/bin/creds', pointers, windowsBinary: '/mnt/c/old/creds.exe' };
   const outcome = await repointInDistro(run, 'Ubuntu', install, 'C:\\new\\creds.exe');
   return { kind: outcome.kind, written };
 }
@@ -66,6 +69,7 @@ async function repoint(pointer: string): Promise<{ kind: string; written: string
 test('a pointer is rewritten only while it names what this extension wrote', async () => {
   assert.deepEqual(await repoint('/mnt/c/old/creds.exe'), { kind: 'written', written: ['/mnt/c/new/creds.exe\n'] });
   assert.deepEqual(await repoint('/mnt/c/somebody/else/creds.exe'), { kind: 'elsewhere', written: [] });
+  assert.deepEqual(await repoint('/mnt/c/somebody/else/creds.exe', '/mnt/c/old/creds.exe'), { kind: 'elsewhere', written: ['/mnt/c/new/creds.exe\n'] });
 });
 
 test('a running relay is restarted when the Windows program moved, by whichever window moved it', (t) => {

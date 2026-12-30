@@ -24,20 +24,23 @@ function sameFile(left: string, right: string, platform: NodeJS.Platform): boole
 
 const RESTART = 'Open a new terminal to use it. For VS Code itself and its MCP clients, quit VS Code fully and open it again.';
 
-const shadowNote = (answer: PathAnswer): string => (answer.kind === 'shadowed' ? ` A new terminal runs another creds first: ${answer.by}` : '');
-
 /** Windows: the move is done and the entry is on the user `PATH`, added now or there already. */
 export function windowsMovedText(folder: string, added: boolean, answer: PathAnswer): string {
   if (answer.kind === 'offPath' || answer.kind === 'absent') {
     return `creds is in ${folder} now, but a new terminal does not find it there: check your user PATH.`;
   }
   const entry = added ? 'was added to your user PATH' : 'is on your user PATH';
-  return `creds is in ${folder} now, and that folder ${entry}. ${RESTART}${shadowNote(answer)}`;
+  return `creds is in ${folder} now, and that folder ${entry}${afterEntry(answer)}`;
 }
+
+const afterEntry = (answer: PathAnswer): string => (answer.kind === 'shadowed' ? `, but a new terminal runs another creds first: ${answer.by}` : `. ${RESTART}`);
 
 /** Linux and macOS, when the login shell finds a `creds`. */
 export function posixMovedText(answer: PathAnswer): string {
-  return `creds is in ~/.local/bin now, and your shell finds it there. ${RESTART}${shadowNote(answer)}`;
+  if (answer.kind === 'shadowed') {
+    return `creds is in ~/.local/bin now, but your shell runs another creds first: ${answer.by}. Put ~/.local/bin before it on your PATH.`;
+  }
+  return `creds is in ~/.local/bin now, and your shell finds it there. ${RESTART}`;
 }
 
 /** The line a person adds themselves: no profile is ever edited. */
@@ -68,11 +71,23 @@ export function shellAdvice(shell: string): ShellAdvice {
   return ADVICE[path.basename(shell)] ?? ADVICE.sh;
 }
 
-/** The question before touching a program that is not this installation's, and its yes. */
-export function consentQuestion(standing: Standing, folder: string): { text: string; yes: 'Replace it' | 'Take it over' } {
+/** A question before touching a program that is not this installation's, and its yes. */
+export interface Question {
+  readonly text: string;
+  readonly yes: string;
+}
+
+const claimed = (folder: string): string => `The creds in ${folder} belongs to another installation of CredsForDevs, or was changed since.`;
+
+export function consentQuestion(standing: Standing, folder: string): Question {
   return standing === 'foreign'
     ? { text: `There is already a creds in ${folder}, and CredsForDevs did not put it there.`, yes: 'Replace it' }
-    : { text: `The creds in ${folder} belongs to another installation of CredsForDevs, or was changed since.`, yes: 'Take it over' };
+    : { text: claimed(folder), yes: 'Take it over' };
+}
+
+/** Before *Remove creds* deletes a program that is not as this installation left it: the button says so. */
+export function removalQuestion(folder: string): Question {
+  return { text: `${claimed(folder)} Removing it takes it away from whoever put it there.`, yes: 'Take it over and remove it' };
 }
 
 /** The storage copy that stays, and what moves the distributions off it. */

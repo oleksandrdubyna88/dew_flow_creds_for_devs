@@ -40,6 +40,8 @@ export type Standing = 'free' | 'ours' | 'foreign' | 'claimed';
 export interface Found {
   readonly standing: Standing;
   readonly marker?: Marker;
+  /** Whose marker and which bytes were there: what a consent is given for, and checked against. */
+  readonly seen: string;
 }
 
 /** Raised instead of touching a program that is not this installation's, until the person has agreed to exactly that. */
@@ -47,14 +49,16 @@ export class NeedsConsent extends Error {
   constructor(
     readonly standing: 'foreign' | 'claimed',
     readonly folder: string,
+    readonly seen: string,
   ) {
     super(`the creds in ${folder} is not this installation's`);
   }
 }
 
-export function mayTouch(found: Found, folder: string, agreed: Standing | undefined): void {
-  if ((found.standing === 'foreign' || found.standing === 'claimed') && found.standing !== agreed) {
-    throw new NeedsConsent(found.standing, folder);
+/** `agreed` is the `seen` of the program the person was asked about: one that changed since is asked about again. */
+export function mayTouch(found: Found, folder: string, agreed: string | undefined): void {
+  if ((found.standing === 'foreign' || found.standing === 'claimed') && found.seen !== agreed) {
+    throw new NeedsConsent(found.standing, folder, found.seen);
   }
 }
 
@@ -62,7 +66,7 @@ export async function standingOf(folder: string, name: string, installId: string
   const text = await textOf(path.join(folder, MARKER_FILE));
   const binary = path.join(folder, name);
   if (text === undefined) {
-    return { standing: (await there(binary)) ? 'foreign' : 'free' };
+    return { standing: (await there(binary)) ? 'foreign' : 'free', seen: await seenOf(undefined, binary) };
   }
   return markedStanding(binary, markerFrom(text), installId);
 }
@@ -71,8 +75,10 @@ const writtenBy = (marker: Marker | undefined, installId: string | undefined): m
 
 async function markedStanding(binary: string, marker: Marker | undefined, installId: string | undefined): Promise<Found> {
   const ours = writtenBy(marker, installId) && (await unchanged(binary, marker));
-  return { standing: ours ? 'ours' : 'claimed', marker };
+  return { standing: ours ? 'ours' : 'claimed', marker, seen: await seenOf(marker, binary) };
 }
+
+const seenOf = async (marker: Marker | undefined, binary: string): Promise<string> => `${marker?.installId ?? ''}:${await sha256Of(binary).catch(() => '')}`;
 
 async function unchanged(binary: string, marker: Marker): Promise<boolean> {
   return !(await there(binary)) || (await sha256Of(binary).catch(() => '')) === marker.sha256;
@@ -132,9 +138,15 @@ interface Kept {
 
 const asideFor = (file: string): string => `${file}.old-${Date.now()}-replaced`;
 
+/** A name about to be written is freed first and then created: a link left under it is never written through. */
+async function freed(file: string): Promise<string> {
+  await fs.promises.rm(file, { force: true });
+  return file;
+}
+
 async function writeWhole(file: string, text: string): Promise<void> {
-  const draft = `${file}.writing`;
-  await fs.promises.writeFile(draft, text, 'utf8');
+  const draft = await freed(`${file}.writing`);
+  await fs.promises.writeFile(draft, text, { encoding: 'utf8', flag: 'wx' });
   await fs.promises.rename(draft, file);
 }
 
@@ -144,7 +156,7 @@ async function copyAside(file: string): Promise<Kept> {
     return { file };
   }
   const aside = asideFor(file);
-  await fs.promises.copyFile(file, aside);
+  await fs.promises.copyFile(file, aside, fs.constants.COPYFILE_EXCL);
   return { file, aside };
 }
 
@@ -194,7 +206,7 @@ export async function place(source: string, folder: string, name: string, claim:
     }
   };
   try {
-    await fs.promises.copyFile(source, staged);
+    await fs.promises.copyFile(source, await freed(staged), fs.constants.COPYFILE_EXCL);
     await fs.promises.chmod(staged, 0o755);
     const marker: Marker = { installedBy: INSTALLED_BY, ...claim, sha256: await sha256Of(staged), folderCreated: created || claim.folderCreated === true };
     const mark = (pathEntryAdded: boolean): Promise<void> => writeWhole(markerFile, `${JSON.stringify({ ...marker, pathEntryAdded })}\n`);

@@ -90,12 +90,20 @@ test('a move that fails after the PATH was written puts the replaced program, th
   const w = world(['/usr/x']);
   fs.mkdirSync(w.places.folder, { recursive: true });
   fs.writeFileSync(w.program, 'SOMEONES');
-  await assert.rejects(moveCreds(w.places), NeedsConsent, 'a program with no marker is not replaced unasked');
+  const asked = await moveCreds(w.places).then(() => '', (error: NeedsConsent) => error.seen);
+  assert.notEqual(asked, '', 'a program with no marker is not replaced unasked');
+  fs.writeFileSync(w.program, 'SOMEONES NEWER');
+  await assert.rejects(moveCreds(w.places, asked), NeedsConsent, 'a yes about one program is no yes about another');
+  fs.writeFileSync(w.program, 'SOMEONES');
   assert.deepEqual([fs.readFileSync(w.program, 'utf8'), w.entries], ['SOMEONES', ['/usr/x']]);
   const save = w.places.state.update;
   const update = (key: string, value: unknown): PromiseLike<void> =>
     (value as { location?: string }).location === 'stable' ? Promise.reject(new Error('the disk is full')) : save(key, value);
-  await assert.rejects(moveCreds({ ...w.places, state: { ...w.places.state, update } }, 'foreign'), /the disk is full/);
+  // Another writer adds the entry between the look and the write: the failed move must not take it back.
+  const add: SystemPath['add'] = (folder) => (w.entries.push(folder), Promise.resolve('present'));
+  await assert.rejects(moveCreds({ ...w.places, paths: { ...w.places.paths, add }, state: { ...w.places.state, update } }, asked), /the disk is full/);
+  assert.deepEqual(w.entries.splice(1), [w.places.folder], 'an entry somebody else added stays');
+  await assert.rejects(moveCreds({ ...w.places, state: { ...w.places.state, update } }, asked), /the disk is full/);
   assert.deepEqual(fs.readdirSync(w.places.folder), ['creds']);
   assert.equal(fs.readFileSync(w.program, 'utf8'), 'SOMEONES');
   assert.deepEqual([w.entries, record(w).location, fs.readFileSync(w.places.storageBinary, 'utf8')], [['/usr/x'], undefined, 'NEW']);
@@ -122,14 +130,22 @@ test('another installation’s program, and a changed one, wait for consent; a f
   const first = world();
   await moveCreds(first.places);
   const second = world(first.entries, first.places);
-  await assert.rejects(moveCreds(second.places), (error: NeedsConsent) => error.standing === 'claimed');
-  await moveCreds(second.places, 'claimed');
+  let asked = '';
+  await assert.rejects(moveCreds(second.places), (error: NeedsConsent) => ((asked = error.seen), error.standing === 'claimed'));
+  await moveCreds(second.places, asked);
   assert.equal(second.marker().pathEntryAdded, false, 'the entry was there before this installation came');
-  await assert.rejects(removeCreds(first.places), NeedsConsent);
+  let former = '';
+  await assert.rejects(removeCreds(first.places), (error: NeedsConsent) => ((former = error.seen), true));
   assert.deepEqual([fs.existsSync(first.program), first.entries.length, record(first).location], [true, 1, 'stable']);
   fs.writeFileSync(second.program, 'CHANGED SINCE');
   await assert.rejects(removeCreds(second.places), NeedsConsent);
   assert.equal(fs.readFileSync(second.program, 'utf8'), 'CHANGED SINCE');
+  // As if the other installation had added the entry itself: its claim is not the former owner's to use.
+  fs.writeFileSync(path.join(second.places.folder, MARKER_FILE), JSON.stringify({ ...second.marker(), pathEntryAdded: true }));
+  // The former owner says yes after the program changed: asked again; then the program goes, the other's claim on PATH does not.
+  await assert.rejects(removeCreds(first.places, former), (error: NeedsConsent) => ((former = error.seen), true));
+  await removeCreds(first.places, former);
+  assert.deepEqual([fs.existsSync(first.program), first.entries], [false, [first.places.folder]]);
 });
 
 test('Remove leaves a PATH entry that was there before the move', async () => {

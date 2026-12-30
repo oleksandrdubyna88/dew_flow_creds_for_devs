@@ -3,7 +3,8 @@
 import { InstallHost, locked } from './binaryInstaller';
 import { addToPath, announceInstalled, consented, removeCredsInstall } from './addToPath';
 import { ADD_TO_PATH_CHOICE } from './stableCreds';
-import { NeedsConsent, Standing } from './stableInstall';
+import { NeedsConsent } from './stableInstall';
+import { consentQuestion } from './pathAnswer';
 import { system32Tool } from './programLookup';
 import { CredsProduct } from './credsInstall';
 import { CredsRid } from './credsInstall';
@@ -34,7 +35,7 @@ export async function runInstall(
   product: CredsProduct,
   rid: CredsRid,
   version: string,
-  agreed?: Standing,
+  agreed?: string,
 ): Promise<void> {
   if (version === '') {
     return;
@@ -54,7 +55,7 @@ export async function runInstall(
     await offerMcpClientConfig(target.fsPath, { storageDir: host.storage.fsPath, state: host.state });
   } catch (error) {
     if (error instanceof NeedsConsent) {
-      return consented(error, (standing) => runInstall(host, product, rid, version, standing), () =>
+      return consented(consentQuestion(error.standing, error.folder), () => runInstall(host, product, rid, version, error.seen), () =>
         Promise.resolve(void vscode.window.showInformationMessage('Nothing was changed.')),
       );
     }
