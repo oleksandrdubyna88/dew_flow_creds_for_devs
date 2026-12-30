@@ -240,7 +240,11 @@ internal static class Program
                 continue; // a note left by a window that has since closed
             }
 
-            var reply = await client.PostAliasAsync(port, aliasRoute, body);
+            // Lost here is not "try the next window": this one may have run it.
+            if (await SentAsync(() => client.PostAliasAsync(port, aliasRoute, body)) is not { } reply)
+            {
+                return contract.Exit("brokerFailure");
+            }
             if (reply.Status == 404)
             {
                 continue; // this window does not serve that name; try the next
@@ -260,14 +264,8 @@ internal static class Program
         string wireVerb,
         BrokerContract contract)
     {
-        BrokerReply reply;
-        try
+        if (await SentAsync(send) is not { } reply)
         {
-            reply = await send();
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
-        {
-            Note($"lost the connection to VS Code ({e.Message}) — the action may or may not have run.");
             return contract.Exit("brokerFailure");
         }
 
@@ -275,6 +273,22 @@ internal static class Program
             ? Report(OutcomeReader.Interpret(wireVerb, reply.Body, contract))
             : ReportError(reply.Body, contract);
     }
+
+    /// <summary>The window's answer, or <c>null</c> once the person was told that the connection was lost: the window closed or reloaded.</summary>
+    private static async Task<BrokerReply?> SentAsync(Func<Task<BrokerReply>> send)
+    {
+        try
+        {
+            return await send();
+        }
+        catch (Exception e) when (LostConnection(e))
+        {
+            Note($"lost the connection to VS Code ({e.Message}) — the action may or may not have run.");
+            return null;
+        }
+    }
+
+    private static bool LostConnection(Exception e) => e is HttpRequestException or TaskCanceledException;
 
     /// <summary>
     /// The alias body: the name, the verb's one payload field, and the caller label — nothing else.
@@ -408,8 +422,16 @@ internal static class Program
             {
                 continue;
             }
+            BrokerReply reply;
+            try
+            {
+                reply = await client.GetAsync(port, contract.ReadRoute("aliases", "/v1/aliases"));
+            }
+            catch (Exception e) when (LostConnection(e))
+            {
+                continue; // it closed since the probe
+            }
             reached += 1;
-            var reply = await client.GetAsync(port, contract.ReadRoute("aliases", "/v1/aliases"));
             if (reply.Status != 200)
             {
                 continue;
