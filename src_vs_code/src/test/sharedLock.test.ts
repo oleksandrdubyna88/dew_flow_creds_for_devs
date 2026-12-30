@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { encryptJson, encryptJsonWrapped } from '../cryptoUtils';
-import { OPEN_RECORD_KEY, formatRecord, parseRecord, recentEnough } from '../lockRecord';
+import { OPEN_RECORD_KEY, formatRecord, parseRecord, recentEnough, stricterMinutes } from '../lockRecord';
 import { ASK_PREFIX, BOX_PREFIX, accountHash, openBox, sealFor } from '../keyPassing';
 import { wrapWithPin, wrapWithRecoveryCode } from '../keyWrap';
 import { generateRecoveryCode } from '../recoveryCode';
@@ -104,8 +104,7 @@ test('a lock while an old vault is upgraded keeps no key, and one while a PIN is
 test('what proves nobody opens its own window only, and using that window opens no other', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
   for (const [road, unlock] of [
-    ['a file the person chose', (w: Window) => w.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, { interactive: true })],
-    ['the PIN of an old vault', (w: Window) => w.keys.unlock(ACCOUNT, legacy(), OWN)],
+    ['a new PIN where no account has a vault', (w: Window) => { w.keys.noVaultAnywhere = () => Promise.resolve(true); return w.keys.unlock(ACCOUNT, undefined, OWN); }],
     ['no vault at all', async (w: Window) => w.keys.unlockWithNothingToCheck()],
   ] as const) {
     const pc = computer(t);
@@ -133,8 +132,9 @@ test('the rule: which last use keeps the vaults open', () => {
   for (const [usedAt, minutes, open, why] of table) {
     assert.equal(recentEnough(usedAt, now, minutes), open, why);
   }
-  assert.deepEqual(parseRecord(formatRecord({ stamp: '7:8:id', usedAt: 5 })), { stamp: '7:8:id', usedAt: 5 });
-  for (const bad of [undefined, '', '1 a', '2 a 5', '1 a b 5', '1 a 5 ', '1 a -5', '1 a 1e9']) {
+  assert.deepEqual(parseRecord(formatRecord({ stamp: '7:8:id', usedAt: 5, minutes: 0.5 })), { stamp: '7:8:id', usedAt: 5, minutes: 1 });
+  assert.deepEqual([stricterMinutes(60, 720), stricterMinutes(720, 0), stricterMinutes(0, 60), stricterMinutes(0, -1)], [60, 720, 60, 0]);
+  for (const bad of [undefined, '', '1 a', '1 a 5', '2 a 5 60', '1 a b 5 60', '1 a 5 60 ', '1 a -5 60', '1 a 5 -60', '1 a 1e9 60']) {
     assert.equal(parseRecord(bad), undefined, String(bad));
   }
 });
@@ -457,7 +457,7 @@ function rule(stamp: () => string, record: string): { lock: SharedLock; heard: s
 
 test('a lock between the two looks at the stamp is not told as an unlock', async () => {
   const reads = ['S1', 'S1', 'S2'];
-  const { lock, heard, state } = rule(() => reads.shift() ?? 'S2', formatRecord({ stamp: 'S1', usedAt: Date.now() }));
+  const { lock, heard, state } = rule(() => reads.shift() ?? 'S2', formatRecord({ stamp: 'S1', usedAt: Date.now(), minutes: 720 }));
   await lock.start();
   assert.equal(state.isLocked(), true);
   assert.deepEqual(heard.filter((one) => one === 'opened'), []);
@@ -471,7 +471,7 @@ test('a window locked while its stamp could not be read stays locked when the sa
     }
     return 'S1';
   };
-  const { lock, state } = rule(read, formatRecord({ stamp: 'S1', usedAt: Date.now() }));
+  const { lock, state } = rule(read, formatRecord({ stamp: 'S1', usedAt: Date.now(), minutes: 720 }));
   await lock.start();
   assert.equal(state.isLocked(), false, 'the fixture: open under S1');
   readable = false;
@@ -479,4 +479,45 @@ test('a window locked while its stamp could not be read stays locked when the sa
   readable = true;
   await lock.recordChanged();
   assert.equal(state.isLocked(), true);
+});
+
+test('auto-lock turned off while VS Code was closed revives no old record', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { A, B } = await twoOpen(pc);
+  A.close();
+  B.close();
+  t.mock.timers.tick(722 * MINUTE);
+  pc.idleMinutes = 0;
+  assert.equal((await pc.open()).keys.isLocked(), true);
+});
+
+test('a PIN that nothing checks opens no locked window', async (t) => {
+  const pc = computer(t);
+  const wrong = await pc.open(types('made-up-1'));
+  const PIN_KEY = 'credSshManager.syncPin.' + ACCOUNT.accountId;
+
+  assert.equal(await wrong.keys.unlock(ACCOUNT, undefined, OWN), undefined, 'no file, and another account may have a vault');
+  assert.equal(wrong.asked(), 0);
+  let looks = 0;
+  wrong.keys.noVaultAnywhere = () => Promise.resolve((looks += 1) === 1);
+  assert.equal(await wrong.keys.unlock(ACCOUNT, undefined, OWN), undefined, 'a vault appeared while the PIN was typed');
+  await assert.rejects(wrong.keys.unlock(ACCOUNT, legacy(), OWN));
+  await assert.rejects(wrong.keys.unlock(ACCOUNT, 'not a vault', OWN));
+  assert.equal(wrong.keys.isLocked(), true);
+
+  const right = await pc.open(types(PIN));
+  assert.ok(await right.keys.unlock(ACCOUNT, legacy(), OWN));
+  await settled();
+  assert.deepEqual([right.keys.isLocked(), wrong.keys.isLocked()], [false, false], 'the PIN that opens the old vault proves as much as any');
+  assert.equal(pc.stored.has(PIN_KEY), false);
+});
+
+test('a file the person chose gives its key, and leaves a locked window locked, without its key and PIN', async (t) => {
+  const pc = computer(t);
+  const A = await pc.open(types(PIN));
+  for (const file of [vaultWithTwoWraps().content, legacy()]) {
+    assert.ok(await A.keys.unlock(ACCOUNT, file, { interactive: true }));
+    assert.deepEqual([A.keys.isLocked(), A.cache.size, pc.stored.size], [true, 0, 0]);
+  }
 });

@@ -30,10 +30,16 @@ export interface UnlockOptions {
   readonly ownVault?: boolean;
 }
 
-/** One unlock under way: the ticket it took before it asked anybody, and whether a person proved who they are. */
+/**
+ * One unlock under way: the ticket it took before it asked anybody, and what it may open. `all`: a person's PIN, key or code opened the
+ * account's own vault. `here`: there is no vault anywhere that anybody could be checked against. `nothing`: the caller gets its key, and
+ * a locked window stays locked.
+ */
 export interface Attempt {
   readonly ticket: Ticket;
-  proven: boolean;
+  opens: 'nothing' | 'here' | 'all';
+  /** Whether this window may keep the key and save the PIN: not those of a file somebody chose while the window was locked. */
+  readonly keeps: boolean;
 }
 
 /** Which unlock opened the window: this window's person, or another window's unlock that this one followed. */
@@ -164,7 +170,8 @@ export abstract class VaultLock {
    */
   protected noteOpened(wipe: () => void, options: UnlockOptions, attempt: Attempt): void {
     if (options.interactive) {
-      this.openOrWipe(wipe, options, attempt);
+      // A file somebody chose says nothing about who is there, whatever opened it.
+      this.openOrWipe(wipe, options.ownVault === true ? attempt : { ...attempt, opens: 'nothing' });
     } else {
       this.standOrWipe(wipe, attempt.ticket);
       this.lockState.noteBackgroundUnlock(Date.now());
@@ -179,31 +186,25 @@ export abstract class VaultLock {
     }
   }
 
-  protected openOrWipe(wipe: () => void, options: UnlockOptions, attempt: Attempt): void {
+  protected openOrWipe(wipe: () => void, attempt: Attempt): void {
     try {
-      this.settle(options, attempt);
+      this.settle(attempt);
     } catch (error) {
       wipe();
       throw error;
     }
   }
 
-  private settle(options: UnlockOptions, attempt: Attempt): void {
-    if (attempt.proven) {
-      this.openWindow(attempt.ticket, options.ownVault === true);
-    } else if (this.isLocked()) {
-      this.openWindow(attempt.ticket, false);
-    } else {
+  private settle({ ticket, opens }: Attempt): void {
+    if (opens === 'all') {
+      this.shared.opened(ticket, true);
+    } else if (!this.isLocked()) {
       this.noteUserActivity(); // the vault was open: this is a use of it, not an unlock
-    }
-  }
-
-  /** Open this window; the others too when `proven`. */
-  protected openWindow(ticket: Ticket, proven: boolean): void {
-    const was = this.isLocked();
-    this.shared.opened(ticket, proven);
-    if (was && !proven) {
+    } else if (opens === 'here') {
+      this.shared.opened(ticket, false);
       this.place.tell('opened-alone', '');
+    } else {
+      this.shared.requireStanding(ticket); // nothing was proved, so the window stays locked; a lock that came meanwhile wins here too
     }
   }
 

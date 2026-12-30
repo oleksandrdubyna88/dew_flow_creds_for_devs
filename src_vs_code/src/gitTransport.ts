@@ -198,7 +198,10 @@ export class GitTransport implements VaultTransport {
     await this.sync();
     try {
       return fs.readFileSync(path.join(this.dir, fileName), 'utf8');
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error; // it is there and could not be read: not the same as none
+      }
       return undefined; // nothing stored for this account yet
     }
   }

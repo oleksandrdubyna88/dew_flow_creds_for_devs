@@ -1,6 +1,6 @@
 import { describeError } from './describeError';
 import { LockState } from './lockState';
-import { OPEN_RECORD_KEY, OpenRecord, RECORD_LAG_MS, formatRecord, parseRecord, recentEnough } from './lockRecord';
+import { OPEN_RECORD_KEY, OpenRecord, RECORD_LAG_MS, formatRecord, parseRecord, recentEnough, stricterMinutes } from './lockRecord';
 
 /**
  * One lock for every VS Code window of this computer (#464).
@@ -250,8 +250,9 @@ export class SharedLock {
     }
     try {
       const usedAt = this.ports.now();
-      await this.inTime(this.ports.secrets.store(OPEN_RECORD_KEY, formatRecord({ stamp, usedAt })));
-      this.join({ stamp, usedAt });
+      const record = { stamp, usedAt, minutes: this.ports.idleMinutes() };
+      await this.inTime(this.ports.secrets.store(OPEN_RECORD_KEY, formatRecord(record)));
+      this.join(record);
     } catch (error) {
       this.events.othersNotOpened(describeError(error));
     }
@@ -324,7 +325,8 @@ export class SharedLock {
   }
 
   private holds(record: OpenRecord): boolean {
-    return record.stamp === this.stampNow() && record.stamp !== this.refused && recentEnough(record.usedAt, this.ports.now(), this.ports.idleMinutes());
+    const minutes = stricterMinutes(record.minutes, this.ports.idleMinutes());
+    return record.stamp === this.stampNow() && record.stamp !== this.refused && recentEnough(record.usedAt, this.ports.now(), minutes);
   }
 
   /** The record, when it names the stamp on disk; its age is not judged here. */
@@ -368,7 +370,7 @@ export class SharedLock {
     const record = parseRecord(await this.ports.secrets.get(OPEN_RECORD_KEY));
     // Only over a record that names the stamp this window keeps in memory: a use never makes a record.
     if (record !== undefined && record.stamp === this.sharedUnder()) {
-      await this.ports.secrets.store(OPEN_RECORD_KEY, formatRecord({ stamp: record.stamp, usedAt: Math.max(usedAt, record.usedAt) }));
+      await this.ports.secrets.store(OPEN_RECORD_KEY, formatRecord({ stamp: record.stamp, usedAt: Math.max(usedAt, record.usedAt), minutes: this.ports.idleMinutes() }));
     }
   }
 

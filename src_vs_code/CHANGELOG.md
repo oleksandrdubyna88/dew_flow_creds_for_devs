@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (12 hours by default), VS Code starts locked.
 - **The first click after the auto-lock time locks the vaults.** Until now it counted as use and kept them open.
 - **Every window that follows says so** in a message, so you find the reason in each window you come to.
-- **What opens its own window only:** a backup file you chose, an account that has no vault yet, and the PIN of a vault in the old format.
+- **Only a vault opens the lock.** While no account here has a vault yet, an unlock opens its own window only. A backup file you choose is
+  read with its PIN or key, but the lock stays.
+- **A vault file that cannot be read is an error, not "no vault yet".** This is for a synced folder and a git repository: a sync could
+  otherwise write a new vault over one it could not read.
 - **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
   an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
 

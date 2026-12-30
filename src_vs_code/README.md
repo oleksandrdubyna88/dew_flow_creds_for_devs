@@ -1038,8 +1038,9 @@ A vault can be opened by **several security keys plus the PIN**, in the
   a security key or the recovery code opens them all, without another touch while one of them
   still holds the key. Using one window counts as using all of them. If you come back after the
   auto-lock time, the first click locks the vaults instead of waking them up.
-  - **Opens its own window only:** a backup file you chose, an account that has no vault yet,
-    and the PIN of a vault in the old format.
+  - **While no account here has a vault yet**, there is nothing to check a PIN against: an unlock
+    opens its own window only. As soon as one has a vault, that vault opens the lock.
+  - **A backup file you choose** is read with its PIN or key, but opens no lock.
   - **Never passed between windows:** the key of a vault bound to an organisation's server. Each
     window asks for its own touch there.
   - **A window that still runs an older version** does not follow this. Reload every window after

@@ -25,8 +25,11 @@ export interface VaultTransport {
    */
   readonly embedsShares: boolean;
 
-  /** Raw vault file content, or undefined when it does not exist yet. */
+  /** Raw vault file content, or undefined when it does not exist yet. A file that is there and cannot be read throws. */
   readVault(account: StoredAccount): Promise<string | undefined>;
+
+  /** Whether the location itself can be reached, where `readVault` cannot tell a missing file from a missing location. */
+  reachable?(): Promise<boolean>;
 
   /**
    * Store the vault. `pendingShares` are the plaintext share items that must

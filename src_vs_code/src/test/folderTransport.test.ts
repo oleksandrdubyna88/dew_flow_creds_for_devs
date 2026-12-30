@@ -50,6 +50,8 @@ interface World {
   mod: Folder;
   files: Map<string, string>;
   reads: number;
+  /** The code of the error a missing file is answered with; not found by default. */
+  readFails?: string;
   /** Called after each write; lets a test simulate the owner's sync rewriting the file. */
   onWrite?: (files: Map<string, string>) => void;
 }
@@ -71,7 +73,7 @@ function world(files: Record<string, string> = {}): World {
           w.reads += 1;
           const content = w.files.get(nameOf(uri));
           return content === undefined
-            ? Promise.reject(new Error('ENOENT'))
+            ? Promise.reject(Object.assign(new Error('not found'), { code: w.readFails ?? 'FileNotFound' }))
             : Promise.resolve(Buffer.from(content, 'utf8'));
         },
         writeFile: (uri: { fsPath: string }, data: Uint8Array): Promise<void> => {
@@ -155,4 +157,12 @@ test('a file that keeps changing gives up loudly, naming the recipient', async (
     () => t.appendShares(ME, { account: PEER, fileName: name } as never, [item('s1')]),
     /peer@corp\.com/,
   );
+});
+
+test('a vault that cannot be read is not taken for no vault: the next write would replace it', async () => {
+  const w = world();
+  const t = transport(w);
+  assert.equal(await t.readVault(PEER), undefined, 'not created yet');
+  w.readFails = 'NoPermissions';
+  await assert.rejects(() => t.readVault(PEER));
 });

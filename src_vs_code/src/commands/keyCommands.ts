@@ -27,7 +27,7 @@ import { showRecoveryCodeView } from '../recoveryCodeView';
 import { isRecoveryCodeError } from '../recoveryCode';
 import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
-import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, unlockWithNoVault } from '../noVaultUnlock';
+import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, noVaultAnswer, unlockWithNoVault } from '../noVaultUnlock';
 import { nasPathFor } from '../nasPaths';
 import { repaintOnFollowedUnlock, repaintOnLock } from '../lockNow';
 export interface KeyCommandsHost {
@@ -48,6 +48,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
   // The emitter is disposed with `vaultKeys` (extension.ts pushes it to the subscriptions), and its listeners with it.
   repaintOnLock(vaultKeys, refreshReadiness, log);
   repaintOnFollowedUnlock(vaultKeys, refreshReadiness, log);
+  vaultKeys.noVaultAnywhere = async (account) => noVaultAnswer(await noVaultHost(host, account).facts()).kind === 'confirm';
 
   register('credSshManager.addSecurityKey', async (target) => {
     const account = await accountFromTargetOrPick(target, storage, 'Add a security key to…');
@@ -453,7 +454,10 @@ async function vaultSeen(transports: TransportFactory, account: StoredAccount): 
     return 'absent';
   }
   try {
-    return (await transport.readVault(account)) === undefined ? 'absent' : 'present';
+    if ((await transport.readVault(account)) !== undefined) {
+      return 'present';
+    }
+    return (await transport.reachable?.()) === false ? 'unknown' : 'absent';
   } catch {
     return 'unknown';
   }

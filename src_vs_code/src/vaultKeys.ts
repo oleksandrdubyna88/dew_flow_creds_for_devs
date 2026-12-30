@@ -260,8 +260,8 @@ export class VaultKeys extends VaultLock {
     if (wrap === undefined) {
       return 'no-recovery-code';
     }
-    const key = this.remember(account, unwrapWithRecoveryCode(wrap, parsed.secret), wraps, vaultContent, ticket);
-    this.openOrWipe(() => this.forgetOpened(account, key), { interactive: true, ownVault: true }, { ticket, proven: true });
+    const key = this.remember(account, unwrapWithRecoveryCode(wrap, parsed.secret), wraps, vaultContent, { ticket, keeps: true });
+    this.openOrWipe(() => this.forgetOpened(account, key), { ticket, opens: 'all', keeps: true });
     return key;
   }
 
@@ -292,7 +292,8 @@ export class VaultKeys extends VaultLock {
     vaultContent: string | undefined,
     options: UnlockOptions,
   ): Promise<VaultKey | undefined> {
-    const attempt: Attempt = { ticket: this.shared.ticket(options.interactive), proven: false };
+    const ticket = this.shared.ticket(options.interactive);
+    const attempt: Attempt = { ticket, opens: 'nothing', keeps: options.ownVault === true || !this.lockState.isLocked() };
     try {
       const key = await this.unlockInner(account, vaultContent, options, attempt);
       if (key !== undefined) {
@@ -354,6 +355,43 @@ export class VaultKeys extends VaultLock {
     this.shared.opened(this.shared.ticket(true), false); // this window alone: nobody proved anything
   }
 
+  /**
+   * Whether this window has no vault at all that a person could be checked against: no account has one, and every sync location could be
+   * read (`noVaultUnlock.ts`). Asked while locked. Not wired is no.
+   */
+  noVaultAnywhere: ((account: StoredAccount) => Promise<boolean>) | undefined;
+
+  private async mayAskPin(account: StoredAccount, vaultContent: string | undefined): Promise<boolean> {
+    return vaultContent !== undefined || this.nothingToCheck(account);
+  }
+
+  private async nothingToCheck(account: StoredAccount): Promise<boolean> {
+    return (await this.noVaultAnywhere?.(account)) === true;
+  }
+
+  /**
+   * The key of a file that only a PIN opens, or of no file yet, for a LOCKED window (#464). Such a key is made from whatever was typed, so
+   * the PIN is tried on the file first; with no file a PIN is asked only where there is nothing to check anywhere.
+   */
+  private async checkedPinKey(account: StoredAccount, vaultContent: string | undefined, attempt: Attempt): Promise<VaultKey | undefined> {
+    if (!(await this.mayAskPin(account, vaultContent))) {
+      return undefined;
+    }
+    const key = pinOnlyKey(account, await this.promptPin(account, 'Unlock vault'));
+    return key !== undefined && (await this.fits(account, vaultContent, key, attempt)) ? key : undefined;
+  }
+
+  /** Throws for a wrong PIN. With no file it looks again: a vault can appear while the PIN is typed. */
+  private async fits(account: StoredAccount, vaultContent: string | undefined, key: VaultKey, attempt: Attempt): Promise<boolean> {
+    if (vaultContent === undefined) {
+      attempt.opens = 'here';
+      return this.nothingToCheck(account);
+    }
+    await this.decrypt(vaultContent, key);
+    attempt.opens = 'all';
+    return true;
+  }
+
   // eslint-disable-next-line complexity, max-lines-per-function
   private async unlockInner(
     account: StoredAccount,
@@ -379,13 +417,9 @@ export class VaultKeys extends VaultLock {
 
     if (version === 1) {
       // A v1 vault has no security-key wrap to touch, so presence means typing the PIN.
-      const pin = this.lockState.requiresPresence()
-        ? await this.promptPin(account, 'Unlock vault')
-        : await this.resolvePin(account, options.interactive, ticket);
-      if (pin === undefined) {
-        return undefined;
-      }
-      return { version: 1, passphrase: account.accountId + pin, pin };
+      return this.lockState.requiresPresence()
+        ? this.checkedPinKey(account, vaultContent, attempt)
+        : pinOnlyKey(account, await this.resolvePin(account, options.interactive, ticket));
     }
 
     // Unlocking a LOCKED vault has to cost a gesture. Everything below that opens it
@@ -422,7 +456,7 @@ export class VaultKeys extends VaultLock {
     if (!needsGesture && storedPin === undefined) {
       const passed = await this.passedKey(account, wraps, vaultContent!);
       if (passed !== undefined) {
-        return this.remember(account, passed, wraps, vaultContent!, ticket); // which zeroes it when a lock came
+        return this.remember(account, passed, wraps, vaultContent!, attempt); // which zeroes it when a lock came
       }
       this.shared.requireStanding(ticket);
     }
@@ -462,7 +496,7 @@ export class VaultKeys extends VaultLock {
           storedPin!,
           await this.loginKeyFor(account, wraps),
         );
-        return this.remember(account, master, wraps, vaultContent!, ticket);
+        return this.remember(account, master, wraps, vaultContent!, attempt);
       } catch (error) {
         if (error instanceof LockArrivedError) {
           throw error; // not a wrong PIN: a lock came, and nothing is asked again
@@ -518,8 +552,8 @@ export class VaultKeys extends VaultLock {
     if (way === 'key') {
       const { result, used } = await this.assertKey(account, wraps);
       const master = unwrapWithPrf(used, result.secret, await this.loginKeyFor(account, wraps));
-      const vaultKey = this.remember(account, master, wraps, vaultContent!, ticket);
-      attempt.proven = true;
+      const vaultKey = this.remember(account, master, wraps, vaultContent!, attempt);
+      attempt.opens = 'all';
       if (isLegacyKeyWrap(used)) {
         // Opened by a credential bound to the bare `localhost` (pre-0.81). Said, not done: the
         // re-registration rewrites the envelope, and this unlock's caller may be about to as well.
@@ -539,12 +573,14 @@ export class VaultKeys extends VaultLock {
       // The key is verified BEFORE the PIN is persisted: a refusal must leave nothing behind, and
       // `savePin` writes to SecretStorage. Raised by the review gate against the first version,
       // which saved first and threw second.
-      const verified = this.remember(account, master, wraps, vaultContent!, ticket);
-      attempt.proven = true;
-      await this.savePinUnder(account, pin, ticket).catch((error: unknown) => {
-        this.forgetOpened(account, verified);
-        throw error;
-      });
+      const verified = this.remember(account, master, wraps, vaultContent!, attempt);
+      attempt.opens = 'all';
+      if (attempt.keeps) {
+        await this.savePinUnder(account, pin, ticket).catch((error: unknown) => {
+          this.forgetOpened(account, verified);
+          throw error;
+        });
+      }
       return verified;
     }
     return undefined;
@@ -666,7 +702,7 @@ export class VaultKeys extends VaultLock {
     masterKey: Buffer,
     wraps: KeyWrap[],
     vaultContent: string,
-    ticket: Ticket,
+    { ticket, keeps }: Pick<Attempt, 'ticket' | 'keeps'>,
   ): VaultKey {
     try {
       this.requireStillAllowed(account, ticket);
@@ -677,6 +713,9 @@ export class VaultKeys extends VaultLock {
       throw error;
     }
     const key: VaultKey = { version: 2, masterKey, wraps };
+    if (!keeps) {
+      return key;
+    }
     this.noteBoundFile(account, wraps);
     this.cache.set(account.accountId, key);
     // Cache the original; hand back a detached copy, so a later lock() wiping the cached
@@ -712,6 +751,11 @@ export class VaultKeys extends VaultLock {
     await this.savePinUnder(account, entered, ticket);
     return entered;
   }
+}
+
+/** The key of a vault that only a PIN opens. */
+function pinOnlyKey(account: StoredAccount, pin: string | undefined): VaultKey | undefined {
+  return pin === undefined ? undefined : { version: 1, passphrase: account.accountId + pin, pin };
 }
 
 /** A copy of a vault key that may be passed to another window: never the key of a vault bound to an organisation's server (#464). */
