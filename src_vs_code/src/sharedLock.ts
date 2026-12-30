@@ -112,11 +112,11 @@ export class SharedLock {
 
   /** Lock every window. This one is locked whatever happens to the stamp. */
   lock(): void {
-    const before = this.mark();
+    const before = this.stampNow() ?? this.under;
     this.shut();
     const failed = this.published();
     this.events.closed({ by: 'here' });
-    this.unsaid('stamp' in before ? before.stamp : undefined, failed);
+    this.unsaid(before, failed);
   }
 
   /** The stamp could not be changed, so nothing told the other windows: the record goes, and it opens this window no more. */
@@ -316,7 +316,9 @@ export class SharedLock {
     this.under = record.stamp;
     this.state.noteUnlocked(record.usedAt);
     this.join(record);
-    this.events.opened(true);
+    if (!this.state.isLocked()) {
+      this.events.opened(true); // not when a lock came between the two looks at the stamp
+    }
     return true;
   }
 

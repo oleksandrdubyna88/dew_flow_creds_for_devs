@@ -350,7 +350,7 @@ export class SyncManager implements vscode.Disposable {
     );
     this.interval = setInterval(() => void this.syncAll(BACKGROUND), minutes * 60_000);
     // Initial pull on startup / enable, once this window knows whether the vaults are open (#464): before that it would report a lock.
-    void Promise.resolve(this.lockKnown).then(() => this.syncAll(BACKGROUND));
+    void Promise.resolve().then(() => this.lockKnown).then(() => this.syncAll(BACKGROUND));
   }
 
   private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {

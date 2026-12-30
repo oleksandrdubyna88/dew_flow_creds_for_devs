@@ -88,7 +88,9 @@ async function order(editor, name, op) {
   fs.writeFileSync(`${file}.part`, JSON.stringify({ id, op }));
   fs.renameSync(`${file}.part`, file);
   await until(() => fs.existsSync(answer), `window ${name} did not answer to ${op}`, ANSWER_MS);
-  return JSON.parse(fs.readFileSync(answer, 'utf8'));
+  const said = JSON.parse(fs.readFileSync(answer, 'utf8'));
+  assert.equal(said.error, undefined, `window ${name} failed to ${op}`);
+  return said;
 }
 
 const say = (line) => console.log(`  ok   ${line}`);
@@ -103,7 +105,8 @@ async function scenario(editor, master) {
   await opens(B, 'an unlock in A did not open B');
   say('an unlock in one window opens the other');
 
-  await A('forgetPin'); // so that B has no way to the key but A
+  await A('forgetPin'); // so that B has no way to the key but A, once it has heard that the PIN is gone
+  await until(async () => (await B('hasPin')).value === false, 'B still has the PIN', FOLLOW_MS);
   const passed = await B('quiet');
   assert.deepEqual([passed.value, passed.asked], [master, 0], 'B did not get the key from A without asking');
   say('the other window gets the key, and nobody is asked');
@@ -138,6 +141,7 @@ async function main(scope) {
     return 64;
   }
   const editor = await editorOf(scope);
+  scope.after(() => stopEditor(editor.userData)); // on every way out, a signal too, and before the folders go
   try {
     await scenario(editor, writeVault(editor.orders));
     console.log('two real windows: passed');
@@ -146,8 +150,6 @@ async function main(scope) {
     console.error(`two real windows: FAILED: ${reason instanceof Error ? reason.message : String(reason)}`);
     for (const name of fs.readdirSync(editor.orders).filter((one) => one.endsWith('.log'))) console.error(`--- ${name}\n${fs.readFileSync(join(editor.orders, name), 'utf8')}`);
     return 1;
-  } finally {
-    stopEditor(editor.userData);
   }
 }
 

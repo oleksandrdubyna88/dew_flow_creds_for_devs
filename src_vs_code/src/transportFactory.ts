@@ -14,6 +14,7 @@ import { OrgBackupClient } from './orgBackupClient';
 import { OrgMembersClient } from './orgMembersClient';
 import { OrgLoginKeyClient } from './orgLoginKeyClient';
 import { OrgRecoveryClient } from './orgRecoveryClient';
+import type { HearStanding } from './serverStanding';
 import { ServerTransport } from './serverTransport';
 import { StorageManager } from './storageManager';
 import { StoredAccount } from './types';
@@ -67,7 +68,8 @@ export class TransportFactory {
   private readonly cache = new Map<string, VaultTransport>();
 
   /** Told by every answer of a server whether the account that asked is active there (#464). */
-  onStanding: ((account: StoredAccount, active: boolean) => void) | undefined;
+  onStanding: HearStanding | undefined;
+  private readonly hearStanding: HearStanding = (account, active, askedAt) => this.onStanding?.(account, active, askedAt);
 
   /** One corporate-recovery client per server location, cached like the transports are. */
   private readonly orgClients = new Map<string, OrgRecoveryClient>();
@@ -117,7 +119,7 @@ export class TransportFactory {
     if (existing !== undefined) {
       return existing;
     }
-    const client = new OrgRecoveryClient(location, (a) => this.tokenFor(a));
+    const client = new OrgRecoveryClient(location, (a) => this.tokenFor(a), undefined, this.hearStanding);
     this.orgClients.set(location, client);
     return client;
   }
@@ -143,7 +145,7 @@ export class TransportFactory {
     if (existing !== undefined) {
       return existing;
     }
-    const client = new OrgEventsClient(location, (a) => this.tokenFor(a));
+    const client = new OrgEventsClient(location, (a) => this.tokenFor(a), undefined, this.hearStanding);
     this.eventsClients.set(location, client);
     return client;
   }
@@ -166,7 +168,7 @@ export class TransportFactory {
     if (existing !== undefined) {
       return existing;
     }
-    const client = new OrgBackupClient(location, (a) => this.tokenFor(a));
+    const client = new OrgBackupClient(location, (a) => this.tokenFor(a), undefined, this.hearStanding);
     this.backupClients.set(location, client);
     return client;
   }
@@ -204,7 +206,7 @@ export class TransportFactory {
     if (existing !== undefined) {
       return existing;
     }
-    const client = new OrgMembersClient(location, (a) => this.tokenFor(a));
+    const client = new OrgMembersClient(location, (a) => this.tokenFor(a), undefined, this.hearStanding);
     this.membersClients.set(location, client);
     return client;
   }
@@ -262,7 +264,7 @@ export class TransportFactory {
           // Said once per transport, and transports are cached per location — so a server that
           // has moved ahead is mentioned once, not once per sync cycle.
           (message) => void vscode.window.showWarningMessage(`CredsForDevs: ${message}`),
-          (account, active) => this.onStanding?.(account, active),
+          this.hearStanding,
         )
       : new FolderTransport(location, () => this.storage.getAccounts());
   }

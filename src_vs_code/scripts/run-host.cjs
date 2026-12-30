@@ -55,7 +55,7 @@ const PASSED_MARKER = 'scenarios-passed';
  * Stops the editor of THIS run (its main process is the one started with this run's `--user-data-dir`; its helpers end with it): a
  * timed-out `runTests` cannot be cancelled, and the editor must not outlive the folders it writes in. pkill never matches itself.
  */
-function stopEditor(userData, { pkill = (signal) => spawnSync('pkill', [`-${signal}`, '-f', `--user-data-dir=${userData}`]) } = {}) {
+function stopEditor(userData, { pkill = (signal) => spawnSync('pkill', [`-${signal}`, '-f', '--', `--user-data-dir=${userData}`]) } = {}) {
   pkill('TERM');
   spawnSync('sleep', ['2']);
   pkill('KILL');

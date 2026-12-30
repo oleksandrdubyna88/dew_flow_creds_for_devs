@@ -435,7 +435,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     readOrgAccessInto(provider.orgAccess, transports.orgRecoveryFor(account), account);
 
   // The corporate loop's seams, and their rules, live in corpPolicyWiring.ts and backupWatch.ts.
-  const orgPolicyHost = corpPolicyWiring(context, provider, storage, sync, transports, (accountId) => blocked.remove(accountId));
+  const orgPolicyHost = corpPolicyWiring(context, provider, storage, sync, transports);
   const backupWatch = vscodeBackupWatch(context, transports, provider.server);
 
   const refreshReadiness = async (): Promise<Map<string, SyncReadiness>> => {

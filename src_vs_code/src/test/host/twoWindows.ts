@@ -15,7 +15,7 @@ import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
  */
 interface Order {
   readonly id: number;
-  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'quit';
+  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit';
 }
 
 const given = (name: string): string => process.env[name] ?? '';
@@ -45,18 +45,19 @@ export function activate(context: vscode.ExtensionContext): void {
     quiet: () => unlock(false),
     lock: () => Promise.resolve(keys.lock()),
     state: () => Promise.resolve('told'),
+    hasPin: async () => (await keys.storedPin(account)) !== undefined,
     forgetPin: () => Promise.resolve(context.secrets.delete(`credSshManager.syncPin.${account.accountId}`)),
     quit: () => Promise.resolve(void setTimeout(() => void vscode.commands.executeCommand('workbench.action.quit'), 50)),
   };
-  const answer = (id: number, value: unknown): void => {
+  const answer = (id: number, said: { value: unknown } | { error: string }): void => {
     const file = path.join(orders, `answer-${id}`);
-    fs.writeFileSync(`${file}.part`, JSON.stringify({ value, locked: keys.isLocked(), asked }));
+    fs.writeFileSync(`${file}.part`, JSON.stringify({ ...said, locked: keys.isLocked(), asked }));
     fs.renameSync(`${file}.part`, file);
   };
   const take = (file: string): void => {
     const order = JSON.parse(fs.readFileSync(file, 'utf8')) as Order;
     fs.rmSync(file);
-    void ops[order.op]().then((value) => answer(order.id, value), (error: unknown) => answer(order.id, String(error)));
+    void ops[order.op]().then((value) => answer(order.id, { value }), (error: unknown) => answer(order.id, { error: String(error) }));
   };
   const poll = setInterval(() => fs.readdirSync(orders).filter((name) => name.startsWith(`order-${window}-`) && !name.endsWith('.part')).forEach((name) => take(path.join(orders, name))), 20);
   context.subscriptions.push({ dispose: () => clearInterval(poll) });

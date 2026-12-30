@@ -1,3 +1,4 @@
+import type { HearStanding } from './serverStanding';
 import { CorpApiClient } from './corpApiClient';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './serverTransport';
 import { hasShape } from './shapeGuard';
@@ -204,8 +205,9 @@ export class OrgMembersClient {
     readonly location: string,
     tokenFor: (account: StoredAccount) => Promise<string | undefined>,
     timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+    standing?: HearStanding,
   ) {
-    this.api = new CorpApiClient(location, tokenFor, timeoutMs);
+    this.api = new CorpApiClient(location, tokenFor, timeoutMs, standing);
   }
 
   /**

@@ -16,7 +16,10 @@ interface MarkStorage {
 }
 
 export class BlockedAccounts {
-  private readonly known = new Set<string>();
+  /** The deactivated accounts, each with the time this window heard it. */
+  private readonly known = new Map<string, number>();
+  /** Accounts whose last change did not reach the storage: the next answer of the server writes it again. */
+  private readonly unsaid = new Set<string>();
 
   constructor(private readonly secrets: MarkStorage, private readonly log: (message: string) => void = () => undefined) {}
 
@@ -26,18 +29,20 @@ export class BlockedAccounts {
 
   /** True when this is news: the caller locks then, and only then. */
   add(accountId: string): boolean {
-    if (this.known.has(accountId)) {
-      return false;
+    const news = !this.known.has(accountId);
+    this.known.set(accountId, performance.now());
+    if (news || this.unsaid.has(accountId)) {
+      this.write(accountId, this.secrets.store(BLOCKED_PREFIX + accountId, '1'));
     }
-    this.known.add(accountId);
-    this.write(this.secrets.store(BLOCKED_PREFIX + accountId, '1'));
-    return true;
+    return news;
   }
 
-  /** The account is active, or it is gone from this computer. */
-  remove(accountId: string): void {
-    if (this.known.delete(accountId)) {
-      this.write(this.secrets.delete(BLOCKED_PREFIX + accountId));
+  /** The account is active, or it is gone from this computer. An answer to a request that began before the mark was heard is older news. */
+  remove(accountId: string, askedAt = Infinity): void {
+    const heardAt = this.known.get(accountId);
+    if (heardAt === undefined ? this.unsaid.has(accountId) : heardAt < askedAt) {
+      this.known.delete(accountId);
+      this.write(accountId, this.secrets.delete(BLOCKED_PREFIX + accountId));
     }
   }
 
@@ -53,17 +58,26 @@ export class BlockedAccounts {
     }
     const accountId = key.slice(BLOCKED_PREFIX.length);
     try {
-      if ((await this.secrets.get(key)) === undefined) {
+      if ((await this.read(key)) === undefined) {
         this.known.delete(accountId);
       } else {
-        this.known.add(accountId);
+        this.known.set(accountId, performance.now());
       }
     } catch (error) {
       this.log(`the mark of a deactivated account could not be read: ${String(error)}`);
     }
   }
 
-  private write(work: Thenable<void>): void {
-    work.then(undefined, (error: unknown) => this.log(`the mark of a deactivated account could not be written: ${String(error)}`));
+  /** One more try when the first read fails: a mark that is not seen lets the account in until its server is asked again. */
+  private read(key: string): Promise<string | undefined> {
+    return Promise.resolve(this.secrets.get(key)).catch(() => this.secrets.get(key));
+  }
+
+  private write(accountId: string, work: Thenable<void>): void {
+    this.unsaid.delete(accountId);
+    work.then(undefined, (error: unknown) => {
+      this.unsaid.add(accountId);
+      this.log(`the mark of a deactivated account could not be written: ${String(error)}`);
+    });
   }
 }

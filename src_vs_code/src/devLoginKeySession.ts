@@ -88,7 +88,13 @@ export class LoginKeySession {
     if (client === undefined) {
       return stale;
     }
-    return this.take(account, await client.fetchLoginKey(account), stale);
+    return this.ask(client, account, stale);
+  }
+
+  private async ask(client: OrgLoginKeyClient, account: StoredAccount, stale: HeldLoginKey | undefined): Promise<HeldLoginKey | undefined> {
+    const drops = this.drops;
+    const outcome = await client.fetchLoginKey(account);
+    return this.drops === drops || outcome.kind === 'blocked' ? this.take(account, outcome, stale) : undefined;
   }
 
   /** A key young enough to be trusted without asking again. Nothing held is never fresh. */
@@ -96,14 +102,19 @@ export class LoginKeySession {
     return entry !== undefined && this.now() - entry.at < this.revalidateAfterMs;
   }
 
+  /** Counts what dropped a key: an answer to a request that began before that is older news, and brings no key back (#464). */
+  private drops = 0;
+
   /** Drop what is held for one account — on sign-out, or when the vault it belongs to is deleted. */
   forget(accountId: string): void {
     this.held.get(accountId)?.key.key.fill(0);
     this.held.delete(accountId);
+    this.drops += 1;
   }
 
   /** The vaults locked: the servers' halves of bound vaults' keys go as well, and are asked for again at the next unlock (#464). */
   forgetAll(): void {
+    this.drops += 1;
     [...this.held.keys()].forEach((accountId) => this.forget(accountId));
   }
 

@@ -166,7 +166,16 @@ export abstract class VaultLock {
     if (options.interactive) {
       this.openOrWipe(wipe, options, attempt);
     } else {
+      this.standOrWipe(wipe, attempt.ticket);
       this.lockState.noteBackgroundUnlock(Date.now());
+    }
+  }
+
+  /** A background cycle gets no key either when a lock came while it waited for one. */
+  private standOrWipe(wipe: () => void, ticket: Ticket): void {
+    if (!this.shared.stands(ticket)) {
+      wipe();
+      throw new LockArrivedError();
     }
   }
 

@@ -1,6 +1,7 @@
 import { CorpPolicyState } from './corpPolicy';
 import type { BlockedAccounts } from './blockedAccounts';
 import { LeaseFacts, describeLocked, lockedReason } from './corpLease';
+import type { HearStanding } from './serverStanding';
 import { OrgRecoveryClient } from './orgRecoveryClient';
 import { OrgRecoveryVerdict } from './orgRecoveryPinning';
 import { EscrowEnrolment } from './orgEscrowOps';
@@ -32,7 +33,7 @@ export interface BindingWiring {
     onDidLock(listener: () => void): unknown;
   };
   /** Every request to the account's server says whether the account is active; a deactivated one gets no further than its first. */
-  readonly transports: { onStanding: ((account: StoredAccount, active: boolean) => void) | undefined };
+  readonly transports: { onStanding: HearStanding | undefined };
   /** The sync cycle — it asks for the whole context once per write. */
   readonly sync: { resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined };
   /** The accounts an answer of the server said are deactivated, as every window of this computer knows them. */
@@ -59,7 +60,7 @@ export function wireDevBinding(w: BindingWiring): void {
   const gate = standingGate(w.policyOf, w.heartbeatOf);
   w.keys.standingOf = (account) => (w.blocked.has(account.accountId) ? describeLocked('deactivated', account.email) : gate(account));
   w.session.onActive = (account) => w.blocked.remove(account.accountId);
-  w.transports.onStanding = (account, active) => (active ? w.blocked.remove(account.accountId) : w.session.blocked(account));
+  w.transports.onStanding = (account, active, askedAt) => (active ? w.blocked.remove(account.accountId, askedAt) : w.session.blocked(account));
   w.keys.onDidLock(() => w.session.forgetAll());
   w.sync.resolveBinding = async (account) => bindingContext(w, account);
 }

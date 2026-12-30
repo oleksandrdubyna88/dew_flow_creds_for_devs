@@ -35,8 +35,6 @@ export function corpPolicyWiring(
   storage: StorageManager,
   sync: Parameters<typeof vscodeProjectFolderDeps>[1],
   transports: TransportFactory,
-  /** Told when a policy read says that the account is active: the mark of a deactivated account goes (#464). */
-  onActive: (accountId: string) => void,
 ): OrgPolicyHost {
   // The Server section's two seams, filled once here — the same place and the same reason every
   // other seam in this file is filled: which concrete thing stands where, and nothing decided.
@@ -50,12 +48,7 @@ export function corpPolicyWiring(
     (account) => transports.orgMembersFor(account),
     (id, at) => context.globalState.update(policyHeartbeatKey(id), at),
     Date.now,
-    (account, state) => {
-      if (state.active) {
-        onActive(account.accountId);
-      }
-      return reconcile(account, state);
-    },
+    reconcile,
   );
 }
 

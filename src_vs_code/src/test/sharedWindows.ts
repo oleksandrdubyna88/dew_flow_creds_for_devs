@@ -110,7 +110,9 @@ function storageOf(self: Computer, windows: readonly { view: Map<string, string>
     put(self.stored, key, value);
     put(view, key, value);
     setTimeout(() => windows.forEach((one) => {
-      put(one.view, key, value);
+      if (one.view !== view) {
+        put(one.view, key, value); // the writer has read its own write since it made it
+      }
       one.heard(key);
     }), LAG_MS);
   };

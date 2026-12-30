@@ -8,8 +8,11 @@ import { OPEN_RECORD_KEY, formatRecord, parseRecord, recentEnough } from '../loc
 import { ASK_PREFIX, BOX_PREFIX, accountHash, openBox, sealFor } from '../keyPassing';
 import { wrapWithPin, wrapWithRecoveryCode } from '../keyWrap';
 import { generateRecoveryCode } from '../recoveryCode';
+import { SharedLock } from '../sharedLock';
+import { LockState } from '../lockState';
 import { Computer, Window, computer, keyOnlyVault, settled } from './sharedWindows';
 import { ACCOUNT, PIN, vaultWithTwoWraps } from './vaultKeysWorld';
+import { loadWithVscode } from './vscodeStub';
 
 /**
  * One lock and one unlock for every VS Code window of this computer (#464), on real `VaultKeys` over one real stamp file and a storage
@@ -170,19 +173,20 @@ test('a use that comes when the idle lock is due locks, instead of waking the va
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
   const pc = computer(t);
   const { A, B } = await twoOpen(pc);
-  A.keys.onLateUse = async () => {
-    const due = await A.keys.surelyDueForAutoLock(720);
-    if (due) {
-      A.keys.lock();
-    }
-    return due;
-  };
+  const { wireIdleLock } = loadWithVscode<typeof import('../vaultLockWiring')>('../vaultLockWiring', { workspace: { getConfiguration: () => ({ get: <T>(_k: string, d: T): T => d }) } });
+  let locked = 0;
+  const idle = wireIdleLock(A.keys, () => {
+    locked += 1;
+    A.keys.lock();
+  });
+  t.after(() => idle.dispose());
   t.mock.timers.tick(722 * MINUTE);
 
   A.keys.noteUserActivity();
+  A.keys.noteUserActivity();
   await settled(400);
 
-  assert.deepEqual([A.keys.isLocked(), B.keys.isLocked()], [true, true]);
+  assert.deepEqual([A.keys.isLocked(), B.keys.isLocked(), locked], [true, true, 1], 'two clicks lock once');
 });
 
 test('a late refresh revives nothing: the record is gone, so the windows that were open under it lock', async (t) => {
@@ -404,4 +408,75 @@ test('a box opens only the request it was made for, whole and unchanged; an unsi
   assert.ok(mac, 'the fixture: the file is signed');
   assert.equal(await B.keys.unlock(ACCOUNT, JSON.stringify(unsigned), { interactive: false }).catch(() => undefined), undefined);
   assert.equal(B.cache.size, 0);
+});
+
+test('a window opened by a typed PIN still has the key, for a window that finds no saved PIN', async (t) => {
+  const pc = computer(t);
+  const { B, content } = await twoOpen(pc);
+  pc.remove('credSshManager.syncPin.' + ACCOUNT.accountId);
+  await settled();
+  assert.ok(await B.keys.unlock(ACCOUNT, content, { interactive: false }));
+  assert.equal(B.asked(), 0);
+});
+
+test('a window that has read the vault as bound passes its key on no more, and an old copy changes nothing', async (t) => {
+  const pc = computer(t);
+  const binding = { key: Buffer.alloc(32, 7), fingerprint: '0123456789abcdef' };
+  const { content, master } = keyOnlyVault();
+  const bound = encryptJsonWrapped({ nodes: [] }, master, [wrapWithPin(master, ACCOUNT.accountId, PIN, Date.now(), binding)]);
+  const [B, C] = [await pc.open(), await pc.open()];
+  assert.ok(await B.keys.unlock(ACCOUNT, content, OWN));
+  await settled();
+  assert.ok(await B.keys.unlock(ACCOUNT, bound, { interactive: false }), 'B reads the file another window has bound, with the key it holds');
+  assert.ok(await B.keys.unlock(ACCOUNT, content, { interactive: false }));
+  assert.equal(await C.keys.unlock(ACCOUNT, content, { interactive: false }), undefined);
+});
+
+test('a lock while a background cycle waits for its key gives it none', async (t) => {
+  const pc = computer(t);
+  const { A, B, content } = await twoOpen(pc);
+  for (const file of [content, legacy()]) {
+    await A.keys.unlock(ACCOUNT, content, OWN);
+    await settled();
+    const pending = B.keys.unlock(ACCOUNT, file, { interactive: false });
+    A.keys.lock();
+    assert.equal(await pending, undefined);
+  }
+});
+
+/** The rule alone, over a stamp a test can change between two reads. */
+function rule(stamp: () => string, record: string): { lock: SharedLock; heard: string[]; state: LockState } {
+  const heard: string[] = [];
+  const state = new LockState();
+  const secrets = { get: () => Promise.resolve(record), store: () => Promise.resolve(), delete: () => Promise.reject(new Error('planted')) };
+  const lock = new SharedLock(state, { stamp: { read: stamp, publish: () => { throw new Error('planted'); } }, secrets: secrets as never, now: Date.now, wait: () => Promise.resolve(), idleMinutes: () => 720 }, {
+    closed: ({ by }) => void heard.push('closed ' + by), opened: () => void heard.push('opened'), othersNotLocked: () => undefined, othersNotOpened: () => undefined, unreadable: () => undefined,
+  });
+  return { lock, heard, state };
+}
+
+test('a lock between the two looks at the stamp is not told as an unlock', async () => {
+  const reads = ['S1', 'S1', 'S2'];
+  const { lock, heard, state } = rule(() => reads.shift() ?? 'S2', formatRecord({ stamp: 'S1', usedAt: Date.now() }));
+  await lock.start();
+  assert.equal(state.isLocked(), true);
+  assert.deepEqual(heard.filter((one) => one === 'opened'), []);
+});
+
+test('a window locked while its stamp could not be read stays locked when the same stamp can be read again', async () => {
+  let readable = true;
+  const read = (): string => {
+    if (!readable) {
+      throw new Error('planted');
+    }
+    return 'S1';
+  };
+  const { lock, state } = rule(read, formatRecord({ stamp: 'S1', usedAt: Date.now() }));
+  await lock.start();
+  assert.equal(state.isLocked(), false, 'the fixture: open under S1');
+  readable = false;
+  lock.lock();
+  readable = true;
+  await lock.recordChanged();
+  assert.equal(state.isLocked(), true);
 });

@@ -1,3 +1,4 @@
+import type { HearStanding } from './serverStanding';
 import { describeTarget, isTargetKind, targetProblem } from './backupTargets';
 import { CorpApiClient } from './corpApiClient';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './serverTransport';
@@ -230,8 +231,9 @@ export class OrgBackupClient {
     readonly location: string,
     tokenFor: (account: StoredAccount) => Promise<string | undefined>,
     timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+    standing?: HearStanding,
   ) {
-    this.api = new CorpApiClient(location, tokenFor, timeoutMs);
+    this.api = new CorpApiClient(location, tokenFor, timeoutMs, standing);
     this.timeoutMs = timeoutMs;
   }
 

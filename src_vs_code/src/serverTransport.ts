@@ -1,3 +1,4 @@
+import { HearStanding, UNHEARD, saysDeactivated, tellStanding } from './serverStanding';
 import {
   CLIENT_CONTRACT_VERSION,
   CONTRACT_HEADER,
@@ -74,16 +75,6 @@ const REFUSAL_QUOTE_LIMIT = 300;
 async function refusalDetail(response: Response): Promise<string> {
   const body = (await response.text().catch(() => '')).trim().slice(0, REFUSAL_QUOTE_LIMIT);
   return body.length > 0 ? `${body} (HTTP ${response.status})` : `HTTP ${response.status}.`;
-}
-
-/** The header a corporate server sets when the CALLER's own account is the reason for a 403. */
-const REASON_HEADER = 'X-Creds-Reason';
-
-/** Its one value today: an administrator set this account to inactive. */
-const ACCOUNT_DEACTIVATED = 'account-deactivated';
-
-function saysDeactivated(response: Response): boolean {
-  return response.status === 403 && response.headers.get(REASON_HEADER) === ACCOUNT_DEACTIVATED;
 }
 
 /**
@@ -178,17 +169,8 @@ export class ServerTransport implements VaultTransport {
     private readonly timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
     /** Told once, if this extension turns out to be behind the server it is talking to. */
     private readonly warn: (message: string) => void = () => undefined,
-    /** Told what this server says about the CALLER's own account: active with every answer it serves, or deactivated (#464). */
-    private readonly standing: (account: StoredAccount, active: boolean) => void = () => undefined,
+    private readonly standing: HearStanding = UNHEARD,
   ) {}
-
-  private hearStanding(account: StoredAccount, response: Response): void {
-    if (response.ok) {
-      this.standing(account, true);
-    } else if (saysDeactivated(response)) {
-      this.standing(account, false);
-    }
-  }
 
   /** The contract version the server last reported, or 0 if it has never said. */
   serverContract = 0;
@@ -252,6 +234,7 @@ export class ServerTransport implements VaultTransport {
       );
     }
     const headers = requestHeaders(init, token);
+    const askedAt = performance.now();
     let response: Response;
     try {
       response = await fetch(this.url(path), {
@@ -279,7 +262,7 @@ export class ServerTransport implements VaultTransport {
         `Vault server rejected the ${account.provider} token for ${account.email} (401). Sign in again.`,
       );
     }
-    this.hearStanding(account, response);
+    tellStanding(this.standing, account, response, askedAt);
     if (response.status === 403) {
       throw new Error(await refusedMessage(account, this.location, response));
     }

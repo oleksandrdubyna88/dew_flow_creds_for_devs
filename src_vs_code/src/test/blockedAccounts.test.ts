@@ -4,6 +4,8 @@ import { BLOCKED_PREFIX, BlockedAccounts } from '../blockedAccounts';
 import { bridgeStanding, evictAndLock, wireDevBinding } from '../corpBindingWiring';
 import { LoginKeySession } from '../devLoginKeySession';
 import type { LoginKeyOutcome } from '../orgLoginKeyClient';
+import { OrgMembersClient } from '../orgMembersClient';
+import type { HearStanding } from '../serverStanding';
 import { ServerTransport } from '../serverTransport';
 import type { StoredAccount } from '../types';
 import { secretStorage } from './vaultKeysWorld';
@@ -14,11 +16,11 @@ import { secretStorage } from './vaultKeysWorld';
  */
 const WORK: StoredAccount = { accountId: 'work', email: 'me@corp.test', provider: 'google' };
 
-function windowOver(stored: Map<string, string>): { lockElsewhere: () => void; transports: { onStanding: ((account: StoredAccount, active: boolean) => void) | undefined }; answer: LoginKeyOutcome; locks: number; blocked: BlockedAccounts; session: LoginKeySession; keys: { standingOf: ((account: StoredAccount) => string) | undefined; loginKeys: never } } {
+function windowOver(stored: Map<string, string>): { lockElsewhere: () => void; transports: { onStanding: HearStanding | undefined }; answer: LoginKeyOutcome; locks: number; blocked: BlockedAccounts; session: LoginKeySession; keys: { standingOf: ((account: StoredAccount) => string) | undefined; loginKeys: never } } {
   const blocked = new BlockedAccounts(secretStorage(stored));
   const lockListeners: (() => void)[] = [];
   const keys = { standingOf: undefined, loginKeys: undefined as never, onDidLock: (listener: () => void) => lockListeners.push(listener) };
-  const transports = { onStanding: undefined as ((account: StoredAccount, active: boolean) => void) | undefined };
+  const transports = { onStanding: undefined as HearStanding | undefined };
   const self = { lockElsewhere: () => lockListeners.forEach((listener) => listener()), transports, answer: { kind: 'blocked' } as LoginKeyOutcome, locks: 0, blocked, keys, session: undefined as unknown as LoginKeySession };
   self.session = new LoginKeySession(() => ({ fetchLoginKey: () => Promise.resolve(self.answer) }) as never, evictAndLock({ clearCache: () => undefined, lock: () => {
     self.locks += 1;
@@ -80,7 +82,7 @@ test('any request to the server may be the first to hear of a deactivation: it l
     return Promise.resolve(new Response('{}', { status, headers: bodies.get(status) }));
   };
   try {
-    const server = new ServerTransport('https://vault.example.com', () => Promise.resolve('token'), undefined, undefined, (account, active) => window.transports.onStanding?.(account, active));
+    const server = new ServerTransport('https://vault.example.com', () => Promise.resolve('token'), undefined, undefined, window.transports.onStanding);
     await assert.rejects(server.readVault(WORK), /deactivated by an administrator/);
     await assert.rejects(server.readVault(WORK), /deactivated by an administrator/);
     assert.equal(window.locks, 1);
@@ -99,4 +101,55 @@ test('a lock drops the login keys this window holds, whoever locked', async () =
   assert.ok(await window.session.resolve(WORK));
   window.lockElsewhere();
   assert.equal(window.session.current(WORK.accountId), undefined);
+});
+
+test('the policy read hears a deactivation as well', async () => {
+  const window = windowOver(new Map());
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response('', { status: 403, headers: { 'X-Creds-Reason': 'account-deactivated' } }));
+  try {
+    const client = new OrgMembersClient('https://vault.example.com', () => Promise.resolve('token'), undefined, window.transports.onStanding);
+    await client.readMe(WORK).catch(() => undefined);
+    assert.equal(window.locks, 1);
+    assert.match(said(window), /deactivated/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('an answer to a request that began before the deactivation was heard brings neither the account nor its key back', async () => {
+  const window = windowOver(new Map());
+  const before = performance.now();
+  let answer: (outcome: LoginKeyOutcome) => void = () => undefined;
+  window.answer = new Promise<LoginKeyOutcome>((resolve) => (answer = resolve)) as never;
+  const late = window.session.resolve(WORK);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  window.transports.onStanding?.(WORK, false, performance.now());
+  answer({ kind: 'issued', key: Buffer.alloc(32, 7), fingerprint: 'f' } as LoginKeyOutcome);
+  assert.equal(await late, undefined);
+  window.transports.onStanding?.(WORK, true, before);
+  assert.match(said(window), /deactivated/);
+  assert.equal(window.session.current(WORK.accountId), undefined);
+});
+
+test('a mark that could not be written or removed is written or removed at the next answer', async () => {
+  const stored = new Map<string, string>();
+  const real = secretStorage(stored);
+  let fails = true;
+  const failing = (work: () => Thenable<void>) => (): Thenable<void> => (fails ? Promise.reject(new Error('planted')) : work());
+  const marks = new BlockedAccounts({ get: real.get, store: (k: string, v: string) => failing(() => real.store(k, v))(), delete: (k: string) => failing(() => real.delete(k))() } as never);
+  const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+  marks.add('work');
+  await settle();
+  fails = false;
+  assert.equal(marks.add('work'), false, 'no second lock');
+  await settle();
+  assert.equal(stored.size, 1);
+  fails = true;
+  marks.remove('work');
+  await settle();
+  fails = false;
+  marks.remove('work');
+  await settle();
+  assert.equal(stored.size, 0);
 });

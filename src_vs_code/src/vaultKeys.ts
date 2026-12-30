@@ -108,7 +108,7 @@ export class VaultKeys extends VaultLock {
     this.clearCache();
   }
 
-  /** Accounts whose vault this window has bound to an organisation since it opened it: the cached wraps do not say so yet. */
+  /** Accounts whose vault this window has bound to an organisation, or read as bound: the cached wraps may be older, and an old copy lifts nothing. */
   private readonly boundHere = new Set<string>();
 
   protected passable(account: string): Buffer | undefined {
@@ -208,7 +208,7 @@ export class VaultKeys extends VaultLock {
 
   /** The PIN a person typed during an unlock. A lock that comes while it is stored wins: the PIN goes again. */
   private async savePinUnder(account: StoredAccount, pin: string, ticket: Ticket): Promise<void> {
-    await this.savePin(account, pin);
+    await this.secrets.store(pinKey(account.accountId), pin); // not `savePin`, which forgets the key this PIN has just opened
     if (!this.shared.stands(ticket)) {
       await this.secrets.delete(pinKey(account.accountId));
       throw new LockArrivedError();
@@ -403,6 +403,7 @@ export class VaultKeys extends VaultLock {
       // original finding, one level up.
       if (vaultContent !== undefined) {
         requireIntactEnvelope(vaultContent, cached.masterKey);
+        this.noteBoundFile(account, readVaultWraps(vaultContent).filter(isKeyWrap));
       }
       // A detached copy: a caller holding this across awaits must not have its bytes
       // zeroed by an auto-lock tick wiping the cache mid-operation. See detachVaultKey.
@@ -541,7 +542,7 @@ export class VaultKeys extends VaultLock {
       const verified = this.remember(account, master, wraps, vaultContent!, ticket);
       attempt.proven = true;
       await this.savePinUnder(account, pin, ticket).catch((error: unknown) => {
-        wipe(verified);
+        this.forgetOpened(account, verified);
         throw error;
       });
       return verified;
@@ -601,6 +602,13 @@ export class VaultKeys extends VaultLock {
     const init = await wrapPinVaultAsync(payload, account.accountId, key.pin, Date.now(), account, shares);
     this.keepUpgraded(account, { version: 2, masterKey: init.masterKey, wraps: init.wraps }, ticket);
     return init.content;
+  }
+
+  /** The signed file this window has just read is bound: its key is passed on no more. */
+  private noteBoundFile(account: StoredAccount, wraps: readonly KeyWrap[]): void {
+    if (isBoundVault(wraps)) {
+      this.boundHere.add(account.accountId);
+    }
   }
 
   /** What this write says about the vault: bound to an organisation from now on, or free of it. A write that names no wraps changes nothing. */
@@ -669,6 +677,7 @@ export class VaultKeys extends VaultLock {
       throw error;
     }
     const key: VaultKey = { version: 2, masterKey, wraps };
+    this.noteBoundFile(account, wraps);
     this.cache.set(account.accountId, key);
     // Cache the original; hand back a detached copy, so a later lock() wiping the cached
     // Buffer cannot zero the key a caller is still using. See detachVaultKey.
