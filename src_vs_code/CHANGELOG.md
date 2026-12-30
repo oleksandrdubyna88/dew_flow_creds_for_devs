@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
   an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
 
+### Fixed — `creds ls` no longer lists a name whose entry was deleted (#544)
+
+A name enabled for CLI access stayed in the list after its entry was deleted, and using it found nothing. It is left out now, and listed
+again if the entry comes back.
+
 ## [1.33.0] — 2026-12-30 — Added — *Add to PATH*: an installed `creds` can be found by name; Fixed — a request that is too long gets an answer
 
 ### Added — *Add to PATH*: an installed `creds` can be found by name (#159)

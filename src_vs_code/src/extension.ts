@@ -527,7 +527,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // `creds ls`. Names and kinds only — the same registry the resolver reads, but a different
     // disclosure: being handed every name is not the same as resolving one you already know,
     // which is why the broker takes them as two hooks.
-    listAliases: () => listAliases(aliasMap()),
+    listAliases: () => listAliases(storage, aliasMap()),
     // The MCP server's one read route: the non-secret half of the entries somebody opened to
     // agents. Nothing appears until a switch is on, which is what stands in for a token there.
     listMcpEntries: () => mcpEntries.entries(),

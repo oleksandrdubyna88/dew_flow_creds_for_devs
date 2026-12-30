@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.7.0...cli-v0.7.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* a request over the limit gets a sentence, not a dropped connection ([#547](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/547)) ([dccf28c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/dccf28c94185255f1c58574821c87dcd952f6394))
+* **cli:** a window that closes during a call by name ends with a sentence, not a crash ([#548](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/548)) ([1d89f71](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/1d89f71d51f3bd7713923432161437204bb13a80))
+
 ## [0.7.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.6.1...cli-v0.7.0) (2026-12-30)
 
 
