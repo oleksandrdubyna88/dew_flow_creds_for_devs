@@ -206,12 +206,14 @@ export class VaultKeys extends VaultLock {
     this.clearCache(account.accountId);
   }
 
-  /** The PIN a person typed during an unlock. A lock that comes while it is stored wins: the PIN goes again. */
+  /** The PIN a person typed during an unlock. A lock or a deactivation that comes while it is stored wins: the PIN goes again. */
   private async savePinUnder(account: StoredAccount, pin: string, ticket: Ticket): Promise<void> {
     await this.secrets.store(pinKey(account.accountId), pin); // not `savePin`, which forgets the key this PIN has just opened
-    if (!this.shared.stands(ticket)) {
+    try {
+      this.requireStillAllowed(account, ticket);
+    } catch (error) {
       await this.secrets.delete(pinKey(account.accountId));
-      throw new LockArrivedError();
+      throw error;
     }
   }
 

@@ -70,7 +70,8 @@ export class BlockedAccounts {
 
   private follow(accountId: string, marked: boolean): void {
     if (marked) {
-      this.known.set(accountId, performance.now());
+      // A mark that is known already keeps its time: hearing it again, this window's own write too, is no newer news than an answer.
+      this.known.set(accountId, this.known.get(accountId) ?? performance.now());
     } else {
       this.known.delete(accountId);
     }

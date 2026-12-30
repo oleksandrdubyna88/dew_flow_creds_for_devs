@@ -349,6 +349,31 @@ test('an account that is deactivated while its PIN is asked is not opened', asyn
   assert.deepEqual([A.keys.isLocked(), A.cache.size], [true, 0]);
 });
 
+test('an account that is deactivated while its typed PIN is stored leaves neither the PIN nor its key', async (t) => {
+  const pc = computer(t);
+  let standing = '';
+  const A = await pc.open(types(PIN));
+  A.keys.standingOf = () => standing;
+  pc.onStore = () => (standing = 'deactivated');
+  assert.equal(await A.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, OWN), undefined);
+  assert.deepEqual([A.keys.isLocked(), A.cache.size, [...pc.stored.keys()]], [true, 0, []]);
+});
+
+test('a use that could not be stored is stored at the next one, so no other window locks this one in use', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { A } = await twoOpen(pc);
+  t.mock.timers.tick(5 * MINUTE);
+  pc.failStoresOf = OPEN_RECORD_KEY;
+  A.keys.noteUserActivity();
+  await settled();
+  pc.failStoresOf = undefined;
+  t.mock.timers.tick(1000);
+  A.keys.noteUserActivity();
+  await settled();
+  assert.equal(parseRecord(pc.stored.get(OPEN_RECORD_KEY))?.usedAt, Date.now());
+});
+
 test('an unlock in an open window counts as a use in all of them', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
   const pc = computer(t);

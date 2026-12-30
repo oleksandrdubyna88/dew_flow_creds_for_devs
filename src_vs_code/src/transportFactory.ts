@@ -264,7 +264,12 @@ export class TransportFactory {
           // Said once per transport, and transports are cached per location — so a server that
           // has moved ahead is mentioned once, not once per sync cycle.
           (message) => void vscode.window.showWarningMessage(`CredsForDevs: ${message}`),
-          this.hearStanding,
+          // The team is asked for with every account; only an account's own server knows whether it is active.
+          (account, active, askedAt) => {
+            if (nasPathFor(account) === location) {
+              this.hearStanding(account, active, askedAt);
+            }
+          },
         )
       : new FolderTransport(location, () => this.storage.getAccounts());
   }

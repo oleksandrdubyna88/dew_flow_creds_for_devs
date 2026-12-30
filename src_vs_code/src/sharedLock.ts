@@ -356,9 +356,9 @@ export class SharedLock {
     const now = this.ports.now();
     this.state.noteUserActivity(now);
     if (this.shared && now - this.storedAt >= RECORD_LAG_MS) {
-      this.storedAt = now;
-      const under = this.under;
-      void this.quietly(() => this.refresh(now, under));
+      const [before, under] = [this.storedAt, this.under];
+      this.storedAt = now; // one refresh at a time
+      void this.quietly(() => this.refresh(now, under).catch(() => void (this.storedAt = before)));
     }
   }
 

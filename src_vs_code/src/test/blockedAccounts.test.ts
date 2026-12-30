@@ -132,6 +132,16 @@ test('an answer to a request that began before the deactivation was heard brings
   assert.equal(window.session.current(WORK.accountId), undefined);
 });
 
+test('hearing its own mark again does not make it newer than an answer that came after it', async () => {
+  const window = windowOver(new Map());
+  window.blocked.add(WORK.accountId);
+  const askedAt = performance.now() + 1;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await window.blocked.changed(BLOCKED_PREFIX + WORK.accountId);
+  window.transports.onStanding?.(WORK, true, askedAt);
+  assert.equal(said(window), '');
+});
+
 test('a mark that could not be written or removed is written or removed at the next answer', async () => {
   const stored = new Map<string, string>();
   const real = secretStorage(stored);
