@@ -215,7 +215,7 @@ test('a PIN typed into a box that was open when the vault locked opens nothing f
   const { keys } = await lockRig();
   const value = stored(await protectedValue());
 
-  const opened = await openStored(value, gateAnsweringAfter(() => keys.lock()));
+  const opened = await openStored(value, gateAnsweringAfter(() => void keys.lock()));
 
   assert.equal(grantCount(), 0, 'a PIN box open across the lock stored a grant after the lock forgot them all');
   assert.equal(opened.kind, 'interrupted', 'the value was handed to the operation the lock was meant to stop');

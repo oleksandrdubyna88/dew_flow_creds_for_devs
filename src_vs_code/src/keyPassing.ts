@@ -154,7 +154,7 @@ export class KeyPassing {
     const answer = this.waitFor(id, { ask, privateKey: pair.privateKey, fits });
     this.ports.secrets.store(ASK_PREFIX + id, JSON.stringify(ask)).then(undefined, () => this.finish(id, undefined));
     const found = await answer;
-    await this.forget(id);
+    void this.forget(id); // the caller does not wait for a storage that is slow
     return found;
   }
 
@@ -193,21 +193,21 @@ export class KeyPassing {
   }
 
   private async received(id: string): Promise<void> {
-    const waiting = this.waiting.get(id);
+    if (!this.isOwn(id)) {
+      return; // sealed for another window
+    }
     const box = parseBox(await this.ports.secrets.get(BOX_PREFIX + id));
-    if (box === undefined) {
-      return;
+    if (box !== undefined) {
+      await this.take(id, box);
     }
-    if (waiting === undefined || !this.waiting.has(id)) {
-      await this.dropLate(id);
-      return;
-    }
-    this.tryBox(id, waiting, box);
   }
 
-  private async dropLate(id: string): Promise<void> {
-    if (this.over.has(id)) {
-      await this.forget(id);
+  private async take(id: string, box: Box): Promise<void> {
+    const waiting = this.waiting.get(id);
+    if (waiting === undefined) {
+      await this.forget(id); // it came too late
+    } else {
+      this.tryBox(id, waiting, box);
     }
   }
 

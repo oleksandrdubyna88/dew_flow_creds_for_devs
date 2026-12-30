@@ -29,11 +29,14 @@ export interface LockNowDeps {
   readonly say: (message: string) => void;
 }
 
+/** Said when the lock could not be shared; an error message beside it says what to do about the other windows. */
+const THIS_WINDOW_ONLY = 'Vaults locked in this VS Code window.';
+
 export function makeLockNow(deps: LockNowDeps): (notice: string) => void {
   return (notice) => {
     const closingForms = deps.openForms();
-    deps.vaultKeys.lock();
-    deps.say(lockNotice(notice, closingForms));
+    const othersTold = deps.vaultKeys.lock();
+    deps.say(lockNotice(othersTold ? notice : THIS_WINDOW_ONLY, closingForms));
   };
 }
 

@@ -59,7 +59,10 @@ export function wireDevBinding(w: BindingWiring): void {
   w.keys.loginKeys = { resolve: (account) => w.session.resolve(account) };
   const gate = standingGate(w.policyOf, w.heartbeatOf);
   w.keys.standingOf = (account) => (w.blocked.has(account.accountId) ? describeLocked('deactivated', account.email) : gate(account));
-  w.session.onActive = (account) => w.blocked.remove(account.accountId);
+  w.session.onActive = (account, askedAt) => {
+    w.blocked.remove(account.accountId, askedAt);
+    return !w.blocked.has(account.accountId);
+  };
   w.transports.onStanding = (account, active, askedAt) => (active ? w.blocked.remove(account.accountId, askedAt) : w.session.blocked(account));
   w.keys.onDidLock(() => w.session.forgetAll());
   w.sync.resolveBinding = async (account) => bindingContext(w, account);

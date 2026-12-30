@@ -153,3 +153,20 @@ test('a mark that could not be written or removed is written or removed at the n
   await settle();
   assert.equal(stored.size, 0);
 });
+
+test('a login key asked for before the mark of another window was heard does not lift that mark', async () => {
+  const stored = new Map<string, string>();
+  const window = windowOver(stored);
+  let answer: (outcome: LoginKeyOutcome) => void = () => undefined;
+  window.answer = new Promise<LoginKeyOutcome>((resolve) => (answer = resolve)) as never;
+  const late = window.session.resolve(WORK);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  stored.set(BLOCKED_PREFIX + WORK.accountId, '1');
+  await window.blocked.changed(BLOCKED_PREFIX + WORK.accountId);
+  answer({ kind: 'issued', key: Buffer.alloc(32, 7), fingerprint: 'f' } as LoginKeyOutcome);
+
+  assert.equal(await late, undefined);
+  assert.match(said(window), /deactivated/);
+  assert.equal(stored.size, 1);
+  assert.equal(window.session.current(WORK.accountId), undefined);
+});

@@ -105,8 +105,8 @@ export abstract class VaultLock {
    * Sync PIN sitting in the OS keychain, and the next automatic sync — five minutes
    * later by default — opened the vault again without asking anyone.</p>
    */
-  lock(): void {
-    this.shared.lock(); // every window of this computer (#464); `closed` below is what happens in this one
+  lock(): boolean {
+    return this.shared.lock(); // every window of this computer (#464); `closed` below is what happens in this one
   }
 
   /** This window is locked, by itself or because another one locked: what it holds goes, then the listeners hear it. */

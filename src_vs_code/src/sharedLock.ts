@@ -110,13 +110,14 @@ export class SharedLock {
 
   // ---------- lock ----------
 
-  /** Lock every window. This one is locked whatever happens to the stamp. */
-  lock(): void {
+  /** Lock every window. This one is locked whatever happens to the stamp. False when the others could not be told. */
+  lock(): boolean {
     const before = this.stampNow() ?? this.under;
     this.shut();
     const failed = this.published();
     this.events.closed({ by: 'here' });
     this.unsaid(before, failed);
+    return failed === undefined;
   }
 
   /** The stamp could not be changed, so nothing told the other windows: the record goes, and it opens this window no more. */

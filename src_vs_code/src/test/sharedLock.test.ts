@@ -189,7 +189,7 @@ test('a use that comes when the idle lock is due locks, instead of waking the va
   assert.deepEqual([A.keys.isLocked(), B.keys.isLocked(), locked], [true, true, 1], 'two clicks lock once');
 });
 
-test('a late refresh revives nothing: the record is gone, so the windows that were open under it lock', async (t) => {
+test('a record that is gone locks the windows that were open under it, and a later use makes no new one', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
   const pc = computer(t);
   const { A, B } = await twoOpen(pc);

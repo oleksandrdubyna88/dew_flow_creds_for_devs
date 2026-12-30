@@ -63,8 +63,11 @@ export class LoginKeySession {
     private readonly revalidateAfterMs: number = LOGIN_KEY_REVALIDATE_MS,
   ) {}
 
-  /** Told at every answer that says the account is active: a key, or "this server has none for it" (#464). */
-  onActive: ((account: StoredAccount) => void) | undefined;
+  /**
+   * Told at every answer that says the account is active: a key, or "this server has none for it" (#464). `askedAt` is when the request
+   * began, by `performance.now()`. False when newer news says that the account is deactivated: then the answer brings no key.
+   */
+  onActive: ((account: StoredAccount, askedAt: number) => boolean) | undefined;
 
   /** What this window already holds, without asking anybody and without judging its age. */
   current(accountId: string): HeldLoginKey | undefined {
@@ -93,8 +96,13 @@ export class LoginKeySession {
 
   private async ask(client: OrgLoginKeyClient, account: StoredAccount, stale: HeldLoginKey | undefined): Promise<HeldLoginKey | undefined> {
     const drops = this.drops;
+    const askedAt = performance.now();
     const outcome = await client.fetchLoginKey(account);
-    return this.drops === drops || outcome.kind === 'blocked' ? this.take(account, outcome, stale) : undefined;
+    if (outcome.kind === 'blocked') {
+      this.blocked(account);
+      return undefined;
+    }
+    return this.drops === drops && this.believed(account, outcome, askedAt) ? this.take(account, outcome, stale) : undefined;
   }
 
   /** A key young enough to be trusted without asking again. Nothing held is never fresh. */
@@ -123,15 +131,10 @@ export class LoginKeySession {
     outcome: LoginKeyOutcome,
     stale: HeldLoginKey | undefined,
   ): HeldLoginKey | undefined {
-    this.tellActive(account, outcome);
     if (outcome.kind === 'issued') {
       const held = { key: outcome.key, fingerprint: outcome.fingerprint };
       this.held.set(account.accountId, { key: held, at: this.now() });
       return copyOf(held);
-    }
-    if (outcome.kind === 'blocked') {
-      this.blocked(account);
-      return undefined;
     }
     // 'unavailable' keeps what we had: a server that could not answer has told us nothing, and
     // dropping the key over one flaky request would lock somebody out of their own vault on a train.
@@ -141,10 +144,8 @@ export class LoginKeySession {
   }
 
   /** 'issued' and 'none' both come from a server that knows the account as active; 'unavailable' says nothing. */
-  private tellActive(account: StoredAccount, outcome: LoginKeyOutcome): void {
-    if (outcome.kind === 'issued' || outcome.kind === 'none') {
-      this.onActive?.(account);
-    }
+  private believed(account: StoredAccount, outcome: LoginKeyOutcome, askedAt: number): boolean {
+    return outcome.kind === 'unavailable' || (this.onActive?.(account, askedAt) ?? true);
   }
 
   /** The moment the epic exists for. Nothing this window holds for them survives it. Any request of the account may hear it first. */
