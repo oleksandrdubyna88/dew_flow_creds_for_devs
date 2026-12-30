@@ -106,8 +106,9 @@ runs them on `main` once a day while anything merged is not yet released (not ag
 issue labelled `nightly-full-run` open while they fail. Every job that makes a release visible waits for the three suites; `server-image`
 pushes the two platform images by DIGEST before that, untagged, and `server-manifest` tags them only after the suites passed. The first
 job of `release.yml`, `manual-ref`, refuses a manual run on a `server-v*`, `cli-v*` or `mcp-v*` tag, and a manual run of `server` from any
-ref but `main`, before anything is built (#507). `npm run itest:server` needs a server started by hand, runs in no workflow, and stays a
-manual check. Local test runs before a pull request are as the Definition of Done says.
+ref but `main`, before anything is built (#507). `npm run itest:server` needs a running server: the `http · contract suite` job runs it against the one it starts (#489).
+A FULL run also holds the backup-store tests on Windows and, in `extension · Windows + WSL 2`, the three WSL harnesses; with
+`CI=true` a harness that skips is a failure. Local test runs before a pull request are as the Definition of Done says.
 
 **The release pipeline is wired for Windows code signing, and the Windows `creds` and `creds-mcp` releases
 stay unsigned until the owner activates a signing provider.** The jobs `cli-sign` and `mcp-sign` call

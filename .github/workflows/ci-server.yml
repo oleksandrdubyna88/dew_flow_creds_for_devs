@@ -48,8 +48,8 @@ on:
 # `compose · scripts` validates the compose stack and shell-checks the operator scripts; `workflows · actionlint` lints every
 # workflow. `http · contract suite` is SKIPPED, which a required check counts as passing.
 #
-# FULL adds the server's unit suite, the backup-archive harness, the contract suite, the restore-archive harness and the nginx
-# renders. Chosen exactly as in ci-clients.yml (read the note there): `inputs.full` true (a call: release.yml, nightly.yml), a manual
+# FULL adds the server's unit suite, the backup-archive harness, the backup-store tests on Windows, the contract suite, the
+# extension's server-transport harness, the restore-archive harness and the nginx renders. Chosen exactly as in ci-clients.yml (read the note there): `inputs.full` true (a call: release.yml, nightly.yml), a manual
 # run, a tag ref, or a release-please pull request by its author, repository and branch. One expression, used again by anchor
 # (`*full`) in a job-level `if:`; in a step it is the STRING 'true' or 'false', so read it as `env.FULL == 'true'`.
 env:
@@ -123,6 +123,31 @@ jobs:
       - name: Integration test (backup archive through the server binary)
         if: env.FULL == 'true'
         run: node src_minimalapi_server/scripts/backup-archive-itest.cjs
+
+  # ONE CLASS OF THE UNIT SUITE ON WINDOWS (#489). The status file of a backup is replaced while others read it, and only Windows
+  # refuses such a replace: on Linux the test that holds this is green whatever the code does. The other server tests run on Ubuntu
+  # (`build-test`). `--fail-skips on`: a skipped test is a failure here; a filter that matches nothing exits 8, so a rename is red too.
+  backup-windows:
+    name: backup store · windows
+    # FULL only (#501). A red one fails `suites-server` in release.yml and the nightly.
+    if: *full
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build the server tests
+        run: dotnet build src_minimalapi_server/tests/CredVaultServer.Tests.csproj -c Release
+
+      # The built executable, never `dotnet test` (see `build-test`).
+      - name: Test (the backup store)
+        run: ./src_minimalapi_server/tests/bin/Release/net10.0/CredVaultServer.Tests.exe --filter-class "*BackupStoreTests" --fail-skips on
 
   # The tier neither the unit tests nor the compose validation can reach: real requests over the
   # wire against a running server — routing, the auth scheme, the status codes, the serialized
@@ -220,6 +245,15 @@ jobs:
           # suites agreeing with contract/backup-targets-v1.json is not. Same exit-code contract:
           # 1 is a regression, 3 and 4 mean the contract was NOT exercised.
           node src_vs_code/scripts/backup-targets-live.cjs
+
+      # The extension's ServerTransport end to end against the same server (#489): a vault round-trips, a share sealed for another
+      # person opens with the PIN, and the server's event log holds the outcome the client reported. It reads this job's signing
+      # key from VAULT_LOCAL_SIGNING_KEY; with CI=true its event-log check cannot SKIP.
+      - name: The extension's server transport against this server
+        working-directory: src_vs_code
+        env:
+          VAULT_URL: http://127.0.0.1:5099
+        run: npm run itest:server
 
       # Stops ONLY the pid the start step recorded, never anything by name, and puts the server's own log
       # back in the job log: it goes to a file now, so a failed run is read here. A server already gone
