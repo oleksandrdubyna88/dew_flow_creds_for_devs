@@ -10,7 +10,7 @@ import { refuseSecondPairs } from './secondSave';
 import { PAYMENT_FIELD_LABELS } from './paymentFields';
 import type { WeavePoint } from './secondValues';
 import { confirmDestructive, refuse } from './dialogs';
-import { PhraseInput, phraseDoubt, phraseInputFrom, phraseRecordFor, phraseRefusalFor } from './phraseSaveGate';
+import { PhraseInput, RESPELLED_NOTE, phraseDoubt, phraseInputFrom, phraseRecordFor, phraseRefusalFor } from './phraseSaveGate';
 import { phraseSaveWarning } from './phraseLayout';
 import { describeError } from './describeError';
 
@@ -273,11 +273,12 @@ export async function confirmPhrase(data: Record<string, unknown>, chosen: strin
   return confirmDestructive(phraseQuestion(input), 'Weave and save');
 }
 
-/** The bargain alone, or the doubt, the bargain and the question — one dialog either way. */
+/** The bargain, with what was respelled before it; a doubt goes first and brings the question — one dialog either way. */
 function phraseQuestion(input: PhraseInput): string {
   const bargain = phraseSaveWarning(input.words.length, input.layout);
+  const told = input.respelled ? `${RESPELLED_NOTE}\n\n${bargain}` : bargain;
   const doubt = phraseDoubt(input);
-  return doubt === '' ? bargain : `${doubt}\n\n${bargain}\n\nWeave and save anyway?`;
+  return doubt === '' ? told : `${doubt}\n\n${told}\n\nWeave and save anyway?`;
 }
 
 /** A phrase save with something in it, or nothing to ask about. */

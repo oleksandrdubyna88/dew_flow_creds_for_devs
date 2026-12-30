@@ -55,5 +55,5 @@ test('a box that could not be turned off shows that it is still on', async () =>
   world.click({ type: 'acceptSelfSigned', value: false });
   await settle();
   assert.equal(shown(world), true);
-  assert.equal(world.errors.length, 1);
+  assert.match(world.errors[0], /is still on/);
 });

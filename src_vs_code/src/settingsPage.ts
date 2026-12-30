@@ -13,13 +13,21 @@ export interface SettingsPageState {
 
 const NO_EFFECT = '<p class="hint"><strong>It has no effect yet:</strong> the new Remote Bridge flow is switched off in this version.</p>';
 
-/** The page never decides what the box shows: a click is a request, and the host answers with the value that is really stored. */
+/**
+ * The page never decides what the box shows: a click is a request, and the host answers with the value that is really stored. The box takes no
+ * other click until that answer (`saved`): the answer to a first click must not turn the box over under a second one.
+ */
 const script = (): string => `
   const vscode = acquireVsCodeApi();
   const box = document.getElementById('acceptSelfSigned');
-  box.addEventListener('change', () => vscode.postMessage({ type: 'acceptSelfSigned', value: box.checked }));
+  box.addEventListener('change', () => {
+    box.disabled = true;
+    vscode.postMessage({ type: 'acceptSelfSigned', value: box.checked });
+  });
   window.addEventListener('message', (event) => {
-    if (event.data?.type === 'acceptSelfSigned') { box.checked = event.data.value === true; }
+    if (event.data?.type !== 'acceptSelfSigned') { return; }
+    box.checked = event.data.value === true;
+    if (event.data.saved === true) { box.disabled = false; }
   });
   ${zoomScript()}`;
 
@@ -45,9 +53,9 @@ export function renderSettingsHtml(state: SettingsPageState): string {
   </div>
   ${state.bridgeFlow ? '' : NO_EFFECT}
   <p class="hint">On: an agent on a server can query a database that has a self-signed certificate, one of a private CA or one for another name,
-    and a PostgreSQL, MySQL or MariaDB with no TLS. It covers all your database entries. A certificate of a public CA for the right name is
-    accepted without it.</p>
-  <p class="hint">The first certificate of a database is remembered. If the database shows another one later, the query is refused and you are asked.</p>
+    and a PostgreSQL, MySQL or MariaDB with no TLS. It applies to all your database entries, but an entry that itself asks for a checked
+    certificate still needs one. A certificate of a public CA for the right name is accepted without it.</p>
+  <p class="hint">The first certificate of a database is remembered. If the database shows another one later, or no TLS, the query is refused.</p>
   <p class="hint"><strong>The risk:</strong> the first certificate is taken without a question. Somebody who controls the database's address at that
     moment, an agent on the server included, can show their own and get the password.</p>
 </fieldset>

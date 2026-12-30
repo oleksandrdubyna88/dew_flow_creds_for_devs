@@ -16,7 +16,11 @@ interface SettingsMessage {
 }
 
 /** What is stored, never what was clicked: a box that shows "off" while the value is still on would hide that passwords go to unproven servers. */
-const showStored = (webview: vscode.Webview): void => void webview.postMessage({ type: 'acceptSelfSigned', value: acceptsSelfSigned() });
+function showStored(webview: vscode.Webview, saved: boolean): void {
+  if (panel?.webview === webview) {
+    void webview.postMessage({ type: 'acceptSelfSigned', value: acceptsSelfSigned(), saved });
+  }
+}
 
 async function save(webview: vscode.Webview, value: unknown): Promise<void> {
   try {
@@ -24,9 +28,9 @@ async function save(webview: vscode.Webview, value: unknown): Promise<void> {
       await setAcceptsSelfSigned(value);
     }
   } catch (error) {
-    void vscode.window.showErrorMessage(`The setting could not be saved: ${describeError(error)}`);
+    void vscode.window.showErrorMessage(`"Accept Self Signed Database Certificates" could not be saved and is still ${acceptsSelfSigned() ? 'on' : 'off'}: ${describeError(error)}`);
   }
-  showStored(webview);
+  showStored(webview, true);
 }
 
 async function onMessage(webview: vscode.Webview, message: SettingsMessage): Promise<void> {
@@ -53,7 +57,7 @@ export function showSettings(): void {
   webview.html = renderSettingsHtml({ acceptsSelfSigned: acceptsSelfSigned(), bridgeFlow: BRIDGE_FLOW_ENABLED, uiScale: currentUiScale() });
   const hooks = [
     pushUiScaleTo(webview),
-    vscode.workspace.onDidChangeConfiguration((change) => change.affectsConfiguration(DB_CERT_SETTING) && showStored(webview)),
+    vscode.workspace.onDidChangeConfiguration((change) => change.affectsConfiguration(DB_CERT_SETTING) && showStored(webview, false)),
   ];
   opened.onDidDispose(() => {
     hooks.forEach((hook) => hook.dispose());
