@@ -4,6 +4,13 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — `creds ls` no longer lists a name whose entry was deleted (#544)
+
+A name enabled for CLI access stayed in the list after its entry was deleted, and using it found nothing. It is left out now, and listed
+again if the entry comes back.
+
 ## [1.33.0] — 2026-12-30 — Added — *Add to PATH*: an installed `creds` can be found by name; Fixed — a request that is too long gets an answer
 
 ### Added — *Add to PATH*: an installed `creds` can be found by name (#159)
