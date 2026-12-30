@@ -1152,11 +1152,9 @@ app.MapPost("/api/org-recovery/invites", async (HttpContext ctx, CancellationTok
     }
     // Record what this ceremony IS before relaying anything for it. Without a record, the
     // publish guard below has nothing to ask its question about: "is anybody still pending?"
-    // can only be answered from invites that exist, so a ceremony nobody ever ran had nobody
+    // can only be answered from what was recorded, so a ceremony nobody ever ran had nobody
     // pending and published unopposed.
-    await orgStore.NoteInvitedAsync(
-        request.SetupId, caller.Value.Email, request.ToEmail.Trim().ToLowerInvariant(), ct);
-    await orgStore.AppendInviteAsync(
+    await orgStore.SendInviteAsync(
         new EscrowInviteItem
         {
             SetupId = request.SetupId,
@@ -1165,7 +1163,6 @@ app.MapPost("/api/org-recovery/invites", async (HttpContext ctx, CancellationTok
             ShareIndex = request.ShareIndex,
             Threshold = request.Threshold,
             TotalShares = request.TotalShares,
-            CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Salt = request.Salt,
             Iv = request.Iv,
             Tag = request.Tag,
@@ -1186,20 +1183,20 @@ app.MapGet("/api/org-recovery/invites", async (HttpContext ctx, CancellationToke
         ctx, orgStore.ListInvitesAsync(caller.Value.Email, ct), AppJsonContext.Default.EscrowInviteItem, ct);
 });
 
-app.MapPost("/api/org-recovery/invites/{id}/ack", (HttpContext ctx, string id) =>
+app.MapPost("/api/org-recovery/invites/{id}/ack", async (HttpContext ctx, string id, CancellationToken ct) =>
 {
     var caller = RequireOfficer(ctx);
-    if (caller is null) return Task.CompletedTask;
+    if (caller is null) return;
     if (!Guid.TryParse(id, out _))
     {
-        return Fail(ctx, StatusCodes.Status400BadRequest, "Malformed invite id.");
+        await Fail(ctx, StatusCodes.Status400BadRequest, "Malformed invite id.");
+        return;
     }
     // Only out of the CALLER's own inbox — the path names no owner, so a caller holding
     // somebody else's invite id has nothing to reach it with.
-    ctx.Response.StatusCode = orgStore.AcknowledgeInvite(caller.Value.Email, id)
+    ctx.Response.StatusCode = await orgStore.AcknowledgeInviteAsync(caller.Value.Email, id, ct)
         ? StatusCodes.Status204NoContent
         : StatusCodes.Status404NotFound;
-    return Task.CompletedTask;
 });
 
 app.MapGet("/api/org-recovery/invites/status", async (HttpContext ctx, CancellationToken ct) =>
@@ -1273,18 +1270,7 @@ app.MapPost("/api/org-recovery/setup", async (HttpContext ctx, CancellationToken
             $"That ceremony invited {ceremony.Invited.Count} of {orgRecovery.OfficerEmails.Count} officers.");
         return;
     }
-    var pending = await orgStore.PendingOfficersAsync(request.SetupId, orgRecovery.OfficerEmails, ct);
-    if (pending.Count > 0)
-    {
-        // Publishing before everyone has stored their share would leave a key whose quorum
-        // cannot be assembled — recoverable-looking and not recoverable.
-        await Fail(
-            ctx,
-            StatusCodes.Status409Conflict,
-            $"{pending.Count} officer(s) have not acknowledged their share yet.");
-        return;
-    }
-    await orgStore.WriteSetupAsync(
+    var pending = await orgStore.PublishSetupAsync(
         new OrgRecoverySetup
         {
             SetupId = request.SetupId,
@@ -1294,7 +1280,19 @@ app.MapPost("/api/org-recovery/setup", async (HttpContext ctx, CancellationToken
             PublishedBy = caller.Value.Email,
             PublishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         },
+        orgRecovery.OfficerEmails,
         ct);
+    if (pending.Count > 0)
+    {
+        // Publishing before everyone has stored their share would leave a key whose quorum
+        // cannot be assembled — recoverable-looking and not recoverable.
+        await Fail(
+            ctx,
+            StatusCodes.Status409Conflict,
+            $"{pending.Count} officer(s) have not acknowledged their share yet. "
+            + "If no invite is waiting for one of them any more, their share has to be sent again.");
+        return;
+    }
     log.LogWarning(
         "CORPORATE RECOVERY KEY PUBLISHED by {Officer}, ceremony {SetupId}. Every vault on this "
         + "server will seal its master key to it on the next write.",

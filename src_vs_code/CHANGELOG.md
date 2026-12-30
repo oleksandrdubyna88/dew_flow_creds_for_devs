@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — accepting a recovery share opens the invite your PIN is for (#546)
+
+When a recovery set-up was started again, the invites of both were waiting and only the first was tried: the PIN of the other one
+"did not open the share".
+
 ### Fixed — `creds ls` no longer lists a name whose entry was deleted (#544)
 
 A name enabled for CLI access stayed in the list after its entry was deleted, and using it found nothing. It is left out now, and listed

@@ -9,8 +9,7 @@ import { accountFromTargetOrPick } from '../accountPick';
 import { readVaultWraps } from '../cryptoUtils';
 import * as vscode from 'vscode';
 import { EscrowInvite } from '../orgRecoveryClient';
-import { SharePayload as EscrowShareShape } from '../orgShareEnvelope';
-import { openSharePayload } from '../orgShareEnvelope';
+import { openWaitingInvite } from '../orgShareEnvelope';
 import { describeError } from '../describeError';
 import { StoredAccount } from '../types';
 import { OrgRecoveryClient } from '../orgRecoveryClient';
@@ -62,28 +61,6 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
       + 'share is from a superseded ceremony, or one of them is not what it claims to be. '
       + 'Nothing was opened.'
     );
-  }
-
-  /**
-   * Open an invite's sealed payload with the one-time PIN.
-   *
-   * <p>Returns the shape from INSIDE the blob, never the plaintext copies the invite carries
-   * beside it. The two agree on an honest invite; where they disagree the sealed one is the
-   * only one anything authenticated.</p>
-   */
-  function openShareEnvelope(
-    invite: EscrowInvite,
-    recipientEmail: string,
-    pin: string,
-  ): { bytes: Buffer; integrityTag: string; shape: EscrowShareShape } | undefined {
-    const payload = openSharePayload(invite, recipientEmail, pin);
-    return payload === undefined
-      ? undefined
-      : {
-          bytes: Buffer.from(payload.share, 'base64'),
-          integrityTag: payload.integrityTag,
-          shape: payload,
-        };
   }
 
   register('credSshManager.showOrgRecovery', async (target) => {
@@ -194,9 +171,8 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
         void vscode.window.showInformationMessage('No recovery shares are waiting for you.');
         return;
       }
-      const invite = invites[0];
       const pin = await vscode.window.showInputBox({
-        title: `Recovery share from ${invite.fromEmail}`,
+        title: `Recovery share from ${[...new Set(invites.map((invite) => invite.fromEmail))].join(', ')}`,
         prompt: 'The one-time PIN they told you out of band.',
         password: true,
         ignoreFocusOut: true,
@@ -204,7 +180,7 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
       if (pin === undefined) {
         return;
       }
-      await acceptRecoveryShare(account, client, invite, pin);
+      await acceptRecoveryShare(account, client, invites, pin);
     } catch (error) {
       void vscode.window.showErrorMessage(`Could not accept the share: ${describeError(error)}`);
     }
@@ -213,15 +189,16 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
   async function acceptRecoveryShare(
     account: StoredAccount,
     client: OrgRecoveryClient,
-    invite: EscrowInvite,
+    invites: readonly EscrowInvite[],
     pin: string,
   ): Promise<void> {
     const config = await client.readConfig(account);
-    const payload = openShareEnvelope(invite, account.email, pin);
-    if (payload === undefined) {
+    const opened = openWaitingInvite(invites, account.email, pin);
+    if (opened === undefined) {
       void vscode.window.showErrorMessage('That PIN does not open the share.');
       return;
     }
+    const { invite, payload } = opened;
     const vaultPin = await vaultKeys.storedPin(account);
     if (vaultPin === undefined) {
       void vscode.window.showErrorMessage(
@@ -233,12 +210,12 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
     // server's, and a server that alters them seals a mislabelled share into this officer's own
     // vault — invisible until the day the quorum cannot rebuild the key.
     const wrap = await sealShareWithPin(
-      payload.bytes,
+      Buffer.from(payload.share, 'base64'),
       {
         setupId: invite.setupId,
-        shareIndex: payload.shape.shareIndex,
-        threshold: payload.shape.threshold,
-        totalShares: payload.shape.totalShares,
+        shareIndex: payload.shareIndex,
+        threshold: payload.threshold,
+        totalShares: payload.totalShares,
         integrityTag: payload.integrityTag,
         orgPublicKeyFingerprint: config.orgPublicKeyFingerprint,
       },
