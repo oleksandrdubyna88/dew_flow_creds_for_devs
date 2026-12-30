@@ -1,3 +1,5 @@
+import { safeDecode } from './dbConnString';
+
 /**
  * A connection string without its password, for an agent's listing, for *copy without the password* and for psql's argument list.
  *
@@ -19,15 +21,7 @@ const SECRET_NAME = /(?:password|passwd|pwd|passphrase|secret|token|accesskey|ac
 const SECRET_LEFT = /(?:pass|password|passwd|pwd|passphrase|secret|token|access[\s_-]?key|account[\s_-]?key)["'\s]*=/i;
 
 function isSecret(name: string): boolean {
-  return SECRET_NAME.test(decoded(name).toLowerCase().replace(/[\s_-]/g, ''));
-}
-
-function decoded(name: string): string {
-  try {
-    return decodeURIComponent(name);
-  } catch {
-    return name;
-  }
+  return SECRET_NAME.test(safeDecode(name).toLowerCase().replace(/[\s_-]/g, ''));
 }
 
 /** `scheme://user:password@host/db?name=value`, and JDBC's `scheme://host;name=value`. An `@` after the authority: the password may go on past the first `/`, `?`, `#` or `;`. */

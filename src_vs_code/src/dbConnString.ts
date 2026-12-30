@@ -118,7 +118,8 @@ export function buildDbConnectionString(dbType: DbType, parts: DbConnParts): str
   return s;
 }
 
-function safeDecode(value: string): string {
+/** Percent-decoding that gives a malformed value back as it is. */
+export function safeDecode(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {

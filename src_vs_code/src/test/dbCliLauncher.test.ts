@@ -23,10 +23,15 @@ test('postgres carries the password in the environment, never in argv', () => {
   assert.equal(launch?.args.includes(' select 1'), true);
 });
 
-test('a password in the query string of a postgres address travels by the environment too', () => {
-  const launch = buildDbQueryLaunch('postgres', 'postgres://db/orders?user=alice&password=hunter2', 'select 1');
-  assert.equal(launch?.args.join(' ').includes('hunter2'), false);
-  assert.equal(launch?.env.PGPASSWORD, 'hunter2');
+test('a password in the query string of a postgres address travels by the environment too, as libpq reads it', () => {
+  for (const [uri, word] of [
+    ['postgres://db/orders?user=alice&password=hunter2', 'hunter2'],
+    ['postgres://alice:first@db/orders?password=second&%70assword=hunter%2B2+', 'hunter+2+'],
+  ]) {
+    const launch = buildDbQueryLaunch('postgres', uri, 'select 1');
+    assert.doesNotMatch(String(launch?.args), /hunter|first|second/);
+    assert.equal(launch?.env.PGPASSWORD, word);
+  }
 });
 
 // eslint-disable-next-line complexity

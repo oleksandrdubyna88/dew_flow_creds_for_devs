@@ -1,5 +1,5 @@
 import { DbType } from './types';
-import { parseDbConnectionString } from './dbConnString';
+import { parseDbConnectionString, safeDecode } from './dbConnString';
 import { withoutPassword } from './dbConnStringShown';
 import { BridgedDbConnection, bridgedDbConnection, bridgedPsqlString } from './bridgedDbProfile';
 import { DbClientOk, DbVendor, VENDORS_OF } from './bridgedDbClient';
@@ -50,10 +50,14 @@ export function isSafePostgresUri(value: string): boolean {
   }
 }
 
-/** libpq reads a password from the query string too, and before the one in the authority. It left the argument list, so it travels by the environment. */
+/**
+ * libpq reads a password from the query string too; the last one written wins, over the one in the authority as well. It left the argument list, so it
+ * travels by the environment. Not by `searchParams`: that reads a `+` as a space, and libpq does not.
+ */
 function queryStringPassword(uri: string, name: string): Record<string, string> {
-  const word = new URL(uri.trim()).searchParams.get('password');
-  return word === null ? {} : { [name]: word };
+  const options = new URL(uri.trim()).search.slice(1).split('&').map((option) => option.split('='));
+  const word = options.filter(([key]) => safeDecode(key) === 'password').at(-1)?.[1];
+  return word === undefined ? {} : { [name]: safeDecode(word) };
 }
 
 /** A backslash, spelled so no editor, shell or heredoc between here and the test can eat it. */
