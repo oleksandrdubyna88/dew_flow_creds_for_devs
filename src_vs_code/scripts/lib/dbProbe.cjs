@@ -1,5 +1,5 @@
 'use strict';
-// The shared parts of the E1.7 probe harnesses (`bridged-sqlcmd-itest.cjs`, `bridged-container-sqlcmd-itest.cjs`; the E1.7 spec §S7.2-§S7.4): the way a leg says what it saw, the rule that a system-wide write happens on a CI runner only (R3), and the run of one bounded client under the bridged environment (R2).
+// The shared parts of the E1.7 probe harnesses (`bridged-sqlcmd-itest.cjs`; the E1.7 spec §S7.2-§S7.4): the way a leg says what it saw, the rule that a system-wide write happens on a CI runner only (R3), and the run of one bounded client under the bridged environment (R2).
 //
 // A probe is a RECORD (R6). A `record (<leg>)` line says what the client did. An `UNMEASURED <leg>` line says that the positive control of the leg was not shown, and why
 // (R4): it is never a pass and never a failure. A line that starts `STOP (<leg>)` says that an answer went against the parent's decision for that pair; the run does not fail on it, the lead reads it.

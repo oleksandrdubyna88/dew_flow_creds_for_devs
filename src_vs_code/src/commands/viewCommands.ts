@@ -12,6 +12,7 @@ import { TreeElement } from '../types';
 import { VaultKeys } from '../vaultKeys';
 import * as vscode from 'vscode';
 import { showHelp } from '../helpPanel';
+import { showSettings } from '../settingsPanel';
 import { searchBoxOpener } from '../searchBox';
 import { asElement } from '../commandTargets';
 import { entityKey } from '../entityFlags';
@@ -59,6 +60,7 @@ export function registerViewCommands(host: ViewCommandsHost): void {
 
   // T21/T22: the help page — the yellow question mark in the view's title bar.
   register('credSshManager.help', () => showHelp());
+  register('credSshManager.openSettings', () => showSettings());
 
   const openSearch = searchBoxOpener(() => vscode.window.createInputBox()); // the one filter box that may be open
 

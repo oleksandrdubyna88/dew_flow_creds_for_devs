@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { BRIDGED_DB_PROFILES, type DbPlatform } from './bridgedDbProfile';
-import { SQLCMD_CONTAINERFILE, imageTagOf, sweepEnvFiles, wslcPath } from './containerDb';
+import { DB_CONTAINERFILE, imageTagOf, sweepEnvFiles, wslcPath } from './containerDb';
 import type { AliasMap } from './cliAliases';
 import type { ContainerDeps } from './containerDbQuery';
 import type { BridgeWallSource } from './bridgeScope';
@@ -77,7 +77,7 @@ export function dbContainerAtActivation(platform: NodeJS.Platform, env: NodeJS.P
   if (platform !== 'win32') {
     return undefined;
   }
-  const recipe = nodePath.join(extensionPath, 'containers', SQLCMD_CONTAINERFILE);
+  const recipe = nodePath.join(extensionPath, 'containers', DB_CONTAINERFILE);
   const tool = wslcPath(env);
   return { runtime: tool === undefined || !fs.existsSync(recipe) ? undefined : { tool, image: imageTagOf(fs.readFileSync(recipe, 'utf8')) } };
 }

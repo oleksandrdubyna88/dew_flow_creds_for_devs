@@ -30,9 +30,12 @@ import { type BridgedRunDeps, bridgedSiteOf, bridgedValidation, runBridged } fro
 import { runScriptFile, untrusted } from './storedRun';
 import { buildDbQueryLaunch, isSafePostgresUri, refuseQuery, resolveDbCli } from './dbCliLauncher';
 import type { DbProfileRow } from './bridgedDbProfile';
+import { bridgedDbAddress, hostPort } from './bridgedDbAddress';
+import { isWaiting } from './rotationQuarantine';
 import { DbClientCheck, bridgedDbClientCheck } from './bridgedDbClient';
 import { runBridgedDbQuery, storedConnectionOf } from './bridgedDbQuery';
 import type { ContainerDeps } from './containerDbQuery';
+import type { DbRoad } from './dbRoadQuery';
 
 /**
  * The broker's non-SSH capabilities: a stored script, a stored terminal command, and a
@@ -578,6 +581,24 @@ export function credentialExportEnvAction(deps: AgentUseDeps & { remoteName: str
 }
 
 /**
+ * The address a bridged query connects to, for the consent dialog. While a rotated value waits beside the entry it answers nothing: the
+ * automatic opener would store that value, and nothing is written before the person has allowed the call.
+ */
+async function tunnelledAddress(deps: AgentUseDeps, { accountId, entityId, entityName }: CallTarget): Promise<string | undefined> {
+  const entity = entityFor(deps, { accountId, entityId, entityName });
+  if (entity === undefined || (await isWaiting(deps.storage, accountId, entityId))) {
+    return undefined;
+  }
+  const stored = await storedConnectionOf(deps, { accountId, entityId, entityName, signal: deps.signal }, entity);
+  return typeof stored === 'string' ? addressText(entity, stored) : undefined;
+}
+
+function addressText(entity: EntityMetadata, stored: string): string | undefined {
+  const address = entity.dbType === undefined ? undefined : bridgedDbAddress(entity.dbType, stored, entity.name);
+  return address === undefined ? undefined : hostPort(address);
+}
+
+/**
  * Query a DATABASE.
  *
  * <p>The one non-SSH kind where the agent's own text reaches a process — so it reaches it
@@ -588,7 +609,7 @@ export function credentialExportEnvAction(deps: AgentUseDeps & { remoteName: str
  */
 // eslint-disable-next-line max-lines-per-function
 export function dbQueryAction(
-  deps: AgentUseDeps & { onPath: (exe: string) => boolean; profiles?: readonly DbProfileRow[]; dbClient?: DbClientCheck; container?: ContainerDeps },
+  deps: AgentUseDeps & { onPath: (exe: string) => boolean; profiles?: readonly DbProfileRow[]; dbClient?: DbClientCheck; container?: ContainerDeps; road?: DbRoad },
 ): UseAction {
   // The client check of this window (E1.7 spec §S7.6): one per action, built here with the action's own table, so a window cannot be wired without it and a good verdict is asked once for the window's life.
   const dbClient = deps.dbClient ?? bridgedDbClientCheck({ storageDir: deps.storageDir, note: deps.note, ...(deps.profiles === undefined ? {} : { rows: deps.profiles }) });
@@ -598,6 +619,8 @@ export function dbQueryAction(
     mutatesSecrets: false,
     verb: 'run a query against',
     describeOutcome: execOutcome,
+    // Only with the container does the connection go through the bridge's server; elsewhere the client connects from this computer.
+    ...(deps.container === undefined ? {} : { bridgedTarget: (target: CallTarget) => tunnelledAddress(deps, target) }),
     validate(body) {
       const query = (body as { query?: unknown }).query;
       if (typeof query !== 'string' || query.trim().length === 0) {

@@ -52,6 +52,12 @@ export function bridgedSiteFor(action: Pick<UseAction, 'bridgedSite'>, target: C
   return targetBridge(target) === undefined ? undefined : action.bridgedSite?.(target);
 }
 
+/** The read of the address a bridged dialog names (`UseAction.bridgedTarget`); `undefined` off a bridge and for an action with none, whose dialog then waits for nothing. */
+export function bridgedTargetFor(action: Pick<UseAction, 'bridgedTarget'>, target: CallTarget): (() => Promise<string | undefined>) | undefined {
+  const read = targetBridge(target) === undefined ? undefined : action.bridgedTarget;
+  return read === undefined ? undefined : () => read(target);
+}
+
 /** Where in the vault the grant points; the live entity is re-read per call. */
 export interface UseActionContext {
   readonly accountId: string;
@@ -151,6 +157,8 @@ export interface OverSshCall {
   readonly noTty?: boolean;
   /** Forward nothing of the person's (`SshExecOptions.noForwarding`): ending a tmux session needs no agent and no port. */
   readonly noForwarding?: boolean;
+  /** A bridged call only: the connection's input and output are joined to that `host:port` in place of a command, which is then empty (`SshExecOptions.stdioTo`). */
+  readonly stdioTo?: string;
 }
 
 /**
@@ -231,6 +239,12 @@ export interface UseAction {
    * `UseActionContext.site`, which checks it again before it starts anything. Absent: the action's site is fixed (`bridgeRunSite`).
    */
   bridgedSite?(target: CallTarget): RunSite | undefined;
+  /**
+   * The `host:port` this call connects to from the bridge's server, for the consent dialog alone; `undefined` when it cannot be read. The gate
+   * asks it only when it is about to show a dialog. It raises no prompt, writes nothing, and its answer reaches neither the agent nor the
+   * journal. Absent: the action's connection does not go through the server.
+   */
+  readonly bridgedTarget?: (target: CallTarget) => Promise<string | undefined>;
   /** Describe a finished call for the audit line (e.g. `exit 0`, `opened`). */
   describeOutcome(result: UseActionResult): string;
   /** Perform the action. Called only after validation and consent. */

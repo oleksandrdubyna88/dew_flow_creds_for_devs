@@ -1250,6 +1250,7 @@ Relay* already writes to User settings.
 | `wslAgentRelay` | `false` | Serve the SSH agent on a unix socket inside WSL distributions, so `ssh` and `git` there use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours). **From the UI:** *Set Up the WSL Agent Relay* |
 | `wslRelayCommand` | *(auto)* | What the relay runs inside the distribution — override only if `creds` is not on the default path there |
 | `wslRelayDistros` | `[]` | Which distributions get the relay; empty means the default distribution |
+| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL or MariaDB with no TLS, when an agent on a server queries them through a Remote Bridge. A SQL Server always needs TLS. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
 | `gitDeployKeys` | `{}` | Per-repository SSH key for the **git sync** transport: maps a repo URL to the entity whose key pushes it |
 
 ### Everything else
@@ -1327,6 +1328,7 @@ also on the right-click menu where it applies.
 - **Sync & backup** — Sync Now (NAS) · Backup to NAS · Import / Restore · Snapshot Vault Now
   (the original spec's *Export Secrets (backup to NAS)* / *Import Secrets (restore backup)* —
   `extension.exportSecrets` / `extension.importSecrets` — still work)
+- **Settings** (the `…` menu) — a page with the checkbox *Accept Self Signed Database Certificates*
 - **Find and filter** — Filter Credentials… (with the `has:` / `mcp:` capability filters) ·
   Clear Filter (reveals and briefly tints the row you had selected) · Show Entry by id… · Go to the Original Folder
 - **Config entries** — Write Config File Here… · Show What Changed · Enable Code Access… ·

@@ -300,6 +300,8 @@ export function bridgedSpawn(input: {
   auth: SshExecAuth;
   askpassEnv: NodeJS.ProcessEnv;
   remoteCommand: string;
+  /** In place of a command, which is then empty (`SshExecOptions.stdioTo`). */
+  stdioTo?: string;
   files: Extract<BridgedCallFiles, { ok: true }>;
   sourceEnv: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
@@ -310,6 +312,7 @@ export function bridgedSpawn(input: {
     jump: input.files.jump,
     configFile: input.files.configFile,
     pinned: input.files.pinned,
+    stdioTo: input.stdioTo,
   });
   if (argv === undefined) {
     return undefined;

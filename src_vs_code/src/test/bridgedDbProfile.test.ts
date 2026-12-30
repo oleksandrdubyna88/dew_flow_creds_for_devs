@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BridgedDbConnection, bridgedDbConnection } from '../bridgedDbProfile';
+import { BridgedDbConnection, bridgedDbConnection, entryTlsOf } from '../bridgedDbProfile';
 import type { DbType } from '../types';
 import { ENTRY, REFUSED, SENTINEL, stored } from './bridgedDbCases';
 
@@ -55,3 +55,17 @@ test('DP13 (T54): no sentence holds the sentinel that stands in every value of e
 
 
 
+
+/** What the entry asks of its server on the container road (#519), or the refusal. */
+function asked(dbType: DbType, text: string): string {
+  const answer = bridgedDbConnection(dbType, text, ENTRY, 'container');
+  return answer.ok ? entryTlsOf(dbType, answer.settings) : 'refused';
+}
+
+test('#519: an entry that asks for a checked certificate, or for TLS, is read so on the container road', () => {
+  const pg = (mode: string): string => asked('postgres', `postgresql://app:pw@localhost/orders?sslmode=${mode}`);
+  const mysql = (mode: string): string => asked('mysql', `mysql://app:pw@localhost/orders?ssl-mode=${mode}`);
+  assert.deepEqual(['disable', 'prefer', 'require', 'verify-ca', 'verify-full'].map(pg), ['any', 'any', 'required', 'ca', 'ca']);
+  assert.deepEqual(['DISABLED', 'PREFERRED', 'required', 'verify_ca', 'VERIFY_IDENTITY'].map(mysql), ['any', 'any', 'required', 'ca', 'ca']);
+  assert.equal(asked('mssql', 'Server=::1;User Id=sa;Password=pw;Encrypt=False;TrustServerCertificate=True'), 'required');
+});
