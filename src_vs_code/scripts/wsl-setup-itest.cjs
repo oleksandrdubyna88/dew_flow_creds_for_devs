@@ -9,9 +9,9 @@
 // NOT covered: the `vscode` half (`wslCliSetup.ts`) — the pick, the progress and the messages.
 //
 // This runs on a developer's own computer, so:
-//   - it unregisters ONE name, the constant prefix plus this run's id, and only after its own import started. The name comes
+//   - it unregisters ONE distribution: the one with this run's name whose disk lies in this run's own directory. The name comes
 //     from no argument, no variable and no listing;
-//   - the run directory holds the distribution's disk, so it is removed only when a listing that ANSWERED no longer has the name;
+//   - the run directory holds that disk, so it is removed only when WSL's registrations were READ and no longer have the name;
 //   - `creds` may meet only this run's window. The product strips `WSLENV` from its steps, but a Windows program started inside
 //     WSL inherits the environment of the `wsl.exe` it came from, so `CREDS_ENDPOINT_DIR` set here reaches `creds.exe`. That is
 //     checked with a harmless program BEFORE the first `creds` starts;
@@ -36,6 +36,8 @@ const USER = 'creds';
 const ENTRY_NAME = 'orders-db';
 const OTHER_BINARY = '/mnt/c/another/installation/creds.exe';
 const STEP_MS = 15_000;
+/** Where WSL keeps its registrations: unlike the text of `wsl -l`, names and disks with no translation and no columns. Read only. */
+const REGISTRATIONS = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`;
 
 /** The smallest Ubuntu with bash and glibc. A newer point release means both lines change together. */
 const IMAGE = {
@@ -53,11 +55,23 @@ function check(name, ok, detail) {
 
 /** Set by the cleanup: nothing new starts in a distribution that is being removed. */
 let stopping = false;
-/** The import, once started. The cleanup waits for it: a name registered after the cleanup looked would stay for ever. */
+/** The import, once started, and the window's start. The cleanup waits for both: what appears after it looked would stay for ever. */
 let importing;
+let opening;
+/** The registration was seen after the import, so its absence later means that it is gone, not that it cannot be read. */
+let seen = false;
 let server;
 let before;
 const runDirectory = () => path.join(windowsRoot(), DISTRO);
+
+const say = (text) => console.log(`      ${text}`);
+
+/** Called before anything new starts, and after every wait: the cleanup may have begun meanwhile. */
+function goOn() {
+  if (stopping) {
+    throw new Error('the run is being stopped');
+  }
+}
 
 // ---------- wsl.exe ----------
 
@@ -67,21 +81,30 @@ async function wsl(args, options) {
   return { code: answer.code, said: `${answer.stdout}${answer.stderr}`.replaceAll('\0', '').trim() };
 }
 
-/** Every distribution as `-l -v` lists it, and which one is the default; undefined when the listing did not answer. */
-async function listing() {
-  const answer = await wsl(['-l', '-v'], { timeout: 20_000 });
-  const rows = answer.said.split(/\r?\n/).flatMap((line) => {
-    const row = /^(\*?)\s*(\S.*?)\s+\S+\s+[12]\s*$/.exec(line);
-    return row === null ? [] : [{ name: row[2], isDefault: row[1] === '*' }];
+/** Every registered distribution — its name, its disk's directory, whether it is the default; undefined when that cannot be read. */
+async function registrations() {
+  const reg = path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'System32', 'reg.exe');
+  const answer = await run(reg, ['query', REGISTRATIONS, '/s'], { timeout: 20_000 });
+  if (answer.code !== 0) {
+    return undefined;
+  }
+  const value = (block, name) => new RegExp(`^\\s+${name}\\s+REG_\\w+\\s+(.*?)\\s*$`, 'm').exec(block)?.[1];
+  const blocks = answer.stdout.split(/^HKEY_/m);
+  const byDefault = blocks.map((block) => value(block, 'DefaultDistribution')).find(Boolean);
+  return blocks.flatMap((block) => {
+    const name = value(block, 'DistributionName');
+    return name === undefined ? [] : [{ name, disk: value(block, 'BasePath') ?? '', isDefault: byDefault !== undefined && block.includes(byDefault) }];
   });
-  return answer.code === 0 ? { names: rows.map((row) => row.name).sort(), byDefault: rows.find((row) => row.isDefault)?.name } : undefined;
 }
+
+/** WSL reads names without regard to case, so this does too. */
+const named = (list) => list.find((each) => each.name.toLowerCase() === DISTRO);
+/** The end of the path only: `reg.exe` answers in the console's code page, which can lose a letter of the person's name. */
+const isMine = (each) => each.disk.toLowerCase().endsWith(`\\${DISTRO}\\distro`);
 
 /** One step the way the extension runs it: bounded, and without `WSLENV`. */
 function step(argv, ms, input) {
-  if (stopping) {
-    throw new Error('the run is being stopped');
-  }
+  goOn();
   const { runWslStep } = require(path.join(OUT, 'wslProcess.js'));
   return runWslStep(argv, ms, { input, withoutWslenv: true });
 }
@@ -95,25 +118,25 @@ async function preconditions() {
   if (process.platform !== 'win32') {
     skip('Set Up in WSL only exists on Windows');
   }
-  before = await listing();
+  before = await registrations();
   if (before === undefined) {
-    skip('no WSL, or no distribution, on this computer', 'run: wsl --install');
+    skip('WSL is not set up on this computer', 'run: wsl --install');
   }
-  if (before.names.includes(DISTRO)) {
+  if (named(before) !== undefined) {
     throw new Error(`${DISTRO} already exists`);
   }
-  for (const left of before.names.filter((name) => name.startsWith(WINDOWS_PREFIX))) {
-    console.log(`      ${left} is another run's, or was left by a killed one. If no run is active: wsl --unregister ${left}`);
+  for (const { name } of before.filter((each) => each.name.startsWith(WINDOWS_PREFIX))) {
+    say(`${name} is another run's, or was left by a killed one. If no run is active: wsl --unregister ${name}`);
   }
 }
 
 /** The Windows `creds.exe` of this checkout, or the one a computer without the .NET SDK names — copied, never used in place. */
 function windowsCreds() {
-  const named = process.env.CREDS_ITEST_WINDOWS_CREDS;
-  if (named !== undefined && named !== '') {
+  const given = process.env.CREDS_ITEST_WINDOWS_CREDS;
+  if (given !== undefined && given !== '') {
     const copy = path.join(runDirectory(), 'cli', 'creds.exe');
     fs.mkdirSync(path.dirname(copy), { recursive: true });
-    fs.copyFileSync(named, copy);
+    fs.copyFileSync(given, copy);
     return copy;
   }
   if (!fs.existsSync(path.join(windowsBuild('src_cli'), 'creds.exe'))) {
@@ -130,6 +153,7 @@ async function image() {
   if (fs.existsSync(cached) && sha256(fs.readFileSync(cached)) === IMAGE.sha256) {
     return cached;
   }
+  say('downloading the Ubuntu base image (30 MB, once)…');
   const bytes = await download().catch((error) => skip(`the image could not be downloaded: ${error.message}`, `fetch ${IMAGE.url}`));
   if (sha256(bytes) !== IMAGE.sha256) {
     throw new Error(`${IMAGE.url} is not the pinned image: its SHA-256 is ${sha256(bytes)}`);
@@ -154,9 +178,8 @@ async function download() {
  * `~/.local/bin` on PATH, root's does not.
  */
 async function makeDistribution(tarball) {
-  if (stopping) {
-    return;
-  }
+  goOn();
+  say(`importing it as ${DISTRO}…`);
   importing = wsl(['--import', DISTRO, path.join(runDirectory(), 'distro'), tarball, '--version', '2'], { timeout: 120_000 });
   const imported = await importing;
   if (/HYPERV_NOT_INSTALLED|VIRTUAL_MACHINE_PLATFORM|VM_FEATURE/i.test(imported.said)) {
@@ -165,6 +188,12 @@ async function makeDistribution(tarball) {
   if (imported.code !== 0) {
     throw new Error(`the import failed: ${imported.said}`);
   }
+  const mine = named((await registrations()) ?? []);
+  seen = mine !== undefined && isMine(mine);
+  if (!seen) {
+    throw new Error(`the imported distribution is not among WSL's registrations: ${JSON.stringify(mine)}`);
+  }
+  say('installing curl in it and making an ordinary user…');
   const prepare = [
     'set -e',
     'export DEBIAN_FRONTEND=noninteractive',
@@ -177,12 +206,16 @@ async function makeDistribution(tarball) {
     throw new Error(`the distribution could not be prepared: ${JSON.stringify(prepared).slice(-1500)}`);
   }
   await wsl(['--terminate', DISTRO], { timeout: 30_000 }); // `/etc/wsl.conf` is read when the distribution starts
-  check('the distribution starts as an ordinary user', (await inside('id', '-un')).stdout?.trim() === USER);
+  const who = await inside('id', '-un');
+  if (who.code !== 0 || who.stdout.trim() !== USER) {
+    throw new Error(`the distribution must start as ${USER}, so nothing is installed in it: ${JSON.stringify(who)}`);
+  }
+  check('the distribution starts as an ordinary user', true);
 }
 
 // ---------- the window ----------
 
-/** The real broker, sharing one entry; only the dialogs of `vscode` are a stub. */
+/** The real broker, sharing one entry. `vscode` is a stub: messages, the output channel, configuration and file URIs. */
 async function startWindow() {
   const stub = writeStub(
     harnessScope.scope,
@@ -278,17 +311,11 @@ async function remove(record) {
 /** On every way out. The run directory goes last, and only when WSL no longer knows the distribution whose disk it holds. */
 async function cleanUp() {
   stopping = true;
+  await opening?.catch(() => {}); // its failure is `main`'s to report
   server?.dispose();
-  if (importing !== undefined) {
-    await importing;
-    const ended = await wsl(['--unregister', DISTRO], { timeout: 60_000 });
-    const after = await listing();
-    if (after === undefined || after.names.includes(DISTRO)) {
-      check(`${DISTRO} is unregistered`, false, `${ended.said}. Its disk stays in ${runDirectory()}. Run: wsl --unregister ${DISTRO}`);
-      return;
-    }
-    const others = (list) => JSON.stringify([list.names.filter((name) => !name.startsWith(WINDOWS_PREFIX)), list.byDefault]);
-    check("the computer's own distributions are as before", others(after) === others(before), `${others(before)} became ${others(after)}`);
+  if (importing !== undefined && !(await unregistered())) {
+    check(`${DISTRO} is unregistered`, false, `its disk stays in ${runDirectory()}. Look at \`wsl -l -v\`, then run: wsl --unregister ${DISTRO}`);
+    return;
   }
   try {
     fs.rmSync(runDirectory(), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -297,12 +324,31 @@ async function cleanUp() {
   }
 }
 
+/** This run's distribution taken out, and the others untouched. False whenever it is not certain that WSL let go of the disk. */
+async function unregistered() {
+  say('removing the distribution…');
+  const imported = await importing;
+  const mine = named((await registrations()) ?? []);
+  if (mine !== undefined && isMine(mine)) {
+    say((await wsl(['--unregister', DISTRO], { timeout: 60_000 })).said);
+  }
+  const after = await registrations();
+  if (after === undefined || named(after) !== undefined || (imported.code === 0 && !seen && mine === undefined)) {
+    return false;
+  }
+  const others = (list) => JSON.stringify(list.filter((each) => !each.name.startsWith(WINDOWS_PREFIX)));
+  check("the computer's own distributions are as before", others(after) === others(before), `${others(before)} became ${others(after)}`);
+  return true;
+}
+
 async function main() {
   await preconditions();
   harnessScope.scope.after(cleanUp);
   const windowsBinary = windowsCreds();
   await makeDistribution(await image());
-  await startWindow();
+  goOn();
+  opening = startWindow();
+  await opening;
   await onlyThisWindowIsReachable();
   const record = await setUp(windowsBinary);
   await theWindowAnswered();
