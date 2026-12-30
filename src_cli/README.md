@@ -105,6 +105,27 @@ checks that the Windows `creds.exe` carries the marker, and hands the key over o
 in either command line. A Windows binary without the marker is refused with *update creds.exe*
 (exit 99) rather than given the key as an argument.
 
+## Output is UTF-8
+
+Whatever reads `creds` through a pipe or a file gets UTF-8 without a byte-order mark, on every system and whatever the
+console's code page is, with a config's line endings as they are in the vault. This holds for every verb: the config
+document, the names `creds ls` prints, the output of a command run over ssh or a database. A Windows console window is
+written to as Unicode, and its code page is not changed.
+
+Before 0.7.0 the Windows binary wrote in the console's code page: a character the page does not have arrived as `?`,
+with exit code 0 (#530). WSL was affected too, because there `creds.exe` does the printing.
+
+Update `creds` to 0.7.0 or later before you use the new .NET, Python or Scala snippets on Windows: an older one prints in
+the console's code page, and those read UTF-8.
+
+**A .NET or PowerShell program that already holds a pasted snippet has to be updated if the config is not pure ASCII.**
+Those two read a program's output with the console's code page. Characters that page has, and that arrived correctly
+before (`é` under 437, Cyrillic under 866), now arrive garbled, with no error. Paste the current snippet, or set the
+encoding yourself: `StandardOutputEncoding = Encoding.UTF8` in .NET,
+`[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` in PowerShell. Where the system's code page and the console's are
+one and the same (Chinese, Japanese, Korean and Thai Windows), this applies to a pasted Python snippet (Python below
+3.15) and Scala snippet (Java below 18) too: they read with the system's page.
+
 ## Names, and where it runs
 
 `creds ssh prod-db` works: *Enable CLI Access…* on an entry gives it a name, and the registry

@@ -70,6 +70,7 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        TextOutput.UseUtf8(); // before anything is written (#530)
         var contract = BrokerContract.Current;
 
         // Inside WSL the broker's loopback belongs to Windows, not to this VM, so the whole call

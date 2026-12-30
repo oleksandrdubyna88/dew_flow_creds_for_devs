@@ -37,6 +37,10 @@ static string ReadFromVault(string key)
         RedirectStandardOutput = true,
         RedirectStandardError = true,
         UseShellExecute = false,
+        // creds prints UTF-8 (0.7.0 and later). Without these two lines .NET on Windows reads it with the
+        // console's code page, and unless that is UTF-8, text outside ASCII arrives wrong.
+        StandardOutputEncoding = System.Text.Encoding.UTF8,
+        StandardErrorEncoding = System.Text.Encoding.UTF8,
     };
     // "-" means: read the key from stdin. No shell, and nothing variable in the arguments.
     start.ArgumentList.Add("config");
@@ -89,6 +93,10 @@ static string ReadFromVault(string key)
         RedirectStandardError = true,
         UseShellExecute = false,
         CreateNoWindow = true,
+        // creds prints UTF-8 (0.7.0 and later). Without these two lines .NET on Windows reads it with the
+        // console's code page, and unless that is UTF-8, text outside ASCII arrives wrong.
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
     };
     using (var process = Process.Start(start))
     {
@@ -125,8 +133,11 @@ open Microsoft.Extensions.Configuration
 /// The key names which config; it is not the secret itself. It goes to creds on STDIN —
 /// never on a command line, which other processes on this machine can read.
 let readFromVault (key: string) =
+    // creds prints UTF-8 (0.7.0 and later). Without these two lines .NET on Windows reads it with the
+    // console's code page, and unless that is UTF-8, text outside ASCII arrives wrong.
     let start = ProcessStartInfo("creds", RedirectStandardInput = true, RedirectStandardOutput = true,
-                                 RedirectStandardError = true, UseShellExecute = false)
+                                 RedirectStandardError = true, UseShellExecute = false,
+                                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8)
     // "-" means: read the key from stdin. No shell, and nothing variable in the arguments.
     start.ArgumentList.Add("config")
     start.ArgumentList.Add("-")
@@ -158,11 +169,15 @@ Imports Microsoft.Extensions.Configuration
 ' The key names which config; it is not the secret itself. It goes to creds on STDIN —
 ' never on a command line, which other processes on this machine can read.
 Function ReadFromVault(key As String) As String
+    ' creds prints UTF-8 (0.7.0 and later). Without the two Encoding lines .NET on Windows reads it
+    ' with the console's code page, and unless that is UTF-8, text outside ASCII arrives wrong.
     Dim start As New ProcessStartInfo("creds") With {
         .RedirectStandardInput = True,
         .RedirectStandardOutput = True,
         .RedirectStandardError = True,
-        .UseShellExecute = False
+        .UseShellExecute = False,
+        .StandardOutputEncoding = Encoding.UTF8,
+        .StandardErrorEncoding = Encoding.UTF8
     }
     ' "-" means: read the key from stdin. No shell, and nothing variable in the arguments.
     start.ArgumentList.Add("config")
@@ -236,7 +251,7 @@ val vaultKey = System.getenv("__ENV__") ?: error("__ENV__ is not set.")
 // Parse it with whatever you already use — kotlinx.serialization here.
 val config = kotlinx.serialization.json.Json.parseToJsonElement(readFromVault(vaultKey))`,
 
-  'scala:default': `import java.io.ByteArrayInputStream
+  'scala:default': `import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
 import java.nio.charset.StandardCharsets.UTF_8
 import scala.sys.process._
 
@@ -244,13 +259,15 @@ import scala.sys.process._
 // The key names WHICH config; it is not the secret itself. It goes to creds on STDIN — never
 // on a command line, which other processes on this machine can read.
 def readFromVault(key: String): String = {
-  val out = new StringBuilder
+  val out = new ByteArrayOutputStream
   val stdin = new ByteArrayInputStream((key + "\\n").getBytes(UTF_8))
-  // The Seq form, never a single string: no shell is involved.
-  val exit = (Seq("creds", "config", "-") #< stdin).!(ProcessLogger(line => out.append(line).append('\\n'), line => System.err.println(line)))
+  // The Seq form, never a single string: no shell is involved. The bytes are kept as they come and
+  // decoded as UTF-8, which is what creds prints; reading lines would use the JVM's default charset.
+  val exit = (Seq("creds", "config", "-") #< stdin #> out).!
   // Loudly: a silently empty configuration starts against the wrong database.
   if (exit != 0) throw new IllegalStateException("creds config exited " + exit)
-  out.toString
+  // One line feed after every line, whatever the line ending was.
+  scala.io.Source.fromBytes(out.toByteArray, "UTF-8").getLines().map(_ + "\\n").mkString
 }
 
 val vaultKey = sys.env.getOrElse("__ENV__", throw new IllegalStateException("__ENV__ is not set."))
@@ -270,7 +287,7 @@ def read_from_vault(key: str) -> str:
         ["creds", "config", "-"],
         input=key + "\\n",
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # what creds prints; text=True would read it with the Windows code page
         check=True,   # loudly — a silently empty config starts against the wrong database
     )
     return result.stdout
@@ -635,7 +652,15 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $env:__ENV__) { throw '__ENV__ is not set.' }
 
-$configText = $env:__ENV__ | & creds config -
+# creds prints UTF-8 (0.7.0 and later). PowerShell reads what a program prints with the console's
+# code page, so that is UTF-8 for this one call and put back afterwards.
+$consoleEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $configText = $env:__ENV__ | & creds config -
+} finally {
+    [Console]::OutputEncoding = $consoleEncoding
+}
 # Loudly. A silently empty configuration starts against the wrong database.
 if ($LASTEXITCODE -ne 0) { throw "creds config exited $LASTEXITCODE" }
 
@@ -643,12 +668,12 @@ if ($LASTEXITCODE -ne 0) { throw "creds config exited $LASTEXITCODE" }
 $config = $configText | ConvertFrom-Json
 $connection = $config.ConnectionStrings.Default
 
-# ...or straight to the file your program already reads. Written only after creds
-# succeeded, so a failed read never truncates a good file. $configText is one string per
-# LINE (PowerShell splits what a command prints), and Set-Content writes them as lines;
-# -NoNewline would glue them into one line with every newline gone. No -Encoding: pwsh 7
-# writes UTF-8 without a byte-order mark, and Windows PowerShell 5.1's "utf8" would ADD one,
-# which a strict JSON reader rejects. 5.1 writes the system code page — a config with
-# non-ASCII text wants pwsh 7.
-Set-Content -Path '__FILE__' -Value $configText`,
+# ...or straight to the file your program already reads. Written only after creds succeeded, so a
+# failed read never truncates a good file. $configText is one string per LINE (PowerShell splits what
+# a command prints), and WriteAllLines writes them as lines, in UTF-8 without a byte-order mark in
+# both PowerShells: Set-Content in Windows PowerShell 5.1 writes the system code page instead, and its
+# "utf8" adds a mark that a strict JSON reader rejects. The path is made full first, because .NET does
+# not follow PowerShell's current folder.
+$target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath('__FILE__')
+[System.IO.File]::WriteAllLines($target, [string[]]@($configText), (New-Object System.Text.UTF8Encoding $false))`,
 };
