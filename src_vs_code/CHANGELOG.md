@@ -24,6 +24,7 @@ What a later release turns on, for a VS Code on **Windows**:
   for another name, and a PostgreSQL, MySQL or MariaDB with no TLS. It is off by default, it covers all databases, and only your User settings can turn it on: a repository's settings are ignored.
 - **The certificate is remembered** on your computer, for the entry, the server and the address. When the database shows another one, or a self-signed
   one in place of a public one, the query is refused before the password is sent, and a notice in VS Code offers *Trust the new one*.
+  Only a certificate of a public CA for the right name takes the place of any other without a question.
 - **A SQL Server with no configured certificate makes a new one at each restart**, so it needs that click after each restart. To stop this, give it a
   permanent certificate: on Linux with `mssql-conf set network.tlscert` and `network.tlskey`, on Windows in SQL Server Configuration Manager
   (the *Certificate* tab of the properties of *Protocols*).

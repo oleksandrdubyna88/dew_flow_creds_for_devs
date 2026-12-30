@@ -50,7 +50,7 @@ test('with the checkbox off nothing but a publicly trusted certificate is accept
   assert.equal(whyNot({ ...off, seen: { ...PUBLIC, publicCa: 'other-name' }, host: 'localhost' }), 'not-accepted-by-setting');
 });
 
-test('after a public certificate anything less is a changed one, with the checkbox off too: never a first contact', { skip }, () => {
+test('after a public certificate nothing less is a first contact, with the checkbox off too: another certificate is a changed one, no TLS is refused', { skip }, () => {
   for (const acceptsSelfSigned of [true, false]) {
     assert.deepEqual(judge({ acceptsSelfSigned, seen: showing(w().self), remembered: 'public' }), { ok: false, why: 'changed', shown: hashOf(w().self) });
     assert.equal(whyNot({ acceptsSelfSigned, seen: { ...PUBLIC, publicCa: 'other-name' }, host: 'localhost', remembered: 'public' }), 'changed');

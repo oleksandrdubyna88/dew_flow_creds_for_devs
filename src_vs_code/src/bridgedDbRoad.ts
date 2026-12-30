@@ -62,7 +62,7 @@ export type DbTlsRefusal =
 
 /** What is remembered of a server that showed a public certificate for its host: anything less is then a changed certificate, never a first contact. */
 export const PUBLIC_MARK = 'public';
-/** Stands for a record that cannot be read: it equals no certificate, so the server is refused until the person trusts what it shows. */
+/** Stands for a record that cannot be read: it equals no certificate, so the person must trust what the server shows, unless that is a public certificate for the host. */
 export const UNREADABLE_RECORD = 'unreadable';
 
 /** The rule's answer. `remember` is to be kept before the client runs: the SHA-256 (lower-case hex) of the server's own certificate, or {@link PUBLIC_MARK}. */

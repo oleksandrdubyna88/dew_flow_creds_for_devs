@@ -172,7 +172,10 @@ const LEFTOVER_LEGS = ['leftovers-cancel', 'leftovers-window-closed', 'leftovers
 function watchArguments(kit) {
   const seen = new Set();
   const controlWord = `control-${crypto.randomBytes(8).toString('hex')}`;
-  const control = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)', controlWord], { stdio: 'ignore', windowsHide: true }); // NOSONAR: this Node
+  // It lives until its input ends, with this process at the latest: a slow list of processes must still find it.
+  const control = spawn(process.execPath, ['-e', "process.stdin.on('end', () => process.exit()).resume()", controlWord], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }); // NOSONAR: this Node
+  control.unref();
+  control.stdin.unref();
   let looks = 0;
   let going = true;
   let problem;

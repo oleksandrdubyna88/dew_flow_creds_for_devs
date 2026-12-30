@@ -198,7 +198,7 @@ const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
   'tls-missing': 'does not offer TLS. TLS is needed here: the entry asks for it, a certificate of this database is remembered, or it is a SQL Server.',
   'entry-asks-for-ca': 'has no certificate of a public CA for its name, and the entry itself asks for a checked one (sslmode verify-ca or verify-full, ssl-mode VERIFY_CA or VERIFY_IDENTITY).',
   'cannot-be-held':
-    "has a certificate that its client cannot be held to. The certificate needs a plain host name, and a server with a private CA must send that CA's certificate together with its own. For a public certificate, store the name it is made out to as the host of the entry.",
+    "has a certificate that its client cannot be held to. A server with a private CA must send that CA's certificate together with its own, and the certificate of a SQL Server needs a plain host name. For a public certificate, store the name it is made out to as the host of the entry.",
 };
 
 /** Why the server at the end of the tunnel was not accepted. */

@@ -50,7 +50,7 @@ const noticeName = (name: string): string => bridgeQuotedName(name).replaceAll('
 
 const SHOWN_HEX = 16;
 const short = (fingerprint: string): string => `${fingerprint.slice(0, SHOWN_HEX)}…`;
-const WORDS: Readonly<Record<string, string>> = { [PUBLIC_MARK]: 'a certificate of a public CA.', [UNREADABLE_RECORD]: 'a record that cannot be read any more.' };
+const WORDS: Readonly<Record<string, string>> = { [PUBLIC_MARK]: 'a certificate of a public CA.' };
 
 export function settingNotice(entryName: string): string {
   return (
@@ -60,9 +60,19 @@ export function settingNotice(entryName: string): string {
   );
 }
 
-export function certificateNotice(notice: Pick<CertificateNotice, 'key' | 'entryName' | 'serverName' | 'remembered' | 'shown'>): string {
+type Shown = Pick<CertificateNotice, 'key' | 'entryName' | 'serverName' | 'remembered' | 'shown'>;
+
+export function certificateNotice(notice: Shown): string {
+  const place = `The database of "${noticeName(notice.entryName)}" at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", `;
+  return place + (notice.remembered === UNREADABLE_RECORD ? unreadableWords(notice) : changedWords(notice));
+}
+
+const unreadableWords = ({ shown }: Shown): string =>
+  `shows the certificate ${short(shown)} The record of the certificate it had before cannot be read, so the two could not be compared and the query was not run. ` +
+  'Trust it only if you know that this is your database: something else that answers in its place would get the password.';
+
+function changedWords(notice: Shown): string {
   return (
-    `The database of "${noticeName(notice.entryName)}" at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", ` +
     'shows another certificate than the remembered one, so the query was not run. ' +
     `Remembered: ${WORDS[notice.remembered] ?? short(notice.remembered)} Shown: ${short(notice.shown)} ` +
     'This is normal after a restart of a SQL Server with no configured certificate, which makes a new one each time, and after somebody ' +
