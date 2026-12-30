@@ -13,7 +13,9 @@ only for strings like `postgresql://user:password@host`. In `Server=…;Password
 that may see the entry could read it: one on this computer, and one on a server you opened a Remote Bridge to. *Copy the connection string without the password* copied it too.
 
 - The password is now removed from every form: `Server=…;Password=…` and ODBC strings, JDBC, and `?password=…` in an address.
-- Where the end of the password cannot be told for sure, for example an unquoted `;` in it, the string is not shown at all.
+- Where the end of the password cannot be told for sure, for example `Password=x;rest` or an unescaped `/` in an address, the string is
+  not shown at all, and a PostgreSQL query with such an address is refused: write the character percent-encoded.
+- Put a password with a `;` in quotes. Unquoted, `Password=x;rest=y` reads as two options, and the second one is shown.
 - A PostgreSQL query no longer passes a `?password=…` of the address on psql's command line.
 
 **What to do:** if an entry with such a string was visible to agents, change its password.

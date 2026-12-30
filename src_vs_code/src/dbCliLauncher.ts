@@ -52,11 +52,12 @@ export function isSafePostgresUri(value: string): boolean {
 
 /**
  * libpq reads a password from the query string too; the last one written wins, over the one in the authority as well. It left the argument list, so it
- * travels by the environment. Not by `searchParams`: that reads a `+` as a space, and libpq does not.
+ * travels by the environment. Not by `URL`: that reads a `+` as a space and ends the query at a `#`, and libpq
+ * does neither.
  */
 function queryStringPassword(uri: string, name: string): Record<string, string> {
-  const options = new URL(uri.trim()).search.slice(1).split('&').map((option) => option.split('='));
-  const word = options.filter(([key]) => safeDecode(key) === 'password').at(-1)?.[1];
+  const options = uri.trim().replace(/^[^?]*\??/, '').split('&').map((option) => /^([^=]*)=?([\s\S]*)$/.exec(option) ?? []);
+  const word = options.filter(([, key]) => safeDecode(key) === 'password').at(-1)?.[2];
   return word === undefined ? {} : { [name]: safeDecode(word) };
 }
 

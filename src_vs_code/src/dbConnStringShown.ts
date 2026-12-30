@@ -11,33 +11,52 @@ export function withoutPassword(connectionString: string): string | undefined {
   const text = connectionString.trim();
   const url = /^([a-z][a-z0-9+.:-]*:\/\/)([\s\S]*)$/i.exec(text);
   const shown = url === null ? pairsShown(text) : urlShown(url[1], url[2]);
-  return shown === undefined || SECRET_LEFT.test(shown) ? undefined : shown;
+  return shown === undefined || holdsSecret(shown) ? undefined : shown;
 }
 
 /** The names a secret travels under, spelled without spaces, `_` and `-`: `Password`, `Pwd`, `sslpassword`, `AccountKey`, `Access Token`. */
 const SECRET_NAME = /(?:password|passwd|pwd|passphrase|secret|token|accesskey|accountkey|signature)$|^(?:pass|sig|authmechanismproperties)$/;
+const SECRET_LEFT = /(?:pass|password|passwd|pwd|passphrase|secret|token|accesskey|accountkey|signature|authmechanismproperties)=/;
+
+const squeezed = (text: string): string => text.replace(/%[0-9a-f]{2}/gi, safeDecode).toLowerCase().replace(/[\s_"'-]/g, '');
+
+const isSecret = (name: string): boolean => SECRET_NAME.test(squeezed(name));
 
 /** The last look over the result, for a dialect that is none of the ones below (`host=h password=p` in one value). */
-const SECRET_LEFT = /(?:pass|password|passwd|pwd|passphrase|secret|token|access[\s_-]?key|account[\s_-]?key)["'\s]*=/i;
+const holdsSecret = (shown: string): boolean => SECRET_LEFT.test(squeezed(shown));
 
-function isSecret(name: string): boolean {
-  return SECRET_NAME.test(safeDecode(name).toLowerCase().replace(/[\s_-]/g, ''));
-}
+/** Its address has no user info, so an `@` is only ever part of an option (`user=alice@server`). */
+const NO_USER_INFO = /^jdbc:sqlserver:/i;
 
-/** `scheme://user:password@host/db?name=value`, and JDBC's `scheme://host;name=value`. An `@` after the authority: the password may go on past the first `/`, `?`, `#` or `;`. */
+/** An `@` after an authority with a `:`: the password may go on past the first `/`, `?`, `#` or `;`. */
+const isMaybeCut = (authority: string, tail: string): boolean => authority.includes(':') && tail.includes('@');
+
+/** `scheme://user:password@host/db?name=value`, and JDBC's `scheme://host;name=value`. */
 function urlShown(scheme: string, rest: string): string | undefined {
-  const [, authority, tail] = /^([^/?#;]*)([\s\S]*)$/.exec(rest) ?? ['', '', '@'];
-  const options = tail.includes('@') ? undefined : optionsShown(tail);
-  return options === undefined ? undefined : scheme + authorityShown(authority) + options;
+  const [authority] = rest.split(/[/?#;]/, 1);
+  const tail = rest.slice(authority.length);
+  if (isMaybeCut(authority, tail) && !NO_USER_INFO.test(scheme)) {
+    return undefined;
+  }
+  const parts = [scheme, authorityShown(authority), optionsShown(tail)];
+  return parts.includes(undefined) ? undefined : parts.join('');
 }
 
-function authorityShown(authority: string): string {
+/** A comma in the user info: JDBC gives every host of a list its own, so which part is a password is a guess. */
+function authorityShown(authority: string): string | undefined {
   const at = authority.lastIndexOf('@');
-  const user = authority.slice(0, Math.max(at, 0)).split(':')[0];
-  return (user === '' ? '' : `${user}@`) + authority.slice(at + 1);
+  const info = authority.slice(0, Math.max(at, 0));
+  const user = info.split(':')[0];
+  return info.includes(',') ? undefined : (user === '' ? '' : `${user}@`) + authority.slice(at + 1);
 }
 
-const queryShown = (query: string): string => query.split('&').filter((option) => !isSecret(option.split('=')[0])).join('&');
+/** A piece with no `=` beside a password may be the rest of one with a raw `&`. */
+function queryShown(query: string): string | undefined {
+  const options = query.split('&');
+  const kept = options.filter((option) => !isSecret(option.split('=')[0]));
+  const isCut = kept.length < options.length && kept.some((option) => /^[^=]+$/.test(option));
+  return isCut ? undefined : kept.join('&');
+}
 
 function optionsShown(tail: string): string | undefined {
   const [path] = tail.split(/[?;]/, 1);
@@ -47,17 +66,20 @@ function optionsShown(tail: string): string | undefined {
   return kept === '' ? path : kept && path + mark + kept;
 }
 
-/** One `name=value` of the ADO.NET and ODBC dialect, with its `;`: the value bare, in `'…'` or `"…"` (a doubled quote stands for one), or in `{…}`. */
-const PAIR = /([^=;]+)=(?:\s*'(?:[^']|'')*'\s*|\s*"(?:[^"]|"")*"\s*|\s*\{(?:[^}]|\}\})*\}\s*|(?!\s*['"{])[^;]*)(?:;|$)/y;
+/** One `name=value` of the ADO.NET and ODBC dialect, with the `;` around it: the value bare, in `'…'` or `"…"` (a doubled quote stands for one), or in `{…}`. */
+const PAIR = /[;\s]*(\w[\w .-]*)=(\s*'(?:[^']|'')*'\s*|\s*"(?:[^"]|"")*"\s*|\s*\{(?:[^}]|\}\})*\}\s*|(?!\s*['"{])[^;]*)(?:;|$)/y;
 
-/** `Server=h;Database=d;User Id=u;Password=p`. A piece that is no pair may be the rest of a password with a raw `;`, so then nothing is shown. */
+/**
+ * `Server=h;Database=d;User Id=u;Password=p`. A piece that is no pair may be the rest of a password with a raw `;`, so then nothing is shown. Nor is
+ * it where a kept value holds a `;`: `{…}` quotes only for ODBC and `"…"` only for ADO.NET, so the other one reads a pair inside it.
+ */
 function pairsShown(text: string): string | undefined {
   const kept: string[] = [];
   const pair = new RegExp(PAIR);
   let end = 0;
   for (let found = pair.exec(text); found !== null; found = pair.exec(text)) {
     end = pair.lastIndex;
-    kept.push(isSecret(found[1]) ? '' : found[0]);
+    kept.push(...(isSecret(found[1]) ? [] : [found]).map(([whole, , value]) => (value.includes(';') ? 'secret=' : whole)));
   }
   return /[^\s;]/.test(text.slice(end)) ? undefined : kept.join('').replace(/;$/, '');
 }

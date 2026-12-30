@@ -10,7 +10,7 @@ test('round-trips through build → parse for URI types', () => {
   assert.deepEqual(parseDbConnectionString(built), parts);
 });
 
-/** The password is `hunter2` in every case, and none of it may be left. `undefined`: where the password ends is a guess, so nothing is shown. */
+/** A stored string and the exact text that is safe to show. `undefined`: where the password ends is a guess, so nothing is shown. */
 const SHOWN: ReadonlyArray<readonly [string, string | undefined]> = [
   ['postgresql://alice:hunter2@db.corp:5432/orders?sslmode=require', 'postgresql://alice@db.corp:5432/orders?sslmode=require'],
   ['mysql://:hunter2@h/d', 'mysql://h/d'],
@@ -22,6 +22,9 @@ const SHOWN: ReadonlyArray<readonly [string, string | undefined]> = [
   ['Server=h;PWD = "hunter;2""x";Encrypt=True;', 'Server=h;Encrypt=True'],
   ['Driver={ODBC Driver 18};Server=h;Pwd={hunter;2}', 'Driver={ODBC Driver 18};Server=h'],
   ['Server=h;User Id=alice', 'Server=h;User Id=alice'],
+  ['Server=h;;Database=d;Password=hunter2', 'Server=h;;Database=d'],
+  ['jdbc:sqlserver://h:1433;user=alice@srv;password=hunter2', 'jdbc:sqlserver://h:1433;user=alice@srv'],
+  ['postgres://h/d?user=alice@corp&password=hun@ter#2', 'postgres://h/d?user=alice@corp'],
   // A raw character that ends the password early for a reader of the text.
   ['postgres://alice:x/hunter2@h/d', undefined],
   ['postgres://alice:x@y/hunter2@h/d', undefined],
@@ -30,6 +33,12 @@ const SHOWN: ReadonlyArray<readonly [string, string | undefined]> = [
   ['Server=h;Password= "x;a=hunter2', undefined],
   ['host=h user=alice password=hunter2', undefined],
   ['hunter2', undefined],
+  ['postgres://h/d?password=x&hunter2&sslmode=require', undefined],
+  // Two readers disagree about where a value or a host ends.
+  ['Server=h;Application Name={x;Access Token=hunter2;Other=y}', undefined],
+  ['Server=h;Application Name="x;Access Token=hunter2;Other=y"', undefined],
+  ['jdbc:mysql://alice:hunter2@db1,bob:hunter2@db2/orders', undefined],
+  ['jdbc:oracle:thin:alice/hunter2@db:1521:orders?a=b', undefined],
 ];
 
 test('a connection string is shown without its password in every dialect, and not at all where the password cannot be told apart', () => {
