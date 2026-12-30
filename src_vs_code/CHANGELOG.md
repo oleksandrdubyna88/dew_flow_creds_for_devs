@@ -39,6 +39,18 @@ What a later release turns on, for a VS Code on **Windows**:
 
 Nothing changes for a VS Code on macOS or Linux: the client runs there as before and connects from that computer. (#519)
 
+### Fixed — a mistyped seed phrase is asked about before it is woven
+
+A phrase is stored only woven, so after the save there is nothing to compare it against. Its checksum was never
+looked at: a mistyped word was saved without a word of warning.
+
+- A phrase whose checksum does not hold for the wordlist chosen for it now says so in the save dialog and asks
+  **Weave and save anyway?** Cancel saves nothing and leaves the form as it was. It also says when a word is not in
+  that list. No word of the phrase is shown.
+- Your own words in the second column are checked the same way.
+- A length the wordlist has no checksum for is not checked (for BIP-39 anything but 12, 15, 18, 21 and 24 words, for
+  Monero anything but 25), so a dropped word is not noticed there. (#492)
+
 ## [1.31.0] — 2026-12-29 — Added — an agent can put an image on a server; Fixed — creds:// references with two accounts of one email
 
 An agent can now store one image on the server of an SSH entry, so that a program in a tmux session there can open it. You allow it in a dialog, for

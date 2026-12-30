@@ -196,3 +196,66 @@ test('agreeing to the warning lets the save through', async () => {
 
   assert.equal(agreed, true, 'nothing here refuses a save — it asks');
 });
+
+/*
+ * The phrase's checksum (#492). The first eleven-and-one is BIP-39's published vector for all-zero entropy,
+ * never anybody's seed; the Monero one is the published example seed of the monero-python test suite.
+ */
+const BIP39_VECTOR = `${'abandon '.repeat(11)}about`;
+const MONERO_VECTOR =
+  'wedge going quick racetrack auburn physics lectures light waist axes whipped habitat square '
+  + 'awkward together injury niece nugget guarded hive obnoxious waxing faked folding square';
+
+/** Saves a phrase and dismisses the dialog: what was asked, and whether the save went on. */
+async function dismissedPhraseSave(boxes: Record<string, unknown>): Promise<{ saved: boolean; asked: string }> {
+  captured.warnings = [];
+  captured.answer = undefined;
+  const saved = await gate().paymentGates({ paymentForm: 'phrase', ...boxes }, {});
+  assert.equal(captured.warnings.length, 1, 'one dialog, never two in a row');
+  return { saved, asked: captured.warnings[0] };
+}
+
+for (const [name, typo, cause] of [
+  ['a word the list does not have', 'abandom', true],
+  ['another word of the list', 'ability', false],
+] as const) {
+  test(`a phrase mistyped into ${name} is asked about before it is woven, and dismissing saves nothing`, async () => {
+    const { saved, asked } = await dismissedPhraseSave({ phraseWords: BIP39_VECTOR.replace('abandon', typo) });
+
+    assert.equal(saved, false);
+    assert.match(asked, /checksum of the phrase does not hold for BIP-39 \(English\)/);
+    assert.equal(/not in that list/.test(asked), cause, 'the cause is named only when it is one');
+    assert.match(asked, /Weave and save anyway\?$/);
+    assert.doesNotMatch(asked, /\b(abandon|abandom|ability|about)\b/, 'no word of the phrase is on screen');
+  });
+}
+
+for (const [name, boxes] of [
+  ['the published vector typed with capitals', { phraseWords: BIP39_VECTOR.toUpperCase() }],
+  [
+    'a Monero seed typed with capitals',
+    { phraseWords: MONERO_VECTOR.replace(/\b\w/g, (letter) => letter.toUpperCase()), phraseListFirst: 'monero-en' },
+  ],
+  ['a length the list checksums nothing at', { phraseWords: 'zzzz '.repeat(11) }],
+  ['a box left over under a generated decoy', { phraseWords: BIP39_VECTOR, phraseSecond: 'abandon '.repeat(12) }],
+] as const) {
+  test(`no checksum warning for ${name}`, async () => {
+    const { asked } = await dismissedPhraseSave(boxes);
+
+    assert.match(asked, /kept NOWHERE/);
+    assert.doesNotMatch(asked, /checksum/i);
+  });
+}
+
+test('the person’s own second column is checked too, and is the one named', async () => {
+  const { saved, asked } = await dismissedPhraseSave({
+    phraseWords: BIP39_VECTOR,
+    phraseSecondMode: 'own',
+    phraseSecond: 'abandon '.repeat(12),
+  });
+
+  assert.equal(saved, false);
+  assert.match(asked, /checksum of the second column does not hold/);
+  assert.doesNotMatch(asked, /checksum of the phrase/);
+  assert.doesNotMatch(asked, /\babandon\b/);
+});

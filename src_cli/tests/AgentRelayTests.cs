@@ -1,4 +1,4 @@
-using System.Text;
+using System.Net.Sockets;
 
 using CredsBroker;
 using CredsCli;
@@ -24,28 +24,56 @@ public sealed class AgentRelayTests : IDisposable
     public void Dispose() => _owned.Dispose();
 
     [Fact]
-    public async Task AFileNobodyIsServingIsStale()
+    public async Task ASocketNobodyIsServingIsStale()
     {
-        // The common case after a crash: the file outlives the process. Refusing it would mean a
+        // The common case after a crash: the socket outlives the process. Refusing it would mean a
         // manual cleanup every time, which is how a relay becomes something people stop using.
-        //
-        // The name is SHORT and the length is asserted, because this test is about a corpse and not
-        // about the length limit — and it used to be about both by accident. A 32-character GUID
-        // under macOS's temporary directory came to 105 characters, one over that platform's cap,
-        // so the endpoint's constructor threw before the question was ever asked. It failed on both
-        // macOS legs of the 1.7.0 release and blocked the CLI from publishing.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the relay runs inside WSL by design and refuses Windows");
+        var path = DeadSocket();
+
+        (await AgentRelay.LookAsync(path)).Should().Be(AgentRelay.SocketOccupant.DeadSocket);
+    }
+
+    [Fact]
+    public async Task ALinkToADeadSocketIsNotTheRelaysToRemove()
+    {
+        // Somebody made that link: a relay binds a socket, never a link. Following it would call it a corpse.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the relay runs inside WSL by design and refuses Windows");
+        var target = DeadSocket();
+        var link = target + ".l";
+        File.CreateSymbolicLink(link, target);
+
+        (await AgentRelay.LookAsync(link)).Should().Be(AgentRelay.SocketOccupant.SomethingElse);
+    }
+
+    [Fact]
+    public async Task ALiveDatagramSocketIsNotStale()
+    {
+        // It is a socket and a stream dial fails on it, but somebody serves it: only a REFUSED dial is a corpse.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the relay runs inside WSL by design and refuses Windows");
         var path = SocketSites.Path(_owned, SocketSites.Corpse);
-        SocketSites.Bytes(path).Should().BeLessThanOrEqualTo(
-            AgentRelay.MaxSocketPathBytes,
-            "this test is about a corpse, not about the path limit — see APathTooLongForASocketIsNotStale (UTF-8 bytes, on this platform)");
-        await File.WriteAllTextAsync(path, string.Empty, TestContext.Current.CancellationToken);
-        try
+        using var server = new Socket(AddressFamily.Unix, SocketType.Dgram, ProtocolType.Unspecified);
+        server.Bind(new UnixDomainSocketEndPoint(path));
+
+        (await AgentRelay.LookAsync(path)).Should().Be(AgentRelay.SocketOccupant.SomethingElse);
+    }
+
+    /// <summary>A socket file with nobody listening, as a killed relay leaves it.</summary>
+    private string DeadSocket()
+    {
+        // The name is SHORT and the length is asserted, because these tests are about what is at a path
+        // and not about the length limit: macOS's temporary directory alone nearly fills it.
+        var path = SocketSites.Path(_owned, SocketSites.Corpse);
+        var bound = path + ".b";
+        SocketSites.Bytes(bound).Should().BeLessThanOrEqualTo(AgentRelay.MaxSocketPathBytes, "a longer path cannot be bound on this platform");
+        using (var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
         {
-            (await AgentRelay.IsStaleAsync(path)).Should().BeTrue();
+            socket.Bind(new UnixDomainSocketEndPoint(bound));
+            socket.Listen(1);
+            // .NET removes the path it bound when the socket closes; a crash does not. A rename keeps the file.
+            File.Move(bound, path);
         }
-        finally
-        {
-            File.Delete(path);
-        }
+        Path.Exists(path).Should().BeTrue("the ended listener's socket file stays");
+        return path;
     }
 }

@@ -11,6 +11,9 @@ internal abstract record Request
 
     internal sealed record Help(string Text) : Request;
 
+    /// <summary><c>creds --version</c>: which build this is. Needs no window.</summary>
+    internal sealed record Version : Request;
+
     /// <summary>
     /// The SSH agent relay, which is not a broker call at all.
     /// </summary>
@@ -85,11 +88,11 @@ internal static class CommandLine
         }
 
         var verb = argv[0];
-        if (verb is "relay" or "relay-pipe")
+        if (verb is "relay" or "relay-pipe" or "--version")
         {
             return argv.Count > 1
                 ? new Request.Failed($"`creds {verb}` takes no arguments.")
-                : new Request.Relay(verb == "relay");
+                : verb == "--version" ? new Request.Version() : new Request.Relay(verb == "relay");
         }
 
         if (verb == "config")
@@ -196,6 +199,7 @@ internal static class CommandLine
           creds vpn-up <token>               bring the tunnel up
           creds vpn-down <token>             bring it down
           creds relay                        (WSL) serve the SSH agent on a unix socket
+          creds --version                    which build this file is
 
         The token comes from "Share with Claude Code…" in VS Code. It reaches exactly one
         vault entry, stops working when that window closes, and the first call asks the

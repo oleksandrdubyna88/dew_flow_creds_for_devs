@@ -10,7 +10,7 @@ import { refuseSecondPairs } from './secondSave';
 import { PAYMENT_FIELD_LABELS } from './paymentFields';
 import type { WeavePoint } from './secondValues';
 import { confirmDestructive, refuse } from './dialogs';
-import { PhraseInput, phraseInputFrom, phraseRecordFor, phraseRefusalFor } from './phraseSaveGate';
+import { PhraseInput, phraseDoubt, phraseInputFrom, phraseRecordFor, phraseRefusalFor } from './phraseSaveGate';
 import { phraseSaveWarning } from './phraseLayout';
 import { describeError } from './describeError';
 
@@ -252,7 +252,8 @@ export async function paymentGates(
  *
  * <p>Last of the three, and that order is the same argument the other two settled: the switch asks
  * before anything is destroyed, the checksums ask before an original is gone, and this asks about the
- * thing that is about to become unreadable to everybody including us.</p>
+ * thing that is about to become unreadable to everybody including us. A phrase whose own checksum does
+ * not hold is said here too, in the same dialog (`phraseDoubt`): the last moment a typo can be caught.</p>
  *
  * <p>A refusal here costs the person nothing. The form panel keeps its state deliberately
  * (`retainContextWhenHidden`), so every typed word is exactly where it was, and no decoy has been
@@ -269,7 +270,14 @@ export async function confirmPhrase(data: Record<string, unknown>, chosen: strin
     refuse(refusal);
     return false;
   }
-  return confirmDestructive(phraseSaveWarning(input.words.length, input.layout), 'Weave and save');
+  return confirmDestructive(phraseQuestion(input), 'Weave and save');
+}
+
+/** The bargain alone, or the doubt, the bargain and the question — one dialog either way. */
+function phraseQuestion(input: PhraseInput): string {
+  const bargain = phraseSaveWarning(input.words.length, input.layout);
+  const doubt = phraseDoubt(input);
+  return doubt === '' ? bargain : `${doubt}\n\n${bargain}\n\nWeave and save anyway?`;
 }
 
 /** A phrase save with something in it, or nothing to ask about. */

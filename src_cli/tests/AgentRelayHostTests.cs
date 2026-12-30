@@ -113,6 +113,26 @@ public sealed class AgentRelayHostTests : IDisposable
         HostProcess.Read(LogFile(relay.Id)).Should().Contain($"exited: code {code}, reason signalled");
     }
 
+    [Fact]
+    public async Task A_regular_file_at_the_socket_path_is_refused_and_left_alone()
+    {
+        // Issue #491: the dial on a regular file fails like a dial on a dead socket, and the relay removed the file for it.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the relay runs inside WSL by design and refuses Windows");
+        var ct = TestContext.Current.CancellationToken;
+        var path = SocketPath();
+        await File.WriteAllTextAsync(path, "somebody's notes", ct);
+        using var relay = HostProcess.Start("creds", ["relay"], Env(FakeChild.Echo(_root), path));
+        using var reaper = HostProcess.KillOnDispose(relay);
+        var stderr = relay.StandardError.ReadToEndAsync(ct);
+
+        (await relay.StandardOutput.ReadLineAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct))
+            .Should().BeNull("a relay that prints its export line has put its socket where the file was");
+        (await HostProcess.ExitsWithinAsync(relay, Bound, ct)).Should().BeTrue("a refused relay ends at once");
+        relay.ExitCode.Should().Be(BrokerContract.Current.Exit("usage"));
+        (await stderr).Should().Contain(path).And.Contain("is not a socket the relay can replace").And.Contain(AgentRelay.SocketOverrideVariable);
+        (await File.ReadAllTextAsync(path, ct)).Should().Be("somebody's notes");
+    }
+
     private static async Task<string> EchoOnceAsync(string socket, string text, CancellationToken ct)
     {
         using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);

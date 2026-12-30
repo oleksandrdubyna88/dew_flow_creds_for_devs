@@ -15,7 +15,12 @@ creds env <token>                      export the secret into new VS Code termin
 creds vpn-up <token> / vpn-down        control the tunnel
 creds config -                         print one config file; the key is read from stdin
 creds config                           the same, with the key from CREDSFORDEVS_KEY
+creds --version                        which build this file is
 ```
+
+`creds --version` prints one line, `creds <version>`, and needs no vault, window or network. A release says the
+version of its `cli-v*` tag; a build that is not a release says `creds 0.0.0 (not a release build)`. Inside WSL the
+Linux binary answers for itself; for the Windows half, run `creds.exe --version`.
 
 The token comes from **Share with Claude Code…** in VS Code. It stops working when that window
 closes, and the first call asks the human to allow it.
@@ -115,8 +120,7 @@ the title of the Claude Code tab whose shell ran it (read from the last 64 KB of
 transcript, never from its conversation, and never when another agent's variables show it is
 nested inside one), and the NAME of the working folder — never its path. A call from an agent's terminal therefore reads *creds CLI ·
 session 98bf9f23 · in CoffeeBar wants to…* and one from your own reads *creds CLI · in CoffeeBar
-wants to…*. Not versioned, deliberately: the binary is not stamped at publish, and `1.0.0` on every
-release would be worse than nothing. The window renders and records the label and decides nothing
+wants to…*. The label carries no version; `creds --version` answers that. The window renders and records the label and decides nothing
 with it.
 
 Inside **WSL** the Linux binary hands the call to the Windows one through interop: no networking
@@ -190,7 +194,8 @@ another is picked up without restarting the relay.
 
 `CREDS_RELAY_SOCKET` overrides the path; without `XDG_RUNTIME_DIR` it falls back to
 `/tmp/creds-agent-<user>.sock`. A socket left by a crash is reclaimed; one a live relay is
-serving is refused rather than hijacked.
+serving is refused rather than hijacked, also through a symbolic link to it. Anything else at that path —
+a file, a directory, any other symbolic link — is left as it is, and the relay says so and stops.
 
 **It widens the reach of the agent, and that is the point to weigh.** A named pipe is reachable
 by one Windows user; a unix socket is reachable by every process in that distribution running as
