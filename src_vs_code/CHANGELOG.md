@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — the copied Windows install command stops at a checksum mismatch
+
+The PowerShell text of *Copy install command for another machine…* was many separate lines. When a terminal passed a paste to
+PowerShell line by line, the lines after a failed check still ran: the program was installed although its SHA-256 did not
+match. The text is now one block, and any failure ends it before anything is installed. Copy the command again if you keep
+it in a note or a script. The command for Linux was not affected. (#526)
+
 ### Fixed — a mistyped seed phrase is asked about before it is woven
 
 A phrase is stored only woven, so after the save there is nothing to compare it against. Its checksum was never
