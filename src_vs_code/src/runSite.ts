@@ -1,5 +1,6 @@
-import { TYPE_NOT_SERVED } from './bridgedDbSentences';
+import { typeNotServed } from './bridgedDbProfile';
 import type { ErrorCode } from './brokerProtocol';
+import type { DbType } from './types';
 
 /**
  * Where a stored command or script runs when an agent asks for it through a Remote Bridge (parent plan §4.6; change 11.1, the 72-hour
@@ -72,7 +73,7 @@ export function scopePickDetail({ kind, dbType }: { readonly kind?: string; read
   if (kind === 'terminal' || kind === 'script') {
     return SERVER_TEXT_AS_WRITTEN;
   }
-  return dbType === 'mongodb' ? TYPE_NOT_SERVED : undefined;
+  return dbType === undefined ? undefined : typeNotServed(dbType as DbType);
 }
 
 const refused = (message: string): BridgedRunSite => ({ kind: 'refused', code: 'denied', message });

@@ -109,6 +109,11 @@ const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, 
 export const BRIDGED_DB_PROFILES: readonly DbProfileRow[] = CLIENTS.flatMap((client) => SYSTEMS.map((platform) => SERVED.find((row) => row.client === client && row.platform === platform) ?? { client, platform, served: false }));
 
 /** The client a type is launched as, when it has one a profile can name. */
+/** Why no bridge serves a database of this type on any system; `undefined` for a type that has a client. */
+export function typeNotServed(dbType: DbType): string | undefined {
+  return profileClientOf(dbType) === undefined ? TYPE_NOT_SERVED : undefined;
+}
+
 export function profileClientOf(dbType: DbType): DbClient | undefined {
   return CLIENTS.find((client) => client === clientNameOf(dbType));
 }
@@ -117,7 +122,7 @@ export function profileClientOf(dbType: DbType): DbClient | undefined {
 export function bridgedDbPair(rows: readonly DbProfileRow[], dbType: DbType, platform: DbPlatform): { served: true } | { served: false; sentence: string } {
   const client = profileClientOf(dbType);
   const row = rows.find((candidate) => candidate.client === client && candidate.platform === platform);
-  return row?.served === true ? { served: true } : { served: false, sentence: client === undefined ? TYPE_NOT_SERVED : DR1(client, platform) };
+  return row?.served === true ? { served: true } : { served: false, sentence: typeNotServed(dbType) ?? DR1(clientNameOf(dbType), platform) };
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
