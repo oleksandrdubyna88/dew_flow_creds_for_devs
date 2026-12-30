@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { moveOver, restoreAside, sweepAside } from './binaryReplace';
 import { describeError } from './describeError';
@@ -21,6 +23,10 @@ import {
 import { makeExecutable, unpackArchive } from './archiveExtract';
 import { latestRelease } from './githubReleases';
 import { wslChoicesFor } from './wslCliInstall';
+import { installLock } from './installLock';
+import { CredsPlaces, InstallRecord, RecordStore, assertMayTouch, pathChoices, removeCreds, tidyCreds, updateCreds } from './stableCreds';
+import { MARKER_FILE, stableFolder } from './stableInstall';
+import { systemPathFor } from './systemPath';
 import { hasWslRecords } from './wslCliSetup';
 
 /**
@@ -32,9 +38,11 @@ import { hasWslRecords } from './wslCliSetup';
  * are three strings, and a second copy of this would have drifted at the first fix.</p>
  *
  * <p><b>Into the extension's own storage, not onto the PATH.</b> Writing an executable into a
- * directory on somebody's `PATH` is a change to their machine that outlives the extension and
- * that nothing here would ever clean up. The storage folder is ours: uninstalling the extension
- * removes it, and the full path is what gets copied into an MCP client's config anyway.</p>
+ * directory on somebody's `PATH` is a change to their machine that outlives the extension. The
+ * storage folder is ours: uninstalling the extension removes it, and the full path is what gets
+ * copied into an MCP client's config anyway. `creds` leaves it only when the person asks for it on
+ * their PATH (*Add to PATH*, #159): then it lives in the stable folder, its record says so, and
+ * what is put there is recorded well enough to be taken away again (`stableCreds.ts`).</p>
  *
  * <p><b>The download is verified, the way `install.sh` verifies it.</b> Every release publishes a
  * `.sha256` beside each asset, and the shell installer has refused a mismatch since it was
@@ -59,10 +67,6 @@ function stateKey(product: CredsProduct): string {
   return `credsInstall.${product.binary}`;
 }
 
-interface InstallRecord {
-  version: string;
-}
-
 /** What reading the install records takes of a memento. */
 interface RecordedInstalls {
   get<T>(key: string): T | undefined;
@@ -72,11 +76,64 @@ export interface InstallHost {
   /** The extension's own storage — created if absent, removed when the extension is. */
   readonly storage: vscode.Uri;
   readonly state: vscode.Memento;
+  /** The stable folder; the machine's own unless the host names another. */
+  readonly stable?: string;
 }
 
-/** Where this product's binary lives once installed. */
+export function stableFolderOf(host: Pick<InstallHost, 'stable'>): string | undefined {
+  return host.stable ?? stableFolder(process.platform, process.env, os.homedir());
+}
+
+/** What a move, an update and a removal in the stable folder work on; `undefined` when the machine names no such folder. */
+export function placesFor(host: InstallHost, rid: CredsRid): CredsPlaces | undefined {
+  const folder = stableFolderOf(host);
+  const storageBinary = binaryIn(host.storage, CREDS_CLI, rid).fsPath;
+  return folder === undefined ? undefined : { state: host.state, storageBinary, folder, paths: systemPathFor(process.platform) };
+}
+
+const recordOf = (state: RecordedInstalls, product: CredsProduct): InstallRecord | undefined => state.get<InstallRecord>(stateKey(product));
+
+/** The stable folder, when this product's record says the program is there. Only `creds` ever moves. */
+function movedTo(host: InstallHost, product: CredsProduct): string | undefined {
+  return product.binary === CREDS_CLI.binary && recordOf(host.state, product)?.location === 'stable' ? stableFolderOf(host) : undefined;
+}
+
+/** Where this product's binary lives once installed: where its record says. */
 export function binaryPath(host: InstallHost, product: CredsProduct, rid: CredsRid): vscode.Uri {
-  return binaryIn(host.storage, product, rid);
+  const folder = movedTo(host, product);
+  return folder === undefined ? binaryIn(host.storage, product, rid) : vscode.Uri.file(path.join(folder, binaryNameFor(product, rid)));
+}
+
+/**
+ * The Windows `creds` a WSL relay is started with, or `''`. The stable copy too when the recorded one is gone: another window
+ * may have moved it while this one still remembers the old record. With nothing recorded here, another's copy is not taken up.
+ */
+export function credsForWsl(host: InstallHost): string {
+  const rid = ridFor(process.platform, process.arch);
+  if (rid === undefined) {
+    return '';
+  }
+  const recorded = binaryPath(host, CREDS_CLI, rid).fsPath;
+  return fs.existsSync(recorded) ? recorded : movedSince(host, binaryNameFor(CREDS_CLI, rid));
+}
+
+const movedSince = (host: InstallHost, name: string): string => (recordedVersion(host.state, CREDS_CLI) === '' ? '' : movedCopy(stableFolderOf(host), name));
+
+function movedCopy(folder: string | undefined, name: string): string {
+  if (folder === undefined || !fs.existsSync(path.join(folder, MARKER_FILE))) {
+    return '';
+  }
+  return fs.existsSync(path.join(folder, name)) ? path.join(folder, name) : '';
+}
+
+const waiting = (): (() => void) => {
+  const shown = vscode.window.setStatusBarMessage('$(sync~spin) CredsForDevs: another window is installing — waiting for it to finish…');
+  return () => shown.dispose();
+};
+
+/** Run while no other window installs, moves or removes. */
+export function locked<T>(host: Pick<InstallHost, 'storage'>, work: () => Promise<T>): Promise<T> {
+  return installLock(host.storage.fsPath, waiting).run(work);
 }
 
 /** The same path from the storage folder alone — for a caller that holds no whole `InstallHost`. */
@@ -91,7 +148,7 @@ export function binaryIn(storage: vscode.Uri, product: CredsProduct, rid: CredsR
  * WSL block points at, so it is what "current" means for a distribution.</p>
  */
 export function recordedVersion(state: RecordedInstalls, product: CredsProduct): string {
-  return state.get<InstallRecord>(stateKey(product))?.version ?? '';
+  return recordOf(state, product)?.version ?? '';
 }
 
 async function installedRecord(
@@ -122,17 +179,18 @@ interface Placed {
 }
 
 /**
- * Download the asset, extract the one file, and put it where it belongs.
+ * Download the asset, extract the one file, and hand it to `use`.
  *
  * <p>Through a temporary directory that is removed either way: a half-written binary left beside
  * the real one is the kind of thing that gets run six months later.</p>
  */
-async function download(
+async function download<T>(
   host: InstallHost,
   product: CredsProduct,
   rid: CredsRid,
   version: string,
-): Promise<Placed> {
+  use: (extracted: vscode.Uri) => Promise<T>,
+): Promise<T> {
   const asset = assetNameFor(product, rid, version);
   const url = `https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/releases/download/${product.tagPrefix}${version}/${asset}`;
   const response = await fetch(url, { headers: { 'User-Agent': 'creds-for-devs' } });
@@ -162,8 +220,7 @@ async function download(
     await vscode.workspace.fs.writeFile(archive, bytes);
     await extract(archive, scratch);
 
-    const extracted = vscode.Uri.joinPath(scratch, ...entryPathIn(product, rid, version).split('/'));
-    return await placed(extracted, binaryPath(host, product, rid), recordedVersion(host.state, product));
+    return await use(vscode.Uri.joinPath(scratch, ...entryPathIn(product, rid, version).split('/')));
   } finally {
     await vscode.workspace.fs.delete(scratch, { recursive: true, useTrash: false });
   }
@@ -238,25 +295,47 @@ export async function installMenu(
   const action = actionFor(rid, process.platform, await latestRelease(product.tagPrefix), installed);
   // E2: an installed `creds` on Windows can be set up in WSL, and a recorded distribution cleaned up from there.
   const inWsl = wslChoicesFor(product, action, process.platform, hasWslRecords(host.state));
-  return { rid, action, choices: [...choicesFor(product, action), ...inWsl] };
+  const choices = choicesFor(product, action);
+  const offered = stableFolderOf(host) === undefined ? choices : pathChoices(choices, product, action, recordOf(host.state, product));
+  return { rid, action, choices: [...offered, ...inWsl] };
 }
 
-/** Perform whichever choice was picked. Answers the path when one is now installed. */
-export async function performInstall(
+/**
+ * Perform whichever choice was picked. Answers the path when one is now installed. `agreed` is what the person allowed to be
+ * replaced in the stable folder; without it a program there that is not ours raises `NeedsConsent`.
+ */
+export function performInstall(
   host: InstallHost,
   product: CredsProduct,
   rid: CredsRid,
   version: string,
+  agreed?: string,
 ): Promise<vscode.Uri> {
-  const { target, replacedRunning } = await download(host, product, rid, version);
-  await host.state.update(stateKey(product), { version } satisfies InstallRecord);
-  if (replacedRunning) {
-    void vscode.window.showInformationMessage(
-      `${product.label} ${version} is installed. The old one was running and was renamed aside: restart the program that runs it (for the MCP server, your MCP client) to use the new one.`,
-    );
-  }
+  return locked(host, async () => {
+    const places = movedTo(host, product) === undefined ? undefined : placesFor(host, rid);
+    const running = places === undefined ? await intoStorage(host, product, rid, version) : await intoStable(host, places, rid, version, agreed);
+    if (running) {
+      void vscode.window.showInformationMessage(
+        `${product.label} ${version} is installed. The old one was running and was renamed aside: restart the program that runs it (for the MCP server, your MCP client) to use the new one.`,
+      );
+    }
+    return binaryPath(host, product, rid);
+  });
+}
+
+/** True when the old program was running and was renamed aside. */
+async function intoStorage(host: InstallHost, product: CredsProduct, rid: CredsRid, version: string): Promise<boolean> {
+  const { target, replacedRunning } = await download(host, product, rid, version, (extracted) =>
+    placed(extracted, binaryIn(host.storage, product, rid), recordedVersion(host.state, product)),
+  );
+  await host.state.update(stateKey(product), { installId: recordOf(host.state, product)?.installId, version } satisfies InstallRecord);
   await sweepBeside(target);
-  return target;
+  return replacedRunning;
+}
+
+async function intoStable(host: InstallHost, places: CredsPlaces, rid: CredsRid, version: string, agreed: string | undefined): Promise<boolean> {
+  await assertMayTouch(places, agreed); // before the download: a question is asked at once
+  return download(host, CREDS_CLI, rid, version, (extracted) => updateCreds(places, extracted.fsPath, version, agreed));
 }
 
 /** The install or removal is done whatever the sweep meets; a file it could not remove is said, and the next window start tries again. */
@@ -271,33 +350,74 @@ async function sweepBeside(target: vscode.Uri): Promise<void> {
  * At window start: a recorded program whose file is missing (the window died in the middle of an update) gets its renamed-aside file back,
  * and then what earlier updates left aside is removed.
  */
-export async function tidyInstalled(storageDir: string, state: RecordedInstalls, warn: (message: string) => void): Promise<void> {
+export async function tidyInstalled(storageDir: string, state: RecordStore, warn: (message: string) => void): Promise<void> {
   const rid = ridFor(process.platform, process.arch);
   if (rid === undefined) {
     return;
   }
-  const bin = path.join(storageDir, 'bin'); // plain paths: a window-start cleanup asks nothing of the editor
+  const tidy = async (): Promise<void> => {
+    await tidyStorage(path.join(storageDir, 'bin'), state, rid); // plain paths: a window-start cleanup asks nothing of the editor
+    await tidyMoved(storageDir, state, rid);
+  };
   try {
-    for (const product of [CREDS_MCP, CREDS_CLI].filter((one) => recordedVersion(state, one) !== '')) {
-      await restoreAside(path.join(bin, binaryNameFor(product, rid)));
-    }
-    await sweepAside(bin);
+    await whileNobodyInstalls(storageDir, state, tidy);
   } catch (error) {
     warn(`could not tidy the installed programs: ${describeError(error)}`);
   }
 }
 
+/**
+ * Another window holding the lock is installing, between its renames: it tidies after itself. With nothing recorded there is
+ * nothing to disturb, and no lock folder is made for it.
+ */
+function whileNobodyInstalls(storageDir: string, state: RecordedInstalls, tidy: () => Promise<void>): Promise<void> {
+  const recorded = [CREDS_MCP, CREDS_CLI].some((one) => recordedVersion(state, one) !== '');
+  return recorded ? installLock(storageDir).runOrSkip(tidy, () => undefined) : tidy();
+}
+
+const isMoved = (state: RecordedInstalls): boolean => recordOf(state, CREDS_CLI)?.location === 'stable';
+
+async function tidyStorage(bin: string, state: RecordedInstalls, rid: CredsRid): Promise<void> {
+  // A program that moved to the stable folder has nothing to get back here.
+  const here = [CREDS_MCP, CREDS_CLI].filter((one) => recordedVersion(state, one) !== '' && !(one === CREDS_CLI && isMoved(state)));
+  for (const product of here) {
+    await restoreAside(path.join(bin, binaryNameFor(product, rid)));
+  }
+  await sweepAside(bin);
+}
+
+/** The stable folder of a moved `creds`, and its storage copy when nothing names it any more. */
+async function tidyMoved(storageDir: string, state: RecordStore, rid: CredsRid): Promise<void> {
+  const folder = stableFolderOf({});
+  if (folder === undefined || !isMoved(state)) {
+    return;
+  }
+  const storageBinary = path.join(storageDir, 'bin', binaryNameFor(CREDS_CLI, rid));
+  // Tidying edits no PATH.
+  await tidyCreds({ state, folder, storageBinary, paths: systemPathFor(process.platform) });
+}
+
 /** Take it away again, record included — a removal that left the record would read as installed. */
-export async function removeInstall(
-  host: InstallHost,
-  product: CredsProduct,
-  rid: CredsRid,
-): Promise<void> {
+export function removeInstall(host: InstallHost, product: CredsProduct, rid: CredsRid, agreed?: string): Promise<void> {
+  return locked(host, async () => {
+    const places = reachedStable(host, product, rid);
+    return places === undefined ? removeFromStorage(host, product, rid) : removeCreds(places, agreed);
+  });
+}
+
+/** A record that names an installation has moved, or was stopped on the way: then the stable folder is looked at too. */
+function reachedStable(host: InstallHost, product: CredsProduct, rid: CredsRid): CredsPlaces | undefined {
+  const named = product === CREDS_CLI && recordOf(host.state, product)?.installId !== undefined;
+  return named ? placesFor(host, rid) : undefined;
+}
+
+async function removeFromStorage(host: InstallHost, product: CredsProduct, rid: CredsRid): Promise<void> {
+  const binary = binaryIn(host.storage, product, rid);
   try {
-    await vscode.workspace.fs.delete(binaryPath(host, product, rid), { useTrash: false });
+    await vscode.workspace.fs.delete(binary, { useTrash: false });
   } catch {
     // Already gone is the outcome asked for.
   }
-  await sweepBeside(binaryPath(host, product, rid));
+  await sweepBeside(binary);
   await host.state.update(stateKey(product), undefined);
 }

@@ -34,8 +34,16 @@ function kept(name: string, fields: readonly BindableField[] | undefined): boole
 
 /** What the sweep needs of the collection: to list its names and to drop one. */
 export interface SweepableCollection {
-  forEach(callback: (variable: string) => void): void;
+  forEach(callback: (variable: string, mutator?: { readonly type: number }) => void): void;
   delete(variable: string): void;
+}
+
+/** `vscode.EnvironmentVariableMutatorType.Append`. */
+const APPEND = 2;
+
+/** The extension's own append of the folder `creds` is in (#159). A binding only ever replaces, so an earlier build's `PATH` still goes. */
+function ownPathEntry(variable: string, mutator: { readonly type: number } | undefined): boolean {
+  return variable === 'PATH' && mutator?.type === APPEND;
 }
 
 /** Drop every refused name from the collection, once, at activation; answer the names dropped (the caller says them to the person). */
@@ -45,7 +53,11 @@ export function sweepEnvCollection(collection: SweepableCollection, bound?: Boun
     return [];
   }
   const present: string[] = [];
-  collection.forEach((variable) => present.push(variable));
+  collection.forEach((variable, mutator) => {
+    if (!ownPathEntry(variable, mutator)) {
+      present.push(variable);
+    }
+  });
   const dropped = namesToSweep(present, bound);
   dropped.forEach((name) => collection.delete(name));
   return dropped;

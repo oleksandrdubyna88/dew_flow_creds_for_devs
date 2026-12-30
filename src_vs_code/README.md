@@ -1169,6 +1169,9 @@ strings, tombstones) is ciphertext.
 
 - ***Enable CLI Access…*** on an entry mints a **named grant**: `creds ssh prod-db` instead of a
   pasted token. The entry's viewer lists its CLI aliases with the exact command ready to copy.
+- ***Add creds to PATH*** (also the **Add to PATH** button after Install) moves the installed binary to the stable folder,
+  so that a terminal finds it by name; ***Remove creds*** takes it back. Where `creds` lives, and what other programs may
+  rely on, is in the [repository README](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs#where-creds-lives).
 - ***Install `creds` (terminal CLI)…*** installs the binary locally; ***Copy install command for
   another machine...*** puts a one-line installer on the clipboard (on Windows it also appends
   `%LOCALAPPDATA%\Programs\creds` to your user PATH, and the same menu item copies the line that removes it); ***Install `creds` on the

@@ -22,6 +22,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
   an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
 
+### Added — *Add to PATH*: an installed `creds` can be found by name (#159)
+
+Install `creds` puts it in the extension's own folder, on nobody's PATH. It now offers **Add to PATH**, and the menu of an
+installed `creds` offers **Add creds to PATH**. Nothing is added without that click.
+
+- The program moves to one stable folder: `%LOCALAPPDATA%\Programs\creds` on Windows, `~/.local/bin` elsewhere. On Windows
+  that folder is appended to your user PATH, and the rest of the value stays as it is stored. New terminals of the window
+  find it at once; for VS Code itself and its MCP clients, quit VS Code fully and open it again.
+- **The old full path stops working.** If you pasted the path that Install copied into a script or a setting, put the new one
+  there: the message after the move has **Copy the path**.
+- On Linux and macOS no profile is edited. When your shell does not find `creds`, the line to add is shown.
+- A `creds` already in that folder is left alone until you choose **Replace it** or **Take it over**. Updates happen there.
+- WSL distributions you set up are pointed at the new place, and a running agent relay is restarted. The old copy stays
+  while a distribution still names it.
+- **Remove creds** takes back what was put there: the program, the PATH entry only if this added it, and the folder only if
+  this made it.
+- **Remove creds before you uninstall the extension.** Uninstalling leaves the stable folder and the PATH entry behind.
+
 ### Not on in this release — a Remote Bridge of the new flow stays open through one failed read, and a query goes to the address its question named
 
 The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What changes for a later release that turns it on:

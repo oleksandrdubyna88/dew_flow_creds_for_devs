@@ -12,7 +12,7 @@ import { SshBridgeManager } from '../sshBridgeManager';
 import type { BridgeSessions } from '../bridgeSessions';
 import { createDiagnosticLog } from '../diagnosticLog';
 import { CredsProduct, CREDS_MCP, CREDS_CLI } from '../credsInstall';
-import { tidyInstalled } from '../binaryInstaller';
+import { startInstallUpkeep } from '../addToPath';
 import { CredTreeDataProvider } from '../treeDataProvider';
 import { SshAgentManager } from '../sshAgentManager';
 import { AGENT_SERVED_NOTE } from '../sshAgentTexts';
@@ -718,7 +718,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
   register('credSshManager.showMcpLog', () => showMcpLog(storageDir));
 
   register('credSshManager.installMcpServer', () => offerInstall(CREDS_MCP));
-  void tidyInstalled(storageDir, state, (message) => log.warn('install', message)); // what an update of a running program left aside
+  void startInstallUpkeep(storageDir, state, (message) => log.warn('install', message)); // what an update left aside; the terminal PATH
 
   // Plan §5.8 (E4.S2): the stale WSL MCP install check — the button beside this one, and a daily look at activation.
   registerWslMcpCheck(register, { storageDir, state }, (message) => log.warn('wsl-mcp', message));

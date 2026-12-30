@@ -41,6 +41,11 @@ function sayDropped(swept: readonly string[]): void {
   }
 }
 
+/** The collection, or `undefined` before `activate` set it. */
+export function envCollectionIfSet(): vscode.GlobalEnvironmentVariableCollection | undefined {
+  return collection;
+}
+
 export function envCollection(): vscode.GlobalEnvironmentVariableCollection {
   if (collection === undefined) {
     throw new Error('The environment collection is read before activate set it.');
