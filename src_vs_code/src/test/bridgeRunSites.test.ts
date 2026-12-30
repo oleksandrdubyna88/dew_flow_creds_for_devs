@@ -1,4 +1,3 @@
-import { TYPE_NOT_SERVED } from '../bridgedDbSentences';
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BRIDGE_USE_REFUSED } from '../bridgeScope';
@@ -165,7 +164,7 @@ test('DG1 (§S6.15 Z1): through the production table a bridged query on each cli
         const reply = await send(viaBridge(ww.bridge), ask);
         assert.deepEqual([reply.status, code(reply), message(reply)], [statusForErrorCode('not_supported'), 'not_supported', BRIDGE_USE_REFUSED('prod')], `${what}: the generic body`);
         assert.deepEqual(qw.spawns, [], `${what}: nothing was spawned`);
-        assert.deepEqual(qw.journal, [client.dbType === 'mongodb' ? `prod: ${TYPE_NOT_SERVED} (a Remote Bridge was told only that it could not be used)` : DR1_LINE(client.command)], `${what}: the journal has why and nothing else`);
+        assert.deepEqual(qw.journal, [DR1_LINE(client.command)], `${what}: the journal has DR1 and nothing else`);
         assert.equal(qw.reads.count, readsBefore, `${what}: the gate stands before the stored connection is read`);
         assert.equal(reply.body.includes(client.command), false, `${what}: the body names no client`);
       } finally {

@@ -41,11 +41,12 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     await fs.promises.mkdir(ownersDir, { recursive: true });
     const folder = ownerFolderOf(ownersDir, key);
     const lock = new WindowLock(folder, io);
+    const since = io.now();
     const held = await lock.take();
     if (held === undefined) {
       return undefined;
     }
-    return ownedBridge({ lock, held, key, folder, board, now: io.now }, { onCloseRequest, onLost });
+    return ownedBridge({ lock, held, key, folder, board, since, now: io.now }, { onCloseRequest, onLost });
   };
 }
 
@@ -55,20 +56,31 @@ interface Owned {
   readonly key: string;
   readonly folder: string;
   readonly board: BoardFs;
+  /** Before the lock was taken: its first timestamp is no older. */
+  readonly since: number;
   readonly now: () => number;
 }
 
 /**
  * One beat: whether the lock is still ours, or `undefined` when it could not be read: one failed read is no lost lock (#520). It is given up, read
- * or not, when the last refresh will be so old at the next beat that another window may take it.
+ * or not, when the last refresh will be so old at the next beat that another window may take it, and then for good. A beat whose predecessor
+ * refreshed nothing, or still waits for the disk, judges that before it asks the disk itself; after a sleep the predecessor did refresh.
  */
-function beating({ lock, held, now }: Owned): () => Promise<boolean | undefined> {
-  let refreshed = now();
+function beating({ lock, held, since, now }: Owned): () => Promise<boolean | undefined> {
+  let refreshed = since;
+  let confirmed = true;
+  let lost = false;
+  const overdue = (): boolean => (lost ||= !confirmed && now() - refreshed >= LOCK_TTL_MS - HEARTBEAT_MS);
   return async () => {
+    if (overdue()) {
+      return false;
+    }
     const asked = now();
-    refreshed = (await lock.beat(held).catch(() => false)) ? asked : refreshed;
+    confirmed = false;
+    confirmed = await lock.beat(held).catch(() => false);
+    refreshed = confirmed ? asked : refreshed;
     const still = await lock.holds(held).catch(() => undefined);
-    return now() - refreshed < LOCK_TTL_MS - HEARTBEAT_MS ? still : false;
+    return lost ? false : still;
   };
 }
 

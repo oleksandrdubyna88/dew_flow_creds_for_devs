@@ -129,19 +129,19 @@ test('F-M7-8: a Close whose stop throws keeps the connection, so a second Close 
 });
 
 /** The real lock on disk under a clock and a read of the test's own; `beat` is one heartbeat, up to what follows its last read. */
-async function beaten(owners: string) {
-  const at = { now: Date.now(), readable: true, writable: true, lost: 0, read: 0 };
+async function beaten(owners: string, takes = 0) {
+  const at = { now: Date.now(), readable: true, writable: true, hangs: false, lost: 0, read: 0 };
   const real = nodeLockFs();
-  const answered = (file: string): Promise<string | undefined> => (at.readable ? real.readOrFail(file) : Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })));
+  const answered = (file: string): Promise<string | undefined> => at.hangs ? new Promise(() => undefined) : (at.readable ? real.readOrFail(file) : Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })));
   const readOrFail = (file: string): Promise<string | undefined> => answered(file).finally(() => void (at.read += 1));
   mock.timers.enable({ apis: ['setInterval'] });
-  const ownership = await windowOwnership(owners, { ...real, now: () => at.now, readFile: (file) => answered(file).catch(() => undefined), readOrFail, rename: (from, to) => (at.writable ? real.rename(from, to) : Promise.reject(new Error('EROFS'))), writeFile: (file, text) => (at.writable ? real.writeFile(file, text) : Promise.reject(new Error('EROFS'))) })('acct:srv', undefined, () => void (at.lost += 1));
+  const ownership = await windowOwnership(owners, { ...real, now: () => at.now, readFile: (file) => answered(file).catch(() => undefined), readOrFail, writeNew: (file, text) => real.writeNew(file, text).finally(() => void (at.now += takes)), rename: (from, to) => (at.writable ? real.rename(from, to) : Promise.reject(new Error('EROFS'))), writeFile: (file, text) => (at.writable ? real.writeFile(file, text) : Promise.reject(new Error('EROFS'))) })('acct:srv', undefined, () => void (at.lost += 1));
   assert.ok(ownership !== undefined);
   const beat = async (after = HEARTBEAT_MS): Promise<void> => {
-    const { read } = at;
+    const { read, lost } = at;
     at.now += after;
     mock.timers.tick(HEARTBEAT_MS);
-    for (const late = Date.now() + 5_000; at.read === read; await settle()) {
+    for (const late = Date.now() + 5_000; at.read === read && at.lost === lost; await settle()) {
       assert.ok(Date.now() < late, 'the beat never asked whose the lock is');
     }
     await settle();
@@ -158,6 +158,8 @@ test('#520: a beat that cannot read the lock keeps the bridge, until another win
     assert.deepEqual([at.lost, ownership.owns()], [0, true], 'one failed read says nothing of whose the lock is');
     at.readable = true;
     await beat();
+    await beat(60_000);
+    assert.equal(at.lost, 0, 'a computer that slept keeps the bridge nobody took');
     at.readable = false;
     await beat(10_000); // the window stood still for a while
     assert.equal(at.lost, 0);
@@ -173,6 +175,23 @@ test('#520: a beat that cannot read the lock keeps the bridge, until another win
     await stale.beat();
     await stale.beat();
     assert.deepEqual([stale.at.lost, stale.ownership.owns()], [1, false], 'read as ours, but not refreshed for as long');
+
+    mock.timers.reset();
+    const slow = await beaten(path.join(dir, 'slow'), 5_000);
+    slow.at.readable = false;
+    await slow.beat();
+    await slow.beat();
+    assert.equal(slow.at.lost, 1, 'the time the lock took to be taken counts');
+
+    mock.timers.reset();
+    const stuck = await beaten(path.join(dir, 'stuck'));
+    stuck.at.hangs = true;
+    for (let tick = 0; tick < 4; tick += 1) {
+      stuck.at.now += HEARTBEAT_MS;
+      mock.timers.tick(HEARTBEAT_MS);
+      await settle();
+    }
+    assert.deepEqual([stuck.at.lost, stuck.ownership.owns()], [1, false], 'a disk that does not answer does not keep it');
 
     mock.timers.reset();
     const gone = path.join(dir, 'gone');
