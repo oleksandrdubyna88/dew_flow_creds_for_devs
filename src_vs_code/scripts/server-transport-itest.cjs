@@ -93,13 +93,21 @@ harnessScope.run(async (scope) => {
 
   const inbox = await t.listShares(bob);
 
+  // Alice's share and no other: the server may already hold one for Bob (the contract suite leaves one, #489), and it lists an inbox
+  // in no promised order. The server gives the share its own id, so it is told by its ciphertext.
+  const mine = inbox.find((share) => share.item.data === item.data);
+  if (mine === undefined) {
+    check('the share arrives in the recipient\'s inbox', false);
+    return 1;
+  }
+
   // The recipient opens it with the PIN. `true` = came off a vault server, which is what
   // ShareInbox passes and what makes the server form honourable.
-  const opened = openShare(inbox[0].item, inbox[0].shareKeyId, 'PIN-9', EXT_VERSION, true);
+  const opened = openShare(mine.item, mine.shareKeyId, 'PIN-9', EXT_VERSION, true);
   check('payload decrypts with the right PIN', opened.secrets.dbConnection === 'mysql://u:secret@h/db');
 
-  const acceptedId = inbox[0].item.id;
-  await t.removeShare(bob, inbox[0], 'accepted');
+  const acceptedId = mine.item.id;
+  await t.removeShare(bob, mine, 'accepted');
 
   // THE LIVE CONTRACT CHECK. The word this client sends and the kind the server records are two
   // implementations of one agreement, and two suites each reading their own copy of the names prove
