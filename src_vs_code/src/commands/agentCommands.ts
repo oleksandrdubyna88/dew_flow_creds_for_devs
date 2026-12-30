@@ -77,6 +77,8 @@ export interface AgentCommandsHost {
   readonly vaultKeys: VaultKeys;
   /** Calls `listener` at every unlock (D8: the bridges opened and not Closed come back then). Absent where no vault opens. */
   readonly onDidUnlock?: (listener: () => void) => void;
+  /** Why a bridge of this account may not connect now, or empty: asked before every connection (#464). */
+  readonly standingOf: (accountId: string) => Promise<string>;
   /** The scope of each Remote Bridge's server (change 11.1, S1). */
   readonly bridgeScopes: BridgeScopes;
   /** The entries of one account that are opened to agents: what a bridge's scope may hold. */
@@ -98,7 +100,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
   const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, setAliasMap, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
 
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
-  const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, log: (message) => log.info('bridge', message) };
+  const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, standingOf: host.standingOf, log: (message) => log.info('bridge', message) };
   const optIns = new BridgeOptIns(storageDir, (message) => log.warn('bridge', message));
   // §4.5: off in every build that ships. Off, Open Remote Bridge is the released road (`legacyBridgeOpen.ts`) and nothing is restored.
   const flowOn = host.bridgeFlow ?? BRIDGE_FLOW_ENABLED;

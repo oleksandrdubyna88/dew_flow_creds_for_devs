@@ -1,4 +1,5 @@
 import { CorpPolicyState } from './corpPolicy';
+import type { BlockedAccounts } from './blockedAccounts';
 import { LeaseFacts, describeLocked, lockedReason } from './corpLease';
 import { OrgRecoveryClient } from './orgRecoveryClient';
 import { OrgRecoveryVerdict } from './orgRecoveryPinning';
@@ -31,6 +32,8 @@ export interface BindingWiring {
   };
   /** The sync cycle — it asks for the whole context once per write. */
   readonly sync: { resolveBinding: ((account: StoredAccount) => Promise<BindingContext | undefined>) | undefined };
+  /** The accounts an answer of the server said are deactivated, as every window of this computer knows them. */
+  readonly blocked: Pick<BlockedAccounts, 'has' | 'remove'>;
   /** This window's view of who each account is to its server. */
   readonly policyOf: (accountId: string) => CorpPolicyState | undefined;
   /** The account's stored sync PIN, when there is one — what decides whether a write can bind. */
@@ -50,7 +53,9 @@ export interface BindingWiring {
  */
 export function wireDevBinding(w: BindingWiring): void {
   w.keys.loginKeys = { resolve: (account) => w.session.resolve(account) };
-  w.keys.standingOf = standingGate(w.policyOf, w.heartbeatOf);
+  const gate = standingGate(w.policyOf, w.heartbeatOf);
+  w.keys.standingOf = (account) => (w.blocked.has(account.accountId) ? describeLocked('deactivated', account.email) : gate(account));
+  w.session.onActive = (account) => w.blocked.remove(account.accountId);
   w.sync.resolveBinding = async (account) => bindingContext(w, account);
 }
 
@@ -148,12 +153,36 @@ export function standingGate(
  * side — forgetting the login key alone would leave an already-unlocked session reading, exporting
  * and using everything until the window closed.</p>
  */
-export function evictAndLock(keys: {
-  clearCache: (accountId?: string) => void;
-  lock: () => void;
-}): (account: StoredAccount) => void {
+export function evictAndLock(
+  keys: { clearCache: (accountId?: string) => void; lock: () => void },
+  blocked: Pick<BlockedAccounts, 'add'>,
+): (account: StoredAccount) => void {
   return (account) => {
     keys.clearCache(account.accountId);
-    keys.lock();
+    // Only the first answer locks, and it locks every window of this computer (#464). While the mark stands the account is refused
+    // everywhere; locking again at every later answer would shut the person's other accounts for good.
+    if (blocked.add(account.accountId)) {
+      keys.lock();
+    }
+  };
+}
+
+/**
+ * Why a Remote Bridge of this account may not connect now, or empty (#464, #505). Asked before every connection, in every window: a
+ * person's unlock must not bring back the bridge of an account the organisation deactivated. The login key's route is the question,
+ * because its answer is the one that marks a deactivated account; a server that does not answer leaves what this window knew.
+ */
+export function bridgeStanding(
+  storage: { getAccount: (accountId: string) => StoredAccount | undefined },
+  session: Pick<LoginKeySession, 'resolve'>,
+  keys: { readonly standingOf: ((account: StoredAccount) => string) | undefined },
+): (accountId: string) => Promise<string> {
+  return async (accountId) => {
+    const account = storage.getAccount(accountId);
+    if (account === undefined) {
+      return 'the account is not on this computer any more';
+    }
+    await session.resolve(account).catch(() => undefined);
+    return keys.standingOf?.(account) ?? '';
   };
 }

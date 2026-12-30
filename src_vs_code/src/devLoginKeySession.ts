@@ -63,6 +63,9 @@ export class LoginKeySession {
     private readonly revalidateAfterMs: number = LOGIN_KEY_REVALIDATE_MS,
   ) {}
 
+  /** Told at every answer that says the account is active: a key, or "this server has none for it" (#464). */
+  onActive: ((account: StoredAccount) => void) | undefined;
+
   /** What this window already holds, without asking anybody and without judging its age. */
   current(accountId: string): HeldLoginKey | undefined {
     const held = this.held.get(accountId)?.key;
@@ -104,6 +107,7 @@ export class LoginKeySession {
     outcome: LoginKeyOutcome,
     stale: HeldLoginKey | undefined,
   ): HeldLoginKey | undefined {
+    this.tellActive(account, outcome);
     if (outcome.kind === 'issued') {
       const held = { key: outcome.key, fingerprint: outcome.fingerprint };
       this.held.set(account.accountId, { key: held, at: this.now() });
@@ -118,6 +122,13 @@ export class LoginKeySession {
     // 'none' is an answer — this server has no key for this account — but it is not a reason to throw
     // away one it issued earlier, because only 'blocked' means they may no longer have it.
     return stale;
+  }
+
+  /** 'issued' and 'none' both come from a server that knows the account as active; 'unavailable' says nothing. */
+  private tellActive(account: StoredAccount, outcome: LoginKeyOutcome): void {
+    if (outcome.kind === 'issued' || outcome.kind === 'none') {
+      this.onActive?.(account);
+    }
   }
 
   /** The moment the epic exists for. Nothing this window holds for them survives it. */

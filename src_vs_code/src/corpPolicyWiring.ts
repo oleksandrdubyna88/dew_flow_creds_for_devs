@@ -35,6 +35,8 @@ export function corpPolicyWiring(
   storage: StorageManager,
   sync: Parameters<typeof vscodeProjectFolderDeps>[1],
   transports: TransportFactory,
+  /** Told when a policy read says that the account is active: the mark of a deactivated account goes (#464). */
+  onActive: (accountId: string) => void,
 ): OrgPolicyHost {
   // The Server section's two seams, filled once here — the same place and the same reason every
   // other seam in this file is filled: which concrete thing stands where, and nothing decided.
@@ -42,13 +44,18 @@ export function corpPolicyWiring(
   // `server-v*`, and the TTL that keeps an editor left open for a week to about four requests a
   // day. Unauthenticated and anonymous: it carries no token, no email and no server location.
   caches.server.published = (memo, now) => rememberedLatestRelease(SERVER_TAG_PREFIX, memo, now);
+  const reconcile = projectFolderReconciler(vscodeProjectFolderDeps(storage, sync, transports, (m) => void vscode.window.showInformationMessage(m)));
   return policyHost(
     caches,
     (account) => transports.orgMembersFor(account),
     (id, at) => context.globalState.update(policyHeartbeatKey(id), at),
     Date.now,
-    projectFolderReconciler(vscodeProjectFolderDeps(
-      storage, sync, transports, (m) => void vscode.window.showInformationMessage(m))),
+    (account, state) => {
+      if (state.active) {
+        onActive(account.accountId);
+      }
+      return reconcile(account, state);
+    },
   );
 }
 

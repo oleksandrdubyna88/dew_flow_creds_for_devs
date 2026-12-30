@@ -128,3 +128,16 @@ export function repaintOnLock(
     );
   });
 }
+
+/** Another window's unlock opened this one (#464): the rows and the status bar still say "locked". This window's own unlock repaints by itself. */
+export function repaintOnFollowedUnlock(
+  vaultKeys: { onDidUnlock: (listener: (origin: { readonly followed: boolean }) => void) => { dispose(): void } },
+  refreshReadiness: () => Promise<unknown>,
+  log: { warn(source: string, message: string): void },
+): { dispose(): void } {
+  return vaultKeys.onDidUnlock(({ followed }) => {
+    if (followed) {
+      refreshReadiness().catch((error: unknown) => log.warn('lock', `the vaults are open, but the account rows were not repainted: ${describeError(error)}`));
+    }
+  });
+}

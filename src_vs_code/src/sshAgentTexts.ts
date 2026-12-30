@@ -113,14 +113,6 @@ export function lockedElsewhereNotice(keys: number): string {
   return `The vault was locked in another VS Code window, so the signing windows of ${plural(keys, 'key')} in this window were ended.`;
 }
 
-/**
- * What the LOCKING window says — as an ERROR, not a warning — when no step of the publish worked: its own windows
- * ended, the others were not told and may go on signing. It names what the person can do, since nothing else will.
- */
-export function othersNotToldError(reason: string): string {
-  return `The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told (${reason}). SSH signing windows open in them may still sign without asking: lock the vault in each of them, or close them.`;
-}
-
 /** What a window says, once per episode, when it cannot read whether another window locked: it keeps no window. */
 export function lockSignalUnreadableWarning(reason: string): string {
   return `CredsForDevs cannot read whether the vault was locked in another VS Code window (${reason}): until it can, no SSH signing window stays open in this window — every signature asks.`;

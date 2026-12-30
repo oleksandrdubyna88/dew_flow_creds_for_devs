@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — one lock and one unlock for every VS Code window of this computer (#464)
+
+**Reload every VS Code window after this update.** A window that still runs an older version does not follow the others.
+
+- **A lock in one window locks all of them**, by hand or by auto-lock, in every VS Code profile of this computer. It outlives a restart of
+  VS Code: until now a new window started open.
+- **An unlock in one window opens all of them**: with the PIN, a security key or the recovery code. A window that needs the key gets it from
+  a window that has it, encrypted, on request, and nothing that is stored holds the key itself. If no open window has the key any more, one
+  touch is asked.
+- **Vaults that were open and recently used come back open** after a restart. If they were not used for longer than the auto-lock time
+  (12 hours by default), VS Code starts locked.
+- **The first click after the auto-lock time locks the vaults.** Until now it counted as use and kept them open.
+- **What opens its own window only:** a backup file you chose, an account that has no vault yet, and the PIN of a vault in the old format.
+- **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
+  an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
+
 ### Not on in this release — a Remote Bridge of the new flow stays open through one failed read, and a query goes to the address its question named
 
 The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What changes for a later release that turns it on:

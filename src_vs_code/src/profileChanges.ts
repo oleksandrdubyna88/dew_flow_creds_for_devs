@@ -1,3 +1,5 @@
+import { isLockShareKey } from './lockRecord';
+
 /**
  * What changed in a profile's local state, told to whoever asked (#257). `vscode`-free, like the storage it serves.
  *
@@ -96,4 +98,9 @@ function report(onFault: FaultReporter, error: unknown): void {
       throw reporterError;
     });
   }
+}
+
+/** A listener of the keychain's events that is not told of the lock the VS Code windows share (#464): that is no entry's secret. */
+export function exceptLockShare(listener: (event?: { key?: string }) => void): (event?: { key?: string }) => void {
+  return (event) => (isLockShareKey(event?.key) ? undefined : listener(event));
 }

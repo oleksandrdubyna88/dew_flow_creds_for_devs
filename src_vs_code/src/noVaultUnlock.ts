@@ -116,6 +116,6 @@ export async function unlockWithNoVault(email: string, host: NoVaultUnlockHost):
     return;
   }
   host.unlock();
-  host.say('info', 'Vaults unlocked. No account here has a vault yet, so there was nothing to check.');
+  host.say('info', 'Vaults unlocked in this VS Code window only. No account here has a vault yet, so there was nothing to check.');
   await host.refresh();
 }

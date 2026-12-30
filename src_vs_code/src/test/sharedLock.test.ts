@@ -1,0 +1,292 @@
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { test } from 'node:test';
+import { encryptJson } from '../cryptoUtils';
+import { OPEN_RECORD_KEY, formatRecord, parseRecord, recentEnough } from '../lockRecord';
+import { ASK_PREFIX, BOX_PREFIX } from '../keyPassing';
+import { Computer, Window, computer, keyOnlyVault, settled } from './sharedWindows';
+import { ACCOUNT, PIN, vaultWithTwoWraps } from './vaultKeysWorld';
+
+/**
+ * One lock and one unlock for every VS Code window of this computer (#464), on real `VaultKeys` over one real stamp file and a storage
+ * that is as late as the measured one (`sharedWindows.ts`). What two real VS Code windows add to this is the owner's hand check.
+ */
+const MINUTE = 60_000;
+const OWN = { interactive: true, ownVault: true } as const;
+const types = (text: string | undefined) => (): Promise<string | undefined> => Promise.resolve(text);
+
+/** Two windows that are open because the PIN was typed in the first one. */
+async function twoOpen(pc: Computer): Promise<{ A: Window; B: Window; content: string }> {
+  const { content } = vaultWithTwoWraps();
+  const A = await pc.open(types(PIN));
+  const B = await pc.open();
+  assert.ok(await A.keys.unlock(ACCOUNT, content, OWN));
+  await settled();
+  assert.deepEqual([A.keys.isLocked(), B.keys.isLocked()], [false, false], 'the fixture: both are open');
+  return { A, B, content };
+}
+
+test('an unlock by PIN in one window opens the others without asking anybody, and a window opened later too', async (t) => {
+  const pc = computer(t);
+  const { B } = await twoOpen(pc);
+  const C = await pc.open();
+
+  assert.deepEqual(B.unlocks, [true], 'B followed, and what waits for an unlock (a Remote Bridge) was told once');
+  assert.equal(C.keys.isLocked(), false);
+  assert.equal(B.asked() + C.asked(), 0);
+});
+
+test('a lock in one window locks the others before any message reaches them, and outlives a restart', async (t) => {
+  const pc = computer(t);
+  const { A, B, content } = await twoOpen(pc);
+  assert.ok(await B.keys.unlock(ACCOUNT, content, { interactive: false }), 'the fixture: B opened the vault with the saved PIN');
+  const held = B.cache.get(ACCOUNT.accountId);
+
+  A.keys.lock();
+
+  assert.equal(B.keys.isLocked(), true, 'B asked the disk, not its memory');
+  assert.deepEqual(B.locks, ['elsewhere'], 'and what follows a lock was told once');
+  assert.equal(B.cache.size, 0);
+  assert.ok(held?.masterKey.every((byte) => byte === 0), 'the key B held is zeroed');
+  await settled();
+  assert.equal((await pc.open()).keys.isLocked(), true, 'a new window starts locked: the record names the stamp before the lock');
+  assert.equal(await B.keys.unlock(ACCOUNT, content, { interactive: false }), undefined, 'the saved PIN opens nothing after a lock');
+});
+
+/** Every road that waits for something while it opens a vault, and what it waits for. */
+const legacy = (): string => encryptJson({ nodes: [] }, ACCOUNT.accountId + PIN, ACCOUNT);
+const ROADS: readonly (readonly [string, (window: Window) => Promise<unknown>])[] = [
+  ['the typed PIN', (w) => w.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, OWN)],
+  ['the security key', (w) => w.keys.unlock(ACCOUNT, keyOnlyVault().content, OWN)],
+  ['the PIN of an old vault', (w) => w.keys.unlock(ACCOUNT, legacy(), OWN)],
+];
+for (const [road, unlock] of ROADS) {
+  test(`a lock that arrives while a person is asked wins: ${road}`, async (t) => {
+    const pc = computer(t);
+    const other = await pc.open();
+    const A = await pc.open(async () => {
+      other.keys.lock();
+      return PIN;
+    });
+    assert.equal(await unlock(A), undefined);
+    await settled();
+    assert.equal(A.keys.isLocked(), true);
+    assert.equal(A.cache.size, 0, 'no key is kept');
+    assert.deepEqual([...pc.stored.keys()], [], 'no PIN is saved and no record stored');
+    assert.deepEqual(A.news, ['lock-arrived'], 'and the person reads why');
+  });
+}
+
+test('a lock while an old vault is upgraded keeps no key, and one while a PIN is asked in an open window saves none', async (t) => {
+  const pc = computer(t);
+  const { A, B } = await twoOpen(pc);
+  const upgrade = A.keys.encrypt({ nodes: [] }, { version: 1, passphrase: ACCOUNT.accountId + PIN, pin: PIN }, { ...ACCOUNT, accountId: 'acct-2' }, undefined);
+  B.keys.lock();
+  assert.ok(await upgrade, 'the file is still written');
+  assert.equal(A.cache.size, 0, 'but its key is not kept');
+
+  const open = await pc.open(async () => {
+    B.keys.lock();
+    return PIN;
+  });
+  open.keys.unlockWithNothingToCheck();
+  assert.equal(await open.keys.unlock({ ...ACCOUNT, accountId: 'acct-3' }, legacy(), OWN), undefined);
+  assert.equal([...pc.stored.keys()].some((key) => key.endsWith('acct-3')), false);
+});
+
+test('what proves nobody opens its own window only, and using that window opens no other', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  for (const [road, unlock] of [
+    ['a file the person chose', (w: Window) => w.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, { interactive: true })],
+    ['the PIN of an old vault', (w: Window) => w.keys.unlock(ACCOUNT, legacy(), OWN)],
+    ['no vault at all', async (w: Window) => w.keys.unlockWithNothingToCheck()],
+  ] as const) {
+    const pc = computer(t);
+    const [A, B] = [await pc.open(types(PIN)), await pc.open()];
+    await unlock(A);
+    t.mock.timers.tick(2 * MINUTE);
+    A.keys.noteUserActivity();
+    await settled();
+    assert.deepEqual([A.keys.isLocked(), B.keys.isLocked()], [false, true], road);
+    assert.equal(pc.stored.has(OPEN_RECORD_KEY), false, road);
+  }
+});
+
+test('the rule: which last use keeps the vaults open', () => {
+  const now = Date.UTC(2026, 11, 30, 9);
+  const table: readonly (readonly [number, number, boolean, string])[] = [
+    [now, 60, true, 'used now'],
+    [now - 60.5 * MINUTE, 60, true, 'the record may be a minute behind'],
+    [now - 61 * MINUTE, 60, false, 'too old'],
+    [now - 10_000 * MINUTE, 0, true, '0 is no idle lock'],
+    [now + MINUTE, 60, true, 'a clock a little ahead'],
+    [now + 3 * MINUTE, 60, false, 'from the future'],
+    [now + 3 * MINUTE, 0, false, 'from the future, without an idle lock'],
+  ];
+  for (const [usedAt, minutes, open, why] of table) {
+    assert.equal(recentEnough(usedAt, now, minutes), open, why);
+  }
+  assert.deepEqual(parseRecord(formatRecord({ stamp: '7:8:id', usedAt: 5 })), { stamp: '7:8:id', usedAt: 5 });
+  for (const bad of [undefined, '', '1 a', '2 a 5', '1 a b 5', '1 a 5 ', '1 a -5', '1 a 1e9']) {
+    assert.equal(parseRecord(bad), undefined, String(bad));
+  }
+});
+
+test('an old record opens nothing: one that expired is voided at a start, one from before a lock stays dead', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { A } = await twoOpen(pc);
+  const record = pc.stored.get(OPEN_RECORD_KEY) as string;
+  t.mock.timers.tick(722 * MINUTE);
+
+  const C = await pc.open();
+
+  assert.equal(C.keys.isLocked(), true);
+  assert.equal(A.keys.isLocked(), true, 'and the windows left open since then are locked with it');
+  t.mock.timers.setTime(Date.UTC(2026, 11, 30, 9)); // even with the clock back, and the old copy of the storage put back
+  pc.stored.set(OPEN_RECORD_KEY, record);
+  assert.equal((await pc.open()).keys.isLocked(), true);
+});
+
+test('a window that woke up does not lock windows in use; when nobody used them the idle lock is due', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { A, B } = await twoOpen(pc);
+  t.mock.timers.tick(700 * MINUTE);
+  A.keys.noteUserActivity();
+  // B slept: no event has reached it yet when it first asks.
+  t.mock.timers.tick(30 * MINUTE);
+  assert.equal(await B.keys.surelyDueForAutoLock(720), false, 'A was used half an hour ago');
+
+  t.mock.timers.tick(722 * MINUTE);
+  assert.equal(await B.keys.surelyDueForAutoLock(720), true);
+});
+
+test('a use that comes when the idle lock is due locks, instead of waking the vaults up', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { A, B } = await twoOpen(pc);
+  A.keys.onLateUse = async () => {
+    const due = await A.keys.surelyDueForAutoLock(720);
+    if (due) {
+      A.keys.lock();
+    }
+    return due;
+  };
+  t.mock.timers.tick(722 * MINUTE);
+
+  A.keys.noteUserActivity();
+  await settled(400);
+
+  assert.deepEqual([A.keys.isLocked(), B.keys.isLocked()], [true, true]);
+});
+
+test('a late refresh revives nothing: the record is gone, so the windows that were open under it lock', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 30, 9) });
+  const pc = computer(t);
+  const { A, B } = await twoOpen(pc);
+  pc.remove(OPEN_RECORD_KEY);
+  await settled();
+  t.mock.timers.tick(2 * MINUTE);
+  A.keys.noteUserActivity();
+  await settled();
+
+  assert.deepEqual([A.keys.isLocked(), B.keys.isLocked()], [true, true]);
+  assert.equal(pc.stored.has(OPEN_RECORD_KEY), false);
+});
+
+const POSIX_OWNER = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
+
+test('a lock that cannot be told locks this window for good and takes the record away', POSIX_OWNER, async (t) => {
+  const pc = computer(t);
+  (await pc.open()).keys.unlockWithNothingToCheck(); // makes the stamp, so that it can be write-protected before the record names it
+  fs.chmodSync(pc.stampFile, 0o400);
+  const { A, content } = await twoOpen(pc);
+  fs.chmodSync(path.dirname(pc.stampFile), 0o500);
+  const record = pc.stored.get(OPEN_RECORD_KEY) as string;
+
+  A.keys.lock();
+  assert.deepEqual(A.news, ['others-not-locked']);
+  pc.put(OPEN_RECORD_KEY, record); // a refresh of another window that was on its way
+  await settled();
+  assert.equal(A.keys.isLocked(), true, 'the record names the very stamp this lock could not change');
+
+  assert.ok(await A.keys.unlock(ACCOUNT, content, OWN), 'a person still opens it');
+});
+
+test('an unlock that cannot be told opens its own window and says so', async (t) => {
+  const pc = computer(t);
+  const [A, B] = [await pc.open(types(PIN)), await pc.open()];
+  pc.failStoresOf = OPEN_RECORD_KEY;
+  assert.ok(await A.keys.unlock(ACCOUNT, vaultWithTwoWraps().content, OWN));
+  await settled();
+  assert.deepEqual([A.keys.isLocked(), B.keys.isLocked(), A.news], [false, true, ['others-not-opened']]);
+});
+
+test('one touch is enough: a window without the key gets it from one that has it, and nothing stored holds it', async (t) => {
+  const pc = computer(t);
+  const [A, B] = [await pc.open(), await pc.open()];
+  const { content, master } = keyOnlyVault();
+  const everStored: string[] = [];
+  pc.onStore = (value) => void everStored.push(value);
+  assert.ok(await A.keys.unlock(ACCOUNT, content, OWN));
+  await settled();
+
+  const key = await B.keys.unlock(ACCOUNT, content, { interactive: false });
+
+  assert.ok(key?.version === 2 && key.masterKey.equals(master));
+  assert.deepEqual([A.touched(), B.touched()], [1, 0]);
+  await settled();
+  assert.deepEqual([...pc.stored.keys()], [OPEN_RECORD_KEY], 'the request and the answer are gone');
+  assert.ok(everStored.length >= 3, 'the fixture: record, request and answer were stored');
+  for (const form of [master.toString('latin1'), master.toString('hex'), master.toString('base64'), master.toString('base64url')]) {
+    assert.equal(everStored.some((value) => value.includes(form)), false);
+  }
+});
+
+test('the key of a vault bound to an organisation is not passed: nobody asks for it and nobody answers', async (t) => {
+  const pc = computer(t);
+  const binding = { key: Buffer.alloc(32, 7), fingerprint: '0123456789abcdef' };
+  const [A, B] = [await pc.open(), await pc.open()];
+  [A, B].forEach((one) => (one.keys.loginKeys = { resolve: () => Promise.resolve(binding) }));
+  const { content } = keyOnlyVault(binding);
+  assert.ok(await A.keys.unlock(ACCOUNT, content, OWN));
+  await settled();
+  const seen: string[] = [];
+  pc.onStore = (_value, key) => void seen.push(key);
+
+  assert.equal(await B.keys.unlock(ACCOUNT, content, { interactive: false }), undefined);
+  assert.equal(seen.length, 0, 'B did not ask');
+  await B.keys.unlock(ACCOUNT, keyOnlyVault().content, { interactive: false }); // B asks for the same account with an unbound file
+  assert.equal(seen.some((key) => key.startsWith(BOX_PREFIX)), false, 'and A gave no answer');
+});
+
+test('a passed key is taken only for the file it opens, and only while no lock came', async (t) => {
+  const pc = computer(t);
+  const [A, B] = [await pc.open(), await pc.open()];
+  assert.ok(await A.keys.unlock(ACCOUNT, keyOnlyVault().content, OWN));
+  await settled();
+  assert.equal(await B.keys.unlock(ACCOUNT, keyOnlyVault().content, { interactive: false }), undefined, 'another vault, another key');
+  assert.equal(B.cache.size, 0);
+
+  const { content } = keyOnlyVault();
+  const [C, D] = [await pc.open(), await pc.open()];
+  assert.ok(await C.keys.unlock({ ...ACCOUNT, accountId: 'acct-2' }, content, OWN));
+  await settled();
+  pc.onStore = (_value, key) => {
+    if (key.startsWith(BOX_PREFIX)) {
+      A.keys.lock();
+    }
+  };
+  assert.equal(await D.keys.unlock({ ...ACCOUNT, accountId: 'acct-2' }, content, { interactive: false }), undefined);
+  assert.equal(D.cache.size, 0);
+  assert.equal([...pc.stored.keys()].some((key) => key.startsWith(ASK_PREFIX)), false, 'the request ended with the lock');
+});
+
+test('extension.ts joins this window to the others, and hangs the idle lock on the shared answer', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
+  for (const call of [/^\s*const lockLink = wireSharedLock\(\{ secrets: context\.secrets, vaultKeys, blocked,/m, /^\s*context\.subscriptions\.push\(lockLink, wireIdleLock\(vaultKeys, lockNow\)\);/m]) {
+    assert.match(source, call);
+  }
+});

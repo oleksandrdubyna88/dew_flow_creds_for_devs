@@ -62,7 +62,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Security keys** | Open the vault by touching a YubiKey (WebAuthn PRF) — several keys plus the PIN, any of them opens it, adding or removing one never re-encrypts your data |
 | **Corporate recovery** | For a team on a self-hosted server: the operator names recovery officers, and any *two of three* (configurable) can together open a vault whose owner has left — without the server ever being able to. The organisation's key is split between them at setup and destroyed; each share is sealed under an officer's own PIN or YubiKey. Enrolment is automatic, so the extension tells you it happened, shows you who the officers are, and refuses to seal your key to a fingerprint this machine has not pinned |
 | **Recovery code** | The third way in, for the day the PIN is forgotten *and* the YubiKey is gone: a 150-bit code shown once, printed, and kept on paper. It opens the vault on its own and then offers you a new PIN. Shown with a Print button and no way to copy — deliberately, because a clipboard is read by managers, sync tools and screenshot pipelines, and this is the factor that has to outlive the laptop. Generating a new one retires the old printout |
-| **Auto-lock** | Locks after an idle window measured in *your* actions, not mouse movement and not background sync |
+| **Auto-lock** | Locks after an idle window measured in *your* actions, not mouse movement and not background sync. One lock and one unlock for every VS Code window of this computer |
 | **Masked agent output** | A secret this extension supplied to run a command cannot come back out in that command's output: the broker replaces it with `<CREDS_MASKED:NAME>` on the way out. Exact values only — never a guess about what looks like a token, because a wrong guess corrupts the diff or the JSON the agent then acts on. It covers commands run **through** CredsForDevs, and says so rather than implying it guards every channel. Three limits stated plainly, because a security feature that overstates its reach is worse than one you understand: it does **not** watch the clipboard continuously (VS Code exposes no clipboard-change event — there are two on-demand commands instead, *Check Clipboard for Secrets* and *Scan File for Vault Secrets*), it does **not** see a file the agent opened by itself, and it cannot help against Windows **Clipboard History**, which captures at copy time before anything of ours runs |
 | **Filter the tree** | The first row of the sidebar is a search box: type and the tree narrows live, folders holding a hit open themselves, accounts with nothing matching drop out, and the row says how many entries survived. A green magnifier in the title bar opens the same filter from anywhere in the tree, and while a filter is on, a line above the tree shows it and *Clear Filter* sits beside the magnifier. It matches what a row already shows you — name, user, host, port, command — and **never a secret**: a filter over passwords would confirm one a keystroke at a time to anyone at an unlocked window |
 | **Config files as entries** | `appsettings.Development.json` or a `.env` lives in the vault instead of being passed between developers by hand: the body is a secret, validation saves anyway and marks the row until it parses, a Fields tab edits one value without touching your formatting, and *Write Config File Here…* materialises it to disk — refusing a path git tracks. *Enable Code Access…* mints a long-lived key (shown once; the vault keeps only its hash) and the viewer answers "how do I read this from code?" in twenty languages, naming the exact file the snippet goes into |
@@ -1034,11 +1034,21 @@ A vault can be opened by **several security keys plus the PIN**, in the
   credential, connecting, installing a key, editing an entry, unlocking. Not mouse
   movement, and deliberately not background sync: a five-minute sync timer counted as
   activity would mean the window never elapses and the setting silently does nothing.
-  Locking forgets the cached master key and ends every SSH signing window in every VS Code
-  window of this profile on this computer (*Allow for 10 minutes* and *Allow longer…*; the
-  other windows' vaults stay as they are); local credentials keep working, because they
-  live in the OS keychain and are not protected by the vault key. With auto-lock off,
-  *Allow longer…* is not offered.
+  Locking forgets the cached master key and ends every SSH signing window (*Allow for 10
+  minutes* and *Allow longer…*); local credentials keep working, because they live in the
+  OS keychain and are not protected by the vault key. With auto-lock off, *Allow longer…*
+  is not offered.
+- **One lock for every VS Code window of this computer**, all profiles included. A lock in one
+  window locks them all and outlives a restart of VS Code. An unlock in one window with the PIN,
+  a security key or the recovery code opens them all, without another touch while one of them
+  still holds the key. Using one window counts as using all of them. If you come back after the
+  auto-lock time, the first click locks the vaults instead of waking them up.
+  - **Opens its own window only:** a backup file you chose, an account that has no vault yet,
+    and the PIN of a vault in the old format.
+  - **Never passed between windows:** the key of a vault bound to an organisation's server. Each
+    window asks for its own touch there.
+  - **A window that still runs an older version** does not follow this. Reload every window after
+    the update.
 - **Remove**: account row → **Remove Security Key…** (pick from the list).
 - **The PIN always remains a fallback** — losing every key does not lock you
   out, and losing the PIN does not either as long as one key is registered.
@@ -1267,7 +1277,7 @@ Relay* already writes to User settings.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `autoLockMinutes` | `720` (12 hours) | Lock after this many minutes **without you using the vault**; `0` disables (and no *Allow longer…* SSH window is offered). A machine-wide setting: a workspace or folder value is not applied. "Using" means an action of yours that touches a secret — open, copy, connect, install a key, edit, unlock. It is **not** mouse movement and **not** background sync: a timer firing is not you being present. Locking forgets the cached master key and refuses the saved Sync PIN until you unlock deliberately; your credentials keep working locally, because they live in the OS keychain and are not protected by the vault key. **From the UI:** *Set Auto-Lock…* |
+| `autoLockMinutes` | `720` (12 hours) | Lock after this many minutes **without you using the vault**; `0` disables (and no *Allow longer…* SSH window is offered). A machine-wide setting: a workspace or folder value is not applied. "Using" means an action of yours that touches a secret — open, copy, connect, install a key, edit, unlock. It is **not** mouse movement and **not** background sync: a timer firing is not you being present. The lock is one for every VS Code window of this computer: using one window counts as using all of them. At `0` the vaults stay open, also after a restart, until you lock them. Locking forgets the cached master key and refuses the saved Sync PIN until you unlock deliberately; your credentials keep working locally, because they live in the OS keychain and are not protected by the vault key. **From the UI:** *Set Auto-Lock…* |
 
 ### Sign-in
 

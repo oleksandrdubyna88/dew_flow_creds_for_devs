@@ -110,16 +110,3 @@ test('W2 wireSshAgent tells the manager whether the vault is locked, whether aut
   await overdue.gate.confirm(key, login);
   assert.equal(overdue.w.dialogs.length, 2, 'overdue: the login prompts although the idle timer has not locked yet');
 });
-
-test('W3 a login window granted on a vault that was never unlocked still has an auto-lock to end it', async () => {
-  // `dueForAutoLock` is false while `lastActivity` is unset (a vault never unlocked would never lock). The click on
-  // the prompt IS activity — through `onUserPresent` — and that is what gives the window its end.
-  const { w, vaultKeys, gate } = await rig({ answers: [LONGER] });
-  w.pickAnswers.push('4 hours');
-  const later = Date.now() + 2 * 60 * 60_000;
-  assert.equal(vaultKeys.dueForAutoLock(later, 60), false, 'the control: no activity yet, so nothing is due');
-
-  await gate.confirm(key, login);
-
-  assert.equal(vaultKeys.dueForAutoLock(later, 60), true, 'the pick counted as activity, so the vault is due for auto-lock');
-});
