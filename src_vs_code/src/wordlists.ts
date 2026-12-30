@@ -198,7 +198,7 @@ export function checksumHolds(words: readonly string[], id: WordlistId): boolean
     return false;
   }
   return REGISTRY[id].checksum === 'monero'
-    ? moneroChecksumHolds(words, wordlistOf(id))
+    ? moneroChecksumHolds(words.map(normalize), wordlistOf(id))
     : bip39ChecksumHolds(words, id);
 }
 
