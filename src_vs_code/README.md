@@ -476,13 +476,8 @@ does the same for a password that is not stored here at all, and puts it on the 
 - A passphrase is six words from a **256-word** list: exactly eight bits each, 48 bits for the
   default. The optional capital and trailing digit exist for sites that demand them and are **not**
   counted as strength, because a number that flatters is a number you cannot use.
-- Ask for a **word length** and the source becomes a longer list, filtered — and the strength is
-  recomputed from the pool that is actually left. A filter that shrinks the source and goes on
-  reporting the old number would be a lie about a password.
 - A **seed phrase** is drawn with the wordlist and the word count you choose, with the checksum
-  computed for you, so what comes out is a phrase a wallet will accept. Word length is deliberately
-  NOT offered there: on a BIP-39 list the lengths belong to the list, and filtering them produces
-  something no wallet takes.
+  computed for you, so what comes out is a phrase a wallet will accept.
 - **The strength is stated in bits**, not as a colour. A bar tells you how a designer felt; the bits
   tell you how long a guess takes.
 - A generated key pair is drawn in the editor and saved to the keychain. `ssh-keygen` cannot do
