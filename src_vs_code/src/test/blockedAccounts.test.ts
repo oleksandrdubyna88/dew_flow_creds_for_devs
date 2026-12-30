@@ -5,7 +5,7 @@ import { bridgeStanding, evictAndLock, wireDevBinding } from '../corpBindingWiri
 import { LoginKeySession } from '../devLoginKeySession';
 import type { LoginKeyOutcome } from '../orgLoginKeyClient';
 import { OrgMembersClient } from '../orgMembersClient';
-import type { HearStanding } from '../serverStanding';
+import { HearStanding, tellStanding } from '../serverStanding';
 import { ServerTransport } from '../serverTransport';
 import type { StoredAccount } from '../types';
 import { secretStorage } from './vaultKeysWorld';
@@ -169,4 +169,27 @@ test('a login key asked for before the mark of another window was heard does not
   assert.match(said(window), /deactivated/);
   assert.equal(stored.size, 1);
   assert.equal(window.session.current(WORK.accountId), undefined);
+});
+
+test('a deactivation heard while the storage is read stands, and so does the key of another account', async () => {
+  const stored = new Map<string, string>();
+  const window = windowOver(stored);
+  const read = window.blocked.changed(BLOCKED_PREFIX + WORK.accountId); // finds no mark
+  window.blocked.add(WORK.accountId);
+  await read;
+  assert.match(said(window), /deactivated/);
+
+  const HOME: StoredAccount = { accountId: 'home', email: 'me@home.test', provider: 'google' };
+  window.answer = { kind: 'issued', key: Buffer.alloc(32, 7), fingerprint: 'f' } as LoginKeyOutcome;
+  const asked = window.session.resolve(HOME);
+  window.session.forget(WORK.accountId);
+  assert.ok(await asked, 'an account that was forgotten took the key of another one');
+});
+
+test('a sign-in page a gateway sent the request to does not lift a deactivation', () => {
+  const heard: boolean[] = [];
+  const page = new Response('sign in', { status: 200 });
+  Object.defineProperty(page, 'redirected', { value: true });
+  tellStanding((_account, active) => void heard.push(active), WORK, page, 1);
+  assert.deepEqual(heard, []);
 });

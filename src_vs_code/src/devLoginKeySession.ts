@@ -95,14 +95,14 @@ export class LoginKeySession {
   }
 
   private async ask(client: OrgLoginKeyClient, account: StoredAccount, stale: HeldLoginKey | undefined): Promise<HeldLoginKey | undefined> {
-    const drops = this.drops;
+    const drops = this.dropsOf(account.accountId);
     const askedAt = performance.now();
     const outcome = await client.fetchLoginKey(account);
     if (outcome.kind === 'blocked') {
       this.blocked(account);
       return undefined;
     }
-    return this.drops === drops && this.believed(account, outcome, askedAt) ? this.take(account, outcome, stale) : undefined;
+    return this.dropsOf(account.accountId) === drops && this.believed(account, outcome, askedAt) ? this.take(account, outcome, stale) : undefined;
   }
 
   /** A key young enough to be trusted without asking again. Nothing held is never fresh. */
@@ -111,18 +111,23 @@ export class LoginKeySession {
   }
 
   /** Counts what dropped a key: an answer to a request that began before that is older news, and brings no key back (#464). */
-  private drops = 0;
+  private allDrops = 0;
+  private readonly drops = new Map<string, number>();
+
+  private dropsOf(accountId: string): number {
+    return this.allDrops + (this.drops.get(accountId) ?? 0);
+  }
 
   /** Drop what is held for one account — on sign-out, or when the vault it belongs to is deleted. */
   forget(accountId: string): void {
     this.held.get(accountId)?.key.key.fill(0);
     this.held.delete(accountId);
-    this.drops += 1;
+    this.drops.set(accountId, (this.drops.get(accountId) ?? 0) + 1);
   }
 
   /** The vaults locked: the servers' halves of bound vaults' keys go as well, and are asked for again at the next unlock (#464). */
   forgetAll(): void {
-    this.drops += 1;
+    this.allDrops += 1;
     [...this.held.keys()].forEach((accountId) => this.forget(accountId));
   }
 

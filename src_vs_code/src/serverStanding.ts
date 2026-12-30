@@ -18,7 +18,7 @@ export const UNHEARD: HearStanding = () => undefined;
 
 /** The server refuses every route to a deactivated account, so an answer it serves says "active" (#464). Any other answer says nothing. */
 export function tellStanding(hear: HearStanding, account: StoredAccount, response: Response, askedAt: number): void {
-  if (response.ok) {
+  if (response.ok && !response.redirected) { // a sign-in page some gateway sent the request to is not the server's word
     hear(account, true, askedAt);
   } else if (saysDeactivated(response)) {
     hear(account, false, askedAt);

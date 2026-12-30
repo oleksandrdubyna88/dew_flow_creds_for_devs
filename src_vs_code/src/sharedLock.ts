@@ -357,7 +357,8 @@ export class SharedLock {
     this.state.noteUserActivity(now);
     if (this.shared && now - this.storedAt >= RECORD_LAG_MS) {
       this.storedAt = now;
-      void this.quietly(() => this.refresh(now));
+      const under = this.under;
+      void this.quietly(() => this.refresh(now, under));
     }
   }
 
@@ -365,11 +366,11 @@ export class SharedLock {
    * What is left: a record another window removed in the last 0.2 s can be put back by a refresh that has not heard of it. A record is
    * removed only by a lock that could not change the stamp, and that lock told its person that the other windows may still be open.
    */
-  private async refresh(usedAt: number): Promise<void> {
+  private async refresh(usedAt: number, under: string | undefined): Promise<void> {
     await this.recordChanged(); // a lock, or a record that is gone, is noticed before anything is stored
     const record = parseRecord(await this.ports.secrets.get(OPEN_RECORD_KEY));
-    // Only over a record that names the stamp this window keeps in memory: a use never makes a record.
-    if (record !== undefined && record.stamp === this.sharedUnder()) {
+    // Only over the record this window was open under at that use: a use never makes a record, and says nothing about a later unlock.
+    if (record !== undefined && record.stamp === under && under === this.sharedUnder()) {
       await this.ports.secrets.store(OPEN_RECORD_KEY, formatRecord({ stamp: record.stamp, usedAt: Math.max(usedAt, record.usedAt), minutes: this.ports.idleMinutes() }));
     }
   }

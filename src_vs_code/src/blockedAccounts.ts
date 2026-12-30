@@ -57,14 +57,22 @@ export class BlockedAccounts {
       return;
     }
     const accountId = key.slice(BLOCKED_PREFIX.length);
+    const before = this.known.get(accountId);
     try {
-      if ((await this.read(key)) === undefined) {
-        this.known.delete(accountId);
-      } else {
-        this.known.set(accountId, performance.now());
+      const mark = await this.read(key);
+      if (this.known.get(accountId) === before) { // else the server said something newer while this was read
+        this.follow(accountId, mark !== undefined);
       }
     } catch (error) {
       this.log(`the mark of a deactivated account could not be read: ${String(error)}`);
+    }
+  }
+
+  private follow(accountId: string, marked: boolean): void {
+    if (marked) {
+      this.known.set(accountId, performance.now());
+    } else {
+      this.known.delete(accountId);
     }
   }
 
