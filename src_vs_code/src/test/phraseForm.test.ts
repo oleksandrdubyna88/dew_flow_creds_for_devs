@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PhraseInput, phraseRecordFor } from '../phraseSaveGate';
+import { PhraseInput, phraseInputFrom, phraseRecordFor } from '../phraseSaveGate';
+import { checksumHolds, wordlistOf, wordsOf, type WordlistId } from '../wordlists';
 import { SHUFFLE_CODES } from '../shuffle';
 import { readingFor } from '../paymentViewMessages';
 import { hasMixedField } from '../mixedFieldGuard';
@@ -23,6 +24,7 @@ function input(overrides: Partial<PhraseInput> = {}): PhraseInput {
   return {
     words: REAL,
     second: [],
+    respelled: false,
     ownWords: false,
     listFirst: 'bip39-en',
     listSecond: 'bip39-en',
@@ -107,3 +109,51 @@ test('the payment save routes a phrase to the phrase builder and leaves the card
 });
 
 
+
+/*
+ * What a woven record must not give away (#524). The form's boxes go in as the page posts them — the hidden second
+ * wordlist still sends its default — and the phrase comes back out through the viewer's own reading.
+ */
+function savedFromForm(boxes: Record<string, unknown>) {
+  const data = { phraseSecondMode: 'decoy', phraseListSecond: 'bip39-en', phraseMethod: SHUFFLE_CODES[0], ...boxes };
+  const record = phraseRecordFor(phraseInputFrom(data), random);
+  return { record, ...readingFor(record, 'phrase', 'mixed', SHUFFLE_CODES[0])! };
+}
+
+/** The list's own entries for these words, so the expectation is the list's spelling and never ours. */
+function asListed(phrase: string, list: WordlistId): string[] {
+  return wordsOf(phrase).map((word) => wordlistOf(list)[wordlistOf(list).indexOf(word.normalize('NFKD').toLowerCase())]);
+}
+
+// Published BIP-39 vectors (public, never anybody's seed), typed the way a keyboard or a word processor gives them.
+const TYPED: ReadonlyArray<readonly [name: string, list: WordlistId, typed: string]> = [
+  ['English with capitals', 'bip39-en', `Abandon ${'abandon '.repeat(10)}ABOUT`],
+  ['Japanese, composed and ideographically spaced', 'bip39-ja', [...Array<string>(11).fill('あいこくしん'), 'あおぞら'].join('\u3000').normalize('NFC')],
+  ['French, composed accents and capitals', 'bip39-fr', 'Indexer acompte bolide abrasif Agréable DÉDALE abusif appuyer indexer acompte bolide abolir'.normalize('NFC')],
+];
+
+for (const [name, list, typed] of TYPED) {
+  test(`${name}: stored as the list spells it, beside a decoy from the SAME list`, () => {
+    const { record, real, decoy } = savedFromForm({ phraseWords: typed, phraseListFirst: list });
+
+    assert.deepEqual(real, asListed(typed, list), 'case and Unicode form are the list’s, not the keyboard’s');
+    assert.ok(decoy.every((word) => wordlistOf(list).includes(word)), 'another language would name the real half');
+    assert.equal(record.wordlistSecond, list);
+    assert.ok(checksumHolds(real, list), 'and what comes back is still the phrase a wallet accepts');
+  });
+}
+
+test('the second column of one’s own is spelled by ITS list, and a word no list has is kept as typed', () => {
+  const second = 'Indexer acompte bolide abrasif Agréable DÉDALE'.normalize('NFC');
+
+  const { record, real, decoy } = savedFromForm({
+    phraseWords: 'Abandon ABILITY able MyDog-Rex! about above',
+    phraseSecondMode: 'own',
+    phraseSecond: second,
+    phraseListSecond: 'bip39-fr',
+  });
+
+  assert.deepEqual(real, ['abandon', 'ability', 'able', 'MyDog-Rex!', 'about', 'above']);
+  assert.deepEqual(decoy, asListed(second, 'bip39-fr'));
+  assert.deepEqual([record.wordlistFirst, record.wordlistSecond], ['bip39-en', 'bip39-fr']);
+});

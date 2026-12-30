@@ -21,7 +21,7 @@ export interface PhraseDecoySpec {
   readonly words: readonly string[];
   /** The list the REAL phrase is written in — where its checksum state is read from. */
   readonly from: WordlistId;
-  /** The list the DECOY is drawn from. May differ: two real phrases may be different languages. */
+  /** The list the DECOY is drawn from. The save passes the phrase's own: another language would name the real half. */
   readonly to: WordlistId;
 }
 

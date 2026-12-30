@@ -2,7 +2,7 @@ import { secondModeOf } from './secondModeMarkup';
 import { PaymentFields, pickPaymentFields } from './paymentFields';
 import { PhraseLayout, layoutRefusal, layoutsFor, phraseColumns, phraseRefusal } from './phraseLayout';
 import { ShuffleCode, isShuffleCode, SHUFFLE_CODES, shuffleTokens } from './shuffle';
-import { WordlistId, checksumHolds, hasChecksum, indexOf, isWordlistId, wordlistLabel, wordsOf } from './wordlists';
+import { WordlistId, checksumHolds, hasChecksum, indexOf, isWordlistId, listSpelling, wordlistLabel, wordsOf } from './wordlists';
 import { Random } from './decoyDigits';
 import { generateDecoyPhrase } from './decoyPhrase';
 
@@ -22,11 +22,13 @@ import { generateDecoyPhrase } from './decoyPhrase';
  * <p>Pure: no `vscode`, and the randomness is a parameter.</p>
  */
 
-/** The form's phrase boxes, read and typed. */
+/** The form's phrase boxes, read and typed. A word of its column's list is spelled as that list spells it. */
 export interface PhraseInput {
   readonly words: readonly string[];
-  /** The second column as TYPED. Empty unless `ownWords` — a decoy is drawn, not typed. */
+  /** The second column's box. Read only when `ownWords` — a decoy is drawn, not typed. */
   readonly second: readonly string[];
+  /** A word that will be stored does not read as it was typed, so the person is told before the save. */
+  readonly respelled: boolean;
   readonly ownWords: boolean;
   readonly listFirst: WordlistId;
   readonly listSecond: WordlistId;
@@ -44,21 +46,40 @@ const DEFAULT_LIST: WordlistId = 'bip39-en';
  * `<select>` posting a list this build does not have would otherwise reach `wordlistOf` and throw
  * inside a save. Unknown values fall back; they never refuse, because a refusal here would be about
  * our own defaults rather than about anything the person did.</p>
+ *
+ * <p><b>The words are respelled here</b> (#524). A decoy is drawn from a list, so a capital, a composed accent
+ * or a decoy in another language tells which half is the person's.</p>
  */
 export function phraseInputFrom(data: Record<string, unknown>): PhraseInput {
   const code = text(data, 'phraseMethod');
   return {
-    words: wordsOf(text(data, 'phraseWords')),
-    second: wordsOf(text(data, 'phraseSecond')),
-    // Through the shared reader, so there is ONE definition of what the answer `own` is and one
-    // place that decides what an unrecognised answer means. The phrase form keeps its own words on
-    // screen; what it must not keep is a second opinion about the value behind them.
-    ownWords: secondModeOf(data.phraseSecondMode) === 'own',
-    listFirst: listOf(data, 'phraseListFirst'),
-    listSecond: listOf(data, 'phraseListSecond'),
+    ...columnsFrom(data),
     layout: text(data, 'phraseLayout') === 'horizontal' ? 'horizontal' : 'vertical',
     code: isShuffleCode(code) ? code : SHUFFLE_CODES[0],
   };
+}
+
+/** The two columns and their lists. */
+function columnsFrom(data: Record<string, unknown>): Omit<PhraseInput, 'layout' | 'code'> {
+  // Through the shared reader, so there is ONE definition of what the answer `own` is and one
+  // place that decides what an unrecognised answer means. The phrase form keeps its own words on
+  // screen; what it must not keep is a second opinion about the value behind them.
+  const ownWords = secondModeOf(data.phraseSecondMode) === 'own';
+  const listFirst = listOf(data, 'phraseListFirst');
+  // A generated decoy comes from the phrase's own list. The second select is hidden then, and still posts its default.
+  const listSecond = ownWords ? listOf(data, 'phraseListSecond') : listFirst;
+  const first = columnFrom(data, 'phraseWords', listFirst);
+  const second = columnFrom(data, 'phraseSecond', listSecond);
+  const respelled = first.respelled || (ownWords && second.respelled);
+  return { words: first.words, second: second.words, respelled, ownWords, listFirst, listSecond };
+}
+
+/** One box's words, each spelled by its column's list, and whether any of them now reads differently. */
+function columnFrom(data: Record<string, unknown>, key: string, list: WordlistId): { words: string[]; respelled: boolean } {
+  const typed = wordsOf(text(data, key));
+  const words = typed.map((word) => listSpelling(word, list));
+  // NFD and not NFKD: an accent typed composed is the same text, a capital or a full-width letter is not.
+  return { words, respelled: typed.some((word, at) => word.normalize('NFD') !== words[at].normalize('NFD')) };
 }
 
 /**
@@ -99,9 +120,18 @@ function columnDoubt(name: string, words: readonly string[], list: WordlistId): 
   if (!hasChecksum(list, words.length) || checksumHolds(words, list)) {
     return '';
   }
-  const unknown = words.some((word) => indexOf(word, list) < 0) ? ' At least one of its words is not in that list.' : '';
+  const unknown = words.some((word) => indexOf(word, list) < 0) ? UNKNOWN_WORD : '';
   return `The checksum of ${name} does not hold for ${wordlistLabel(list)}.${unknown}`;
 }
+
+const UNKNOWN_WORD =
+  ' At least one of its words is not in that list; such a word is saved exactly as typed, so it stands out beside the list’s '
+  + 'own words.';
+
+/** Said when `respelled`: a phrase of one's own made of list words can be case-sensitive, and this is the last chance. */
+export const RESPELLED_NOTE =
+  'Words of the chosen wordlist are saved as the list spells them, not as you typed them (capitals are not kept). If that '
+  + 'matters for a phrase of your own, cancel.';
 
 const DOUBT_ADVICE =
   'Check what you typed and the chosen wordlist now: once woven there is no original to compare against, so a mistake '

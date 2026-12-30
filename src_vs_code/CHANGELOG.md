@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a woven seed phrase no longer shows which words are yours by how they are written (#524)
+
+A word typed with a capital was stored with it, beside a decoy that was all lower case, so the capitals named your
+words. A word of the chosen wordlist is now stored the way the list spells it, in its own Unicode form. A word that is
+in no list is kept exactly as you typed it, and the dialog says it stands out where it can tell you the word is not in
+the list. When a word is stored differently from how you typed it, the dialog says so before anything is saved.
+
+A generated decoy is now drawn from the phrase's own wordlist. It was always drawn from the English one, so a Japanese,
+French, Spanish, Monero or other non-English phrase was stored beside English words.
+
+**A phrase saved earlier is worth entering again** if you typed it with capitals or pasted it from somewhere that may
+have added them, if it has accents or is Japanese or Korean, or if its wordlist is not BIP-39 English and you let the
+form generate the decoy. The stored entry cannot be repaired, because the weaving method is kept nowhere. Make a new
+entry from the original phrase and delete the old one.
+
 ### Fixed — a config with non-ASCII text arrives intact on Windows, and the code snippets read it as UTF-8
 
 On Windows `creds` wrote in the console's code page, so a character the page did not have arrived as `?`, with exit code
