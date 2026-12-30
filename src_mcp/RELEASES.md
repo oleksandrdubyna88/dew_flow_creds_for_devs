@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.16.0...mcp-v0.16.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* a request over the limit gets a sentence, not a dropped connection ([#547](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/547)) ([dccf28c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/dccf28c94185255f1c58574821c87dcd952f6394))
+
 ## [0.16.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.15.0...mcp-v0.16.0) (2026-12-29)
 
 
