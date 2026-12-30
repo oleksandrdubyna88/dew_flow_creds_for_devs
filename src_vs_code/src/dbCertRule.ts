@@ -1,6 +1,6 @@
 import { X509Certificate, createHash } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { DbTlsRefusal, DbTlsSeen, DbTlsVerdict, JudgedTls } from './bridgedDbRoad';
+import { type DbTlsRefusal, type DbTlsSeen, type DbTlsVerdict, type JudgedTls, PUBLIC_MARK } from './bridgedDbRoad';
 import type { DbType } from './types';
 
 /**
@@ -18,7 +18,7 @@ export interface DbTlsInput {
   readonly host: string;
   /** The checkbox `credSshManager.acceptSelfSignedDatabaseCertificates`. */
   readonly acceptsSelfSigned: boolean;
-  /** The SHA-256 kept for this entry, server and address, when there is one. */
+  /** What is kept for this entry, server and address, when there is something. */
   readonly remembered: string | undefined;
   /** What the entry's own connection setting asks for: `require`/`REQUIRED`, or `verify-ca`/`verify-full`. */
   readonly entryTls: 'any' | 'required' | 'ca';
@@ -38,7 +38,7 @@ export function judgeDbTls(input: DbTlsInput): DbTlsVerdict {
   if (!seen.tls) {
     return judgeNoTls(input);
   }
-  return seen.publiclyTrusted ? { ok: true, tls: { kind: 'public', name: input.host } } : judgePrivate(input, seen);
+  return seen.publicCa === 'names-host' ? { ok: true, tls: { kind: 'public', name: input.host }, remember: PUBLIC_MARK } : judgeOther(input, seen);
 }
 
 function mustHaveTls(input: DbTlsInput): boolean {
@@ -52,33 +52,38 @@ function judgeNoTls(input: DbTlsInput): DbTlsVerdict {
   return input.acceptsSelfSigned ? { ok: true, tls: { kind: 'none' } } : refused('not-accepted-by-setting');
 }
 
-function judgePrivate(input: DbTlsInput, seen: SeenTls): DbTlsVerdict {
+/** Everything but a public certificate for the host. */
+function judgeOther(input: DbTlsInput, seen: SeenTls): DbTlsVerdict {
   if (input.entryTls === 'ca') {
     return refused('entry-asks-for-ca');
   }
-  const tls = heldTo(input, seen.chain);
+  const tls = heldTo(input.host, seen);
   if (tls === undefined) {
-    return refused('ca-not-sent');
+    return refused('cannot-be-held');
   }
-  return input.acceptsSelfSigned ? againstRemembered(input.remembered, seen.chain[0], tls) : refused('not-accepted-by-setting');
+  return againstRemembered(input, seen.chain[0], tls);
 }
 
-/** The server's OWN certificate is compared, not its CA. */
-function againstRemembered(remembered: string | undefined, own: Buffer, tls: JudgedTls): DbTlsVerdict {
+/** The server's OWN certificate is compared, not its CA. A changed one is said before the checkbox: the person must not turn that on because of it. */
+function againstRemembered({ remembered, acceptsSelfSigned }: DbTlsInput, own: Buffer, tls: JudgedTls): DbTlsVerdict {
   const shown = createHash('sha256').update(own).digest('hex');
-  return remembered === undefined || remembered === shown ? { ok: true, tls, remember: shown } : refused('changed', shown);
+  if (remembered !== undefined && remembered !== shown) {
+    return refused('changed', shown);
+  }
+  return acceptsSelfSigned ? { ok: true, tls, remember: shown } : refused('not-accepted-by-setting');
 }
 
-/** `undefined`: this client cannot be held to this server. */
-function heldTo(input: DbTlsInput, chain: readonly Buffer[]): JudgedTls | undefined {
-  const certificates = chain.map((der) => new X509Certificate(der));
-  const anchor = anchorOf(certificates);
-  if (anchor === undefined) {
-    return input.dbType === 'postgres' ? { kind: 'sent-alone' } : undefined;
-  }
-  const name = nameOf(certificates[0], input.host);
-  return { kind: 'anchor', pem: anchor.toString(), ...(name === undefined ? {} : { name }) };
+/** `undefined`: a client's own connection could not be held to this server. */
+function heldTo(host: string, seen: SeenTls): JudgedTls | undefined {
+  const certificates = seen.chain.map((der) => new X509Certificate(der));
+  const name = nameOf(certificates[0], host);
+  return seen.publicCa === 'other-name' ? publicFor(name) : anchored(anchorOf(certificates), name);
 }
+
+const publicFor = (name: string | undefined): JudgedTls | undefined => (name === undefined ? undefined : { kind: 'public', name });
+
+const anchored = (anchor: X509Certificate | undefined, name: string | undefined): JudgedTls | undefined =>
+  anchor === undefined ? undefined : { kind: 'anchor', pem: anchor.toString(), ...(name === undefined ? {} : { name }) };
 
 function anchorOf(chain: readonly X509Certificate[]): X509Certificate | undefined {
   const top = chain[chain.length - 1];

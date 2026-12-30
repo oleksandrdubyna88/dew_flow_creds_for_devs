@@ -30,7 +30,9 @@ function world() {
 const W = skip === false ? world() : undefined;
 const w = (): NonNullable<typeof W> => W as NonNullable<typeof W>;
 
-const showing = (...chain: MadeCertificate[]): DbTlsInput['seen'] => ({ tls: true, chain: chain.map((made) => made.der), publiclyTrusted: false });
+const showing = (...chain: MadeCertificate[]): DbTlsInput['seen'] => ({ tls: true, chain: chain.map((made) => made.der), publicCa: 'none' });
+/** What the probe says of a certificate of a public CA; the test's own CA is not one. */
+const PUBLIC: Extract<DbTlsInput['seen'], { tls: true }> = { tls: true, chain: skip === false ? [w().leaf.der] : [], publicCa: 'names-host' };
 const judge = (over: Partial<DbTlsInput>): DbTlsVerdict =>
   judgeDbTls({ dbType: 'postgres', seen: { tls: false }, host: HOST, acceptsSelfSigned: true, remembered: undefined, entryTls: 'any', ...over });
 const whyNot = (over: Partial<DbTlsInput>): string => {
@@ -44,7 +46,22 @@ test('with the checkbox off nothing but a publicly trusted certificate is accept
   assert.equal(whyNot({ ...off, seen: showing(w().leaf, w().ca) }), 'not-accepted-by-setting');
   assert.equal(whyNot({ ...off, seen: showing(w().self), remembered: hashOf(w().self) }), 'not-accepted-by-setting');
   assert.equal(whyNot(off), 'not-accepted-by-setting');
-  assert.deepEqual(judge({ ...off, seen: { tls: true, chain: [w().leaf.der], publiclyTrusted: true } }), { ok: true, tls: { kind: 'public', name: HOST } });
+  assert.deepEqual(judge({ ...off, seen: PUBLIC }), { ok: true, tls: { kind: 'public', name: HOST }, remember: 'public' });
+  assert.equal(whyNot({ ...off, seen: { ...PUBLIC, publicCa: 'other-name' }, host: 'localhost' }), 'not-accepted-by-setting');
+});
+
+test('after a public certificate anything less is a changed one, with the checkbox off too: never a first contact', { skip }, () => {
+  for (const acceptsSelfSigned of [true, false]) {
+    assert.deepEqual(judge({ acceptsSelfSigned, seen: showing(w().self), remembered: 'public' }), { ok: false, why: 'changed', shown: hashOf(w().self) });
+    assert.equal(whyNot({ acceptsSelfSigned, seen: { ...PUBLIC, publicCa: 'other-name' }, host: 'localhost', remembered: 'public' }), 'changed');
+    assert.equal(whyNot({ acceptsSelfSigned, remembered: 'public' }), 'tls-missing');
+  }
+});
+
+test('a public certificate for another name is held to that name, and refused when it has no plain one', { skip }, () => {
+  const seen = { ...PUBLIC, publicCa: 'other-name' } as const;
+  assert.deepEqual(judge({ seen, host: 'localhost' }), { ok: true, tls: { kind: 'public', name: 'other.example.test' }, remember: hashOf(w().leaf) });
+  assert.equal(whyNot({ seen: { ...seen, chain: [w().oddNames.der] }, host: 'localhost' }), 'cannot-be-held');
 });
 
 test('another certificate than the remembered one is refused, also one of the same CA', { skip }, () => {
@@ -71,9 +88,9 @@ test('the client is given as its anchor only a certificate that really signed th
   const alone = showing(w().leaf);
   const forged = showing(w().leaf, w().impostor);
   for (const seen of [alone, forged]) {
-    assert.deepEqual(judge({ seen }), { ok: true, tls: { kind: 'sent-alone' }, remember: hashOf(w().leaf) });
-    assert.equal(whyNot({ seen, dbType: 'mysql' }), 'ca-not-sent');
-    assert.equal(whyNot({ seen, dbType: 'mssql' }), 'ca-not-sent');
+    for (const dbType of ['postgres', 'mysql', 'mssql'] as const) {
+      assert.equal(whyNot({ seen, dbType }), 'cannot-be-held', dbType);
+    }
   }
   assert.deepEqual(judge({ seen: showing(w().self), dbType: 'mssql' }), { ok: true, tls: { kind: 'anchor', pem: w().self.cert, name: 'SSL_Self_Signed_Fallback' }, remember: hashOf(w().self) });
 });

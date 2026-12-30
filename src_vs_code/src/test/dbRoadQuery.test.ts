@@ -128,6 +128,13 @@ test('the_client_is_held_to_the_certificate_that_was_judged_and_a_changed_one_wa
   assert.equal((await w.ask()).result.status, 200);
 });
 
+test('a_server_that_showed_a_public_certificate_before_is_not_met_anew_with_a_self_signed_one', SKIP, async () => {
+  const w = world();
+  await refusedWithNothingSent(w, { remembered: () => 'public', remember: () => 'kept', trust: () => undefined });
+  assert.equal(w.changed.length, 1, 'the person is asked');
+  assert.equal(w.changed[0].remembered, 'public');
+});
+
 test('a_damaged_record_and_a_record_another_window_made_meanwhile_refuse_the_server', SKIP, async () => {
   const damaged = world();
   assert.equal((await damaged.ask()).result.status, 200);

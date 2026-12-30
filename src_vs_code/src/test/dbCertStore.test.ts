@@ -52,3 +52,11 @@ test('a certificate accepted for one entry, server or address is not accepted fo
   ];
   assert.deepEqual(others.map((key) => store.remembered(key)), others.map(() => undefined));
 });
+
+test('the mark of a public certificate is kept and read back, and no certificate is taken in its place without the person', () => {
+  const store = new DbCertStore(ownedDir(scope, 'mark'));
+  store.trust(KEY, 'public');
+  assert.equal(store.remembered(KEY), 'public');
+  assert.equal(store.remember(KEY, ONE), 'other');
+  assert.throws(() => store.trust(KEY, 'anything'));
+});

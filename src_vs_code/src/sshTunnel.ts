@@ -1,5 +1,6 @@
 import type { DbAddress, DbTunnel } from './bridgedDbRoad';
 import { tunnelOf } from './dbTunnel';
+import type { ErrorBody } from './brokerProtocol';
 import { describeError } from './describeError';
 import { startLive } from './liveChild';
 import { stdioWord } from './sshExecCommand';
@@ -44,7 +45,13 @@ function tunnelRefused(deps: SshUseDeps, ctx: UseActionContext, ssh: EntityMetad
   if (ctx.bridge === undefined) {
     return fail('not_supported', 'A tunnel to a database is opened for a Remote Bridge only.');
   }
-  return to === undefined ? bridgedRefusal(deps, ctx)('invalid_request', 'the database address is not a host name or an IP address with a port') : refusedBeforeSlot(deps, ctx, ssh);
+  return to === undefined ? bridgedRefusal(deps, ctx)('invalid_request', 'the database address is not a host name or an IP address with a port') : serverRefused(deps, ctx, ssh);
+}
+
+/** `ctx` names the database's entry, so what stops the bridge's own SSH entry is said to the person under its name, and the agent reads the general sentence. */
+function serverRefused(deps: SshUseDeps, ctx: UseActionContext, ssh: EntityMetadata): UseActionResult | undefined {
+  const stopped = refusedBeforeSlot(deps, { ...ctx, entityName: ssh.name }, ssh);
+  return stopped && bridgedRefusal(deps, ctx)('denied', `the Remote Bridge's own SSH entry cannot be used: ${(stopped.body as ErrorBody).error.message}`);
 }
 
 async function startTunnel(deps: SshUseDeps, ctx: UseActionContext, ready: Ready): ReturnType<OpenTunnel> {

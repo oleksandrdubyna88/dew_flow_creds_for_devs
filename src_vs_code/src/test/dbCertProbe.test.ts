@@ -90,7 +90,7 @@ test('the probe reads the certificates the server sent, its own first, and says 
   const own = make('own', '/CN=db', SERVER(`DNS:${HOST}`), 'ca');
   for (const dbType of TYPES) {
     const fake = server(dbType, OFFERS[dbType], { own, ca });
-    assert.deepEqual(await probe(dbType, fake.stream), { tls: true, chain: [own.der, ca.der], publiclyTrusted: false }, dbType);
+    assert.deepEqual(await probe(dbType, fake.stream), { tls: true, chain: [own.der, ca.der], publicCa: 'none' }, dbType);
     assert.equal(fake.plain().length, REQUEST_BYTES[dbType], dbType);
     assert.equal(fake.inside(), 0, dbType);
     assert.ok(fake.stream.destroyed, dbType);

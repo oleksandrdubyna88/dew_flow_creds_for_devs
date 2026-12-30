@@ -50,16 +50,13 @@ const verified = (name: string | undefined, root: string): readonly DbKeyword[] 
 ];
 
 /** No certificate verifies the server, so only SCRAM may log in: the password itself is never sent, and the server must prove that it knows it. */
-const PSQL_UNVERIFIED: Readonly<Record<'sent-alone' | 'none', readonly DbKeyword[]>> = {
-  'sent-alone': [['host', LOOPBACK], ['sslmode', 'require'], ['require_auth', 'scram-sha-256'], ['channel_binding', 'require']],
-  none: [['host', LOOPBACK], ['sslmode', 'disable'], ['require_auth', 'scram-sha-256']],
-};
+const PSQL_NO_TLS: readonly DbKeyword[] = [['host', LOOPBACK], ['sslmode', 'disable'], ['require_auth', 'scram-sha-256']];
 
 function psqlTls(tls: JudgedTls): readonly DbKeyword[] {
-  if (tls.kind === 'public') {
-    return verified(tls.name, 'system');
+  if (tls.kind === 'none') {
+    return PSQL_NO_TLS;
   }
-  return tls.kind === 'anchor' ? verified(tls.name, ANCHOR_IN_CONTAINER) : PSQL_UNVERIFIED[tls.kind];
+  return verified(tls.name, tls.kind === 'public' ? 'system' : ANCHOR_IN_CONTAINER);
 }
 
 /** libpq takes the LAST value of a keyword written twice, so what this road decides stands after the entry's settings. */
@@ -90,17 +87,14 @@ function mysqlVerified(name: string | undefined, ca: string): MysqlServer {
     : { host: LOOPBACK, flags: ['--ssl-mode=VERIFY_CA', `--ssl-ca=${ca}`] };
 }
 
-const MYSQL_UNVERIFIED: Readonly<Record<'sent-alone' | 'none', MysqlServer | undefined>> = {
-  'sent-alone': undefined,
-  none: { host: LOOPBACK, flags: ['--ssl-mode=DISABLED'] },
-};
+const MYSQL_NO_TLS: MysqlServer = { host: LOOPBACK, flags: ['--ssl-mode=DISABLED'] };
 
 function mysqlServer(tls: JudgedTls): MysqlServer | undefined {
   if (tls.kind === 'public') {
     // Without the name, any server with a public certificate would do.
     return canMean127(tls.name) ? mysqlVerified(tls.name, CA_LIST) : undefined;
   }
-  return tls.kind === 'anchor' ? mysqlVerified(tls.name, ANCHOR_IN_CONTAINER) : MYSQL_UNVERIFIED[tls.kind];
+  return tls.kind === 'anchor' ? mysqlVerified(tls.name, ANCHOR_IN_CONTAINER) : MYSQL_NO_TLS;
 }
 
 /**
@@ -133,8 +127,9 @@ const sqlcmd: Builder = (connection, query, { tls, port }) => {
     return undefined;
   }
   const database = connection.database === undefined ? [] : ['-d', connection.database];
+  // The space: a query that begins with `-` would be read as the next option.
   return {
-    args: ['-S', `tcp:${LOOPBACK},${port}`, ...database, '-Q', query, '-b', '-x', '-Nm', '-F', name, '-l', CONNECT_SECONDS],
+    args: ['-S', `tcp:${LOOPBACK},${port}`, ...database, '-Q', ' ' + query, '-b', '-x', '-Nm', '-F', name, '-l', CONNECT_SECONDS],
     env: tls.kind === 'anchor' ? ONLY_THE_ANCHOR : {},
   };
 };

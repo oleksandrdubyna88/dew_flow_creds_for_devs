@@ -20,14 +20,14 @@ What a later release turns on, for a VS Code on **Windows**:
 - **SQL Server, PostgreSQL, MySQL and MariaDB.** MongoDB is still refused. Run *Prepare Database Container* again after the update: the
   container now holds the clients of all these types.
 - **Self-signed certificates, by a checkbox.** A certificate of a public CA for the right name is always accepted. With
-  `credSshManager.acceptSelfSignedDatabaseCertificates` on, so are a self-signed certificate, one of a private CA, and a PostgreSQL, MySQL
-  or MariaDB with no TLS. It is off by default, it covers all databases, and only your User settings can turn it on: a repository's settings are ignored.
-- **The certificate is remembered** on your computer, for the entry, the server and the address. When the database shows another one, the query
-  is refused before the password is sent, and a notice in VS Code offers *Trust the new one*.
+  `credSshManager.acceptSelfSignedDatabaseCertificates` on, so are a self-signed certificate, one of a private CA, one
+  for another name, and a PostgreSQL, MySQL or MariaDB with no TLS. It is off by default, it covers all databases, and only your User settings can turn it on: a repository's settings are ignored.
+- **The certificate is remembered** on your computer, for the entry, the server and the address. When the database shows another one, or a self-signed
+  one in place of a public one, the query is refused before the password is sent, and a notice in VS Code offers *Trust the new one*.
 - **A SQL Server with no configured certificate makes a new one at each restart**, so it needs that click after each restart. To stop this, give it a
   permanent certificate: on Linux with `mssql-conf set network.tlscert` and `network.tlskey`, on Windows in SQL Server Configuration Manager
   (the *Certificate* tab of the properties of *Protocols*).
-- **A private CA.** A PostgreSQL works when it sends only its own certificate. A MySQL, a MariaDB or a SQL Server must send the certificate of its CA too.
+- **A private CA.** The database must send the certificate of its CA together with its own.
 - **Known limits of MySQL and MariaDB.** Without TLS, a MySQL 8 user can be refused with "Access denied" until that user has logged in once after the
   server's start; a `sha256_password` user is always refused there. MariaDB users of the `ed25519` and `parsec` plugins cannot log in. A public
   certificate for an IP address cannot be used. MySQL can block the bridge's server after about 100 refused queries in a row (`max_connect_errors`);

@@ -292,6 +292,14 @@ function shownChain(socket: tls.TLSSocket): Buffer[] {
   return chain;
 }
 
+/** Node compares the name only after the chain held, so its word on the name says that the chain did. */
+function publicCaOf(socket: tls.TLSSocket): 'names-host' | 'other-name' | 'none' {
+  if (socket.authorized) {
+    return 'names-host';
+  }
+  return String(socket.authorizationError) === 'ERR_TLS_CERT_ALTNAME_INVALID' ? 'other-name' : 'none';
+}
+
 function connectTls(inner: Duplex, host: string, carrier: TlsCarrier): tls.TLSSocket {
   return tls.connect({
     socket: inner,
@@ -315,7 +323,7 @@ async function handshake(wire: Wire, host: string, carrier: TlsCarrier): Promise
     if (chain.length === 0) {
       throw new DbProbeError('tls-failed');
     }
-    return { tls: true, chain, publiclyTrusted: socket.authorized };
+    return { tls: true, chain, publicCa: publicCaOf(socket) };
   } finally {
     socket.destroy();
     inner.destroy();

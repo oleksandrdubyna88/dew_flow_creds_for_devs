@@ -334,7 +334,6 @@ const libpq = (launch: ReturnType<typeof tunnelled>): Record<string, string> =>
 const PUBLIC: JudgedTls = { kind: 'public', name: 'db.example' };
 const ANCHOR: JudgedTls = { kind: 'anchor', pem: 'the certificate', name: 'inner.example' };
 const NAMELESS: JudgedTls = { kind: 'anchor', pem: 'the certificate' };
-const SENT_ALONE: JudgedTls = { kind: 'sent-alone' };
 const NO_TLS: JudgedTls = { kind: 'none' };
 
 test('container road: every launch goes to the end of the tunnel, with no password and no TLS word of the entry in its arguments', () => {
@@ -357,7 +356,6 @@ test('container road, psql: each judged kind holds the server to a certificate o
   assert.deepEqual(held(PUBLIC), ['verify-full', 'db.example', 'system', logins, undefined, 'disable']);
   assert.deepEqual(held(ANCHOR), ['verify-full', 'inner.example', '/tmp/anchor.pem', logins, undefined, 'disable']);
   assert.deepEqual(held(NAMELESS), ['verify-ca', '127.0.0.1', '/tmp/anchor.pem', logins, undefined, 'disable']);
-  assert.deepEqual(held(SENT_ALONE), ['require', '127.0.0.1', undefined, 'scram-sha-256', 'require', 'disable']);
   assert.deepEqual(held(NO_TLS), ['disable', '127.0.0.1', undefined, 'scram-sha-256', undefined, 'disable']);
 });
 
@@ -390,9 +388,8 @@ test('container road, sqlcmd: always encrypted, held to the name, and to the anc
 });
 
 test('container road: a client that cannot be held to its server has no launch', () => {
-  assert.equal(tunnelled('mysql', SENT_ALONE), undefined);
   assert.equal(tunnelled('mysql', { kind: 'public', name: '10.0.0.5' }), undefined, 'mysql cannot be asked for an address and be sent to the tunnel');
-  for (const tls of [NAMELESS, SENT_ALONE, NO_TLS]) {
+  for (const tls of [NAMELESS, NO_TLS]) {
     assert.equal(tunnelled('mssql', tls), undefined, tls.kind);
   }
   for (const dbType of ROAD_TYPES) {

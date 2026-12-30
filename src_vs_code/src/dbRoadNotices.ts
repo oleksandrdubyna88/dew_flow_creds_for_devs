@@ -1,5 +1,5 @@
 import { hostPort } from './bridgedDbAddress';
-import type { DbCertKey, DbRoadPerson } from './bridgedDbRoad';
+import { type DbCertKey, type DbRoadPerson, PUBLIC_MARK, UNREADABLE_RECORD } from './bridgedDbRoad';
 import { bridgeQuotedName } from './bridgeConsentText';
 
 /**
@@ -50,10 +50,11 @@ const noticeName = (name: string): string => bridgeQuotedName(name).replaceAll('
 
 const SHOWN_HEX = 16;
 const short = (fingerprint: string): string => `${fingerprint.slice(0, SHOWN_HEX)}…`;
+const WORDS: Readonly<Record<string, string>> = { [PUBLIC_MARK]: 'a certificate of a public CA.', [UNREADABLE_RECORD]: 'a record that cannot be read any more.' };
 
 export function settingNotice(entryName: string): string {
   return (
-    `The query for "${noticeName(entryName)}" was not run. Its database has a self-signed certificate, a certificate of a private CA, or no TLS, ` +
+    `The query for "${noticeName(entryName)}" was not run. Its database has a self-signed certificate, one of a private CA or one for another name, or no TLS, ` +
     'and that is not accepted through a Remote Bridge by default. If you know this database, you can turn on ' +
     '"Accept Self Signed Database Certificates" in Settings; the text there says what the risk is.'
   );
@@ -63,7 +64,7 @@ export function certificateNotice(notice: Pick<CertificateNotice, 'key' | 'entry
   return (
     `The database of "${noticeName(notice.entryName)}" at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", ` +
     'shows another certificate than the remembered one, so the query was not run. ' +
-    `Remembered: ${short(notice.remembered)} Shown: ${short(notice.shown)} ` +
+    `Remembered: ${WORDS[notice.remembered] ?? short(notice.remembered)} Shown: ${short(notice.shown)} ` +
     'This is normal after a restart of a SQL Server with no configured certificate, which makes a new one each time, and after somebody ' +
     'replaced the certificate. If neither happened, do not trust it: something else may be answering in place of the database, and it would get the password.'
   );

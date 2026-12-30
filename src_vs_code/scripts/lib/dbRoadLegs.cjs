@@ -115,18 +115,15 @@ async function swapped(kit, type) {
   return `${facts.join('; ')} (the control's server got ${kit.leaks(same).join(', ')})`;
 }
 
-/** 4, PostgreSQL whose private CA is not sent: no certificate can hold the client, so only the proof of SCRAM over this very certificate may sign in. */
-async function sentAlone(kit) {
-  const { leaf, otherLeaf } = kit;
-  const facts = await Promise.all(['clear', 'md5', 'scram', 'scram-plus'].map(async (asks) => {
-    const liar = await kit.liar('postgres', [{ tls: leaf }, { tls: otherLeaf, asks }]);
-    const result = await kit.askLiar(liar, `sent alone ${asks}`);
-    need(liar.connections.length === 2 && liar.connections[1].secured, `${asks}: not measured, the client did not reach the login: ${liar.connections.map(seenIn).join('; ')} ${told(result)}`);
-    need(!answered(result), `${asks}: the client took the answer of a server that does not know the password`);
-    kit.keepsNothing(liar, asks);
-    return `${asks}: ${liar.connections[1].proof ? 'a SCRAM proof' : 'nothing of the password'}`;
-  }));
-  return `a server of an unsent private CA that asks for ${facts.join(', ')}`;
+/** 4, a server whose private CA is not sent: nothing could hold the client's own connection to it, so there is none. */
+async function sentAlone(kit, type) {
+  const liar = await kit.liar(type, [{ tls: kit.leaf }]);
+  const result = await kit.askLiar(liar, `sent alone ${type}`);
+  need(liar.connections.length === 1 && !liar.connections[0].login, `the server was not refused at the look: ${liar.connections.map(seenIn).join('; ')} ${told(result)}`);
+  need(result.notes.some((line) => line.includes('its client cannot be held to')), `it was refused for another reason: ${told(result)}`);
+  need(!answered(result) && result.told.setting.length === 0, `the person was sent to a setting that does not help: ${told(result)}`);
+  kit.keepsNothing(liar, 'sent alone');
+  return 'a server that does not send its private CA is refused at the look';
 }
 
 /** 5. No TLS at all: PostgreSQL and MySQL work, and a server that asks for the password itself, or offers its own key for it, gets nothing. SQL Server is refused before a login. */
@@ -247,8 +244,8 @@ async function scripting(kit) {
 
 /** The legs of each type, by id. The lock (`bridged-db-road-itest.cjs`) asks for all of a served client's. */
 function legsOf(type) {
-  const legs = { answers, 'wrong-word': wrongWord, 'checkbox-off': checkboxOff, changed, swapped, plain: type === 'mssql' ? plainMssql : plain, broken, once };
-  const own = { postgres: { 'sent-alone': sentAlone }, mysql: { 'plain-cold': coldPlain }, mssql: { scripting } }[type];
+  const legs = { answers, 'wrong-word': wrongWord, 'checkbox-off': checkboxOff, changed, swapped, plain: type === 'mssql' ? plainMssql : plain, broken, once, 'sent-alone': sentAlone };
+  const own = { mysql: { 'plain-cold': coldPlain }, mssql: { scripting } }[type];
   return Object.entries({ ...legs, ...own }).map(([id, run]) => ({ id: `${type}-${id}`, run: (kit) => run(kit, type) }));
 }
 

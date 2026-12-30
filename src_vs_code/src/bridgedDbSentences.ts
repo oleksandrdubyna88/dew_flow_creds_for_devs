@@ -193,12 +193,12 @@ const NOTHING_SENT = 'No password was sent.';
 
 const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
   'not-accepted-by-setting':
-    'shows a self-signed certificate or one of a private CA, or uses no TLS. To accept such databases, turn on "Accept Self Signed Database Certificates" in the CredsForDevs settings.',
+    'shows a self-signed certificate, one of a private CA or one for another name, or uses no TLS. To accept such databases, turn on "Accept Self Signed Database Certificates" in the CredsForDevs settings.',
   changed: 'shows another certificate than the one remembered. If the certificate was replaced on purpose, press "Trust the new one" in the notice and ask again.',
   'tls-missing': 'does not offer TLS. TLS is needed here: the entry asks for it, a certificate of this database is remembered, or it is a SQL Server.',
   'entry-asks-for-ca': 'has no certificate of a public CA for its name, and the entry itself asks for a checked one (sslmode verify-ca or verify-full, ssl-mode VERIFY_CA or VERIFY_IDENTITY).',
-  'ca-not-sent':
-    "has a certificate that its client cannot be held to: it comes from a private CA that the server does not send, or it has no plain name. Let the server send its CA's certificate too, and give its certificate a name.",
+  'cannot-be-held':
+    "has a certificate that its client cannot be held to. The certificate needs a plain host name, and a server with a private CA must send that CA's certificate together with its own. For a public certificate, store the name it is made out to as the host of the entry.",
 };
 
 /** Why the server at the end of the tunnel was not accepted. */

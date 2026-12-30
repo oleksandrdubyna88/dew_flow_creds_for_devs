@@ -11,7 +11,7 @@
  */
 /** The legs of the road, which every client of the image needs, and those of one type of database. */
 const ROAD_LEGS = ['no-way', 'secrets', 'isolation', 'leftovers-cancel', 'leftovers-window-closed', 'leftovers-timeout', 'leftovers-killed'];
-const roadLegs = (type, ...own) => [...['answers', 'wrong-word', 'checkbox-off', 'changed', 'swapped', 'plain', 'broken', 'once', ...own].map((leg) => `${type}-${leg}`), ...ROAD_LEGS];
+const roadLegs = (type, ...own) => [...['answers', 'wrong-word', 'checkbox-off', 'changed', 'swapped', 'plain', 'broken', 'once', 'sent-alone', ...own].map((leg) => `${type}-${leg}`), ...ROAD_LEGS];
 const inImage = (client, vendor, version, tag, legs, driver) => ({ client, platform: 'container', vendor, version, tag, driver, legs });
 const ODBC_LEGS = ['PS1-0', 'PS1-1', 'PE1-7', 'PS1-9-control', 'PS1-9', 'PS1-4-control', 'PS1-4'];
 const odbcLinux = (version, driver) => ({ client: 'sqlcmd', platform: 'linux', vendor: 'odbc-sqlcmd', version, tag: 'Linux', driver, legs: ODBC_LEGS });
@@ -22,7 +22,7 @@ const SERVED_JOBS = {
   'bridged-ps1-linux-ubuntu-latest': [odbcLinux('18.7.0001.1', '18.7.2.1')],
   // The three clients of the image (`containers/db-clients.Containerfile`), each through the road from the bridge's server (issue #519).
   'bridged-db-container': [
-    inImage('psql', 'postgresql', '16.16', '(Ubuntu 16.16-0ubuntu0.24.04.1)', roadLegs('postgres', 'sent-alone', 'renewed')),
+    inImage('psql', 'postgresql', '16.16', '(Ubuntu 16.16-0ubuntu0.24.04.1)', roadLegs('postgres', 'renewed')),
     inImage('mysql', 'oracle', '8.0.46', '-0ubuntu0.24.04.6 for Linux on x86_64 ((Ubuntu))', roadLegs('mysql', 'plain-cold')),
     inImage('sqlcmd', 'odbc-sqlcmd', '18.7.0001.1', 'Linux', roadLegs('mssql', 'scripting', 'renewed'), '18.7.1.1'),
   ],

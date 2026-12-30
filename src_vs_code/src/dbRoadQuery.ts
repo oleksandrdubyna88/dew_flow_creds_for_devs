@@ -3,7 +3,7 @@ import type { BridgeContext } from './bridgeContext';
 import type { DbClientOk } from './bridgedDbClient';
 import { bridgedDbAddress } from './bridgedDbAddress';
 import { type BuiltDbConnection, bridgedDbConnection, entryTlsOf } from './bridgedDbProfile';
-import type { DbCertKey, DbRoadPerson, DbTlsSeen, DbTlsVerdict, DbTunnel, JudgedTls } from './bridgedDbRoad';
+import { type DbCertKey, type DbRoadPerson, type DbTlsSeen, type DbTlsVerdict, type DbTunnel, type JudgedTls, PUBLIC_MARK, UNREADABLE_RECORD } from './bridgedDbRoad';
 import { DR9, type RoadFailure, type RoadPlace, roadFailure, roadRefusal } from './bridgedDbSentences';
 import { type ErrorCode, errorBody, statusForErrorCode } from './brokerProtocol';
 import type { ContainerRuntime } from './containerDb';
@@ -44,8 +44,6 @@ export interface RoadQuery {
 }
 
 const PROBE_MS = 15_000;
-/** Stands for a record that cannot be read: it equals no certificate, so the server is refused until the person trusts what it shows. */
-const UNREADABLE = 'unreadable';
 
 /** A call that ends here: the result for the agent; the journal has the reason. */
 class Refused extends Error {
@@ -131,7 +129,7 @@ function rememberedOf({ deps, ctx, key }: Call): string | undefined {
     return deps.road.certs.remembered(key);
   } catch {
     deps.note(`${ctx.entityName}: the remembered certificate of its database could not be read`);
-    return UNREADABLE;
+    return UNREADABLE_RECORD;
   }
 }
 
@@ -166,9 +164,18 @@ function judged(call: Call, seen: DbTlsSeen): Extract<DbTlsVerdict, { ok: true }
 }
 
 /** Another window can remember another certificate between the judgement and here: the first one stays, and this one is refused. */
-function remember(call: Call, sha256: string | undefined): void {
-  if (sha256 !== undefined && call.deps.road.certs.remember(call.key, sha256) === 'other') {
-    throw notAccepted(call, { ok: false, why: 'changed', shown: sha256 }, rememberedOf(call));
+function remember(call: Call, shown: string | undefined): void {
+  if (shown === PUBLIC_MARK) {
+    rememberPublic(call);
+  } else if (shown !== undefined && call.deps.road.certs.remember(call.key, shown) === 'other') {
+    throw notAccepted(call, { ok: false, why: 'changed', shown }, rememberedOf(call));
+  }
+}
+
+/** A public certificate for the host is better than whatever was kept, so it takes its place without a question. */
+function rememberPublic(call: Call): void {
+  if (rememberedOf(call) !== PUBLIC_MARK) {
+    call.deps.road.certs.trust(call.key, PUBLIC_MARK);
   }
 }
 
@@ -176,9 +183,17 @@ function launchFor(call: Call, tls: JudgedTls): DbQueryLaunch {
   const { dbType, stored, query, verdict } = call.asked;
   const launch = buildDbQueryLaunch(dbType, stored, query, { bridged: true, verdict, container: { tls, port: call.key.address.port } });
   if (launch === undefined) {
-    throw refuseCall(call, roadRefusal('ca-not-sent', call.place));
+    throw refuseCall(call, roadRefusal('cannot-be-held', call.place));
   }
   return launch;
+}
+
+/** The client saw only that its connection ended; why the way to the database broke is in what `ssh` said, for the person's journal. */
+async function noteBrokenWay({ deps, ctx }: Call, tunnel: DbTunnel, exitCode: number | null): Promise<void> {
+  const why = exitCode === 0 ? undefined : tunnelFailure(await tunnel.ended);
+  if (why !== undefined) {
+    deps.note(`${ctx.entityName}: the ssh connection of its database query ended too early (${why})`);
+  }
 }
 
 async function answered(call: Call, launch: DbQueryLaunch, tls: JudgedTls): Promise<UseActionResult> {
@@ -186,6 +201,7 @@ async function answered(call: Call, launch: DbQueryLaunch, tls: JudgedTls): Prom
   const anchorPem = tls.kind === 'anchor' ? tls.pem : undefined;
   try {
     const body = await runThroughTunnel(call.deps, call.ctx, { runtime: call.deps.runtime, tunnel, port: call.key.address.port, launch, anchorPem, hostName: launch.hostName });
+    await noteBrokenWay(call, tunnel, body.exitCode);
     return { status: 200, body };
   } catch (error) {
     throw error instanceof ContainerRunError ? refuseCall(call, error.message) : error;

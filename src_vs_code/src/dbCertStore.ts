@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { DbCertKey } from './bridgedDbRoad';
+import { type DbCertKey, PUBLIC_MARK } from './bridgedDbRoad';
 import { replaceFileSync } from './replaceFile';
 
 /**
@@ -11,7 +11,8 @@ import { replaceFileSync } from './replaceFile';
  * must not turn into a first contact, which accepts any certificate.</p>
  */
 
-const SHA256 = /^[0-9a-f]{64}$/;
+/** A SHA-256, or the mark of a public certificate, which has none: a renewed one is as good. */
+const KEPT = new RegExp(`^(?:[0-9a-f]{64}|${PUBLIC_MARK})$`);
 const DAMAGED = 'The remembered certificate of this database could not be read.';
 
 /** Each field with its length before it, so no two keys give one text. */
@@ -32,15 +33,15 @@ function parsed(text: string): { readonly v?: unknown; readonly sha256?: unknown
 
 function hashIn(text: string): string {
   const { v, sha256 } = parsed(text);
-  if (v !== 1 || typeof sha256 !== 'string' || !SHA256.test(sha256)) {
+  if (v !== 1 || typeof sha256 !== 'string' || !KEPT.test(sha256)) {
     throw new Error(DAMAGED);
   }
   return sha256;
 }
 
 function recordOf(sha256: string): string {
-  if (!SHA256.test(sha256)) {
-    throw new Error('Not a SHA-256 in lower-case hex.');
+  if (!KEPT.test(sha256)) {
+    throw new Error('Neither a SHA-256 in lower-case hex nor the mark of a public certificate.');
   }
   return JSON.stringify({ v: 1, sha256, at: new Date().toISOString() });
 }
@@ -73,7 +74,7 @@ export class DbCertStore {
     return this.remembered(key) === sha256 ? 'kept' : 'other';
   }
 
-  /** The person's word: this certificate from now on, whatever was there, a damaged record too. */
+  /** The person's word, or a public certificate in place of another: this from now on, whatever was there, a damaged record too. */
   trust(key: DbCertKey, sha256: string): void {
     const text = recordOf(sha256);
     this.makeDir();

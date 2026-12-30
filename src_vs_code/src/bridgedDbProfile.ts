@@ -53,7 +53,7 @@ const SYSTEMS: readonly DbPlatform[] = ['linux', 'win32', 'darwin', 'container']
  * (the owner's decision, 2026-12-03). It replaces the build 17.11.0001.1 with 17.11.1.1 of run 45390171118.
  * The ODBC driver 18.7.2.1 under the same `sqlcmd` (Microsoft's repository moved to it): run 46769962967 at 6fec3c19, the ubuntu-24.04 and ubuntu-latest jobs, every ODBC leg
  * green on it (the owner's decision, 2026-12-02). From then on the 24.04 job installs the driver 18.7.1.1 by its package version.
- * The ODBC `sqlcmd` in the container ({@link CONTAINER_SQLCMD_ROW}): run 45893005996 at a9311e09.
+ * The ODBC `sqlcmd` in the container ({@link CONTAINER_SQLCMD_ROW}): run 52750194551 at 76a98143.
  */
 const SERVED_HOSTS: readonly DbProfileRow[] = [
   {
@@ -76,7 +76,7 @@ const SERVED_HOSTS: readonly DbProfileRow[] = [
  * driver as the Linux row's 18.7, pinned by package revision). The image is another artifact than a runner (measured: an image whose `autoremove`
  * took a library the driver loads printed the right version and could not connect), so the row was turned on the record of the CI job that runs
  * the legs INSIDE that image through the product's own road (`bridged-db-container`, now `scripts/bridged-db-road-itest.cjs`):
- * run 45893005996 at a9311e09, all eleven legs shown with their controls (the lock, `scripts/lib/dbServedJobs.cjs`).
+ * run 52750194551 at 76a98143, all legs of the road shown with their controls (the lock, `scripts/lib/dbServedJobs.cjs`).
  */
 export const CONTAINER_SQLCMD_ROW: DbProfileRow = {
   client: 'sqlcmd',
@@ -84,7 +84,7 @@ export const CONTAINER_SQLCMD_ROW: DbProfileRow = {
   served: true,
   clients: [{
     vendor: 'odbc-sqlcmd',
-    builds: [{ version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1', record: 'run 45893005996 at a9311e09' }],
+    builds: [{ version: '18.7.0001.1', tag: 'Linux', driver: '18.7.1.1', record: 'run 52750194551 at 76a98143' }],
   }],
 };
 
@@ -93,14 +93,14 @@ export const CONTAINER_PSQL_ROW: DbProfileRow = {
   client: 'psql',
   platform: 'container',
   served: true,
-  clients: [{ vendor: 'postgresql', builds: [{ version: '16.16', tag: '(Ubuntu 16.16-0ubuntu0.24.04.1)', record: 'run <pending>' }] }],
+  clients: [{ vendor: 'postgresql', builds: [{ version: '16.16', tag: '(Ubuntu 16.16-0ubuntu0.24.04.1)', record: 'run 52750194551 at 76a98143' }] }],
 };
 
 export const CONTAINER_MYSQL_ROW: DbProfileRow = {
   client: 'mysql',
   platform: 'container',
   served: true,
-  clients: [{ vendor: 'oracle', builds: [{ version: '8.0.46', tag: '-0ubuntu0.24.04.6 for Linux on x86_64 ((Ubuntu))', record: 'run <pending>' }] }],
+  clients: [{ vendor: 'oracle', builds: [{ version: '8.0.46', tag: '-0ubuntu0.24.04.6 for Linux on x86_64 ((Ubuntu))', record: 'run 52750194551 at 76a98143' }] }],
 };
 
 const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, CONTAINER_PSQL_ROW, CONTAINER_MYSQL_ROW];

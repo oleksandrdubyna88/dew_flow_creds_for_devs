@@ -3,7 +3,7 @@
 // computer's loopback, and a database is named by a word only the network knows, so an entry's host means something on the bridge's server and nowhere else.
 //
 //   pg         PostgreSQL 17 in the OpenSSH server's own network, on ITS loopback alone: an entry's `localhost`. Its own self-signed certificate; a user each for SCRAM, md5 and `password`.
-//   pg-leaf    PostgreSQL 17 whose certificate a private CA signed; it sends that certificate alone.
+//   pg-leaf    PostgreSQL 17 whose certificate a private CA signed; it sends the CA's certificate too.
 //   pg-plain   PostgreSQL 17 with no TLS.
 //   my         MySQL 8.4 with the certificates it makes itself.
 //   my-plain   MySQL 8.4 with no TLS.
@@ -48,7 +48,7 @@ const SSHD_START = [
 
 /** A self-signed pair `<name>.key`, `<name>.crt` in the current folder. */
 const selfSigned = (name, subject) => `openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=${subject} -addext subjectAltName=DNS:${subject} -keyout ${name}.key -out ${name}.crt 2>/dev/null`;
-/** A pair signed by a private CA; the CA's own certificate is in no file the server sends. */
+/** A pair signed by a private CA; the CA's own certificate stands beside it in `ca.crt`. */
 const caSigned = (name, subject) => [
   'openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=creds-rig-ca -addext basicConstraints=critical,CA:TRUE -keyout ca.key -out ca.crt 2>/dev/null',
   `openssl req -new -newkey rsa:2048 -nodes -subj /CN=${subject} -keyout ${name}.key -out ${name}.csr 2>/dev/null`,
@@ -86,7 +86,7 @@ function databases(word, adminWord) {
   });
   return {
     pg: { ...pg(`${selfSigned('server', 'creds-rig-pg')}\n${selfSigned('next', 'creds-rig-pg')}`, `${PG_TLS} -c listen_addresses=127.0.0.1`), beside: 'road' },
-    'pg-leaf': pg(caSigned('server', 'pg-leaf'), PG_TLS),
+    'pg-leaf': pg(`${caSigned('server', 'pg-leaf')}\ncat ca.crt >> server.crt`, PG_TLS),
     'pg-plain': pg('true', ''),
     my: my(''),
     'my-plain': my('--tls-version= --auto-generate-certs=OFF'),
@@ -146,17 +146,17 @@ async function finishDatabases(rig) {
   }
 }
 
-/** The liars' certificates, made in the OpenSSH container (this computer may have no `openssl`): two self-signed ones, and two that private CAs signed, each `{ cert, key }` without its CA. */
+/** The liars' certificates, made in the OpenSSH container (this computer may have no `openssl`): two self-signed ones, and one that a private CA signed, each `{ cert, key }` without its CA. */
 async function certificates(rig) {
-  const names = ['one', 'other', 'leaf', 'leaf2'];
-  const script = ['cd /tmp', selfSigned('one', 'creds-rig-liar'), selfSigned('other', 'creds-rig-liar'), caSigned('leaf', 'creds-rig-liar'), caSigned('leaf2', 'creds-rig-liar'), ...names.map((name) => `cat ${name}.crt ${name}.key`)].join('\n');
+  const names = ['one', 'other', 'leaf'];
+  const script = ['cd /tmp', selfSigned('one', 'creds-rig-liar'), selfSigned('other', 'creds-rig-liar'), caSigned('leaf', 'creds-rig-liar'), ...names.map((name) => `cat ${name}.crt ${name}.key`)].join('\n');
   const made = await rig.tool.exec(rig.sshd.container, ['sh', '-c', script]);
   const parts = made.out.match(/-----BEGIN [^-]+-----[^-]+-----END [^-]+-----\n?/g) ?? [];
   if (parts.length !== names.length * 2) {
     throw new Error(`rig: the liars' certificates were not made: ${made.err}`);
   }
-  const [one, other, leaf, otherLeaf] = names.map((_, at) => ({ cert: parts[at * 2], key: parts[at * 2 + 1] }));
-  return { certs: [one, other], leaf, otherLeaf };
+  const [one, other, leaf] = names.map((_, at) => ({ cert: parts[at * 2], key: parts[at * 2 + 1] }));
+  return { certs: [one, other], leaf };
 }
 
 /** One `ssh` of the rig's own that brings `backward` (`[port there, port here]`) to the server and takes `onward` (`[port here, host there, port there]`) from it. */
