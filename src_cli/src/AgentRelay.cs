@@ -143,36 +143,55 @@ internal static class AgentRelay
                 Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"),
                 Environment.UserName);
 
+    /// <summary>What a relay finds at the path it wants.</summary>
+    internal enum SocketOccupant
+    {
+        /// <summary>Nothing there, as far as this process can see: bind, and let the bind say otherwise.</summary>
+        Nobody,
+
+        /// <summary>A socket that refuses the dial: what a crashed relay leaves, and the one thing a relay removes.</summary>
+        DeadSocket,
+
+        /// <summary>Somebody answered the dial.</summary>
+        LiveServer,
+
+        /// <summary>A file, a directory, a FIFO, a device, a link, or a socket whose dial failed some other way.</summary>
+        SomethingElse,
+    }
+
     /// <summary>
-    /// Whether a socket file at this path is a corpse we may remove.
+    /// What holds this path.
     /// </summary>
     /// <remarks>
-    /// The only honest test is to dial it. A relay that unlinked any file it found would evict a
-    /// working relay in another terminal; one that refused any file it found would need a manual
-    /// cleanup after every crash, which is the common case rather than the rare one.
+    /// <para>The only honest test of a socket is to dial it. A relay that unlinked any socket it found would evict a
+    /// working relay in another terminal; one that refused any socket it found would need a manual cleanup after every
+    /// crash, which is the common case rather than the rare one.</para>
+    /// <para><b>A failed dial alone says nothing about what may be removed</b> (issue #491): a regular file refuses a
+    /// connection exactly as a dead socket does, and the relay deleted it. So the entry is asked what it is, without
+    /// following a link, and only a socket that REFUSES the connection is a corpse — a datagram server or another
+    /// user's socket fails differently, and is left.</para>
     /// </remarks>
-    internal static async Task<bool> IsStaleAsync(string path)
+    internal static async Task<SocketOccupant> LookAsync(string path)
     {
-        // A path nothing could ever have bound is not a corpse to remove. This method's caller
-        // DELETES what it is told about, so answering "stale" here would unlink an arbitrary file
-        // for the crime of living somewhere with a long name.
-        if (!File.Exists(path) || TooLongForSocket(path))
+        var holds = PathEntry.At(path);
+        if (holds == PathHolds.Nothing)
         {
-            return false;
+            return SocketOccupant.Nobody;
         }
         try
         {
             using var probe = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             await probe.ConnectAsync(new UnixDomainSocketEndPoint(path)).ConfigureAwait(false);
-            return false;
+            return SocketOccupant.LiveServer;
+        }
+        catch (SocketException e) when (holds == PathHolds.Socket && e.SocketErrorCode == SocketError.ConnectionRefused)
+        {
+            return SocketOccupant.DeadSocket;
         }
         catch (Exception e) when (e is SocketException or ArgumentException)
         {
-            // ArgumentException as well, and it is the belt to the guard's braces. The guard above
-            // exists to produce a SENTENCE; this exists so that being wrong about the exact limit by
-            // one byte can never again escape a method whose whole contract is to answer true or
-            // false. A path the endpoint refuses is a path nothing is serving.
-            return true;
+            // ArgumentException is the endpoint refusing a path longer than a socket's: never a reason to remove it.
+            return SocketOccupant.SomethingElse;
         }
     }
 
@@ -227,10 +246,9 @@ internal static class AgentRelay
             return new HostEnding(refusal, ExitReason.SocketPathTooLong);
         }
 
-        var claimed = await ClaimAsync(path, contract, log).ConfigureAwait(false);
-        if (claimed != 0)
+        if (await ClaimAsync(path, contract, log).ConfigureAwait(false) is { } taken)
         {
-            return new HostEnding(claimed, ExitReason.Busy);
+            return taken;
         }
 
         return await BindAndServeAsync(path, contract, windowsHalf, lifetime, log).ConfigureAwait(false);
@@ -299,29 +317,36 @@ internal static class AgentRelay
         return Task.FromResult<int?>(contract.Exit("usage"));
     }
 
-    /// <summary>Take the path, or refuse it to whoever is already serving it.</summary>
+    /// <summary>Take the path, or say how the run ends: somebody serves it, or it holds what is not ours to remove.</summary>
     /// <remarks>
-    /// The refusal is a Warning, and the logger's floor can never be raised past Information
+    /// The busy refusal is a Warning, and the logger's floor can never be raised past Information
     /// (<c>CredsLogging.FloorFrom</c>): this sentence is how the extension adopts a working relay
-    /// (<c>socketFromBusyLine</c> in wslRelay.ts) instead of declaring it broken.
+    /// (<c>socketFromBusyLine</c> in wslRelay.ts) instead of declaring it broken. The other refusal must not
+    /// use its words.
     /// </remarks>
-    private static async Task<int> ClaimAsync(string path, BrokerContract contract, ILogger log)
+    private static async Task<HostEnding?> ClaimAsync(string path, BrokerContract contract, ILogger log)
     {
-        if (await IsStaleAsync(path).ConfigureAwait(false))
+        switch (await LookAsync(path).ConfigureAwait(false))
         {
-            Remove(path);
-            log.Information("removed a stale socket at {Socket}", path);
-            return 0;
+            case SocketOccupant.Nobody:
+                return null;
+            case SocketOccupant.DeadSocket:
+                Remove(path);
+                log.Information("removed a stale socket at {Socket}", path);
+                return null;
+            case SocketOccupant.LiveServer:
+                log.Warning(
+                    "{Socket} is already served by a live relay. Use that one, or set {Variable} to a different path.",
+                    path,
+                    SocketOverrideVariable);
+                return new HostEnding(contract.Exit("busy"), ExitReason.Busy);
+            default:
+                log.Error(
+                    "{Socket} is not a socket the relay can replace, so it is left as it is. Move it away, or set {Variable} to a different path.",
+                    path,
+                    SocketOverrideVariable);
+                return new HostEnding(contract.Exit("usage"), ExitReason.SocketPathOccupied);
         }
-        if (!File.Exists(path))
-        {
-            return 0;
-        }
-        log.Warning(
-            "{Socket} is already served by a live relay. Use that one, or set {Variable} to a different path.",
-            path,
-            SocketOverrideVariable);
-        return contract.Exit("busy");
     }
 
     /// <summary>Accept until the lifetime's token fires — a signal; the relay's parent is not watched.</summary>
@@ -497,8 +522,13 @@ internal static class AgentRelay
             _ => "a copy failed",
         };
 
+    /// <summary>Unlink the socket at this path — and only a socket, asked again here, right before the unlink.</summary>
     private static void Remove(string path)
     {
+        if (PathEntry.At(path) != PathHolds.Socket)
+        {
+            return;
+        }
         try
         {
             File.Delete(path);

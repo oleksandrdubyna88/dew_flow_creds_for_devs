@@ -190,7 +190,8 @@ another is picked up without restarting the relay.
 
 `CREDS_RELAY_SOCKET` overrides the path; without `XDG_RUNTIME_DIR` it falls back to
 `/tmp/creds-agent-<user>.sock`. A socket left by a crash is reclaimed; one a live relay is
-serving is refused rather than hijacked.
+serving is refused rather than hijacked. Anything else at that path — a file, a directory, a symbolic
+link — is left as it is, and the relay says so and stops.
 
 **It widens the reach of the agent, and that is the point to weigh.** A named pipe is reachable
 by one Windows user; a unix socket is reachable by every process in that distribution running as
