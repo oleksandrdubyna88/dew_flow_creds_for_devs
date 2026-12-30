@@ -31,6 +31,9 @@ public enum ExitReason
     /// <summary>Another live relay already serves the socket.</summary>
     Busy,
 
+    /// <summary>The relay's socket path holds something the relay may not remove.</summary>
+    SocketPathOccupied,
+
     /// <summary>The relay could not bind or listen.</summary>
     ListenFailed,
 
