@@ -450,7 +450,7 @@ export class ServerTransport implements VaultTransport {
    * server fault.</p>
    */
   async removeShare(actingAs: StoredAccount, share: OwnedShare, outcome?: ShareOutcome): Promise<void> {
-    const said = outcome === undefined ? '' : `?outcome=${encodeURIComponent(outcome)}`;
+    const said = outcome === undefined ? '' : `?outcome=declined`;
     const response = await this.request(actingAs, `/api/shares/${encodeURIComponent(share.item.id)}${said}`, {
       method: 'DELETE',
     });

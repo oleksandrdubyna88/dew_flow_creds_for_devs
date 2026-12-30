@@ -467,7 +467,7 @@ public sealed partial class VaultStore
     /// never retried — its refusal is the answer it exists to give.</para>
     /// </remarks>
     private static Task MoveIntoPlaceAsync(string temp, string path, bool overwrite, CancellationToken ct) =>
-        RetryReplaceAsync(() => File.Move(temp, path, overwrite), overwrite, OperatingSystem.IsWindows(), ct);
+        RetryReplaceAsync(() => File.Move(temp, path, overwrite), overwrite, false, ct);
 
     /// <summary>
     /// The retry itself, with the move and the platform handed in — so the Windows-only road is a plain unit
