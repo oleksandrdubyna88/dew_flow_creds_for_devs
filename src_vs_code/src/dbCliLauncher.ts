@@ -1,5 +1,6 @@
 import { DbType } from './types';
-import { parseDbConnectionString, withoutPassword } from './dbConnString';
+import { parseDbConnectionString } from './dbConnString';
+import { withoutPassword } from './dbConnStringShown';
 import { BridgedDbConnection, bridgedDbConnection, bridgedPsqlString } from './bridgedDbProfile';
 import { DbClientOk, DbVendor, VENDORS_OF } from './bridgedDbClient';
 
@@ -47,6 +48,12 @@ export function isSafePostgresUri(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** libpq reads a password from the query string too, and before the one in the authority. It left the argument list, so it travels by the environment. */
+function queryStringPassword(uri: string, name: string): Record<string, string> {
+  const word = new URL(uri.trim()).searchParams.get('password');
+  return word === null ? {} : { [name]: word };
 }
 
 /** A backslash, spelled so no editor, shell or heredoc between here and the test can eat it. */
@@ -396,13 +403,15 @@ export function buildDbQueryLaunch(
   }
 
   switch (dbType) {
-    case 'postgres':
+    case 'postgres': {
       // A dbConnection is attacker-influenced data (sync / share / import). Refuse anything
       // that is not a plain postgres URL rather than hand psql a token it could read as an
       // option — the same class the ssh path already guards with isSafeSshHost + `--`.
-      if (!isSafePostgresUri(connectionString)) {
+      const shown = isSafePostgresUri(connectionString) ? withoutPassword(connectionString) : undefined;
+      if (shown === undefined) {
         return undefined;
       }
+      Object.assign(env, queryStringPassword(connectionString, cli.passwordEnv));
       // psql takes a whole URI, so everything the operator put in the query string —
       // sslmode, application_name — survives; decomposing into flags would drop it. `-c`
       // and the query stay OPTIONS; the URI is a positional AFTER `--`, so even a value
@@ -413,9 +422,10 @@ export function buildDbQueryLaunch(
       // platform, whatever a later character folds to. Do not trim it.
       return {
         exe: cli.exe,
-        args: ['-c', ' ' + query, '--', withoutPassword(connectionString)],
+        args: ['-c', ' ' + query, '--', shown],
         env,
       };
+    }
     case 'mysql': {
       const args = ['-h', parts.host ?? 'localhost'];
       if (parts.port !== undefined) {

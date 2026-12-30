@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
-import { withoutPassword } from '../dbConnString';
+import { withoutPassword } from '../dbConnStringShown';
 import type { StorageManager } from '../storageManager';
 import { EntityMetadata } from '../types';
 import { ACCOUNT, PIN, Sinks, clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
@@ -79,7 +79,7 @@ const ROWS: readonly Row[] = [
     slot: 'database connection',
     plain: CONN,
     sunk: lastClip,
-    expected: withoutPassword(CONN),
+    expected: withoutPassword(CONN) ?? '',
   },
   { command: 'credSshManager.connectDb', details: entry({ kind: 'db', dbType: 'postgres' }), slot: 'database connection', plain: CONN, sunk: (_s, c) => c.db[0], expected: CONN },
   { command: 'credSshManager.copyTotpCode', details: entry({ kind: 'credential', hasTotp: true }), slot: 'one-time-code seed', plain: SEED, sunk: lastClip, expected: /^\d{6}$/ },

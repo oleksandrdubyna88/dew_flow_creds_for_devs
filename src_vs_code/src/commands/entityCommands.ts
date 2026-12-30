@@ -22,7 +22,7 @@ import { installKeyToSystem } from '../keyInstaller';
 import { removeInstalledKey } from '../keyInstaller';
 import { saveVpnConfigToFile } from '../vpnRun';
 import { runVpn } from '../vpnRun';
-import { withoutPassword } from '../dbConnString';
+import { withoutPassword } from '../dbConnStringShown';
 import { openInDbExtension } from '../dbLauncher';
 import { TrustStore } from '../commandTrust';
 import { openEntrySite } from '../openSite';
@@ -132,7 +132,12 @@ function registerSecretCopies(host: EntityCommandsHost): void {
   host.register('credSshManager.copyDbConnectionNoPassword', async (target) => {
     const got = await clickedValue(host, target, readDb, 'copy its connection string', () => 'No connection string stored for this entry.', 'dbConnection');
     if (got !== undefined) {
-      await copied(withoutPassword(got.value), 'Connection string copied WITHOUT the password. It clears from the clipboard shortly.');
+      const shown = withoutPassword(got.value);
+      if (shown === undefined) {
+        void vscode.window.showWarningMessage('Nothing was copied: the password could not be told apart from the rest of this connection string.');
+        return;
+      }
+      await copied(shown, 'Connection string copied WITHOUT the password. It clears from the clipboard shortly.');
     }
   });
   // Open a database entity in the matching DB extension — which says itself when there is no string.

@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a SQL Server connection string is shown to an agent without its password
+
+A database entry that you opened to agents is listed with its connection string, and the password is meant to be cut out. That worked
+only for strings like `postgresql://user:password@host`. In `Server=…;Password=…` the password stayed, so an agent
+that may see the entry could read it: one on this computer, and one on a server you opened a Remote Bridge to. *Copy the connection string without the password* copied it too.
+
+- The password is now removed from every form: `Server=…;Password=…` and ODBC strings, JDBC, and `?password=…` in an address.
+- Where the end of the password cannot be told for sure, for example an unquoted `;` in it, the string is not shown at all.
+- A PostgreSQL query no longer passes a `?password=…` of the address on psql's command line.
+
+**What to do:** if an entry with such a string was visible to agents, change its password.
+
 ### Fixed — a woven seed phrase no longer shows which words are yours by how they are written (#524)
 
 A word typed with a capital was stored with it, beside a decoy that was all lower case, so the capitals named your

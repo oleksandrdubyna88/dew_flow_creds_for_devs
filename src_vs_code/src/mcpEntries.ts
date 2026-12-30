@@ -6,7 +6,7 @@ import { vaultRefLocator, viewableLocatorForOneListing } from './vaultRefLocator
 import { ConsentStamps, consentDue, remembersConsent, stampKey } from './mcpConsentPolicy';
 import { EntityMetadata, TreeNode } from './types';
 import { resolveKind } from './entityKind';
-import { withoutPassword } from './dbConnString';
+import { withoutPassword } from './dbConnStringShown';
 import { plainText } from './secretOpener';
 import type { StoredSecret } from './storedSecret';
 
@@ -134,9 +134,11 @@ export function hiddenFromAgents(node: TreeNode | undefined): boolean {
  * sealed handed the agent the envelope itself until the typed-secrets plan (T3), and a damaged wrap was
  * still passed through as text until the E2 security review (finding 4) — a wrap is no address.
  */
+const NOT_SHOWN = '(a connection string that is not shown: its password could not be told apart from the rest)';
+
 function shownConnection(stored: StoredSecret | undefined): string | undefined {
   const text = plainText(stored);
-  return text === undefined ? undefined : withoutPassword(text);
+  return text === undefined ? undefined : (withoutPassword(text) ?? NOT_SHOWN);
 }
 
 export function capabilitiesOf(access: McpAccess): McpCapabilities {

@@ -23,6 +23,12 @@ test('postgres carries the password in the environment, never in argv', () => {
   assert.equal(launch?.args.includes(' select 1'), true);
 });
 
+test('a password in the query string of a postgres address travels by the environment too', () => {
+  const launch = buildDbQueryLaunch('postgres', 'postgres://db/orders?user=alice&password=hunter2', 'select 1');
+  assert.equal(launch?.args.join(' ').includes('hunter2'), false);
+  assert.equal(launch?.env.PGPASSWORD, 'hunter2');
+});
+
 // eslint-disable-next-line complexity
 test('mysql passes host, port and database as flags and the password by environment', () => {
   const launch = buildDbQueryLaunch('mysql', 'mysql://bob:s3cret@h:3307/shop', 'select 2');
