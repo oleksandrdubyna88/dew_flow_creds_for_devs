@@ -19,30 +19,12 @@ const FILE_EXTENSIONS = [
 
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'] as const;
 
-/** The executable family, refused even as the TAIL of a double extension. */
-const FORBIDDEN = [
-  '.exe', '.msi', '.bat', '.cmd', '.ps1', '.sh', '.dll', '.scr', '.com', '.vbs',
-  '.js', '.jar', '.app', '.apk', '.deb', '.rpm',
-];
-
 /** 4 MiB. The vault file carries every attachment; a cap keeps sync and backups sane. */
 export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot === -1 ? '' : name.slice(dot).toLowerCase();
-}
-
-export function isAllowedFileName(name: string): boolean {
-  const ext = extensionOf(name);
-  if (ext === '' || FORBIDDEN.includes(ext)) {
-    return false;
-  }
-  return (FILE_EXTENSIONS as readonly string[]).includes(ext);
-}
-
-export function isAllowedImageName(name: string): boolean {
-  return (IMAGE_EXTENSIONS as readonly string[]).includes(extensionOf(name));
 }
 
 /** What the preview's data: URI needs. Undefined = extension the viewer cannot render. */
@@ -60,7 +42,7 @@ export function imageMime(name: string): string | undefined {
   }
 }
 
-/** `accept` attribute values — derived from the same lists the reader enforces. */
+/** `accept` attribute values — derived from the same lists the form enforces. */
 export const fileAccept = FILE_EXTENSIONS.join(',');
 export const imageAccept = IMAGE_EXTENSIONS.join(',');
 

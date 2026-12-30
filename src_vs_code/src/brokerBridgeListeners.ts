@@ -75,11 +75,6 @@ export class BridgeListeners {
     }
   }
 
-  /** How many bridge ids have a turn in flight, for tests: it must fall back to nothing. */
-  pendingTurns(): number {
-    return this.turns.size;
-  }
-
   /** Every live listener is closed, synchronously, and later opens reject. */
   closeAll(): void {
     this.disposed = true;

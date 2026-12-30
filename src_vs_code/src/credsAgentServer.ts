@@ -30,7 +30,7 @@ import { abandonedWhenClosed } from './requestLife';
 import { consentRecordOf, recordConsent } from './brokerConsentMemory';
 import { McpFolderHooks } from './brokerFolderDoor';
 import { answerMcpRoute } from './brokerMcpRoutes';
-import { GRANT_NOT_ALLOWED, Refusal, aliasTarget, consentRefusal, readBody, readNamedBody, requestUrl, unanswered, validationRefusal } from './brokerRequests';
+import { GRANT_NOT_ALLOWED, Refusal, aliasTarget, consentRefusal, bodyTooLong, readBody, readNamedBody, requestUrl, unanswered, validationRefusal } from './brokerRequests';
 import { CallerLabel, callerForAudit, callerFrom } from './brokerCaller';
 import { grantLimits } from './grantLimits';
 import { answerConfigRead } from './brokerConfigRoute';
@@ -486,8 +486,8 @@ export class CredsAgentServer implements vscode.Disposable {
     let raw: string;
     try {
       raw = await readBody(req);
-    } catch {
-      this.respondError(res, 'payload_too_large', 'Request body too large.');
+    } catch (error) {
+      this.respondError(res, 'payload_too_large', bodyTooLong(error));
       return;
     }
     const body = parseJsonObject(raw);

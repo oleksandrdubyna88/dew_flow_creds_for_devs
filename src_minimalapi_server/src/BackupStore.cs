@@ -35,9 +35,6 @@ public sealed record BackupKeyState(BackupKeyLookup Status, byte[] Key)
     public static BackupKeyState Ready(byte[] key) => new(BackupKeyLookup.Ready, key);
 
     public static BackupKeyState Awaiting(byte[] key) => new(BackupKeyLookup.AwaitingAcknowledgement, key);
-
-    /// <summary>Whether a run may seal an archive under this. Only one status says yes.</summary>
-    public bool UsableForARun => Status == BackupKeyLookup.Ready;
 }
 
 /// <summary>What a mint produced: the words for the person, or the reason there are none.</summary>

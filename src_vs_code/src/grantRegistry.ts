@@ -240,17 +240,6 @@ export class GrantRegistry {
     return this.settle(secret, 'denied');
   }
 
-  /** How many refusals are still on record. */
-  deniedCount(): number {
-    let count = 0;
-    for (const grant of this.grants.values()) {
-      if (grant.status === 'denied') {
-        count += 1;
-      }
-    }
-    return count;
-  }
-
   /**
    * Reclaim dead grants before minting another.
    *

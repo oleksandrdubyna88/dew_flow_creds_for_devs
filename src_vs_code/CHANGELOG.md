@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
   an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
 
+## [1.33.0] — 2026-12-30 — Added — *Add to PATH*: an installed `creds` can be found by name; Fixed — a request that is too long gets an answer
+
 ### Added — *Add to PATH*: an installed `creds` can be found by name (#159)
 
 Install `creds` puts it in the extension's own folder, on nobody's PATH. It now offers **Add to PATH**, and the menu of an
@@ -40,6 +42,15 @@ installed `creds` offers **Add creds to PATH**. Nothing is added without that cl
 - **Remove creds** takes back what was put there: the program, the PATH entry only if this added it, and the folder only if
   this made it.
 - **Remove creds before you uninstall the extension.** Uninstalling leaves the stable folder and the PATH entry behind.
+
+### Fixed — a request that is too long gets an answer, not a dropped connection (#486)
+
+A request over 64 KiB was cut off before the window could answer it: an agent saw `An error occurred invoking 'creds_exec'`.
+
+- The window now answers that the request is too long, what the limit is and what to do instead. Nothing runs and nobody is
+  asked. The limit is the same; the image route keeps its own larger one. A request over 16 MiB is still cut off.
+- `creds-mcp` and `creds` from the next release say the same before they send anything, so they say it beside an older window
+  too.
 
 ### Not on in this release — a Remote Bridge of the new flow stays open through one failed read, and a query goes to the address its question named
 

@@ -70,6 +70,16 @@ public sealed record BrokerContract(
             ?? throw new InvalidOperationException("broker-v1.json is embedded but unreadable.");
     }
 
+    /// <summary>The largest body, in bytes as it is sent, that a window reads. The image upload has its own, larger one.</summary>
+    public int MaxRequestBodyBytes() => Limits["maxRequestBodyBytes"];
+
+    /// <summary>
+    /// What a caller is told when its request is over <paramref name="limit"/> bytes: the window's own words
+    /// (`requestTooLong` in `brokerProtocol.ts`). It carries the limit and no part of the request, which can hold a secret.
+    /// </summary>
+    public static string TooLong(int limit) =>
+        $"The request is too long: a request may hold at most {limit} bytes, counted as it is sent (encoded, so a quote, a new line or a non-English letter takes more than one byte). Nothing was done. Shorten the command or the text, or split the work into several smaller calls.";
+
     /// <summary>The route a verb posts to, or <c>null</c> when this build has no such verb.</summary>
     public string? RouteFor(string verb) => Routes.TryGetValue(verb, out var route) ? route : null;
 
@@ -84,23 +94,6 @@ public sealed record BrokerContract(
     /// </remarks>
     public string ReadRoute(string name, string fallback) =>
         Reads is not null && Reads.TryGetValue(name, out var route) ? route.Path : fallback;
-
-    /// <summary>
-    /// The verb a read is served with.
-    /// </summary>
-    /// <remarks>
-    /// <para>It exists because inferring it cost five releases. `mcpFolders` was filed under
-    /// <see cref="Reads"/>, where every client GETs, and served by the window under POST alone —
-    /// so it answered 404 from extension 0.85.0 to 0.89.0 and the whole folder surface with it.
-    /// Both sides had a test asserting they meant the same PATH and neither could assert the
-    /// verb, because the contract had no field for one.</para>
-    /// <para>Defaults to GET rather than throwing, like every other accessor here: a contract
-    /// file written before this field existed must degrade to what this build knows.</para>
-    /// </remarks>
-    public string ReadMethod(string name) =>
-        Reads is not null && Reads.TryGetValue(name, out var route) && route.Method is { Length: > 0 }
-            ? route.Method
-            : "GET";
 
     /// <summary>
     /// Where an MCP client posts one action.

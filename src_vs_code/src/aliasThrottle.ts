@@ -454,11 +454,6 @@ export class TokenlessCeilings {
     this.prune(nowMs);
   }
 
-  /** How many doors hold counts: the memory a closed bridge would leave if nothing forgot it. For the test. */
-  doorCount(): number {
-    return this.doors.size;
-  }
-
   /** The place this call holds, given back by the call that took it — and only if the place is still its own, so a second release frees nothing. */
   private holding(held: Holding): Admission {
     return { release: () => this.flight.released(held), held };

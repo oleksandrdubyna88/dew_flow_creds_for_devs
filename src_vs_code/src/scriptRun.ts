@@ -6,8 +6,6 @@
  * would execute noise. Refusing with a reason beats guessing.</p>
  */
 
-export const RUNNABLE_LANGUAGES: readonly string[] = ['bash', 'powershell', 'python', 'javascript'];
-
 export type ScriptRunPlan =
   | { kind: 'run'; command: string; args: string[]; extension: string }
   | { kind: 'unsupported'; reason: string };

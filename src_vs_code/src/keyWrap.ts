@@ -40,12 +40,6 @@ export const MASTER_KEY_BYTES = 32;
 /** The kinds this build can WRITE. Reading is deliberately not limited to these — see below. */
 export type KeyWrapKind = 'pin' | 'webauthn' | 'recovery' | 'org-escrow';
 
-const KNOWN_KINDS: readonly string[] = ['pin', 'webauthn', 'recovery', 'org-escrow'];
-
-export function isKnownWrapKind(kind: string): kind is KeyWrapKind {
-  return KNOWN_KINDS.includes(kind);
-}
-
 export interface KeyWrap extends SealedBlob {
   /**
    * The unlock method this wrap belongs to — a plain `string`, not the union above, and that
@@ -57,8 +51,8 @@ export interface KeyWrap extends SealedBlob {
    * rewrites the array filters through it. The result was a build silently DELETING an opener
    * it merely did not understand, then re-signing the envelope so the file looked healthy.</p>
    *
-   * <p>A wrap this build cannot USE is still a wrap it must CARRY. Route on the kind with
-   * {@link isKnownWrapKind} or an explicit comparison; never on the type.</p>
+   * <p>A wrap this build cannot USE is still a wrap it must CARRY. Route on the kind with an
+   * explicit comparison; never on the type.</p>
    */
   kind: string;
   /** Stable id: 'pin' for the PIN wrap, the credential id for a key. */

@@ -121,17 +121,19 @@ async function prepareBinaries() {
 function startAgent(parsed, socketPath, onAsk) {
   const { SshAgentServer } = require(path.join(OUT, 'sshAgentServer.js'));
   const { signForAgent } = require(path.join(OUT, 'sshAgentSign.js'));
+  // Built once: the agent refuses to sign when the key a person confirmed is not the very object `keys()` still answers (#197).
+  const keys = [
+    {
+      entityId: 'e-wsl-itest',
+      name: 'wsl relay itest',
+      fingerprint: parsed.key.fingerprint,
+      identity: { publicBlob: parsed.key.publicBlob, comment: 'wsl relay itest' },
+      sign: (data, flags) => signForAgent(parsed.key, data, flags),
+    },
+  ];
   return new SshAgentServer({
     socketPath,
-    keys: () => [
-      {
-        entityId: 'e-wsl-itest',
-        name: 'wsl relay itest',
-        fingerprint: parsed.key.fingerprint,
-        identity: { publicBlob: parsed.key.publicBlob, comment: 'wsl relay itest' },
-        sign: (data, flags) => signForAgent(parsed.key, data, flags),
-      },
-    ],
+    keys: () => keys,
     confirm: () => {
       onAsk();
       return Promise.resolve({}); // the gate's yes is an approval object (#270); `true` would be refused

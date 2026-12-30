@@ -372,11 +372,6 @@ export class ConsentTurns {
     return this.slots.size;
   }
 
-  /** How many jobs the key holds that have not run yet (0 for an unknown key) — for tests, deciding nothing. */
-  retained(key: string): number {
-    return this.slots.get(key)?.retained ?? 0;
-  }
-
   /** Dispose: every open turn and waiter resolves `gone`, every slot frees, and a fresh queue replaces the old. */
   clear(): void {
     for (const slot of this.slots.values()) {

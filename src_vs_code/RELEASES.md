@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.33.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.32.0...extension-v1.33.0) (2026-12-30)
+
+
+### Features
+
+* **extension:** Add to PATH moves creds to a stable folder, and Remove takes it back ([#540](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/540)) ([b62ea29](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/b62ea29541532c3f37cd89ea827033ccb3540dbe))
+
+
+### Bug Fixes
+
+* a request over the limit gets a sentence, not a dropped connection ([#547](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/547)) ([dccf28c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/dccf28c94185255f1c58574821c87dcd952f6394))
+* **bridge:** keep a bridge through one failed read, and a query to the address its question named ([#539](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/539)) ([de1e70a](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/de1e70ac2f21109b2131b02ff4855a8c0504b4dd))
+
 ## [1.32.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.31.1...extension-v1.32.0) (2026-12-30)
 
 

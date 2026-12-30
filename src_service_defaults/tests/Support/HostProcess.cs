@@ -51,6 +51,8 @@ internal static partial class HostProcess
         {
             start.ArgumentList.Add(arg);
         }
+        // A Remote Bridge of the shell that runs the tests leads to a person's real window: a child never inherits it.
+        start.Environment.Remove("CREDS_BROKER_SOCKET");
         foreach (var (name, value) in env)
         {
             start.Environment[name] = value;

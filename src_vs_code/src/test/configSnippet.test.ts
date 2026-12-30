@@ -338,7 +338,8 @@ test(
 
 test(
   'the PowerShell snippet under Windows PowerShell 5.1 writes the same lines and text, in UTF-8 with no byte-order mark',
-  { skip: process.platform !== 'win32' || !has('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']) },
+  // On a Windows CI runner this check never skips: without powershell.exe it runs and fails (#489).
+  { skip: process.platform !== 'win32' || (process.env.CI !== 'true' && !has('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'])) },
   () => {
     // `-Encoding utf8` was offered for 5.1 and refused by the code round: there it ADDS a byte-order mark,
     // which a strict JSON reader rejects. No encoding flag — pwsh 7 writes UTF-8 without a mark anyway.

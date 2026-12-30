@@ -50,11 +50,6 @@ export const LIFETIME_CHOICES: readonly {
   { label: 'Until an agent uses it once', policy: 'oneUse' },
 ];
 
-/** The expiry stamp for a chosen preset, or `undefined` when the choice needs no clock. */
-export function expiresAtFor(choice: { policy?: BurnPolicy; ms?: number }, nowMs: number): number | undefined {
-  return choice.policy === 'ttl' && choice.ms !== undefined ? nowMs + choice.ms : undefined;
-}
-
 /** Whether this entry's clock has run out. Never true for an entry without one. */
 export function isExpired(node: TreeNode, nowMs: number): boolean {
   const at = node.details?.expiresAt;
@@ -98,11 +93,6 @@ export function expiredNodes(nodes: readonly TreeNode[], nowMs: number): TreeNod
   return nodes.filter((node) => node.type === 'entity' && isExpired(node, nowMs));
 }
 
-/** Entries a window's closing should take with it. */
-export function nodesBurnedOnClose(nodes: readonly TreeNode[]): TreeNode[] {
-  return nodes.filter((node) => node.type === 'entity' && burnsOnClose(node));
-}
-
 /**
  * How long is left, in the words a tree row uses.
  *
@@ -136,12 +126,6 @@ function describeGap(ms: number): string {
   }
   const hours = Math.ceil(minutes / 60);
   return hours < 48 ? `expires in ${hours} h` : `expires in ${Math.ceil(hours / 24)} days`;
-}
-
-/** Whether a row should be tinted as going soon — the same idea as the history tint. */
-export function expiresSoon(node: TreeNode, nowMs: number, withinMs: number): boolean {
-  const at = node.details?.expiresAt;
-  return typeof at === 'number' && at > nowMs && at - nowMs <= withinMs;
 }
 
 /**

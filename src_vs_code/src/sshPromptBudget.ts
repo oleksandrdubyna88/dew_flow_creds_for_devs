@@ -129,16 +129,6 @@ export class PromptBudget {
     return new PromptBudget(keys, this.episodes);
   }
 
-  /** How many stamps the key keeps — for tests, deciding nothing. */
-  stored(entityId: string): number {
-    return this.keys.get(entityId)?.stamps.length ?? 0;
-  }
-
-  /** How many keys hold any state — for tests, deciding nothing. */
-  size(): number {
-    return this.keys.size;
-  }
-
   private with(entityId: string, entry: KeyBudget, episodes: number = this.episodes): PromptBudget {
     return new PromptBudget(new Map(this.keys).set(entityId, entry), episodes);
   }
