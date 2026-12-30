@@ -134,7 +134,7 @@ async function main({ launch = (options) => require('@vscode/test-electron').run
   return 0;
 }
 
-module.exports = { PASSED_MARKER, editorEnv, main };
+module.exports = { PASSED_MARKER, editorEnv, main, stopEditor };
 
 if (require.main === module) {
   // harnessScope.run closes the owned folders and EXITS with the code, so nothing left behind holds the step open.

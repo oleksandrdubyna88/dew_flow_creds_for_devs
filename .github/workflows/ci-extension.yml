@@ -309,6 +309,10 @@ jobs:
       - name: Run the scenarios in a real editor
         run: xvfb-run -a node scripts/run-host.cjs
 
+      # One lock and one unlock for every window (#464), carried by the editor's own storage from one window to another.
+      - name: Run two windows of one editor
+        run: xvfb-run -a node scripts/run-two-windows.cjs
+
   # PV1 (the E1.6 spec §S6.14 Y0; parent §7's probe table): the bridged `ssh:exec` harness on the two OLDER Ubuntu images beside `ubuntu-latest`
   # (OpenSSH 8.9 and 9.6 by those images' package lists, from memory: the harness prints `ssh -V` as its first line, so the log says what each
   # image met). It decides the floor's constant (8.9). A leg that is red here for a cause the fix-forward cannot remove goes back to the lead.
