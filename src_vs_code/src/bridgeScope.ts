@@ -128,7 +128,7 @@ function admitted(scope: Scope, target: McpUseTarget | undefined): McpUseTarget 
  * here until somebody writes it into this type, this builder and `BRIDGE_ENTRY_FIELDS` — and the read-shape test fails until all three agree.
  * `folder` is `''`: a folder is in no scope, and the inherited folder's name would be the one out-of-scope word still served (the
  * client's `Folder` is non-null, `McpJsonContext.cs:54`). `connectionString` and `command` are booleans: the string is the secret
- * (`withoutPassword` strips one dialect of four, parent D12) and a command carries `creds://` references that name an account and an
+ * (what `withoutPassword` leaves is for an agent on this computer, parent D12) and a command carries `creds://` references that name an account and an
  * out-of-scope entry; the agent runs a line by id and needs no text.
  */
 export interface BridgeEntry {

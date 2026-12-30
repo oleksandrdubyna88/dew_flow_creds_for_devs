@@ -128,6 +128,14 @@ test('the connection string comes back without the password in it', async () => 
   assert.equal(entry.hasPassword, false, 'the password lives in the string here, not in the field');
 });
 
+test('a connection string whose password cannot be told apart is not listed, and one of SQL Server is listed without it', async () => {
+  const nodes = [folder('f1', 'DB'), entity('e1', 'orders', { kind: 'db', mcp: { view: true } })];
+  const listed = async (dbConnection: string): Promise<string | undefined> => (await visibleMcpEntries(vault(nodes, { dbConnection })))[0].connectionString;
+
+  assert.equal(await listed(`Server=db-01;User Id=app;Password=${SECRET}`), 'Server=db-01;User Id=app');
+  assert.match((await listed(`host=db-01 password=${SECRET}`)) ?? '', /^\(a connection string that is not shown/);
+});
+
 test('a sealed connection string is not handed to an agent as its envelope — there is no address in a wrap', async () => {
   // An entry whose MARK was lost while its connection stayed sealed (a sync took the unmarked side)
   // is visible to agents; what it holds is ciphertext, which is no connection string at all

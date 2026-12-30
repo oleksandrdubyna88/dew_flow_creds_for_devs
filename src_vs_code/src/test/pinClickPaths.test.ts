@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
-import { withoutPassword } from '../dbConnString';
+import { withoutPassword } from '../dbConnStringShown';
 import type { StorageManager } from '../storageManager';
 import { EntityMetadata } from '../types';
 import { ACCOUNT, PIN, Sinks, clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
@@ -79,7 +79,7 @@ const ROWS: readonly Row[] = [
     slot: 'database connection',
     plain: CONN,
     sunk: lastClip,
-    expected: withoutPassword(CONN),
+    expected: withoutPassword(CONN) ?? '',
   },
   { command: 'credSshManager.connectDb', details: entry({ kind: 'db', dbType: 'postgres' }), slot: 'database connection', plain: CONN, sunk: (_s, c) => c.db[0], expected: CONN },
   { command: 'credSshManager.copyTotpCode', details: entry({ kind: 'credential', hasTotp: true }), slot: 'one-time-code seed', plain: SEED, sunk: lastClip, expected: /^\d{6}$/ },
@@ -146,6 +146,14 @@ for (const row of ROWS) {
     assert.match(s.boxTitles[0] ?? '', /PIN for "prod"/);
   });
 }
+
+test('Copy without the password: a string whose password cannot be told apart is not copied at all, and that is said', async () => {
+  const row = ROWS.find(({ command }) => command === 'credSshManager.copyDbConnectionNoPassword');
+  assert.ok(row !== undefined);
+  const { s } = await click({ ...row, plain: 'host=db user=app password=s3cret' }, [], false);
+  assert.deepEqual(s.clipboard, []);
+  assert.match(s.warnings.join(' '), /Nothing was copied/);
+});
 
 test('Copy Password: the vault locks while its PIN box is open — the right PIN typed afterwards copies nothing, and the lock is said', async () => {
   // #446, the coai code gate: the box answered after the lock forgot every grant still handed the value to the
