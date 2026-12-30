@@ -86,8 +86,11 @@ public sealed class OrgRecoveryStore
     ///
     /// <para>The invite is found in the ceremony's record, not by its file: a sweep may have deleted that while the officer typed the
     /// PIN. A vault keeps ONE share, so this one replaced whatever share the officer held, and their word for every other ceremony
-    /// is taken back. When that other share was sent LATER, nobody can tell a delayed answer from an older share stored over a newer
-    /// one: then the officer counts for neither, and has to be invited again.</para>
+    /// is taken back.</para>
+    ///
+    /// <para>Sometimes nobody can tell which share the vault holds now: the answer names an invite that was replaced, or it arrives
+    /// after the answer for a later one. Then the officer counts nowhere until a fresh invite is acknowledged, however often either
+    /// answer is repeated. A false "pending" costs a repeat; a false "stored" costs the organisation its recovery.</para>
     /// </summary>
     public async Task<bool> AcknowledgeInviteAsync(string officerEmail, string inviteId, CancellationToken ct)
     {
@@ -100,19 +103,21 @@ public sealed class OrgRecoveryStore
             var counted = ceremonies.Find(c => c.CountedInvites.GetValueOrDefault(officer)?.Id == inviteId);
             var sentAt = counted?.CountedInvites[officer].SentAt
                 ?? (File.Exists(path) ? (await ReadInviteAsync(path, ct))?.CreatedAt : null);
-            if (sentAt is null)
+            var others = ceremonies.Where(c => c.SetupId != counted?.SetupId && c.Acknowledged.Contains(officer)).ToList();
+            if (counted is null || others.Exists(c => c.CountedInvites.GetValueOrDefault(officer)?.SentAt > sentAt))
             {
-                return false;
+                await CountNowhereAsync(officer, counted is null ? others : [counted, .. others], ct);
             }
-            var takenBack = await TakeBackAsync(officer, ceremonies.Where(c => c.SetupId != counted?.SetupId), ct);
-            if (counted is not null && takenBack < sentAt && !counted.Acknowledged.Contains(officer))
+            else
             {
-                counted.Acknowledged.Add(officer);
-                await WriteCeremonyAsync(counted, ct);
+                await CountOnlyInAsync(officer, counted, others, ct);
             }
-            // Accepting one of these would overwrite the share just stored.
-            await DropInvitesUpToAsync(officerEmail, sentAt.Value, ct);
-            return true;
+            if (sentAt is not null)
+            {
+                // Accepting one of these would overwrite the share just stored.
+                await DropInvitesUpToAsync(officerEmail, sentAt.Value, ct);
+            }
+            return sentAt is not null;
         }
         finally
         {
@@ -120,20 +125,30 @@ public sealed class OrgRecoveryStore
         }
     }
 
-    /// <summary>
-    /// Take back the officer's word for these ceremonies, and answer when the latest of those shares was sent. Before the new word is
-    /// written: stopped half way, an officer counts for none rather than for two.
-    /// </summary>
-    private async Task<long> TakeBackAsync(string officer, IEnumerable<CeremonyRecord> ceremonies, CancellationToken ct)
+    /// <summary>Forgets the invites too, so none of these answers can count again when it is repeated.</summary>
+    private async Task CountNowhereAsync(string officer, IEnumerable<CeremonyRecord> ceremonies, CancellationToken ct)
     {
-        var latest = long.MinValue;
-        foreach (var ceremony in ceremonies.Where(c => c.Acknowledged.Contains(officer)))
+        foreach (var ceremony in ceremonies)
         {
-            latest = Math.Max(latest, ceremony.CountedInvites.GetValueOrDefault(officer)?.SentAt ?? long.MinValue);
             ceremony.Acknowledged.Remove(officer);
+            ceremony.CountedInvites.Remove(officer);
             await WriteCeremonyAsync(ceremony, ct);
         }
-        return latest;
+    }
+
+    /// <summary>The others first: stopped half way, an officer counts for none rather than for two.</summary>
+    private async Task CountOnlyInAsync(string officer, CeremonyRecord counted, IEnumerable<CeremonyRecord> others, CancellationToken ct)
+    {
+        foreach (var other in others)
+        {
+            other.Acknowledged.Remove(officer);
+            await WriteCeremonyAsync(other, ct);
+        }
+        if (!counted.Acknowledged.Contains(officer))
+        {
+            counted.Acknowledged.Add(officer);
+            await WriteCeremonyAsync(counted, ct);
+        }
     }
 
     private async Task DropInvitesUpToAsync(string officerEmail, long sentAt, CancellationToken ct)
@@ -222,9 +237,9 @@ public sealed class OrgRecoveryStore
     /// <summary>
     /// Send one officer their share: recorded in its ceremony, then put into the inbox.
     ///
-    /// <para>The invite sent last is the one that counts; what the officer acknowledged before was another share. Its time is later
-    /// than every invite sent to them before, whatever the clock says, so "the newest in the inbox" and "the one that counts"
-    /// cannot be two invites.</para>
+    /// <para>Within a ceremony only the invite recorded last counts for an officer; what they acknowledged before was another share.
+    /// Its time is later than those of the officer's invites on record, whatever the clock says, so the client's "newest" is this
+    /// one.</para>
     /// </summary>
     public async Task SendInviteAsync(EscrowInviteItem draft, CancellationToken ct)
     {

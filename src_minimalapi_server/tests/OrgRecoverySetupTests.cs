@@ -332,7 +332,7 @@ public sealed class OrgRecoverySetupTests
     }
 
     [Fact]
-    public async Task ALateAnswerNeverMakesAnOfficerCountForAShareTheyMayNotHold()
+    public async Task ALateAnswerLeavesTheOfficerCountedNowhereHoweverOftenItIsRepeated()
     {
         using var owned = DarwinLayout.FreshOwnedScope();
         var store = new OrgRecoveryStore(owned.Dir("recovery"));
@@ -346,13 +346,27 @@ public sealed class OrgRecoverySetupTests
         (await store.AcknowledgeInviteAsync(Lead, first.Id, Ct)).Should().BeTrue();
         await store.PruneInvitesOlderThanAsync(TimeSpan.FromHours(-1), Ct);
         (await store.AcknowledgeInviteAsync(Lead, second.Id, Ct)).Should().BeTrue();
+        (await store.AcknowledgeInviteAsync(Lead, second.Id, Ct)).Should().BeTrue("a retry after a lost response");
         (await PendingOf(first)).Should().Equal(Lead);
         (await PendingOf(second)).Should().BeEmpty();
 
-        // The answer for the FIRST arrives again, late: which share the vault holds is unknown, so neither counts.
-        (await store.AcknowledgeInviteAsync(Lead, first.Id, Ct)).Should().BeTrue();
+        // The answer for the FIRST arrives again, late: which share the vault holds is unknown, and repeating either answer
+        // does not make it known.
+        foreach (var late in new[] { first, first, second, first })
+        {
+            await store.AcknowledgeInviteAsync(Lead, late.Id, Ct);
+            (await PendingOf(first)).Should().Equal(Lead);
+            (await PendingOf(second)).Should().Equal(Lead);
+        }
+
+        // A replaced invite whose file is gone may still be the share that was stored last.
+        var (replaced, fresh) = (InviteOf(first.SetupId), InviteOf(first.SetupId));
+        await store.SendInviteAsync(replaced, Ct);
+        await store.SendInviteAsync(fresh, Ct);
+        (await store.AcknowledgeInviteAsync(Lead, fresh.Id, Ct)).Should().BeTrue();
+        (await PendingOf(first)).Should().BeEmpty("a fresh invite settles the doubt");
+        (await store.AcknowledgeInviteAsync(Lead, replaced.Id, Ct)).Should().BeFalse();
         (await PendingOf(first)).Should().Equal(Lead);
-        (await PendingOf(second)).Should().Equal(Lead);
     }
 
     [Fact]

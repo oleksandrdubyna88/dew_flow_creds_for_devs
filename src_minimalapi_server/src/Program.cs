@@ -1289,7 +1289,8 @@ app.MapPost("/api/org-recovery/setup", async (HttpContext ctx, CancellationToken
         await Fail(
             ctx,
             StatusCodes.Status409Conflict,
-            $"{pending.Count} officer(s) have not acknowledged their share yet.");
+            $"{pending.Count} officer(s) have not acknowledged their share yet. "
+            + "If no invite is waiting for one of them any more, their share has to be sent again.");
         return;
     }
     log.LogWarning(
