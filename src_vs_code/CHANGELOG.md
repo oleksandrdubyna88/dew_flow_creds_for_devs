@@ -29,7 +29,7 @@ installed `creds` offers **Add creds to PATH**. Nothing is added without that cl
 A request over 64 KiB was cut off before the window could answer it: an agent saw `An error occurred invoking 'creds_exec'`.
 
 - The window now answers that the request is too long, what the limit is and what to do instead. Nothing runs and nobody is
-  asked. The limit is the same; the image route keeps its own larger one.
+  asked. The limit is the same; the image route keeps its own larger one. A request over 16 MiB is still cut off.
 - `creds-mcp` and `creds` from the next release say the same before they send anything, so they say it beside an older window
   too.
 

@@ -16,8 +16,8 @@ export const SERVICE_NAME = 'creds-for-devs-agent';
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
 /**
- * What a caller is told when its request is over the limit of its route. The .NET clients say the same words before they send
- * (`BrokerContract.TooLong`). It carries the limit and no part of the body, which can hold a secret.
+ * What a caller is told when its request is over the limit of its route. It carries the limit and no part of the body, which
+ * can hold a secret. For an ordinary JSON post the .NET clients say the same words and send nothing (`BrokerContract.TooLong`).
  */
 export function requestTooLong(limit: number): string {
   return `The request is too long: a request may hold at most ${limit} bytes, counted as it is sent (encoded, so a quote, a new line or a non-English letter takes more than one byte). Nothing was done. Shorten the command or the text, or split the work into several smaller calls.`;

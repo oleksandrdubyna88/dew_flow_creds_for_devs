@@ -173,13 +173,16 @@ public sealed class BrokerClient : IDisposable
     /// at a glance which calls carry a copied secret and which lean on the consent modal.
     /// </remarks>
     public async Task<BrokerReply> PostAliasAsync(int port, string route, string requestJson, CancellationToken ct = default) =>
-        TooLong(requestJson) ?? await PostImageAsync(port, route, requestJson, ct);
+        TooLong(requestJson) ?? await SendAliasAsync(port, route, requestJson, ct);
 
     /// <summary>
     /// The same post with no limit of this client's: only the image upload, whose route reads megabytes and whose window was
     /// asked for its limits first.
     /// </summary>
-    public async Task<BrokerReply> PostImageAsync(int port, string route, string requestJson, CancellationToken ct = default)
+    public Task<BrokerReply> PostImageAsync(int port, string route, string requestJson, CancellationToken ct = default) =>
+        SendAliasAsync(port, route, requestJson, ct);
+
+    private async Task<BrokerReply> SendAliasAsync(int port, string route, string requestJson, CancellationToken ct)
     {
         using var cts = Bounded(CallTimeout, ct);
         using var content = new StringContent(requestJson, Encoding.UTF8, "application/json");

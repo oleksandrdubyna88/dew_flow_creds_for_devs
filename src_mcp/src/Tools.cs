@@ -148,7 +148,7 @@ internal static class Tools
     private const int MaxAddressBytes = 8 * 1024;
 
     private static string TooLongAddress() =>
-        UseTools.Failure(BrokerContract.TooLong(MaxAddressBytes), "Call again with the id or the word alone.");
+        UseTools.Failure(BrokerContract.TooLong(MaxAddressBytes), "Call again with short values: a kind word for creds_kind_help; an entry id, a language and a variant for creds_config_snippet.");
 
     internal const string ListDescription =
         """
