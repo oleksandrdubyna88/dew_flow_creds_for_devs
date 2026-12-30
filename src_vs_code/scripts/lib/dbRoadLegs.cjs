@@ -50,12 +50,15 @@ async function answers(kit, type) {
   return `answered over TLS: ${facts.join(', ')}`;
 }
 
+/** The client's words for a login the server refused: a query that never reached the server fails too, and proves nothing. */
+const LOGIN_REFUSED = { postgres: /password authentication failed/, mysql: /Access denied for user/, mssql: /Login failed for user/ };
+
 /** 1, its control: the user's right to sign in is the password. */
 async function wrongWord(kit, type) {
   const servers = { postgres: ['pg'], mysql: ['my', 'maria'], mssql: ['ms'] }[type];
   for (const server of servers) {
     const result = await askReal(kit, server, `wrong word ${server}`, { word: 'Another-519-word' });
-    need(result.status !== 200 || result.body.exitCode !== 0, `${server} let a wrong password in: ${told(result)}`);
+    need(result.status === 200 && result.body.exitCode !== 0 && LOGIN_REFUSED[type].test(`${result.body.stdout}${result.body.stderr}`), `${server} did not refuse a wrong password by itself: ${told(result)}`);
   }
   return `${servers.join(' and ')} refused a wrong password`;
 }

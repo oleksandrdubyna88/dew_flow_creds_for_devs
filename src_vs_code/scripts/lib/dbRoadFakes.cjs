@@ -281,7 +281,7 @@ const SPEAKERS = { postgres, mysql, mssql };
 
 /**
  * A lying server of `type` on this process's loopback. `shows(n)` says how it meets connection `n` (from 0): `{ tls, asks, breaks, silent }`, where `tls` is a `{ cert, key }` pair or nothing and
- * `silent` is `start` (never a byte). Answers `{ port, connections, received() }`.
+ * `silent: true` never sends a byte. Answers `{ port, connections, received() }`.
  */
 async function startFake(scope, type, shows) {
   const connections = [];

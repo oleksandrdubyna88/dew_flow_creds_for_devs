@@ -2,7 +2,7 @@ import type { Duplex } from 'node:stream';
 import type { DbType } from './types';
 
 /**
- * The shared words of the road a bridged database query takes on Windows (issue #519, step 1). Types only: no code and no `vscode`.
+ * The shared words of the road a bridged database query takes on Windows (issue #519, step 1). Types and the default ports; no `vscode`.
  *
  * <p>The database is reached from the bridge's SERVER: `ssh -W <host>:<port>` over the bridge's own SSH entry. The client runs in a container with
  * no network, and its one connection is joined to that `ssh`. Before a password is sent the extension reads the server's certificate over a
