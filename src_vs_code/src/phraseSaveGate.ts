@@ -105,7 +105,8 @@ function columnDoubt(name: string, words: readonly string[], list: WordlistId): 
 
 const DOUBT_ADVICE =
   'Check what you typed and the chosen wordlist now: once woven there is no original to compare against, so a mistake '
-  + 'cannot be found later. For words of your own, rather than a wallet’s seed, this is expected.';
+  + 'cannot be found later. Cancel keeps everything you typed in the form. For words of your own, rather than a wallet’s '
+  + 'seed, this is expected.';
 
 /** A layout the count cannot carry — the arithmetic the form already removes from the list. */
 function layoutCheck(input: PhraseInput): string {
