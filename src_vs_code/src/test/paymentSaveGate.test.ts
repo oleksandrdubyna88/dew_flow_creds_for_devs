@@ -259,3 +259,32 @@ test('the person’s own second column is checked too, and is the one named', as
   assert.doesNotMatch(asked, /checksum of the phrase/);
   assert.doesNotMatch(asked, /\babandon\b/);
 });
+
+// A save may respell a word (#524). It says so, because a phrase of one's own can be case-sensitive.
+const RESPELLED = /saved as the list spells them/;
+
+for (const [name, boxes, told] of [
+  ['full-width letters', { phraseWords: BIP39_VECTOR.replace('about', 'ａｂｏｕｔ') }, true],
+  [
+    'a capital in the second column only',
+    { phraseWords: BIP39_VECTOR, phraseSecondMode: 'own', phraseSecond: BIP39_VECTOR.replace('about', 'About') },
+    true,
+  ],
+  [
+    'accents typed composed',
+    { phraseWords: 'indexer acompte agréable dédale bolide abolir'.normalize('NFC'), phraseListFirst: 'bip39-fr' },
+    false,
+  ],
+] as const) {
+  test(`the dialog ${told ? 'says' : 'does not say'} words were respelled, given ${name}`, async () => {
+    const { asked } = await dismissedPhraseSave(boxes);
+
+    assert.equal(RESPELLED.test(asked), told);
+  });
+}
+
+test('a word the list does not have is said to stand out, and to be kept as typed', async () => {
+  const { asked } = await dismissedPhraseSave({ phraseWords: BIP39_VECTOR.replace('abandon', 'abandom') });
+
+  assert.match(asked, /saved exactly as typed, so it stands out/);
+});

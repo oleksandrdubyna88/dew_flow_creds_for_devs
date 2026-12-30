@@ -187,6 +187,16 @@ export function indexOf(word: string, id: WordlistId): number {
 }
 
 /**
+ * A word the way the list spells it when the list has it, and exactly as given when it does not.
+ *
+ * <p>Only the list can say that two spellings are one word. A word it does not have may be case-sensitive.</p>
+ */
+export function listSpelling(word: string, id: WordlistId): string {
+  const at = indexOf(word, id);
+  return at < 0 ? word : wordlistOf(id)[at];
+}
+
+/**
  * Does this phrase's checksum hold?
  *
  * <p>`false` for a phrase with a word the list does not contain, or a length the list checksums
