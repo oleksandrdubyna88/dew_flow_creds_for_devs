@@ -23,6 +23,7 @@ export interface Host {
 }
 
 export interface Installer {
+  credsForWsl(host: Host): string;
   performInstall(host: Host, product: CredsProduct, rid: CredsRid, version: string): Promise<Uri>;
   removeInstall(host: Host, product: CredsProduct, rid: CredsRid): Promise<void>;
   tidyInstalled(storageDir: string, state: Host['state'], warn: (message: string) => void): Promise<void>;

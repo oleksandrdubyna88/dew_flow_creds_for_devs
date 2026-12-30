@@ -12,6 +12,25 @@ export interface RelayStarter {
   stop(): void;
 }
 
+/**
+ * Restart a running relay when the Windows program it was started with has moved — by this window or another one (#159): a
+ * relay keeps the path it was given, and the old file is removed. A program that is gone altogether restarts nothing.
+ */
+export function followMovedBinary(current: () => string, running: () => boolean, restart: () => void, every = 5_000): { dispose(): void } {
+  let last = current();
+  const look = (): void => {
+    // No relay, no look at the disk.
+    const now = running() ? current() : '';
+    if (now !== '' && now !== last) {
+      last = now;
+      restart();
+    }
+  };
+  const timer = setInterval(look, every);
+  timer.unref?.();
+  return { dispose: () => clearInterval(timer) };
+}
+
 /** A refusal a person should hear about: not an overtaken start, and not one refused because the window is closing. */
 function worthSaying(started: RelayStart): started is RelayStartRefusal {
   return started !== 'superseded' && !started.ok && started.disposed !== true;

@@ -62,7 +62,8 @@ import { burnOneUseIn } from './burnOnUse';
 import { SshBridgeManager } from './sshBridgeManager';
 import { Machine } from './installCommand';
 import { PhaseTimer, timed } from './startupTiming';
-import { relayStarter } from './relayStarter';
+import { followMovedBinary, relayStarter } from './relayStarter';
+import { credsForWsl } from './binaryInstaller';
 import { DEFAULT_DISTRO, WslRelayManager, spawnWslRelay } from './wslRelayManager';
 import { AliasMap, aliasEntry, aliasFor, listAliases } from './cliAliases';
 import { EphemeralSweeper } from './ephemeralSweeper';
@@ -75,12 +76,11 @@ import { rotationCurrent, storeRotated } from './rotationStore';
 import { announceReleasesWith, releaseBeforeAutomaticUse, waitingKeys } from './rotationQuarantine';
 import { releaseAndSay, sayReleasedValues } from './rotationWaiting';
 import { generateSecret } from './secretKinds';
-import { CREDS_CLI, CredsProduct, ridFor } from './credsInstall';
-import { binaryPath, installMenu } from './binaryInstaller';
+import { CredsProduct } from './credsInstall';
+import { installMenu } from './binaryInstaller';
 import { MaskEntry, buildMaskTable } from './secretMasker';
 import { describeScan, scanForSecrets } from './secretScan';
 import { bridgeSpawner, describeBridgeError } from './bridgeSpawner';
-import * as fs from 'node:fs';
 import { applyEnvBindings } from './envApply';
 import { registerPinCommands } from './pinCommands';
 import { pushLogOver, syncReminderDue } from './syncReminder';
@@ -578,28 +578,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(wslRelay);
 
   /**
-   * Where the Windows half lives, as a Windows path (each distribution translates it: `relayStarter`) — or nothing.
-   *
-   * <p>Not a convenience. A relay spawns `creds.exe relay-pipe` per connection and looks on the
-   * PATH; the installer puts it in this extension's global storage, which is on nobody's PATH.
-   * Someone could install both halves through the buttons here and still be told only
-   * "communication with agent failed" by `ssh-add`. The path comes from the SAME function the
-   * installer writes to, so the two cannot drift apart.</p>
+   * Where the Windows half lives, as a Windows path (each distribution translates it: `relayStarter`) — or nothing. A relay
+   * looks for `creds.exe` on the PATH otherwise, and it may be on nobody's. The answer comes from the installer's own record,
+   * so the two cannot drift apart.
    */
-  function windowsCredsForWsl(): string {
-    const rid = ridFor(process.platform, process.arch);
-    if (rid === undefined) {
-      return '';
-    }
-    const installed = binaryPath(
-      { storage: context.globalStorageUri, state: context.globalState },
-      CREDS_CLI,
-      rid,
-    );
-    return fs.existsSync(installed.fsPath) ? installed.fsPath : '';
-  }
+  const windowsCredsForWsl = (): string => credsForWsl({ storage: context.globalStorageUri, state: context.globalState });
 
   const relayStart = relayStarter(wslRelay, windowsCredsForWsl);
+  context.subscriptions.push(followMovedBinary(windowsCredsForWsl, () => wslRelay.running, () => relayStart.follow(relaySettings().command, relaySettings().distros, (reason) => log.warn('wsl-relay', reason))));
   function relaySettings(): { enabled: boolean; command: string; distros: string[] } {
     const config = vscode.workspace.getConfiguration('credSshManager');
     const chosen = config.get<string[]>('wslRelayDistros', []);

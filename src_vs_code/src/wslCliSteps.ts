@@ -194,6 +194,59 @@ export async function probe(run: StepRunner, distro: string, linuxBinary: string
   return [login, plain, routes, trip];
 }
 
+// ---------- after a move of the Windows program (#159) ----------
+
+export type Repoint = { kind: 'written'; record: RecordedCliInstall } | { kind: 'elsewhere' } | Failed;
+
+/** What one pointer holds after the move: the old path (ours to rewrite), nothing left to do, or another installation's. */
+type PointerNow = 'ours' | 'done' | 'other' | Failed;
+
+/**
+ * Point a recorded distribution at the program's new place — only the pointers that still name what this extension wrote.
+ * One that names anything else means another installation set the distribution up since (`elsewhere`).
+ */
+export async function repointInDistro(run: StepRunner, distro: string, install: RecordedCliInstall, windowsBinary: string): Promise<Repoint> {
+  const inWsl = await translate(run, distro, windowsBinary);
+  if (stopped(inWsl)) {
+    return { kind: 'failed', step: 'translate the new path', said: inWsl.fix };
+  }
+  const found: PointerNow[] = [];
+  for (const pointer of install.pointers) {
+    found.push(await pointerNow(run, distro, pointer, install.windowsBinary, inWsl));
+  }
+  return repointed(run, distro, install, inWsl, found);
+}
+
+async function pointerNow(run: StepRunner, distro: string, pointer: string, old: string, now: string): Promise<PointerNow> {
+  const read = await runChecked(run, catArgv(distro, pointer), STEP_TIMEOUT_MS);
+  if (ok(read)) {
+    return namedBy(read.stdout, old, now);
+  }
+  // An absent pointer is left absent; one that cannot be read may name the old path, so it counts as not done.
+  return (await absent(run, distro, pointer)) ? 'done' : failed(`read ${pointer}`, read);
+}
+
+function namedBy(text: string, old: string, now: string): PointerNow {
+  if (pointerNames(text, old)) {
+    return 'ours';
+  }
+  return pointerNames(text, now) ? 'done' : 'other';
+}
+
+async function repointed(run: StepRunner, distro: string, install: RecordedCliInstall, inWsl: string, found: readonly PointerNow[]): Promise<Repoint> {
+  const unread = found.find((one): one is Failed => typeof one !== 'string');
+  if (unread !== undefined) {
+    return unread;
+  }
+  // Ours are moved whatever the others name: the old program is about to go.
+  const failure = await writePointers(run, distro, install.pointers.filter((_, at) => found[at] === 'ours'), inWsl);
+  return failure ?? settled(install, inWsl, found);
+}
+
+function settled(install: RecordedCliInstall, inWsl: string, found: readonly PointerNow[]): Repoint {
+  return found.includes('other') ? { kind: 'elsewhere' } : { kind: 'written', record: { ...install, windowsBinary: inWsl } };
+}
+
 // ---------- Remove (E2.6) ----------
 
 export type RemoveOutcome = { kind: 'removed' } | { kind: 'kept'; reason: string } | Failed;

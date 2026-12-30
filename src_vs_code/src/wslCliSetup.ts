@@ -8,7 +8,7 @@ import {
   withDistro,
   withoutCleaned,
 } from './wslCliInstall';
-import { RemoveOutcome, StepRunner, removeFromDistro, setUpCliInDistro } from './wslCliSteps';
+import { RemoveOutcome, Repoint, StepRunner, removeFromDistro, repointInDistro, setUpCliInDistro } from './wslCliSteps';
 import { listInstalled, runWslStep } from './wslProcess';
 
 /**
@@ -33,17 +33,20 @@ export function hasWslRecords(state: vscode.Memento): boolean {
   return Object.keys(recorded(state)).length > 0;
 }
 
+/** Runs `use` with the Windows program's path, while no other window moves or replaces it. */
+export type WindowsBinary = <T>(use: (windowsBinary: string) => Promise<T>) => Promise<T>;
+
 /**
  * After Install `creds`: offer the same binary to WSL. Escape, or nothing picked, is "not now" — silent, because
  * the Windows install already said what it did. Windows only, and only with a distribution installed.
  */
-export async function offerCliInWsl(windowsBinary: string, state: vscode.Memento): Promise<void> {
+export async function offerCliInWsl(windowsBinary: WindowsBinary, state: vscode.Memento): Promise<void> {
   const distros = await pickDistros('Also make creds work inside WSL?', 'Pick distributions, or press Escape for not now');
   await setUpEach(distros, windowsBinary, state);
 }
 
 /** The Install menu's *Set Up in WSL…*: the same pick and flow, said out loud when there is nothing to pick. */
-export async function setUpCliInWsl(windowsBinary: string, state: vscode.Memento): Promise<void> {
+export async function setUpCliInWsl(windowsBinary: WindowsBinary, state: vscode.Memento): Promise<void> {
   const listing = await listInstalled();
   if (listing.kind === 'failed' || listing.distros.length === 0) {
     void vscode.window.showWarningMessage(
@@ -73,16 +76,41 @@ async function pickFrom(distros: readonly string[], title: string, placeHolder: 
 }
 
 /** One distribution after another, each with its own progress and its own message; the record grows per success. */
-async function setUpEach(distros: readonly string[], windowsBinary: string, state: vscode.Memento): Promise<void> {
+async function setUpEach(distros: readonly string[], windowsBinary: WindowsBinary, state: vscode.Memento): Promise<void> {
   for (const distro of distros) {
     const result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Setting up creds in ${distro}…` },
-      () => setUpCliInDistro(runStep, distro, windowsBinary),
+      () => windowsBinary((current) => setUpOne(distro, current, state)),
     );
-    if (result.record !== undefined) {
-      await state.update(WSL_DISTROS_KEY, withDistro(recorded(state), distro, result.record));
-    }
     tell(cliSetupNotice(distro, result.rows, result.record));
+  }
+}
+
+async function setUpOne(distro: string, windowsBinary: string, state: vscode.Memento): ReturnType<typeof setUpCliInDistro> {
+  const result = await setUpCliInDistro(runStep, distro, windowsBinary);
+  if (result.record !== undefined) {
+    await state.update(WSL_DISTROS_KEY, withDistro(recorded(state), distro, result.record));
+  }
+  return result;
+}
+
+// ---------- after a move of the Windows program (#159) ----------
+
+/**
+ * The pointers of the recorded distributions, moved to the new path. A distribution another installation set up since loses
+ * its record, as at Remove; one that could not be asked keeps it, so its storage copy stays.
+ */
+export async function repointWsl(state: vscode.Memento, windowsBinary: string): Promise<void> {
+  for (const [distro, install] of Object.entries(recorded(state))) {
+    await noteRepoint(state, distro, install, await repointInDistro(runStep, distro, install, windowsBinary));
+  }
+}
+
+async function noteRepoint(state: vscode.Memento, distro: string, install: RecordedCliInstall, outcome: Repoint): Promise<void> {
+  if (outcome.kind === 'written') {
+    await state.update(WSL_DISTROS_KEY, withDistro(recorded(state), distro, outcome.record));
+  } else if (outcome.kind === 'elsewhere') {
+    await state.update(WSL_DISTROS_KEY, withoutCleaned(recorded(state), { [distro]: install }));
   }
 }
 

@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { powershellInstall, powershellRemoveFromPath } from '../installCommand';
+import { storedPathScript } from '../systemPath';
 import { PathEdit, userPathEdit } from '../userPathEdit';
 
 /**
@@ -54,10 +55,12 @@ const CASES: readonly [string, string, string, PathEdit, string, string, string]
   ['an empty value', 'ExpandString', '', 'add', 'added', 'ExpandString', F],
   ['a missing value is made REG_EXPAND_SZ', '', '', 'add', 'added', 'ExpandString', F],
   ['a value that is not text is refused', 'DWord', '7', 'add', 'refused', 'DWord', '7'],
+  ['check says an entry is there', 'ExpandString', `C:\\a;${F}\\`, 'check', 'present', 'ExpandString', `C:\\a;${F}\\`],
+  ['check writes nothing when it is not', 'String', `${F}-old`, 'check', 'absent', 'String', `${F}-old`],
 ];
 
 test('the PATH editor changes one folder and nothing else of the stored value', { skip }, () => {
-  const edits = (['add', 'remove'] as const).map((edit) => `$${edit} = {\n${onScratch(userPathEdit(edit, `'${F}'`))}\n}`);
+  const edits = (['add', 'remove', 'check'] as const).map((edit) => `$${edit} = {\n${onScratch(userPathEdit(edit, `'${F}'`))}\n}`);
   const cases = CASES.flatMap(([, kind, value, edit], index) => [
     `& $put '${kind}' '${value}'`,
     `try { Write-Output ('${index}|' + (& $${edit})) } catch { Write-Output '${index}|refused' }`,
@@ -67,6 +70,21 @@ test('the PATH editor changes one folder and nothing else of the stored value', 
   const expected = CASES.flatMap(([, , , , answer, kind, value], index) => [`${index}|${answer}`, `${index}|${kind}|${value}`]);
   const named = (lines: string[]): string[] => lines.map((line) => `${CASES[Number(line.split('|')[0])]?.[0]}: ${line}`);
   assert.deepEqual(named(said), named(expected));
+});
+
+/** The read of the stored PATHs, with the machine's key moved to a second scratch key: nothing real is read or written. */
+test('the stored PATH is read as a new program gets it: the machine’s first, %VAR% expanded, any letters kept', { skip }, () => {
+  const moved = storedPathScript()
+    .replace("([Microsoft.Win32.Registry]::LocalMachine) 'SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'", `([Microsoft.Win32.Registry]::CurrentUser) '${scratch}\\machine'`)
+    .replace("'Environment'", `'${scratch}'`);
+  assert.doesNotMatch(moved, /LocalMachine|'Environment'|Session Manager/, 'refused: this text would read the real PATH');
+  const said = run([
+    "$env:CREDS_T = 'C:\\t'",
+    `$m = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('${scratch}\\machine'); $m.SetValue('Path', 'C:\\m', 'ExpandString'); $m.Close()`,
+    "& $put 'ExpandString' ('%CREDS_T%\\' + [string][char]0x0416)",
+    `Write-Output ('read|' + (${moved}))`,
+  ]);
+  assert.equal(Buffer.from(said[0].split('|')[1], 'base64').toString('utf8'), 'C:\\m;C:\\t\\\u0416');
 });
 
 /** Everything the two copied lines would do to the network or the disk, replaced; nothing is downloaded, written or deleted. */
