@@ -864,8 +864,8 @@ app.MapDelete("/api/vault", async (HttpContext ctx, CancellationToken ct) =>
     // designs: released after the vault delete, a concurrent PUT could recreate the vault before S was
     // removed; released before the registry removal, the same PUT could recreate it and be orphaned by
     // that. The whole account deletion is one serialized unit now. `LoginKeyStore.RemoveAsync` takes no
-    // gate of its own; `OrgMembersStore` grew `RemoveWhileGateHeld` beside its gated `RemoveAsync`,
-    // because a SemaphoreSlim is not re-entrant.
+    // gate of its own, and neither does `OrgMembersStore.RemoveWhileGateHeld`, because a
+    // SemaphoreSlim is not re-entrant.
     //
     // The registry record goes with the vault so the registry cannot outgrow the people it describes.
     // Not gated on corp mode: a record left behind by a roster since removed is still one to remove,

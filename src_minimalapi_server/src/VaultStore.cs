@@ -204,8 +204,8 @@ public sealed partial class VaultStore
     /// Releasing between any two of them leaves a window for a concurrent PUT to recreate the vault
     /// and be orphaned by what follows: the same "a vault nobody can open" outcome by a different
     /// door, raised twice by the review gate. Whatever runs in there must not take this gate again,
-    /// because a <see cref="SemaphoreSlim"/> is not re-entrant — which is why `OrgMembersStore` grew
-    /// a `RemoveWhileGateHeld` beside its gated `RemoveAsync`.</para>
+    /// because a <see cref="SemaphoreSlim"/> is not re-entrant — which is why the registry record is
+    /// removed by `OrgMembersStore.RemoveWhileGateHeld`.</para>
     ///
     /// <para>The continuation answers whether it finished, and that answer is carried out with the
     /// rest: a login key the OS will not unlink is the leftover this design accepts (300 bytes of

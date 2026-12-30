@@ -145,18 +145,3 @@ export function openWithPrivateKey(
     decipher.final(),
   ]);
 }
-
-// eslint-disable-next-line complexity
-export function isSealedToPublicKey(value: unknown): value is SealedToPublicKey {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const v = value as Record<string, unknown>;
-  return (
-    typeof v.ephemeralPublicKey === 'string' &&
-    typeof v.salt === 'string' &&
-    typeof v.iv === 'string' &&
-    typeof v.tag === 'string' &&
-    typeof v.data === 'string'
-  );
-}

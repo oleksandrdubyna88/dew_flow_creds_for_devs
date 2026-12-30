@@ -43,20 +43,3 @@ export function reassemble(
   const columns = unshuffleTokens(mixed, code);
   return dehorizontalize(columns.first, columns.second, layout);
 }
-
-/**
- * Every way a woven field could be read, for a picker that offers them.
- *
- * <p>Deliberately NOT ranked, scored or filtered. Ranking would be the hint this module exists to
- * withhold: any ordering that put a likelier answer first would be doing the enumeration for whoever
- * is reading over somebody's shoulder.</p>
- */
-export function everyReading(
-  mixed: readonly string[],
-  codes: readonly ShuffleCode[],
-  layouts: readonly PhraseLayout[],
-): ReadonlyArray<{ code: ShuffleCode; layout: PhraseLayout; reading: Reassembled }> {
-  return codes.flatMap((code) =>
-    layouts.map((layout) => ({ code, layout, reading: reassemble(mixed, code, layout) })),
-  );
-}

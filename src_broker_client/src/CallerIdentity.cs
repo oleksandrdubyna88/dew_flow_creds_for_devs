@@ -248,9 +248,6 @@ public static class CallerIdentity
         }
     }
 
-    /// <summary>The first rung of the ladder that is set and not blank, trimmed — or empty.</summary>
-    public static string SessionFrom(Func<string, string?> env) => SessionSourceFrom(env).Value;
-
     /// <summary>
     /// The first rung that answers, WITH the name of the variable it came from.
     /// </summary>

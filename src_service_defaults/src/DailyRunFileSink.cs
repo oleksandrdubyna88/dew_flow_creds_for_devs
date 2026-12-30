@@ -36,7 +36,6 @@ public sealed class DailyRunFileSink : ILogEventSink, IDisposable
 
     private DateOnly _day;
     private Logger _current;
-    private volatile string _path;
 
     public DailyRunFileSink(string logRoot, string appName, string outputTemplate, DateTime startedUtc)
     {
@@ -45,13 +44,9 @@ public sealed class DailyRunFileSink : ILogEventSink, IDisposable
         _template = outputTemplate;
 
         _day = DateOnly.FromDateTime(startedUtc);
-        _path = FilePath(logRoot, appName, _day, startedUtc.ToString("HH-mm-ss", CultureInfo.InvariantCulture));
-        _current = Open(_path, outputTemplate);
+        var file = FilePath(logRoot, appName, _day, startedUtc.ToString("HH-mm-ss", CultureInfo.InvariantCulture));
+        _current = Open(file, outputTemplate);
     }
-
-    /// <summary>The file being written right now; changes at every midnight the process lives
-    /// through.</summary>
-    public string CurrentPath => _path;
 
     public void Emit(LogEvent logEvent)
     {
@@ -83,8 +78,7 @@ public sealed class DailyRunFileSink : ILogEventSink, IDisposable
     {
         _current.Dispose();
         _day = to;
-        _path = FilePath(_root, _appName, to, SegmentStart);
-        _current = Open(_path, _template);
+        _current = Open(FilePath(_root, _appName, to, SegmentStart), _template);
     }
 
     private static string FilePath(string logRoot, string appName, DateOnly utcDay, string time)

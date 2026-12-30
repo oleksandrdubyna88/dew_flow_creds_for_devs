@@ -15,9 +15,6 @@ public sealed class HealthCache(TimeSpan window)
     private readonly object _gate = new();
     private DateTimeOffset _okUntil = DateTimeOffset.MinValue;
 
-    /// <summary>How many times the probe actually ran — the number the tests count.</summary>
-    public int Probes { get; private set; }
-
     /// <summary>Serve the cached good verdict inside the window; probe otherwise.</summary>
     public bool Check(Func<bool> probe, DateTimeOffset now)
     {
@@ -28,7 +25,6 @@ public sealed class HealthCache(TimeSpan window)
                 return true;
             }
 
-            Probes++;
             var ok = probe();
             _okUntil = ok ? now + window : DateTimeOffset.MinValue;
             return ok;
