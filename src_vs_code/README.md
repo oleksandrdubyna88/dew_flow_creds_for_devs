@@ -1160,7 +1160,8 @@ strings, tombstones) is ciphertext.
 - ***Enable CLI Access…*** on an entry mints a **named grant**: `creds ssh prod-db` instead of a
   pasted token. The entry's viewer lists its CLI aliases with the exact command ready to copy.
 - ***Install `creds` (terminal CLI)…*** installs the binary locally; ***Copy install command for
-  another machine...*** puts a one-line installer on the clipboard; ***Install `creds` on the
+  another machine...*** puts a one-line installer on the clipboard (on Windows it also appends
+  `%LOCALAPPDATA%\Programs\creds` to your user PATH, and the same menu item copies the line that removes it); ***Install `creds` on the
   Host…*** installs it on a Remote-SSH host from the entity's own menu.
 - ***Open Remote Bridge…*** / ***Close Remote Bridge*** hold the `ssh -R` tunnel that lets the
   host's `creds` reach this window; the menu item says which state it is in.

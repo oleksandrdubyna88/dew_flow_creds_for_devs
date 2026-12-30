@@ -96,6 +96,17 @@ looked at: a mistyped word was saved without a word of warning.
 - A length the wordlist has no checksum for is not checked (for BIP-39 anything but 12, 15, 18, 21 and 24 words, for
   Monero anything but 25), so a dropped word is not noticed there. (#492)
 
+### Fixed — the copied Windows command no longer rewrites your user PATH
+
+The PowerShell command of *Copy install command for another machine…* read your user PATH with every `%VAR%` already
+expanded and wrote it back, so those entries became fixed text. It also took a folder such as `…\creds-old` for the
+`creds` folder, and then added nothing. It now reads and writes the value as it is stored, compares whole entries, and
+appends only the folder that is missing. Copy the command again if you keep it in a note or a script. (#159)
+
+- **Remove the creds folder from your user PATH** is a new choice of the same menu item. It copies a PowerShell command
+  that takes that one folder off your user PATH and deletes no file.
+- The Windows choices say *Install creds and add it to your user PATH*, and the command ends by saying what to reopen.
+
 ## [1.31.0] — 2026-12-29 — Added — an agent can put an image on a server; Fixed — creds:// references with two accounts of one email
 
 An agent can now store one image on the server of an SSH entry, so that a program in a tmux session there can open it. You allow it in a dialog, for

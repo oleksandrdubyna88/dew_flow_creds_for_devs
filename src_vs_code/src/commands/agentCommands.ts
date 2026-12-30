@@ -1,7 +1,8 @@
 /* eslint-disable complexity, max-lines-per-function -- command registrations moved verbatim out of extension.ts
    (roadmap A1 stage 2, 2026-08-28): one function that registers a family of closures, each the size it
    was. The ceilings are a boundary for NEW code here; a handler meets them when it is next touched. */
-import { Machine, installScript, InstallTarget } from '../installCommand';
+import { Machine } from '../installCommand';
+import { copyInstallScript } from './copyInstallCommand';
 import { anyAgentAccess } from '../mcpAccess';
 import { ConsentStampStore, consentStampsFor } from '../mcpConsentPolicy';
 import { folderHooks } from '../mcpFolderHooks';
@@ -124,14 +125,6 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
    * the shell's own rc, and this offers to put it there rather than shipping a mechanism that
    * half-works.</p>
    */
-  /**
-   * The install command for a machine this extension is NOT running on.
-   *
-   * <p>The two buttons above it install here. This is for a colleague's laptop, a jump box, a
-   * fresh container — anywhere a person has a terminal and no VS Code. The script resolves the
-   * newest release itself and verifies the checksum, so what gets pasted stays correct after this
-   * extension has moved on: see `installCommand.ts`.</p>
-   */
   // A window with entries open to agents must be FINDABLE by one. The listener used to open on
   // the first `share()`, which is a door nobody uses when the agent arrives over MCP: it starts
   // `creds-mcp` itself and looks for the announcement this listener writes. So a reload left the
@@ -142,34 +135,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
 
   void openAgentDoorIfAsked(agentServer, storage);
 
-  register('credSshManager.copyInstallCommand', () => copyInstallScript());
-
-  async function copyInstallScript(): Promise<void> {
-    const target = await vscode.window.showQuickPick(
-      [
-        { label: 'creds', description: 'the terminal CLI' },
-        { label: 'creds-mcp', description: 'the MCP server' },
-      ],
-      { placeHolder: 'Which binary should the command install?' },
-    );
-    if (target === undefined) {
-      return;
-    }
-    const machine = await vscode.window.showQuickPick(MACHINES, {
-      placeHolder: 'Which machine will run it?',
-    });
-    if (machine === undefined) {
-      return;
-    }
-    await vscode.env.clipboard.writeText(
-      installScript(target.label as InstallTarget, machine.machine),
-    );
-    void vscode.window.showInformationMessage(
-      `Copied a ${machine.description.startsWith('bash') ? 'bash' : 'PowerShell'} command for ` +
-        `${target.label} on ${machine.label}. It finds the newest release itself and checks the ` +
-        'download before installing.',
-    );
-  }
+  register('credSshManager.copyInstallCommand', () => copyInstallScript(MACHINES));
 
   /**
    * Give an entry a name a terminal can use — or take it away again.
