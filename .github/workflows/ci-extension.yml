@@ -394,6 +394,11 @@ jobs:
       - name: The PowerShell config snippet keeps non-ASCII text (#530)
         run: node --test --test-name-pattern="PowerShell snippet" out/test/configSnippet.test.js
 
+      # The copied Windows install and remove lines edit the user PATH in the registry (#159), which only Windows has: the real text runs in
+      # Windows PowerShell 5.1 against a scratch key the test makes and removes.
+      - name: The copied Windows lines and their PATH editor, on a real registry (#159)
+        run: node --test out/test/userPathEdit.test.js out/test/installCommand.test.js
+
       # Windows refuses to rename or remove a folder while any program has a file in it open, and Linux does not, so the lock between windows
       # (`windowLock.ts`) runs here too, on real files.
       - name: The lock between windows, the write queue over it, and Close on Windows (#505)

@@ -24,6 +24,8 @@
  * credentials, an unverified download is not a detail.</p>
  */
 
+import { userPathEdit } from './userPathEdit';
+
 /** The public repository the releases live in. */
 export const RELEASES_REPO = 'oleksandrdubyna88/dew_flow_creds_for_devs';
 
@@ -85,7 +87,7 @@ export function bashInstall(target: InstallTarget, rid?: Rid): string {
  * Install on a Windows machine.
  *
  * <p>`%LOCALAPPDATA%\\Programs` rather than anywhere under `Program Files`: no elevation, and the
- * PATH entry it adds is the user's own. The same reasoning as `~/.local/bin` above.</p>
+ * PATH entry it adds is the user's own, through the one editor (`userPathEdit.ts`). The same reasoning as `~/.local/bin` above.</p>
  *
  * <p><b>One statement, `& { … }`, and never loose lines (#526).</b> A terminal may hand a paste to PowerShell line by line,
  * and a `throw` then ends only its own line: the archive was unpacked, copied and put on PATH after the checksum mismatch had
@@ -110,15 +112,45 @@ export function powershellInstall(target: InstallTarget, rid?: Rid): string {
     '$got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()',
     'if ($want -ne $got) { throw "checksum mismatch: expected $want, got $got" }',
     'Expand-Archive $zip -DestinationPath $tmp -Force',
-    "$dest = Join-Path $env:LOCALAPPDATA 'Programs\\creds'",
+    WINDOWS_FOLDER,
     'New-Item -ItemType Directory -Force $dest | Out-Null',
     `Copy-Item (Get-ChildItem $tmp -Recurse -Filter '${target}.exe').FullName $dest -Force`,
-    "$path = [Environment]::GetEnvironmentVariable('Path', 'User')",
-    "if ($path -notlike \"*$dest*\") { [Environment]::SetEnvironmentVariable('Path', \"$path;$dest\", 'User') }",
+    `$null = ${userPathEdit('add', '$dest')}`,
     'Remove-Item $tmp -Recurse -Force',
-    `Write-Host "installed: $dest\\${target}.exe - open a NEW terminal for the PATH change"`,
+    `Write-Host "installed: $dest\\${target}.exe. Open a new PowerShell window. If you use ${target} from VS Code or an MCP client, fully quit and reopen that app."`,
     '}',
   ].join('\n');
+}
+
+/** Where the Windows line puts a binary, and so the folder its PATH entry names. */
+const WINDOWS_FOLDER = "$dest = Join-Path $env:LOCALAPPDATA 'Programs\\creds'";
+
+/** What the copy command calls the line below. Not "Undo": the folder also holds `creds-mcp`, and the entry may have been there before. */
+export const REMOVE_FROM_PATH_TITLE = 'Remove the creds folder from your user PATH';
+
+/**
+ * The twin of the PATH half of the Windows line: takes that one folder off the user PATH and deletes no file. A pasted line
+ * remembers nothing, so it cannot know whether it was the one that added the entry.
+ */
+export function powershellRemoveFromPath(): string {
+  return [
+    '& {',
+    "$ErrorActionPreference = 'Stop'",
+    WINDOWS_FOLDER,
+    `$edited = ${userPathEdit('remove', '$dest')}`,
+    "if ($edited -eq 'removed') { Write-Host ('Removed from your user PATH: ' + $dest + '. No file was deleted. Open a new PowerShell window. If you use creds from VS Code or an MCP client, fully quit and reopen that app.') }",
+    "else { Write-Host ('Not on your user PATH: ' + $dest + '. Nothing was changed.') }",
+    '}',
+  ].join('\n');
+}
+
+/** The machines as the copy command lists them for one binary: a Windows choice says that its line also edits the user PATH. */
+export function machinePicks<T extends { readonly description: string; readonly machine: Machine }>(
+  target: InstallTarget,
+  machines: readonly T[],
+): T[] {
+  const windows = `Install ${target} and add it to your user PATH (PowerShell)`;
+  return machines.map((one) => (one.machine.os === 'windows' ? { ...one, description: windows } : one));
 }
 
 /**

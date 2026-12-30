@@ -162,6 +162,10 @@ Piping a script into `sh` is worth being deliberate about, on a tool about crede
 [install.sh](install.sh) is short enough to read in a minute and does exactly what is written above —
 download it and look before you run it on anything you care about.
 
+On Windows, *Copy install command for another machine…* copies a PowerShell command instead. It puts `creds.exe` in
+`%LOCALAPPDATA%\Programs\creds` and appends that folder to your user PATH; the rest of the value stays as it is stored.
+*Remove the creds folder from your user PATH*, a choice of the same menu item, copies the command that takes it off again.
+
 **What it does NOT install is a credential.** `creds` holds none and can obtain none: it relays a
 request to the VS Code window that minted the grant token, that window performs the action, and only
 the output comes back.

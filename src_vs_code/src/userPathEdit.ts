@@ -1,0 +1,72 @@
+/**
+ * The one editor of the Windows user PATH: the PowerShell that adds one folder to it, or takes one out (#159). The copied install
+ * line and the copied remove line are built on it.
+ *
+ * <p><b>The value is read and written as it is stored.</b> `[Environment]::GetEnvironmentVariable` answers it with every
+ * `%VAR%` already expanded, and writing that back fixes the expansion for good. So the registry value is read unexpanded and
+ * written with the kind it had: a `REG_SZ` stays one, or a literal `%…%` in it would start to be expanded. A missing value is
+ * created as `REG_EXPAND_SZ`, the kind Windows makes it.</p>
+ *
+ * <p><b>Whole entries, never a substring</b>: `…\creds-old` is not `…\creds`. Case, a trailing `\` and quotes around an entry
+ * do not make another folder; `%VAR%` is expanded for the comparison only where Windows would expand it.</p>
+ *
+ * <p><b>One statement, `& { … }`</b>, for the reason `installCommand.ts` gives (#526): pasted line by line, a read that failed
+ * would be followed by the write. No double quote appears in it, so it also survives being handed to `powershell.exe -Command`.</p>
+ *
+ * <p>Pure text. The block answers one word: `added` or `present`; `removed` or `absent`.</p>
+ */
+
+export type PathEdit = 'add' | 'remove';
+
+/**
+ * Tell the running programs that the user environment changed, so that one started from Explorer afterwards gets the new PATH.
+ * Removing a variable that does not exist changes nothing, and .NET sends `WM_SETTINGCHANGE` after it; `[NullString]` because
+ * PowerShell turns `$null` into an empty string here, which newer .NET stores as an empty variable.
+ */
+const BROADCAST = "[Environment]::SetEnvironmentVariable(('creds-path-' + [guid]::NewGuid().ToString('N')), [NullString]::Value, 'User')";
+
+/** The branch of one edit, after `$others` (the entries naming another folder) is known. */
+const BRANCHES: Readonly<Record<PathEdit, readonly string[]>> = {
+  add: [
+    "if ($others.Count -lt $entries.Count) { 'present' } else {",
+    "$new = if ($path.EndsWith(';')) { $path + $folder + ';' } elseif ($path) { $path + ';' + $folder } else { $folder }",
+    "$key.SetValue('Path', $new, $kind)",
+    BROADCAST,
+    "'added' }",
+  ],
+  remove: [
+    "if ($others.Count -eq $entries.Count) { 'absent' } else {",
+    "$key.SetValue('Path', ($others -join ';'), $kind)",
+    BROADCAST,
+    "'removed' }",
+  ],
+};
+
+/**
+ * The block for one edit. `folder` is a PowerShell EXPRESSION, not a path: a variable of the script around it, or a path the
+ * caller has quoted.
+ */
+export function userPathEdit(edit: PathEdit, folder: string): string {
+  return [
+    '& {',
+    "$ErrorActionPreference = 'Stop'",
+    `$folder = ${folder}`,
+    "if (-not $folder -or $folder.Contains(';')) { throw 'That folder cannot be a PATH entry. Your user PATH was not changed.' }",
+    "$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')",
+    '$kind = [Microsoft.Win32.RegistryValueKind]::ExpandString',
+    "if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }",
+    "if (@('String', 'ExpandString') -notcontains [string]$kind) { throw 'Your user PATH is not a text value. It was not changed.' }",
+    "$path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')",
+    '$name = {',
+    'param($entry)',
+    '$text = $entry.Trim().Trim([char]34)',
+    "if ([string]$kind -eq 'ExpandString') { $text = [Environment]::ExpandEnvironmentVariables($text) }",
+    '$text.TrimEnd([char]92)',
+    '}',
+    '$wanted = & $name $folder',
+    "$entries = @($path -split ';')",
+    '$others = @($entries | Where-Object { (& $name $_) -ne $wanted })',
+    ...BRANCHES[edit],
+    '}',
+  ].join('\n');
+}
