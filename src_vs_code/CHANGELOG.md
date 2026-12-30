@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.32.0] — 2026-12-30 — Security — a SQL Server connection string is shown to an agent without its password; Added — a Settings page; Fixed — a woven seed phrase gives nothing away by its spelling; the copied Windows command keeps your user PATH
 
-If an entry with a `Server=…;Password=…` connection string was visible to agents, change its password: earlier versions showed it to them.
+Two things to do after this update:
+
+- If an entry with a `Server=…;Password=…` connection string was visible to agents, change its password: earlier versions showed it to them.
+- A woven seed phrase saved earlier may be worth entering again. The section on #524 below says which ones.
 
 ### Security — a SQL Server connection string is shown to an agent without its password
 
