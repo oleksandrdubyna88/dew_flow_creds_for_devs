@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Not on in this release — a Remote Bridge of the new flow stays open through one failed read, and a query goes to the address its question named
+
+The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What changes for a later release that turns it on:
+
+- **A bridge no longer closes because its lock file could not be read once**, for example while a scanner held it. It closes when another
+  window took the bridge over, or when the lock could not be refreshed for so long that another window may take it (#520).
+- **A database query goes only to the address the question named.** If the entry was edited while the question was open, the query is
+  refused, and nothing is sent.
+- **MongoDB says that it cannot be queried through a bridge yet**, in the log and in the list where you pick what a bridge may reach.
+
 ## [1.32.0] — 2026-12-30 — Security — a SQL Server connection string is shown to an agent without its password; Added — a Settings page; Fixed — a woven seed phrase gives nothing away by its spelling; the copied Windows command keeps your user PATH
 
 Two things to do after this update:
