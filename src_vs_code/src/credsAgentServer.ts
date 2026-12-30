@@ -537,7 +537,7 @@ export class CredsAgentServer implements vscode.Disposable {
     // every twelve hours" quietly becomes "once, ever".
     const asked = this.grants.get(grant.secret)?.status !== 'allowed';
     const target = bridgedTargetFor(useAction, grant);
-    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), target: target.read, wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
+    const question = { grant, action, verb: useAction.verb, summary, caller: who.caller, via: who.via, followUp: () => asksAfter(useAction, grant), coverage: coverageOf(grant.scope, remembers === true), site: bridgedSiteFor(useAction, grant), target, wider: offerImages(this.hooks.imageGrants, { via: who.via, action, grant, body, rungs }) };
     const consent = await this.gate.consent(question, who.signal);
     if (consent !== 'allowed') {
       this.notAllowed(res, consent, { grant, action, summary }, who);

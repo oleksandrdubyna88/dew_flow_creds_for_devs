@@ -204,9 +204,9 @@ const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
     "has a certificate that its client cannot be held to. A server with a private CA must send that CA's certificate together with its own, and the certificate of a SQL Server needs a plain host name. For a public certificate, store the name it is made out to as the host of the entry.",
 };
 
-/** The entry was edited while its dialog stood. `shown` is the address the dialog named. */
+/** The entry was edited since its dialog was shown. `shown` is the address the dialog named. */
 export function addressChanged(place: RoadPlace, shown: string): string {
-  return `${placeWords(place)} is not the one the question named (${shown}): the entry was changed while the question was open. ${NOTHING_SENT} Ask again.`;
+  return `${placeWords(place)} is not the one the question named (${shown}): the entry was changed since. ${NOTHING_SENT} Ask again.`;
 }
 
 /** Why the server at the end of the tunnel was not accepted. */

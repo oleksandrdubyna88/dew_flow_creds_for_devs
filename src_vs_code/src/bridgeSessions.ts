@@ -60,19 +60,17 @@ interface Owned {
 
 /**
  * One beat: whether the lock is still ours, or `undefined` when it could not be read: one failed read is no lost lock (#520). It is given up when the
- * next beat would come after the lock was last known to be ours for so long that another window may take it.
+ * last refresh will be so old at the next beat that another window may take it.
  */
 function beating({ lock, held, now }: Owned): () => Promise<boolean | undefined> {
-  let known = now();
+  let refreshed = now();
   return async () => {
     const asked = now();
     try {
-      await lock.beat(held).catch(() => undefined);
-      const still = await lock.holds(held);
-      known = asked;
-      return still;
+      refreshed = (await lock.beat(held).catch(() => false)) ? asked : refreshed;
+      return await lock.holds(held);
     } catch {
-      return now() - known < LOCK_TTL_MS - HEARTBEAT_MS ? undefined : false;
+      return now() - refreshed < LOCK_TTL_MS - HEARTBEAT_MS ? undefined : false;
     }
   };
 }

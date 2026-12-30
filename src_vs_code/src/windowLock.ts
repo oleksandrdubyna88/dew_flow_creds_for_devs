@@ -127,11 +127,13 @@ export class WindowLock {
     return raw !== undefined && parseHolder(raw)?.id === held.id;
   }
 
-  /** Refresh our timestamp — and only ours. A broken holder must not resurrect its own claim. */
-  async beat(held: Holding): Promise<void> {
-    if (await this.isOurs(held)) {
+  /** Refresh our timestamp — and only ours. A broken holder must not resurrect its own claim. Whether it was refreshed. */
+  async beat(held: Holding): Promise<boolean> {
+    const ours = await this.isOurs(held);
+    if (ours) {
       await this.write(held.id);
     }
+    return ours;
   }
 
   /**

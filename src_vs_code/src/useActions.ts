@@ -52,10 +52,11 @@ export function bridgedSiteFor(action: Pick<UseAction, 'bridgedSite'>, target: C
   return targetBridge(target) === undefined ? undefined : action.bridgedSite?.(target);
 }
 
-/** The address a bridged dialog names: `read` for the dialog, and `shown`, what it answered, for the run (`UseActionContext.address`). */
+/** The address a bridged dialog names: `read` for the dialog, which says with `named` what it showed, and `shown` for the run (`UseActionContext.address`). */
 export interface NamedTarget {
   /** Absent off a bridge and for an action that names no address: the dialog then waits for nothing. */
   readonly read?: () => Promise<string | undefined>;
+  named(address: string | undefined): void;
   shown(): string | undefined;
 }
 
@@ -63,7 +64,7 @@ export interface NamedTarget {
 export function bridgedTargetFor(action: Pick<UseAction, 'bridgedTarget'>, target: CallTarget): NamedTarget {
   const read = targetBridge(target) === undefined ? undefined : action.bridgedTarget;
   let shown: string | undefined;
-  return { read: read && (async () => (shown = await read(target))), shown: () => shown };
+  return { read: read && (() => read(target)), named: (address) => void (shown = address), shown: () => shown };
 }
 
 /** Where in the vault the grant points; the live entity is re-read per call. */
