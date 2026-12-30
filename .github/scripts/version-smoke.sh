@@ -17,7 +17,8 @@
 # What it asserts:
 #   mcp — the FIRST line of `--version` equals `creds-mcp <X.Y.Z>`. Inside WSL a second line names the Windows
 #         half the bridge would start; it is not judged here, because no release runner is WSL.
-#   cli — `creds` has no `--version` verb; it says its version in the start line of a serving verb's log. So
+#   cli — the whole of `--version` equals `creds <X.Y.Z>`, one line; for 0.0.0, what a run that is not a tag
+#         stamps, the line ends ` (not a release build)`. The serving verb's log says the version too:
 #         `relay-pipe` runs with no agent announced (it ends at once with `noAgentAnnounced`), and its log's start
 #         line must hold `started: relay-pipe, version <X.Y.Z>, ` — the trailing comma stops `0.4.1` from
 #         matching `0.4.10`.
@@ -66,6 +67,17 @@ case "$kind" in
     echo "version smoke passed: $binary --version prints '$first'"
     ;;
   cli)
+    code=0
+    out="$("${guard[@]}" "$binary" --version)" || code=$?
+    if ended_by_guard "$code"; then echo "--version did not end within $seconds s"; exit 1; fi
+    [[ "$code" -eq 0 ]] || { echo "--version exited $code; it printed:"; printf '%s\n' "$out"; exit 1; }
+    expected="creds $version"
+    [[ "$version" != 0.0.0 ]] || expected="$expected (not a release build)"
+    if [[ "${out%$'\r'}" != "$expected" ]]; then
+      echo "--version printed '$out', expected exactly '$expected'"
+      exit 1
+    fi
+    echo "version smoke passed: $binary --version prints '$expected'"
     # A log root (the fourth argument, or RUNNER_TEMP in CI) is the caller's: the leaf stays in it. With neither, a person
     # is running it: the scratch is an owned folder of owned.sh, removed on every exit; `owned.sh` is read on this branch
     # only, so the release jobs gain no dependency. A person who wants the log after a failed run passes a root.

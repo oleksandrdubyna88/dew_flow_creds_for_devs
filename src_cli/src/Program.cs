@@ -23,13 +23,19 @@ internal static class Program
     /// What the consent modal calls this binary.
     /// </summary>
     /// <remarks>
-    /// Not <c>creds CLI &lt;version&gt;</c>: the binary is not version-stamped at publish and has no
-    /// <c>--version</c>, so any version printed here would read <c>1.0.0</c> on every release, which
-    /// is worse than none. A shell Claude Code spawned inherits its session id, so a call from an
+    /// No version in the label: <c>creds --version</c> answers that, from the number <c>release.yml</c>
+    /// stamps at publish (<see cref="VersionLine"/>). A shell Claude Code spawned inherits its session id, so a call from an
     /// agent's terminal reads <c>creds CLI · session … · in …</c> and one from a person's own
     /// terminal reads <c>creds CLI · in …</c> — never "An agent".
     /// </remarks>
     internal const string CliAgent = "creds CLI";
+
+    /// <summary>
+    /// What <c>creds --version</c> prints, in <c>creds-mcp</c>'s form. <c>0.0.0</c> is the project's own
+    /// version (CredsCli.csproj) and what a run that is not a tag stamps: no release carries it.
+    /// </summary>
+    private static string VersionLine =>
+        AgentRelay.Version == "0.0.0" ? "creds 0.0.0 (not a release build)" : $"creds {AgentRelay.Version}";
 
     /// <summary>One diagnostic line on stderr, in the form the broker client's own notes use (<see cref="StderrNote"/>).</summary>
     private static void Note(string message) => StderrNote.Write(message);
@@ -73,7 +79,8 @@ internal static class Program
         // bridge, and handing it to Windows would start a listener in the wrong kernel.
         // `config` is the other exception, for a different reason: relayed as typed, its key would sit
         // in two command lines. ConfigRelay reads the key on this side and hands it over on stdin.
-        var staysHere = args.Length > 0 && args[0] == "relay";
+        // `--version` too: the question is which build THIS file is, and creds.exe would answer for itself.
+        var staysHere = args.Length > 0 && args[0] is "relay" or "--version";
         var isConfig = args.Length > 0 && args[0] == "config";
         if (isConfig && WslInterop.ShouldRelayHere())
         {
@@ -95,6 +102,10 @@ internal static class Program
         {
             case Request.Help help:
                 Console.Out.WriteLine(help.Text);
+                return 0;
+
+            case Request.Version:
+                Console.Out.WriteLine(VersionLine);
                 return 0;
 
             case Request.Failed failed:
