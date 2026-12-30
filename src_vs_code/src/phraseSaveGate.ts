@@ -2,7 +2,7 @@ import { secondModeOf } from './secondModeMarkup';
 import { PaymentFields, pickPaymentFields } from './paymentFields';
 import { PhraseLayout, layoutRefusal, layoutsFor, phraseColumns, phraseRefusal } from './phraseLayout';
 import { ShuffleCode, isShuffleCode, SHUFFLE_CODES, shuffleTokens } from './shuffle';
-import { WordlistId, isWordlistId, wordsOf } from './wordlists';
+import { WordlistId, checksumHolds, hasChecksum, indexOf, isWordlistId, wordlistLabel, wordsOf } from './wordlists';
 import { Random } from './decoyDigits';
 import { generateDecoyPhrase } from './decoyPhrase';
 
@@ -76,6 +76,37 @@ export function phraseRefusalFor(input: PhraseInput): string {
   const pair = phraseRefusal(input.words, input.ownWords ? input.second : input.words);
   return pair !== '' ? pair : layoutCheck(input);
 }
+
+/**
+ * What does not check out in what the person TYPED, as a paragraph — or `''` when there is nothing to say.
+ *
+ * <p>Asked about and never refused: this form also holds passphrases and word lists of one's own, so a length
+ * the list checksums nothing at says nothing, whatever the words are. The person's own second column is checked
+ * as well — it can be a second real key, and its original is lost the same way. A generated decoy is not typed
+ * and is not checked.</p>
+ *
+ * <p>Never a word, a position or a count: this sentence is on screen, where the phrase must not be.</p>
+ */
+export function phraseDoubt(input: PhraseInput): string {
+  const doubts = [
+    columnDoubt('the phrase', input.words, input.listFirst),
+    input.ownWords ? columnDoubt('the second column', input.second, input.listSecond) : '',
+  ].filter((doubt) => doubt !== '');
+  return doubts.length === 0 ? '' : `${doubts.join(' ')} ${DOUBT_ADVICE}`;
+}
+
+function columnDoubt(name: string, words: readonly string[], list: WordlistId): string {
+  if (!hasChecksum(list, words.length) || checksumHolds(words, list)) {
+    return '';
+  }
+  const unknown = words.some((word) => indexOf(word, list) < 0) ? ' At least one of its words is not in that list.' : '';
+  return `The checksum of ${name} does not hold for ${wordlistLabel(list)}.${unknown}`;
+}
+
+const DOUBT_ADVICE =
+  'Check what you typed and the chosen wordlist now: once woven there is no original to compare against, so a mistake '
+  + 'cannot be found later. Cancel keeps everything you typed in the form. For words of your own, rather than a wallet’s '
+  + 'seed, this is expected.';
 
 /** A layout the count cannot carry — the arithmetic the form already removes from the list. */
 function layoutCheck(input: PhraseInput): string {
