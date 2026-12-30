@@ -14,6 +14,8 @@ installed `creds` offers **Add creds to PATH**. Nothing is added without that cl
 - The program moves to one stable folder: `%LOCALAPPDATA%\Programs\creds` on Windows, `~/.local/bin` elsewhere. On Windows
   that folder is appended to your user PATH, and the rest of the value stays as it is stored. New terminals of the window
   find it at once; for VS Code itself and its MCP clients, quit VS Code fully and open it again.
+- **The old full path stops working.** If you pasted the path that Install copied into a script or a setting, put the new one
+  there: the message after the move has **Copy the path**.
 - On Linux and macOS no profile is edited. When your shell does not find `creds`, the line to add is shown.
 - A `creds` already in that folder is left alone until you choose **Replace it** or **Take it over**. Updates happen there.
 - WSL distributions you set up are pointed at the new place, and a running agent relay is restarted. The old copy stays

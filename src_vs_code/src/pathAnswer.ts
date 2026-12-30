@@ -22,7 +22,7 @@ function sameFile(left: string, right: string, platform: NodeJS.Platform): boole
   return platform === 'win32' ? path.win32.normalize(left).toLowerCase() === path.win32.normalize(right).toLowerCase() : left === right;
 }
 
-const RESTART = 'Open a new terminal to use it. For VS Code itself and its MCP clients, quit VS Code fully and open it again.';
+const RESTART = 'If a script or a setting names the old full path, put the new one there. Open a new terminal to use creds by name. For VS Code itself and its MCP clients, quit VS Code fully and open it again.';
 
 /** Windows: the move is done and the entry is on the user `PATH`, added now or there already. */
 export function windowsMovedText(folder: string, added: boolean, answer: PathAnswer): string {
