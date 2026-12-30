@@ -32,8 +32,10 @@ async function showCertificate(notice: CertificateNotice, log: DbRoadPersonDeps[
     notice.trust();
     return true;
   } catch (error) {
-    log(`the new certificate of a database could not be remembered: ${describeError(error)}`);
-    return false;
+    const failure = `The new certificate of a database could not be remembered: ${describeError(error)}`;
+    log(failure);
+    void vscode.window.showErrorMessage(failure);
+    return true; // the person did act: the next refusal asks again at once
   }
 }
 

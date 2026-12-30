@@ -91,7 +91,7 @@ if (require.main === module) {
   harnessScope.run(async (scope) => {
     const why = await whyNotHere();
     if (why !== undefined) {
-      console.log(`skip  the road rig: ${why}`);
+      console.log(`SKIP — the road rig: ${why}`);
       return 0;
     }
     return measured(scope);

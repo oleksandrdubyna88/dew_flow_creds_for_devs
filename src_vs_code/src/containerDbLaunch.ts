@@ -79,7 +79,7 @@ interface MysqlServer {
 }
 
 /** `mysql` has no address apart from the name, so the name must resolve to the tunnel; an IP address is never looked up. */
-const canMean127 = (name: string): boolean => name === LOOPBACK || (isIP(name) === 0 && !name.startsWith('_'));
+export const canMean127 = (name: string): boolean => name === LOOPBACK || (isIP(name) === 0 && !name.startsWith('_'));
 
 function mysqlVerified(name: string | undefined, ca: string): MysqlServer {
   return name !== undefined && canMean127(name)

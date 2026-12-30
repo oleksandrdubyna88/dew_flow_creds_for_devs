@@ -31,7 +31,11 @@ What a later release turns on, for a VS Code on **Windows**:
 - **A SQL Server with no configured certificate makes a new one at each restart**, so it needs that click after each restart. To stop this, give it a
   permanent certificate: on Linux with `mssql-conf set network.tlscert` and `network.tlskey`, on Windows in SQL Server Configuration Manager
   (the *Certificate* tab of the properties of *Protocols*).
-- **A private CA.** The database must send the certificate of its CA together with its own.
+- **A private CA.** The database must send the certificate of its CA together with its own, and its own must hold a name. Known limit: another
+  certificate of the same CA for the same name is accepted in its place.
+- **What the checkbox does not lift.** An entry that asks for a checked certificate (`verify-ca`, `verify-full`, `VERIFY_CA`, `VERIFY_IDENTITY`) still
+  needs one. A database with no TLS is refused if the entry asks for TLS or a certificate of it is remembered; a PostgreSQL with no TLS must
+  sign users in by SCRAM.
 - **Known limits of MySQL and MariaDB.** Without TLS, a MySQL 8 user can be refused with "Access denied" until that user has logged in once after the
   server's start; a `sha256_password` user is always refused there. MariaDB users of the `ed25519` and `parsec` plugins cannot log in. A public
   certificate for an IP address cannot be used. MySQL can block the bridge's server after about 100 refused queries in a row (`max_connect_errors`);

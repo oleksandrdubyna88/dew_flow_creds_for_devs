@@ -1,5 +1,6 @@
 import { X509Certificate, createHash } from 'node:crypto';
 import { isIP } from 'node:net';
+import { canMean127 } from './containerDbLaunch';
 import { type DbTlsRefusal, type DbTlsSeen, type DbTlsVerdict, type JudgedTls, PUBLIC_MARK } from './bridgedDbRoad';
 import type { DbType } from './types';
 
@@ -57,7 +58,7 @@ function judgeOther(input: DbTlsInput, seen: SeenTls): DbTlsVerdict {
   if (input.entryTls === 'ca') {
     return refused('entry-asks-for-ca');
   }
-  const tls = heldTo(input.host, seen);
+  const tls = heldTo(input, seen);
   if (tls === undefined) {
     return refused('cannot-be-held');
   }
@@ -73,17 +74,29 @@ function againstRemembered({ remembered, acceptsSelfSigned }: DbTlsInput, own: B
   return acceptsSelfSigned ? { ok: true, tls, remember: shown } : refused('not-accepted-by-setting');
 }
 
+/** `mysql` checks a name only if it can be made to mean the tunnel. */
+function nameForClient(dbType: DbType, name: string | undefined): string | undefined {
+  return dbType === 'mysql' && name !== undefined && !canMean127(name) ? undefined : name;
+}
+
 /** `undefined`: a client's own connection could not be held to this server. */
-function heldTo(host: string, seen: SeenTls): JudgedTls | undefined {
+function heldTo({ host, dbType }: DbTlsInput, seen: SeenTls): JudgedTls | undefined {
   const certificates = seen.chain.map((der) => new X509Certificate(der));
-  const name = nameOf(certificates[0], host);
-  return seen.publicCa === 'other-name' ? publicFor(name) : anchored(anchorOf(certificates), name);
+  const name = nameForClient(dbType, nameOf(certificates[0], host));
+  return seen.publicCa === 'other-name' ? publicFor(name) : anchored(certificates[0], anchorOf(certificates), name);
 }
 
 const publicFor = (name: string | undefined): JudgedTls | undefined => (name === undefined ? undefined : { kind: 'public', name });
 
-const anchored = (anchor: X509Certificate | undefined, name: string | undefined): JudgedTls | undefined =>
-  anchor === undefined ? undefined : { kind: 'anchor', pem: anchor.toString(), ...(name === undefined ? {} : { name }) };
+const anchorNamed = (anchor: X509Certificate | undefined, name: string): JudgedTls | undefined => anchor && { kind: 'anchor', pem: anchor.toString(), name };
+
+/** The query goes over a second connection. Without a name to check there, a CA would let in every certificate it signed, so then only the server's own will do. */
+function anchored(own: X509Certificate, anchor: X509Certificate | undefined, name: string | undefined): JudgedTls | undefined {
+  if (name === undefined) {
+    return anchor?.fingerprint256 === own.fingerprint256 ? { kind: 'anchor', pem: own.toString() } : undefined;
+  }
+  return anchorNamed(anchor, name);
+}
 
 function anchorOf(chain: readonly X509Certificate[]): X509Certificate | undefined {
   const top = chain[chain.length - 1];

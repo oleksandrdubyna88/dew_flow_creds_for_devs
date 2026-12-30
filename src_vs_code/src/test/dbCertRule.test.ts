@@ -95,6 +95,9 @@ test('the client is given as its anchor only a certificate that really signed th
   assert.deepEqual(judge({ seen: showing(w().self), dbType: 'mssql' }), { ok: true, tls: { kind: 'anchor', pem: w().self.cert, name: 'SSL_Self_Signed_Fallback' }, remember: hashOf(w().self) });
 });
 
-test('a wildcard, a name that reads as an option and a leading dot never reach the client as a name', { skip }, () => {
-  assert.deepEqual(judge({ seen: showing(w().oddNames, w().ca) }), { ok: true, tls: { kind: 'anchor', pem: w().ca.cert }, remember: hashOf(w().oddNames) });
+test('with no name the client could check, a CA is no anchor: the second connection would take any certificate it signed', { skip }, () => {
+  // Its names are a wildcard, one that reads as an option and one with a leading dot: none may reach the client.
+  for (const dbType of ['postgres', 'mysql', 'mssql'] as const) {
+    assert.equal(whyNot({ seen: showing(w().oddNames, w().ca), dbType }), 'cannot-be-held', dbType);
+  }
 });

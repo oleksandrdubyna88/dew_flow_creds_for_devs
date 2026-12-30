@@ -90,6 +90,15 @@ function envFileOf(deps: Deps, input: TunnelRun): EnvFile {
   return written;
 }
 
+/** Never throws: a file Windows holds for a moment must not keep the processes and the container alive. A file left over goes with the next sweep. */
+function removeEnvFile(deps: Deps, envFile: EnvFile): void {
+  try {
+    envFile.remove();
+  } catch (error) {
+    deps.note(`the short-lived file with the password of a database query could not be removed: ${describeError(error)}`);
+  }
+}
+
 function refuseGone(deps: Deps, ctx: UseActionContext): void {
   if (deps.signal.aborted || ctx.signal.aborted) {
     throw notStarted();
@@ -122,7 +131,7 @@ function joinedListener(deps: Deps, ctx: UseActionContext, input: TunnelRun, cal
   input.tunnel.stream.on('error', () => undefined);
   listener.stream.pipe(input.tunnel.stream);
   input.tunnel.stream.pipe(listener.stream);
-  listener.stream.once('data', () => call.envFile.remove());
+  listener.stream.once('data', () => removeEnvFile(deps, call.envFile));
   return listener;
 }
 
@@ -163,7 +172,7 @@ async function inContainer(deps: Deps, ctx: UseActionContext, input: TunnelRun, 
     listener = joinedListener(deps, ctx, input, call);
     return await runClient(deps, ctx, input, call, listener);
   } finally {
-    call.envFile.remove();
+    removeEnvFile(deps, call.envFile);
     await Promise.all([listener?.stop(), input.tunnel.close(), removeContainer(deps.note, input.runtime.tool, call.name)]);
   }
 }
@@ -179,7 +188,7 @@ export async function runThroughTunnel(deps: Deps, ctx: UseActionContext, input:
     try {
       return await inEmptyFolder(deps, 'query', (cwd) => inContainer(deps, ctx, input, { name: `creds-db-${windowWord()}`, cwd, envFile }));
     } finally {
-      envFile.remove();
+      removeEnvFile(deps, envFile);
     }
   } finally {
     await input.tunnel.close();
