@@ -1,7 +1,7 @@
 import * as http from 'node:http';
 import * as os from 'node:os';
 import { auditGrantMark, type BridgeContext } from './bridgeContext';
-import { ErrorCode, MAX_REQUEST_BODY_BYTES, UNANSWERED_FAILURE, consentTimedOut, parseBearer, parseJsonObject } from './brokerProtocol';
+import { ErrorCode, MAX_REQUEST_BODY_BYTES, UNANSWERED_FAILURE, consentTimedOut, parseBearer, parseJsonObject, requestTooLong } from './brokerProtocol';
 import { Grant, GrantLimits, GrantLookup } from './grantRegistry';
 import { expiredMessage } from './grantWords';
 import { MCP_SWITCHES } from './mcpSwitches';
@@ -68,8 +68,8 @@ export async function readNamedBody(
   let raw: string;
   try {
     raw = await read(req);
-  } catch {
-    return { ok: false, code: 'payload_too_large', message: 'Request body too large.' };
+  } catch (error) {
+    return { ok: false, code: 'payload_too_large', message: bodyTooLong(error) };
   }
   const body = parseJsonObject(raw);
   return names(body, field)
@@ -305,21 +305,45 @@ export function requestUrl(target: string | undefined): URL {
 
 export const readBody = readBodyUpTo(MAX_REQUEST_BODY_BYTES);
 
-/** The reader of a body of at most `limit` bytes. Every route has {@link readBody}'s limit but the one that carries an image. */
+/**
+ * How much of a body over the limit is read and thrown away before the connection is cut instead. Far over every route's limit,
+ * so that a real caller always reaches its answer, and finite, so that a sender that never stops cannot hold the reader.
+ */
+const MAX_DRAINED_BODY_BYTES = 16 * 1024 * 1024;
+
+/** A body over the limit of its route. */
+class OverLimit extends Error {
+  constructor(readonly limit: number) {
+    super('body too large');
+  }
+}
+
+/** The sentence for a body that a reader refused. */
+export const bodyTooLong = (error: unknown): string => requestTooLong(error instanceof OverLimit ? error.limit : MAX_REQUEST_BODY_BYTES);
+
+/**
+ * The reader of a body of at most `limit` bytes. Every route has {@link readBody}'s limit but the one that carries an image.
+ *
+ * <p>A body over the limit is read to its end and kept nowhere, and only then refused: the answer goes to a caller that has
+ * finished writing. A socket destroyed under it gave the caller a connection reset and no answer at all (#486).</p>
+ */
 export function readBodyUpTo(limit: number): (req: http.IncomingMessage) => Promise<string> {
   return (req) => new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > limit) {
-        reject(new Error('body too large'));
-        req.destroy();
+      if (size <= limit) {
+        chunks.push(chunk);
         return;
       }
-      chunks.push(chunk);
+      chunks = [];
+      if (size > MAX_DRAINED_BODY_BYTES) {
+        reject(new OverLimit(limit));
+        req.destroy();
+      }
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => (size > limit ? reject(new OverLimit(limit)) : resolve(Buffer.concat(chunks).toString('utf8'))));
     req.on('error', reject);
   });
 }

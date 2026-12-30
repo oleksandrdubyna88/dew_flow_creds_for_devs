@@ -70,6 +70,16 @@ public sealed record BrokerContract(
             ?? throw new InvalidOperationException("broker-v1.json is embedded but unreadable.");
     }
 
+    /// <summary>The largest body, in bytes as it is sent, that a window reads. The image upload has its own, larger one.</summary>
+    public int MaxRequestBodyBytes() => Limits["maxRequestBodyBytes"];
+
+    /// <summary>
+    /// What a caller is told when its request is over <paramref name="limit"/> bytes: the window's own words
+    /// (`requestTooLong` in `brokerProtocol.ts`). It carries the limit and no part of the request, which can hold a secret.
+    /// </summary>
+    public static string TooLong(int limit) =>
+        $"The request is too long: a request may hold at most {limit} bytes, counted as it is sent (encoded, so a quote, a new line or a non-English letter takes more than one byte). Nothing was done. Shorten the command or the text, or split the work into several smaller calls.";
+
     /// <summary>The route a verb posts to, or <c>null</c> when this build has no such verb.</summary>
     public string? RouteFor(string verb) => Routes.TryGetValue(verb, out var route) ? route : null;
 
