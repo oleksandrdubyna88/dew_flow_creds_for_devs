@@ -220,6 +220,8 @@ async function finishRun(dirs) {
 
 module.exports = {
   RUN_ID,
+  WINDOWS_PREFIX,
+  windowsRoot,
   REPO,
   WSL_EXE,
   run,
