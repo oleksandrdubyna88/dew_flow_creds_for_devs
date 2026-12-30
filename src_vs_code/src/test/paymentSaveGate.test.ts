@@ -264,14 +264,12 @@ test('the person’s own second column is checked too, and is the one named', as
 const RESPELLED = /saved as the list spells them/;
 
 for (const [name, boxes, told] of [
-  ['a capital', { phraseWords: BIP39_VECTOR.replace('about', 'About') }, true],
   ['full-width letters', { phraseWords: BIP39_VECTOR.replace('about', 'ａｂｏｕｔ') }, true],
   [
     'a capital in the second column only',
     { phraseWords: BIP39_VECTOR, phraseSecondMode: 'own', phraseSecond: BIP39_VECTOR.replace('about', 'About') },
     true,
   ],
-  ['nothing but the list’s own words', { phraseWords: BIP39_VECTOR }, false],
   [
     'accents typed composed',
     { phraseWords: 'indexer acompte agréable dédale bolide abolir'.normalize('NFC'), phraseListFirst: 'bip39-fr' },

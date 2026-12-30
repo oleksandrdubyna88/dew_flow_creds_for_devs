@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A word typed with a capital was stored with it, beside a decoy that was all lower case, so the capitals named your
 words. A word of the chosen wordlist is now stored the way the list spells it, in its own Unicode form. A word that is
 in no list is kept exactly as you typed it, and the dialog says it stands out where it can tell you the word is not in
-the list. When a word is stored differently from how you typed it, the dialog says so before anything is saved.
+the list. Before saving, the dialog warns you if a word of the list will be stored in other letters than you typed,
+such as without its capitals or its full-width lettering. An accent typed composed is the same letter, so it is silent.
 
 A generated decoy is now drawn from the phrase's own wordlist. It was always drawn from the English one, so a Japanese,
 French, Spanish, Monero or other non-English phrase was stored beside English words.

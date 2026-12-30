@@ -25,7 +25,7 @@ import { generateDecoyPhrase } from './decoyPhrase';
 /** The form's phrase boxes, read and typed. A word of its column's list is spelled as that list spells it. */
 export interface PhraseInput {
   readonly words: readonly string[];
-  /** The second column's box. Read only when `ownWords` — a decoy is drawn, not typed. */
+  /** The second column's box. Used only when `ownWords` — a decoy is drawn, not typed. */
   readonly second: readonly string[];
   /** A word that will be stored does not read as it was typed, so the person is told before the save. */
   readonly respelled: boolean;
@@ -130,8 +130,8 @@ const UNKNOWN_WORD =
 
 /** Said when `respelled`: a phrase of one's own made of list words can be case-sensitive, and this is the last chance. */
 export const RESPELLED_NOTE =
-  'Words of the chosen wordlist are saved as the list spells them, not as you typed them (capitals are not kept). If that '
-  + 'matters for a phrase of your own, cancel.';
+  'Words of the chosen wordlist are saved as the list spells them, not as you typed them: capitals become lower case '
+  + 'and full-width letters become ordinary ones. If that matters for a phrase of your own, cancel.';
 
 const DOUBT_ADVICE =
   'Check what you typed and the chosen wordlist now: once woven there is no original to compare against, so a mistake '

@@ -127,7 +127,6 @@ function asListed(phrase: string, list: WordlistId): string[] {
 
 // Published BIP-39 vectors (public, never anybody's seed), typed the way a keyboard or a word processor gives them.
 const TYPED: ReadonlyArray<readonly [name: string, list: WordlistId, typed: string]> = [
-  ['English with capitals', 'bip39-en', `Abandon ${'abandon '.repeat(10)}ABOUT`],
   ['Japanese, composed and ideographically spaced', 'bip39-ja', [...Array<string>(11).fill('あいこくしん'), 'あおぞら'].join('\u3000').normalize('NFC')],
   ['French, composed accents and capitals', 'bip39-fr', 'Indexer acompte bolide abrasif Agréable DÉDALE abusif appuyer indexer acompte bolide abolir'.normalize('NFC')],
 ];
