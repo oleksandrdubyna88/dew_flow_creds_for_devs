@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.32.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.31.1...extension-v1.32.0) (2026-12-30)
+
+
+### Features
+
+* **extension:** database queries through the bridge reach the databases near the server ([#531](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/531)) ([e9781e1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e9781e119622181bf56221d1d5a23ecf6b090ff5))
+
+
+### Bug Fixes
+
+* a woven seed phrase no longer stands out by case, Unicode form or list ([#535](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/535)) ([28a56bb](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/28a56bb444f0b7a808fa28e4dfe36db47f38c542))
+* **extension:** the copied Windows lines edit only their own folder of the user PATH ([#536](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/536)) ([a341824](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/a341824c7433880fca81a9d5af65d9f52a647782))
+* **security:** remove the password from every form of a connection string that is shown ([#537](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/537)) ([3585b05](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/3585b051293437da446d5912b225fec2ca9f47be))
+
 ## [1.31.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.31.0...extension-v1.31.1) (2026-12-30)
 
 

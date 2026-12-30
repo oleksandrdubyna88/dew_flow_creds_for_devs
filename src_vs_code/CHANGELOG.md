@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.32.0] — 2026-12-30 — Security — a SQL Server connection string is shown to an agent without its password; Added — a Settings page; Fixed — a woven seed phrase gives nothing away by its spelling; the copied Windows command keeps your user PATH
+
+Two things to do after this update:
+
+- If an entry with a `Server=…;Password=…` connection string was visible to agents, change its password: earlier versions showed it to them.
+- A woven seed phrase saved earlier may be worth entering again. The section on #524 below says which ones.
+
 ### Security — a SQL Server connection string is shown to an agent without its password
 
 A database entry that you opened to agents is listed with its connection string, and the password is meant to be cut out. That worked
@@ -79,6 +86,19 @@ have added them, if it has accents or is Japanese or Korean, or if its wordlist 
 form generate the decoy. The stored entry cannot be repaired, because the weaving method is kept nowhere. Make a new
 entry from the original phrase and delete the old one.
 
+### Fixed — the copied Windows command no longer rewrites your user PATH
+
+The PowerShell command of *Copy install command for another machine…* read your user PATH with every `%VAR%` already
+expanded and wrote it back, so those entries became fixed text. It also took a folder such as `…\creds-old` for the
+`creds` folder, and then added nothing. It now reads and writes the value as it is stored, compares whole entries, and
+appends only the folder that is missing. Copy the command again if you keep it in a note or a script. (#159)
+
+- **Remove the creds folder from your user PATH** is a new choice of the same menu item. It copies a PowerShell command
+  that takes that one folder off your user PATH and deletes no file.
+- The Windows choices say *Install creds and add it to your user PATH*, and the command ends by saying what to reopen.
+
+## [1.31.1] — 2026-12-30 — Security — the copied Windows install command stops at a checksum mismatch; Fixed — non-ASCII configs on Windows; a mistyped seed phrase is asked about
+
 ### Fixed — a config with non-ASCII text arrives intact on Windows, and the code snippets read it as UTF-8
 
 On Windows `creds` wrote in the console's code page, so a character the page did not have arrived as `?`, with exit code
@@ -111,17 +131,6 @@ looked at: a mistyped word was saved without a word of warning.
 - Your own words in the second column are checked the same way.
 - A length the wordlist has no checksum for is not checked (for BIP-39 anything but 12, 15, 18, 21 and 24 words, for
   Monero anything but 25), so a dropped word is not noticed there. (#492)
-
-### Fixed — the copied Windows command no longer rewrites your user PATH
-
-The PowerShell command of *Copy install command for another machine…* read your user PATH with every `%VAR%` already
-expanded and wrote it back, so those entries became fixed text. It also took a folder such as `…\creds-old` for the
-`creds` folder, and then added nothing. It now reads and writes the value as it is stored, compares whole entries, and
-appends only the folder that is missing. Copy the command again if you keep it in a note or a script. (#159)
-
-- **Remove the creds folder from your user PATH** is a new choice of the same menu item. It copies a PowerShell command
-  that takes that one folder off your user PATH and deletes no file.
-- The Windows choices say *Install creds and add it to your user PATH*, and the command ends by saying what to reopen.
 
 ## [1.31.0] — 2026-12-29 — Added — an agent can put an image on a server; Fixed — creds:// references with two accounts of one email
 
