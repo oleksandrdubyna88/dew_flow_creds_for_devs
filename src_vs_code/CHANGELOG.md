@@ -6,10 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — accepting a recovery share opens the newest invite (#546)
+### Fixed — accepting a recovery share opens the invite your PIN is for (#546)
 
-When a recovery set-up was started again, the invites of both were waiting, and the older one could be opened: the PIN of the new set-up
-then "did not open the share".
+When a recovery set-up was started again, the invites of both were waiting and only the first was tried: the PIN of the other one
+"did not open the share".
 
 ## [1.33.0] — 2026-12-30 — Added — *Add to PATH*: an installed `creds` can be found by name; Fixed — a request that is too long gets an answer
 

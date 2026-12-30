@@ -165,12 +165,6 @@ function isConfigResponse(value: unknown): value is OrgRecoveryConfigResponse {
   );
 }
 
-/** The invite to open: a set-up that was started again leaves the older one beside it, and the PIN the person was told is the newer's. */
-export function newestInvite(invites: readonly EscrowInvite[]): EscrowInvite | undefined {
-  const sentAt = (invite: EscrowInvite): number => (Number.isFinite(invite.createdAt) ? invite.createdAt : 0);
-  return [...invites].sort((a, b) => sentAt(b) - sentAt(a))[0];
-}
-
 // eslint-disable-next-line complexity
 function isInvite(value: unknown): value is EscrowInvite {
   if (typeof value !== 'object' || value === null) {

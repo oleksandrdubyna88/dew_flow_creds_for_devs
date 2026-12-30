@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { EscrowInvite, newestInvite, OrgRecoveryClient } from '../orgRecoveryClient';
+import { OrgRecoveryClient } from '../orgRecoveryClient';
 import { StoredAccount } from '../types';
 
 /**
@@ -115,13 +115,4 @@ test('a 412 on the write-back says the vault moved, so the officer can re-read a
     () => client().writeTargetVault(account, 's1', 'rekeyed', '"stale"'),
     /changed while the quorum/,
   );
-});
-
-test('the newest invite is the one to open, whatever order the server lists them in', () => {
-  const sent = (id: string, createdAt?: number): EscrowInvite => ({ id, createdAt }) as EscrowInvite;
-  const [undated, older, newer] = [sent('undated'), sent('older', 1), sent('newer', 2)];
-
-  assert.equal(newestInvite([older, newer, undated])?.id, 'newer');
-  assert.equal(newestInvite([newer, undated, older])?.id, 'newer');
-  assert.equal(newestInvite([]), undefined);
 });

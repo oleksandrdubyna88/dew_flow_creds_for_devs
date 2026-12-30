@@ -63,3 +63,24 @@ export function openSharePayload(
     return undefined;
   }
 }
+
+/**
+ * The invite this PIN belongs to, and what is in it: the newest that it opens.
+ *
+ * <p>Several can wait at once: a set-up that was started again leaves the older invite beside the new one, and two officers may each
+ * run one. The person was told one PIN and cannot know which invite it is for, so the PIN chooses.</p>
+ */
+export function openWaitingInvite<T extends SealedBlob & { readonly createdAt: number }>(
+  invites: readonly T[],
+  recipientEmail: string,
+  pin: string,
+): { invite: T; payload: SharePayload } | undefined {
+  const sentAt = (invite: T): number => (Number.isFinite(invite.createdAt) ? invite.createdAt : 0);
+  for (const invite of [...invites].sort((x, y) => sentAt(y) - sentAt(x))) {
+    const payload = openSharePayload(invite, recipientEmail, pin);
+    if (payload !== undefined) {
+      return { invite, payload };
+    }
+  }
+  return undefined;
+}

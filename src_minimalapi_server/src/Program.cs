@@ -1152,27 +1152,26 @@ app.MapPost("/api/org-recovery/invites", async (HttpContext ctx, CancellationTok
     }
     // Record what this ceremony IS before relaying anything for it. Without a record, the
     // publish guard below has nothing to ask its question about: "is anybody still pending?"
-    // can only be answered from invites that exist, so a ceremony nobody ever ran had nobody
+    // can only be answered from what was recorded, so a ceremony nobody ever ran had nobody
     // pending and published unopposed.
-    var invite = new EscrowInviteItem
-    {
-        SetupId = request.SetupId,
-        FromEmail = caller.Value.Email, // stamped, never accepted from the body
-        ToEmail = request.ToEmail.Trim().ToLowerInvariant(),
-        ShareIndex = request.ShareIndex,
-        Threshold = request.Threshold,
-        TotalShares = request.TotalShares,
-        CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-        Salt = request.Salt,
-        Iv = request.Iv,
-        Tag = request.Tag,
-        Data = request.Data,
-        KdfN = request.KdfN,
-        KdfR = request.KdfR,
-        KdfP = request.KdfP,
-    };
-    await orgStore.NoteInvitedAsync(invite, ct);
-    await orgStore.AppendInviteAsync(invite, ct);
+    await orgStore.SendInviteAsync(
+        new EscrowInviteItem
+        {
+            SetupId = request.SetupId,
+            FromEmail = caller.Value.Email, // stamped, never accepted from the body
+            ToEmail = request.ToEmail.Trim().ToLowerInvariant(),
+            ShareIndex = request.ShareIndex,
+            Threshold = request.Threshold,
+            TotalShares = request.TotalShares,
+            Salt = request.Salt,
+            Iv = request.Iv,
+            Tag = request.Tag,
+            Data = request.Data,
+            KdfN = request.KdfN,
+            KdfR = request.KdfR,
+            KdfP = request.KdfP,
+        },
+        ct);
     ctx.Response.StatusCode = StatusCodes.Status201Created;
 });
 
@@ -1271,7 +1270,18 @@ app.MapPost("/api/org-recovery/setup", async (HttpContext ctx, CancellationToken
             $"That ceremony invited {ceremony.Invited.Count} of {orgRecovery.OfficerEmails.Count} officers.");
         return;
     }
-    var pending = await orgStore.PendingOfficersAsync(request.SetupId, orgRecovery.OfficerEmails, ct);
+    var pending = await orgStore.PublishSetupAsync(
+        new OrgRecoverySetup
+        {
+            SetupId = request.SetupId,
+            OrgPublicKey = request.OrgPublicKey,
+            OrgPublicKeyFingerprint = FingerprintOf(request.OrgPublicKey),
+            RosterFingerprint = orgRecovery.RosterFingerprint(),
+            PublishedBy = caller.Value.Email,
+            PublishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        },
+        orgRecovery.OfficerEmails,
+        ct);
     if (pending.Count > 0)
     {
         // Publishing before everyone has stored their share would leave a key whose quorum
@@ -1282,17 +1292,6 @@ app.MapPost("/api/org-recovery/setup", async (HttpContext ctx, CancellationToken
             $"{pending.Count} officer(s) have not acknowledged their share yet.");
         return;
     }
-    await orgStore.WriteSetupAsync(
-        new OrgRecoverySetup
-        {
-            SetupId = request.SetupId,
-            OrgPublicKey = request.OrgPublicKey,
-            OrgPublicKeyFingerprint = FingerprintOf(request.OrgPublicKey),
-            RosterFingerprint = orgRecovery.RosterFingerprint(),
-            PublishedBy = caller.Value.Email,
-            PublishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-        },
-        ct);
     log.LogWarning(
         "CORPORATE RECOVERY KEY PUBLISHED by {Officer}, ceremony {SetupId}. Every vault on this "
         + "server will seal its master key to it on the next write.",

@@ -332,6 +332,30 @@ public sealed class OrgRecoverySetupTests
     }
 
     [Fact]
+    public async Task ALateAnswerNeverMakesAnOfficerCountForAShareTheyMayNotHold()
+    {
+        using var owned = DarwinLayout.FreshOwnedScope();
+        var store = new OrgRecoveryStore(owned.Dir("recovery"));
+        EscrowInviteItem InviteOf(string setupId) => new() { SetupId = setupId, FromEmail = Cto, ToEmail = Lead };
+        var (first, second) = (InviteOf(Guid.NewGuid().ToString()), InviteOf(Guid.NewGuid().ToString()));
+        await store.SendInviteAsync(first, Ct);
+        await store.SendInviteAsync(second, Ct);
+        Task<IReadOnlyList<string>> PendingOf(EscrowInviteItem invite) => store.PendingOfficersAsync(invite.SetupId, [Lead], Ct);
+
+        // The sweep deleted the file while the PIN was typed: the share is stored all the same, over the one before.
+        (await store.AcknowledgeInviteAsync(Lead, first.Id, Ct)).Should().BeTrue();
+        await store.PruneInvitesOlderThanAsync(TimeSpan.FromHours(-1), Ct);
+        (await store.AcknowledgeInviteAsync(Lead, second.Id, Ct)).Should().BeTrue();
+        (await PendingOf(first)).Should().Equal(Lead);
+        (await PendingOf(second)).Should().BeEmpty();
+
+        // The answer for the FIRST arrives again, late: which share the vault holds is unknown, so neither counts.
+        (await store.AcknowledgeInviteAsync(Lead, first.Id, Ct)).Should().BeTrue();
+        (await PendingOf(first)).Should().Equal(Lead);
+        (await PendingOf(second)).Should().Equal(Lead);
+    }
+
+    [Fact]
     public async Task OfficersWhoAnswerAtTheSameMomentAllCount_AndARecordOfAnOlderServerCountsNobody()
     {
         using var owned = DarwinLayout.FreshOwnedScope();
@@ -342,8 +366,7 @@ public sealed class OrgRecoverySetupTests
         var invites = officers.Select(to => new EscrowInviteItem { SetupId = setupId, FromEmail = Cto, ToEmail = to }).ToArray();
         foreach (var invite in invites)
         {
-            await store.NoteInvitedAsync(invite, Ct);
-            await store.AppendInviteAsync(invite, Ct);
+            await store.SendInviteAsync(invite, Ct);
         }
 
         await Task.WhenAll(invites.Select(i => Task.Run(() => store.AcknowledgeInviteAsync(i.ToEmail, i.Id, Ct), Ct)));
