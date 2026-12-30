@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.31.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.31.0...extension-v1.31.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* creds writes UTF-8 to pipes and files, and the config snippets read it as UTF-8 ([#532](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/532)) ([de2e162](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/de2e162824e7e83d2baada05b56e85b54eb22085)), closes [#530](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/530)
+* **extension:** a phrase whose checksum does not hold is asked about before it is woven ([#523](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/523)) ([fa3f37c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/fa3f37c15c81747a7f92ee6a3bb57addce66f603))
+* **extension:** the copied Windows install command stops at a checksum mismatch, however it is pasted ([#528](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/528)) ([861a543](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/861a543a813aa3bdbb0747bed5c54091854775f6)), closes [#526](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/526)
+* **extension:** two windows that start together no longer both take one lock ([#510](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/510)) ([65e4b77](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/65e4b776f5d179aae7f3135b6c94044329f5d28c))
+
 ## [1.31.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.30.0...extension-v1.31.0) (2026-12-29)
 
 
