@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.6.1...cli-v0.7.0) (2026-12-30)
+
+
+### Features
+
+* **cli:** creds --version says which build this is ([#527](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/527)) ([f477d9a](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/f477d9a4ebd01759bd3b2020238929b0bd3f9e3a))
+* **cli:** inside WSL, creds finds creds.exe through a pointer file the person owns (E1 of [#159](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/159), [#196](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/196)) ([#449](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/449)) ([91e5570](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/91e55703d388dcfb0ba2e8605f8d7dae238d65f0))
+
+
+### Bug Fixes
+
+* **cli:** the relay removes only a dead socket at its path, never a file ([#525](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/525)) ([547ae21](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/547ae21662ba6d41340d95338a62a2216ddb7901))
+* creds writes UTF-8 to pipes and files, and the config snippets read it as UTF-8 ([#532](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/532)) ([de2e162](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/de2e162824e7e83d2baada05b56e85b54eb22085)), closes [#530](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/530)
+
 ## [0.6.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.6.0...cli-v0.6.1) (2026-12-05)
 
 
