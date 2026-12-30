@@ -82,6 +82,7 @@ function fakeFs(): FakeFs {
       return Promise.resolve();
     },
     readFile: (file) => Promise.resolve(files.get(same(file))),
+    readOrFail: (file) => io.readFile(file),
     remove: (raw) => {
       const dir = same(raw);
       dirs.delete(dir);

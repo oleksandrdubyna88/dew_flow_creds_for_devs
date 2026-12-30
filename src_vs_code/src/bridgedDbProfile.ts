@@ -1,6 +1,6 @@
 import { isIPv6 } from 'node:net';
 import type { DbType } from './types';
-import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Instance, DR6Quoted, KeyDialect, clientNameOf, settingWords } from './bridgedDbSentences';
+import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Instance, DR6Quoted, KeyDialect, TYPE_NOT_SERVED, clientNameOf, settingWords } from './bridgedDbSentences';
 import { cleanHost } from './dbConnString';
 import type { DbVendor } from './bridgedDbClient';
 
@@ -117,7 +117,7 @@ export function profileClientOf(dbType: DbType): DbClient | undefined {
 export function bridgedDbPair(rows: readonly DbProfileRow[], dbType: DbType, platform: DbPlatform): { served: true } | { served: false; sentence: string } {
   const client = profileClientOf(dbType);
   const row = rows.find((candidate) => candidate.client === client && candidate.platform === platform);
-  return row?.served === true ? { served: true } : { served: false, sentence: DR1(clientNameOf(dbType), platform) };
+  return row?.served === true ? { served: true } : { served: false, sentence: client === undefined ? TYPE_NOT_SERVED : DR1(client, platform) };
 }
 
 /* ---------------------------------------------------------------------------------------------------------------

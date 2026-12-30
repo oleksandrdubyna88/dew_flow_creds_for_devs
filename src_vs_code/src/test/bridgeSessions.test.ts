@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { BridgeSessions, windowOwnership, type Ownership } from '../bridgeSessions';
 import type { BridgeConnection } from '../bridgeSession';
+import { HEARTBEAT_MS, nodeLockFs } from '../windowLock';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
@@ -124,4 +126,46 @@ test('F-M7-8: a Close whose stop throws keeps the connection, so a second Close 
   assert.equal(await sessions.close('acct:srv'), true);
   assert.equal(stops, 2, 'the second Close stopped the connection the first could not');
   assert.equal(releases, 1);
+});
+
+/** The real lock on disk under a clock and a read of the test's own; `beat` is one heartbeat, with the time it takes the files to answer. */
+async function beaten(owners: string) {
+  const at = { now: Date.now(), readable: true, lost: 0 };
+  const real = nodeLockFs();
+  const readOrFail = (file: string): Promise<string | undefined> => (at.readable ? real.readOrFail(file) : Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })));
+  mock.timers.enable({ apis: ['setInterval'] });
+  const ownership = await windowOwnership(owners, { ...real, now: () => at.now, readOrFail })('acct:srv', undefined, () => void (at.lost += 1));
+  assert.ok(ownership !== undefined);
+  const beat = async (after = HEARTBEAT_MS): Promise<void> => {
+    at.now += after;
+    mock.timers.tick(HEARTBEAT_MS);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  };
+  return { at, beat, ownership };
+}
+
+test('#520: a beat that cannot read the lock keeps the bridge, until another window may have taken it; a lock that is gone closes it at once', async () => {
+  const owners = path.join(ownedDir(scope, 'unread'), 'bridge-owners');
+  try {
+    const { at, beat, ownership } = await beaten(owners);
+    at.readable = false;
+    await beat();
+    assert.deepEqual([at.lost, ownership.owns()], [0, true], 'one failed read says nothing of whose the lock is');
+    at.readable = true;
+    await beat();
+    at.readable = false;
+    await beat(10_000); // the window stood still for a while
+    assert.equal(at.lost, 0);
+    await beat();
+    assert.deepEqual([at.lost, ownership.owns()], [1, false], 'unread for so long that the next beat may be too late');
+    await ownership.release();
+
+    mock.timers.reset();
+    const second = await beaten(owners);
+    fs.rmSync(path.join(owners, fs.readdirSync(owners)[0]), { recursive: true });
+    await second.beat();
+    assert.deepEqual([second.at.lost, second.ownership.owns()], [1, false]);
+  } finally {
+    mock.timers.reset();
+  }
 });

@@ -67,3 +67,25 @@ test('a read that fails or never ends still asks the person first, and the agent
     }
   }
 });
+
+test('the run is handed the address the dialog named, not the one the entry has by then', async () => {
+  const qw = await queryWorld('mssql', CONNECTION);
+  const addresses = ['named:1', 'edited:2'];
+  let handed: string | undefined;
+  const action: UseAction = {
+    ...(qw.action as UseAction),
+    bridgedTarget: () => Promise.resolve(addresses.shift()),
+    run: (ctx) => {
+      handed = ctx.address;
+      return Promise.resolve({ status: 200, body: {} });
+    },
+  };
+  const ww = await wallWorld({ query: action });
+  try {
+    await send(viaBridge(ww.bridge), QUERY);
+    assert.ok(ww.w.dialogs[0].includes('"named:1"'), ww.w.dialogs[0]);
+    assert.equal(handed, 'named:1');
+  } finally {
+    ww.dispose();
+  }
+});

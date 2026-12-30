@@ -27,6 +27,9 @@ export function systemNameOf(platform: DbPlatform): string {
   return SYSTEM_NAMES[platform] ?? platform;
 }
 
+/** The pair is not served because no client of the type is: the person reads the type's name, not a program's. */
+export const TYPE_NOT_SERVED = 'MongoDB cannot be queried through a Remote Bridge yet. SQL Server, PostgreSQL, MySQL and MariaDB can.';
+
 /** DR1: the pair is not served. */
 export function DR1(client: string, platform: DbPlatform): string {
   return `A Remote Bridge runs a database query only with a client and system whose behaviour was measured. ${client} on ${systemNameOf(platform)} is not among them.`;
@@ -200,6 +203,11 @@ const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
   'cannot-be-held':
     "has a certificate that its client cannot be held to. A server with a private CA must send that CA's certificate together with its own, and the certificate of a SQL Server needs a plain host name. For a public certificate, store the name it is made out to as the host of the entry.",
 };
+
+/** The entry was edited while its dialog stood. `shown` is the address the dialog named. */
+export function addressChanged(place: RoadPlace, shown: string): string {
+  return `${placeWords(place)} is not the one the question named (${shown}): the entry was changed while the question was open. ${NOTHING_SENT} Ask again.`;
+}
 
 /** Why the server at the end of the tunnel was not accepted. */
 export function roadRefusal(why: DbTlsRefusal, place: RoadPlace): string {

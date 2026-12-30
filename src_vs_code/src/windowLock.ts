@@ -57,6 +57,8 @@ export interface LockFs {
   writeNew(file: string, text: string): Promise<void>;
   /** `undefined` when the file is not there — a claim between its `mkdir` and its write. */
   readFile(file: string): Promise<string | undefined>;
+  /** `undefined` ONLY when the file is not there: MUST reject when it could not be read (a scanner holds it, no right to it). */
+  readOrFail(file: string): Promise<string | undefined>;
   remove(dir: string): Promise<void>;
   /** When the directory itself was created; the fallback age when no holder file was written. */
   createdAt(dir: string): Promise<number | undefined>;
@@ -119,9 +121,10 @@ export class WindowLock {
     return this.claim();
   }
 
-  /** Whether the lock still names THIS acquisition: a holder broken after a frozen host learns it here (the Remote Bridge's owner, S2). */
-  holds(held: Holding): Promise<boolean> {
-    return this.isOurs(held);
+  /** Whether the lock still names THIS acquisition: a holder broken after a frozen host learns it here (the Remote Bridge's owner, S2). Rejects when it cannot be read, which says nothing of whose it is (#520). */
+  async holds(held: Holding): Promise<boolean> {
+    const raw = await this.io.readOrFail(this.holderFile);
+    return raw !== undefined && parseHolder(raw)?.id === held.id;
   }
 
   /** Refresh our timestamp — and only ours. A broken holder must not resurrect its own claim. */
@@ -321,10 +324,18 @@ export function nodeLockFs(): LockFs {
     writeFile: (file, text) => fsp.writeFile(file, text, 'utf8'),
     writeNew: (file, text) => fsp.writeFile(file, text, { encoding: 'utf8', flag: 'wx' }),
     readFile: (file) => fsp.readFile(file, 'utf8').then((text) => text as string | undefined, () => undefined),
+    readOrFail: (file) => fsp.readFile(file, 'utf8').then((text) => text as string | undefined, whenMissing),
     remove: (dir) => fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
     createdAt: (dir) => fsp.stat(dir).then((stat) => stat.birthtimeMs || stat.ctimeMs, () => undefined),
     now: () => Date.now(),
   };
+}
+
+function whenMissing(error: unknown): undefined {
+  if ((error as { code?: string } | null)?.code !== 'ENOENT') {
+    throw error;
+  }
+  return undefined;
 }
 
 /** The pauses between the tries of a refused {@link renameWhenFree}: under half a second in all. */

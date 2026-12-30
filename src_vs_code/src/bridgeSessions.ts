@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import { type BoardFs, nodeBoardFs, ownerFolderOf, takeCloseRequest, writeState } from './bridgeBoard';
 import { BridgeSession, type BridgeConnection, type SessionState } from './bridgeSession';
-import { HEARTBEAT_MS, type Holding, type LockFs, WindowLock, nodeLockFs } from './windowLock';
+import { HEARTBEAT_MS, type Holding, LOCK_TTL_MS, type LockFs, WindowLock, nodeLockFs } from './windowLock';
 
 /**
  * The Remote Bridges of this window, one session each (change 11.1, the 72-hour slice, S2), and the rule that ONE window owns a bridge.
@@ -45,7 +45,7 @@ export function windowOwnership(ownersDir: string, io: LockFs = nodeLockFs(), bo
     if (held === undefined) {
       return undefined;
     }
-    return ownedBridge({ lock, held, key, folder, board }, { onCloseRequest, onLost });
+    return ownedBridge({ lock, held, key, folder, board, now: io.now }, { onCloseRequest, onLost });
   };
 }
 
@@ -55,6 +55,26 @@ interface Owned {
   readonly key: string;
   readonly folder: string;
   readonly board: BoardFs;
+  readonly now: () => number;
+}
+
+/**
+ * One beat: whether the lock is still ours, or `undefined` when it could not be read: one failed read is no lost lock (#520). It is given up when the
+ * next beat would come after the lock was last known to be ours for so long that another window may take it.
+ */
+function beating({ lock, held, now }: Owned): () => Promise<boolean | undefined> {
+  let known = now();
+  return async () => {
+    const asked = now();
+    try {
+      await lock.beat(held).catch(() => undefined);
+      const still = await lock.holds(held);
+      known = asked;
+      return still;
+    } catch {
+      return now() - known < LOCK_TTL_MS - HEARTBEAT_MS ? undefined : false;
+    }
+  };
 }
 
 /** The heartbeat of one acquisition, and the {@link Ownership} its session sees. */
@@ -85,11 +105,10 @@ function ownedBridge(owned: Owned, calls: { readonly onCloseRequest?: () => void
     // serve. The restore record stays, because nobody asked for a Close.
     obey(lostNow(was, released) ? calls.onLost : undefined);
   };
+  const stillOurs = beating(owned);
   const beat = setInterval(() => {
-    void lock
-      .beat(held)
-      .then(() => lock.holds(held))
-      .then(onBeat)
+    void stillOurs()
+      .then((still) => (still === undefined ? undefined : onBeat(still)))
       .catch(() => undefined);
   }, HEARTBEAT_MS);
   beat.unref();

@@ -1,3 +1,4 @@
+import { TYPE_NOT_SERVED } from './bridgedDbSentences';
 import type { ErrorCode } from './brokerProtocol';
 
 /**
@@ -66,9 +67,12 @@ export function MACOS_ON_BRIDGE(entityName: string): string {
  */
 export const SERVER_TEXT_AS_WRITTEN = 'When it runs on the server, its stored command or script goes there as written: keep secrets in creds:// references.';
 
-/** The pick row's detail line for an entry of `kind`: the sentence above for a Terminal or script entry, nothing for any other. */
-export function scopePickDetail(kind: string | undefined): string | undefined {
-  return kind === 'terminal' || kind === 'script' ? SERVER_TEXT_AS_WRITTEN : undefined;
+/** The pick row's detail line: the sentence above for a Terminal or script entry, why a database of a type no bridge serves is of no use there, nothing for any other. */
+export function scopePickDetail({ kind, dbType }: { readonly kind?: string; readonly dbType?: string }): string | undefined {
+  if (kind === 'terminal' || kind === 'script') {
+    return SERVER_TEXT_AS_WRITTEN;
+  }
+  return dbType === 'mongodb' ? TYPE_NOT_SERVED : undefined;
 }
 
 const refused = (message: string): BridgedRunSite => ({ kind: 'refused', code: 'denied', message });
