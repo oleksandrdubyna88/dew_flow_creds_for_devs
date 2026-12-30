@@ -9,7 +9,7 @@ const storeWith = (...known: string[]): AliasNodeSource => ({
 });
 
 test('creds ls lists a name only while its entry exists, and the resolver agrees on every name', () => {
-  // The same entity id in two accounts: a look-up in the wrong account would list both.
+  // The same entity id in two accounts: only the name of the account that has it may be listed.
   const map: AliasMap = {
     stage: { accountId: 'a', entityId: 'one', kind: 'ssh' },
     prod: { accountId: 'b', entityId: 'one', kind: 'ssh' },
