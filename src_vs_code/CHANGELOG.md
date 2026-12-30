@@ -12,11 +12,13 @@ A database entry that you opened to agents is listed with its connection string,
 only for strings like `postgresql://user:password@host`. In `Server=…;Password=…` the password stayed, so an agent
 that may see the entry could read it: one on this computer, and one on a server you opened a Remote Bridge to. *Copy the connection string without the password* copied it too.
 
-- The password is now removed from every form: `Server=…;Password=…` and ODBC strings, JDBC, and `?password=…` in an address.
-- Where the end of the password cannot be told for sure, for example `Password=x;rest` or an unescaped `/` in an address, the string is
-  not shown at all, and a PostgreSQL query with such an address is refused: write the character percent-encoded.
-- Put a password with a `;` in quotes. Unquoted, `Password=x;rest=y` reads as two options, and the second one is shown.
-- A PostgreSQL query no longer passes a `?password=…` of the address on psql's command line.
+- The password is now removed from `Server=…;Password=…` and ODBC strings, from JDBC, and from `?password=…` in an address.
+- Where the end of the password cannot be told for sure, for example `Password=x;rest` or a `/` in the password of an address, the string
+  is not shown at all, and a PostgreSQL query with such an address is refused. In an address write such a character percent-encoded.
+- Put a password with a `;` in quotes, or in braces for ODBC. Unquoted, `Password=x;rest=y` reads as two options, and the second one is
+  shown. A raw `&` in a `?password=…` does the same.
+- A PostgreSQL query no longer passes a `?password=…` or `&sslpassword=…` of the address on psql's command line. psql has no other way
+  to take `sslpassword`, so such a query needs a client key without a passphrase.
 
 **What to do:** if an entry with such a string was visible to agents, change its password.
 

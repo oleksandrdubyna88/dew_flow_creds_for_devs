@@ -39,6 +39,10 @@ const SHOWN: ReadonlyArray<readonly [string, string | undefined]> = [
   ['Server=h;Application Name="x;Access Token=hunter2;Other=y"', undefined],
   ['jdbc:mysql://alice:hunter2@db1,bob:hunter2@db2/orders', undefined],
   ['jdbc:oracle:thin:alice/hunter2@db:1521:orders?a=b', undefined],
+  ['jdbc:oracle:thin://alice/hunter2@db:1521/orders', undefined],
+  ['postgres://h/d;v=1?%73ig=hunter2', undefined],
+  ['jdbc:sqlserver://h?a=b&password={x&rest=hunter2}', undefined],
+  ['Password=hunter2', undefined],
 ];
 
 test('a connection string is shown without its password in every dialect, and not at all where the password cannot be told apart', () => {

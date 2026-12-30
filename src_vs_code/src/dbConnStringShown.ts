@@ -11,12 +11,12 @@ export function withoutPassword(connectionString: string): string | undefined {
   const text = connectionString.trim();
   const url = /^([a-z][a-z0-9+.:-]*:\/\/)([\s\S]*)$/i.exec(text);
   const shown = url === null ? pairsShown(text) : urlShown(url[1], url[2]);
-  return shown === undefined || holdsSecret(shown) ? undefined : shown;
+  return !shown || holdsSecret(shown) ? undefined : shown;
 }
 
 /** The names a secret travels under, spelled without spaces, `_` and `-`: `Password`, `Pwd`, `sslpassword`, `AccountKey`, `Access Token`. */
 const SECRET_NAME = /(?:password|passwd|pwd|passphrase|secret|token|accesskey|accountkey|signature)$|^(?:pass|sig|authmechanismproperties)$/;
-const SECRET_LEFT = /(?:pass|password|passwd|pwd|passphrase|secret|token|accesskey|accountkey|signature|authmechanismproperties)=/;
+const SECRET_LEFT = /(?:pass|password|passwd|pwd|passphrase|secret|token|accesskey|accountkey|signature|sig|authmechanismproperties)=/;
 
 const squeezed = (text: string): string => text.replace(/%[0-9a-f]{2}/gi, safeDecode).toLowerCase().replace(/[\s_"'-]/g, '');
 
@@ -28,8 +28,8 @@ const holdsSecret = (shown: string): boolean => SECRET_LEFT.test(squeezed(shown)
 /** Its address has no user info, so an `@` is only ever part of an option (`user=alice@server`). */
 const NO_USER_INFO = /^jdbc:sqlserver:/i;
 
-/** An `@` after an authority with a `:`: the password may go on past the first `/`, `?`, `#` or `;`. */
-const isMaybeCut = (authority: string, tail: string): boolean => authority.includes(':') && tail.includes('@');
+/** An `@` after an authority with a `:`: the password may go on past the first `/`, `?`, `#` or `;`. And one in the path: Oracle's `user/password@host`. */
+const isMaybeCut = (authority: string, tail: string): boolean => (authority.includes(':') ? tail : tail.split(/[?;]/, 1)[0]).includes('@');
 
 /** `scheme://user:password@host/db?name=value`, and JDBC's `scheme://host;name=value`. */
 function urlShown(scheme: string, rest: string): string | undefined {
@@ -50,19 +50,22 @@ function authorityShown(authority: string): string | undefined {
   return info.includes(',') ? undefined : (user === '' ? '' : `${user}@`) + authority.slice(at + 1);
 }
 
-/** A piece with no `=` beside a password may be the rest of one with a raw `&`. */
+/** A piece with no `=`, a quote or a brace beside a password: it may be the rest of one with a raw `&`. */
 function queryShown(query: string): string | undefined {
   const options = query.split('&');
   const kept = options.filter((option) => !isSecret(option.split('=')[0]));
-  const isCut = kept.length < options.length && kept.some((option) => /^[^=]+$/.test(option));
+  const isCut = kept.length < options.length && kept.some((option) => /^[^=]+$|["'{}]/.test(option));
   return isCut ? undefined : kept.join('&');
 }
+
+/** Options of both kinds in one string: what `;` and `?` separate is a guess. */
+const ofOneKind = (kept: string | undefined, other: string): string | undefined => (kept?.includes(other) ? undefined : kept);
 
 function optionsShown(tail: string): string | undefined {
   const [path] = tail.split(/[?;]/, 1);
   const mark = tail.charAt(path.length);
   const options = tail.slice(path.length + 1);
-  const kept = mark === ';' ? pairsShown(options) : queryShown(options);
+  const kept = mark === ';' ? ofOneKind(pairsShown(options), '?') : ofOneKind(queryShown(options), ';');
   return kept === '' ? path : kept && path + mark + kept;
 }
 
