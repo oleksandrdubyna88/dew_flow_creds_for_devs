@@ -414,9 +414,9 @@ jobs:
         run: node --test out/test/bridgedRunWindows.test.js
 
   # WINDOWS WITH WSL 2 (#489): the three harnesses that need a real `wsl.exe`, a real Linux kernel and real Windows processes. A hosted
-  # windows-latest runner has WSL 2 and no distribution, so this job imports one from the same pinned Ubuntu base image
-  # `scripts/wsl-setup-itest.cjs` imports for itself (a newer point release means those lines change together), and installs in it what
-  # `itest:mcp-wsl` and `itest:wsl-relay` name: the .NET SDK (global.json's band), node, python3 and OpenSSH. With CI=true a harness that
+  # windows-latest runner has WSL 2 and no distribution, so this job imports one from a pinned Ubuntu base image (today the one
+  # `scripts/wsl-setup-itest.cjs` imports for itself; nothing needs the two to stay the same) and installs in it what `itest:mcp-wsl`
+  # and `itest:wsl-relay` name: the .NET SDK (global.json's band), node, python3 and OpenSSH. With CI=true a harness that
   # SKIPS is a FAIL (`runAndSweep` in scripts/wslStrays.cjs). One job for the three, so the distribution is made once.
   #
   # A KNOWN DEFECT OF THE HOSTED FLEET (actions/runner-images#14938, open): about 1-2 % of jobs that start WSL 2 freeze, and only the
@@ -473,19 +473,24 @@ jobs:
 
       # The Windows halves, built where the harnesses look for them (Debug output); each harness copies them into a run directory of its own.
       - name: Build the Windows creds and creds-mcp
+        id: build
         run: |
           dotnet build ../src_cli/src/CredsCli.csproj
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build ../src_mcp/src/CredsMcp.csproj
 
-      # A step each, so that the log names the harness that failed and one exit code never hides another.
+      # A step each, so that the log names the harness that failed. Each runs once the build succeeded, whatever the one before it
+      # said: the job is red if any failed, and one run tells about all three.
       - name: Integration test (creds-mcp inside WSL, a window on Windows)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:mcp-wsl
 
       - name: Integration test (SSH agent relay into WSL)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:wsl-relay
 
       - name: Integration test (Set Up in WSL and Remove from WSL)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:wsl-setup
 
   # PS1 (the E1.7 spec §S7.4; parent §7's probe table): what a bridged `sqlcmd` signs in with. A job of its own, so that the receiver it needs (Microsoft's SQL Server container on the
