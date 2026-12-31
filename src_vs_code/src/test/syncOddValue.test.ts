@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { lockSecret } from '../secretEnvelope';
 import { ProfileSnapshot, emptySnapshot } from '../syncMerge';
 import { TreeNode } from '../types';
-import { ACCOUNT, clickVscode, memoryStorage, sinks } from './pinWorld';
+import { ACCOUNT, PIN, clickVscode, memoryStorage, sinks } from './pinWorld';
 import { KEY, envelope, manager, node, world } from './syncWorld';
 
 /** #579: one value of a shape this build cannot read must not stop its account's sync, whichever side holds it. */
@@ -27,7 +28,8 @@ async function synced(local: ProfileSnapshot, remote: ProfileSnapshot): Promise<
 }
 
 test('a damaged value on either computer is carried as it is, and the other entries sync', async () => {
-  for (const damaged of ['{"v":1,"lock":null}', '{"v":1,"lock":{"wrap":{"kind":"pin"},"sealed":null}}']) {
+  const whole = JSON.parse(await lockSecret('pw', ACCOUNT, PIN)) as { lock: object };
+  for (const damaged of ['{"v":1,"lock":null}', JSON.stringify({ v: 1, lock: { ...whole.lock, sealed: null } })]) {
     const odd = holding('odd', damaged);
     const healthy = holding('healthy', 'pw');
     const both = { odd: damaged, healthy: 'pw' };
