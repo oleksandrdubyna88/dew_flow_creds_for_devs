@@ -159,16 +159,17 @@ test('a_redis_that_must_have_tls_is_asked_nothing_in_plain_text', SKIP, async ()
   const remembered = await allowedFirst(await world(FIRST));
   assert.equal((await remembered.ask()).body.exitCode, 0);
   remembered.server.shows = undefined;
-  const entryAsks = await world();
-  entryAsks.stored = `rediss://app:${PASSWORD}@localhost?tls=true`;
-  for (const w of [remembered, entryAsks]) {
+  const [byScheme, byOption] = [await world(), await world()];
+  byScheme.stored = `rediss://app:${PASSWORD}@localhost`;
+  byOption.stored = `redis://app:${PASSWORD}@localhost?tls=true`;
+  for (const w of [remembered, byScheme, byOption]) {
     mock.timers.enable({ apis: ['setTimeout'] });
     const refused = refusedBeforeTheLogin(w);
     await w.server.greeted();
     mock.timers.tick(15_000);
     await refused.finally(() => mock.timers.reset());
   }
-  assert.deepEqual([...remembered.server.plain, ...entryAsks.server.plain], [], 'the server got no plain byte');
+  assert.deepEqual([remembered, byScheme, byOption].flatMap((w) => w.server.plain), [], 'the server got no plain byte');
 });
 
 test('an_answer_without_bounds_ends_the_call_and_the_agent_is_told_that_the_command_may_have_run', async () => {

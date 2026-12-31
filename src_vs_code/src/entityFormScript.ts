@@ -395,6 +395,11 @@ export function formPageScript(
              password: kv['password'] || kv['pwd'] || '' };
   }
 
+  function decodedOr(text) { try { return decodeURIComponent(text); } catch { return text; } }
+  // Decoded, as the query itself reads it: ?%74ls=true asks for TLS too.
+  function demandsTls(redis) {
+    return /^rediss:/i.test(redis) || redis.slice(redis.indexOf('?') + 1).split('&').some((part) => decodedOr(part).toLowerCase() === 'tls=true');
+  }
   function buildConn(type, p) {
     p = { ...p, host: cleanHostValue(p.host || '') };
     if (!p.host && !p.database && !p.user && !p.password) { return ''; }
@@ -407,7 +412,7 @@ export function formPageScript(
       return out.join(';');
     }
     // Redis: a demand for TLS stays, now in the scheme, and a password may stand with no user.
-    const redis = /^(rediss:|redis:.*[?&]tls=true(&|$))/i.test(val('dbConnection').trim()) ? 'rediss' : 'redis';
+    const redis = demandsTls(val('dbConnection').trim()) ? 'rediss' : 'redis';
     const scheme = { postgres: 'postgresql', mongodb: 'mongodb', redis }[type] || 'mysql';
     let s = scheme + '://';
     if (p.user || (type === 'redis' && p.password)) {
@@ -424,6 +429,7 @@ export function formPageScript(
   function dbPartValues() {
     const out = {};
     for (const [part, id] of Object.entries(dbPartIds)) { out[part] = val(id).trim(); }
+    if (val('dbType') === 'redis') { out.password = val(dbPartIds.password); } // a space at its end is part of it
     return out;
   }
   function syncPartsFromString() {

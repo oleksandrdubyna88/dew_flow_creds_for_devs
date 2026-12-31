@@ -123,7 +123,7 @@ function tellHowToAllow({ deps, ctx, bridge, key }: RoadCall, why: DbTlsRefusal)
     person.settingWouldHelp(ctx.entityName);
   } else if (why === 'password-in-plain') {
     const place = { key, entryName: ctx.entityName, serverName: bridge.serverName };
-    person.passwordInPlain({ ...place, allow: () => plain.allow(place) });
+    person.passwordInPlain({ ...place, allow: () => plain.allow(place.key) });
   }
 }
 
@@ -144,11 +144,11 @@ function notAccepted(call: RoadCall, verdict: Extract<DbTlsVerdict, { ok: false 
 }
 
 /** Redis has no login that hides the password. */
-function plainPasswordOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'plainPassword'> {
+function permissionOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'withoutTls'> {
   if (asked.dbType !== 'redis' || connection.password === '') {
     return {};
   }
-  return { plainPassword: deps.road.plain.allowed(key) ? 'allowed' : 'asks' };
+  return { withoutTls: deps.road.plain.allowed(key) ? 'allowed' : 'asks' };
 }
 
 /** What the rule is asked about this server. */
@@ -156,7 +156,7 @@ export function tlsInputOf(call: RoadCall, seen: DbTlsSeen): DbTlsInput {
   const { deps, asked, connection, key } = call;
   return {
     dbType: asked.dbType, seen, host: key.address.host, acceptsSelfSigned: deps.road.person.acceptsSelfSigned(), remembered: rememberedOf(call), entryTls: entryTlsOf(asked.dbType, connection.settings),
-    ...plainPasswordOf(call),
+    ...permissionOf(call),
   };
 }
 

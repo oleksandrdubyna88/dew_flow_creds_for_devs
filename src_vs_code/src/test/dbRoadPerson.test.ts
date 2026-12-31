@@ -61,6 +61,17 @@ test('a click on an old notice trusts the certificate that notice showed, never 
   assert.deepEqual(trusted, ['b', 'd'], 'the first certificate of a Redis');
 });
 
+test('a password goes without TLS only after the click that says so', async () => {
+  for (const [answer, allowed] of [['Not now', 0], [undefined, 0], ['Allow for this database', 1]] as const) {
+    const { person, notices } = personWith();
+    let times = 0;
+    person.passwordInPlain({ key: KEY, entryName: 'cache', serverName: 'build', allow: () => { times += 1; } });
+    notices[0].answer(answer);
+    await settle();
+    assert.equal(times, allowed, String(answer));
+  }
+});
+
 test('an agent that calls again and again cannot flood the person: one open notice, and after a close without a click a pause', async () => {
   const raises: readonly ((person: ReturnType<Module['dbRoadPerson']>) => void)[] = [
     (person) => person.settingWouldHelp('orders'),

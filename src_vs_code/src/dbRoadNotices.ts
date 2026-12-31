@@ -62,9 +62,11 @@ export function settingNotice(entryName: string): string {
 
 export type PlainPasswordNotice = Parameters<DbRoadPerson['passwordInPlain']>[0];
 
-/** Which database it is, in a notice and in the list of Settings. */
-export const plainPlaceText = ({ key, entryName, serverName }: Omit<PlainPasswordNotice, 'allow'>): string =>
-  `"${noticeName(entryName)}" at ${hostPort(key.address)}, as seen from "${noticeName(serverName)}"`;
+const nameOrGone = (name: string | undefined): string => (name === undefined ? 'an entry that is not in the vault now' : `"${noticeName(name)}"`);
+
+/** Which database it is, in the list of Settings. */
+export const plainPlaceText = (entryName: string | undefined, serverName: string | undefined, day: string): string =>
+  `${nameOrGone(entryName)}, as seen from ${nameOrGone(serverName)}, allowed on ${day}`;
 
 export function plainPasswordNotice(notice: Omit<PlainPasswordNotice, 'allow'>): string {
   return (
