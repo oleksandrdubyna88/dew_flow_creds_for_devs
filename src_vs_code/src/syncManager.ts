@@ -566,6 +566,9 @@ export class SyncManager implements vscode.Disposable {
       this.warnMetadataFault(account, interactive); // a manual run shows the cause again, like `warnOnce`
       return { applied: false, pushed: false, stopped: true };
     }
+    if (settled.kind === 'removed') {
+      return { applied: false, pushed: false, stopped: true };
+    }
     if (settled.kind === 'busy') {
       return this.leaveForNext(account, interactive);
     }
@@ -725,15 +728,6 @@ export class SyncManager implements vscode.Disposable {
    * <p>Once per account per session: this repeats every cycle by nature, and a modal every five
    * minutes is how people learn to dismiss modals.</p>
    */
-  /** The account moved under every attempt (#578): quiet in the background, and a person who asked is not told "Already in sync". */
-  private leaveForNext(account: StoredAccount, interactive: boolean): CycleResult {
-    if (interactive) {
-      throw new Error('the vault was being changed while it was synced. Nothing was replaced; run the sync again.');
-    }
-    this.log?.info('sync', `${account.email} was being changed while it was synced; the next cycle does it`);
-    return { applied: false, pushed: false, stopped: true };
-  }
-
   private warnMetadataFault(account: StoredAccount, always: boolean): void {
     if (!always && this.warnedAccounts.has(`meta:${account.accountId}`)) {
       return;
@@ -744,6 +738,15 @@ export class SyncManager implements vscode.Disposable {
         `${this.storage.metadataFault ?? ''} Nothing was written to the sync location — the copy there is intact ` +
         'and is what this machine will restore from once it can be read again.',
     );
+  }
+
+  /** The account moved under every attempt (#578): quiet in the background, and a person who asked is not told "Already in sync". */
+  private leaveForNext(account: StoredAccount, interactive: boolean): CycleResult {
+    if (interactive) {
+      throw new Error('the vault was being changed while it was synced. Nothing was replaced; run the sync again.');
+    }
+    this.log?.info('sync', `${account.email} was being changed while it was synced; the next cycle does it`);
+    return { applied: false, pushed: false, stopped: true };
   }
 
   /** Note that this vault is locked; the cycle reports all of them in ONE message at its end (three popups stacked and hid each other's buttons). `always`: a manual run reports it again. */

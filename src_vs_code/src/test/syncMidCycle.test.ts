@@ -173,12 +173,22 @@ test('what is saved while the apply runs waits for it and stays', async () => {
 
   const cycle = c.sync(THEIRS);
   await begun; // here, outside the cycle's own work, as a command of the person is
-  const saves = [
-    c.a.setPassword(ACCOUNT, 'mine', stored('new')),
-    c.a.addNode(ACCOUNT, entry('added')),
-    c.a.deleteNodeRecursive(ACCOUNT, 'unwanted'),
-  ];
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  const saves: Promise<unknown>[] = [];
+  const run = c.a.writes.run.bind(c.a.writes);
+  for (const save of [
+    (): Promise<unknown> => c.a.setPassword(ACCOUNT, 'mine', stored('new')),
+    (): Promise<unknown> => c.a.addNode(ACCOUNT, entry('added')),
+    (): Promise<unknown> => c.a.deleteNodeRecursive(ACCOUNT, 'unwanted'),
+  ]) {
+    // On to the next once this one waits for the lease — or is through, which is the fault.
+    await new Promise<void>((resolve) => {
+      c.a.writes.run = <T>(work: () => Promise<T>): Promise<T> => {
+        resolve();
+        return run(work);
+      };
+      saves.push(save().finally(resolve));
+    });
+  }
   go();
   await Promise.all([cycle, ...saves]);
 
@@ -197,4 +207,5 @@ test('a restore that lands while a cycle runs stands, and an account removed mea
   await c.sync({ ...THEIRS, nodes: [entry('theirs', { B: 2 })] }, [(): Promise<unknown> => c.a.removeAccount(ACCOUNT)]);
   assert.deepEqual(c.keys().filter((key) => key.includes(ACCOUNT)), []);
   assert.equal(c.w.writes.length, pushes);
+  assert.ok(!c.w.warnings.some((said) => /run the sync again/.test(said)), 'nobody is told to sync an account that is gone');
 });

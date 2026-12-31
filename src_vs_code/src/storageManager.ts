@@ -627,22 +627,22 @@ export class StorageManager implements vscode.Disposable {
    * Delete a node and (for folders) its whole subtree, including every
    * affected entity's secret. Returns the names of removed nodes.
    */
-  deleteNodeRecursive(accountId: string, id: string): Promise<string[]> {
-    return this.writes.run(() => this.deleteSubtree(accountId, id));
-  }
-
-  private async deleteSubtree(accountId: string, id: string): Promise<string[]> {
-    const nodes = this.getNodes(accountId);
-    const removed = subtreeOf(nodes, id);
-    const toDelete = new Set(removed.map((n) => n.id));
+  async deleteNodeRecursive(accountId: string, id: string): Promise<string[]> {
     // THE ORDER IS THE GUARANTEE: tombstone, then node, then secrets — the tombstone is both the
     // sync record and the only durable list of ids that had secrets. See `orphanSweep.ts`.
-    await this.tombstone(accountId, removed);
-    await this.saveNodes(accountId, nodes.filter((n) => !toDelete.has(n.id)));
+    const removed = await this.writes.run(async () => {
+      const nodes = this.getNodes(accountId);
+      const subtree = subtreeOf(nodes, id);
+      const toDelete = new Set(subtree.map((n) => n.id));
+      await this.tombstone(accountId, subtree);
+      await this.saveNodes(accountId, nodes.filter((n) => !toDelete.has(n.id)));
+      await this.bumpHorizonToSeq(accountId);
+      return subtree;
+    });
+    // Outside the lease: a big folder is a thousand keychain calls, and no snapshot reads the values of an entry that is gone.
     for (const n of removed.filter((one) => one.type === 'entity')) {
-      await this.forgetEntitySecrets(accountId, n.id);
+      await this.forgetEntitySecrets(accountId, n.id, () => this.getNode(accountId, n.id) !== undefined);
     }
-    await this.bumpHorizonToSeq(accountId);
     return removed.map((n) => n.name);
   }
 

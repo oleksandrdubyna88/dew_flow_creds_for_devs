@@ -21,13 +21,16 @@ export type Settled =
   | (MergeResult & { readonly kind: 'settled'; readonly losers: readonly ProtectionConflict[]; readonly token: string })
   /** The local tree cannot be read (`StorageManager.metadataFault`). */
   | { readonly kind: 'unreadable' }
-  /** The account moved on every attempt, or is not listed any more. Nothing was applied and nothing may be pushed. */
+  /** The account is not listed any more: there is nothing to sync. */
+  | { readonly kind: 'removed' }
+  /** The account moved on every attempt. Nothing was applied and nothing may be pushed. */
   | { readonly kind: 'busy' };
 
 type CycleStore = Pick<StorageManager, 'applySnapshot' | 'changeToken' | 'getAccounts' | 'getHistory' | 'getSnapshot' | 'metadataFault' | 'recordRevision' | 'writes'>;
 
 const ATTEMPTS = 3;
-const BUSY: Settled = { kind: 'busy' };
+/** One save is several writes, some of them after a sealing: a new attempt at once would meet the next of them. */
+const PAUSE_MS = 200;
 
 export async function settleAccount(storage: CycleStore, accountId: string, remote: ProfileSnapshot): Promise<Settled> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -35,8 +38,9 @@ export async function settleAccount(storage: CycleStore, accountId: string, remo
     if (settled !== undefined) {
       return settled;
     }
+    await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
   }
-  return BUSY;
+  return { kind: 'busy' };
 }
 
 /** One attempt; `undefined` when the account moved under it. */
@@ -63,7 +67,7 @@ async function settleOnce(storage: CycleStore, accountId: string, remote: Profil
   const result = mergeProfiles(local, remote, Date.now());
   return storage.writes.run(async () => {
     if (!storage.getAccounts().some((account) => account.accountId === accountId)) {
-      return BUSY; // removed meanwhile: an apply would bring its data back
+      return { kind: 'removed' }; // an apply would bring its data back
     }
     return storage.changeToken(accountId) === token ? { ...result, kind: 'settled', token, losers: await replace(storage, accountId, local, remote, result) } : undefined;
   });
