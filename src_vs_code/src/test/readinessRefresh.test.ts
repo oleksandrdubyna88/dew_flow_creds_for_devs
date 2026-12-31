@@ -22,6 +22,9 @@ function world(locked: boolean) {
     isLocked: () => w.locked,
     localFacts: async ({ accountId }) => {
       assert.notEqual(accountId, w.broken, 'the keychain does not answer');
+      if (accountId === w.stuck) {
+        await new Promise(() => undefined);
+      }
       return { hasLocation: true, hasStoredPin: true, hasSecurityKey: false };
     },
     row: ({ accountId }, readiness) => void (painted[accountId] = readiness.state),
@@ -32,14 +35,15 @@ function world(locked: boolean) {
   const w = {
     locked,
     shown,
-    /** The account whose keychain read fails from now on. */
+    /** The account whose keychain read fails, and the one whose read never ends, from now on. */
     broken: '',
-    /** Start a repaint that never gets as far as the servers. */
-    failingRepaint: (): Promise<void> => refreshReadinessOf(view(() => assert.fail('the servers were asked'))),
+    stuck: '',
+    /** Start a repaint and do not wait for anything. */
+    start: (askServers = async (): Promise<void> => undefined): Promise<void> => refreshReadinessOf(view(askServers)),
     /** Start a repaint, and wait until it asks the servers. */
     repaint: async (): Promise<{ serversAnswer(): Promise<void> }> => {
       const asked = answers.length;
-      const run = refreshReadinessOf(view(() => new Promise<void>((resolve) => answers.push(resolve))));
+      const run = w.start(() => new Promise<void>((resolve) => answers.push(resolve)));
       while (answers.length === asked) {
         await new Promise((resolve) => setImmediate(resolve));
       }
@@ -70,11 +74,26 @@ for (const [name, before, after] of [
   });
 }
 
-test('a lock is shown on every row also when the keychain fails for one account, and the failure is still told', async () => {
-  const w = world(false);
-  await w.repaint();
+test('a keychain that fails for one account: the others are painted, the servers are still asked, and the failure is told', async () => {
+  const w = world(true);
+  await w.start();
 
-  [w.locked, w.broken] = [true, 'a'];
-  await assert.rejects(w.failingRepaint(), /the keychain does not answer/);
+  [w.locked, w.broken] = [false, 'a'];
+  let asked = false;
+  await assert.rejects(w.start(async () => void (asked = true)), /the keychain does not answer/);
+  assert.deepEqual([w.shown, asked], [{ bar: false, rows: { a: 'locked', b: 'ready' } }, true]);
+});
+
+test('a keychain that never answers for one account holds nobody else up, and a lock is on every row at once', async () => {
+  const w = world(true);
+  await w.start();
+
+  [w.locked, w.stuck] = [false, 'a'];
+  void w.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(w.shown, { bar: false, rows: { a: 'locked', b: 'ready' } });
+
+  w.locked = true;
+  void w.start();
   assert.deepEqual(w.shown, LOCKED);
 });

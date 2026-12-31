@@ -24,25 +24,25 @@ export interface ReadinessView<A extends { readonly accountId: string }> {
 }
 
 export async function refreshReadinessOf<A extends { readonly accountId: string }>(view: ReadinessView<A>): Promise<void> {
-  view.bar(view.isLocked());
-  // Every account by itself: one whose facts cannot be read must not leave the others' rows in the old lock state.
-  const read = await Promise.allSettled(view.accounts().map((account) => paintRow(view, account)));
+  // Every account by itself: one whose facts are slow, or cannot be read, must not leave the others' rows in the old lock state.
+  const rows = view.accounts().map((account) => paintRow(view, account));
+  paint(view); // the bar, and after a lock every row: before anything has answered
+  const failed = (await Promise.allSettled(rows)).find((one) => one.status === 'rejected');
+  await view.askServers(); // also after a failure here: what an administrator took away must not stay on the screen because of a keychain
   paint(view);
-  const failed = read.find((one) => one.status === 'rejected');
   if (failed !== undefined) {
     throw failed.reason;
   }
-  await view.askServers();
-  paint(view);
 }
 
-/** "Locked" is said without any other fact, so a keychain that fails cannot keep a row on "open" after a lock. */
+/** "Locked" is said without any other fact, so a keychain that waits or fails cannot keep a row on "open" after a lock. */
 async function paintRow<A extends { readonly accountId: string }>(view: ReadinessView<A>, account: A): Promise<void> {
   if (view.isLocked()) {
     view.row(account, syncReadiness({ ...NOTHING_KNOWN, isLocked: true }));
   }
   const facts = await view.localFacts(account);
   view.row(account, syncReadiness({ ...facts, isLocked: view.isLocked() }));
+  paint(view);
 }
 
 const NOTHING_KNOWN = { hasLocation: false, hasStoredPin: false, hasSecurityKey: false };
