@@ -56,6 +56,7 @@ internal static class StartSchema
         "sessionId" => Text("The id a new conversation gets (--session-id); not together with resume.", IdPattern),
         "resumeIfSaved" => new() { ["type"] = "boolean", ["description"] = "With sessionId: resume that conversation when it was saved, else start a new one with that id." },
         "greet" => new() { ["type"] = "boolean", ["description"] = "With sessionId: a NEW conversation is started with the fixed first message Hello, so Claude Code saves it once it has read that message; a resumed one never gets it." },
+        "stayOpen" => new() { ["type"] = "boolean", ["description"] = "With resume: when Claude Code does not end normally, say so and keep a shell open in the same folder; a new conversation is never started." },
         _ => throw new InvalidOperationException($"The schema of start has no words for the field {key}."),
     };
 

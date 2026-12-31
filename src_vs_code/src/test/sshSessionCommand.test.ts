@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import {
   parseSessionRequest,
@@ -179,4 +183,60 @@ test('greet puts the fixed word on the --session-id command only, never on --res
   assert.ok(!commandOf({ sessionId: ID, name: 'n', resumeIfSaved: true }).includes('Hello'), 'without greet the line is what it was');
   const handBuilt = { session: 'work', mode: 'create-or-attach' as const, start: { program: 'claude' as const, sessionId: ID, greet: 'x; id' as unknown as true } };
   assert.throws(() => sessionRemoteCommand(handBuilt), /checked session name, mode and start/);
+});
+
+// ---- stayOpen: a known conversation is continued and never replaced (#568) --------------------------------------------------------------
+
+const remoteOf = (start: Record<string, unknown>): string => {
+  const parsed = parseSessionRequest('work', undefined, { program: 'claude', ...start });
+  assert.ok(parsed.ok && parsed.request !== undefined);
+  return sessionRemoteCommand(parsed.request);
+};
+
+test('start.stayOpen is a flag only and needs resume, so it can never stand beside --session-id', () => {
+  for (const stayOpen of ['true', '; id', 1, null, [true]]) {
+    assert.equal(refusalOf({ resume: ID, stayOpen }), 'start.stayOpen must be true or false.', JSON.stringify(stayOpen));
+  }
+  const needsResume = 'start.stayOpen needs start.resume.';
+  assert.equal(refusalOf({ stayOpen: true }), needsResume);
+  assert.equal(refusalOf({ sessionId: ID, resumeIfSaved: true, stayOpen: true }), needsResume);
+  assert.equal(refusalOf({ resume: ID, sessionId: ID, stayOpen: true }), START_BOTH);
+  assert.deepEqual(startFrom({ resume: ID, stayOpen: true }), { program: 'claude', resume: ID, stayOpen: true });
+  assert.deepEqual(startFrom({ sessionId: ID, stayOpen: false }), { program: 'claude', sessionId: ID }, 'false is left out, also without resume');
+  assert.equal(remoteOf({ resume: ID, stayOpen: false }), remoteOf({ resume: ID }));
+  const handBuilt = { session: 'work', mode: 'create-or-attach' as const, start: { program: 'claude' as const, stayOpen: true as const } };
+  assert.throws(() => sessionRemoteCommand(handBuilt), /checked session name, mode and start/);
+});
+
+const SAID = 'creds: Claude Code did not end normally, see its message above. No new conversation was started.';
+
+/** Runs the whole command the window sends, with stand-ins for tmux (runs the words after `--` in the folder of `-c`), claude and the account's shell. */
+function runSession(start: Record<string, unknown>, exitCode: number, loginShell: string): { out: string; folder: string } {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'creds-start-')));
+  try {
+    const folder = path.join(home, 'my project');
+    fs.mkdirSync(folder);
+    const script = (name: string, body: string): string => {
+      const file = path.join(home, name);
+      fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return file;
+    };
+    script('tmux', 'while [ "$1" != -- ]; do [ "$1" = -c ] && cd "$2"; shift; done; shift; exec "$@"');
+    script('claude', `echo "claude $*"; exit ${exitCode}`);
+    const shell = script('shell', `[ "$1" = -l ] && exec ${loginShell} -c "$3"; echo "shell[$*] in $(pwd)"`);
+    const ran = spawnSync('sh', ['-c', remoteOf({ ...start, folder })], { encoding: 'utf8', env: { PATH: `${home}:${process.env.PATH ?? ''}`, HOME: home, SHELL: shell } });
+    assert.equal(ran.stderr, '');
+    return { out: ran.stdout, folder };
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test('stayOpen: a failed resume says so and leaves a shell in the same folder; a normal end leaves nothing', { skip: process.platform === 'win32' }, () => {
+  const start = { resume: ID, name: 'n', stayOpen: true };
+  for (const loginShell of ['sh', 'bash']) {
+    const failed = runSession(start, 1, loginShell);
+    assert.equal(failed.out, `claude --resume ${ID} --name n\n${SAID}\nshell[] in ${failed.folder}\n`, `${loginShell}: Claude Code runs once and never with --session-id`);
+    assert.equal(runSession(start, 0, loginShell).out, `claude --resume ${ID} --name n\n`, loginShell);
+  }
 });
