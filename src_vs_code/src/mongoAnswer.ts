@@ -1,4 +1,4 @@
-import { type Document, EJSON, Long } from 'bson';
+import { DBRef, type Document, EJSON, Long, Timestamp } from 'bson';
 
 /** A reply of MongoDB as the text an agent reads (issue #519, step 2). Pure. */
 
@@ -13,13 +13,18 @@ const NOT_THE_ANSWER: ReadonlySet<string> = new Set(['$clusterTime', 'operationT
 
 /** `EJSON` writes a 64-bit number as a JSON number even where that cannot hold it (…993 becomes …992), so such a number is written by its digits. */
 function exact(value: unknown): unknown {
-  if (value instanceof Long) {
-    return digits(value);
-  }
   if (Array.isArray(value)) {
     return value.map(exact);
   }
-  return isPlain(value) ? mapped(value) : value;
+  return isPlain(value) ? mapped(value) : exactOwn(value);
+}
+
+/** The values that `bson` has a class for. A `Timestamp` is a `Long` too, and is written as what it is. */
+function exactOwn(value: unknown): unknown {
+  if (value instanceof DBRef) {
+    return new DBRef(value.collection, exact(value.oid) as DBRef['oid'], value.db, mapped(value.fields));
+  }
+  return value instanceof Long && !(value instanceof Timestamp) ? digits(value) : value;
 }
 
 const digits = (value: Long): unknown => (Number.isSafeInteger(value.toNumber()) ? value.toNumber() : { $numberLong: value.toString() });

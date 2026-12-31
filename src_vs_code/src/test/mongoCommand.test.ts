@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Long } from 'bson';
+import { DBRef, deserialize, Long, serialize, Timestamp } from 'bson';
+import { mongoText } from '../mongoAnswer';
 import { mongoCommandOf } from '../mongoCommand';
 
 /** Only a command of the list goes to a MongoDB through a Remote Bridge, and none of them reaches the stored logins, another database or JavaScript (issue #519, step 2). */
@@ -30,6 +31,9 @@ const REFUSED: readonly string[] = [
   '{"hello": 1, "saslSupportedMechs": "admin.root"}', '{"create": "c", "storageEngine": {}}', '{"createIndexes": "c", "indexes": [{"key": {"a": 1}, "name": "a", "storageEngine": {}}]}',
   // A number that would lose its last digits before it is sent.
   ...['9007199254740993', '1e-400', '1e999', '0.99999999999999999999'].map((n) => `{"delete": "c", "deletes": [{"q": {"_id": ${n}}, "limit": 1}]}`),
+  // Another value than the text says: `bson` rounds, cuts or drops it.
+  ...['1000000000000000100', '{"$numberLong": "18446744073709551617"}', '{"$numberInt": "99999999999"}', '{"$numberDouble": "12abc"}', '{"$numberDouble": "9007199254740993"}', '{"$timestamp": {"t": 4294967296, "i": 1}}',
+    '{"$date": "no date"}', '{"$date": {"$numberLong": "9999999999999999"}}', '{"$numberInt": "1", "b": 2}', '"\\ud800"', '{"\\udc00": 1}'].map((value) => `{"delete": "c", "deletes": [{"q": {"_id": ${value}}, "limit": 1}]}`),
   // The session of the connection.
   '{"find": "c", "lsid": {"id": 1}}', '{"insert": "c", "documents": [], "txnNumber": 1, "autocommit": false}',
   `{"find": "c", "filter": ${'{"a":'.repeat(500)}1${'}'.repeat(500)}}`,
@@ -38,6 +42,7 @@ const REFUSED: readonly string[] = [
 const ALLOWED: readonly string[] = [
   '{"find": "users", "filter": {"age": {"$gt": 21}}, "limit": 10}', '{"insert": "c", "documents": [{"note": "about system.users"}]}', '{"update": "c", "updates": [{"q": {}, "u": [{"$set": {"a": 1}}], "multi": true}]}',
   '{"delete": "c", "deletes": [{"q": {"_id": {"$oid": "507f1f77bcf86cd799439011"}}, "limit": 1}]}', '{"explain": {"find": "c"}}', '{"hello": 1}', '{"insert": "c", "documents": [{"a": "say \\"b\\": \\u00fc \\\\u0041", "b": [{"a": 1}, {"a": 2}]}]}', '{"find": "c", "filter": {"a": [0.30000000000000004, -1.50, 0.0, 1E+2, -0, 9007199254740991], "b": "9007199254740993"}}', '{"listCollections": 1}', '{"ping": 1}',
+  '{"find": "c", "filter": {"a": [1000000000000000128, {"$numberLong": "-9223372036854775808"}, {"$numberInt": "-5"}, {"$numberDouble": "-0.5"}, {"$numberDouble": "NaN"}, {"$timestamp": {"t": 4294967295, "i": 1}}, {"$date": "2026-12-31T00:00:00Z"}, "\ud83d\ude00"]}}',
   pipeline({ $match: { a: 1 } }, { $lookup: { from: 'd', localField: 'a', foreignField: 'b', as: 'e' } }, { $facet: { n: [{ $count: 'n' }] } }, { $merge: { into: 'd', whenMatched: [{ $set: { a: 1 } }] } }),
 ];
 
@@ -49,4 +54,10 @@ test('only_a_command_of_the_list_is_sent_and_none_reaches_the_stored_logins_anot
 test('a_number_long_goes_to_the_server_with_all_its_digits', () => {
   const asked = mongoCommandOf('{"find": "c", "filter": {"n": {"$numberLong": "9007199254740993"}}}');
   assert.equal('command' in asked && (asked.command.filter.n as Long).toString(), '9007199254740993');
+});
+
+test('an_answer_keeps_a_timestamp_and_a_long_inside_a_reference', () => {
+  const long = Long.fromString('9007199254740993');
+  const reply = deserialize(serialize({ at: new Timestamp({ t: 5, i: 7 }), ref: new DBRef('c', long as unknown as DBRef['oid'], 'd', { x: long }), ok: 1 }), { promoteValues: false });
+  assert.deepEqual(JSON.parse(mongoText({ ...reply, ok: 1 }).stdout), { at: { $timestamp: { t: 5, i: 7 } }, ref: { $ref: 'c', $id: { $numberLong: '9007199254740993' }, $db: 'd', x: { $numberLong: '9007199254740993' } }, ok: 1 });
 });
