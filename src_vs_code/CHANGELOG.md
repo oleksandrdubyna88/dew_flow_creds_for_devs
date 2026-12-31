@@ -4,6 +4,14 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
+
+After *Add to PATH* the `creds.exe` that the WSL side uses is also found on the PATH inside WSL. *Set Up in WSL…* took that for a
+second route and said that `creds` is not fully set up, although everything worked. It now warns only when the `creds.exe` on PATH is a
+different file, and names both.
+
 ## [1.35.1] — 2026-12-31 — Fixed — a window no longer says "Vault locked" while the vaults are open
 
 ### Fixed — a window no longer says "Vault locked" while the vaults are open, or the other way round (#464)
