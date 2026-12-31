@@ -17,7 +17,7 @@ save in another window with a small delay, and a sync that replaces the vault in
 ### Fixed — Google sign-in goes on after an unexpected request, and Cancel always ends it (#587)
 
 While you signed in with Google, an unexpected request from another program on this computer could raise an error inside the
-extension. It is now refused and the sign-in goes on. *Cancel* and the time limit now also work while VS Code still asks whether to
+extension. Such a request is now refused, and the sign-in goes on. *Cancel* and the time limit now also work while VS Code still asks whether to
 open the link.
 
 ## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis

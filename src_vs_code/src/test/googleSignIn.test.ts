@@ -102,7 +102,7 @@ test('a request whose target is not a URL is a 404, and the redirect after it si
   let browser: Promise<unknown[]> = Promise.resolve([]);
   const w = world(t, ({ port, state }) => {
     browser = (async (): Promise<unknown[]> => {
-      const odd = await Promise.race([ask(port, '//'), new Promise<undefined>((r) => setTimeout(() => r(undefined), 300))]);
+      const odd = await soon(ask(port, '//')).catch(() => undefined);
       return [odd?.status, (await ask(port, `/?state=${state}&code=good`)).body.includes('</html>')];
     })();
     return Promise.resolve(false); // the question also offers to copy the link
@@ -120,9 +120,9 @@ test('Cancel ends the sign-in while VS Code still asks about the link, and cuts 
   let stranger: net.Socket | undefined;
   const w = world(t, ({ port }) => {
     stranger = net.connect(port, '127.0.0.1', () => {
-      stranger?.write('GET /?code=');
-      setTimeout(() => w.cancel(), 20);
+      stranger?.write('GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /?code=');
     });
+    stranger.once('data', () => w.cancel()); // the answer to the first request: the listener holds the connection
     stranger.on('error', () => undefined);
     return new Promise(() => undefined);
   });

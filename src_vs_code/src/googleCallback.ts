@@ -2,6 +2,7 @@ import type * as http from 'node:http';
 
 /** What the only request that counts begins with. */
 const REDIRECT = 'GET /?';
+const TIMEOUT_MS = 5 * 60_000;
 
 export interface CallbackResult {
   code: string;
@@ -25,15 +26,17 @@ interface Verdict {
  * nowhere else, so everything else is a 404 and the wait goes on. A target is compared as text and never parsed as
  * a URL, because `new URL` throws for some of them, and an error thrown here belongs to nobody. Pure of `vscode`.
  */
-export function waitForCallback(server: http.Server, expectedState: string, timeoutMs: number): PendingCallback {
-  let settle: (outcome: CallbackResult | Error) => void = () => undefined;
+export function waitForCallback(server: http.Server, expectedState: string, timeoutMs = TIMEOUT_MS): PendingCallback {
+  let succeed: (result: CallbackResult) => void = () => undefined;
+  let end: (reason: Error) => void = () => undefined;
   const answer = new Promise<CallbackResult>((resolve, reject) => {
-    settle = (outcome) => (outcome instanceof Error ? reject(outcome) : resolve(outcome));
+    succeed = resolve;
+    end = reject;
   });
   // It can end before anyone waits for it: while the browser is still being opened.
   answer.catch(() => undefined);
   const timer = setTimeout(
-    () => settle(new Error('Timed out waiting for the Google sign-in redirect (5 minutes).')),
+    () => end(new Error('Timed out waiting for the Google sign-in redirect (5 minutes).')),
     timeoutMs,
   );
   answer.finally(() => clearTimeout(timer)).catch(() => undefined);
@@ -49,7 +52,7 @@ export function waitForCallback(server: http.Server, expectedState: string, time
     if (outcome !== undefined) {
       taken = true;
       // Not before: the caller cuts every connection once it has the answer.
-      res.once('close', () => settle(outcome));
+      res.once('close', () => (outcome instanceof Error ? end(outcome) : succeed(outcome)));
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' });
     res.end(
@@ -57,7 +60,7 @@ export function waitForCallback(server: http.Server, expectedState: string, time
         '<p>You can close this tab and return to VS Code.</p></body></html>',
     );
   });
-  return { answer, end: settle };
+  return { answer, end };
 }
 
 function verdictOn(req: http.IncomingMessage, expectedState: string): Verdict | undefined {

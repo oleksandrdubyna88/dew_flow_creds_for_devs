@@ -9,6 +9,7 @@ import {
   buildGoogleAuthUrl,
   createPkcePair,
   decodeIdToken,
+  type AuthUrlOptions,
 } from './googleOauth';
 
 /**
@@ -29,7 +30,6 @@ const CONFIG_SECTION = 'credSshManager';
 const CLIENT_ID_SETTING = 'googleClientId';
 const CLIENT_SECRET_KEY = 'credSshManager.googleClientSecret';
 const SESSIONS_KEY = 'credSshManager.googleSessions';
-const AUTH_TIMEOUT_MS = 5 * 60_000;
 
 interface StoredSession {
   id: string;
@@ -101,13 +101,7 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     const { server, port } = await startLoopbackServer();
     const redirectUri = `http://127.0.0.1:${port}/`;
 
-    const authUrl = buildGoogleAuthUrl({
-      clientId,
-      redirectUri,
-      state,
-      codeChallenge: pkce.challenge,
-    });
-    const callback = await askInBrowser(server, state, authUrl);
+    const callback = await askInBrowser(server, { clientId, redirectUri, state, codeChallenge: pkce.challenge });
 
     const token = await exchangeCode({
       code: callback.code,
@@ -322,9 +316,10 @@ function normalizeScopes(scopes: readonly string[]): string {
 }
 
 /** Open Google's page and wait for its redirect. Whatever ends it, the listener and its connections are gone after. */
-async function askInBrowser(server: http.Server, state: string, authUrl: string): Promise<CallbackResult> {
-  const pending = waitForCallback(server, state, AUTH_TIMEOUT_MS);
+async function askInBrowser(server: http.Server, request: AuthUrlOptions): Promise<CallbackResult> {
+  const pending = waitForCallback(server, request.state);
   try {
+    const authUrl = vscode.Uri.parse(buildGoogleAuthUrl(request));
     return await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -335,11 +330,12 @@ async function askInBrowser(server: http.Server, state: string, authUrl: string)
         cancel.onCancellationRequested(() => pending.end(new Error('Google sign-in cancelled.')));
         // Not waited for: VS Code may ask first whether to open the link, and Cancel and the time limit hold then too.
         // "No" is not the end either, because that question also offers to copy the link.
-        vscode.env.openExternal(vscode.Uri.parse(authUrl)).then(undefined, (error: Error) => pending.end(error));
+        vscode.env.openExternal(authUrl).then(undefined, (error: Error) => pending.end(error));
         return pending.answer;
       },
     );
   } finally {
+    pending.end(new Error('Google sign-in ended.')); // stops the time limit, whichever way it ended
     server.close();
     server.closeAllConnections();
   }
