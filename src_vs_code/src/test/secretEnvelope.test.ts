@@ -96,3 +96,23 @@ test('a truncated envelope is refused rather than served as somebody old passwor
   assert.ok(isCorruptSecret(mint(truncated)));
   assert.equal(readSecret(mint('hunter2')).kind, 'value', 'and a genuine legacy password is still a value');
 });
+
+/** #579: `mergeProfiles` reads every value of an account, so one text that throws here stops the sync of all of them. */
+test('no stored text makes the reader throw, and an envelope with a null, primitive or gutted lock is damaged', async () => {
+  const whole = JSON.parse(await lockSecret('v', 'a1', '1234')) as { lock: { wrap: object; sealed: object } };
+  const odd: unknown[] = [null, 0, 1, '', 'x', true, [], {}];
+  const locks = [
+    ...odd,
+    ...odd.flatMap((one) => [{ ...whole.lock, sealed: one }, { ...whole.lock, wrap: one }]),
+    ...['salt', 'iv', 'tag', 'data'].flatMap((field) => [
+      { ...whole.lock, sealed: { ...whole.lock.sealed, [field]: null } },
+      { ...whole.lock, wrap: { ...whole.lock.wrap, [field]: null } },
+    ]),
+  ];
+  for (const lock of locks) {
+    assert.equal(readSecret(mint(JSON.stringify({ v: 1, lock }))).kind, 'corrupt', JSON.stringify(lock));
+  }
+  for (const text of ['null', '1', '[]', '{}', '"v"', '{"v":1', '{"v":1,', '{"v":null}', '{"v":1}', '{"v":1,"value":null}']) {
+    assert.doesNotThrow(() => readSecret(mint(text)), text);
+  }
+});

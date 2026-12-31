@@ -20,6 +20,11 @@ lost and nothing was said. Now one of the two computers always keeps it as the e
 that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
 computer: one with an older version can still lose such a change.
 
+### Fixed — one damaged value no longer stops the sync of the whole account (#579)
+
+A stored value of one unusual damaged shape, for example a note with the text `{"v":1,"lock":null}`, made every sync of its account
+fail. It is now treated as damaged like any other: it is carried as it is, and all other entries sync.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
