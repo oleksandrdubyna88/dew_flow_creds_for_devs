@@ -639,9 +639,9 @@ export class StorageManager implements vscode.Disposable {
       await this.bumpHorizonToSeq(accountId);
       return subtree;
     });
-    // Outside the lease: a big folder is a thousand keychain calls, and no snapshot reads the values of an entry that is gone.
+    // One turn of the lease per entry: a big folder is a thousand keychain calls, and an entry that came back meanwhile keeps its values.
     for (const n of removed.filter((one) => one.type === 'entity')) {
-      await this.forgetEntitySecrets(accountId, n.id, () => this.getNode(accountId, n.id) !== undefined);
+      await this.writes.run(() => this.forgetEntitySecrets(accountId, n.id, () => this.getNode(accountId, n.id) !== undefined));
     }
     return removed.map((n) => n.name);
   }

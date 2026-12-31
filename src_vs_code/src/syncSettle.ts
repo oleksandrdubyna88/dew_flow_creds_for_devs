@@ -34,11 +34,11 @@ const PAUSE_MS = 200;
 
 export async function settleAccount(storage: CycleStore, accountId: string, remote: ProfileSnapshot): Promise<Settled> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 0 : PAUSE_MS));
     const settled = await settleOnce(storage, accountId, remote);
     if (settled !== undefined) {
       return settled;
     }
-    await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
   }
   return { kind: 'busy' };
 }
@@ -63,6 +63,9 @@ async function settleOnce(storage: CycleStore, accountId: string, remote: Profil
   // as it is, which is also the copy the data can be restored from.
   if (storage.metadataFault !== undefined) {
     return { kind: 'unreadable' };
+  }
+  if (storage.changeToken(accountId) !== token) {
+    return undefined; // no need to merge what is old already
   }
   const result = mergeProfiles(local, remote, Date.now());
   return storage.writes.run(async () => {

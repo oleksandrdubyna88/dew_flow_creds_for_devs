@@ -20,12 +20,13 @@ lost and nothing was said. Now one of the two computers always keeps it as the e
 that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
 computer: one with an older version can still lose such a change.
 
-### Fixed — a change you save while a sync is running is no longer undone by it (#578)
+### Fixed — a sync looks again before it replaces the vault, so it does not undo what you saved meanwhile (#578)
 
 A sync read your vault, combined it with the copy from the other computers, and then replaced everything with the result. If you saved,
 added or deleted something in between, in this window or another one, and the other copy brought a change too, your change was undone
 and nothing was said. Now the sync looks again right before it replaces anything, and starts again when something changed. If the vault
-keeps changing, it leaves the work to the next sync; *Sync Now* then says so.
+keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
+save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
 
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
