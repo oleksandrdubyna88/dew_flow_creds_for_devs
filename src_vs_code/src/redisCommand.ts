@@ -9,7 +9,7 @@ export type RedisAsked = { readonly args: readonly Buffer[] } | { readonly refus
 
 const words = (text: string): readonly string[] => text.trim().split(/\s+/);
 
-/** Commands that read or change keys, by the groups of Redis, and three about the server. None waits for another client, runs a script, or leaves the database of the entry. */
+/** Commands that read or change keys, by the groups of Redis, and four about the server. None waits for another client, runs a script, or leaves the database of the entry. */
 const PLAIN: ReadonlySet<string> = new Set(words(`
   append decr decrby delex digest get getdel getex getrange getset incr incrby incrbyfloat increx lcs mget mset msetex msetnx psetex set setex setnx setrange strlen substr
   bitcount bitfield bitfield_ro bitop bitpos getbit setbit
@@ -26,6 +26,9 @@ const PLAIN: ReadonlySet<string> = new Set(words(`
   dbsize info ping time`));
 
 type Rule = (args: readonly string[]) => string | undefined;
+
+/** Redis reads the word of an option only up to a zero byte: `DB\0` is `DB` to it. */
+const asRedisReads = (arg: string): string => arg.split('\0')[0];
 
 const onlyWith = (command: string, subcommands: readonly string[]): Rule => ([first = '']) =>
   subcommands.includes(first) ? undefined : `Of ${command} only ${subcommands.map((word) => word.toUpperCase()).join(', ')} can be used through a Remote Bridge.`;
@@ -50,7 +53,7 @@ const notListed = (command: string): string =>
 function refusalOf(args: readonly Buffer[]): string | undefined {
   const [command, ...rest] = args.map((arg) => arg.toString('latin1').toLowerCase());
   const rule = IN_PART.get(command);
-  return rule === undefined ? unlessPlain(command) : rule(rest);
+  return rule === undefined ? unlessPlain(command) : rule(rest.map(asRedisReads));
 }
 
 const unlessPlain = (command: string): string | undefined => (PLAIN.has(command) ? undefined : notListed(command));

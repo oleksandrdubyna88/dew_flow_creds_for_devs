@@ -21,7 +21,7 @@ export function dbEngineOf({ dbType, dbEngine }: EngineFields): DbEngine | undef
 
 const isDbType = (engine: string): engine is DbType => (DB_TYPES as readonly string[]).includes(engine);
 
-/** The two fields that say `engine`; none for a word that names no database. */
+/** The two fields that say `engine`, none for a word that names no database. The other field is cleared, or an edit would leave the old engine in it. */
 export function engineFields(engine: string): EngineFields {
-  return isDbType(engine) ? { dbType: engine } : { dbEngine: engine === REDIS ? REDIS : undefined };
+  return isDbType(engine) ? { dbType: engine, dbEngine: undefined } : { dbType: undefined, dbEngine: engine === REDIS ? REDIS : undefined };
 }
