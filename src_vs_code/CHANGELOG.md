@@ -20,6 +20,13 @@ lost and nothing was said. Now one of the two computers always keeps it as the e
 that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
 computer: one with an older version can still lose such a change.
 
+### Fixed — the browser page for a security key is stricter, and Cancel always ends it
+
+An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
+keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
+also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
+program opens the same page, the step ends and says so. If you touch the key after the step has ended, the page tells you to start again from VS Code.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
