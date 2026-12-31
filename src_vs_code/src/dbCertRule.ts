@@ -21,7 +21,7 @@ export interface DbTlsInput {
   readonly acceptsSelfSigned: boolean;
   /** What is kept for this entry, server and address, when there is something. */
   readonly remembered: string | undefined;
-  /** For a login that sends the password as it is: whether the person allowed that without TLS for this database. While it `asks`, the first certificate is a question too. Absent when no password would be sent. */
+  /** For a login that sends the password as it is: whether the person allowed that without TLS for this database. With either, the first certificate is a question too. Absent when no password would be sent. */
   readonly plainPassword?: 'asks' | 'allowed';
   /** What the entry's own connection setting asks for: `require`/`REQUIRED`, or `verify-ca`/`verify-full`. */
   readonly entryTls: 'any' | 'required' | 'ca';

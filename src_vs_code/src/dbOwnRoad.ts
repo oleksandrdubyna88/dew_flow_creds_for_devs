@@ -17,8 +17,9 @@ import { withTimeout } from './withTimeout';
  * password (MongoDB), or that needs no program (Redis). Pure of `vscode`.
  *
  * <p>One connection carries the certificate, the login and the command, so a server cannot show one certificate to the judge and another to the login. No other
- * program gets the password. MongoDB is sent only a proof of it; Redis is sent the password itself, once the server is accepted. TLS is tried first; only when it fails is a new connection asked in plain text, with no name in the question, and only a proper answer of that database counts
- * as "no TLS".</p>
+ * program gets the password. MongoDB is sent only a proof of it; Redis is sent the password itself, once the server is accepted. TLS is tried first. A new
+ * connection is asked in plain text when TLS failed, or beside it when the server is silent on TLS for a while (`tlsAloneMs`, Redis). That question has no name in it, and
+ * only a proper answer of that database counts as "no TLS".</p>
  */
 
 /** What a client came to: the text for the agent, or why it stopped before the command. */
