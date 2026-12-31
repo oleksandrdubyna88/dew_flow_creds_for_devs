@@ -67,6 +67,7 @@ async function answeredOrStopped(adding: AddingTo): Promise<Answered | undefined
 
 async function picked(adding: AddingTo, said: string | undefined): Promise<Got> {
   const row = await vscode.window.showQuickPick(rowsFor(adding, await inUseNow(adding)), { title: adding.title, placeHolder: said, ignoreFocusOut: true });
+  refuseAfterLock(adding); // the list stays open for as long as nobody answers it
   return row === undefined ? undefined : row.run();
 }
 
@@ -94,6 +95,7 @@ interface Row extends vscode.QuickPickItem {
 
 /** The account's authenticators, read again each time: another window may have added one. Nothing goes on after a lock. */
 async function inUseNow(adding: AddingTo): Promise<readonly AuthenticatorItem[]> {
+  refuseAfterLock(adding);
   const items = await working('Looking for the fingerprints and security keys you use…', () => authenticatorsInUse(adding.storage, adding.accountId));
   refuseAfterLock(adding);
   return items;

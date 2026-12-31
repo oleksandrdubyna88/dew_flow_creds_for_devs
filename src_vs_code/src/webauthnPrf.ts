@@ -343,8 +343,9 @@ function renderPage(options: PageOptions): string {
 
   const GONE = 'VS Code is no longer waiting for this page. Start again from VS Code.';
   const ended = new AbortController();
-  // Takes the system's prompt away too. No "Try again": nobody is there to hear the answer.
+  // Takes the system's prompt away too. No "Try again": nobody is there to hear the answer. The first reason stays.
   function overHere(why) {
+    if (ended.signal.aborted) { return; }
     ended.abort();
     status.className = 'err';
     status.textContent = why;
