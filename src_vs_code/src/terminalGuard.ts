@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { typedLineRefusal } from './controlCharacters';
 import { ShellFamily } from './hostShell';
-import { EntryLookup, findEntryTerminal, findSshTerminal, openEntryTerminal, openSshEntryTerminal, sshReaderShell } from './pinnedTerminal';
+import { EntryLookup, EntryTerminalOptions, findEntryTerminal, findSshTerminal, openEntryTerminal, openSshEntryTerminal, sshReaderShell } from './pinnedTerminal';
 import { activityOf, noteSent } from './terminalActivityTracker';
 import { EntryTerminalKey } from './terminalTitles';
 import { Activity, TYPE_ANYWAY, agentRefusal, busyQuestion, closedMeanwhile } from './terminalActivity';
@@ -26,10 +26,10 @@ export type GuardedSend =
 
 /**
  * Where a line goes: an entry's own line (`terminalOs` is its *Runs on*), or a line composed for SSH (E2-D3), optionally
- * with the environment of a password session (D10).
+ * with the environment of a password session (D10). A new terminal of an entry may be transient, or opened in the background (#470).
  */
 export type SendTarget =
-  | { readonly kind: 'entry'; readonly terminalOs: string | undefined }
+  | ({ readonly kind: 'entry'; readonly terminalOs: string | undefined } & EntryTerminalOptions)
   | { readonly kind: 'ssh'; readonly env?: Record<string, string> };
 
 /** What opening a new terminal can answer: there is no question on this road. */
@@ -70,7 +70,7 @@ export function typeIntoNew(key: EntryTerminalKey, target: SendTarget, lineFor: 
   if (target.kind === 'ssh') {
     return typed(openSshEntryTerminal(key, target.env), lineFor(sshReaderShell().family));
   }
-  const opened = openEntryTerminal(key, target.terminalOs);
+  const opened = openEntryTerminal(key, target.terminalOs, target);
   return opened.ok ? typed(opened.terminal, lineFor(opened.family)) : { kind: 'refused', reason: opened.reason };
 }
 

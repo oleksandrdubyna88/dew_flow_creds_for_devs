@@ -207,6 +207,12 @@
           "default": true,
           "markdownDescription": "When you paste a whole command into a terminal entry, read what each flag means by running `<tool> --help` and filling the empty notes.\n\nIt runs the tool **you just typed**, with no shell and no arguments of ours, and only when every word of the command is a plain tool name — anything containing a shell metacharacter is never run. Empty notes only: what you wrote is never overwritten.\n\nTurn it off if you would rather nothing was executed while you edit an entry; the command is still split into rows, and you write the notes yourself."
         },
+        "credSshManager.restoreTerminals": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "After a reload or a restart of VS Code, open the terminals of your entries again.\n\nA Terminal entry whose line only attaches to tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) comes back by itself, once CredsForDevs has started in that window and the vaults are open. Its line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too. Every other entry that was open is only offered, in one notice.\n\nTurned off, nothing is remembered and the saved list is cleared. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
+        },
         "credSshManager.accountBackupIntervals": {
           "type": "object",
           "default": {},

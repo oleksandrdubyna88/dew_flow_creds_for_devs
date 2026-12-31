@@ -12,6 +12,7 @@ import { EntityMetadata, TreeNode } from './types';
 import { isInTrash } from './trash';
 import { endedAfter, requestGone, untilGone } from './requestLife';
 import { chainTerminalTitle } from './terminalTitles';
+import { keepFocusOption, showUnlessKept } from './terminalFocus';
 
 /**
  * Running an entry's executable dependencies before it is used (issue #103) — the `vscode` half.
@@ -58,6 +59,10 @@ export interface DependencyRunRequest {
   readonly personStop?: () => boolean;
   /** The broker's seam for a late click on the *Continue* question of an agent call that had ended (E1.5): journals it and decides nothing. */
   readonly lateAnswer?: (what: string) => void;
+  /** The restore of a window's terminals (#470): the chain's terminal opens in the background. */
+  readonly keepFocus?: boolean;
+  /** Told the id of each step that was handed to the shell (#470). */
+  readonly stepTyped?: (id: string) => void;
   /** The broker's seam that makes a standing *Continue* question hold the one dialog place until it settles (F1). */
   readonly standingPrompt?: (prompt: PromiseLike<unknown>) => void;
   /**
@@ -74,7 +79,7 @@ type QuestionRequest = Pick<DependencyRunRequest, 'startGate' | 'lateAnswer' | '
 const goOn = (request: Pick<DependencyRunRequest, 'startGate' | 'personStop'>): boolean => !requestGone(request.startGate) && request.personStop?.() !== true;
 
 /** A running chain: its questions' seams, and each linked step's own session, cleaned when THAT step ends (E2.S3). */
-interface RunContext extends QuestionRequest {
+interface RunContext extends QuestionRequest, Pick<DependencyRunRequest, 'stepTyped'> {
   readonly sessions: ReadonlyMap<string, ReadySsh>;
 }
 
@@ -133,6 +138,16 @@ export async function runDependenciesFirst(request: DependencyRunRequest): Promi
   }
   const shell = chainShellOf(ctx, plan.steps);
   return typeof shell === 'string' ? approveAndRun(request, plan.steps, plan.missing, shell) : refused(shell.refusal);
+}
+
+/**
+ * The ids of the steps that `request` would run without asking anybody: every line is approved on this computer, nothing is missing and no
+ * step runs over SSH. `undefined` for any other chain (#470, the owner's answer Q4).
+ */
+export function quietChain(request: DependencyRunRequest): readonly string[] | undefined {
+  const plan = shownPlan(request, shellContext());
+  const quiet = plan.ok && plan.missing.length === 0 && plan.steps.every((step) => step.remote === undefined && isCommandTrusted(request.trust, step.id, trustTextOf(step)));
+  return quiet ? plan.steps.map((step) => step.id) : undefined;
 }
 
 /**
@@ -328,7 +343,7 @@ async function runSteps(request: DependencyRunRequest, steps: readonly ChainStep
   if (steps.length === 0) {
     return NO_CHAIN;
   }
-  const opened = chainTerminal(chainTerminalTitle(request.ownerName), shell);
+  const opened = chainTerminal(chainTerminalTitle(request.ownerName), shell, request.keepFocus);
   if (!opened.ok) {
     return refused(opened.reason);
   }
@@ -347,14 +362,14 @@ function refused(message: string): ChainEnd {
 type ChainTerminal = { ok: true; terminal: vscode.Terminal; shellName: string } | { ok: false; reason: string };
 
 /** A FRESH terminal per run: an earlier chain's output must not be read as this one's. */
-function chainTerminal(name: string, shell: ChainShell): ChainTerminal {
+function chainTerminal(name: string, shell: ChainShell, keepFocus: boolean | undefined): ChainTerminal {
   if (shell !== 'default') {
-    const opened = pinnedTerminal(name, { fresh: true, ...(shell === 'composed' ? { shell: sshReaderShell() } : {}) });
+    const opened = pinnedTerminal(name, { fresh: true, keepFocus, ...(shell === 'composed' ? { shell: sshReaderShell() } : {}) });
     return opened.ok ? { ok: true, terminal: opened.terminal, shellName: opened.shell.shellPath } : opened;
   }
   vscode.window.terminals.filter((t) => t.name === name && t.exitStatus === undefined).forEach((t) => t.dispose());
-  const terminal = vscode.window.createTerminal({ name });
-  terminal.show();
+  const terminal = vscode.window.createTerminal({ name, ...keepFocusOption(keepFocus) });
+  showUnlessKept(terminal, keepFocus);
   return { ok: true, terminal, shellName: 'default' };
 }
 
@@ -394,6 +409,7 @@ async function runAll(terminal: vscode.Terminal, integration: Integration, steps
     const end = await runStep(terminal, integration, step, request);
     endSession(request, step);
     typed = typed || end.typed;
+    noteStep(request, step, end);
     if (!end.next) {
       return stopped(typed, startGate);
     }
@@ -402,6 +418,12 @@ async function runAll(terminal: vscode.Terminal, integration: Integration, steps
     typedAndStillWanted(startGate);
   }
   return { ready: true, typed };
+}
+
+function noteStep(request: RunContext, step: ChainStep, end: StepEnd): void {
+  if (end.typed) {
+    request.stepTyped?.(step.id);
+  }
 }
 
 /** The step is over (its exit, the Continue answer, a close): its key and pin go now. `cleanup()` is idempotent. */

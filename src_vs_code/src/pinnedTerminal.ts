@@ -19,6 +19,7 @@ import { typedLineRefusal } from './controlCharacters';
 import { EntryTerminalKey, entryTerminalTitle } from './terminalTitles';
 import { DepColorKey } from './depColors';
 import { folderColorOption } from './terminalColor';
+import { keepFocusOption, showUnlessKept } from './terminalFocus';
 
 /**
  * The `vscode` half of "which shell reads this line" (issue #103); the decisions are `hostShell.ts`.
@@ -87,6 +88,8 @@ export interface PinnedOptions {
   shell?: HostShell;
   /** The folder's colour. Like `env`, only settable at creation: a terminal that is found keeps the colour it was made with. */
   color?: DepColorKey;
+  /** Open it in the background: what the person types goes on where it was (#470). */
+  keepFocus?: boolean;
 }
 
 export function pinnedTerminal(name: string, options: PinnedOptions = {}): PinnedTerminal {
@@ -96,7 +99,7 @@ export function pinnedTerminal(name: string, options: PinnedOptions = {}): Pinne
   }
   const shell = options.shell ?? pinnedShell();
   const terminal = terminalFor(name, shell, options);
-  terminal.show();
+  showUnlessKept(terminal, options.keepFocus);
   return { ok: true, terminal, shell };
 }
 
@@ -105,7 +108,7 @@ function terminalFor(name: string, shell: HostShell, options: PinnedOptions): vs
 }
 
 function createdTerminal(name: string, shell: HostShell, options: PinnedOptions): vscode.Terminal {
-  return vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, isTransient: true, ...folderColorOption(options.color) });
+  return vscode.window.createTerminal({ name, shellPath: shell.shellPath, env: options.env, isTransient: true, ...folderColorOption(options.color), ...keepFocusOption(options.keepFocus) });
 }
 
 /**
@@ -174,16 +177,23 @@ export function findEntryTerminal(key: EntryTerminalKey, terminalOs: string | un
   return usable.ok ? { ok: true, terminal: liveEntryTerminal(key, usable.choice), family: usable.family } : usable;
 }
 
-/** A NEW terminal for the entry, shown — created, never found. The guard calls it only when `findEntryTerminal` answered none. */
-export function openEntryTerminal(key: EntryTerminalKey, terminalOs: string | undefined): EntryTerminal {
+/** How a new terminal of an entry is made (#470). `transient`: VS Code does not bring it back after a restart, because the extension does. */
+export interface EntryTerminalOptions {
+  readonly transient?: boolean;
+  readonly keepFocus?: boolean;
+}
+
+/** A NEW terminal for the entry, shown unless `keepFocus` — created, never found. The guard calls it only when `findEntryTerminal` answered none. */
+export function openEntryTerminal(key: EntryTerminalKey, terminalOs: string | undefined, options: EntryTerminalOptions): EntryTerminal {
   const usable = usableEntryShell(key.entryName, terminalOs);
   if (!usable.ok) {
     return usable;
   }
   const name = entryTerminalTitle(key);
   const shell = usable.choice.kind === 'pinned' ? { shellPath: pinnedShell().shellPath } : {};
-  const terminal = vscode.window.createTerminal({ name, ...shell, ...folderColorOption(key.folderColor) });
-  terminal.show();
+  const transient = options.transient === true ? { isTransient: true } : {};
+  const terminal = vscode.window.createTerminal({ name, ...shell, ...transient, ...folderColorOption(key.folderColor), ...keepFocusOption(options.keepFocus) });
+  showUnlessKept(terminal, options.keepFocus);
   return { ok: true, terminal, family: usable.family };
 }
 

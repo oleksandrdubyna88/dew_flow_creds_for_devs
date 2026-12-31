@@ -1,7 +1,7 @@
 import { PICKS_KEY } from '../folderRunMemory';
 import { siblingOrder } from '../stateKeys';
 import { EntityMetadata, TreeNode } from '../types';
-import { registerRunWorld } from './arrowWorld';
+import { WindowMemory, registerRunWorld } from './arrowWorld';
 import { FakePanel, fakePicker } from './fakePicker';
 import { WrittenChange } from './folderColorStorage';
 import { LogLine, colouringStorage, recordingLog } from './liveColourStorage';
@@ -66,6 +66,12 @@ export interface FolderWorldOptions extends WorldOptions {
   more?: readonly TreeNode[];
   /** The tree's search box; the fake tree shows a folder always and an entry whose name holds it. */
   search?: string;
+  /** The window's memory, handed from one start of the window to the next (#470). */
+  windowMemory?: WindowMemory;
+  /** The approvals of this computer, handed from one start to the next; by default a new empty store. */
+  store?: ReturnType<typeof memoryTrust>;
+  /** The window starts locked, as every real one does until it reads that the vaults are open. */
+  locked?: boolean;
   /** `manual`: the picker's page is the test's to answer (`panels`); by default it is answered as the old question was. */
   picker?: 'manual';
 }
@@ -91,7 +97,7 @@ export interface FolderWorld extends World {
   panels: FakePanel[];
   /** Lock the vault, as the idle timer does: `isLocked` turns true, then every `onDidLock` listener fires. */
   lock(): void;
-  /** Unlock the vault: `isLocked` turns false; nothing fires. */
+  /** Unlock the vault: `isLocked` turns false, then every `onDidUnlock` listener fires. */
   unlock(): void;
   /** *Sign Out / Remove Account*: the account leaves storage, whose profile then changes as a whole (`{ whole: true }`). */
   signOut(): void;
@@ -108,6 +114,16 @@ function trustStore(o: FolderWorldOptions): ReturnType<typeof memoryTrust> {
     return { get: store.get, update: (k, v) => (k === PICKS_KEY ? Promise.reject(new Error('the memory is full')) : store.update(k, v)) };
   }
   return pendingOn(pendingOn(slowOrNot(o, store), PICKS_KEY, o.duringPicksWrite), TRUSTED_COMMANDS_KEY, o.duringTrustWrite);
+}
+
+/** The approvals handed on from an earlier start, or a new store with the world's own. */
+function approvalsOf(o: FolderWorldOptions): ReturnType<typeof memoryTrust> {
+  if (o.store !== undefined) {
+    return o.store;
+  }
+  const store = trustStore(o);
+  seedTrusted(store, o.trusted ?? []);
+  return store;
 }
 
 const TRUSTED_COMMANDS_KEY = 'credSshManager.trustedCommands';
@@ -165,8 +181,7 @@ function shownTreeOf(nodes: readonly TreeNode[], search: { query: string }): unk
 
 export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOptions = {}): FolderWorld {
   const w = world(exitCodesOf(o), o);
-  const store = trustStore(o);
-  seedTrusted(store, o.trusted ?? []);
+  const store = approvalsOf(o);
   const nodes = treeOf(entries, o);
   const folder = nodes[0];
   const activity = { count: 0 };
@@ -186,12 +201,15 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
   const refreshed = { count: 0 };
   const panels = fakePicker(w, o.picker !== 'manual');
   const lockListeners: (() => void)[] = [];
+  const unlockListeners: (() => void)[] = [];
   const profileListeners: ((change: { readonly whole?: true }) => void)[] = [];
-  const vault = { locked: false };
+  const vault = { locked: Boolean(o.locked) };
   const account = { signedIn: true };
   const search = { query: searchOf(o) };
   const handlers = registerRunWorld(w, {
     lockListeners,
+    unlockListeners,
+    windowMemory: o.windowMemory,
     profileListeners,
     locked: () => vault.locked,
     shownTree: shownTreeOf(nodes, search),
@@ -233,6 +251,7 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
     },
     unlock: () => {
       vault.locked = false;
+      [...unlockListeners].forEach((listener) => listener());
     },
     signOut: () => {
       account.signedIn = false;

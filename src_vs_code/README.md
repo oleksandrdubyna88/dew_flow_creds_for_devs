@@ -311,6 +311,16 @@ works after the machine has rebooted; `tmux attach -t '={name}'` matches the nam
 bare `-t foo` also attaches `foobar`; and keep `.` and `:` out of a session's name, because tmux
 rewrites them (`a.b:c` becomes `a_b_c`). Checked on tmux 3.6.
 
+**After a reload or a restart of VS Code these terminals come back by themselves.** An entry whose line
+only attaches to tmux (the two forms above, also through plain `ssh`) is opened again in the window
+where it was open, in the same order, once CredsForDevs has started there and the vaults are open. The
+keyboard stays where you type. The line must be unchanged and approved on this computer, and if the
+entry runs its dependencies first, approved ones run again too. Everything else that was open is only
+offered, in one notice with **Run These**: another command, an entry set to *Runs over SSH*,
+dependencies that need a question. A tab you closed stays closed, and nothing in the Trash or in a
+folder named `skip` comes back. The window remembers ids and a fingerprint of the approved line, never
+the line. `credSshManager.restoreTerminals` turns it off.
+
 To run a line on a server, choose its **ssh** entry under *Runs over SSH* instead of writing `ssh`
 into the line. The arrow then connects with that entry — its key or password, its pinned host key,
 its jump host — and the line runs in your login shell there, which stays open after the line ends; a
@@ -1291,6 +1301,7 @@ Relay* already writes to User settings.
 |---|---|---|
 | `dbExtensions` | `{}` | Which extension *Open in DB Extension* hands a connection to, per DB type: `{ "mysql": "cweijan.vscode-mysql-client2" }`. Empty = the first installed candidate wins |
 | `secretClipboardTtlSeconds` | `45` | How long a copied secret stays on the clipboard before it is cleared — and only if the clipboard still holds exactly what was copied, so a later copy of your own is never destroyed. **What no extension can control:** Windows Clipboard History (Win+V) and cross-device sync capture the value the moment it is copied, and clearing the clipboard afterwards does not reach them. Turn those off if you copy secrets on a machine you do not control |
+| `restoreTerminals` | `true` | After a reload or a restart, open the tmux terminals of your entries again and offer the other ones. Off, nothing is remembered. A machine-wide setting: a workspace or folder value is not applied |
 | `readCliHelp` | `true` | When you paste a whole command into a terminal entry, fill the **empty** notes by running `<tool> --help`. It runs the tool **you just typed**, with no shell and no arguments of ours, and only when every word of the command is a plain tool name — anything containing a shell metacharacter is never run. It never overwrites a note you wrote. Turn it off if you would rather nothing were executed while you edit |
 
 ### When the Team is empty

@@ -4,6 +4,21 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added — tmux terminals come back after a restart of VS Code (#470)
+
+After a reload or a restart the terminals of your entries were empty shells with the old names. Now an entry whose line only attaches to
+tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) is **opened again by itself** and attached to its session: in the
+window where it was open, in the same order, without taking the keyboard.
+
+- It happens once CredsForDevs has started in that window and the vaults are open.
+- The line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too.
+- Everything else that was open is offered in one notice with **Run These**: another command, an entry set to *Runs over SSH*, and
+  dependencies that need a question. An old empty tab is closed only when nothing was started in it.
+- A tab you closed stays closed. An entry in the Trash or in a folder named `skip` does not come back.
+- *Restore Terminals* in the settings turns it off. Terminals opened before this version are not remembered.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
