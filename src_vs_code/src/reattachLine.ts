@@ -1,6 +1,6 @@
 /**
- * Whether a line does nothing but attach a terminal to a tmux session (#470): the only kind of line that runs by itself after a restart
- * of VS Code. Pure.
+ * Whether a line does nothing but attach a terminal to a tmux session (#470): the only entries that open by themselves after a restart
+ * of VS Code (with their approved dependencies, whatever those are). Pure.
  *
  * <p>An allow-list over the WHOLE line. What it does not recognise costs one click in a notice; a wrong yes would run a command that
  * nobody asked for. So a word holds letters, digits and a few safe signs, nothing that any shell reads as syntax, and quotes only

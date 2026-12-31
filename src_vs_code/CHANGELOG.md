@@ -15,7 +15,8 @@ window where it was open, in the same order, without taking the keyboard.
 - It happens once CredsForDevs has started in that window and the vaults are open.
 - The line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too.
 - Everything else that was open is offered in one notice with **Run These**: another command, an entry set to *Runs over SSH*, and
-  dependencies that need a question. An old empty tab is closed only when nothing was started in it.
+  dependencies that need a question. The old empty tab is closed only when
+  CredsForDevs can see that no command was started in it; otherwise it stays beside the new one.
 - A tab you closed stays closed. An entry in the Trash or in a folder named `skip` does not come back.
 - *Restore Terminals* in the settings turns it off. Terminals opened before this version are not remembered.
 

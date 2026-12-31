@@ -377,9 +377,11 @@ export interface Chosen {
   readonly gate: RunGate;
   /** Live terminals of the rows that stay open beside the new ones (#470): they do not make a row "already open". */
   readonly beside?: ReadonlySet<vscode.Terminal>;
-  /** Nobody asked for this run just now (#470): nothing takes the keyboard, and only what went wrong is said. */
+  /** Nobody asked for this run just now (#470): nothing takes the keyboard, and nothing is said when all went well. */
   readonly background?: boolean;
-  readonly stepTyped?: (id: string) => void;
+  readonly stepDone?: (id: string) => void;
+  /** Read again right before the first line is typed (#470): the rows as they are now, and which tabs they may close. */
+  readonly atTyping?: () => Pick<FolderPlan, 'rows'> & Pick<Chosen, 'snapshot' | 'beside'>;
 }
 
 /** A row's key as storage holds it NOW: read only after the last await. */
@@ -400,7 +402,7 @@ function typingOf(host: RunCommandsHost, { accountId }: RunGroup, chosen: Chosen
   };
 }
 
-/** The report of a run; one in the background says only what was not typed. */
+/** The report of a run; one in the background has it only when something was not typed. */
 function report(group: RunGroup, outcomes: readonly FolderOutcome[], chosen: Chosen): void {
   if (chosen.background !== true || outcomes.some((outcome) => 'reason' in outcome)) {
     say(reportNotice(group.name, outcomes));
@@ -421,7 +423,7 @@ export async function runChosen(host: RunCommandsHost, folder: RunGroup, plan: F
 async function chainThenType(host: RunCommandsHost, folder: RunGroup, plan: FolderPlan, chosen: Chosen): Promise<void> {
   const lines = linesToType(plan, chosen.closing);
   const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, host.context.globalState, plan.directIds), host.sshRoad, folder.accountId, host.storage);
-  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, keepFocus: chosen.background, stepTyped: chosen.stepTyped, personStop: () => chosen.gate.stopReason() !== undefined });
+  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, keepFocus: chosen.background, stepDone: chosen.stepDone, personStop: () => chosen.gate.stopReason() !== undefined });
   if (chain.ready) {
     await prepareAndType(host, folder, plan, chosen);
   } else if (!stoppedAt(chosen)) {
@@ -520,11 +522,12 @@ function checkedRow(row: LineRow, remote: RemotePlan, ready: ReadySsh): LinkedSt
 }
 
 /** The re-check over every row first, then the closes and the sends: synchronous from here to the last send. */
-function typeAll(plan: FolderPlan, chosen: Chosen, typing: Typing, prepared: Prepared): readonly FolderOutcome[] {
+function typeAll(plan: FolderPlan, given: Chosen, typing: Typing, prepared: Prepared): readonly FolderOutcome[] {
   if (prepared.stopped) {
     return [];
   }
-  const settled = plan.rows.map((row) => settleRow(row, chosen.closing, (r) => appeared(r, chosen, typing.keyOfRow)));
+  const chosen = { rows: plan.rows, ...given, ...given.atTyping?.() };
+  const settled = chosen.rows.map((row) => settleRow(row, chosen.closing, (r) => appeared(r, chosen, typing.keyOfRow)));
   return settled.map((step) => (step.kind === 'type' ? typeStep(step.row, authorisedFor(step.row, chosen), typing, prepared) : step));
 }
 

@@ -23,7 +23,6 @@ export interface OpenRecord {
 }
 
 const OPEN_TERMINALS_KEY = 'credSshManager.openTerminals';
-const MAX_RECORDS = 200;
 /** A restart of the computer may end a shell before VS Code says that it shuts down, so such an end is believed only after this. */
 const GRACE_MS = 10_000;
 
@@ -36,7 +35,9 @@ export function comesBack(line: string): boolean {
   return isReattachLine(line) && restoreTerminalsOn();
 }
 
-const keyOf = (record: Pick<OpenRecord, 'account' | 'entry'>): string => JSON.stringify([record.account, record.entry]);
+export type EntryOf = Pick<OpenRecord, 'account' | 'entry'>;
+
+export const keyOf = (record: EntryOf): string => JSON.stringify([record.account, record.entry]);
 
 export class OpenTerminals {
   private records: readonly OpenRecord[];
@@ -70,7 +71,7 @@ export class OpenTerminals {
       return;
     }
     this.follow({ ...entry, transient: (terminal.creationOptions as vscode.TerminalOptions).isTransient === true }, terminal);
-    void Promise.resolve(terminal.processId).then((pid) => this.identified(keyOf(entry), terminal, pid));
+    void pidOf(terminal).then((pid) => this.identified(keyOf(entry), terminal, pid));
   }
 
   /** `record` stands for `terminal` from now on: in its old place, or last. */
@@ -78,10 +79,10 @@ export class OpenTerminals {
     const key = keyOf(record);
     this.owners.set(key, terminal);
     const known = this.records.some((other) => keyOf(other) === key);
-    this.save(known ? this.records.map((other) => (keyOf(other) === key ? record : other)) : [...this.records, record].slice(-MAX_RECORDS));
+    this.save(known ? this.records.map((other) => (keyOf(other) === key ? record : other)) : [...this.records, record]);
   }
 
-  forget(record: Pick<OpenRecord, 'account' | 'entry'>): void {
+  forget(record: EntryOf): void {
     const key = keyOf(record);
     this.owners.delete(key);
     this.save(this.records.filter((other) => keyOf(other) !== key));
@@ -138,6 +139,11 @@ export class OpenTerminals {
       this.log.warn('terminals', `the list of open terminals was not saved: ${describeError(error)}`);
     });
   }
+}
+
+/** Its process id; `undefined` also when its shell never started. */
+export function pidOf(terminal: vscode.Terminal): Promise<number | undefined> {
+  return Promise.resolve(terminal.processId).catch(() => undefined);
 }
 
 type End = 'closed' | 'shutdown' | 'odd';

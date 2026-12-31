@@ -377,3 +377,17 @@ export function goneBeforeTyping(folderName: string): string {
 export function chainStopped(folderName: string): string {
   return `Nothing was typed in "${shown(folderName)}" and no entry's terminal was closed: the dependencies did not finish.`;
 }
+
+/** `records` in their order, cut where the account changes: a run is of one account. */
+export function accountRuns<R extends { readonly account: string }>(records: readonly R[]): readonly (readonly R[])[] {
+  const runs: R[][] = [];
+  for (const record of records) {
+    const last = runs.at(-1);
+    if (last?.[0].account === record.account) {
+      last.push(record);
+    } else {
+      runs.push([record]);
+    }
+  }
+  return runs;
+}

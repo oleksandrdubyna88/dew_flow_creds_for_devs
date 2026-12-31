@@ -61,8 +61,8 @@ export interface DependencyRunRequest {
   readonly lateAnswer?: (what: string) => void;
   /** The restore of a window's terminals (#470): the chain's terminal opens in the background. */
   readonly keepFocus?: boolean;
-  /** Told the id of each step that was handed to the shell (#470). */
-  readonly stepTyped?: (id: string) => void;
+  /** Told the id of each step that ended well (#470). */
+  readonly stepDone?: (id: string) => void;
   /** The broker's seam that makes a standing *Continue* question hold the one dialog place until it settles (F1). */
   readonly standingPrompt?: (prompt: PromiseLike<unknown>) => void;
   /**
@@ -79,7 +79,7 @@ type QuestionRequest = Pick<DependencyRunRequest, 'startGate' | 'lateAnswer' | '
 const goOn = (request: Pick<DependencyRunRequest, 'startGate' | 'personStop'>): boolean => !requestGone(request.startGate) && request.personStop?.() !== true;
 
 /** A running chain: its questions' seams, and each linked step's own session, cleaned when THAT step ends (E2.S3). */
-interface RunContext extends QuestionRequest, Pick<DependencyRunRequest, 'stepTyped'> {
+interface RunContext extends QuestionRequest, Pick<DependencyRunRequest, 'stepDone'> {
   readonly sessions: ReadonlyMap<string, ReadySsh>;
 }
 
@@ -421,8 +421,8 @@ async function runAll(terminal: vscode.Terminal, integration: Integration, steps
 }
 
 function noteStep(request: RunContext, step: ChainStep, end: StepEnd): void {
-  if (end.typed) {
-    request.stepTyped?.(step.id);
+  if (end.next) {
+    request.stepDone?.(step.id);
   }
 }
 

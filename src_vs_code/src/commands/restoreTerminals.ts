@@ -2,10 +2,10 @@ import * as vscode from 'vscode';
 import { commandFingerprint, isCommandTrusted } from '../commandTrust';
 import { DependencyRunRequest, dependencyRequest, quietChain, withSshSteps } from '../dependencyRunHost';
 import { describeError } from '../describeError';
-import { FolderRow, LineRow, NotRunRow, approvalOf, goneBeforeTyping, planFolderRun, reasonGroups, rowLabel } from '../folderRun';
+import { FolderPlan, FolderRow, LineRow, NotRunRow, accountRuns, approvalOf, goneBeforeTyping, lockedBeforeTyping, planFolderRun, reasonGroups, rowLabel } from '../folderRun';
 import { chainsCheckedAgain, inForbiddenPlace } from '../folderRunList';
 import { parentFolderOf } from '../moveGate';
-import { OpenRecord, restoreTerminalsOn } from '../openTerminals';
+import { EntryOf, OpenRecord, keyOf, pidOf, restoreTerminalsOn } from '../openTerminals';
 import { liveTerminalsOfEntry } from '../pinnedTerminal';
 import { isReattachLine } from '../reattachLine';
 import { untouched } from '../terminalActivityTracker';
@@ -58,42 +58,50 @@ const isRefused = (one: Judged): one is Refused => one.verdict.kind === 'refused
 
 const GONE: Verdict = { kind: 'gone' };
 
+/** How a run of the launcher is made: by itself after the start, or on *Run These*. */
+interface How extends Pick<Chosen, 'closing' | 'background'> {
+  readonly pids: Pids;
+  readonly wanted: boolean;
+  /** The empty tab of an entry that was noted when the notice was shown, by the record's key. */
+  readonly oldTabs: ReadonlyMap<string, vscode.Terminal>;
+}
+
 class Restore {
   private readonly startedAt = Date.now();
+  /** In a notice that is open, or being run from it: no pass takes them. */
   private readonly offered = new Set<string>();
-  /** Dependencies that this restore ran, by entry id: not a second time, whatever else needs them. */
-  private readonly ran = new Set<string>();
-  private running = false;
+  /** Entries that this restore ran well as a dependency: not a second time, whatever else needs them. */
+  private readonly ran = new Map<string, EntryOf>();
+  /** One thing at a time: a pass, or what *Run These* started. */
+  private turn: Promise<void> = Promise.resolve();
   private again = false;
 
   constructor(private readonly host: RunCommandsHost) {}
 
   run(): void {
     this.again = true;
-    if (!this.running) {
-      this.running = true;
-      void this.passes().finally(() => (this.running = false));
-    }
+    void this.inTurn(() => this.pass());
   }
 
-  private async passes(): Promise<void> {
-    while (this.again) {
-      this.again = false;
-      await this.pass().catch((error: unknown) => this.host.log.warn('terminals', `the open terminals were not restored: ${describeError(error)}`));
-    }
+  private inTurn(work: () => Promise<void>): Promise<void> {
+    this.turn = this.turn.then(work).catch((error: unknown) => this.host.log.warn('terminals', `the open terminals were not restored: ${describeError(error)}`));
+    return this.turn;
   }
 
   private async pass(): Promise<void> {
+    this.again = false;
     if (!restoreTerminalsOn()) {
       this.host.openTerminals.clear();
       return;
     }
-    const ours = this.judged(this.pending(true), new Map());
-    const alone = ours.filter(isRunnable).filter((one) => one.verdict.kind === 'alone');
-    await this.eachAccount(alone, { closing: false, background: true });
-    const others = await this.tabsOfVsCode();
+    if (this.host.vaultKeys.isLocked()) {
+      return;
+    }
+    const alone = this.judged(this.pending().filter((record) => record.transient)).filter(({ verdict }) => verdict.kind === 'alone');
+    await this.launch(alone.map(({ record }) => record), { closing: false, background: true, pids: new Map(), wanted: false, oldTabs: new Map() });
+    const pids = await this.tabsAreBack();
     if (!this.stopped()) {
-      void this.offer([...ours, ...others]);
+      void this.offer(this.judged(this.pending(), { pids })).catch((error: unknown) => this.host.log.warn('terminals', `the open terminals were not offered: ${describeError(error)}`));
     }
   }
 
@@ -102,75 +110,97 @@ class Restore {
     return this.again || this.host.vaultKeys.isLocked();
   }
 
-  private pending(transient: boolean): readonly OpenRecord[] {
-    return this.host.openTerminals.pending().filter((record) => record.transient === transient && !this.offered.has(record.entry));
+  /** What is still to open and in no notice; an entry that ran as a dependency is done with. */
+  private pending(): readonly OpenRecord[] {
+    const { openTerminals } = this.host;
+    openTerminals.pending().filter((record) => this.ran.has(keyOf(record))).forEach((record) => openTerminals.forget(record));
+    return openTerminals.pending().filter((record) => !this.offered.has(keyOf(record)));
   }
 
-  /** What was open in terminals that VS Code brings back itself: after a reload they run on, after a restart they are empty shells. */
-  private async tabsOfVsCode(): Promise<readonly Judged[]> {
-    if (this.pending(false).length === 0) {
-      return [];
+  /** VS Code brought its own tabs back: after a reload they run on, after a restart they are empty shells. A transient one is not among them. */
+  private async tabsAreBack(): Promise<Pids> {
+    if (this.pending().every((record) => record.transient)) {
+      return new Map();
     }
     await sleep(this.startedAt + TABS_ARE_BACK_MS - Date.now());
-    const pids = await pidsNow();
-    return this.stopped() ? [] : this.judged(this.pending(false), pids);
+    return pidsNow();
   }
 
-  /** Each record judged; what is gone is forgotten and what still runs is followed. */
-  private judged(records: readonly OpenRecord[], pids: Pids, wanted = false): readonly Judged[] {
-    const all = records.map((record) => ({ record, verdict: judge(this.host, record, { pids, wanted, ran: this.ran }) }));
+  /** Each record judged as the vault is now; what is gone is forgotten and what still runs is followed. */
+  private judged(records: readonly OpenRecord[], how: Partial<Pick<How, 'pids' | 'wanted'>> = {}): readonly Judged[] {
+    const asked: Asked = { pids: new Map(), wanted: false, ...how, ran: [...this.ran.values()], plans: new Map() };
+    const all = records.map((record) => ({ record, verdict: judge(this.host, record, asked) }));
     all.forEach(({ record, verdict }) => settle(this.host, record, verdict));
     return all;
   }
 
-  /** Today's launcher, one run per account: its dependencies first, then every line in order. */
-  private async eachAccount(all: readonly Judged[], how: Pick<Chosen, 'closing' | 'background'>, oldTabs: ReadonlyMap<string, vscode.Terminal> = new Map()): Promise<void> {
-    const entries = all.filter((one) => isRunnable(one) || isRefused(one));
-    for (const accountId of new Set(entries.map(({ record }) => record.account))) {
-      const own = entries.filter(({ record }) => record.account === accountId);
-      const group: RunGroup = { accountId, name: GROUP_NAME };
-      const gate = runGate(this.host, group, () => (isSignedIn(this.host, accountId) ? undefined : goneBeforeTyping(GROUP_NAME)));
-      const rows = own.flatMap(({ verdict }): FolderRow[] => ('row' in verdict ? [verdict.row] : []));
-      const exclude = new Set([...rows.map((row) => row.id), ...this.ran, ...this.host.openTerminals.openIn(accountId)]);
-      const chosen: Chosen = { ...how, ...tabsOf(own, oldTabs), gate, stepTyped: (id) => void this.ran.add(id) };
-      await runChosen(this.host, group, { rows, subfolders: [], directIds: exclude }, chosen).finally(() => gate.dispose());
+  /** Today's launcher, in the order the terminals were opened: a run for each stretch of one account, its dependencies first. */
+  private async launch(records: readonly OpenRecord[], how: How): Promise<void> {
+    for (const run of accountRuns(records)) {
+      const { account } = run[0];
+      const group: RunGroup = { accountId: account, name: GROUP_NAME };
+      const gate = runGate(this.host, group, () => (isSignedIn(this.host, account) ? undefined : goneBeforeTyping(GROUP_NAME)));
+      const direct = records.filter((record) => record.account === account).map((record) => record.entry);
+      const exclude = new Set([...direct, ...idsIn(account, this.ran.values()), ...this.host.openTerminals.openIn(account)]);
+      const first = this.rowsNow(run, how);
+      const chosen: Chosen = { ...how, ...first, gate, stepDone: (entry) => void this.ran.set(keyOf({ account, entry }), { account, entry }), atTyping: () => this.lastLook(run, how) };
+      await runChosen(this.host, group, { rows: first.rows, subfolders: [], directIds: exclude }, chosen).finally(() => gate.dispose());
     }
+  }
+
+  /** The rows of those that are not open yet, and which tabs they may close. */
+  private rowsNow(run: readonly OpenRecord[], how: How): Rows {
+    return rowsOf(this.judged(this.unopened(run), how), how.oldTabs);
+  }
+
+  /** Dependencies and PIN questions take their time: a line that may not run by now is reported by the launcher, once. */
+  private lastLook(run: readonly OpenRecord[], how: How): Rows {
+    const rows = this.rowsNow(run, how);
+    const refused = new Set(rows.rows.filter((row) => row.kind === 'notRun').map((row) => row.id));
+    run.filter((record) => refused.has(record.entry)).forEach((record) => this.host.openTerminals.forget(record));
+    return rows;
+  }
+
+  private unopened(records: readonly OpenRecord[]): readonly OpenRecord[] {
+    const left = new Set(this.host.openTerminals.pending().map(keyOf));
+    return records.filter((record) => left.has(keyOf(record)));
   }
 
   /** One notice for all that the person has to decide or to know. Closing it forgets what it named. */
   private async offer(all: readonly Judged[]): Promise<void> {
     const refused = all.filter(isRefused);
     refused.forEach(({ record }) => this.host.openTerminals.forget(record));
-    const asked = this.stillPending(all.filter(isRunnable));
+    const asked = all.filter(isRunnable);
     if (refused.length + asked.length === 0) {
       return;
     }
-    const oldTabs = new Map(asked.flatMap(({ record, verdict }) => (isRevivedAlone(verdict.live) ? [[record.entry, verdict.live[0]] as const] : [])));
-    asked.forEach(({ record }) => this.offered.add(record.entry));
+    const oldTabs = new Map(asked.flatMap(({ record, verdict: { live } }) => (isRevivedAlone(live) ? [[keyOf(record), live[0]] as const] : [])));
+    const records = asked.map(({ record }) => record);
+    records.forEach((record) => this.offered.add(keyOf(record)));
     const choice = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...(asked.length > 0 ? [RUN_THESE] : []));
-    asked.forEach(({ record }) => this.offered.delete(record.entry));
-    const left = this.stillPending(asked).map(({ record }) => record);
     if (choice === RUN_THESE) {
-      await this.runThese(left, oldTabs);
+      await this.inTurn(() => this.runThese(records, oldTabs).finally(() => this.release(records)));
     } else {
-      left.forEach((record) => this.host.openTerminals.forget(record));
+      this.unopened(records).forEach((record) => this.host.openTerminals.forget(record));
+      this.release(records);
     }
   }
 
-  /** Not opened meanwhile, by the person or as a dependency; the latter is over, so it is forgotten. */
-  private stillPending(entries: readonly Runnable[]): readonly Runnable[] {
-    entries.filter(({ record }) => this.ran.has(record.entry)).forEach(({ record }) => this.host.openTerminals.forget(record));
-    const pending = new Set(this.host.openTerminals.pending().map((record) => record.entry));
-    return entries.filter(({ record }) => pending.has(record.entry));
+  private release(records: readonly OpenRecord[]): void {
+    records.forEach((record) => this.offered.delete(keyOf(record)));
   }
 
-  private async runThese(records: readonly OpenRecord[], oldTabs: ReadonlyMap<string, vscode.Terminal>): Promise<void> {
-    const pids = await pidsNow();
-    const entries = this.judged(records, pids, true);
-    await this.eachAccount(entries, { closing: true }, oldTabs);
-    entries.filter(isRefused).forEach(({ record }) => this.host.openTerminals.forget(record));
+  private async runThese(records: readonly OpenRecord[], oldTabs: How['oldTabs']): Promise<void> {
+    const pids = records.every((record) => record.transient) ? new Map() : await pidsNow();
+    if (this.host.vaultKeys.isLocked()) {
+      void vscode.window.showWarningMessage(lockedBeforeTyping(GROUP_NAME));
+      return;
+    }
+    await this.launch(this.unopened(records).filter((record) => !this.ran.has(keyOf(record))), { closing: true, pids, wanted: true, oldTabs });
   }
 }
+
+const idsIn = (account: string, entries: Iterable<EntryOf>): readonly string[] => [...entries].filter((one) => one.account === account).map((one) => one.entry);
 
 /** What a verdict means for the window's record, whoever asked. */
 function settle(host: RunCommandsHost, record: OpenRecord, verdict: Verdict): void {
@@ -185,7 +215,9 @@ interface Asked {
   readonly pids: Pids;
   /** The person pressed *Run These*: an entry whose empty tab they closed meanwhile is still wanted. */
   readonly wanted: boolean;
-  readonly ran: ReadonlySet<string>;
+  readonly ran: readonly EntryOf[];
+  /** The folder run's plan of each folder that was asked for: 100 entries of one folder read it once. */
+  readonly plans: Map<string, readonly FolderRow[]>;
 }
 
 function judge(host: RunCommandsHost, record: OpenRecord, asked: Asked): Verdict {
@@ -197,7 +229,7 @@ function judge(host: RunCommandsHost, record: OpenRecord, asked: Asked): Verdict
 function judgeNode(host: RunCommandsHost, record: OpenRecord, node: TreeNode, asked: Asked): Verdict {
   const folder = parentFolderOf(host.storage, record.account, node);
   const live = liveTerminalsOfEntry(entryTerminalKey(node.details?.name ?? node.name, folder));
-  return tabVerdict(record, live, asked) ?? lineVerdict(host, record, rowOf(host, record, node, folder), live, asked);
+  return tabVerdict(record, live, asked) ?? lineVerdict(host, record, rowOf(host, record, node, folder, asked.plans), live, asked);
 }
 
 /** What the open tabs of the entry's title already decide, or `undefined`. */
@@ -219,10 +251,16 @@ function processVerdict(record: OpenRecord, live: readonly vscode.Terminal[], pi
 
 const runningOr = (terminal: vscode.Terminal | undefined, otherwise: Verdict | undefined): Verdict | undefined => (terminal === undefined ? otherwise : { kind: 'running', terminal });
 
+function rowsIn(plans: Asked['plans'], place: string, plan: () => readonly FolderRow[]): readonly FolderRow[] {
+  const rows = plans.get(place) ?? plan();
+  plans.set(place, rows);
+  return rows;
+}
+
 /** The entry's row by the folder run's own rules, among its siblings: two of one name share a terminal, and neither runs. */
-function rowOf(host: RunCommandsHost, record: OpenRecord, node: TreeNode, folder: TreeNode | undefined): FolderRow {
-  const { rows } = planFolderRun(host.storage.getChildren(record.account, node.parentId ?? null), factsOf(host, record.account, folder));
-  const row = rows.find((one) => one.id === node.id) ?? { kind: 'notRun', id: node.id, name: node.name, reason: 'it is no longer in the vault' };
+function rowOf(host: RunCommandsHost, record: OpenRecord, node: TreeNode, folder: TreeNode | undefined, plans: Asked['plans']): FolderRow {
+  const parent = node.parentId ?? null;
+  const row = rowsIn(plans, JSON.stringify([record.account, parent]), () => planFolderRun(host.storage.getChildren(record.account, parent), factsOf(host, record.account, folder)).rows).find((one) => one.id === node.id) ?? { kind: 'notRun', id: node.id, name: node.name, reason: 'it is no longer in the vault' };
   const labelled = folder === undefined ? row : { ...row, label: `${folder.name} / ${row.name}` };
   return chainsCheckedAgain([labelled], (id) => host.storage.getNode(record.account, id))[0];
 }
@@ -251,8 +289,8 @@ function runsAlone(host: RunCommandsHost, record: OpenRecord, row: LineRow, { ra
   return isOurs && quietChain(chainOf(host, record, row, ran)) !== undefined;
 }
 
-function chainOf(host: RunCommandsHost, { account }: OpenRecord, row: LineRow, ran: ReadonlySet<string>): DependencyRunRequest {
-  const exclude = new Set([...ran, ...host.openTerminals.openIn(account)]);
+function chainOf(host: RunCommandsHost, { account }: OpenRecord, row: LineRow, ran: readonly EntryOf[]): DependencyRunRequest {
+  const exclude = new Set([...idsIn(account, ran), ...host.openTerminals.openIn(account)]);
   return withSshSteps(dependencyRequest(host.storage, account, [row.details], GROUP_NAME, host.context.globalState, exclude), host.sshRoad, account, host.storage);
 }
 
@@ -261,16 +299,19 @@ const isRevived = (terminal: vscode.Terminal): boolean => (terminal.creationOpti
 
 const isRevivedAlone = (live: readonly vscode.Terminal[]): boolean => live.length === 1 && isRevived(live[0]);
 
+type Rows = Pick<FolderPlan, 'rows'> & Pick<Chosen, 'snapshot' | 'beside'>;
+
 /**
- * Which tab of each row is closed for its new terminal: the one noted when the notice was shown, if it is still the only one and nothing was
- * started in it. Any other stays open beside the new terminal.
+ * What the launcher is given for these entries, with the tab of each that is closed for its new terminal: the one noted when the notice was
+ * shown, if it is still the only one and no command was seen in it. Any other stays open beside the new terminal.
  */
-function tabsOf(entries: readonly Judged[], oldTabs: ReadonlyMap<string, vscode.Terminal>): Pick<Chosen, 'snapshot' | 'beside'> {
-  const rows = entries.filter(isRunnable).map(({ record, verdict: { live } }) => {
-    const isOldTab = (terminal: vscode.Terminal): boolean => live.length === 1 && terminal === oldTabs.get(record.entry) && untouched(terminal);
+function rowsOf(entries: readonly Judged[], oldTabs: How['oldTabs']): Rows {
+  const rows = entries.flatMap(({ verdict }): FolderRow[] => ('row' in verdict ? [verdict.row] : []));
+  const tabs = entries.filter(isRunnable).map(({ record, verdict: { live } }) => {
+    const isOldTab = (terminal: vscode.Terminal): boolean => live.length === 1 && terminal === oldTabs.get(keyOf(record)) && untouched(terminal);
     return { id: record.entry, close: live.filter(isOldTab), live };
   });
-  return { snapshot: new Map(rows.map((row) => [row.id, row.close])), beside: new Set(rows.flatMap((row) => row.live)) };
+  return { rows, snapshot: new Map(tabs.map((tab) => [tab.id, tab.close])), beside: new Set(tabs.flatMap((tab) => tab.live)) };
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -278,15 +319,16 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /** The process id of every terminal: VS Code tells it a little after the tab is there. */
 async function pidsNow(): Promise<Pids> {
   const terminals = [...vscode.window.terminals];
-  const ids = await Promise.all(terminals.map((terminal) => Promise.race([terminal.processId, sleep(PID_MS).then(() => undefined)])));
+  const ids = await Promise.all(terminals.map((terminal) => Promise.race([pidOf(terminal), sleep(PID_MS).then(() => undefined)])));
   return new Map(terminals.map((terminal, i) => [terminal, ids[i]]));
 }
 
 function restoreNotice(asked: readonly LineRow[], refused: readonly NotRunRow[]): string {
-  const names = asked.map((row) => escapeControl(rowLabel(row)));
-  const more = names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more` : '';
+  const why = reasonGroups(refused.slice(0, NAMES_SHOWN).map((row) => ({ name: rowLabel(row), reason: row.reason }))).join('; ');
   return [
-    names.length > 0 ? `Not started by itself: ${names.slice(0, NAMES_SHOWN).join(', ')}${more}.` : '',
-    refused.length > 0 ? `Not opened again: ${reasonGroups(refused.map((row) => ({ name: rowLabel(row), reason: row.reason }))).join('; ')}.` : '',
+    asked.length > 0 ? `Not started by itself: ${asked.slice(0, NAMES_SHOWN).map((row) => escapeControl(rowLabel(row))).join(', ')}${more(asked)}.` : '',
+    refused.length > 0 ? `Not opened again: ${why}${more(refused)}.` : '',
   ].filter((part) => part !== '').join(' ');
 }
+
+const more = (rows: readonly unknown[]): string => (rows.length > NAMES_SHOWN ? ` and ${rows.length - NAMES_SHOWN} more` : '');

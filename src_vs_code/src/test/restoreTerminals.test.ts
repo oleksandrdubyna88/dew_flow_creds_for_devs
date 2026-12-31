@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { TestContext, test } from 'node:test';
+import { accountRuns } from '../folderRun';
 import type { EntityMetadata } from '../types';
 import { WindowMemory, windowMemory } from './arrowWorld';
 import { FolderWorld, FolderWorldOptions, L, T, folderWorld, named, needing, session, step } from './folderWorld';
@@ -144,7 +145,7 @@ test('another kind of line and an entry that runs over SSH are only offered; Run
   const w = (box.w = await restarted(pc, entries, { ...o, revived: [T('c')] }));
   await pass(5_000);
   assert.deepEqual(typed(w), []);
-  assert.deepEqual(w.held.map((dialog) => [dialog.text, dialog.buttons]), [['Not started by itself: claude sessions / far, claude sessions / c.', ['Run These']]]);
+  assert.deepEqual(w.held.map((dialog) => [dialog.text, dialog.buttons]), [['Not started by itself: claude sessions / c, claude sessions / far.', ['Run These']]]);
   w.held[0].answer('Run These');
   await settled();
 
@@ -165,7 +166,10 @@ test('Run These judges the lines again, and nothing runs when the vaults were lo
   locked.lock();
   locked.held[0].answer('Run These');
   await settled();
-  assert.deepEqual([typed(locked), locked.terminals.map((x) => x.disposed)], [[], [0, 0]]);
+  assert.deepEqual([typed(locked), locked.terminals.map((x) => x.disposed), locked.warnings.length], [[], [0, 0], 1]);
+  locked.unlock();
+  await pass(10);
+  assert.equal(locked.held.length, 2, 'they are offered again');
 
   const changed = await restarted(pc, entries, { revived: [T('c'), T('d')] });
   await pass(5_000);
@@ -282,4 +286,47 @@ test('a lock while the dependencies run types nothing; the next unlock goes on, 
   w.unlock();
   await settled();
   assert.deepEqual([ran, typed(w)], [['do-dep', 'do-dep2'], [L('a'), L('b')]]);
+});
+
+test('what changed while the dependencies ran counts: a tab that is used by now stays, and an entry in the Trash by now is not run', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = [needing('a', 'dep'), plain('c', { dependsOn: ['dep2'], runDependencies: true })];
+  const outside = [step('dep'), step('dep2')];
+  shutDown(await opened(pc, entries, ['a', 'c'], { outside }));
+
+  const box: { w?: FolderWorld } = {};
+  const meanwhile: Record<string, () => void> = {
+    'do-dep': () => void Object.assign(box.w?.nodes.find((node) => node.id === 'a') ?? {}, { parentId: 'trash' }),
+    'do-dep2': () => box.w?.shell.start(box.w.live[T('c')]),
+  };
+  const w = (box.w = folderWorld(entries, { ...pc, outside, trash: true, locked: true, holdDialogs: OFFER, revived: [T('c')], onExecute: (line) => meanwhile[line]?.() }));
+  w.unlock();
+  await pass(5_000);
+  w.held[0].answer('Run These');
+  await settled();
+  assert.deepEqual(typed(w), ['watch-c']);
+  assert.equal(named(w, 'c')[0].disposed, 0);
+});
+
+test('a dependency that failed is run again by Run These, not skipped', async (t) => {
+  clock(t);
+  const pc = computer();
+  const entries = [needing('a', 'dep')];
+  const outside = [step('dep')];
+  shutDown(await opened(pc, entries, ['a'], { outside }));
+
+  const ran: string[] = [];
+  const exitCodes: Record<string, number> = { 'do-dep': 1 };
+  const w = await restarted(pc, entries, { outside, exitCodes, notification: 'Stop', onExecute: (line) => ran.push(line) });
+  assert.deepEqual([ran, typed(w)], [['do-dep'], []]);
+  exitCodes['do-dep'] = 0;
+  w.held[0].answer('Run These');
+  await settled();
+  assert.deepEqual([ran, typed(w)], [['do-dep', 'do-dep'], [L('a')]]);
+});
+
+test('the order of opening is kept across accounts', () => {
+  const [a1, b, a2, a3] = [['A', '1'], ['B', '1'], ['A', '2'], ['A', '3']].map(([account, entry]) => ({ account, entry }));
+  assert.deepEqual(accountRuns([a1, b, a2, a3]), [[a1], [b], [a2, a3]]);
 });
