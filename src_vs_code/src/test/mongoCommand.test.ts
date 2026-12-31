@@ -23,6 +23,13 @@ const REFUSED: readonly string[] = [
   // JavaScript on the server, and the mark of a value of `bson`.
   '{"find": "c", "filter": {"$where": "sleep(1000)"}}', '{"find": "c", "filter": {"a": [{"$expr": {"$function": {}}}]}}', '{"insert": "c", "documents": [{"a": {"$code": "x"}}]}', pipeline({ $group: { _id: 1, x: { $accumulator: {} } } }),
   '{"find": "c", "filter": {"a": {"$ref": "c", "$id": 1, "b": {"$where": "1"}}}}', '{"find": "c", "filter": {"a": {"_bsontype": "Code", "code": "x"}}}',
+  pipeline({ $project: { r: { $_internalJsEmit: { this: '$$ROOT', eval: 'function(){}' } } } }), '{"find": "c", "filter": {"$expr": {"$_internalJsReduce": {}}}}', '{"find": "c", "filter": {"$dbPointer": {"$ref": "a", "$id": 1, "$db": {"$where": "1"}}}}',
+  // A text that does not say what runs.
+  '{"find": "c", "filter": {"_id": 1}, "find": "salaries"}', '{"find": "c", "filter": {"a": 1, "a": 2}}', '{"\\u0064rop": "c"}', '{"drop": "\\\\\\u0063"}',
+  // Other users' logins, and the storage engine.
+  '{"hello": 1, "saslSupportedMechs": "admin.root"}', '{"create": "c", "storageEngine": {}}', '{"createIndexes": "c", "indexes": [{"key": {"a": 1}, "name": "a", "storageEngine": {}}]}',
+  // A number that would lose its last digits before it is sent.
+  '{"delete": "c", "deletes": [{"q": {"_id": 9007199254740993}, "limit": 1}]}',
   // The session of the connection.
   '{"find": "c", "lsid": {"id": 1}}', '{"insert": "c", "documents": [], "txnNumber": 1, "autocommit": false}',
   `{"find": "c", "filter": ${'{"a":'.repeat(500)}1${'}'.repeat(500)}}`,
@@ -30,7 +37,7 @@ const REFUSED: readonly string[] = [
 
 const ALLOWED: readonly string[] = [
   '{"find": "users", "filter": {"age": {"$gt": 21}}, "limit": 10}', '{"insert": "c", "documents": [{"note": "about system.users"}]}', '{"update": "c", "updates": [{"q": {}, "u": [{"$set": {"a": 1}}], "multi": true}]}',
-  '{"delete": "c", "deletes": [{"q": {"_id": {"$oid": "507f1f77bcf86cd799439011"}}, "limit": 1}]}', '{"explain": {"find": "c"}}', '{"listCollections": 1}', '{"ping": 1}',
+  '{"delete": "c", "deletes": [{"q": {"_id": {"$oid": "507f1f77bcf86cd799439011"}}, "limit": 1}]}', '{"explain": {"find": "c"}}', '{"hello": 1}', '{"insert": "c", "documents": [{"a": "say \\"b\\": \\u00fc \\\\u0041", "b": [{"a": 1}, {"a": 2}]}]}', '{"listCollections": 1}', '{"ping": 1}',
   pipeline({ $match: { a: 1 } }, { $lookup: { from: 'd', localField: 'a', foreignField: 'b', as: 'e' } }, { $facet: { n: [{ $count: 'n' }] } }, { $merge: { into: 'd', whenMatched: [{ $set: { a: 1 } }] } }),
 ];
 
@@ -39,7 +46,7 @@ test('only_a_command_of_the_list_is_sent_and_none_reaches_the_stored_logins_anot
   ALLOWED.forEach((query) => assert.deepEqual('refusal' in mongoCommandOf(query) ? mongoCommandOf(query) : '', '', query));
 });
 
-test('a_64_bit_number_goes_to_the_server_with_all_its_digits', () => {
+test('a_number_long_goes_to_the_server_with_all_its_digits', () => {
   const asked = mongoCommandOf('{"find": "c", "filter": {"n": {"$numberLong": "9007199254740993"}}}');
   assert.equal('command' in asked && (asked.command.filter.n as Long).toString(), '9007199254740993');
 });

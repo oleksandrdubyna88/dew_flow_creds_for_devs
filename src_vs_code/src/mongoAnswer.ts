@@ -46,17 +46,30 @@ const isOpen = (id: unknown): id is Long => id instanceof Long && !id.isZero();
 
 const writeFailed = (reply: Document): boolean => Array.isArray(reply.writeErrors) || reply.writeConcernError !== undefined;
 
-const MORE = 'There are more documents than these. Ask for them with "skip" and "limit", or for more at once with "batchSize".';
+const MORE = 'There are more documents than these. To read on, ask again with "sort" and "skip" (in an aggregate: the stages $sort and $skip).';
 
 function refusedText(reply: Document): MongoText {
   const code = typeof reply.codeName === 'string' ? `${reply.codeName}: ` : '';
   return { exitCode: 1, stdout: '', stderr: `${code}${String(reply.errmsg ?? 'the command failed')}` };
 }
 
+const NO_TEXT = 'The command ran. Its answer cannot be written as JSON: a field in it is named "_bsontype".';
+
+/** `undefined` for a document with a field of the name by which `bson` marks its own values: it takes the document for one of them, and throws. */
+function written(shown: Document): string | undefined {
+  try {
+    return EJSON.stringify(exact(shown) as Document);
+  } catch {
+    return undefined;
+  }
+}
+
+const answeredText = (reply: Document, text: string): MongoText => ({ exitCode: writeFailed(reply) ? 1 : 0, stdout: `${text}\n`, stderr: hasMore(reply) ? MORE : '' });
+
 export function mongoText(reply: Document): MongoText {
   if (reply.ok !== 1) {
     return refusedText(reply);
   }
-  const shown = Object.fromEntries(Object.entries(reply).filter(([key]) => !NOT_THE_ANSWER.has(key)));
-  return { exitCode: writeFailed(reply) ? 1 : 0, stdout: `${EJSON.stringify(exact(shown) as Document)}\n`, stderr: hasMore(reply) ? MORE : '' };
+  const text = written(Object.fromEntries(Object.entries(reply).filter(([key]) => !NOT_THE_ANSWER.has(key))));
+  return text === undefined ? { exitCode: 1, stdout: '', stderr: NO_TEXT } : answeredText(reply, text);
 }

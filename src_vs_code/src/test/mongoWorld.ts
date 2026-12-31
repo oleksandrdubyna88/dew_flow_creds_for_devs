@@ -16,6 +16,10 @@ export interface MongoServer {
   rounds: number;
   /** Proves the login with another password than the entry's. */
   liesAboutProof: boolean;
+  /** Ends the connection in place of an answer to a command. */
+  hangsUp: boolean;
+  /** Never answers `killCursors`. */
+  keepsCursors: boolean;
   /** The bytes it answers a command with, in place of the reply. */
   raw?: (id: number) => Buffer;
   reply: Document;
@@ -79,6 +83,12 @@ function answerTo(login: Login, command: Document): Document | undefined {
 const isWhole = (held: Buffer): boolean => held.length >= 4 && held.length >= held.readInt32LE(0);
 const ownAnswer = (server: MongoServer, id: number): Buffer => server.raw?.(id) ?? framed(id, Buffer.from(serialize(server.reply)));
 
+function send(server: MongoServer, stream: Duplex, command: Document, bytes: Buffer): void {
+  if (!('killCursors' in command && server.keepsCursors)) {
+    stream.write(bytes);
+  }
+}
+
 function serve(server: MongoServer, stream: Duplex): void {
   const login = new Login(server);
   let held = Buffer.alloc(0);
@@ -91,7 +101,13 @@ function serve(server: MongoServer, stream: Duplex): void {
       held = held.subarray(size);
       server.asked.push(Object.keys(command)[0]);
       const known = answerTo(login, command);
-      stream.write(known === undefined ? ownAnswer(server, id) : framed(id, Buffer.from(serialize(known))));
+      if (known !== undefined) {
+        send(server, stream, command, framed(id, Buffer.from(serialize(known))));
+      } else if (server.hangsUp) {
+        stream.end();
+      } else {
+        stream.write(ownAnswer(server, id));
+      }
     }
   });
 }
@@ -119,6 +135,6 @@ export async function mongoServer(scope: ReturnType<typeof cleanupScope>, shows?
   });
   scope.after(() => listener.close());
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
-  const server: MongoServer = { shows, rounds: 15_000, liesAboutProof: false, reply: { ok: 1 }, asked: [], plain: [], port: (listener.address() as net.AddressInfo).port };
+  const server: MongoServer = { shows, rounds: 15_000, liesAboutProof: false, hangsUp: false, keepsCursors: false, reply: { ok: 1 }, asked: [], plain: [], port: (listener.address() as net.AddressInfo).port };
   return server;
 }

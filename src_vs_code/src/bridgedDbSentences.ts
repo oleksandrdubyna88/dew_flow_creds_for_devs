@@ -117,7 +117,7 @@ const CONSTRAINTS: Readonly<Record<string, (client: string) => string>> = {
   port: () => 'it must be a whole number from 1 to 65535',
   user: () => 'it must hold no control character',
   password: () => 'it must hold no control character',
-  authsource: () => `${DATABASE_WORDS}`,
+  authsource: () => 'it must be the name of one database: at most 63 characters, no "-" at the start, and no space, dot, quote, "$", "/" or "\\"',
   authmechanism: () => 'it must be SCRAM-SHA-256 or SCRAM-SHA-1',
   tls: () => 'it must be true or false',
   ssl: () => 'it must be true or false',

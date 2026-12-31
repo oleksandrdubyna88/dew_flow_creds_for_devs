@@ -25,8 +25,8 @@ const STAGES: ReadonlySet<string> = new Set([
   '$merge', '$out', '$project', '$redact', '$replaceRoot', '$replaceWith', '$sample', '$set', '$setWindowFields', '$skip', '$sort', '$sortByCount', '$unionWith', '$unset', '$unwind',
 ]);
 
-/** Operators that hold JavaScript. */
-const SCRIPTS: ReadonlySet<string> = new Set(['$where', '$function', '$accumulator']);
+/** Operators that hold JavaScript. The server's own (`$_internalJsEmit` and others that begin with `$_`) do too, and it takes them from any client. */
+const SCRIPT = /^\$(?:where|function|accumulator|_.*)$/s;
 /** Fields of the connection's own business: which database, whose session, which transaction. */
 const NOT_THE_AGENTS: ReadonlySet<string> = new Set(['lsid', 'txnNumber', 'startTransaction', 'autocommit', 'apiVersion', 'apiStrict', 'apiDeprecationErrors']);
 const MAX_NESTING = 100;
@@ -59,13 +59,13 @@ function insistNoScript(value: unknown, depth = 0): void {
 
 /** `_bsontype` is how `bson` marks its own values: a plain document that carries it would be read as one of them. */
 function insistKey(key: string): void {
-  insistThat(!SCRIPTS.has(key), `${key} runs JavaScript on the server and cannot be used through a Remote Bridge.`);
+  insistThat(!SCRIPT.test(key), `${quoted(key)} runs JavaScript or is the server's own, and cannot be used through a Remote Bridge.`);
   insistThat(key !== '_bsontype', 'A field cannot be named "_bsontype" here.');
 }
 
 function partsOf(value: unknown): [string, unknown][] {
   if (value instanceof DBRef) {
-    return [['$id', value.oid], ...Object.entries(value.fields)];
+    return [['$id', value.oid], ['$db', value.db], ...Object.entries(value.fields)];
   }
   return Array.isArray(value) || isPlain(value) ? Object.entries(value) : [];
 }
@@ -147,10 +147,21 @@ function insistCreate(command: Document): void {
     insistCollection(command.viewOn);
   }
   insistOptionalPipeline(command.pipeline);
+  insistNoStorage(command);
 }
 
+/** How the server's storage engine keeps a collection or an index is the administrator's business. */
+function insistNoStorage(made: unknown): void {
+  insistThat(['storageEngine', 'indexOptionDefaults'].every((field) => fieldOf(made, field) === undefined), 'Leave out "storageEngine" and "indexOptionDefaults".');
+}
+
+const createIndexes = ({ indexes }: Document): void => partsOf(indexes).forEach(([, index]) => insistNoStorage(index));
+
+/** `hello` can also be asked about users of other databases and can begin a login. */
+const insistAlone = (command: Document): void => insistThat(Object.keys(command).length === 1, 'Send "hello" with no other field.');
+
 const COMMAND_RULES: ReadonlyMap<string, (command: Document) => void> = new Map([
-  ['aggregate', (command: Document) => insistPipeline(command.pipeline)], ['create', insistCreate], ['explain', (command: Document) => insistExplained(command.explain)],
+  ['aggregate', (command: Document) => insistPipeline(command.pipeline)], ['create', insistCreate], ['createIndexes', createIndexes], ['hello', insistAlone], ['explain', (command: Document) => insistExplained(command.explain)],
 ]);
 
 function insistFields(command: Document): void {
@@ -177,8 +188,27 @@ function insistExplained(inner: unknown): void {
   insistCommand(inner as Document);
 }
 
-/** Numbers and ids stay as the agent wrote them (`relaxed: false`): a 64-bit number must not lose its last digits on the way. */
+const STRINGS = /"(?:[^"\\]|\\.)*"(\s*:)?/g;
+const count = (value: unknown): number => partsOf(value).reduce((sum, [, inner]) => sum + count(inner), Array.isArray(value) ? 0 : partsOf(value).length);
+
+/** The person allows the text they read, so it must say what runs: JSON takes the last of two fields with one name, and a letter can be written as its number. */
+function insistPlainText(query: string, value: unknown): void {
+  const strings = [...query.matchAll(STRINGS)];
+  insistThat(strings.filter(([, colon]) => colon !== undefined).length === count(value), 'A field stands twice in this command. Write each field once.');
+  insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
+}
+
+/** A whole number that JSON's own reader rounds would ask about, or change, another document than the agent named. */
+function insistExactNumbers(query: string): unknown {
+  return JSON.parse(query, (_key, value: unknown) => {
+    insistThat(typeof value !== 'number' || !Number.isInteger(value) || Number.isSafeInteger(value), 'Write a number this large as {"$numberLong": "…"} or {"$numberDouble": "…"}: as it is, its last digits would be lost.');
+    return value;
+  });
+}
+
+/** `relaxed: false`: the types stay as the agent wrote them, a 64-bit number with all its digits. */
 function parsed(query: string): Document {
+  insistPlainText(query, insistExactNumbers(query));
   const value: unknown = EJSON.parse(query, { relaxed: false });
   return isPlain(value) ? value : refuse(NOT_JSON);
 }

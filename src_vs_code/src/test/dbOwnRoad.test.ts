@@ -28,11 +28,13 @@ const made = NO_OPENSSL === false ? certificatesIn(scope) : undefined;
 const FIRST = made?.('first', '/CN=db', SERVER('DNS:localhost')) as MadeCertificate;
 const SECOND = made?.('second', '/CN=db', SERVER('DNS:localhost')) as MadeCertificate;
 
+/** Its `ssh` runs until it is ended from here, whatever the database does. */
 const tunnelTo = (port: number): Awaited<ReturnType<OpenTunnel>> => {
   const stream = net.connect(port, '127.0.0.1');
   stream.on('error', () => undefined);
-  const ended = new Promise<{ exitCode: null; stderr: string }>((resolve) => stream.on('close', () => resolve({ exitCode: null, stderr: '' })));
-  return { ok: true, tunnel: { stream, ended, close: async () => { stream.destroy(); await ended; } } };
+  let end = (): void => undefined;
+  const ended = new Promise<{ exitCode: null; stderr: string }>((resolve) => { end = () => resolve({ exitCode: null, stderr: '' }); });
+  return { ok: true, tunnel: { stream, ended, close: async () => { stream.destroy(); end(); await ended; } } };
 };
 
 interface World {
@@ -153,21 +155,27 @@ test('an_answer_without_bounds_ends_the_call_and_the_agent_is_told_that_the_comm
     assert.deepEqual([status, body.exitCode, body.stdout], [200, 1, ''], what);
     assert.match(body.stderr, /may have run/, what);
   }
+  const w = await world();
+  w.server.hangsUp = true;
+  const { body } = await w.ask();
+  assert.match(body.stderr, /may have run/);
+  assert.equal(w.server.asked.filter((command) => command === 'find').length, 1, 'it is not asked again');
 });
 
-test('an_answer_keeps_its_numbers_is_cut_at_the_limit_and_never_shows_the_password', async () => {
+test('an_answer_that_is_here_keeps_its_numbers_is_cut_at_the_limit_and_waits_for_nothing', async () => {
   const w = await world();
   w.server.reply = { ok: 1, cursor: { id: Long.fromNumber(7), ns: 'shop.users', firstBatch: [{ n: Long.fromString('9007199254740993') }] } };
   const batch = await w.ask();
   assert.match(batch.body.stdout, /\{"\$numberLong":"9007199254740993"\}/);
-  assert.equal(w.server.asked.at(-1), 'killCursors', 'the rest of the answer is not left on the server');
+  assert.equal(w.server.asked.at(-1), 'killCursors', 'the server is asked to forget the rest of the answer');
+  w.server.keepsCursors = true;
+  assert.equal((await w.ask()).body.stdout, batch.body.stdout, 'an answer that is here does not wait for that');
 
   w.server.reply = { ok: 1, text: 'x'.repeat(MAX_STREAM_BYTES) };
   const long = await w.ask();
   assert.deepEqual([long.body.stdoutTruncated, long.body.stdout.length], [true, MAX_STREAM_BYTES]);
 
-  w.server.reply = { ok: 1, text: `it is ${PASSWORD}` };
-  const leaking = await w.ask();
-  assert.ok(!JSON.stringify(leaking.body).includes(PASSWORD));
-  assert.match(leaking.body.stderr, /The command ran/);
+  const marked = Buffer.from(Buffer.from(serialize({ ok: 1, _bsontypX: 'Long' })).toString('latin1').replace('typX', 'type'), 'latin1');
+  w.server.raw = (id) => framed(id, marked);
+  assert.match((await w.ask()).body.stderr, /The command ran/, 'not a general failure, after which an agent would ask again');
 });

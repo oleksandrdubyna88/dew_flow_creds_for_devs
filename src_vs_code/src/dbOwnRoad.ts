@@ -10,6 +10,7 @@ import { type RoadAsked, type RoadCall, type RoadCallDeps, callOf, failed, inOne
 import { type TunnelFailure, tunnelFailure } from './dbTunnel';
 import type { SshExecOutcome } from './sshExecRunner';
 import { type UseActionContext, type UseActionResult, launchGuards } from './useActions';
+import { withTimeout } from './withTimeout';
 
 /**
  * One bridged query from the bridge's server with the extension itself as the client (issue #519, step 2), for a database whose own program would hand an agent the
@@ -121,23 +122,13 @@ const outcome = (began: number, part: Partial<SshExecOutcome>): SshExecOutcome =
   exitCode: null, stdout: '', stderr: '', stdoutTruncated: false, stderrTruncated: false, timedOut: false, durationMs: Date.now() - began, ...part,
 });
 
-const HELD_BACK = 'The command ran, and its answer held the password of this entry, so the answer is not shown.';
-/** A shorter password would be found in every answer; those are masked by the broker, as everywhere. */
-const SHORTEST_FOUND = 4;
-
-function holdsPassword(text: string, password: string): boolean {
-  return password.length >= SHORTEST_FOUND && [password, JSON.stringify(password).slice(1, -1)].some((form) => text.includes(form));
-}
-
 function cut(text: string): { readonly text: string; readonly truncated: boolean } {
   const bytes = Buffer.from(text, 'utf8');
   return bytes.length <= MAX_STREAM_BYTES ? { text, truncated: false } : { text: bytes.subarray(0, MAX_STREAM_BYTES).toString('utf8'), truncated: true };
 }
 
-function shown(began: number, call: Call, { exitCode, stdout, stderr }: Extract<OwnEnd, { text: unknown }>['text']): SshExecOutcome {
-  if (holdsPassword(`${stdout}\n${stderr}`, call.connection.password)) {
-    return outcome(began, { exitCode: 1, stderr: HELD_BACK });
-  }
+/** The broker masks the password in it, as in every answer. Nothing here looks for it: the server never got it, and to say "it was in there" would answer a guess. */
+function shown(began: number, { exitCode, stdout, stderr }: Extract<OwnEnd, { text: unknown }>['text']): SshExecOutcome {
   const [out, err] = [cut(stdout), cut(stderr)];
   return outcome(began, { exitCode, stdout: out.text, stderr: err.text, stdoutTruncated: out.truncated, stderrTruncated: err.truncated });
 }
@@ -163,15 +154,20 @@ async function asked(call: Call, { session, tunnel }: Reached): Promise<UseActio
     if ('refused' in end) {
       throw refuseCall(call, ownRefusal(end.refused, call.place));
     }
-    return { status: 200, body: shown(began, call, end.text) };
+    return { status: 200, body: shown(began, end.text) };
   } catch (error) {
     await noteClosed(call, tunnel, error);
     return { status: 200, body: brokenOutcome(began, error) };
   }
 }
 
+/** How long an `ssh` whose connection broke gets to say why, before it is ended from here. A database can end the connection inside its TLS and leave `ssh` running. */
+const LAST_WORDS_MS = 1_000;
+
 async function noteClosed(call: Call, tunnel: DbTunnel, error: unknown): Promise<void> {
   if (error instanceof DbLinkError && error.reason === 'closed') {
+    await withTimeout(tunnel.ended, LAST_WORDS_MS);
+    await tunnel.close();
     await noteBrokenWay(call, tunnel, null);
   }
 }

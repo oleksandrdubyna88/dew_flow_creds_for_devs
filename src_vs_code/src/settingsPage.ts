@@ -57,7 +57,8 @@ export function renderSettingsHtml(state: SettingsPageState): string {
     certificate still needs one. A certificate of a public CA for the right name is accepted without it.</p>
   <p class="hint">The first certificate of a database is remembered. If the database shows another one later, or no TLS, the query is refused.</p>
   <p class="hint"><strong>The risk:</strong> the first certificate is taken without a question. Somebody who controls the database's address at that
-    moment, an agent on the server included, can show their own and get the password.</p>
+    moment, an agent on the server included, can show their own and get the password. With no TLS, somebody in the database's place can use the login of a query to work there as the
+    user of the entry.</p>
 </fieldset>
 <script nonce="${nonce}">${script()}</script>
 </body>

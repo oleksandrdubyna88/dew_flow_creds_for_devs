@@ -7,6 +7,7 @@ import { mongoText, openCursor } from './mongoAnswer';
 import { mongoCommandOf } from './mongoCommand';
 import { type MongoLogin, logIn } from './mongoLogin';
 import { type Ask, MongoLink } from './mongoWire';
+import { withTimeout } from './withTimeout';
 
 /** The extension's own MongoDB client for a bridged query (issue #519, step 2): a login and one command over the connection it is given. Pure. */
 
@@ -16,6 +17,9 @@ const DEFAULT_DATABASE = 'test';
 function loginOf({ user, password, database, settings }: BuiltDbConnection): MongoLogin {
   return { user, password, source: settings.authsource ?? database ?? 'admin', ...(settings.authmechanism === undefined ? {} : { mechanism: settings.authmechanism }) };
 }
+
+/** How long the answer that is here already waits for its cursor to be closed. */
+const CLOSE_CURSOR_MS = 2_000;
 
 /** The server would keep the rest of a long answer for ten minutes. */
 async function closeCursor(ask: Ask, reply: Document, database: string): Promise<void> {
@@ -32,7 +36,7 @@ async function run(ask: Ask, connection: BuiltDbConnection, command: Document): 
   }
   const database = connection.database ?? DEFAULT_DATABASE;
   const reply = await ask({ ...command, $db: database });
-  await closeCursor(ask, reply, database).catch(() => undefined); // the answer is here already
+  await withTimeout(closeCursor(ask, reply, database).catch(() => undefined), CLOSE_CURSOR_MS);
   return { text: mongoText(reply) };
 }
 
