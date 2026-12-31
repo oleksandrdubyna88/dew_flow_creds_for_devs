@@ -206,7 +206,7 @@ export const otherRoutesArgv = (distro: string, windowsBinaryInWsl: string): str
   '-e',
   'bash',
   '-lc',
-  `f="$(command -v creds.exe)"; printf '%s\\0%s\\0%s\\0%s\\0' ${OTHER_ROUTES_MARKER} "\${${OVERRIDE_VARIABLE}-}" "$f" ` +
+  `f="$(command -v creds.exe || true)"; printf '%s\\0%s\\0%s\\0%s\\0' ${OTHER_ROUTES_MARKER} "\${${OVERRIDE_VARIABLE}-}" "$f" ` +
     `"$([ "$f" -ef "$1" ] && echo ${SAME_FILE})"`,
   'creds',
   windowsBinaryInWsl,

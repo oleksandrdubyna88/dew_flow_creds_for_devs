@@ -9,7 +9,8 @@ import { probe } from '../wslCliSteps';
 
 /**
  * Set Up in WSL… after Add to PATH (#570): the `creds.exe` a login shell finds is a problem only when it is not the
- * program the pointer names. The probe's own shell line runs here, over real files, with a home whose profile sets the PATH.
+ * program the pointer names. The probe's own shell line runs here, over real files, with a home whose profile sets the PATH
+ * and `set -e`: a profile that stops at the first failure must still get an answer.
  */
 
 const scope = cleanupScope();
@@ -19,7 +20,7 @@ const SECRET_OVERRIDE = '/somewhere/override/creds.exe';
 
 /** The row about other routes, for a login shell with that PATH folder and that override. */
 async function routesRow(home: string, folder: string, pointed: string, override = ''): Promise<{ ok: boolean; fix: string }> {
-  fs.writeFileSync(path.join(home, '.bash_profile'), `export PATH='${folder}':/usr/bin:/bin\nexport CREDS_WINDOWS_BINARY='${override}'\n`);
+  fs.writeFileSync(path.join(home, '.bash_profile'), `export PATH='${folder}':/usr/bin:/bin\nexport CREDS_WINDOWS_BINARY='${override}'\nset -e\n`);
   const run = async (argv: readonly string[]): Promise<ProbeResult> => {
     const [program, ...args] = argv.slice(argv.indexOf('-e') + 1);
     const done = spawnSync(program, args, { env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
@@ -38,6 +39,8 @@ test('a creds.exe on PATH is another route only when it is another file', { skip
 
   assert.equal((await routesRow(home, path.dirname(ours), ours)).ok, true, 'the same path');
   assert.equal((await routesRow(home, `${path.dirname(ours)}/`, ours)).ok, true, 'the same file, spelled with two slashes');
+
+  assert.equal((await routesRow(home, home, ours)).ok, true, 'no creds.exe on PATH at all');
 
   const shadowed = await routesRow(home, path.dirname(other), ours);
   assert.equal(shadowed.ok, false, 'a different file');

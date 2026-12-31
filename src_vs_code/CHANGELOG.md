@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
 
 After *Add to PATH* the `creds.exe` that the WSL side uses is also found on the PATH inside WSL. *Set Up in WSL…* took that for a
-second route and said that `creds` is not fully set up, although everything worked. It now warns only when the `creds.exe` on PATH is a
-different file, and names both.
+second route and said that `creds` is not fully set up, although everything worked. It now accepts the
+pointer's own file on PATH, and names both paths when the `creds.exe` there is a different file. A `CREDS_WINDOWS_BINARY` that is set is
+still reported.
 
 ## [1.35.1] — 2026-12-31 — Fixed — a window no longer says "Vault locked" while the vaults are open
 
