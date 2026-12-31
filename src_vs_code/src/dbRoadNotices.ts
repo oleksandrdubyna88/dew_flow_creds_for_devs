@@ -64,7 +64,7 @@ export type PlainPasswordNotice = Parameters<DbRoadPerson['passwordInPlain']>[0]
 
 /** Which database it is, in a notice and in the list of Settings. */
 export const plainPlaceText = ({ key, entryName, serverName }: Omit<PlainPasswordNotice, 'allow'>): string =>
-  `${noticeName(entryName)} at ${hostPort(key.address)}, as seen from "${noticeName(serverName)}"`;
+  `"${noticeName(entryName)}" at ${hostPort(key.address)}, as seen from "${noticeName(serverName)}"`;
 
 export function plainPasswordNotice(notice: Omit<PlainPasswordNotice, 'allow'>): string {
   return (

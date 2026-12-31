@@ -1,5 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { formPageScript } from '../entityFormScript';
 import { EntityMetadata } from '../types';
 
@@ -75,4 +76,16 @@ test('a stored value containing </script> does not end the inline script tag', (
     '',
     'markup after the first </script> means the tag was closed early:\n' + body.slice(endsAt, endsAt + 200),
   );
+});
+
+test('a_redis_that_must_have_tls_still_must_after_a_field_of_it_was_edited', () => {
+  const script = formPageScript(NONCE, entity({ kind: 'db' }));
+  const between = (from: string, to: string): string => script.slice(script.indexOf(from), script.indexOf(to));
+  const parts = `${between('  function cleanHostValue(', '  function collapseDoubleScheme(')}${between('  function buildConn(', '  function dbPartValues(')}`;
+  const rebuilt = (stored: string): string =>
+    runInNewContext(`${parts}; buildConn('redis', { host: 'h', port: '6380', database: '', user: '', password: 'pw' })`, { val: () => stored }) as string;
+  for (const stored of ['rediss://:pw@h', 'redis://:pw@h?tls=true', 'redis://:pw@h/0?db=1&TLS=true']) {
+    assert.equal(rebuilt(stored), 'rediss://:pw@h:6380', stored);
+  }
+  assert.equal(rebuilt('redis://:pw@h?tls=trueish'), 'redis://:pw@h:6380');
 });

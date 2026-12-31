@@ -176,4 +176,7 @@ test('an_answer_is_json_that_keeps_its_numbers_and_bytes_and_a_failed_login_send
   assert.equal(body.exitCode, 1);
   assert.match(body.stderr, /WRONGPASS/);
   assert.deepEqual(w.server.asked.map(([name]) => name), ['PING', 'AUTH']);
+
+  w.server.repeatsLogin = true;
+  assert.doesNotMatch((await w.ask()).body.stderr, /another-word/, 'the server repeats the login, the answer does not');
 });

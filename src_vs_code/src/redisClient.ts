@@ -33,11 +33,14 @@ function stepsOf({ user, password, database }: BuiltDbConnection): readonly (rea
   return [['AUTH', ...login], ['SELECT', ...(number === 0 ? [] : [String(number)])]].filter((step) => step.length > 1);
 }
 
+/** A server that does not know `AUTH` answers with its arguments, so of its words only the first is passed on, and only if it is a code of Redis. */
+const wordsOf = (step: string, { said }: RedisFault): string => (step === 'AUTH' ? (/^(?:WRONGPASS|NOPERM|NOAUTH|ERR|LOADING|DENIED)(?= )/.exec(said)?.[0] ?? 'the server refused it') : said);
+
 async function run(ask: RedisAsk, connection: BuiltDbConnection, args: readonly Buffer[]): Promise<OwnEnd> {
   for (const step of stepsOf(connection)) {
     const reply = await ask(step);
     if (reply instanceof RedisFault) {
-      return failure(`${step[0]} failed, so the command was not sent: ${reply.said}`);
+      return failure(`${step[0]} failed, so the command was not sent: ${wordsOf(step[0], reply)}`);
     }
     insist(reply === 'OK');
   }

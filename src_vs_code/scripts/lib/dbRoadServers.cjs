@@ -204,8 +204,8 @@ async function certificates(rig) {
 /** Two pairs for a server whose image cannot make them, each in one text, by the names of their variables. */
 async function redisPairs(rig) {
   const names = ['RIG_FIRST', 'RIG_SECOND'];
-  const script = ['cd /tmp', ...names.map((name) => `${selfSigned(name, 'creds-rig-redis')}\ncat ${name}.key ${name}.crt; echo ---`)].join('\n');
-  const made = (await rig.tool.exec(rig.sshd.container, ['sh', '-c', script])).out.split('---\n');
+  const script = ['cd /tmp', ...names.map((name) => `${selfSigned(name, 'creds-rig-redis')}\ncat ${name}.key ${name}.crt; echo @@`)].join('\n');
+  const made = (await rig.tool.exec(rig.sshd.container, ['sh', '-c', script])).out.split('@@\n');
   return Object.fromEntries(names.map((name, at) => [name, made[at].trim()]));
 }
 

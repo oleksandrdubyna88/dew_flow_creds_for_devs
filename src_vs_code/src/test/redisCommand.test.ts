@@ -14,6 +14,8 @@ test('a_command_outside_the_list_is_refused_however_it_is_written', () => {
     'XREADGROUP GROUP streams c block 0 STREAMS s >', 'KEYS *', 'OBJECT HELP', 'MEMORY DOCTOR', 'RESTORE k 0 x', 'JSON.GET k', 'constructor', '__proto__ x',
     // A text that does not say what runs, or that is no one command.
     '"\\x47ET" k', 'SET k "\\x61"', 'SET k "\\q"', 'GET k\nCONFIG GET requirepass', 'GET k\r\nFLUSHALL', 'GET "k', 'GET k"l"', '', '   ', '""',
+    // A sign that hides, or that draws the command as another one.
+    'DEL "\u202eresu:pmet"', 'SET a\u00a0b 1', 'GET k\u200b', 'GET k\u2028x', 'GET k\u{e0041}', 'GET \ud800',
   ];
   for (const query of refused) {
     assert.ok('refusal' in redisCommandOf(query), query);

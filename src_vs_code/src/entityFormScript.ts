@@ -406,8 +406,8 @@ export function formPageScript(
       if (p.password) { out.push('Password=' + p.password); }
       return out.join(';');
     }
-    // Redis: the scheme says TLS, so it stays as it is, and a password may stand with no user.
-    const redis = /^rediss:/i.test(val('dbConnection').trim()) ? 'rediss' : 'redis';
+    // Redis: a demand for TLS stays, now in the scheme, and a password may stand with no user.
+    const redis = /^(rediss:|redis:.*[?&]tls=true(&|$))/i.test(val('dbConnection').trim()) ? 'rediss' : 'redis';
     const scheme = { postgres: 'postgresql', mongodb: 'mongodb', redis }[type] || 'mysql';
     let s = scheme + '://';
     if (p.user || (type === 'redis' && p.password)) {

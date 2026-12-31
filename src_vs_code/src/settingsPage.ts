@@ -89,7 +89,8 @@ export function renderSettingsHtml(state: SettingsPageState): string {
   <div id="plainPasswords"></div>
   <p class="hint" id="noPlain">None.</p>
   <p class="hint">Redis is sent its password as it is. When a query would send one without TLS, it is refused and a message asks you. The databases you allowed
-    there are listed here, each as seen from one server. Clear a box to take the permission back.</p>
+    there are listed here, each as seen from one server. A permission also holds for
+    a later password of that entry. Clear a box to take it back.</p>
 </fieldset>
 <script nonce="${nonce}">${script()}</script>
 </body>

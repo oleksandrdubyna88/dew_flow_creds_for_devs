@@ -71,7 +71,7 @@ test('a permission to send a Redis password without TLS is listed and can be tak
     world.click({ type: 'ready' });
     await settle();
     const [row] = world.posted.at(-1)?.rows ?? [];
-    assert.equal(row.text, 'demo-cache at localhost:6379, as seen from "demo-server"');
+    assert.equal(row.text, '"demo-cache" at localhost:6379, as seen from "demo-server"');
     world.click({ type: 'forgetPlain', id: row.id });
     await settle();
     assert.deepEqual([world.posted.at(-1)?.rows, store.allowed(key)], [[], false]);

@@ -96,14 +96,15 @@ function argsOf(line: string): readonly (Buffer | undefined)[] | undefined {
   return args.length > 0 && line.slice(end).trim() === '' ? args : undefined;
 }
 
-const hasControl = (text: string): boolean => /\p{Cc}/u.test(text);
+/** A sign that a person cannot see, or that moves the others: the dialog has to show what runs. */
+const hasHidden = (text: string): boolean => /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/u.test(text.replaceAll(' ', ''));
 
-const HOW = 'Send one Redis command on one line, as for redis-cli: values with spaces in quotes, a line break as \\n inside double quotes.';
+const HOW = 'Send one Redis command on one line, as for redis-cli: values with spaces in quotes. A line break is written as \\n and a sign that cannot be seen by its bytes, such as \\xe2\\x80\\x8b, both inside double quotes.';
 const ESCAPES = 'Inside double quotes only \\n, \\r, \\t, \\b, \\a, \\", \\\\ and \\x with the number of a byte that is no plain letter or sign can be used.';
 
 export function redisCommandOf(query: string): RedisAsked {
   const line = query.trim();
-  const args = hasControl(line) ? undefined : argsOf(line);
+  const args = hasHidden(line) ? undefined : argsOf(line);
   if (args === undefined) {
     return { refusal: HOW };
   }

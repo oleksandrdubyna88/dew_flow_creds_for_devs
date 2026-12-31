@@ -16,6 +16,8 @@ export interface RedisServer {
   slowTlsMs: number;
   /** What it says before the login, in place of asking for one. */
   greets?: string;
+  /** Does not know `AUTH`, and says so with its arguments, as Redis does for a command it does not know. */
+  repeatsLogin: boolean;
   /** What it answers any command but the login with. */
   raw: Buffer | string;
   /** Ends the connection in place of that. */
@@ -41,14 +43,17 @@ function commandsIn(held: string, commands: string[][] = []): { readonly command
 function serve(server: RedisServer, stream: Duplex): void {
   let held = '';
   let isIn = false;
-  const logIn = (word: string | undefined): string => {
-    isIn = word === PASSWORD;
+  const logIn = (words: readonly string[]): string => {
+    if (server.repeatsLogin) {
+      return `-ERR unknown command 'AUTH', with args beginning with: '${words.join("' '")}' \r\n`;
+    }
+    isIn = words.at(-1) === PASSWORD;
     return isIn ? '+OK\r\n' : '-WRONGPASS invalid username-password pair or user is disabled.\r\n';
   };
   const inside = (name: string): Buffer | string => (name === 'SELECT' ? '+OK\r\n' : server.raw);
   const answerTo = ([name, ...args]: string[]): Buffer | string => {
     if (name === 'AUTH') {
-      return logIn(args.at(-1));
+      return logIn(args);
     }
     return isIn ? inside(name) : (server.greets ?? '-NOAUTH Authentication required.\r\n');
   };
@@ -104,6 +109,6 @@ export async function redisServer(scope: ReturnType<typeof cleanupScope>, shows?
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
   const { port } = listener.address() as net.AddressInfo;
   const greeted = async (): Promise<void> => void (await once(silent, String(port)));
-  const server: RedisServer = { shows, slowTlsMs: 0, raw: '+OK\r\n', hangsUp: false, greeted, asked: [], plain: [], port };
+  const server: RedisServer = { shows, slowTlsMs: 0, repeatsLogin: false, raw: '+OK\r\n', hangsUp: false, greeted, asked: [], plain: [], port };
   return server;
 }
