@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { Opener } from '../entryKey';
 import { withKeyWraps } from '../secretEnvelope';
 import { carried, stored } from '../storedSecret';
 import { mergeProfiles } from '../syncMerge';
@@ -264,6 +265,41 @@ test('a save and a restore prepared under the PIN are refused, and switch nothin
     assert.equal(JSON.stringify([...on.now().secrets]), before);
     assert.equal(a.session.grantedOpener(ACCOUNT, ENTRY), undefined, 'the next try would not ask');
   }
+});
+
+test('what the person opened the entry with meanwhile is not forgotten when the opener that was looked at turns out to be old', async () => {
+  const on = disk(await enrolledEntry());
+  const looks: Record<string, (w: Window, old: Opener) => Promise<unknown>> = {
+    'before a door': (w) => w.header.dropStaleKey(w.storage, ACCOUNT, ENTRY),
+    'before a write': (w, old) => assert.rejects(w.header.stillOpenedBy(w.storage, ACCOUNT, ENTRY, old), /was changed — in another window or by a sync/),
+  };
+  for (const [name, look] of Object.entries(looks)) {
+    const there = disk(on.now());
+    const a = windowOver(there);
+    await openByTouch(a, LAPTOP);
+    const old = must(a.session.grantedOpener(ACCOUNT, ENTRY));
+    await removeAll(windowOver(there));
+
+    const looked = look(a, old); // it reads the values now, and meanwhile:
+    a.session.forgetAllPins();
+    a.session.grantPin(ACCOUNT, ENTRY, PIN, a.session.pinEpoch());
+    await looked;
+
+    assert.equal(a.session.grantedOpener(ACCOUNT, ENTRY), PIN, `${name}: the newer opening was forgotten`);
+  }
+});
+
+test('taking the protection off with the key counts a kept version from before the key, also when no live value is left', async () => {
+  const on = disk(await enrolledEntry());
+  const w = windowOver(on);
+  await openByTouch(w, LAPTOP);
+  const key = must(w.session.grantedOpener(ACCOUNT, ENTRY));
+  await Promise.all([w.storage.setNotes(ACCOUNT, ENTRY, undefined), w.storage.deletePassword(ACCOUNT, ENTRY)]);
+
+  const result = await w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, key);
+
+  assert.equal(result.foreignKept, 1);
+  assert.equal((await textsIn(on.now())).kept[0], 'older pw', 'the kept version no longer opens with its PIN');
 });
 
 // ---- two windows ----

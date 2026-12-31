@@ -70,7 +70,7 @@ export function disk(from: Saved = { secrets: new Map(), state: new Map() }): Di
   };
 }
 
-const MODULES = ['storageManager', 'entryOpeners', 'pinAdmission', 'pinSession', 'pinAttempts', 'entityPin', 'restoreVersion', 'sealingAtWrite', 'entryWriter', 'historyPin', 'historyHeal', 'pinGate'] as const;
+const MODULES = ['storageManager', 'entryOpeners', 'pinAdmission', 'pinSession', 'pinAttempts', 'entityPin', 'restoreVersion', 'sealingAtWrite', 'entryWriter', 'historyPin', 'historyHeal', 'pinGate', 'entryHeader'] as const;
 
 /** One VS Code window: its own module graph, so its own memory of what it opened, over a disk it may share. */
 export interface Window {
@@ -86,6 +86,7 @@ export interface Window {
   readonly history: typeof import('../historyPin');
   readonly heal: typeof import('../historyHeal');
   readonly gates: typeof import('../pinGate');
+  readonly header: typeof import('../entryHeader');
   /** Everything this window said to the person. */
   readonly said: () => string;
   /** The status bar's work: the background sealing of kept versions. */
@@ -94,10 +95,10 @@ export interface Window {
 
 export function windowOver(on: Disk): Window {
   const s = sinks();
-  const [manager, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates] = loadEachWithVscode(MODULES.map((name) => `../${name}`), clickVscode([], s));
+  const [manager, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header] = loadEachWithVscode(MODULES.map((name) => `../${name}`), clickVscode([], s));
   const { StorageManager: Manager } = manager as typeof import('../storageManager');
   const storage = new Manager(on.memento as never, on.keychain as never);
-  return { storage, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, background: s.statusBar, said: () => JSON.stringify([s.infos, s.warnings, s.errors, s.statusBar.map(({ text }) => text)]) } as Window;
+  return { storage, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, background: s.statusBar, said: () => JSON.stringify([s.infos, s.warnings, s.errors, s.statusBar.map(({ text }) => text)]) } as Window;
 }
 
 /** An authenticator: it releases one secret per input, as WebAuthn PRF does. */

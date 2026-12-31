@@ -168,6 +168,14 @@ export class DamagedSlots extends Error {
   }
 }
 
+/** The PIN did not open a value — the one failure of a run that is about the PIN itself. */
+export class PinRefused extends Error {
+  constructor() {
+    super('The PIN was refused.');
+    this.name = 'PinRefused';
+  }
+}
+
 /** What *Remove PIN Protection…* did, beyond the live slots it unwrapped. */
 export interface UnprotectResult extends PinRunResult {
   /** Live slots left exactly as they were because their wrap is damaged (`keepDamaged`). */
@@ -281,28 +289,29 @@ function refuseWhileCooling(accountId: string, entityId: string, by: Opener): vo
 /**
  * The choke point's answer, as the throw this module's callers report — in the form an unprotected
  * value is stored in, so the woven mark the lock kept survives the unwrap (D13). The sentence here is
- * what `pinCommands.removeOne` puts after <i>That PIN does not open</i>.
+ * what `pinCommands.refused` puts after <i>That PIN does not open</i>.
  */
 async function openedOrThrow(read: SecretRead, unlock: (envelope: SecretEnvelope) => Promise<string | undefined>): Promise<StoredSecret> {
   const value = read.kind === 'locked' ? await unlock(read.envelope) : undefined;
   if (value === undefined) {
-    throw new Error('The PIN was refused.');
+    throw new PinRefused();
   }
   return stored(plainSecret(value, read.kind === 'locked' && read.woven));
 }
 
 /**
  * The kept versions, opened in memory with the PIN. When no LIVE slot was locked there was nothing to
- * check the PIN against yet, so the first sealed kept value is that check — counted as a guess.
+ * check the PIN against yet, so the first sealed kept value is that check — counted as a guess. An entry's key is no
+ * guess, and a version from before it is one of those `foreignKept` counts.
  */
 async function openedKeptVersions(kept: readonly Revision[], accountId: string, entityId: string, by: Opener, checked: boolean): Promise<OpenedHistory> {
-  if (!checked) {
+  if (!checked && typeof by === 'string') {
     await checkOnKept(kept, accountId, entityId, by);
   }
   return openHistory(kept, accountId, entityId, by);
 }
 
-async function checkOnKept(kept: readonly Revision[], accountId: string, entityId: string, by: Opener): Promise<void> {
+async function checkOnKept(kept: readonly Revision[], accountId: string, entityId: string, by: string): Promise<void> {
   const first = firstSealedKept(kept);
   if (first !== undefined) {
     await openedOrThrow(first, tryOf(accountId, entityId, by, false));

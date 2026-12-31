@@ -82,6 +82,19 @@ test('Remove PIN over a damaged value, declined, changes nothing and keeps the m
   assert.equal(w.node().details?.pinProtected, true, 'an entry with an unreadable value keeps claiming its PIN');
 });
 
+test('Remove PIN blames the PIN only when the PIN is the reason', async () => {
+  const w = await world(credential({ pinProtected: true }), { password: await locked('hunter2') }, ['not-the-pin', PIN]);
+
+  await w.commands.unprotectEntry(w.node(), w.deps);
+  w.storage.writes.run = () => Promise.reject(new Error('The keychain is locked.'));
+  await w.commands.unprotectEntry(w.node(), w.deps);
+
+  assert.deepEqual(w.s.warnings, [
+    'That PIN does not open "godaddy". The PIN was refused.',
+    'The protection of "godaddy" could not be removed. The keychain is locked.',
+  ]);
+});
+
 test('Protect and Remove PIN each write the mark AND one more protection decision, in ONE node write (R6)', async () => {
   // The sync rule settles a concurrent disagreement by the later DECISION (§5.9), so the count has to
   // move with the mark, never apart from it: one write, evaluated inside the write lease.

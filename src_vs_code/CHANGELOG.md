@@ -26,6 +26,9 @@ computer: one with an older version can still lose such a change.
 that another VS Code window saved into the same entry in that moment was written over, with no previous version kept. Now the
 removal starts again with the new value, and a restore keeps it as a previous version.
 
+When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
+that the PIN does not open the entry.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)

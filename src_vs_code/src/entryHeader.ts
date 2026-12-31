@@ -1,6 +1,6 @@
 import { EntryHeader, EntryKey, Opener, entryKeyByPin, sameHeader } from './entryKey';
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
-import { exchangePin, forgetPin, grantedOpener } from './pinSession';
+import { exchangePin, forgetOpener, grantedOpener } from './pinSession';
 import { SecretRead, headerOf, lockOf, readSecret, withKeyWraps } from './secretEnvelope';
 import type { Revision } from './revisionHistory';
 import type { StorageManager } from './storageManager';
@@ -130,7 +130,7 @@ function isUnder(key: EntryKey, sealed: StoredSecret): boolean {
 export async function stillOpenedBy(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<EntryHeader | undefined> {
   const standing = await standingOf(storage, accountId, entityId, by);
   if (standing === undefined) {
-    forgetPin(accountId, entityId);
+    forgetOpener(accountId, entityId, by);
     throw new EntryKeyOvertaken(storage.getNode(accountId, entityId)?.name ?? entityId);
   }
   return standing.header;
@@ -176,7 +176,7 @@ export function oneHeader(live: LiveHeader): EntryHeader | undefined {
 export async function dropStaleKey(storage: StorageManager, accountId: string, entityId: string): Promise<void> {
   const opener = grantedOpener(accountId, entityId);
   if (typeof opener === 'object' && (await headerIfCurrent(storage, accountId, entityId, opener)) === undefined) {
-    forgetPin(accountId, entityId);
+    forgetOpener(accountId, entityId, opener);
   }
 }
 

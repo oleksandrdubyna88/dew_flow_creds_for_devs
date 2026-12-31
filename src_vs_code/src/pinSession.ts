@@ -155,6 +155,16 @@ export function forgetPin(accountId: string, entityId: string): void {
   granted.delete(keyOf(accountId, entityId));
 }
 
+/**
+ * Forget what was looked at and found old — and only that. The look reads the entry's values, and the person can lock
+ * and open the entry again meanwhile: what they opened it with then is not the thing that was judged (#290).
+ */
+export function forgetOpener(accountId: string, entityId: string, judged: Opener): void {
+  if (granted.get(keyOf(accountId, entityId)) === judged) {
+    forgetPin(accountId, entityId);
+  }
+}
+
 /** Everything, at once: what every vault lock and every sign-out call (`forgetPinsOnLockOrSignOut`, #446). */
 export function forgetAllPins(): void {
   epoch += 1; // a question still open now stores nothing when it is answered
