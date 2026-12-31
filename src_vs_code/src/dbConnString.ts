@@ -1,11 +1,13 @@
+import type { DbEngine } from './dbEngine';
 import { DbType } from './types';
 
 /** Well-known default ports, used when a connection string omits one. */
-export const DB_DEFAULT_PORTS: Record<DbType, string> = {
+export const DB_DEFAULT_PORTS: Record<DbEngine, string> = {
   postgres: '5432',
   mysql: '3306',
   mssql: '1433',
   mongodb: '27017',
+  redis: '6379',
 };
 
 /**

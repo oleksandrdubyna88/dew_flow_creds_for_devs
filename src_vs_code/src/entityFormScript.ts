@@ -340,12 +340,13 @@ export function formPageScript(
   updateVisibility();
 
   // ---- DB: connection string <-> parts, default port per type ----
-  const DB_DEFAULT_PORTS = { postgres: '5432', mysql: '3306', mssql: '1433', mongodb: '27017' };
+  const DB_DEFAULT_PORTS = { postgres: '5432', mysql: '3306', mssql: '1433', mongodb: '27017', redis: '6379' };
   const dbPartIds = { host: 'dbHost', port: 'dbPort', database: 'dbName', user: 'dbUser', password: 'dbPassword' };
   let dbSyncing = false;
 
   function updateDbPortPlaceholder() {
     document.getElementById('dbPort').placeholder = DB_DEFAULT_PORTS[val('dbType')] || '';
+    document.getElementById('dbNameLabel').textContent = val('dbType') === 'redis' ? 'Database number' : 'Database';
   }
 
   function cleanHostValue(h) {
@@ -394,6 +395,11 @@ export function formPageScript(
              password: kv['password'] || kv['pwd'] || '' };
   }
 
+  function decodedOr(text) { try { return decodeURIComponent(text); } catch { return text; } }
+  // Decoded, as the query itself reads it: ?%74ls=true asks for TLS too.
+  function demandsTls(redis) {
+    return /^rediss:/i.test(redis) || redis.split('#')[0].split('?').slice(1).join('?').split('&').some((part) => decodedOr(part).toLowerCase() === 'tls=true');
+  }
   function buildConn(type, p) {
     p = { ...p, host: cleanHostValue(p.host || '') };
     if (!p.host && !p.database && !p.user && !p.password) { return ''; }
@@ -405,9 +411,11 @@ export function formPageScript(
       if (p.password) { out.push('Password=' + p.password); }
       return out.join(';');
     }
-    const scheme = type === 'postgres' ? 'postgresql' : type === 'mongodb' ? 'mongodb' : 'mysql';
+    // Redis: a demand for TLS stays, now in the scheme, and a password may stand with no user.
+    const redis = demandsTls(val('dbConnection').trim()) ? 'rediss' : 'redis';
+    const scheme = { postgres: 'postgresql', mongodb: 'mongodb', redis }[type] || 'mysql';
     let s = scheme + '://';
-    if (p.user) {
+    if (p.user || (type === 'redis' && p.password)) {
       s += encodeURIComponent(p.user);
       if (p.password) { s += ':' + encodeURIComponent(p.password); }
       s += '@';
@@ -421,6 +429,7 @@ export function formPageScript(
   function dbPartValues() {
     const out = {};
     for (const [part, id] of Object.entries(dbPartIds)) { out[part] = val(id).trim(); }
+    if (val('dbType') === 'redis') { out.password = val(dbPartIds.password); } // a space at its end is part of it
     return out;
   }
   function syncPartsFromString() {

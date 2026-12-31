@@ -1,3 +1,4 @@
+import { dbEngineOf } from './dbEngine';
 import { zoomControlHtml, zoomScript } from './zoomControl';
 import { COPY_ICON as SHARED_COPY_ICON, escapeHtml, jsonForScript } from './webviewHtml';
 import { cliCommandFor } from './cliCommandText';
@@ -524,7 +525,7 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
       true,
       'download',
     ),
-    row('DB type', 'dbType', d.isDb ? (d.dbType ?? 'other') : undefined),
+    row('DB type', 'dbType', d.isDb ? (dbEngineOf(d) ?? 'other') : undefined),
     row('Connection string', 'dbConnection', options.hasDbConnection ? '•' : undefined, true),
     row('DB host', 'dbHost', options.dbParts?.host),
     row(
