@@ -224,6 +224,8 @@ const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
   changed: 'shows another certificate than the one remembered. If the certificate was replaced on purpose, press "Trust the new one" in the notice and ask again.',
   'tls-missing': 'does not offer TLS. TLS is needed here: the entry asks for it, a certificate of this database is remembered, or it is a SQL Server.',
   'password-in-plain': 'has no TLS, and Redis is sent its password as it is. To allow that for this database, press "Allow for this database" in the notice and ask again, or turn on TLS in Redis.',
+  'first-certificate':
+    'shows a certificate that no public CA vouches for, and Redis is sent its password as it is. If this is your database, press "Allow for this database" in the notice and ask again.',
   'entry-asks-for-ca': 'has no certificate of a public CA for its name, and the entry itself asks for a checked one (sslmode verify-ca or verify-full, ssl-mode VERIFY_CA or VERIFY_IDENTITY).',
   'cannot-be-held':
     "has a certificate that its client cannot be held to. A server with a private CA must send that CA's certificate together with its own, and the certificate of a SQL Server needs a plain host name. For a public certificate, store the name it is made out to as the host of the entry.",

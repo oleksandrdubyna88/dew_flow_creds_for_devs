@@ -32,8 +32,9 @@ With the new Remote Bridge flow, which is still **off** in every published build
 
 - **The agent sends one command**, written as for `redis-cli`. A fixed list goes through: commands that read or change keys and values, and
   `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused. Off a Remote Bridge the query is refused.
-- **Redis is sent its password as it is.** With TLS nobody on the way can read it. With no TLS the first query is refused and you are asked: *Allow for this
-  database* counts for that entry, server and address, and *Settings* lists what you allowed, to take it back. It also needs *Accept Self Signed Database
+- **Redis is sent its password as it is.** When it has no TLS, or shows a first certificate that no public CA vouches for, the query is refused
+  and you are asked: *Allow for this database* counts for that entry, server and address, and for a certificate only for the one shown. *Settings* lists what you
+  allowed without TLS, to take it back. Both also need *Accept Self Signed Database
   Certificates*. An entry with `rediss://`, or whose certificate is remembered, never goes without TLS.
 - Client certificates, clusters and Sentinel are not supported.
 

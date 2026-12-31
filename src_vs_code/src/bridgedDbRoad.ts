@@ -59,6 +59,8 @@ export type DbTlsRefusal =
   | 'entry-asks-for-ca'
   /** Redis has no TLS and the entry has a password, which Redis is sent as it is; the person did not allow that for this database. */
   | 'password-in-plain'
+  /** The first certificate of a Redis, and no public CA vouches for it: whoever holds it would be sent the password as it is. */
+  | 'first-certificate'
   /** The second connection could not be held to it: a private CA that the server did not send, or no name the client can ask for. */
   | 'cannot-be-held';
 
@@ -88,7 +90,7 @@ export interface DbRoadPerson {
   acceptsSelfSigned(): boolean;
   /** Tells the person about a refusal they can lift in Settings. At most one such notice of an entry is open at a time. */
   settingWouldHelp(entryName: string): void;
-  /** Tells the person the certificate is another one, with *Trust the new one*. At most one notice of a key is open at a time; `trust` runs on the click. */
+  /** Tells the person the certificate is another one, with *Trust the new one*, or, with `remembered` empty, asks about the first one of a Redis. At most one notice of a key is open at a time; `trust` runs on the click. */
   certificateChanged(notice: { readonly key: DbCertKey; readonly entryName: string; readonly serverName: string; readonly remembered: string; readonly shown: string; readonly trust: () => void }): void;
   /** Asks the person whether this database may get its password without TLS. At most one such notice of a key is open at a time; `allow` runs on the click. */
   passwordInPlain(notice: { readonly key: DbCertKey; readonly entryName: string; readonly serverName: string; readonly allow: () => void }): void;

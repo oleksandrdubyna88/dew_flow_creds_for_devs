@@ -77,12 +77,21 @@ type Shown = Pick<CertificateNotice, 'key' | 'entryName' | 'serverName' | 'remem
 
 export function certificateNotice(notice: Shown): string {
   const place = `The database of "${noticeName(notice.entryName)}" at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", `;
-  return place + (notice.remembered === UNREADABLE_RECORD ? unreadableWords(notice) : changedWords(notice));
+  return place + (WORDS_OF[notice.remembered] ?? changedWords)(notice);
 }
+
+/** A Redis alone gets here with nothing remembered: the rule asks about its first certificate. */
+export const isFirst = ({ remembered }: Pick<Shown, 'remembered'>): boolean => remembered === '';
+
+const firstWords = ({ shown }: Shown): string =>
+  `shows the certificate ${short(shown)} No public CA vouches for it, and Redis is sent its password as it is, so the query was not run. ` +
+  'Allow it only if you know that this is your database: a program that takes its place on that server can show a certificate of its own and get the password, and the agent runs on that server.';
 
 const unreadableWords = ({ shown }: Shown): string =>
   `shows the certificate ${short(shown)} The record of the certificate it had before cannot be read, so the two could not be compared and the query was not run. ` +
   'Trust it only if you know that this is your database: something else that answers in its place would get the password.';
+
+const WORDS_OF: Readonly<Record<string, (notice: Shown) => string>> = { '': firstWords, [UNREADABLE_RECORD]: unreadableWords };
 
 function changedWords(notice: Shown): string {
   return (

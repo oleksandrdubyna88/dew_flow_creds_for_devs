@@ -21,7 +21,7 @@ export interface DbTlsInput {
   readonly acceptsSelfSigned: boolean;
   /** What is kept for this entry, server and address, when there is something. */
   readonly remembered: string | undefined;
-  /** For a login that sends the password as it is: whether the person allowed that without TLS for this database. Absent when no password would be sent. */
+  /** For a login that sends the password as it is: whether the person allowed that without TLS for this database. While it `asks`, the first certificate is a question too. Absent when no password would be sent. */
   readonly plainPassword?: 'asks' | 'allowed';
   /** What the entry's own connection setting asks for: `require`/`REQUIRED`, or `verify-ca`/`verify-full`. */
   readonly entryTls: 'any' | 'required' | 'ca';
@@ -73,13 +73,17 @@ function judgeOther(input: DbTlsInput, seen: SeenTls): DbTlsVerdict {
 }
 
 /** The server's OWN certificate is compared, not its CA. A changed one is said before the checkbox: the person must not turn that on because of it. */
-function againstRemembered({ remembered, acceptsSelfSigned }: DbTlsInput, own: Buffer, tls: JudgedTls): DbTlsVerdict {
+function againstRemembered(input: DbTlsInput, own: Buffer, tls: JudgedTls): DbTlsVerdict {
+  const { remembered, acceptsSelfSigned } = input;
   const shown = createHash('sha256').update(own).digest('hex');
   if (remembered !== undefined && remembered !== shown) {
     return refused('changed', shown);
   }
-  return acceptsSelfSigned ? { ok: true, tls, remember: shown } : refused('not-accepted-by-setting');
+  return acceptsSelfSigned ? firstOrKnown(input, shown, tls) : refused('not-accepted-by-setting');
 }
+
+const firstOrKnown = ({ remembered, plainPassword }: DbTlsInput, shown: string, tls: JudgedTls): DbTlsVerdict =>
+  remembered === undefined && plainPassword === 'asks' ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
 
 /** `mysql` checks a name only if it can be made to mean the tunnel. */
 function nameForClient(dbType: DbEngine, name: string | undefined): string | undefined {

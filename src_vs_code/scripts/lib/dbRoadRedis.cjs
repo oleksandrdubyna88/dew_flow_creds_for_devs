@@ -16,14 +16,14 @@ const ask = (kit, server, name, { user, word, ...more } = {}) =>
 const newUser = () => `nobody_${crypto.randomBytes(4).toString('hex')}`;
 const triedToLogIn = async (kit, server, user) => (await kit.redisLog(server)).includes(user);
 
-/** A query of `re-plain` is refused until the person allows it for that entry; `re` needs no such word. */
+/** What the person is asked before a password goes out: about the first certificate of `re`, about no TLS of `re-plain`. */
+const questions = (result) => [...result.told.changed.map(({ trust }) => trust), ...result.told.plain.map(({ allow }) => allow)];
+
+/** The first query of an entry is refused, and the person allows it. */
 async function allowed(kit, server, name, given) {
-  if (server === 're') {
-    return;
-  }
   const first = await ask(kit, server, name, given);
-  need(!answered(first) && kit.window.generalOnly(first, name) && first.told.plain.length === 1, `${server}: a password without TLS was not asked about: ${told(first)}`);
-  first.told.plain[0].allow();
+  need(!answered(first) && kit.window.generalOnly(first, name) && questions(first).length === 1, `${server}: the person was not asked before the password goes out: ${told(first)}`);
+  questions(first)[0]();
 }
 
 /** 1. Both servers answer, and a value written through the road is there. */
@@ -53,15 +53,15 @@ async function wrongWord(kit) {
   return `${SERVERS.join(' and ')} refused a wrong password`;
 }
 
-/** 2. Before the person's word no login is tried: with the checkbox off on both, and without TLS until this database is allowed. The user is a name of its own, so the server says whether anybody tried. */
+/** 2. Before the person's word no login is tried: with the checkbox off, and with it on until this database is allowed. The user is a name of its own, so the server says whether anybody tried. */
 async function noLoginBefore(kit) {
   await Promise.all(SERVERS.map(async (server) => {
     const [name, user] = [`redis checkbox ${server}`, newUser()];
     const off = await ask(kit, server, name, { user, accepts: false });
     need(!answered(off) && kit.window.generalOnly(off, name) && off.told.setting.join() === name, `${server}: with the checkbox off: ${told(off)}`);
-    const beforeWord = await ask(kit, server, name, { user, accepts: server === 're-plain' });
-    need(!answered(beforeWord) && !(await triedToLogIn(kit, server, user)), `${server}: a login was tried before the person's word`);
-    beforeWord.told.plain.forEach((notice) => notice.allow());
+    const beforeWord = await ask(kit, server, name, { user });
+    need(!answered(beforeWord) && questions(beforeWord).length === 1 && !(await triedToLogIn(kit, server, user)), `${server}: a login was tried before the person's word`);
+    questions(beforeWord)[0]();
     await ask(kit, server, name, { user });
     need(await triedToLogIn(kit, server, user), `${server}: no control: with the person's word it was told of no login either`);
   }));

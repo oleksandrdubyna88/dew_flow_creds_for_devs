@@ -45,6 +45,7 @@ interface World {
   bridgeServer: string;
   readonly plainDir: string;
   readonly notices: Parameters<DbRoadPerson['passwordInPlain']>[0][];
+  readonly certificates: Parameters<DbRoadPerson['certificateChanged']>[0][];
   readonly journal: string[];
   ask(query?: string): Promise<Answer>;
 }
@@ -53,7 +54,7 @@ async function world(shows?: MadeCertificate): Promise<World> {
   const storageDir = ownedDir(scope, 'redis-road');
   const server = await redisServer(scope, shows);
   const self: World = {
-    server, accepts: true, stored: `redis://app:${PASSWORD}@localhost`, bridgeServer: 's', plainDir: path.join(storageDir, 'plain'), notices: [], journal: [],
+    server, accepts: true, stored: `redis://app:${PASSWORD}@localhost`, bridgeServer: 's', plainDir: path.join(storageDir, 'plain'), notices: [], certificates: [], journal: [],
     ask: async (query = 'GET k') => {
       server.asked.length = 0;
       server.plain.length = 0;
@@ -62,7 +63,7 @@ async function world(shows?: MadeCertificate): Promise<World> {
         note: (line: string) => self.journal.push(line),
         road: {
           openTunnel: () => Promise.resolve(tunnelTo(server.port)),
-          person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: () => undefined, passwordInPlain: (notice: World['notices'][number]) => self.notices.push(notice) },
+          person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice: World['certificates'][number]) => self.certificates.push(notice), passwordInPlain: (notice: World['notices'][number]) => self.notices.push(notice) },
           certs: new DbCertStore(path.join(storageDir, 'certs')),
           plain: new DbPlainStore(self.plainDir),
         },
@@ -73,6 +74,13 @@ async function world(shows?: MadeCertificate): Promise<World> {
     },
   };
   return self;
+}
+
+/** The person allows the certificate that the server shows first. */
+async function allowedFirst(w: World): Promise<World> {
+  await refusedBeforeTheLogin(w);
+  w.certificates[0].trust();
+  return w;
 }
 
 /** No login, no command, and nothing but the general sentence for the agent. */
@@ -117,18 +125,23 @@ test('a_redis_without_tls_gets_its_password_only_where_the_person_allowed_it', a
 
 test('a_redis_whose_certificate_is_not_accepted_or_that_must_have_tls_gets_no_login', SKIP, async () => {
   const w = await world(FIRST);
-  assert.equal((await w.ask()).body.exitCode, 0);
-  w.server.shows = SECOND;
   await refusedBeforeTheLogin(w);
+  assert.deepEqual([w.certificates.length, w.certificates[0].remembered], [1, ''], 'the first certificate is a question');
+  const [{ trust }] = w.certificates;
+  w.server.shows = SECOND;
+  trust();
+  await refusedBeforeTheLogin(w); // the click allowed the certificate that was shown, and no other
+  w.server.shows = FIRST;
+  assert.equal((await w.ask()).body.exitCode, 0);
 
-  const slow = await world(FIRST);
+  const slow = await allowedFirst(await world(FIRST));
   slow.server.slowTlsMs = 500;
   assert.equal((await slow.ask()).body.exitCode, 0, 'a slow TLS is still taken');
   assert.ok(!Buffer.concat(slow.server.plain).includes(PASSWORD));
 });
 
 test('a_redis_that_must_have_tls_is_asked_nothing_in_plain_text', SKIP, async () => {
-  const remembered = await world(FIRST);
+  const remembered = await allowedFirst(await world(FIRST));
   assert.equal((await remembered.ask()).body.exitCode, 0);
   remembered.server.shows = undefined;
   const entryAsks = await world();

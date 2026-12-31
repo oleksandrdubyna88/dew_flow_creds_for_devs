@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { DbRoadPerson } from './bridgedDbRoad';
-import { type CertificateNotice, type PlainPasswordNotice, QuietNotices, certKeyText, certificateNotice, plainPasswordNotice, settingNotice } from './dbRoadNotices';
+import { type CertificateNotice, type PlainPasswordNotice, QuietNotices, certKeyText, certificateNotice, plainPasswordNotice, settingNotice, isFirst } from './dbRoadNotices';
 import { acceptsSelfSigned } from './dbCertSetting';
 import { describeError } from './describeError';
 
@@ -27,8 +27,9 @@ async function showSetting(entryName: string): Promise<boolean> {
 
 /** `trust` is the one that came with the words on screen, so a click trusts the certificate the person read about and no later one. */
 async function showCertificate(notice: CertificateNotice, log: DbRoadPersonDeps['log']): Promise<boolean> {
-  const clicked = await vscode.window.showWarningMessage(certificateNotice(notice), TRUST_NEW);
-  return clicked === TRUST_NEW && kept(notice.trust, 'The new certificate of a database could not be remembered', log);
+  const [yes, ...others] = isFirst(notice) ? [ALLOW_PLAIN, NOT_NOW] : [TRUST_NEW];
+  const clicked = await vscode.window.showWarningMessage(certificateNotice(notice), yes, ...others);
+  return clicked === yes && kept(notice.trust, 'The certificate of a database could not be remembered', log);
 }
 
 async function showPlainPassword(notice: PlainPasswordNotice, log: DbRoadPersonDeps['log']): Promise<boolean> {

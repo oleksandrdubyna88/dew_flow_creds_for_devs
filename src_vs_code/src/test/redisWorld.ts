@@ -77,6 +77,10 @@ const silent = new EventEmitter();
 
 function overTls(server: RedisServer, socket: net.Socket, first: Buffer): void {
   const { shows } = server;
+  if (server.greets !== undefined) {
+    socket.destroy(); // something else than a Redis does not wait on TLS
+    return;
+  }
   if (shows === undefined) {
     silent.emit(String(server.port));
     return; // it waits for the end of a line that never comes

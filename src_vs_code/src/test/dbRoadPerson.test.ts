@@ -53,6 +53,12 @@ test('a click on an old notice trusts the certificate that notice showed, never 
   notices[0].answer('Trust the new one');
   await settle();
   assert.deepEqual(trusted, ['b']);
+
+  person.certificateChanged({ ...changed('d', () => trusted.push('d')), remembered: '' });
+  assert.match(notices[1].text, /Redis is sent its password as it is/);
+  notices[1].answer('Allow for this database');
+  await settle();
+  assert.deepEqual(trusted, ['b', 'd'], 'the first certificate of a Redis');
 });
 
 test('an agent that calls again and again cannot flood the person: one open notice, and after a close without a click a pause', async () => {
