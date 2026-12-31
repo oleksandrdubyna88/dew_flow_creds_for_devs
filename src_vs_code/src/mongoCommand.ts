@@ -1,4 +1,5 @@
 import { Code, DBRef, type Document, EJSON } from 'bson';
+import { inexact } from './mongoExact';
 
 /**
  * What an agent may send to a MongoDB through a Remote Bridge (issue #519, step 2): one database command as JSON, and only a command of the list here. Pure.
@@ -47,10 +48,14 @@ function insistThat(holds: boolean, sentence: string): void {
 const isPlain = (value: unknown): value is Document => typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 const quoted = (word: string): string => JSON.stringify(word.slice(0, 60));
 
+/** It would be sent as the first of January 1970. */
+const isNoDate = (value: unknown): boolean => value instanceof Date && Number.isNaN(value.getTime());
+
 /** Every name in the document, at any depth: no script, and no nesting that could not be read back. */
 function insistNoScript(value: unknown, depth = 0): void {
   insistThat(depth <= MAX_NESTING, 'This command is nested too deeply.');
   insistThat(!(value instanceof Code), 'JavaScript cannot be sent to a MongoDB through a Remote Bridge.');
+  insistThat(!isNoDate(value), 'A "$date" in this command is no date that MongoDB can hold.');
   for (const [key, inner] of partsOf(value)) {
     insistKey(key);
     insistNoScript(inner, depth + 1);
@@ -198,27 +203,12 @@ function insistPlainText(query: string, value: unknown): void {
   insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
 }
 
-const NUMBERS = /-?\d[\d.eE+-]*/g;
-
-/** A number as its digits and the place of the last one, the same for every way to write it. */
-function digitsOf(number: string): string {
-  const [mantissa, power = '0'] = number.toLowerCase().split('e');
-  const [whole, part = ''] = mantissa.split('.');
-  const digits = `${whole}${part}`.replace(/^(-?)0+/, '$1');
-  const kept = digits.replace(/0+$/, '');
-  return /\d/.test(kept) ? `${kept}e${Number(power) - part.length + digits.length - kept.length}` : '0';
-}
-
-/** A number that JSON's own reader rounds would ask about, or change, another document than the agent named. */
-function insistExactNumbers(query: string): void {
-  const rounded = [...query.replace(STRINGS, '""').matchAll(NUMBERS)].map(([number]) => number).find((number) => digitsOf(number) !== digitsOf(String(Number(number))));
-  insistThat(rounded === undefined, `${quoted(String(rounded))} would be rounded on the way. Write it as {"$numberLong": "…"} or {"$numberDecimal": "…"}.`);
-}
-
 /** `relaxed: false`: the types stay as the agent wrote them, a 64-bit number with all its digits. */
 function parsed(query: string): Document {
-  insistPlainText(query, JSON.parse(query));
-  insistExactNumbers(query);
+  const read: unknown = JSON.parse(query);
+  insistPlainText(query, read);
+  const lost = inexact(query, read);
+  insistThat(lost === undefined, String(lost));
   const value: unknown = EJSON.parse(query, { relaxed: false });
   return isPlain(value) ? value : refuse(NOT_JSON);
 }

@@ -13,6 +13,14 @@ const { Long } = require('bson');
 async function main() {
   const [word] = fs.readFileSync(0, 'utf8').split('\n');
   const socket = net.connect(Number(process.argv[2]), '127.0.0.1');
+  try {
+    await fill(socket, word);
+  } finally {
+    socket.destroy(); // an open one would keep this program from ending, a failure included
+  }
+}
+
+async function fill(socket, word) {
   const mongo = new MongoLink(new DbLink(socket));
   const commands = [
     { createUser: 'road', pwd: word, roles: ['readWrite'] }, { createUser: 'by_sha1', pwd: word, roles: ['read'], mechanisms: ['SCRAM-SHA-1'] },
@@ -24,7 +32,6 @@ async function main() {
       throw new Error(`${Object.keys(command)[0]}: ${answer.errmsg}`);
     }
   }
-  socket.destroy();
 }
 
 main().catch((error) => {
