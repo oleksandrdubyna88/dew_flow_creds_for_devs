@@ -19,6 +19,7 @@ The new flow of the Remote Bridge, built in 1.25.0 and kept off until now, is **
 - **An agent on the server can query databases near that server**: PostgreSQL, MySQL, MariaDB and SQL Server, and from this release MongoDB
   and Redis. The agent does not get the password. On Windows a query of a SQL database runs in a container: *Prepare Database Container*
   builds it once. *Settings* has *Accept Self Signed Database Certificates* for databases without a public certificate.
+  It had no effect until now: if you turned it on in an earlier version, it counts from this one.
 
 **The extension starts with every VS Code window now**, once the window is up, also when you do not open its view. Without that a bridge would
 not come back. If auto-sync is on, it runs then too, and so does the broker if an entry is open to agents.
