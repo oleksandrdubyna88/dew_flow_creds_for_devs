@@ -7,7 +7,8 @@ import * as tls from 'node:tls';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import type { DbRoadPerson } from '../bridgedDbRoad';
 import { DbCertStore } from '../dbCertStore';
-import { type DbRoad, type RoadDeps, queryFromServer } from '../dbRoadQuery';
+import type { DbRoad } from '../dbRoadCall';
+import { type RoadDeps, queryFromServer } from '../dbRoadQuery';
 import type { OpenTunnel } from '../sshTunnel';
 import type { UseActionContext, UseActionResult } from '../useActions';
 import { type MadeCertificate, NO_OPENSSL, SERVER, certificatesIn } from './dbCertWorld';
@@ -78,7 +79,8 @@ function world(): World {
       let tunnels = 0;
       const road: DbRoad = {
         openTunnel: () => { tunnels += 1; return Promise.resolve(tunnelTo(port)); },
-        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice) },
+        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice), passwordInPlain: () => undefined },
+        plain: { allowed: () => false, allow: () => undefined },
         certs,
       };
       const deps = {

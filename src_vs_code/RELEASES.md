@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.36.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.35.2...extension-v1.36.0) (2026-12-31)
+
+
+### Features
+
+* **extension:** a Redis entry, and its query through a Remote Bridge ([#519](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/519)) ([#569](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/569)) ([6ff94a1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/6ff94a171bad763cf4ff3590cb768a79551a635e))
+* **extension:** an agent on a server can query a MongoDB through a Remote Bridge ([#567](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/567)) ([a62f1c0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/a62f1c07b4b033474874cc16a743ec59e2df4719))
+* **extension:** the new Remote Bridge flow is on for everybody ([#573](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/573)) ([fdb6760](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/fdb676079e60380a58a2baf0da594f1304856e60)), closes [#519](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/519)
+
+
+### Bug Fixes
+
+* **extension:** a sync keeps previous versions, and the edit that loses to a PIN decision ([#574](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/574)) ([#576](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/576)) ([ec42691](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/ec42691485b112a4dfd083505c0a8101b2f97bf8))
+
 ## [1.35.2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.35.1...extension-v1.35.2) (2026-12-31)
 
 

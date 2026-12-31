@@ -15,10 +15,10 @@ let loaded;
 function product() {
   loaded ??= (() => {
     const world = load(path.join('test', 'pinWorld.js'));
-    const [tunnel, query, check, call, client, certs, slots, scope, context, container, clients] = load(path.join('test', 'vscodeStub.js')).loadEachWithVscode([
-      '../sshTunnel', '../bridgedDbQuery', '../containerDbQuery', '../bridgedSshCall', '../bridgedSshClient', '../dbCertStore', '../execSlots', '../bridgeScope', '../bridgeContext', '../containerDb', '../containerTunnel',
+    const [tunnel, query, check, call, client, certs, slots, scope, context, container, clients, plain] = load(path.join('test', 'vscodeStub.js')).loadEachWithVscode([
+      '../sshTunnel', '../bridgedDbQuery', '../containerDbQuery', '../bridgedSshCall', '../bridgedSshClient', '../dbCertStore', '../execSlots', '../bridgeScope', '../bridgeContext', '../containerDb', '../containerTunnel', '../dbPlainStore',
     ], world.clickVscode([], world.sinks()));
-    return { world, ...tunnel, ...query, ...check, ...call, ...client, ...certs, ...slots, ...scope, ...context, ...container, ...clients, profile: load('bridgedDbProfile.js') };
+    return { world, ...tunnel, ...query, ...check, ...call, ...client, ...certs, ...slots, ...scope, ...context, ...container, ...clients, ...plain, engine: load('dbEngine.js'), profile: load('bridgedDbProfile.js') };
   })();
   return loaded;
 }
@@ -47,25 +47,27 @@ function gate(count) {
 }
 
 /** The bridge's own SSH entry in the vault: the rig's server, its key pinned. */
-const sshEntry = (id, at) => ({ id, name: `the server ${id}`, kind: 'ssh', isSshEnabled: true, user: 'bridge', host: '127.0.0.1', port: at.ports[id], hostKey: at.hostPin });
+const sshEntry = (id, at) => ({ id, name: `the server ${id}`, kind: 'ssh', isSshEnabled: true, user: at.user ?? 'bridge', host: '127.0.0.1', port: at.ports[id], hostKey: at.hostPin });
 
 /** The person of one call: what the checkbox says, and what was asked. */
 function personOf(accepts) {
-  const told = { setting: [], changed: [] };
+  const told = { setting: [], changed: [], plain: [] };
   return {
     told,
-    person: { acceptsSelfSigned: () => accepts, settingWouldHelp: (name) => told.setting.push(name), certificateChanged: (notice) => told.changed.push(notice) },
+    person: {
+      acceptsSelfSigned: () => accepts, settingWouldHelp: (name) => told.setting.push(name), certificateChanged: (notice) => told.changed.push(notice), passwordInPlain: (notice) => told.plain.push(notice),
+    },
   };
 }
 
 /** The connection text an entry stores. */
 const storedOf = (dbType, { user, word, host, port, database = '', query = '' }) => {
-  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql' }[dbType];
+  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql', mongodb: 'mongodb', redis: 'redis' }[dbType];
   return `${scheme}://${encodeURIComponent(user)}:${encodeURIComponent(word)}@${host}:${port}/${database}${query}`;
 };
 
 /**
- * A window. `at` is `{ storageDir, image, tool, ports: { road, closed }, keyText, hostPin }`. Its `ask` runs one query as an agent on the server asks it:
+ * A window. `at` is `{ storageDir, image, tool, ports: { road, closed }, keyText, hostPin }`; without an `image` the window has no container. Its `ask` runs one query as an agent on the server asks it:
  * `{ name, dbType, stored, query, accepts, server, signal }` in; `{ status, body, notes, told, ms }` out, or `threw` for a call that ended by an error.
  */
 async function openWindow(at) {
@@ -78,20 +80,21 @@ async function openWindow(at) {
   const slots = new parts.ExecSlots(AT_ONCE);
   const inTurn = gate(AT_ONCE);
   const certs = new parts.DbCertStore(path.join(at.storageDir, 'db-certs'));
+  const plain = parts.plainStoreIn(at.storageDir);
   const client = parts.bridgedSshClientCheck({ storageDir: at.storageDir });
   const journal = [];
   const seeded = new Map();
-  const common = (note) => ({ storage, storageDir: at.storageDir, signal: closing.signal, acquireExecSlot: slots.acquire, note, container: { runtime: { tool: at.tool, image: at.image } } });
+  const common = (note) => ({ storage, storageDir: at.storageDir, signal: closing.signal, acquireExecSlot: slots.acquire, note, ...(at.image === undefined ? {} : { container: { runtime: { tool: at.tool, image: at.image } } }) });
   const depsOf = (note, person) => {
     const base = common(note);
     const ssh = {
       ...base, agentSocket: () => undefined, onMutated: () => undefined, log: { write: () => undefined },
       bridgedSshConfig: parts.bridgedSshConfigWriter({ storage, storageDir: at.storageDir, home: os.homedir(), note }), bridgedClient: client,
     };
-    return { ...base, onPath: () => false, road: { openTunnel: parts.openTunnelOverSsh(ssh), person, certs } };
+    return { ...base, onPath: () => false, road: { openTunnel: parts.openTunnelOverSsh(ssh), person, certs, plain } };
   };
   const seed = (id, call) => {
-    const entity = { id, name: call.name, kind: 'db', dbType: call.dbType };
+    const entity = { id, name: call.name, kind: 'db', ...parts.engine.engineFields(call.dbType) };
     const done = seeded.get(call.name) ?? parts.world.seedEntry(storage, entity, { 'database connection': call.stored });
     seeded.set(call.name, done);
     return done.then(() => entity);
@@ -102,7 +105,7 @@ async function openWindow(at) {
     const server = call.server ?? 'road';
     const notes = [];
     const { told, person } = personOf(call.accepts ?? true);
-    const bridge = parts.freezeBridgeContext({ bridgeId: 'rig', accountId: parts.world.ACCOUNT, serverEntityId: server, serverName: `the server ${server}`, target: `bridge@127.0.0.1:${at.ports[server]}`, remoteOs: 'linux' });
+    const bridge = parts.freezeBridgeContext({ bridgeId: 'rig', accountId: parts.world.ACCOUNT, serverEntityId: server, serverName: `the server ${server}`, target: `${at.user ?? 'bridge'}@127.0.0.1:${at.ports[server]}`, remoteOs: 'linux' });
     const ctx = { accountId: parts.world.ACCOUNT, entityId: id, entityName: call.name, signal: call.signal ?? new AbortController().signal, bridge };
     const deps = depsOf((line) => {
       notes.push(line);

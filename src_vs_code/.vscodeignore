@@ -1,6 +1,6 @@
 # Everything here is excluded from the published .vsix.
 # What ships: dist/*.js (the esbuild bundle of the tested out/), media/, package.json,
-# README.md, CHANGELOG.md, LICENSE.
+# README.md, CHANGELOG.md, LICENSE, THIRD_PARTY_NOTICES.md.
 
 .vscode/**
 .vscode-test/**
