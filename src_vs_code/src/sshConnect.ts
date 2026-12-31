@@ -6,6 +6,7 @@ import { entryTerminalKeyOf, sshSessionLabel, sshTerminalTitle } from './termina
 import { requestGone, untilGone } from './requestLife';
 import { SessionRequest, sessionEndedSentence } from './sshSessionCommand';
 import { withAcceptNew } from './sshCommand';
+import { keepFocusOption, showUnlessKept } from './terminalFocus';
 import { composedShellPath } from './pinnedTerminal';
 import { watchComposedStart } from './composedStartWatch';
 import { DiagnosticWriter } from './diagnosticWriter';
@@ -53,6 +54,8 @@ export interface ConnectOptions extends PrepareOptions {
   readonly session?: SessionRequest;
   /** Told once, synchronously, when a session call got a terminal (new or shown): the broker's answer reads it. Never told for a refusal or a failure. */
   readonly onSessionTerminal?: (landed: SessionLanded) => void;
+  /** An agent's call that asked for its tab to leave the keyboard where it is (#556). The human Connect never sets it. */
+  readonly keepFocus?: boolean;
   /**
    * The agent, asked AGAIN — because the remedy has just changed it.
    *
@@ -112,7 +115,7 @@ async function connectOnce(accountId: string, entity: EntityMetadata, connect: C
  */
 function placeOf(accountId: string, entity: EntityMetadata, connect: ConnectOptions): SshTerminalPlace {
   const key = entryTerminalKeyOf(connect.storage, accountId, entity.id, entity.name);
-  return { title: sshTerminalTitle(key, connect.session?.session), accountId, color: key.folderColor };
+  return { title: sshTerminalTitle(key, connect.session?.session), accountId, color: key.folderColor, ...(connect.keepFocus === true ? { keepFocus: true } : {}) };
 }
 
 /** The window refused: the modal is OURS (a road shows its own sentence), and so is the one retry. */
@@ -272,10 +275,12 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     // Not saved by VS Code: a saved terminal keeps its environment, the password, in the workspace storage, and runs again at the next start.
     isTransient: true,
     ...folderColorOption(place.color),
+    ...keepFocusOption(place.keepFocus),
   });
   claimSshTerminal(passTerminal, place.accountId, ready.entity.id);
-  watchComposedStart(passTerminal, () => { openPasswordTerminal(ready, place); });
-  passTerminal.show();
+  // The Retry is the person's own click, so that tab takes the keyboard whatever the first call asked.
+  watchComposedStart(passTerminal, () => { openPasswordTerminal(ready, { ...place, keepFocus: undefined }); });
+  showUnlessKept(passTerminal, place.keepFocus);
   passTerminal.sendText(withAcceptNew(command, ready.acceptNew), true);
   return true;
 }

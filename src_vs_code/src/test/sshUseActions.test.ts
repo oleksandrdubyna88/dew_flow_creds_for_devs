@@ -208,3 +208,21 @@ test('the answer of a session call names no folder, no workspace, no path, no ke
   assert.deepEqual(Object.keys(result.body).sort(), ['opened', 'reused', 'session', 'sessionMode', 'terminal', 'window']);
   assert.deepEqual(Object.keys(result.body.window as object).sort(), ['pid', 'remote'], 'a window is its number and its remote kind, no workspace');
 });
+
+test('keepFocus: only a boolean passes, it reaches the connect, and the answer echoes it only when it was asked for (#556)', async () => {
+  const parts: Parts = { source: KEY_SOURCE, landed: { reused: true, label: 'prod [work]' } };
+  const w = await world(parts);
+  const action = w.mod.sshTerminalAction(deps(w, parts));
+  const run = async (body: object): Promise<Record<string, unknown>> => ((await action.run(CTX, body)) as TerminalAnswer).body;
+
+  for (const wrong of ['true', 1, null, {}]) {
+    assert.deepEqual(action.validate({ keepFocus: wrong }, CTX), { ok: false, message: 'keepFocus must be true or false.' });
+  }
+  assert.deepEqual(action.validate({ session: 'work', keepFocus: true }, CTX), { ok: true });
+
+  assert.deepEqual(await run({ keepFocus: true }), { opened: true, keepFocus: true });
+  const session = await run({ session: 'work', keepFocus: true });
+  assert.deepEqual([session.keepFocus, session.session, session.reused], [true, 'work', true]);
+  assert.deepEqual(await run({ keepFocus: false }), { opened: true }, 'false is the call without the field');
+  assert.deepEqual(w.connects.map((c) => c.keepFocus), [true, true, undefined]);
+});

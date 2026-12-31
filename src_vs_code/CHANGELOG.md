@@ -4,6 +4,16 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
+
+An agent or a tool that opens an SSH terminal can send `keepFocus: true`: what you type keeps going where it went, into a file or into
+another terminal. No tab is brought to the front: a new one opens in the background of the terminal panel, and a reused one stays where
+it is. (A plain call for an entry with a password replaces that entry's earlier tab, as before.) Without the field the terminal takes the focus, as before. The answer says `keepFocus: true`; a window older than this
+version opens the terminal with the focus and `creds-mcp` then adds `keepFocusSkipped`. A dialog that asks for your approval still
+takes the focus.
+
 ## [1.34.0] — 2026-12-31 — Changed — one lock and one unlock for every VS Code window; Fixed — a recovery share opens the invite your PIN is for, `creds ls` leaves out deleted entries
 
 ### Changed — one lock and one unlock for every VS Code window of this computer (#464)

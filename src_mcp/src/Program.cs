@@ -716,8 +716,8 @@ internal static class Program
             // a body it does not compose, which is the same rule the window keeps on its side.
             // `terminal` takes the entry and, optionally, the name of a tmux session and how to attach it. Defaults, not just
             // nullable types: a parameter with no default is REQUIRED in the schema, and a plain call would fail to bind.
-            "terminal" => async (string entry, string? session = null, string? sessionMode = null, JsonNode? start = null, CancellationToken cancellationToken = default) =>
-                Answer.From(await UseTools.TerminalAsync(contract, tool, caller.Current, entry, session, sessionMode, cancellationToken, window, start)),
+            "terminal" => async (string entry, string? session = null, string? sessionMode = null, JsonNode? start = null, bool keepFocus = false, CancellationToken cancellationToken = default) =>
+                Answer.From(await UseTools.TerminalAsync(contract, tool, caller.Current, entry, session, sessionMode, cancellationToken, window, start, keepFocus)),
             "endSession" => async (string entry, string session, RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) =>
                 Answer.From(UseTools.EndSessionExtraRefusal(request.Params?.Arguments?.Keys) is { } refusal
                     ? UseTools.Failure(refusal, "Call again with entry and session only.")
