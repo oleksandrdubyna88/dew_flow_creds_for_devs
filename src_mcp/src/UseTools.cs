@@ -133,6 +133,11 @@ internal static class UseTools
             conversation is then saved only once the person types in it; a resumed one needs nothing).
             The person's approval shows what will start. To end a session, use creds_end_session.
 
+            `keepFocus: true` (optional, with or without `session`) shows the terminal and leaves the keyboard focus where it is: use it
+            when nobody is waiting for the tab, for example when you attach sessions again. The answer then has `keepFocus: true`. A window
+            older than the field opens the terminal and gives it the focus; the answer then has no `keepFocus` and adds `keepFocusSkipped`, a
+            sentence that says so. The person's approval, when the entry asks for one, is a dialog and still takes the focus.
+
             The answer says `opened`, and with `session` also `reused`, `terminal` (the last part of the
             tab's title) and `window` (the process id and remote kind of the VS Code window that opened it). That window
             is one where CredsForDevs runs and holds the entry. It can be another window than yours, and
@@ -398,7 +403,8 @@ internal static class UseTools
         string? sessionMode,
         CancellationToken ct = default,
         int? window = null,
-        JsonNode? start = null)
+        JsonNode? start = null,
+        bool keepFocus = false)
     {
         if (string.IsNullOrWhiteSpace(entryId))
         {
@@ -410,15 +416,15 @@ internal static class UseTools
             return Failure(refusal, HintFor("invalid_request"));
         }
 
-        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, start), ct, WindowFor(session, window));
+        var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, start, keepFocus), ct, WindowFor(session, window));
         if (StartWithoutGreet(reply, start) is not { } plain)
         {
-            return reply is null ? NoWindowFailure() : TerminalAnswer(reply, session, start);
+            return reply is null ? NoWindowFailure() : KeepFocus.Said(TerminalAnswer(reply, session, start), keepFocus);
         }
 
         // A 1.29.0 window refused `greet` before any dialog: ask it once more without the field; its echo then has no `greet`.
-        reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, plain), ct, WindowFor(session, window));
-        return reply is null ? NoWindowFailure() : SessionRule.WithGreetSkipped(TerminalAnswer(reply, session, plain));
+        reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, plain, keepFocus), ct, WindowFor(session, window));
+        return reply is null ? NoWindowFailure() : KeepFocus.Said(SessionRule.WithGreetSkipped(TerminalAnswer(reply, session, plain)), keepFocus);
     }
 
     /// <summary>
@@ -525,10 +531,10 @@ internal static class UseTools
     }
 
     /// <summary>
-    /// The terminal body, field by field: the entry, then the session, its mode and its start only when they were sent. The start is the
+    /// The terminal body, field by field: the entry, then the session, its mode, its start and keepFocus only when they were sent (a false keepFocus is not). The start is the
     /// normalised one (the id in lower case). Its own method so the SET of keys is a unit test.
     /// </summary>
-    internal static string TerminalBody(BrokerContract contract, CallerRecord caller, string entryId, string? session, string? sessionMode, JsonNode? start = null)
+    internal static string TerminalBody(BrokerContract contract, CallerRecord caller, string entryId, string? session, string? sessionMode, JsonNode? start = null, bool keepFocus = false)
     {
         var fields = new List<KeyValuePair<string, JsonNode>> { new(EntryKey, JsonValue.Create(entryId)) };
         if (session is not null)
@@ -544,6 +550,11 @@ internal static class UseTools
         if (SessionRule.Normalised(start) is { } wire)
         {
             fields.Add(new("start", wire));
+        }
+
+        if (keepFocus)
+        {
+            fields.Add(new(KeepFocus.Key, JsonValue.Create(true)));
         }
 
         return Bodies.Compose(fields, caller, contract);

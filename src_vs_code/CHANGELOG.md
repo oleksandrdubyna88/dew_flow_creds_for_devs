@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
+
+An agent or a tool that opens an SSH terminal can send `keepFocus: true`: the tab opens and is shown, and what you type keeps going
+where it went. Without the field the terminal takes the focus, as before. The answer says `keepFocus: true`; a window older than this
+version opens the terminal with the focus and `creds-mcp` then adds `keepFocusSkipped`. A dialog that asks for your approval still
+takes the focus.
+
 ### Fixed — accepting a recovery share opens the invite your PIN is for (#546)
 
 When a recovery set-up was started again, the invites of both were waiting and only the first was tried: the PIN of the other one

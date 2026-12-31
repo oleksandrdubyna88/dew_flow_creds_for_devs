@@ -47,6 +47,9 @@ export interface Terminal {
   exitStatus?: unknown;
 }
 
+/** The arguments of each `show` of a terminal of this world, in order: `[]` is a plain show, `[true]` one that leaves the keyboard. */
+export const showsOf = new WeakMap<Terminal, unknown[][]>();
+
 export interface World {
   mod: Connect;
   /** `sshSession` from the SAME graph as `mod`, so both see one set of mocks. */
@@ -286,7 +289,9 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
         const t: Terminal = { name: o.name, env: o.env, sent: [], disposed: false, ...('color' in o ? { color: o.color } : {}) };
         Object.assign(t, ownProcess(parts, o));
         Object.assign(t, {
-          show: (): void => undefined,
+          show: (...args: unknown[]): void => {
+            showsOf.set(t, [...(showsOf.get(t) ?? []), args]);
+          },
           sendText: (line: string): void => {
             throwsAt(parts, 'sendText');
             t.sent.push(line);

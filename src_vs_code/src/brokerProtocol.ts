@@ -194,10 +194,12 @@ export interface TerminalWindow {
  * The answer of `terminal`. A call without `session` answers exactly `{ opened: true }`. A session call also says which session, in
  * which mode, whether a live terminal was shown instead of a new one, the last part of the tab's title, and the window
  * (PLAN_open_terminal_attaches_a_session.md §6.3). `session` is the echo that tells `creds-mcp` the window is new enough to know it (D5).
+ * `keepFocus` is there, and `true`, only when the call asked for it, with or without a session: the echo that tells the caller the window knew it (#556).
  * No field holds a key file name, a host key or a secret, and no path of this machine; the one path is the caller's own `start.folder`, repeated.
  */
 export interface TerminalResponseBody {
   opened: boolean;
+  keepFocus?: true;
   session?: string;
   sessionMode?: 'create-or-attach' | 'attach-only';
   /** What a new session was told to run, as the window checked it (`program`, and each other field that was sent, the ids in lower case): the echo that `creds-mcp` compares. */

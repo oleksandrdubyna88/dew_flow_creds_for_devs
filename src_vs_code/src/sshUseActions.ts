@@ -29,6 +29,7 @@ import { E3_INHERITED_DROP, envWithout, hasAgentSocket, sshSpawnLaunch } from '.
 import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
+import { KeepFocus, focusOf, keepFocusRefusal } from './terminalFocus';
 import { SESSION_GREETING, SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
 import { END_SESSION_TIMEOUT_MS, endSessionAnswer, endSessionCommand, endSessionNameOf, endSessionSummary } from './sshEndSession';
 import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
@@ -581,7 +582,8 @@ export function sshTerminalAction(deps: SshUseDeps): UseAction {
     // A bad `session` or `sessionMode` is refused HERE, before any dialog and before any key file (§6.1); the sentence is `invalid_request`'s.
     validate(body) {
       const checked = sessionOf(body);
-      return checked.ok ? { ok: true } : { ok: false, message: checked.error };
+      const refusal = checked.ok ? keepFocusRefusal(body) : checked.error;
+      return refusal === undefined ? { ok: true } : { ok: false, message: refusal };
     },
     summarize(body) {
       const checked = sessionOf(body);
@@ -592,13 +594,14 @@ export function sshTerminalAction(deps: SshUseDeps): UseAction {
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
+      const focus = focusOf(body);
       // `validate` ran first, so this is the checked request; a call without `session` has none and is the call it always was.
       const request = sessionRequestOf(body);
       const landing: { landed?: SessionLanded } = {};
       // The human's own Connect path, verbatim: same terminal name, same askpass env, same key
       // cleanup on close — and, since this window may be attached to WSL, the same remote-window
       // decision and the same answer about whether the agent already holds the key.
-      const opened = await connectEntity(ctx.accountId, entity, connectOptionsOf(deps, ctx, entity, request, landing));
+      const opened = await connectEntity(ctx.accountId, entity, { ...connectOptionsOf(deps, ctx, entity, request, landing), ...focus });
       // It used to report `opened: true` whatever happened, which was harmless while the only
       // failure was an entity with no host — and is not, now that a remote window can REFUSE. An
       // agent told a terminal is open waits at one that is not there.
@@ -606,7 +609,9 @@ export function sshTerminalAction(deps: SshUseDeps): UseAction {
         return notOpened(ctx);
       }
       void vscode.window.showInformationMessage(openedMessage(ctx.entityName, entity, request));
-      return request === undefined ? { status: 200, body: { opened: true } satisfies TerminalResponseBody } : sessionAnswer(deps, request, landing.landed);
+      return request === undefined
+        ? { status: 200, body: { opened: true, ...focus } satisfies TerminalResponseBody }
+        : sessionAnswer(deps, request, landing.landed, focus);
     },
   };
 }
@@ -666,12 +671,13 @@ function startDetail(start: SessionStart): string {
  * path in the answer). Nothing else: no workspace, no path of the extension, no key file. A terminal that opened
  * and could not say which one is not reported as a success: the agent would wait at a tab it cannot name.
  */
-function sessionAnswer(deps: SshUseDeps, request: SessionRequest, landed: SessionLanded | undefined): UseActionResult {
+function sessionAnswer(deps: SshUseDeps, request: SessionRequest, landed: SessionLanded | undefined, focus: KeepFocus): UseActionResult {
   if (landed === undefined) {
     return fail('internal', 'A terminal opened, but the window could not say which one.');
   }
   const response: TerminalResponseBody = {
     opened: true,
+    ...focus,
     session: request.session,
     sessionMode: request.mode,
     ...(request.start === undefined ? {} : { start: request.start }),

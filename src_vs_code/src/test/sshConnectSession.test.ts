@@ -8,6 +8,7 @@ import {
   OPTIONS,
   connectBase,
   entity,
+  showsOf,
   world,
   writtenCallKey,
 } from './sshConnectWorld';
@@ -155,4 +156,26 @@ test('a pinned host key reaches the argv as the strict check and the pin file', 
   const at = args.indexOf('StrictHostKeyChecking=yes');
   assert.ok(at > 0, args.join(' '));
   assert.equal(args[at + 2], `UserKnownHostsFile=${pin}`);
+});
+
+// ---- keepFocus (#556): the agent's call that must not take the keyboard ---------------------------------------------------------------------
+
+test('a tab opened or shown for a call with keepFocus leaves the keyboard, and any other call shows it as before', async () => {
+  const roads: [string, Partial<Parts>, Partial<ConnectOptions>, boolean][] = [
+    ['a session', {}, {}, true],
+    ['a typed line', {}, { session: undefined, onSessionTerminal: undefined }, true],
+    ['a password, which gets a new tab each time', { source: { kind: 'password', password: 'hunter2' } }, { session: undefined, onSessionTerminal: undefined }, false],
+  ];
+  for (const [road, parts, call, reused] of roads) {
+    const w = sessionWorld(parts);
+    const connect = (keepFocus?: boolean): Promise<boolean> =>
+      w.mod.connectEntity(ACCOUNT_ID, entity(), connectWith([], { ...call, ...(keepFocus === undefined ? {} : { keepFocus }) }));
+
+    await connect(true);
+    await connect(true);
+    await connect();
+
+    const shows = w.created.map((t) => showsOf.get(t));
+    assert.deepEqual(shows, reused ? [[[true], [true], []]] : [[[true]], [[true]], [[]]], road);
+  }
 });
