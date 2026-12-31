@@ -38,6 +38,20 @@ With the new Remote Bridge flow, which is still **off** in every published build
   Certificates*. An entry with `rediss://`, or whose certificate is remembered, never goes without TLS.
 - Client certificates, clusters and Sentinel are not supported.
 
+### Fixed — a sync no longer deletes the previous versions of your entries (#574)
+
+A sync that brought any change from another computer deleted the *previous versions* of every entry in that account, unless the
+entry had an attached file. Restoring a backup did the same. Now only an entry that is itself gone loses them. Versions that were
+already deleted cannot be brought back.
+
+### Fixed — a change that loses to *Protect with a PIN…* or *Remove PIN Protection…* on another computer is always kept (#574)
+
+If you changed an entry on one computer while another one protected it with a PIN or removed its PIN, the decision about the PIN
+wins and the change becomes a previous version. That did not happen when the computer with the change synced first: the change was
+lost and nothing was said. Now one of the two computers always keeps it as the entry's newest previous version. It is the computer
+that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
+computer: one with an older version can still lose such a change.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
