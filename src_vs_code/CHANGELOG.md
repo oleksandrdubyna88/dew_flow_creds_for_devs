@@ -4,7 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.35.0] — 2026-12-31 — Added — an agent can open a terminal without taking the keyboard; Fixed — a second recovery set-up no longer costs an officer the share of the key in use
 
 ### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
 
