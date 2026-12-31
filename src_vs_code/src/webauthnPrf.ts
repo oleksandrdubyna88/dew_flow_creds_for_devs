@@ -27,7 +27,7 @@ const RP_NAME = 'CredsForDevs';
 const TIMEOUT_MS = 2 * 60_000;
 const CANCELLED = 'Security-key flow cancelled.';
 const OPENED_AGAIN =
-  'The page for the security key was opened a second time, and VS Code could not confirm that it was the same browser, so it was stopped. Start again from VS Code.';
+  'The page for the security key was opened a second time, by another browser or program or by a reload with cookies blocked, so it was stopped. Start again from VS Code.';
 
 export interface PrfResult {
   /** base64url credential id. */

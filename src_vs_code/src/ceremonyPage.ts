@@ -3,6 +3,8 @@ import type * as http from 'node:http';
 
 /** How long a browser keeps the cookie of `CeremonyPage`: longer than any ceremony lasts. */
 const COOKIE_SECONDS = 10 * 60;
+/** How long the refusal of a second reader may take to be written before its connection is cut. */
+const REFUSAL_MS = 1000;
 
 export interface CeremonyPageOptions {
   /** `<rp id>:<port>`, as the browser is sent there: the only name the page answers to. */
@@ -33,7 +35,9 @@ export class CeremonyPage {
   private readonly cookie = `ceremony=${crypto.randomBytes(24).toString('base64url')}`;
   private readonly routes: ReadonlyMap<string, (req: http.IncomingMessage, res: http.ServerResponse) => void>;
   private served = false;
-  /** The refusal of a second reader, while it is being written: the one thing `close` waits for. */
+  /** It ended, or its one answer is taken: a later answer is refused, so no page says "done" when nobody took it. */
+  private over = false;
+  /** The refusal of a second reader: the one thing `close` waits for. */
   private lastWords: http.ServerResponse | undefined;
   private resolve: (body: string) => void = () => undefined;
   private reject: (reason: Error) => void = () => undefined;
@@ -57,17 +61,20 @@ export class CeremonyPage {
 
   /** Over, now: whoever waits for the answer hears `reason` at once, whatever a browser still holds open. */
   end(reason: Error): void {
+    this.over = true;
     this.reject(reason);
     this.close();
   }
 
-  /** Nothing is served any more, and no connection is left. */
+  /** No new connection, and the open ones are cut — a second reader's only when its refusal is written, or cannot be. */
   close(): void {
+    const cut = (): void => this.server.closeAllConnections();
     this.server.close();
     if (this.lastWords === undefined || this.lastWords.closed) {
-      this.server.closeAllConnections();
+      cut();
     } else {
-      this.lastWords.once('close', () => this.server.closeAllConnections());
+      this.lastWords.once('close', cut);
+      setTimeout(cut, REFUSAL_MS).unref();
     }
   }
 
@@ -110,6 +117,11 @@ export class CeremonyPage {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
+      if (this.over) {
+        res.writeHead(410).end();
+        return;
+      }
+      this.over = true;
       // Only once the 204 is on its way, so that the page and VS Code say the same about how it ended.
       res.once('finish', () => this.resolve(Buffer.concat(chunks).toString('utf8')));
       res.writeHead(204).end();

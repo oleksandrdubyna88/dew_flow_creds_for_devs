@@ -368,7 +368,7 @@ test('a reload gets the page again', async () => {
   assert.equal((await w.mod.registerSecurityKey('me@corp.com', SALT)).credentialId, 'reloaded');
 });
 
-test('a second reader of the page gets nothing, and the flow ends and says why', async () => {
+test('a second reader is refused and does not get the page, and the flow ends and says why', async () => {
   let read: (second: Answered) => void = () => undefined;
   const second = new Promise<Answered>((resolve) => (read = resolve));
   const w = world({
