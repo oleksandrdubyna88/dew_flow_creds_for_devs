@@ -90,5 +90,5 @@ export interface DbRoadPerson {
   certificateChanged(notice: { readonly key: DbCertKey; readonly entryName: string; readonly serverName: string; readonly remembered: string; readonly shown: string; readonly trust: () => void }): void;
 }
 
-/** The default port of each type the road serves; `mongodb` has no road. */
-export const DB_DEFAULT_PORTS: Readonly<Partial<Record<DbType, number>>> = { postgres: 5432, mysql: 3306, mssql: 1433 };
+/** The default port of each type the road serves. */
+export const DB_DEFAULT_PORTS: Readonly<Partial<Record<DbType, number>>> = { postgres: 5432, mysql: 3306, mssql: 1433, mongodb: 27017 };

@@ -771,6 +771,10 @@ runs in the same JavaScript interpreter that can read `process.env` — so a "qu
 password straight back. No SQL client has that channel. A capability that leaks by design is worse
 than one that is absent, so this one says no.
 
+The new Remote Bridge flow, still switched off in released builds, asks MongoDB another way: the extension speaks the protocol itself, and the
+agent sends one database command as JSON, such as `{"find": "users", "limit": 10}`. Only commands of a fixed list go out: reading, writing,
+aggregating, collections and indexes. JavaScript, other databases and the stored logins (`system.users`) are refused.
+
 **SSH keys are excluded** for a duller reason: a key means nothing except attached to a host, and the
 host entry already has `exec`.
 
@@ -1260,7 +1264,7 @@ Relay* already writes to User settings.
 | `wslAgentRelay` | `false` | Serve the SSH agent on a unix socket inside WSL distributions, so `ssh` and `git` there use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours). **From the UI:** *Set Up the WSL Agent Relay* |
 | `wslRelayCommand` | *(auto)* | What the relay runs inside the distribution — override only if `creds` is not on the default path there |
 | `wslRelayDistros` | `[]` | Which distributions get the relay; empty means the default distribution |
-| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL or MariaDB with no TLS, when an agent on a server queries them through a Remote Bridge. A SQL Server always needs TLS. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
+| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB or MongoDB with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
 | `gitDeployKeys` | `{}` | Per-repository SSH key for the **git sync** transport: maps a repo URL to the entity whose key pushes it |
 
 ### Everything else
