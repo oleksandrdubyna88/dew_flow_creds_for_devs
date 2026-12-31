@@ -120,22 +120,23 @@ internal static class UseTools
             conversation the fixed first message `Hello` (the last word of the `--session-id` command), so Claude Code saves it
             once it has read that message and a later `resume` finds it (the echo confirms the launch, not the message);
             `stayOpen: true`, with `resume` only, is for a conversation that must be continued and never replaced: when Claude Code
-            does not end normally (it did not find the conversation, or it failed), the terminal says so in one sentence and a shell stays
-            open in the same folder, and no new conversation is started; `name` (the alphabet of `session`) is the name
+            does not end normally (it did not find the conversation, or it failed), the terminal says so, a shell stays
+            open in the same folder, and no new conversation is started (while that shell runs, a later call with the same `session`
+            shows it; to try again, end the session first); `name` (the alphabet of `session`) is the name
             Claude Code shows for it (`--name`), with or without `resume`; `folder` is an absolute path on the host of at
             most 1024 letters, digits, spaces and the characters / . _ - + @. The terminal then runs
             `tmux new-session -A -s <session> [-c <folder>] --` followed by `claude` with those options, started through
             the account's login shell so that `~/.profile` sets PATH. So a new session starts Claude Code, and
             an existing session is only attached: `start` does nothing then, and an echoed `sessionId` or `name` is not
             proof that Claude got it. When Claude Code is not installed on the host, the new session ends at once and the
-            tab closes.
+            tab closes, except with `stayOpen`, which leaves a shell open.
             The answer echoes `start` as the window understood it. A window older than `start` opens the session without
             Claude Code; a window older than `name`, `sessionId` and `resumeIfSaved` opens nothing; the call says so. A
             window older than `greet` is asked once more without it (it refused before any dialog): its echo of `start` then
             has no `greet`, and the answer adds `greetSkipped`, a sentence saying Claude Code got no first message (a new, empty
             conversation is then saved only once the person types in it; a resumed one needs nothing). In the same way a window
-            older than `stayOpen` is asked once more without it: it still only resumes, and the answer adds `stayOpenSkipped`.
-            After such a failure the session still exists, so a later call with the same `session` shows that shell; to try again, end the session first.
+            older than `stayOpen` is asked once more without it: it still only resumes, and the answer adds `stayOpenSkipped`,
+            a sentence saying that the tab then closes when Claude Code cannot open the conversation.
             The person's approval shows what will start. To end a session, use creds_end_session.
 
             `keepFocus: true` (optional, with or without `session`) opens the terminal and leaves the keyboard focus where it is: use it
