@@ -6,8 +6,6 @@ import { zoomControlHtml, zoomScript } from './zoomControl';
 
 export interface SettingsPageState {
   readonly acceptsSelfSigned: boolean;
-  /** Whether this build runs the Remote Bridge flow the checkbox belongs to. */
-  readonly bridgeFlow: boolean;
   readonly uiScale: number;
 }
 
@@ -16,8 +14,6 @@ export interface PlainRow {
   readonly id: string;
   readonly text: string;
 }
-
-const NO_EFFECT = '<p class="hint"><strong>It has no effect yet:</strong> the new Remote Bridge flow is switched off in this version.</p>';
 
 /**
  * The page never decides what the box shows: a click is a request, and the host answers with the value that is really stored. The box takes no
@@ -77,7 +73,6 @@ export function renderSettingsHtml(state: SettingsPageState): string {
     <input type="checkbox" id="acceptSelfSigned"${state.acceptsSelfSigned ? ' checked' : ''}>
     <label for="acceptSelfSigned">Accept Self Signed Database Certificates</label>
   </div>
-  ${state.bridgeFlow ? '' : NO_EFFECT}
   <p class="hint">On: an agent on a server can query a database that has a self-signed certificate, one of a private CA or one for another name,
     and a PostgreSQL, MySQL, MariaDB, MongoDB or Redis with no TLS. It applies to all your database entries, but an entry that itself asks for a checked
     certificate still needs one. A certificate of a public CA for the right name is accepted without it.</p>

@@ -69,7 +69,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Agents over MCP** | `creds-mcp` — a separate binary an MCP client starts — shows an agent exactly what you opened to it: **two ladders, ten switches** — six over entries, four over folders — all off by default and inherited by everything below the folder you set them on. An agent can list, use, **rotate** (through a `{{creds:new}}` placeholder, so no value ever enters its context), create into open folders and **shape what gets generated** (length, character sets, word count), delete to the Trash only, make and rename folders — and ask *how code reads a config* (`creds_config_snippet`, the same twenty-language catalog the viewer renders). An action raises the consent modal as often as the entry says — every time, once every 12 hours, or never, with creating and deleting always asking; **MCP logs** is the journal either way |
 | **Capability filters** | The tree filter understands what an entry CAN DO, not just what is written on it: `has:totp`, `has:cli`, `has:env`, `has:code-access`, `has:deps`, `has:attachment`, `has:image`, `is:ephemeral`, and `mcp:visible` / `usable` / `rotate` / `create` / `delete-own` / `delete-any` — combinable with free text (`aws has:totp mcp:usable`). Predicates read metadata only; an unrecognised one is named on the search row rather than silently matched as text |
 | **A missing tool becomes an offer** | Connect over SSH on a machine with no ssh client, or start a VPN with no WireGuard, and instead of a dead terminal you get a modal naming what is missing and — on Yes — a visible terminal running the platform's own install recipe |
-| **Remote Bridge** | On a Remote-SSH host the local window is unreachable by definition; *Open Remote Bridge…* holds an `ssh -R` tunnel so `creds` on the host reaches the window that holds the vault. *Install `creds` on the Host…* puts the binary there from the entity's own context menu |
+| **Remote Bridge** | On a Remote-SSH host the local window is unreachable by definition; *Open Remote Bridge…* holds an `ssh -R` tunnel so `creds` on the host reaches the window that holds the vault. You pick the entries that the agent there may use, nothing is pasted, and the bridge comes back after a dropped connection or a restart. *Install `creds` on the Host…* puts the binary there from the entity's own context menu |
 | **Inside WSL** | `creds` hands calls to the Windows binary through interop — nothing new listens anywhere. *Set Up the WSL Agent Relay* serves the SSH agent on a unix socket inside the distribution, so `ssh` and `git` in WSL can use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours; locking the vault in any VS Code window of this profile ends every window) |
 | **Text zoom** | ± buttons on every CredsForDevs page scale the text up to five steps either way; the offset is shown (`+3`), stored in a synced setting, and every open page follows it at once |
 | **Diagnostics you can attach** | *Show Diagnostics* opens the one output channel and names the per-run log file on disk — sync, backup, transport and unlock failures land there, and no secret can, by construction |
@@ -771,11 +771,11 @@ runs in the same JavaScript interpreter that can read `process.env` — so a "qu
 password straight back. No SQL client has that channel. A capability that leaks by design is worse
 than one that is absent, so this one says no.
 
-The new Remote Bridge flow, still switched off in released builds, asks MongoDB another way: the extension speaks the protocol itself, and the
+A **Remote Bridge** asks MongoDB another way: the extension speaks the protocol itself, and the
 agent sends one database command as JSON, such as `{"find": "users", "limit": 10}`. Only commands of a fixed list go out: reading, writing,
 aggregating, collections and indexes. JavaScript, other databases and the stored logins (`system.users`) are refused.
 
-**Redis is asked only by that new flow**, in the same way: one command, written as for `redis-cli`, such as `GET user:1`. Only commands of a fixed
+**Redis is asked only through a Remote Bridge**, in the same way: one command, written as for `redis-cli`, such as `GET user:1`. Only commands of a fixed
 list go out: those that read or change keys and values, and `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused.
 Off a Remote Bridge an agent's query of a Redis entry is refused.
 
@@ -1181,7 +1181,9 @@ strings, tombstones) is ciphertext.
   `%LOCALAPPDATA%\Programs\creds` to your user PATH, and the same menu item copies the line that removes it); ***Install `creds` on the
   Host…*** installs it on a Remote-SSH host from the entity's own menu.
 - ***Open Remote Bridge…*** / ***Close Remote Bridge*** hold the `ssh -R` tunnel that lets the
-  host's `creds` reach this window; the menu item says which state it is in.
+  host's `creds` reach this window; the menu item says which state it is in. You pick what the agent on that
+  host may use; `creds` 0.6.0 and `creds-mcp` 0.12.0 or later find the bridge by themselves. It comes back after
+  a dropped connection, and after a restart of VS Code once the vault is open, until you close it.
 - ***Set Up the WSL Agent Relay*** turns on the agent relay inside your distributions
   (`wslAgentRelay`, `wslRelayCommand`, `wslRelayDistros` are its settings — which distros, and
   what the relay runs).
@@ -1268,7 +1270,7 @@ Relay* already writes to User settings.
 | `wslAgentRelay` | `false` | Serve the SSH agent on a unix socket inside WSL distributions, so `ssh` and `git` there use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours). **From the UI:** *Set Up the WSL Agent Relay* |
 | `wslRelayCommand` | *(auto)* | What the relay runs inside the distribution — override only if `creds` is not on the default path there |
 | `wslRelayDistros` | `[]` | Which distributions get the relay; empty means the default distribution |
-| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB or Redis with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. A Redis is sent the password as it is, so you are asked before the first query when it has no TLS or a certificate that no public CA vouches for, for each entry, server and address; what you allowed without TLS can be taken back in *Settings*. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
+| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB or Redis with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. A Redis is sent the password as it is, so you are asked before the first query when it has no TLS or a certificate that no public CA vouches for, for each entry, server and address; what you allowed without TLS can be taken back in *Settings*. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. A machine-wide setting: a workspace or folder value is not applied |
 | `gitDeployKeys` | `{}` | Per-repository SSH key for the **git sync** transport: maps a repo URL to the entity whose key pushes it |
 
 ### Everything else

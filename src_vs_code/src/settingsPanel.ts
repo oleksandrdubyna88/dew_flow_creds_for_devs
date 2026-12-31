@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import { BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { DB_CERT_SETTING, acceptsSelfSigned, setAcceptsSelfSigned } from './dbCertSetting';
 import { describeError } from './describeError';
 import { plainPlaceText } from './dbRoadNotices';
@@ -73,7 +72,7 @@ export function showSettings(storageDir: string): void {
   panel = opened;
   const { webview } = opened;
   webview.onDidReceiveMessage((message: SettingsMessage) => void HANDLERS[String(message.type)]?.(webview, message, storageDir));
-  webview.html = renderSettingsHtml({ acceptsSelfSigned: acceptsSelfSigned(), bridgeFlow: BRIDGE_FLOW_ENABLED, uiScale: currentUiScale() });
+  webview.html = renderSettingsHtml({ acceptsSelfSigned: acceptsSelfSigned(), uiScale: currentUiScale() });
   const hooks = [
     pushUiScaleTo(webview),
     vscode.workspace.onDidChangeConfiguration((change) => change.affectsConfiguration(DB_CERT_SETTING) && showStored(webview, false)),
