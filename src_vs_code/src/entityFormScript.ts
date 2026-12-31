@@ -398,7 +398,7 @@ export function formPageScript(
   function decodedOr(text) { try { return decodeURIComponent(text); } catch { return text; } }
   // Decoded, as the query itself reads it: ?%74ls=true asks for TLS too.
   function demandsTls(redis) {
-    return /^rediss:/i.test(redis) || redis.slice(redis.indexOf('?') + 1).split('&').some((part) => decodedOr(part).toLowerCase() === 'tls=true');
+    return /^rediss:/i.test(redis) || redis.split('#')[0].split('?').slice(1).join('?').split('&').some((part) => decodedOr(part).toLowerCase() === 'tls=true');
   }
   function buildConn(type, p) {
     p = { ...p, host: cleanHostValue(p.host || '') };

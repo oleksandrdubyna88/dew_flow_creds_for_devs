@@ -61,7 +61,7 @@ test('a click on an old notice trusts the certificate that notice showed, never 
   assert.deepEqual(trusted, ['b', 'd'], 'the first certificate of a Redis');
 });
 
-test('a password goes without TLS only after the click that says so', async () => {
+test('only a click on the button that says so allows a password without TLS', async () => {
   for (const [answer, allowed] of [['Not now', 0], [undefined, 0], ['Allow for this database', 1]] as const) {
     const { person, notices } = personWith();
     let times = 0;

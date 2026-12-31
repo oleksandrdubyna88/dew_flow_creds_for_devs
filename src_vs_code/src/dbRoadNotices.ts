@@ -65,8 +65,8 @@ export type PlainPasswordNotice = Parameters<DbRoadPerson['passwordInPlain']>[0]
 const nameOrGone = (name: string | undefined): string => (name === undefined ? 'an entry that is not in the vault now' : `"${noticeName(name)}"`);
 
 /** Which database it is, in the list of Settings. */
-export const plainPlaceText = (entryName: string | undefined, serverName: string | undefined, day: string): string =>
-  `${nameOrGone(entryName)}, as seen from ${nameOrGone(serverName)}, allowed on ${day}`;
+export const plainPlaceText = (entryName: string | undefined, serverName: string | undefined, at: string): string =>
+  `${nameOrGone(entryName)}, as seen from ${nameOrGone(serverName)}, allowed on ${new Date(at).toLocaleString()}`;
 
 export function plainPasswordNotice(notice: Omit<PlainPasswordNotice, 'allow'>): string {
   return (

@@ -43,7 +43,7 @@ async function save(webview: vscode.Webview, value: unknown): Promise<void> {
 
 /** Again what is stored: a permission that could not be taken back is still in the list. */
 function showPlain(webview: vscode.Webview, { storageDir, nameOf }: SettingsHost): void {
-  const rows = plainStoreIn(storageDir).list().map((one) => ({ id: one.id, text: plainPlaceText(nameOf(one.accountId, one.entityId), nameOf(one.serverAccountId, one.serverEntityId), one.day) }));
+  const rows = plainStoreIn(storageDir).list().map((one) => ({ id: one.id, text: plainPlaceText(nameOf(one.accountId, one.entityId), nameOf(one.serverAccountId, one.serverEntityId), one.at) }));
   void webview.postMessage({ type: 'plainPasswords', rows });
 }
 
@@ -68,6 +68,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
 export function showSettings(host: SettingsHost): void {
   if (panel !== undefined) {
     panel.reveal();
+    showPlain(panel.webview, host);
     return;
   }
   const opened = vscode.window.createWebviewPanel('credSshSettings', 'CredsForDevs: Settings', vscode.ViewColumn.Active, {

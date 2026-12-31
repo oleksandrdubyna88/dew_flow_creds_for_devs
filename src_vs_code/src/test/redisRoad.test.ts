@@ -119,8 +119,11 @@ test('a_redis_without_tls_gets_its_password_only_where_the_person_allowed_it', a
 
   w.stored = `redis://app:${PASSWORD}@localhost`;
   const [file] = fs.readdirSync(w.plainDir);
-  fs.writeFileSync(path.join(w.plainDir, file), '{"v":1}');
-  await refusedBeforeTheLogin(w);
+  const allowed = JSON.parse(fs.readFileSync(path.join(w.plainDir, file), 'utf8')) as Record<string, unknown>;
+  for (const record of [{ v: 1 }, { ...allowed, entityId: 'another' }]) {
+    fs.writeFileSync(path.join(w.plainDir, file), JSON.stringify(record));
+    await refusedBeforeTheLogin(w);
+  }
 });
 
 test('a_redis_whose_certificate_is_not_accepted_or_that_must_have_tls_gets_no_login', SKIP, async () => {
