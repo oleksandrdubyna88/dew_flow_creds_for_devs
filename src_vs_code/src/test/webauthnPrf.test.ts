@@ -1,5 +1,7 @@
 import * as assert from 'node:assert/strict';
+import * as http from 'node:http';
 import { test } from 'node:test';
+import { Answered, fetchPage, listenForTheEnd, postResult, send } from './pageRequests';
 import { loadWithVscode } from './vscodeStub';
 import { CURRENT_RP_ID, LEGACY_RP_ID } from '../webauthnRp';
 
@@ -26,12 +28,16 @@ type Prf = typeof import('../webauthnPrf');
 interface Browser {
   /** What the "browser" does once the extension opens the URL. */
   visit(url: string): Promise<void>;
+  /** VS Code is still asking whether to open the link. */
+  asking?: true;
 }
 
 interface World {
   mod: Prf;
   opened: string[];
   cancelled: boolean;
+  /** Presses Cancel in the notification. */
+  cancel(): void;
 }
 
 /**
@@ -41,14 +47,14 @@ interface World {
  * invoking the cancellation callback the module registers.</p>
  */
 function world(browser: Browser, options: { cancel?: boolean } = {}): World {
-  const w: World = { mod: undefined as never, opened: [], cancelled: false };
+  const w: World = { mod: undefined as never, opened: [], cancelled: false, cancel: () => assert.fail('nothing to cancel yet') };
   w.mod = loadWithVscode<Prf>('../webauthnPrf', {
     env: {
       openExternal: (uri: { toString(): string }): Promise<boolean> => {
         const url = uri.toString();
         w.opened.push(url);
-        void browser.visit(reachable(url));
-        return Promise.resolve(true);
+        void browser.visit(url);
+        return browser.asking === true ? new Promise(() => undefined) : Promise.resolve(true);
       },
     },
     Uri: { parse: (u: string): { toString(): string } => ({ toString: () => u }) },
@@ -62,6 +68,7 @@ function world(browser: Browser, options: { cancel?: boolean } = {}): World {
           {},
           {
             onCancellationRequested: (cb: () => void): void => {
+              w.cancel = cb;
               if (options.cancel === true) {
                 w.cancelled = true;
                 setTimeout(cb, 20);
@@ -72,22 +79,6 @@ function world(browser: Browser, options: { cancel?: boolean } = {}): World {
     },
   });
   return w;
-}
-
-/** Read the page the module serves at a URL, as a browser would. */
-/**
- * The stub browser reaches the page by address: a real browser resolves `.localhost` to loopback
- * by itself (RFC 6761, and measured in Edge), the OS resolver under Node's fetch may not.
- */
-function reachable(url: string): string {
-  const u = new URL(url);
-  u.hostname = '127.0.0.1';
-  return u.toString();
-}
-
-async function fetchPage(url: string): Promise<{ status: number; body: string }> {
-  const response = await fetch(url);
-  return { status: response.status, body: await response.text() };
 }
 
 /**
@@ -115,10 +106,7 @@ function goodBrowser(payload: (data: Record<string, unknown>) => unknown, captur
       if (captured !== undefined) {
         captured.data = data;
       }
-      await fetch(`${url}/result?nonce=${String(data.nonce)}`, {
-        method: 'POST',
-        body: JSON.stringify(payload(data)),
-      });
+      await postResult(url, data.nonce, payload(data));
     },
   };
 }
@@ -162,15 +150,9 @@ test('a result posted with the WRONG nonce is ignored, and the flow keeps waitin
   const browser: Browser = {
     visit: async (url): Promise<void> => {
       const data = pageData((await fetchPage(url)).body);
-      await fetch(`${url}/result?nonce=not-the-nonce`, {
-        method: 'POST',
-        body: JSON.stringify({ credentialId: 'attacker', prf: SECRET32 }),
-      });
+      await postResult(url, 'not-the-nonce', { credentialId: 'attacker', prf: SECRET32 });
       ignoredFirst = true;
-      await fetch(`${url}/result?nonce=${String(data.nonce)}`, {
-        method: 'POST',
-        body: JSON.stringify({ credentialId: 'real', prf: SECRET32 }),
-      });
+      await postResult(url, data.nonce, { credentialId: 'real', prf: SECRET32 });
     },
   };
   const w = world(browser);
@@ -263,4 +245,113 @@ test('authenticate narrows the prompt to the credentials this vault knows, each 
   const salts = captured.data?.saltsByCredential as Record<string, string>;
   assert.equal(Object.keys(salts).length, 2);
   assert.notEqual(salts['cred-a'], salts['cred-b'], 'each key carries its own salt');
+});
+
+const SALT = Buffer.alloc(32, 1).toString('base64');
+
+test('a request whose path is not a URL is a 404, and the flow goes on', async () => {
+  let status = 0;
+  const w = world({
+    visit: async (url): Promise<void> => {
+      status = (await send(url, { path: '//' })).status;
+      await goodBrowser(() => ({ credentialId: 'c', prf: SECRET32 })).visit(url);
+    },
+  });
+
+  assert.equal((await w.mod.registerSecurityKey('me@corp.com', SALT)).credentialId, 'c');
+  assert.equal(status, 404);
+});
+
+test('a cancel ends the flow at once, also while a request is still being received', { timeout: 10_000 }, async () => {
+  const w = world({
+    visit: async (url): Promise<void> => {
+      const { nonce } = pageData((await fetchPage(url)).body);
+      const { host, port, origin, pathname } = new URL(url);
+      const unfinished = http.request({
+        host: '127.0.0.1',
+        port,
+        method: 'POST',
+        path: `${pathname}/result?nonce=${String(nonce)}`,
+        headers: { Host: host, Origin: origin, 'Content-Length': 9, Expect: '100-continue' },
+      });
+      // "100 Continue" means that the server holds the request and waits for the rest of it.
+      unfinished.on('error', () => undefined).on('continue', () => w.cancel());
+      unfinished.flushHeaders();
+    },
+  });
+
+  await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
+});
+
+test('the page hears why the flow ended', async () => {
+  let heard: Promise<string> | undefined;
+  const w = world({
+    visit: async (url): Promise<void> => {
+      ({ heard } = await listenForTheEnd(url, pageData((await fetchPage(url)).body).nonce));
+      w.cancel();
+    },
+  });
+
+  await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
+  assert.match((await heard) ?? '', /cancelled/);
+});
+
+test('a cancel ends the flow also while VS Code still asks whether to open the link', { timeout: 10_000 }, async () => {
+  const w = world({ asking: true, visit: () => Promise.resolve() }, { cancel: true });
+
+  await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
+});
+
+test('the page answers to its own name only, takes an answer from its own origin only, and is not kept', async () => {
+  const seen: number[] = [];
+  let kept: string | undefined;
+  const foreign = { credentialId: 'foreign', prf: SECRET32 };
+  const w = world({
+    visit: async (url): Promise<void> => {
+      seen.push((await send(url, { headers: { Host: 'evil.example' } })).status);
+      const page = await fetchPage(url);
+      kept = page.headers['cache-control'];
+      const { nonce } = pageData(page.body);
+      seen.push((await postResult(url, nonce, foreign, { Host: 'evil.example' })).status);
+      seen.push((await postResult(url, nonce, foreign, { Origin: 'https://evil.example' })).status);
+      await postResult(url, nonce, { credentialId: 'own', prf: SECRET32 });
+    },
+  });
+
+  assert.equal((await w.mod.registerSecurityKey('me@corp.com', SALT)).credentialId, 'own');
+  assert.deepEqual(seen, [404, 404, 403]);
+  assert.equal(kept, 'no-store');
+});
+
+test('a reload gets the page again', async () => {
+  const w = world({
+    visit: async (url): Promise<void> => {
+      const cookie = (await fetchPage(url)).headers['set-cookie']?.[0].split(';')[0] ?? '';
+      const { nonce } = pageData((await send(url, { headers: { Cookie: `other=1; ${cookie}` } })).body);
+      await postResult(url, nonce, { credentialId: 'reloaded', prf: SECRET32 });
+    },
+  });
+
+  assert.equal((await w.mod.registerSecurityKey('me@corp.com', SALT)).credentialId, 'reloaded');
+});
+
+test('a second reader is refused and does not get the page, and the flow ends and says why', async () => {
+  let read: (second: Answered) => void = () => undefined;
+  const second = new Promise<Answered>((resolve) => (read = resolve));
+  const w = world({
+    visit: async (url): Promise<void> => {
+      const { nonce } = pageData((await fetchPage(url)).body);
+      read(await fetchPage(url));
+      // On a server that is still there this answer would be taken.
+      await postResult(url, nonce, { credentialId: 'late', prf: SECRET32 }).catch(() => undefined);
+    },
+  });
+
+  await assert.rejects(
+    w.mod.registerSecurityKey('me@corp.com', SALT),
+    (error: unknown) => error instanceof w.mod.WebAuthnError && error.final && /opened a second time/.test(error.message),
+  );
+  const { status, body } = await second;
+  assert.equal(status, 410);
+  assert.doesNotMatch(body, /CONFIG/);
 });

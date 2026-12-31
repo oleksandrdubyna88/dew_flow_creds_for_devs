@@ -1,6 +1,6 @@
 import * as crypto from 'node:crypto';
-import * as http from 'node:http';
 import * as vscode from 'vscode';
+import { CeremonyPage } from './ceremonyPage';
 import { webauthnUserHandle } from './cryptoUtils';
 import { startLoopbackServer } from './loopbackServer';
 import { browserErrorHint } from './webauthnHint';
@@ -24,9 +24,9 @@ import { CURRENT_RP_ID } from './webauthnRp';
  */
 
 const RP_NAME = 'CredsForDevs';
-/** Parsing base for request paths only — never where the browser is sent. */
-const PATH_BASE = 'http://localhost';
 const TIMEOUT_MS = 2 * 60_000;
+const OPENED_AGAIN =
+  'The browser page was opened a second time, by another browser or program or by a reload with cookies blocked, so it was stopped. Start again from VS Code.';
 
 export interface PrfResult {
   /** base64url credential id. */
@@ -145,30 +145,65 @@ interface FlowPayload {
   errorName?: string;
 }
 
-/** One ceremony in the person's browser: the loopback page, the prompt of the system, and the 32 bytes it releases. */
-export async function runCeremony(ceremony: Ceremony): Promise<PrfResult> {
+/**
+ * One ceremony in the person's browser: the loopback page, the prompt of the system, and the 32 bytes it releases.
+ * `stop` ends it at any moment, with its reason as the error and on the page.
+ */
+export async function runCeremony(ceremony: Ceremony, stop?: AbortSignal): Promise<PrfResult> {
+  const { words } = ceremony;
+  const served = await servedPage(ceremony);
+  const ends = (): void => served.page.end(stop?.reason as Error);
+  const timeout = setTimeout(() => served.page.end(new WebAuthnError(words.timedOut, true)), TIMEOUT_MS);
+  stop?.addEventListener('abort', ends);
+  try {
+    stop?.throwIfAborted(); // it may have come while the server started
+    return resultOf(payloadOf(await answerFrom(served, words)), words);
+  } finally {
+    stop?.removeEventListener('abort', ends);
+    clearTimeout(timeout);
+    served.page.close();
+  }
+}
+
+interface ServedPage {
+  readonly page: CeremonyPage;
+  readonly url: string;
+}
+
+async function servedPage(ceremony: Ceremony): Promise<ServedPage> {
   const nonce = crypto.randomBytes(16).toString('hex');
   // Unguessable path segment: another local process cannot even fetch the
   // page (and thus the challenge/nonce) without knowing this secret path.
   const pathToken = crypto.randomBytes(24).toString('base64url');
-  const page = renderPage(pageOptions(ceremony, nonce, pathToken));
+  const html = renderPage(pageOptions(ceremony, nonce, pathToken));
 
   // Bound to loopback only; the browser reaches it through the RP ID's name, which resolves
   // to loopback without touching DNS (`.localhost`, RFC 6761) — the name IS the credential scope.
   const { server, port } = await startLoopbackServer();
+  const host = `${ceremony.rpId}:${port}`;
+  const page = new CeremonyPage(server, { host, pathToken, nonce, html, openedAgain: () => new WebAuthnError(OPENED_AGAIN, true) });
+  return { page, url: `http://${host}/${pathToken}` };
+}
+
+/** What the page posted, while the notification with its *Cancel* is shown. */
+function answerFrom({ page, url }: ServedPage, words: CeremonyWords): Thenable<string> {
+  return vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: words.progress, cancellable: true },
+    (_progress, cancel) => {
+      cancel.onCancellationRequested(() => page.end(new WebAuthnError(words.cancelled, true)));
+      // Not waited for: VS Code may ask first whether to open the link, and Cancel and the time limit hold then too.
+      // "No" is not the end either, because that question also offers to copy the link.
+      vscode.env.openExternal(vscode.Uri.parse(url)).then(undefined, (error: Error) => page.end(error));
+      return page.answer;
+    },
+  );
+}
+
+function payloadOf(answer: string): FlowPayload {
   try {
-    const resultPromise = waitForResult(server, nonce, pathToken, page, ceremony.words);
-    await vscode.env.openExternal(vscode.Uri.parse(`http://${ceremony.rpId}:${port}/${pathToken}`));
-    const payload = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: ceremony.words.progress, cancellable: true },
-      (_progress, cancel) => {
-        cancel.onCancellationRequested(() => server.close());
-        return resultPromise;
-      },
-    );
-    return resultOf(payload, ceremony.words);
-  } finally {
-    server.close();
+    return JSON.parse(answer) as FlowPayload;
+  } catch {
+    throw new WebAuthnError('Malformed result from the browser page.');
   }
 }
 
@@ -218,54 +253,6 @@ function secretOf(prf: string): Buffer {
 function refusalOf(error: string, name: string | undefined, words: CeremonyWords): WebAuthnError {
   return name === 'InvalidStateError' ? new AlreadyRegistered(words.explain(error, name)) : new WebAuthnError(words.explain(error, name));
 }
-
-function waitForResult(
-  server: http.Server,
-  nonce: string,
-  pathToken: string,
-  page: string,
-  words: CeremonyWords,
-): Promise<FlowPayload> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new WebAuthnError(words.timedOut, true));
-    }, TIMEOUT_MS);
-    server.on('close', () => {
-      clearTimeout(timeout);
-      reject(new WebAuthnError(words.cancelled, true));
-    });
-    // eslint-disable-next-line complexity
-    server.on('request', (req, res) => {
-      const url = new URL(req.url ?? '/', PATH_BASE);
-      // Everything is gated behind the secret path token.
-      if (url.pathname !== `/${pathToken}` && url.pathname !== `/${pathToken}/result`) {
-        res.writeHead(404).end();
-        return;
-      }
-      if (req.method === 'POST' && url.pathname === `/${pathToken}/result`) {
-        let body = '';
-        req.on('data', (chunk) => {
-          body += String(chunk);
-        });
-        req.on('end', () => {
-          res.writeHead(204).end();
-          if (url.searchParams.get('nonce') !== nonce) {
-            return; // stale/foreign post — keep waiting
-          }
-          clearTimeout(timeout);
-          try {
-            resolve(JSON.parse(body) as FlowPayload);
-          } catch {
-            reject(new WebAuthnError('Malformed result from the browser page.'));
-          }
-        });
-        return;
-      }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
-    });
-  });
-}
-
 
 interface PageOptions {
   op: 'register' | 'authenticate';
@@ -338,12 +325,31 @@ function renderPage(options: PageOptions): string {
   function bytesToB64Url(bytes) {
     return bytesToB64(bytes).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   }
+  // Whether VS Code took it: after a cancel or a timeout nobody listens here any more.
   async function post(payload) {
-    await fetch('/' + CONFIG.pathToken + '/result?nonce=' + encodeURIComponent(CONFIG.nonce), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    try {
+      const response = await fetch('/' + CONFIG.pathToken + '/result?nonce=' + encodeURIComponent(CONFIG.nonce), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  // VS Code tells the page why it ended: a cancel, the time limit, a locked vault. That takes the system's prompt away too.
+  const ended = new AbortController();
+  async function hearTheEnd() {
+    const response = await fetch('/' + CONFIG.pathToken + '/end?nonce=' + encodeURIComponent(CONFIG.nonce));
+    const why = response.ok ? await response.text() : '';
+    if (why !== '') {
+      ended.abort();
+      status.className = 'err';
+      status.textContent = why;
+      retry.style.display = 'none';
+    }
   }
 
   async function run() {
@@ -359,6 +365,7 @@ function renderPage(options: PageOptions): string {
       if (CONFIG.op === 'register') {
         status.textContent = CONFIG.words.first;
         const created = await navigator.credentials.create({
+          signal: ended.signal,
           publicKey: {
             challenge: challenge,
             rp: { id: CONFIG.rpId, name: ${jsonForScript(RP_NAME)} },
@@ -407,6 +414,7 @@ function renderPage(options: PageOptions): string {
         : { evalByCredential: Object.fromEntries(Object.entries(CONFIG.saltsByCredential)
             .map(function (e) { return [e[0], { first: b64urlToBytes(e[1]) }]; })) };
       const assertion = await navigator.credentials.get({
+        signal: ended.signal,
         publicKey: {
           challenge: challenge,
           rpId: CONFIG.rpId,
@@ -424,10 +432,13 @@ function renderPage(options: PageOptions): string {
       if (!first) {
         throw new Error(CONFIG.words.noPrf);
       }
-      await post({ credentialId: assertion.id, prf: bytesToB64(first) });
+      if (!(await post({ credentialId: assertion.id, prf: bytesToB64(first) }))) {
+        throw new Error('VS Code is no longer waiting for this page. Start again from VS Code.');
+      }
       status.className = 'ok';
       status.textContent = 'Done — you can close this tab and return to VS Code.';
     } catch (error) {
+      if (ended.signal.aborted) { return; }
       status.className = 'err';
       status.textContent = 'Failed: ' + (error && error.message ? error.message : String(error));
       retry.style.display = '';
@@ -436,6 +447,7 @@ function renderPage(options: PageOptions): string {
   }
 
   retry.addEventListener('click', run);
+  hearTheEnd().catch(() => {}); // cut without a word: the answer was taken, or VS Code is gone
   run();
 </script>
 </body>

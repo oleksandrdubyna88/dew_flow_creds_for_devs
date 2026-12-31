@@ -44,6 +44,14 @@ removal starts again with the new value, and a restore keeps it as a previous ve
 When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
 that the PIN does not open the entry.
 
+### Fixed — the browser page for a security key is stricter, and Cancel always ends it
+
+An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
+keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
+also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
+program opens the same page, the step ends and says so (also a reload, if your browser blocks cookies for the page). When the step ends in VS Code, the page says why
+and no longer asks for a touch.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
