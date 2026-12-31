@@ -248,6 +248,9 @@ function unusableReason(link: SshLink, changedReason: string): string {
   return link.kind === 'refused' ? link.reason : changedReason;
 }
 
+/** Told which terminal the line went into, and the trust line the person approved (#470). */
+export type TypedSsh = (terminal: vscode.Terminal, trustLine: string) => void;
+
 /**
  * The arrow's and the launcher's one road over SSH, after each has planned its line (E2.S1): prepare, the typed line's own
  * refusal (PowerShell 5.1, before anyone is asked), `gates` on the TRUST LINE of the prepared snapshot (the trust question
@@ -262,6 +265,7 @@ export async function runOverSsh(
   plan: RemotePlan,
   key: () => EntryTerminalKey,
   gates: (trustLine: string) => Promise<boolean>,
+  onTyped?: TypedSsh,
 ): Promise<boolean> {
   const sessions = ownedSessions();
   try {
@@ -273,25 +277,27 @@ export async function runOverSsh(
       return false;
     }
     sessions.own(prepared);
-    return await typedAfterGates(sessions, prepared, plan, key, gates);
+    return await typedAfterGates(sessions, prepared, plan, key, gates, onTyped);
   } finally {
     sessions.cleanAll();
   }
 }
 
-async function typedAfterGates(sessions: OwnedSessions, ready: ReadySsh, plan: RemotePlan, key: () => EntryTerminalKey, gates: (trustLine: string) => Promise<boolean>): Promise<boolean> {
+async function typedAfterGates(sessions: OwnedSessions, ready: ReadySsh, plan: RemotePlan, key: () => EntryTerminalKey, gates: (trustLine: string) => Promise<boolean>, onTyped?: TypedSsh): Promise<boolean> {
   const typed = typedLine(plan, ready, sshReaderShell());
   if (typed.kind === 'refused') {
     return said(typed.reason);
   }
-  return (await gates(trustLineFor(ready.entity, ready.jump, plan.line, plan.terminalOs))) ? sentAndHandedOver(sessions, ready, typed.line, key) : false;
+  const trustLine = trustLineFor(ready.entity, ready.jump, plan.line, plan.terminalOs);
+  return (await gates(trustLine)) ? sentAndHandedOver(sessions, ready, typed.line, key, (terminal) => onTyped?.(terminal, trustLine)) : false;
 }
 
 /** The guarded send; a typed line hands the session to the terminal it went into. */
-async function sentAndHandedOver(sessions: OwnedSessions, ready: ReadySsh, line: string, key: () => EntryTerminalKey): Promise<boolean> {
+async function sentAndHandedOver(sessions: OwnedSessions, ready: ReadySsh, line: string, key: () => EntryTerminalKey, onTyped: (terminal: vscode.Terminal) => void): Promise<boolean> {
   const sent = await sendGuarded(key(), { kind: 'ssh', env: ready.env }, () => line);
   if (sent.kind === 'typed') {
     sessions.handOver(ready, sent.terminal, sent.earlierEnded);
+    onTyped(sent.terminal);
     return true;
   }
   return sent.kind === 'refused' ? said(sent.reason) : false;

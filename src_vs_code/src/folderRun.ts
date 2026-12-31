@@ -1,3 +1,4 @@
+import { TrustedLine, trustedLineOf } from './commandTrust';
 import { NodeLookup, RemotePlan, planLaunch, shownTrustLine, sshLinkOf } from './remoteLaunch';
 import { isInTrash } from './trash';
 import { escapeControl } from './transitSecretReport';
@@ -58,6 +59,11 @@ export function rowLabel(row: { readonly name: string; readonly label?: string }
 }
 
 export type FolderRow = LineRow | NotRunRow;
+
+/** What the person approves for a row, as the trust list records it: one key for the picker, the run and the terminals that come back. */
+export function approvalOf(row: LineRow): TrustedLine {
+  return trustedLineOf({ id: row.id, line: row.line, terminalOs: row.details.terminalOs, remote: row.remote });
+}
 
 export interface FolderPlan {
   /** One row per direct entry, in display order. */
@@ -242,7 +248,7 @@ export const PICKER_UNREADABLE = 'The folder run picker sent a message it never 
 export const TICKS_NOT_SAVED = 'The ticks of the folder run picker were not saved, so it will not remember them next time. The run goes on.';
 
 /** `a, b — reason` per distinct reason, first seen first. A reason's own closing full stop is left to the sentence around it. */
-function reasonGroups(rows: readonly { name: string; reason: string }[]): readonly string[] {
+export function reasonGroups(rows: readonly { name: string; reason: string }[]): readonly string[] {
   const reasons = [...new Set(rows.map((row) => row.reason))];
   return reasons.map((reason) => `${rows.filter((row) => row.reason === reason).map((row) => shown(row.name)).join(', ')} — ${shown(reason.replace(/\.$/u, ''))}`);
 }
@@ -370,4 +376,18 @@ export function goneBeforeTyping(folderName: string): string {
 
 export function chainStopped(folderName: string): string {
   return `Nothing was typed in "${shown(folderName)}" and no entry's terminal was closed: the dependencies did not finish.`;
+}
+
+/** `records` in their order, cut where the account changes: a run is of one account. */
+export function accountRuns<R extends { readonly account: string }>(records: readonly R[]): readonly (readonly R[])[] {
+  const runs: R[][] = [];
+  for (const record of records) {
+    const last = runs.at(-1);
+    if (last?.[0].account === record.account) {
+      last.push(record);
+    } else {
+      runs.push([record]);
+    }
+  }
+  return runs;
 }

@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — tmux terminals come back after a restart of VS Code (#470)
+
+After a reload or a restart the terminals of your entries were empty shells with the old names. Now an entry whose line only attaches to
+tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) is **opened again by itself** and attached to its session: in the
+window where it was open, in the same order, without taking the keyboard.
+
+- It happens once CredsForDevs has started in that window and the vaults are open.
+- The line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too.
+- Everything else that was open is offered in one notice with **Run These**: another command whose tab VS Code brought back, an entry
+  set to *Runs over SSH*, and dependencies that need a question. An entry whose line changed or is not approved is only named there. The old
+  empty tab is closed only when CredsForDevs can see that no command was started in it; otherwise it stays beside the new one.
+- A tab you closed stays closed. An entry in the Trash or in a folder named `skip` does not come back.
+- *Restore Terminals* in the settings turns it off. Terminals opened before this version are not remembered.
+
 ### Added — an agent can continue a Claude Code conversation without the risk of a new, empty one (#568)
 
 `start` of `creds_open_terminal` takes `stayOpen: true` together with `resume`. When Claude Code does not end normally, for example because it

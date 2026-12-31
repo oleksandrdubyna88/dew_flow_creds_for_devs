@@ -19,8 +19,10 @@ import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
 import { sendGuarded } from '../terminalGuard';
 import { EntryTerminalKey, entryTerminalKeyOf, entryTerminalTitle, maskedRunTitle } from '../terminalTitles';
 import { registerFolderRun } from './folderRunCommand';
+import { registerRestore } from './restoreTerminals';
+import { OpenTerminals, comesBack } from '../openTerminals';
 import { trackTerminalActivity } from '../terminalActivityTracker';
-import { commandTrustText } from '../commandTrust';
+import { commandFingerprint, commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
 import { DependencyRunRequest, dependencyRequest, runDependenciesFirst, withSshSteps } from '../dependencyRunHost';
 import { EntityMetadata, TreeNode } from '../types';
@@ -54,6 +56,8 @@ export interface RunCommandsHost {
     query(): string;
     childrenOf(accountId: string, parent: TreeNode | null): readonly TreeNode[];
   };
+  /** Which entries have a terminal open in this window, so that the next start can open them again (#470). */
+  readonly openTerminals: OpenTerminals;
 }
 
 /**
@@ -64,12 +68,14 @@ export interface RunCommandsHost {
  * to add the entry's OS, the dependency chain and the pinned shell — the three used to be one
  * closure each, over the size limits and carrying their own copies of the trust modal.</p>
  */
-export function registerRunCommands(host: RunCommandsHost): void {
-  host.context.subscriptions.push(trackTerminalActivity());
+export function registerRunCommands(given: Omit<RunCommandsHost, 'openTerminals'>): void {
+  const host: RunCommandsHost = { ...given, openTerminals: new OpenTerminals(given.context.workspaceState, given.log) };
+  host.context.subscriptions.push(trackTerminalActivity(), host.openTerminals);
   host.register('credSshManager.runCommand', (target) => runCommand(host, target));
   host.register('credSshManager.runScript', (target) => runScript(host, target));
   host.register('credSshManager.runWithSecrets', (target) => runWithSecrets(host, target));
   registerFolderRun(host);
+  registerRestore(host);
 }
 
 interface Entry {
@@ -166,7 +172,7 @@ async function runEntryLine(host: RunCommandsHost, entry: Entry): Promise<void> 
 /** An entry with no link: today's road, unchanged — this window's terminal for its own *Runs on*. */
 async function runLocalLine(host: RunCommandsHost, entry: Entry, line: string): Promise<void> {
   if (await passGates(host, entry, commandTrustText(line, entry.details.terminalOs), windowRefusal(entry))) {
-    await typeIntoEntryTerminal(entry, line);
+    await typeIntoEntryTerminal(host, entry, line);
   }
 }
 
@@ -180,7 +186,7 @@ async function runLinkedEntry(host: RunCommandsHost, entry: Entry, link: SshLink
   if (plan.kind === 'refused') {
     warn(plan.reason);
   } else if (plan.kind === 'remote') {
-    await runOverSsh(host.sshRoad, entry.accountId, plan, () => entry.key, (trustLine) => passGates(host, entry, trustLine, undefined));
+    await runOverSsh(host.sshRoad, entry.accountId, plan, () => entry.key, (trustLine) => passGates(host, entry, trustLine, undefined), (terminal, trustLine) => remember(host, entry, trustLine, terminal));
   }
 }
 
@@ -197,11 +203,19 @@ function arrowLine(entry: Entry): string | undefined {
  * `entryTerminalTitle(key)`: the folder and `details.name`, as the folder run's and the launcher's are, so a share that split
  * the names cannot part their terminals.
  */
-async function typeIntoEntryTerminal(entry: Entry, line: string): Promise<void> {
-  const sent = await sendGuarded(entry.key, { kind: 'entry', terminalOs: entry.details.terminalOs }, () => line);
+async function typeIntoEntryTerminal(host: RunCommandsHost, entry: Entry, line: string): Promise<void> {
+  const sent = await sendGuarded(entry.key, { kind: 'entry', terminalOs: entry.details.terminalOs, transient: comesBack(line) }, () => line);
+  if (sent.kind === 'typed') {
+    remember(host, entry, commandTrustText(line, entry.details.terminalOs), sent.terminal);
+  }
   if (sent.kind === 'refused') {
     warn(sent.reason);
   }
+}
+
+/** The entry's terminal is open in this window, by the text the person approved (#470). */
+function remember(host: RunCommandsHost, entry: Entry, approved: string, terminal: vscode.Terminal): void {
+  host.openTerminals.typed({ account: entry.accountId, entry: entry.id, print: commandFingerprint(entry.id, approved) }, terminal);
 }
 
 // ---------- Run Script ----------
