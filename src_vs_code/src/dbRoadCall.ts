@@ -2,16 +2,18 @@ import { type ErrorCode, errorBody, statusForErrorCode } from './brokerProtocol'
 import type { BridgeContext } from './bridgeContext';
 import { bridgedDbAddress, hostPort } from './bridgedDbAddress';
 import { type BuiltDbConnection, bridgedDbConnection, entryTlsOf } from './bridgedDbProfile';
-import { type DbCertKey, type DbRoadPerson, type DbTlsSeen, type DbTlsVerdict, type DbTunnel, PUBLIC_MARK, UNREADABLE_RECORD } from './bridgedDbRoad';
+import { type DbCertKey, type DbRoadPerson, type DbTlsRefusal, type DbTlsSeen, type DbTlsVerdict, type DbTunnel, PUBLIC_MARK, UNREADABLE_RECORD } from './bridgedDbRoad';
 import { DR9, type RoadFailure, type RoadPlace, addressChanged, roadFailure, roadRefusal } from './bridgedDbSentences';
 import { BRIDGE_USE_REFUSED } from './bridgeScope';
 import { type DbTlsInput, judgeDbTls } from './dbCertRule';
 import type { DbCertStore } from './dbCertStore';
+import type { DbPlainStore } from './dbPlainStore';
 import { tunnelFailure } from './dbTunnel';
 import { resolveJumpHops } from './sshOptions';
 import type { OpenTunnel } from './sshTunnel';
 import type { AgentUseDeps } from './agentUseActions';
-import type { DbType, EntityMetadata } from './types';
+import type { DbEngine } from './dbEngine';
+import type { EntityMetadata } from './types';
 import type { UseActionContext, UseActionResult } from './useActions';
 
 /**
@@ -25,13 +27,14 @@ export interface DbRoad {
   readonly openTunnel: OpenTunnel;
   readonly person: DbRoadPerson;
   readonly certs: Pick<DbCertStore, 'remembered' | 'remember' | 'trust'>;
+  readonly plain: Pick<DbPlainStore, 'allowed' | 'allow'>;
 }
 
 export type RoadCallDeps = Pick<AgentUseDeps, 'storage' | 'storageDir' | 'signal' | 'acquireExecSlot' | 'note'> & { readonly road: DbRoad };
 
 /** The call as the gate passed it: the stored connection was built once already, the query was not refused. */
 export interface RoadAsked {
-  readonly dbType: DbType;
+  readonly dbType: DbEngine;
   readonly stored: string;
   readonly query: string;
 }
@@ -114,11 +117,19 @@ function rememberedOf({ deps, ctx, key }: RoadCall): string | undefined {
   }
 }
 
+function tellHowToAllow({ deps, ctx, bridge, key }: RoadCall, why: DbTlsRefusal): void {
+  const { person, plain } = deps.road;
+  if (why === 'not-accepted-by-setting') {
+    person.settingWouldHelp(ctx.entityName);
+  } else if (why === 'password-in-plain') {
+    const place = { key, entryName: ctx.entityName, serverName: bridge.serverName };
+    person.passwordInPlain({ ...place, allow: () => plain.allow(place.key) });
+  }
+}
+
 function tellPerson(call: RoadCall, verdict: Extract<DbTlsVerdict, { ok: false }>, remembered: string | undefined): void {
   const { deps, ctx, bridge, key } = call;
-  if (verdict.why === 'not-accepted-by-setting') {
-    deps.road.person.settingWouldHelp(ctx.entityName);
-  }
+  tellHowToAllow(call, verdict.why);
   const { shown } = verdict;
   if (shown !== undefined) {
     deps.road.person.certificateChanged({
@@ -132,11 +143,20 @@ function notAccepted(call: RoadCall, verdict: Extract<DbTlsVerdict, { ok: false 
   return refuseCall(call, roadRefusal(verdict.why, call.place));
 }
 
+/** Redis has no login that hides the password. */
+function permissionOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'withoutTls'> {
+  if (asked.dbType !== 'redis' || connection.password === '') {
+    return {};
+  }
+  return { withoutTls: deps.road.plain.allowed(key) ? 'allowed' : 'asks' };
+}
+
 /** What the rule is asked about this server. */
 export function tlsInputOf(call: RoadCall, seen: DbTlsSeen): DbTlsInput {
   const { deps, asked, connection, key } = call;
   return {
     dbType: asked.dbType, seen, host: key.address.host, acceptsSelfSigned: deps.road.person.acceptsSelfSigned(), remembered: rememberedOf(call), entryTls: entryTlsOf(asked.dbType, connection.settings),
+    ...permissionOf(call),
   };
 }
 

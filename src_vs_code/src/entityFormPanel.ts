@@ -1,3 +1,4 @@
+import { engineFields } from './dbEngine';
 import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavingNow, switchNoticeFor } from './paymentSaveGate';
 import { firstControlCharacter } from './controlCharacters';
 import { FormMessage } from './formMessage';
@@ -41,8 +42,6 @@ import { readMcpAccess } from './mcpAccess';
 import { normalizeDependsOn } from './depGraph';
 import {
   CommandArg,
-  DB_TYPES,
-  DbType,
   EntityKind,
   VPN_TYPES,
   VpnType,
@@ -500,10 +499,6 @@ function isVpnType(value: string): value is VpnType {
   return (VPN_TYPES as readonly string[]).includes(value);
 }
 
-function isDbType(value: string): value is DbType {
-  return (DB_TYPES as readonly string[]).includes(value);
-}
-
 /** Bindings as posted by the webview — unknown fields and invalid names are dropped. */
 /** Variable rows as posted — same defensive read as the terminal args. */
 // eslint-disable-next-line complexity
@@ -676,7 +671,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
       vpnConfigFileName:
         isVpn && !clearVpnConfig && vpnFileName.length > 0 ? vpnFileName : undefined,
       isDb: isDb || undefined,
-      dbType: isDb && isDbType(dbType) ? dbType : undefined,
+      ...engineFields(isDb ? dbType : ''),
       isPayment: isPayment || undefined,
       // Defaulted rather than left absent, for `configFormat`'s reason: a payment whose form is
       // unknown cannot be rendered, validated, or cleared on a switch, and every one of those would

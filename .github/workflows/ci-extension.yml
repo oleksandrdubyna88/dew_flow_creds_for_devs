@@ -497,9 +497,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:wsl-setup
 
-      # MongoDB through a Remote Bridge on Windows (#519, step 2): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server and two real
-      # MongoDB inside WSL. MongoDB's archive is taken by an exact version and checked against a checksum written here.
-      - name: Integration test (a bridged MongoDB query from Windows)
+      # MongoDB and Redis through a Remote Bridge on Windows (#519, step 2): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server, two real
+      # MongoDB and two real Redis inside WSL. MongoDB's archive is taken by an exact version and checked against a checksum written here.
+      - name: Integration test (a bridged query of MongoDB and Redis from Windows)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MONGODB_URL: https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.26.tgz
@@ -514,7 +514,7 @@ jobs:
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:MONGODB_SHA256) { throw "$env:MONGODB_URL is not the pinned archive" }
           $inside = wsl -e wslpath -a $archive.Replace('\', '/')
           wsl -u root -e bash -c "mkdir -p /opt/mongodb && tar -xzf '$inside' -C /opt/mongodb --strip-components=1"
-          wsl -u root -e bash -c 'DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends openssh-server openssl libcurl4t64'
+          wsl -u root -e bash -c 'DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends openssh-server openssl libcurl4t64 redis-server'
           npm run itest:bridged-mongo-windows
 
   # PS1 (the E1.7 spec §S7.4; parent §7's probe table): what a bridged `sqlcmd` signs in with. A job of its own, so that the receiver it needs (Microsoft's SQL Server container on the

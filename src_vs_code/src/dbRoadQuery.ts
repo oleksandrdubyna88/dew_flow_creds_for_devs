@@ -7,6 +7,7 @@ import { DbProbeError, probeDbTls } from './dbCertProbe';
 import { type DbQueryLaunch, buildDbQueryLaunch } from './dbCliLauncher';
 import { type RoadAsked, type RoadCall, type RoadCallDeps, callOf, failed, inOneSlot, judged, noteBrokenWay, opened, refuseCall, remember } from './dbRoadCall';
 import { tunnelFailure } from './dbTunnel';
+import type { DbType } from './types';
 import { type UseActionContext, type UseActionResult, launchGuards } from './useActions';
 
 /**
@@ -19,6 +20,7 @@ import { type UseActionContext, type UseActionResult, launchGuards } from './use
 export type RoadDeps = RoadCallDeps & { readonly runtime: ContainerRuntime };
 
 export interface RoadQuery extends RoadAsked {
+  readonly dbType: DbType;
   readonly verdict: DbClientOk;
 }
 

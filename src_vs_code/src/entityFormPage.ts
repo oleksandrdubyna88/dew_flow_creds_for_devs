@@ -1,3 +1,4 @@
+import { DB_ENGINES, dbEngineOf } from './dbEngine';
 import * as crypto from 'node:crypto';
 import { normalizeTags } from './sshOptions';
 import { CONFIG_FORMATS, CONFIG_FORMAT_LABELS } from './configFormat';
@@ -86,7 +87,6 @@ import { SCRIPT_LANGUAGES } from './scriptRender';
 import { BindableField, nameRefusal } from './envBinding';
 import { fileAccept, imageAccept } from './attachment';
 import {
-  DB_TYPES,
   ENTITY_KINDS,
   ENTITY_KIND_LABELS,
   EntityKind,
@@ -303,9 +303,10 @@ export function renderHtml(options: EntityFormOptions): string {
     ? `A config is stored${d?.vpnConfigFileName ? ` (${escapeHtml(d.vpnConfigFileName)})` : ''}. Pick a file to replace it.`
     : 'No config stored yet. The file is read locally and kept encrypted in SecretStorage.';
 
-  const dbTypeOptions = DB_TYPES.map(
+  const engine = dbEngineOf(d ?? {}) ?? 'postgres';
+  const dbTypeOptions = DB_ENGINES.map(
     (t) =>
-      `<option value="${t}"${(d?.dbType ?? 'postgres') === t ? ' selected' : ''}>${t}</option>`,
+      `<option value="${t}"${engine === t ? ' selected' : ''}>${t}</option>`,
   ).join('');
   const dbConnHint = options.hasStoredDbConnection
     ? 'The stored value is shown — edit freely; emptying it clears it.'
@@ -636,7 +637,7 @@ ${formHeaderHtml({
         <input id="dbPort" type="number" min="1" max="65535">
       </div>
     </div>
-    <label for="dbName">Database</label>
+    <label for="dbName" id="dbNameLabel">Database</label>
     <input id="dbName" type="text">
     <label for="dbUser">User</label>
     <input id="dbUser" type="text">

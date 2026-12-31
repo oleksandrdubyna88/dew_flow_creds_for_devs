@@ -79,7 +79,8 @@ function world(): World {
       let tunnels = 0;
       const road: DbRoad = {
         openTunnel: () => { tunnels += 1; return Promise.resolve(tunnelTo(port)); },
-        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice) },
+        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice), passwordInPlain: () => undefined },
+        plain: { allowed: () => false, allow: () => undefined },
         certs,
       };
       const deps = {

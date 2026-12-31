@@ -11,6 +11,12 @@ export interface SettingsPageState {
   readonly uiScale: number;
 }
 
+/** A database that may get its password without TLS, as the list shows it. */
+export interface PlainRow {
+  readonly id: string;
+  readonly text: string;
+}
+
 const NO_EFFECT = '<p class="hint"><strong>It has no effect yet:</strong> the new Remote Bridge flow is switched off in this version.</p>';
 
 /**
@@ -24,11 +30,30 @@ const script = (): string => `
     box.disabled = true;
     vscode.postMessage({ type: 'acceptSelfSigned', value: box.checked });
   });
+  const plain = document.getElementById('plainPasswords');
+  function showPlain(rows) {
+    plain.replaceChildren(...rows.map(({ id, text }) => {
+      const row = document.createElement('label');
+      const allowed = document.createElement('input');
+      row.className = 'check';
+      allowed.type = 'checkbox';
+      allowed.checked = true;
+      allowed.addEventListener('change', () => {
+        allowed.disabled = true;
+        vscode.postMessage({ type: 'forgetPlain', id });
+      });
+      row.append(allowed, ' ' + text);
+      return row;
+    }));
+    document.getElementById('noPlain').hidden = rows.length > 0;
+  }
   window.addEventListener('message', (event) => {
+    if (event.data?.type === 'plainPasswords') { showPlain(event.data.rows); }
     if (event.data?.type !== 'acceptSelfSigned') { return; }
     box.checked = event.data.value === true;
     if (event.data.saved === true) { box.disabled = false; }
   });
+  vscode.postMessage({ type: 'ready' });
   ${zoomScript()}`;
 
 export function renderSettingsHtml(state: SettingsPageState): string {
@@ -41,6 +66,7 @@ export function renderSettingsHtml(state: SettingsPageState): string {
 <style>${pageChromeCss(state.uiScale)}
   body { max-width: 760px; }
   .hint { line-height: 1.5; margin-top: 8px; }
+  label.check { display: block; margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -53,12 +79,18 @@ export function renderSettingsHtml(state: SettingsPageState): string {
   </div>
   ${state.bridgeFlow ? '' : NO_EFFECT}
   <p class="hint">On: an agent on a server can query a database that has a self-signed certificate, one of a private CA or one for another name,
-    and a PostgreSQL, MySQL, MariaDB or MongoDB with no TLS. It applies to all your database entries, but an entry that itself asks for a checked
+    and a PostgreSQL, MySQL, MariaDB, MongoDB or Redis with no TLS. It applies to all your database entries, but an entry that itself asks for a checked
     certificate still needs one. A certificate of a public CA for the right name is accepted without it.</p>
   <p class="hint">The first certificate of a database is remembered. If the database shows another one later, or no TLS, the query is refused.</p>
   <p class="hint"><strong>The risk:</strong> the first certificate is taken without a question. Somebody who controls the database's address at that
     moment, an agent on the server included, can show their own and get the password. With no TLS, somebody in the database's place can use the login of a query to work there as the
     user of the entry.</p>
+  <h3>Redis passwords sent without TLS</h3>
+  <div id="plainPasswords"></div>
+  <p class="hint" id="noPlain">None.</p>
+  <p class="hint">Redis is sent its password as it is. When a query would send one without TLS, or to a server whose first certificate no public CA vouches for, it is refused and a message asks you. The databases you allowed
+    without TLS are listed here, each as seen from one server. A permission also holds for
+    a later password of that entry. Clear a box to take it back.</p>
 </fieldset>
 <script nonce="${nonce}">${script()}</script>
 </body>

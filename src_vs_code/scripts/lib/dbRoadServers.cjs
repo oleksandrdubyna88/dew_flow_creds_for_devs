@@ -11,6 +11,8 @@
 //   ms         SQL Server 2022 with the certificate it makes itself.
 //   mo         MongoDB 8 that takes TLS only, with a self-signed certificate that each start makes anew; a user each for SCRAM-SHA-256 and SCRAM-SHA-1.
 //   mo-plain   MongoDB 7 with no TLS.
+//   re         Redis 8 that takes TLS only, with a self-signed certificate; its second start has another one.
+//   re-plain   Redis 7.2 with no TLS.
 //
 // Every password is made at run time. The liars of `dbRoadFakes.cjs` run in this process; `ssh -R` of the rig's own puts each at `127.0.0.1:<port>` of the bridge's server.
 const crypto = require('node:crypto');
@@ -27,6 +29,8 @@ const IMAGES = {
   mssql: 'mcr.microsoft.com/mssql/server:2022-CU24-ubuntu-22.04@sha256:49b45a911dc535e9345fbfd7101a1bd8a1e190a5f29b877ef75387a061e5fcf0',
   mongo8: 'mongo:8.3.18@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236',
   mongo7: 'mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208',
+  redis8: 'redis:8.12.2@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71',
+  redis7: 'redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5',
 };
 
 /** The users of every database: `road` signs in by the server's usual method, `cold` signs in once and by one leg only. */
@@ -90,6 +94,17 @@ const mongoStart = (certificates, options) => [
 /** The first start runs a server of its own for the setup, so the question goes to the process that stays. */
 const mongoUp = (options) => ['bash', '-c', `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet ${options} --eval 'db.hello().ok'`];
 
+/** Its image has no `openssl`, so both certificates come in the environment. The user is made once it listens; the password goes in by standard input, because arguments can be read from outside. */
+const REDIS_START = [
+  'mkdir -p /rig && cd /rig', 'if [ -e started ]; then printf "%s\n" "$RIG_SECOND" > server.pem; else printf "%s\n" "$RIG_FIRST" > server.pem; fi', 'touch started',
+  '(until [ "$(redis-cli $RIG_ASK ping 2> /dev/null)" = PONG ]; do sleep 0.1; done',
+  ` printf ">%s" "$RIG_WORD" | redis-cli $RIG_ASK -x acl setuser ${USER} on "~*" "&*" "+@all"; redis-cli $RIG_ASK set big 9007199254740993; redis-cli $RIG_ASK acl setuser default off) &`,
+  'exec redis-server --save "" --protected-mode no $RIG_OPTIONS',
+].join('\n');
+const REDIS_TLS = '--port 0 --tls-port 6379 --tls-cert-file /rig/server.pem --tls-key-file /rig/server.pem --tls-ca-cert-file /rig/server.pem --tls-auth-clients no';
+const redisAsk = (command) => ['bash', '-c', `REDISCLI_AUTH="$RIG_WORD" redis-cli $RIG_ASK --no-auth-warning --user ${USER} ${command}`];
+const REDIS_LOG = redisAsk('acl log');
+
 /** What each database is: its image, its environment, its start and the question that says it is up. */
 function databases(word, adminWord) {
   const pg = (certificates, options) => ({
@@ -104,7 +119,12 @@ function databases(word, adminWord) {
     image, entry: 'bash', env: { MONGO_INITDB_ROOT_USERNAME: 'rig_admin', MONGO_INITDB_ROOT_PASSWORD: adminWord, MONGO_INITDB_DATABASE: 'rig', RIG_WORD: word, RIG_SETUP: MONGO_SETUP },
     command: shell(mongoStart(certificates, options)), up: mongoUp(asked),
   });
+  const redis = (image, options, asked) => ({
+    image, entry: 'bash', certified: true, env: { RIG_WORD: word, RIG_OPTIONS: options, RIG_ASK: asked }, command: shell(REDIS_START), up: redisAsk('get big | grep -q 9007199254740993'),
+  });
   return {
+    re: redis('redis8', REDIS_TLS, '--tls --insecure'),
+    're-plain': redis('redis7', '', ''),
     mo: mongo('mongo8', `${selfSigned('server', 'mo')}\ncat server.key server.crt > server.pem`, MONGO_TLS, '--tls --tlsAllowInvalidCertificates'),
     'mo-plain': mongo('mongo7', 'true', '', ''),
     pg: { ...pg(`${selfSigned('server', 'creds-rig-pg')}\n${selfSigned('next', 'creds-rig-pg')}`, `${PG_TLS} -c listen_addresses=127.0.0.1`), beside: 'road' },
@@ -181,6 +201,14 @@ async function certificates(rig) {
   return { certs: [one, other], leaf };
 }
 
+/** Two pairs for a server whose image cannot make them, each in one text, by the names of their variables. */
+async function redisPairs(rig) {
+  const names = ['RIG_FIRST', 'RIG_SECOND'];
+  const script = ['cd /tmp', ...names.map((name) => `${selfSigned(name, 'creds-rig-redis')}\ncat ${name}.key ${name}.crt; echo @@`)].join('\n');
+  const made = (await rig.tool.exec(rig.sshd.container, ['sh', '-c', script])).out.split('@@\n');
+  return Object.fromEntries(names.map((name, at) => [name, made[at].trim()]));
+}
+
 /** One `ssh` of the rig's own that brings `backward` (`[port there, port here]`) to the server and takes `onward` (`[port here, host there, port there]`) from it. */
 async function carry(rig, { backward = [], onward = [] }) {
   const child = spawn('ssh', [
@@ -226,12 +254,14 @@ async function startServers({ tool, scope, dir, ports, images = IMAGES }) {
     [rig.sshd, rig.closed] = await Promise.all([startSshd(rig, 'road', 'yes', ports[0]), startSshd(rig, 'closed', 'no', ports[1])]);
   })();
   const network = until(async () => (await tool.call(['network', 'inspect', rig.network])).code === 0, 60_000);
+  let made;
+  const pairs = () => (made ??= redisPairs(rig));
   await Promise.all([built, ...Object.entries(given).map(async ([name, one]) => {
-    await (one.beside === undefined ? network : built);
-    await startDatabase(rig, name, one);
+    await (one.beside === undefined && !one.certified ? network : built);
+    await startDatabase(rig, name, one.certified ? { ...one, env: { ...one.env, ...(await pairs()) } } : one);
   })]);
   await finishDatabases(rig);
   return rig;
 }
 
-module.exports = { startServers, certificates, carry, msAsk, IMAGES, USER, COLD, newWord };
+module.exports = { startServers, certificates, carry, msAsk, IMAGES, REDIS_LOG, USER, COLD, newWord };

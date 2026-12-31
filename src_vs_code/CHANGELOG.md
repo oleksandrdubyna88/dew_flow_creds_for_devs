@@ -21,6 +21,23 @@ The new Remote Bridge flow is still **off** in every build that is published (se
   that query to work in the database.
 - An entry holds one `mongodb://` address. `mongodb+srv://`, several hosts and client certificates are refused.
 
+### Added — a database entry can be a Redis; not on in this release: an agent on a server can query it (#519)
+
+- **The type `redis` of a database entry**, with the address as `redis://` or `rediss://` and the number of the database. *Open in DB Extension*
+  hands it to Database Client.
+- **An older version of the extension** keeps such an entry as it is when it syncs. If you edit the entry there, it is saved as PostgreSQL: choose
+  `redis` again in this version.
+
+With the new Remote Bridge flow, which is still **off** in every published build, the extension will ask Redis itself, on **Windows** and **Linux**:
+
+- **The agent sends one command**, written as for `redis-cli`. A fixed list goes through: commands that read or change keys and values, and
+  `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused. Off a Remote Bridge the query is refused.
+- **Redis is sent its password as it is.** When the entry has a password and Redis has no TLS, or shows a first certificate that no public CA vouches for, the query is refused
+  and you are asked: *Allow for this database* counts for that entry, server and address, and for a certificate only for the one shown. *Settings* lists what you
+  allowed without TLS, to take it back. Both also need *Accept Self Signed Database
+  Certificates*. An entry with `rediss://`, or whose certificate is remembered, never goes without TLS.
+- Client certificates, clusters and Sentinel are not supported.
+
 ### Fixed — a sync no longer deletes the previous versions of your entries (#574)
 
 A sync that brought any change from another computer deleted the *previous versions* of every entry in that account, unless the

@@ -1,5 +1,5 @@
 import { isIPv6 } from 'node:net';
-import type { DbType } from './types';
+import type { DbEngine } from './dbEngine';
 import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Instance, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
 import { cleanHost } from './dbConnString';
 import type { DbVendor } from './bridgedDbClient';
@@ -109,21 +109,22 @@ const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, 
 export const BRIDGED_DB_PROFILES: readonly DbProfileRow[] = CLIENTS.flatMap((client) => SYSTEMS.map((platform) => SERVED.find((row) => row.client === client && row.platform === platform) ?? { client, platform, served: false }));
 
 /** The types the extension asks itself (`dbOwnRoad.ts`), with no program and no image, and the systems where that road was measured. */
-const OWN_CLIENT_TYPES: readonly DbType[] = ['mongodb'];
+export type OwnClientType = 'mongodb' | 'redis';
+const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis'] satisfies readonly OwnClientType[];
 const OWN_CLIENT_SYSTEMS: readonly DbPlatform[] = ['container', 'win32', 'linux'];
 
-export const hasOwnClient = (dbType: DbType): boolean => OWN_CLIENT_TYPES.includes(dbType);
+export const hasOwnClient = (dbType: DbEngine): dbType is OwnClientType => OWN_CLIENT_TYPES.includes(dbType);
 
-const ownClientPair = (dbType: DbType, platform: DbPlatform): { served: true } | { served: false; sentence: string } =>
+const ownClientPair = (dbType: DbEngine, platform: DbPlatform): { served: true } | { served: false; sentence: string } =>
   OWN_CLIENT_SYSTEMS.includes(platform) ? { served: true } : { served: false, sentence: OWN_CLIENT_NOT_HERE(dbType, platform) };
 
 /** The client a type is launched as, when it has one a profile can name. */
-export function profileClientOf(dbType: DbType): DbClient | undefined {
+export function profileClientOf(dbType: DbEngine): DbClient | undefined {
   return CLIENTS.find((client) => client === clientNameOf(dbType));
 }
 
 /** Whether `rows` serve this type on this platform; a type or a platform with no row is not served, and the sentence is DR1. */
-export function bridgedDbPair(rows: readonly DbProfileRow[], dbType: DbType, platform: DbPlatform): { served: true } | { served: false; sentence: string } {
+export function bridgedDbPair(rows: readonly DbProfileRow[], dbType: DbEngine, platform: DbPlatform): { served: true } | { served: false; sentence: string } {
   if (hasOwnClient(dbType)) {
     return ownClientPair(dbType, platform);
   }
@@ -136,7 +137,7 @@ export function bridgedDbPair(rows: readonly DbProfileRow[], dbType: DbType, pla
  * §S6.15 Z2: the connection is built from the entry's own fields, and a bridged client is never handed the stored string
  * ------------------------------------------------------------------------------------------------------------- */
 
-/** What a bridged client is told to connect to: five fields of the entry and the profile's settings, with the password apart (it travels in the client's own variable). `host` is an address as the client takes it: no brackets round an IPv6 address for `psql` and `mysql`. */
+/** `user` and `password` are empty only for a Redis that has none. What a bridged client is told to connect to: five fields of the entry and the profile's settings, with the password apart (it travels in the client's own variable). `host` is an address as the client takes it: no brackets round an IPv6 address for `psql` and `mysql`. */
 export type BridgedDbConnection =
   | { ok: true; host: string; port?: string; database?: string; user: string; password: string; settings: Readonly<Record<string, string>> }
   | { ok: false; sentence: string };
@@ -158,7 +159,7 @@ const isRefusal = (value: unknown): value is Refusal => typeof value === 'object
 const isPair = (value: unknown): value is Pair => Array.isArray(value);
 
 interface Ctx {
-  readonly dbType: DbType;
+  readonly dbType: DbEngine;
   readonly entity: string;
   readonly client: string;
   /** The container road (issue #519) judges the server itself, so an entry may say there what a client on a system could not be given. */
@@ -194,14 +195,15 @@ const anyDialect = (text: string): 'uri' | 'kv' => (URI_SCHEME.test(text) ? 'uri
 const POSTGRES_SCHEME = /^postgres(?:ql)?:\/\//i;
 
 /** Which dialect a type's stored text is read as: postgres a URI whose scheme is postgres: or postgresql: (`isSafePostgresUri`'s question, asked of the text and not of `new URL`, so a URI `new URL` cannot read is refused by the rule it breaks); mysql and mssql as the parser tells them apart. */
-const DIALECTS: Readonly<Record<DbType, (text: string) => 'uri' | 'kv' | undefined>> = {
+const DIALECTS: Readonly<Record<DbEngine, (text: string) => 'uri' | 'kv' | undefined>> = {
   postgres: (text) => (POSTGRES_SCHEME.test(text) ? 'uri' : undefined),
   mysql: anyDialect,
   mssql: anyDialect,
   mongodb: (text) => (/^mongodb:\/\//i.test(text) ? 'uri' : undefined),
+  redis: (text) => (/^rediss?:\/\//i.test(text) ? 'uri' : undefined),
 };
 
-const KEY_DIALECT: Readonly<Record<DbType, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb' };
+const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis' };
 
 const unknownSetting = (ctx: Ctx, key: string): string => DR2(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
 const doubledSetting = (ctx: Ctx, key: string): string => DR3(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
@@ -266,6 +268,9 @@ function queryPair(ctx: Ctx, part: string): Pair | Refusal {
 /** The keys of SQL Server (`trustServerCertificate` in a URL) and of MongoDB (`authSource`) have no letter case of their own. */
 const spelled = (ctx: Ctx, key: string): string => (ctx.container && ['mssql', 'mongodb'].includes(ctx.dbType) ? key.toLowerCase() : key);
 
+/** `rediss://` says what `?tls=true` says. */
+const pairsOfScheme = (text: string): readonly Pair[] => (/^rediss:/i.test(text) ? [['tls', 'true']] : []);
+
 /** The parts of a raw query read as pairs, or the refusal of the first that cannot be. */
 function readPairs(ctx: Ctx, query: string | undefined): readonly Pair[] | Refusal {
   const parsed = query === undefined ? [] : query.split('&').map((part) => queryPair(ctx, part));
@@ -297,7 +302,8 @@ function uriDraft(ctx: Ctx, text: string): Draft | Refusal {
   }
   const { base, query } = cutAtQuery(text);
   const url = parseUrl(ctx, base);
-  return isRefusal(url) ? url : draftOfUrl(ctx, url, query);
+  const draft = isRefusal(url) ? url : draftOfUrl(ctx, url, query);
+  return isRefusal(draft) ? draft : { ...draft, pairs: [...pairsOfScheme(base), ...draft.pairs] };
 }
 
 /** The field each key of a key-value string names, in any letter case. */
@@ -430,7 +436,10 @@ const MONGODB_SETTINGS: ReadonlyMap<string, Setting> = new Map([
   ['directconnection', dropped(BOOLEAN)],
 ]);
 
-const SETTINGS: Readonly<Record<DbType, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS };
+/** Only the one that asks for TLS: `tls=false` would say less than the road does by itself. */
+const REDIS_SETTINGS: ReadonlyMap<string, Setting> = new Map([['tls', { ...carried(/^true$/), words: 'it can only be true' }]]);
+
+const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: REDIS_SETTINGS };
 
 /**
  * On the container road the entry's TLS setting is read for its shape, and for {@link entryTlsOf}; the client never gets it. SQL Server's two keys are dropped:
@@ -458,7 +467,7 @@ const askedMode = (settings: Readonly<Record<string, string>>): string => settin
 const saysTls = ({ tls, ssl }: Readonly<Record<string, string>>): boolean => tls === 'true' || ssl === 'true';
 
 /** What the entry's own connection asks of the server, for the rule that judges it. `settings` are those of the built connection; SQL Server is always asked for TLS. */
-export function entryTlsOf(dbType: DbType, settings: Readonly<Record<string, string>>): 'any' | 'required' | 'ca' {
+export function entryTlsOf(dbType: DbEngine, settings: Readonly<Record<string, string>>): 'any' | 'required' | 'ca' {
   return dbType === 'mssql' || saysTls(settings) ? 'required' : (ENTRY_TLS[askedMode(settings)] ?? 'any');
 }
 
@@ -555,6 +564,9 @@ function secretOf(ctx: Ctx, field: 'user' | 'password', value: string | undefine
 /** A name `psql` would read as a connection string: one that holds `=` or begins with a connection URI's scheme. */
 const LIBPQ_CONNECTION_STRING = /=|^\s*postgres(?:ql)?:\/\//i;
 
+/** Redis numbers its databases. */
+const unfitFor = (ctx: Ctx, database: string): boolean => (ctx.dbType === 'redis' ? !/^\d{1,5}$/.test(database) : unfitDatabase(ctx, database));
+
 /** A name that holds a control character or begins with `-` (a client reads it as an option: `-d -E`, `-D --init-command=x`), for every client; for `psql` also one it would read as a connection string. */
 const unfitDatabase = (ctx: Ctx, database: string): boolean =>
   hasControl(database) || database.startsWith('-') || (ctx.dbType === 'postgres' && LIBPQ_CONNECTION_STRING.test(database));
@@ -563,7 +575,7 @@ function databaseOf(ctx: Ctx, database: string | undefined): string | undefined 
   if (database === undefined || database === '') {
     return undefined;
   }
-  return unfitDatabase(ctx, database) ? refused(shapeOf(ctx, 'database')) : database;
+  return unfitFor(ctx, database) ? refused(shapeOf(ctx, 'database')) : database;
 }
 
 type Endpoint = Pick<Built, 'host' | 'port' | 'settings'>;
@@ -583,8 +595,18 @@ function endpointOf(ctx: Ctx, draft: Draft): Endpoint | Refusal {
   return isRefusal(port) ? port : { host, ...optional('port', port), settings };
 }
 
+/** A Redis may have no password, and a password with no user is that of its default user. A user with no password is refused as for every type. */
+function defaultLogin(ctx: Ctx, password: string, stored: string | undefined): Login | Refusal {
+  const database = databaseOf(ctx, stored);
+  return isRefusal(database) ? database : { user: '', password, ...optional('database', database) };
+}
+
+const isDefaultUser = (ctx: Ctx, { user }: Fields): boolean => ctx.dbType === 'redis' && emptyAsAbsent(user) === undefined;
+
+const loginOf = (ctx: Ctx, fields: Fields): Login | Refusal => (isDefaultUser(ctx, fields) ? defaultLogin(ctx, fields.password ?? '', fields.database) : namedLogin(ctx, fields));
+
 /** The user, the password and the database, in that order: the first rule broken is the answer. */
-function loginOf(ctx: Ctx, fields: Fields): Login | Refusal {
+function namedLogin(ctx: Ctx, fields: Fields): Login | Refusal {
   const user = secretOf(ctx, 'user', fields.user);
   if (isRefusal(user)) {
     return user;
@@ -604,7 +626,7 @@ const failed = (refusal: Refusal): BridgedDbConnection => ({ ok: false, sentence
  * breaks. The rules, in order: the dialect and its settings (a URI's query is read raw and every key must be in the profile, once), the host, the port, the user, the
  * password, the database. `platform` is where the client runs; only `container` changes a rule. The sentence names the entry and, for a setting, a key from the lists of `bridgedDbSentences.ts`; it holds no value of the connection.
  */
-export function bridgedDbConnection(dbType: DbType, stored: string, entityName: string, platform?: DbPlatform): BridgedDbConnection {
+export function bridgedDbConnection(dbType: DbEngine, stored: string, entityName: string, platform?: DbPlatform): BridgedDbConnection {
   const ctx: Ctx = { dbType, entity: entityName, client: clientNameOf(dbType), container: platform === 'container' };
   const draft = draftOf(ctx, stored);
   if (isRefusal(draft)) {
