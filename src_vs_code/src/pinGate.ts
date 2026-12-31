@@ -164,7 +164,7 @@ function typed(envelope: SecretEnvelope, gate: PinGate, pin: string, since: numb
   return cooling === undefined ? answered(envelope, gate, pin, since) : Promise.resolve({ kind: 'cooling', reason: cooling });
 }
 
-/** The key an authenticator released, tried — remembered and used only if nothing locked while the ceremony ran (#446). */
+/** The key an authenticator released, tried at once — but remembered, and the value handed out, only if nothing locked while the ceremony ran (#446). */
 async function released(envelope: SecretEnvelope, gate: PinGate, key: EntryKey, since: number): Promise<PinOpen> {
   const opened = await unlockReleased(envelope, gate.accountId, gate.entityId, key);
   if (opened === undefined) {

@@ -5,7 +5,8 @@ import { StoredSecret, carried, stored } from './storedSecret';
 /**
  * One value about to be WRITTEN into a protected entry, sealed under its PIN — or under the entry's own key, for an
  * entry with a fingerprint or a security key (#290). Whoever seals hands in what this window opened the entry with;
- * a value sealed under a key is committed through `entryHeader.asLive`, which checks that the key is still the entry's.
+ * a live value is then committed through `entryHeader.asLive`, which checks that this is still how the entry is
+ * protected; the background sealing of kept versions checks the same itself (`historyHeal`).
  *
  * <p>Extracted from `lockOne` so that every writer into a protected entry — Edit, a restore, a share
  * update, the history rewrite — seals exactly the way Protect does, in memory and BEFORE its raw

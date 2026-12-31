@@ -15,8 +15,8 @@ import { StoredSecret } from './storedSecret';
  * <p>LIVE values only. A kept version may carry the header the entry had before, or the one of the side a sync did
  * not take; it opens with the PIN it was sealed under and says nothing about the entry as it is now.</p>
  *
- * <p>Nothing repairs itself: there is no generation, no reminder and no mark, so there is also nothing that could
- * bring a removed authenticator back. Pure of `vscode`.</p>
+ * <p>Nothing repairs itself: there is no generation, no reminder and no mark. An authenticator that was removed comes
+ * back only with a whole side that wins a sync — somebody edited the entry elsewhere at the same time. Pure of `vscode`.</p>
  */
 
 /** A live slot that holds something: what is stored, and what `readSecret` says it is. */
@@ -92,7 +92,7 @@ export function decisionsOf(storage: StorageManager, accountId: string, entityId
   return storage.getNode(accountId, entityId)?.pinEpoch ?? 0;
 }
 
-/** Thrown under the lease when the key a value was sealed under is no longer the entry's. That value was not stored. */
+/** Thrown under the lease when what a value was sealed under is no longer how the entry is protected. That value was not stored. */
 export class EntryKeyOvertaken extends Error {
   constructor(name: string) {
     super(
@@ -105,32 +105,53 @@ export class EntryKeyOvertaken extends Error {
 
 /**
  * A sealed value in the form it may be stored in NOW. Runs under the storage's lease, right before the write, for
- * every writer. A value sealed under the PIN goes in as it is. One sealed under the entry's key goes in only while
- * that key is still the entry's, and takes the authenticators the entry has at this moment, so one that another
- * window added meanwhile is not lost. Otherwise the key is dropped from this window and nothing is stored: a window
- * that missed a *Remove* cannot write under the old key.
+ * every writer. One sealed under the entry's key goes in only while that key is still the entry's, and takes the
+ * authenticators the entry has at this moment, so one that another window added meanwhile is not lost. One sealed under
+ * the PIN goes in as it is, unless the entry got an authenticator meanwhile: beside it, a value without one would switch
+ * the new authenticator off. Otherwise what this window remembers is dropped and nothing is stored: a window that missed
+ * a *Remove* cannot write under the old key.
  */
 export async function asLive(storage: StorageManager, accountId: string, entityId: string, by: Opener, sealed: StoredSecret): Promise<StoredSecret> {
-  if (typeof by === 'string') {
-    return sealed;
-  }
-  const header = await currentHeader(storage, accountId, entityId, by);
-  const lock = lockOf(readSecret(sealed));
-  // A value that ARRIVED sealed is stored as it came (`sealText`): another key's value takes no authenticators of this one.
-  return lock !== undefined && by.opens(lock.wrap) ? withKeyWraps(sealed, header.keyWraps) : sealed;
+  return withLiveHeader(sealed, by, await stillOpenedBy(storage, accountId, entityId, by));
 }
 
-/** The entry's header now, or the refusal. With nothing sealed left, the count of protection decisions has to be the same. */
-export async function currentHeader(storage: StorageManager, accountId: string, entityId: string, key: EntryKey): Promise<EntryHeader> {
-  const header = await headerIfCurrent(storage, accountId, entityId, key);
-  if (header === undefined) {
+/** {@link asLive} for a writer of many values, which asks {@link stillOpenedBy} once in the same lease. */
+export function withLiveHeader(sealed: StoredSecret, by: Opener, header: EntryHeader | undefined): StoredSecret {
+  // A value that ARRIVED sealed is stored as it came (`sealText`): another key's value takes no authenticators of this one.
+  return typeof by === 'object' && isUnder(by, sealed) ? withKeyWraps(sealed, header?.keyWraps) : sealed;
+}
+
+function isUnder(key: EntryKey, sealed: StoredSecret): boolean {
+  const lock = lockOf(readSecret(sealed));
+  return lock !== undefined && key.opens(lock.wrap);
+}
+
+/** The entry's header now, for a value sealed under its key; nothing for one under its PIN. Throws when either is overtaken. */
+export async function stillOpenedBy(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<EntryHeader | undefined> {
+  const standing = await standingOf(storage, accountId, entityId, by);
+  if (standing === undefined) {
     forgetPin(accountId, entityId);
     throw new EntryKeyOvertaken(storage.getNode(accountId, entityId)?.name ?? entityId);
   }
-  return header;
+  return standing.header;
 }
 
-/** The entry's header while `key` is its key; nothing once it is not. */
+/** Nothing when the entry is not protected any more in the way `by` opened it. */
+async function standingOf(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<{ readonly header?: EntryHeader } | undefined> {
+  if (typeof by === 'object') {
+    const header = await headerIfCurrent(storage, accountId, entityId, by);
+    return header === undefined ? undefined : { header };
+  }
+  return (await enrolledHeader(storage, accountId, entityId)) === undefined ? {} : undefined;
+}
+
+/** The header of an entry that is opened by its key: one for all sealed values, and with an authenticator. */
+async function enrolledHeader(storage: StorageManager, accountId: string, entityId: string): Promise<EntryHeader | undefined> {
+  const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));
+  return header?.keyWraps === undefined ? undefined : header;
+}
+
+/** The entry's header while `key` is its key; nothing once it is not. With nothing sealed left, the count of protection decisions has to be the same. */
 export async function headerIfCurrent(storage: StorageManager, accountId: string, entityId: string, key: EntryKey): Promise<EntryHeader | undefined> {
   const live = headerAmong(await liveValues(storage, accountId, entityId));
   const header = live.kind === 'none' ? headerWhileEmpty(storage, accountId, entityId, key) : oneHeader(live);
@@ -155,6 +176,13 @@ export async function dropStaleKey(storage: StorageManager, accountId: string, e
   }
 }
 
+/** What this window opened the entry with, as far as that is still good — for a writer that comes through no door of its own. */
+export async function openerNow(storage: StorageManager, accountId: string, entityId: string): Promise<Opener | undefined> {
+  await dropStaleKey(storage, accountId, entityId);
+  await keepKeyNotPin(storage, accountId, entityId);
+  return grantedOpener(accountId, entityId);
+}
+
 /**
  * After a door: an entry with an authenticator is remembered by its KEY and not by the PIN that opened it. Any other
  * entry, one with mixed headers too, stays remembered by the PIN, which is what opens all of it.
@@ -165,8 +193,8 @@ export async function keepKeyNotPin(storage: StorageManager, accountId: string, 
     return;
   }
   const decisions = decisionsOf(storage, accountId, entityId); // before the values: an older count can only refuse, never allow
-  const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));
-  if (header?.keyWraps !== undefined) {
+  const header = await enrolledHeader(storage, accountId, entityId);
+  if (header !== undefined) {
     await entryKeyByPin(header, accountId, pin).then(
       (key) => exchangePin(accountId, entityId, pin, new EntryKey(key, header, decisions)),
       () => undefined, // not this header's PIN after all: the PIN stays, and the next door settles it

@@ -18,7 +18,7 @@ import { loadEachWithVscode } from './vscodeStub';
 
 export const ENTRY = 'e1';
 export const AT = { accountId: ACCOUNT, entityId: ENTRY, entryName: 'prod-db' };
-/** Long and odd on purpose: `everywhere` looks for it in everything that was ever written. */
+/** Long and odd on purpose: the PIN test looks for it in everything that was ever written. */
 export const PIN = 'pin-7351-swordfish';
 
 /** What is on the computer at one moment. */

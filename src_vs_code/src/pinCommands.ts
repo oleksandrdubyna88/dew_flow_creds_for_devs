@@ -187,7 +187,7 @@ function removeIfTyped(node: TreeNode, pin: string | undefined, deps: PinCommand
 }
 
 /**
- * The run, the mark, the grant — in that order, and the mark only after the values it describes.
+ * The run, which also takes the mark off, and then the grant.
  * `keepDamaged` is the person's answer to the damaged-value question below.
  */
 async function removeOne(node: TreeNode, pin: string, deps: PinCommandDeps, keepDamaged = false): Promise<void> {
@@ -195,7 +195,6 @@ async function removeOne(node: TreeNode, pin: string, deps: PinCommandDeps, keep
   if (result === undefined) {
     return;
   }
-  await markProtection(node, false, deps);
   forgetPin(deps.accountId, node.id);
   const waiting = await releaseWaiting(node, deps);
   deps.refresh();

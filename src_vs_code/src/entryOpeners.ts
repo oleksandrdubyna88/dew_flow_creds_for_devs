@@ -1,5 +1,5 @@
-import { Authenticator, EntryHeader, EntryKey, authenticatorsOf, entryKeyByPin, newEntryKey, openEntryKeyWrap, withAuthenticator, wrapEntryKey } from './entryKey';
-import { EntryAsRead, LiveValue, decisionsOf, entryAsRead, headerAmong, headersOf, ifUnchanged, liveValues, oneHeader } from './entryHeader';
+import { Authenticator, EntryHeader, EntryKey, Opener, authenticatorsOf, entryKeyByPin, newEntryKey, openEntryKeyWrap, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
+import { EntryAsRead, LiveValue, decisionsOf, entryAsRead, headerAmong, headersOf, ifUnchanged, liveValues, oneHeader, openerNow } from './entryHeader';
 import type { SecretSlot } from './entitySlots';
 import type { KeyWrap } from './keyWrap';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
@@ -56,25 +56,35 @@ export async function releasedKey(storage: StorageManager, accountId: string, en
   return header === undefined || key === undefined ? undefined : new EntryKey(key, header, decisions);
 }
 
-/**
- * A PIN the person typed for this command, which opened every sealed value of the entry. Only {@link checkTypedPin}
- * makes one, so a remembered PIN or a released key can never stand in for it. It lives as long as the command.
- */
-export class TypedPin {
-  private readonly checked = true;
-
-  /** Not for callers: `checkTypedPin` is the only maker. */
+class CheckedPin {
   constructor(
     readonly at: EntryAt,
     readonly pin: string,
     /** The session's lock count when it was typed: a lock or a sign-out during the ceremony ends the command (#446). */
-    readonly since: number,
+    private readonly since: number,
+    /** The entry's count of protection decisions then: a *Remove* in another window during the ceremony ends it too. */
+    private readonly decisions: number,
   ) {}
 
-  /** Whether nothing locked or signed out since. */
-  stands(): boolean {
-    return this.checked && pinEpoch() === this.since;
+  /** Why the command must not go on, or nothing. */
+  ended(storage: StorageManager): Refused | undefined {
+    const same = decisionsOf(storage, this.at.accountId, this.at.entityId) === this.decisions;
+    return interruptedSince(this.since, this.at) ?? (same ? undefined : decidedElsewhere(this.at));
   }
+}
+
+/**
+ * A PIN which opened every sealed value of the entry. Only its type leaves this module, so {@link checkTypedPin} is the
+ * one place that makes one; the caller hands that the PIN typed for this very command, never one it remembers.
+ */
+export type TypedPin = CheckedPin;
+
+function interruptedSince(since: number, at: EntryAt): Refused | undefined {
+  return pinEpoch() === since ? undefined : { kind: 'interrupted', reason: interruptedReason(at.entryName) };
+}
+
+function decidedElsewhere(at: EntryAt): Refused {
+  return { kind: 'refused', reason: `The protection of "${at.entryName}" was changed in another window meanwhile. Nothing has been changed here — try again.` };
 }
 
 /** Why nothing was done. Every kind has the sentence to say. */
@@ -85,9 +95,16 @@ export interface Refused {
 
 /** The typed PIN, tried as the guess it is (`since`: `pinEpoch()` from before its box) — and on every sealed value: an entry under two PINs, or with a damaged value, is refused by name. */
 export async function checkTypedPin(storage: StorageManager, at: EntryAt, pin: string, since: number): Promise<{ readonly kind: 'checked'; readonly typed: TypedPin } | Refused> {
+  const decisions = decisionsOf(storage, at.accountId, at.entityId); // before the values: an older count can only refuse
   const live = await liveValues(storage, at.accountId, at.entityId);
-  const opened = (await refusedAtOnce(live, at, pin)) ?? (await openedAll(live, at, pin));
-  return 'kind' in opened ? opened : { kind: 'checked', typed: new TypedPin(at, pin, since) };
+  const refused = interruptedSince(since, at) ?? (await refusedAtOnce(live, at, pin)) ?? (await notOpenedWhole(live, at, pin, since));
+  return refused ?? { kind: 'checked', typed: new CheckedPin(at, pin, since, decisions) };
+}
+
+/** Every value tried — and the lock asked for again after it, so nobody is sent to a ceremony whose result would be refused. */
+async function notOpenedWhole(live: readonly LiveValue[], at: EntryAt, pin: string, since: number): Promise<Refused | undefined> {
+  const opened = await openedAll(live, at, pin);
+  return 'kind' in opened ? opened : interruptedSince(since, at);
 }
 
 /** Before the PIN is tried on every value: the wait, an entry it cannot work on, and the guess itself. */
@@ -124,24 +141,34 @@ interface Opened extends LiveValue {
 }
 
 async function openedAll(live: readonly LiveValue[], at: EntryAt, pin: string): Promise<readonly Opened[] | Refused> {
-  const opened = await Promise.all(live.map((one) => openedOne(one, at, pin)));
+  const by = await openerOfAll(live, at, pin);
+  const opened = await Promise.all(live.map((one) => openedOne(one, at, by)));
+  if (typeof by === 'object') {
+    by.forget();
+  }
   const closed = live.filter((_one, i) => opened[i] === undefined).map(({ slot }) => slot.label);
   return closed.length === 0
     ? opened.flatMap((one) => (one === undefined ? [] : [one]))
     : { kind: 'refused', reason: `This PIN does not open every value of "${at.entryName}": ${closed.join(', ')} went under another PIN. Nothing has been changed.` };
 }
 
-async function openedOne(one: LiveValue, at: EntryAt, pin: string): Promise<Opened | undefined> {
-  const value = await textOf(one.read, at, pin);
+/** Values that share one header are opened by its key, so the PIN goes through scrypt once and not once per value. */
+async function openerOfAll(live: readonly LiveValue[], at: EntryAt, pin: string): Promise<Opener> {
+  const header = oneHeader(headerAmong(live));
+  return header === undefined ? pin : entryKeyByPin(header, at.accountId, pin).then((key) => new EntryKey(key, header, 0), () => pin);
+}
+
+async function openedOne(one: LiveValue, at: EntryAt, by: Opener): Promise<Opened | undefined> {
+  const value = await textOf(one.read, at, by);
   return value === undefined ? undefined : { ...one, value, woven: 'woven' in one.read && one.read.woven };
 }
 
-/** A value in the clear as it is, a sealed one with the PIN; nothing for one that does not open. */
-async function textOf(read: SecretRead, at: EntryAt, pin: string): Promise<string | undefined> {
+/** A value in the clear as it is, a sealed one opened; nothing for one that does not open. */
+async function textOf(read: SecretRead, at: EntryAt, by: Opener): Promise<string | undefined> {
   if (read.kind === 'value') {
     return read.value;
   }
-  return read.kind === 'locked' ? retryGranted(read.envelope, at.accountId, at.entityId, pin) : undefined;
+  return read.kind === 'locked' ? retryGranted(read.envelope, at.accountId, at.entityId, by) : undefined;
 }
 
 /** Done; `dropped` names the authenticators the entry had and has no longer, for the person to add again. */
@@ -163,24 +190,32 @@ export interface Released extends Authenticator {
  * more; the same credential replaces its own item. Any other entry gets a NEW key: a key found in only a part of the
  * entry could be the one of an authenticator that was removed.
  */
-export function addAuthenticator(storage: StorageManager, typed: TypedPin, released: Released, now: number = Date.now()): Promise<HeaderChange> {
-  return changed(storage, typed, (opened) => withOneMore(opened, typed, released, now), async (values) => {
+export async function addAuthenticator(storage: StorageManager, typed: TypedPin, released: Released, now: number = Date.now()): Promise<HeaderChange> {
+  const { accountId, entityId } = typed.at;
+  const outcome = await changed(storage, typed, (opened) => withOneMore(opened, typed, released, now), async (values) => {
+    // Stamped as changed, so it syncs — first, or a crash after the last value would leave a change no other computer
+    // hears of. No decision about the PIN.
+    await storage.updateNodeFields(accountId, entityId, {});
     await storeEach(storage, typed.at, values); // the password last, as the slot table orders them
-    await storage.updateNodeFields(typed.at.accountId, typed.at.entityId, {}); // stamped as changed, so it syncs; no decision about the PIN
   });
+  if (outcome.kind === 'done') {
+    await openerNow(storage, accountId, entityId); // this window may have had the entry open by its PIN, or by a key it no longer has
+  }
+  return outcome;
 }
 
 /**
- * Take every authenticator away: a NEW key under the PIN alone. The password goes first, so a crash leaves the least
- * important value behind; the kept versions lose what an older version may have left in them; and it counts as a
- * decision about the entry's protection. Another authenticator cannot be put under the new key without its own touch.
+ * Take every authenticator away: a NEW key under the PIN alone. It counts as a decision about the entry's protection,
+ * written before the first value: a crash right after it has changed nothing yet, and one after the last value cannot
+ * leave the old key good for an entry that is emptied later. Then the kept versions lose what an older version may have
+ * left in them, and then come the values, the password first, so a crash leaves the least important one behind. Another authenticator cannot be put under the new key without its own touch.
  */
 export async function removeAuthenticators(storage: StorageManager, typed: TypedPin, now: number = Date.now()): Promise<HeaderChange> {
   const { accountId, entityId } = typed.at;
   const outcome = await changed(storage, typed, (opened) => underNewKey(opened, typed, undefined, now), async (values) => {
-    await storeEach(storage, typed.at, [...values].reverse());
-    await storage.replaceHistory(accountId, entityId, (kept) => kept);
     await storage.updateNodeFields(accountId, entityId, protectionDecision(true));
+    await storage.replaceHistory(accountId, entityId, (kept) => kept);
+    await storeEach(storage, typed.at, [...values].reverse());
   });
   if (outcome.kind === 'done') {
     forgetPin(accountId, entityId); // the key this window may hold opens nothing any more
@@ -200,7 +235,7 @@ async function changed(
 ): Promise<HeaderChange> {
   for (let turn = 0; turn < TURNS; turn += 1) {
     const before = await entryAsRead(storage, typed.at.accountId, typed.at.entityId);
-    const opened = await fitAndOpened(before, typed);
+    const opened = await fitAndOpened(storage, before, typed);
     if ('kind' in opened) {
       return opened;
     }
@@ -212,21 +247,18 @@ async function changed(
   return { kind: 'refused', reason: `"${typed.at.entryName}" is being changed in another window. Nothing has been changed here — try again.` };
 }
 
-async function fitAndOpened(before: EntryAsRead, typed: TypedPin): Promise<readonly Opened[] | Refused> {
-  return unfitFor(before.live, typed.at.entryName) ?? (await openedAll(before.live, typed.at, typed.pin));
+async function fitAndOpened(storage: StorageManager, before: EntryAsRead, typed: TypedPin): Promise<readonly Opened[] | Refused> {
+  return typed.ended(storage) ?? unfitFor(before.live, typed.at.entryName) ?? (await openedAll(before.live, typed.at, typed.pin));
 }
 
-/** Nothing when the entry is no longer what was read; `interrupted` when a lock or a sign-out came first. */
+/** Nothing when the entry is no longer what was read; the refusal when a lock, a sign-out or another window's decision came first. */
 async function writtenOnce(storage: StorageManager, typed: TypedPin, before: EntryAsRead, made: Prepared, write: (values: Prepared['values']) => Promise<void>): Promise<HeaderChange | undefined> {
-  let stopped = false;
+  let ended: Refused | undefined;
   const wrote = await ifUnchanged(storage, typed.at.accountId, typed.at.entityId, before, async () => {
-    stopped = !typed.stands();
-    await (stopped ? Promise.resolve() : write(made.values));
+    ended = typed.ended(storage);
+    await (ended === undefined ? write(made.values) : Promise.resolve());
   });
-  if (!wrote) {
-    return undefined;
-  }
-  return stopped ? { kind: 'interrupted', reason: interruptedReason(typed.at.entryName) } : { kind: 'done', dropped: made.dropped };
+  return wrote ? (ended ?? { kind: 'done', dropped: made.dropped }) : undefined;
 }
 
 async function storeEach(storage: StorageManager, at: EntryAt, values: Prepared['values']): Promise<void> {
@@ -243,7 +275,7 @@ async function withOneMore(opened: readonly Opened[], typed: TypedPin, released:
 /** The entry's key stays: the sealed values change nothing but their list of authenticators. A value found in the clear is sealed. */
 async function underSameKey(opened: readonly Opened[], header: EntryHeader, typed: TypedPin, released: Released, now: number): Promise<Prepared> {
   const raw = await entryKeyByPin(header, typed.at.accountId, typed.pin);
-  const next = withAuthenticator(header, wrapEntryKey(raw, typed.at.accountId, released, released.prfSecret, now));
+  const next = await zeroedIfItFails(raw, () => withAuthenticator(header, wrapEntryKey(raw, typed.at.accountId, released, released.prfSecret, now)));
   const values = await sealedUnder(opened, new EntryKey(raw, next, 0), (one) => (one.read.kind === 'locked' ? withKeyWraps(one.raw, next.keyWraps) : undefined));
   return { values, dropped: [] };
 }
@@ -251,7 +283,7 @@ async function underSameKey(opened: readonly Opened[], header: EntryHeader, type
 /** A new key for every value, held by the PIN — and by this one authenticator, when one is added. */
 async function underNewKey(opened: readonly Opened[], typed: TypedPin, released: Released | undefined, now: number): Promise<Prepared> {
   const { key, header } = await newEntryKey(typed.at.accountId, typed.pin, now);
-  const next = released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, typed.at.accountId, released, released.prfSecret, now));
+  const next = await zeroedIfItFails(key, () => (released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, typed.at.accountId, released, released.prfSecret, now))));
   return { values: await sealedUnder(opened, new EntryKey(key, next, 0), () => undefined), dropped: namesOf(opened, released?.credentialId) };
 }
 

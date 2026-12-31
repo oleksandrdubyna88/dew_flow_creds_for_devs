@@ -1,6 +1,7 @@
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
 import { EntryAsRead, LiveValue, asLive, entryAsRead, ifUnchanged } from './entryHeader';
 import type { Opener } from './entryKey';
+import { protectionDecision } from './syncPinRule';
 import { OpenedHistory, firstSealedKept, openHistory, rewriteHistory } from './historyPin';
 import type { Revision } from './revisionHistory';
 import { SiblingTry, attemptAcross, attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
@@ -130,8 +131,13 @@ async function sealIfStill(
     return read.kind;
   }
   const sealed = now === made.was ? made.sealed : await sealValue(now, accountId, by);
-  await slot.store(storage, accountId, entityId, await asLive(storage, accountId, entityId, by, sealed));
+  await slot.store(storage, accountId, entityId, await overClear(storage, accountId, entityId, by, sealed));
   return 'value';
+}
+
+/** Under a PIN the seal goes in whatever the entry got meanwhile, because until then the value stands in the CLEAR. */
+function overClear(storage: StorageManager, accountId: string, entityId: string, by: Opener, sealed: StoredSecret): Promise<StoredSecret> {
+  return typeof by === 'string' ? Promise.resolve(sealed) : asLive(storage, accountId, entityId, by, sealed);
 }
 
 /** A slot this run sealed is changed; any other that held something was skipped. */
@@ -184,6 +190,8 @@ export interface UnprotectResult extends PinRunResult {
  * (`entryHeader.ifUnchanged`, #290): a value another window saved meanwhile is not written over by the
  * older one opened here. Then everything is read and opened again — with a PIN that is no guess any more.</p>
  *
+ * <p>It ends with the decision itself, the mark taken off and counted (`protectionDecision`), so no caller writes it.</p>
+ *
  * <p>`by` is the PIN, or the entry's key an authenticator released. A key opens the live values and the kept
  * versions sealed under it; a version from before it stays sealed and is counted in `foreignKept`.</p>
  */
@@ -203,6 +211,9 @@ export async function unprotectEntity(
         await slot.store(storage, accountId, entityId, value);
       }
       await rewriteHistory(storage, accountId, entityId, kept.rewrite);
+      // The mark after the values it describes, and in the same lease: a window that still holds the entry's key sees
+      // the decision as soon as it can write (#290), and seals nothing into an entry that is open now.
+      await storage.updateNodeFields(accountId, entityId, protectionDecision(false));
     });
     if (wrote) {
       return { changed: live.opened.map(([slot]) => slot.label), skipped: [], damaged: live.damaged, foreignKept: kept.foreign };

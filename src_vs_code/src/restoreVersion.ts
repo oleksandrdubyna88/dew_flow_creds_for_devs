@@ -1,8 +1,8 @@
 import { NOTHING_OPENED } from './editPrefill';
 import { protectEntity, sealValue } from './entityPin';
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
-import { asLive, currentHeader } from './entryHeader';
-import type { Opener } from './entryKey';
+import { stillOpenedBy, withLiveHeader } from './entryHeader';
+import type { EntryHeader, Opener } from './entryKey';
 import { writerFor } from './entryWriter';
 import { Revision } from './revisionHistory';
 import { snapshotForRevision } from './revisionSnapshot';
@@ -110,8 +110,8 @@ async function planned(storage: StorageManager, accountId: string, entityId: str
 }
 
 /**
- * Whether the version holds a value in any slot the entry PIN covers — the same test `fateOf` writes
- * by. A restore into an entry protected while empty asks for the entry's first PIN only when it does.
+ * Whether the version holds a value in any slot the entry PIN covers — the same test
+ * `wantedValue` writes by. A restore into an entry protected while empty asks for the entry's first PIN only when it does.
  */
 export function holdsValue(version: Revision): boolean {
   return SECRET_SLOTS.some((slot) => !isEmptySecret(version.secrets[slot.revisionField]));
@@ -154,10 +154,10 @@ export async function restoreVersion(
 
 async function writeVersion(storage: StorageManager, accountId: string, entityId: string, version: Revision, wanted: Wanted, under: RestoreUnder): Promise<EntityMetadata> {
   const live = liveEntry(storage, accountId, entityId);
-  await refuseStaleKey(storage, accountId, entityId, sealsUnder(under));
+  const header = await headerNow(storage, accountId, entityId, sealsUnder(under)); // before anything is recorded
   const plan = await planned(storage, accountId, entityId, wanted);
   await storage.recordRevision(accountId, entityId, await snapshotForRevision(storage, accountId, live));
-  await (isPlainProof(under) ? writePlain(storage, accountId, entityId, plan, under) : writeSealed(storage, accountId, entityId, plan, under));
+  await (isPlainProof(under) ? writePlain(storage, accountId, entityId, plan, under) : writeSealed(storage, accountId, entityId, plan, (value) => withLiveHeader(value, under, header)));
   let details = restoredDetails(version, live.details);
   await storage.updateNodeFields(accountId, entityId, (node) => {
     details = restoredDetails(version, node.details ?? live.details);
@@ -169,17 +169,15 @@ async function writeVersion(storage: StorageManager, accountId: string, entityId
   return details;
 }
 
-/** A key the entry gave up meanwhile restores nothing, and records nothing. */
-async function refuseStaleKey(storage: StorageManager, accountId: string, entityId: string, by: Opener | undefined): Promise<void> {
-  if (typeof by === 'object') {
-    await currentHeader(storage, accountId, entityId, by);
-  }
+/** The header every value of this restore takes. An entry protected otherwise meanwhile gets nothing restored, and nothing recorded. */
+function headerNow(storage: StorageManager, accountId: string, entityId: string, by: Opener | undefined): Promise<EntryHeader | undefined> {
+  return by === undefined ? Promise.resolve(undefined) : stillOpenedBy(storage, accountId, entityId, by);
 }
 
 /** A protected entry: every value was sealed in memory by `wantedValues`, before the first write (R3). */
-async function writeSealed(storage: StorageManager, accountId: string, entityId: string, plan: RestorePlan, by: Opener): Promise<void> {
+async function writeSealed(storage: StorageManager, accountId: string, entityId: string, plan: RestorePlan, live: (value: StoredSecret) => StoredSecret): Promise<void> {
   for (const [slot, value] of plan.writes) {
-    await slot.store(storage, accountId, entityId, await asLive(storage, accountId, entityId, by, value));
+    await slot.store(storage, accountId, entityId, live(value));
   }
 }
 

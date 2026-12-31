@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { headerIfCurrent, headersOf, liveValues } from './entryHeader';
+import { headerAmong, headersOf, liveValues, oneHeader } from './entryHeader';
 import { EntryHeader, Opener, sameWrap } from './entryKey';
 import { Through, plainHistoryValues, protectHistory } from './historyPin';
 import { retryGranted } from './pinAttempts';
@@ -64,7 +64,10 @@ async function sealInBackground(storage: StorageManager, accountId: string, enti
 async function stillUnder(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<() => Promise<boolean>> {
   const headers = async (): Promise<readonly EntryHeader[]> => headersOf(await liveValues(storage, accountId, entityId));
   if (typeof by === 'object') {
-    return async () => (await headers()).length > 0 && (await headerIfCurrent(storage, accountId, entityId, by)) !== undefined;
+    return async () => {
+      const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));
+      return header !== undefined && by.opens(header.wrap);
+    };
   }
   const proven = await headerThePinOpens(storage, accountId, entityId, by);
   return async () => proven !== undefined && (await headers()).some(({ wrap }) => sameWrap(wrap, proven.wrap));

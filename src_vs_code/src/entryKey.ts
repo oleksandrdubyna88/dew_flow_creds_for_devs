@@ -58,8 +58,8 @@ export function wrapEntryKey(key: Buffer, accountId: string, authenticator: Auth
   const iv = crypto.randomBytes(IV_BYTES);
   const wrapping = wrappingKey(prfSecret, salt, accountId);
   const cipher = crypto.createCipheriv('aes-256-gcm', wrapping, iv, { authTagLength: TAG_BYTES });
+  wrapping.fill(0); // the cipher has its own copy of it now
   const data = Buffer.concat([cipher.update(key), cipher.final()]);
-  wrapping.fill(0);
   return {
     kind: KIND,
     id: authenticator.credentialId,
@@ -76,11 +76,15 @@ export function wrapEntryKey(key: Buffer, accountId: string, authenticator: Auth
 /** The entry key an authenticator's released secret opens, or nothing — another account's, a damaged item, another secret. */
 export function openEntryKeyWrap(item: KeyWrap, accountId: string, prfSecret: Buffer): Buffer | undefined {
   const wrapping = wrappingKey(prfSecret, Buffer.from(item.salt, 'base64'), accountId);
+  let key: Buffer | undefined;
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', wrapping, Buffer.from(item.iv, 'base64'), { authTagLength: TAG_BYTES });
     decipher.setAuthTag(Buffer.from(item.tag, 'base64')); // a tag of any other length throws
-    return Buffer.concat([decipher.update(Buffer.from(item.data, 'base64')), decipher.final()]);
+    key = decipher.update(Buffer.from(item.data, 'base64')); // GCM: all of it, and `final` only checks the tag — so no second copy
+    decipher.final();
+    return key;
   } catch {
+    key?.fill(0);
     return undefined;
   } finally {
     wrapping.fill(0);
@@ -165,12 +169,24 @@ export function entryKeyByPin(header: EntryHeader, accountId: string, pin: strin
 /** A NEW entry key under the PIN. The wrap is opened once before anything is sealed under it, so no value can rest on a bad one. */
 export async function newEntryKey(accountId: string, pin: string, now: number): Promise<{ readonly key: Buffer; readonly header: EntryHeader }> {
   const key = newMasterKey();
-  const header: EntryHeader = { wrap: await wrapWithPinAsync(key, accountId, pin, now) };
-  const back = await entryKeyByPin(header, accountId, pin);
-  const same = back.equals(key);
-  back.fill(0);
-  if (!same) {
-    throw new Error('The new entry key could not be read back; nothing was changed.');
+  return zeroedIfItFails(key, async () => {
+    const header: EntryHeader = { wrap: await wrapWithPinAsync(key, accountId, pin, now) };
+    const back = await entryKeyByPin(header, accountId, pin);
+    const same = back.equals(key);
+    back.fill(0);
+    if (!same) {
+      throw new Error('The new entry key could not be read back; nothing was changed.');
+    }
+    return { key, header };
+  });
+}
+
+/** Work that hands `key` on when it succeeds, and leaves no copy behind when it does not. */
+export async function zeroedIfItFails<T>(key: Buffer, work: () => T | Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    key.fill(0);
+    throw error;
   }
-  return { key, header };
 }
