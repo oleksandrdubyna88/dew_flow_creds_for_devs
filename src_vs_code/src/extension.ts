@@ -21,7 +21,8 @@ import { describeInstall } from './installWords';
 import { GoogleAuthProvider } from './googleAuthProvider';
 import { nasPathFor } from './nasPaths';
 import { diagnoseTeamFailure, teamFailureIsActionable } from './teamDiagnosis';
-import { SyncReadiness, syncReadiness } from './syncReadiness';
+import { SyncReadiness } from './syncReadiness';
+import { refreshReadinessOf } from './readinessRefresh';
 import { BackupScheduler } from './backupScheduler';
 import { purgeMaterializedKeys } from './keyInstaller';
 import { StorageManager } from './storageManager';
@@ -439,30 +440,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const backupWatch = vscodeBackupWatch(context, transports, provider.server);
 
   const refreshReadiness = async (): Promise<Map<string, SyncReadiness>> => {
-    const locked = vaultKeys.isLocked();
-    for (const account of storage.getAccounts()) {
-      await refreshOrgAccess(account);
-      await refreshOrgPolicy(orgPolicyHost, account);
-      const pin = await vaultKeys.storedPin(account);
-      provider.readiness.set(
-        account.accountId,
-        syncReadiness({
-          hasLocation: nasPathFor(account) !== undefined,
-          hasStoredPin: pin !== undefined && pin.length > 0,
-          // Registered keys live inside the vault envelope, which is a network read; the
-          // sync cycle records what it saw. Absent means "not seen yet", never "none".
-          hasSecurityKey: sync.hasSecurityKey(account.accountId),
-          isLocked: locked,
-        }),
-      );
-    }
-    // After the loop, not inside it: one interruption for however many deployments have something
-    // to say (backupWatch.ts). A failed policy read leaves an account out of the pairing entirely.
-    await checkBackups(backupWatch, policiedAccounts(storage.getAccounts(), provider.orgPolicy));
-    provider.refresh();
-    // The status bar answers the same question the readiness icons do, so it is repainted from
-    // the same place rather than from every caller that might have changed the lock.
-    statusBar.render(locked, storage.getAccounts().length, false);
+    await refreshReadinessOf<StoredAccount>({
+      accounts: () => storage.getAccounts(),
+      isLocked: () => vaultKeys.isLocked(),
+      localFacts: async (account) => ({
+        hasLocation: nasPathFor(account) !== undefined,
+        hasStoredPin: Boolean(await vaultKeys.storedPin(account)),
+        // Registered keys live inside the vault envelope, which is a network read; the
+        // sync cycle records what it saw. Absent means "not seen yet", never "none".
+        hasSecurityKey: sync.hasSecurityKey(account.accountId),
+      }),
+      row: (account, readiness) => void provider.readiness.set(account.accountId, readiness),
+      dropLocked: ({ accountId }) => void (provider.readiness.get(accountId)?.state === 'locked' && provider.readiness.delete(accountId)),
+      repaintRows: () => provider.refresh(),
+      bar: (locked) => statusBar.render(locked, storage.getAccounts().length, false),
+      askServers: async () => {
+        for (const account of storage.getAccounts()) {
+          await refreshOrgAccess(account);
+          await refreshOrgPolicy(orgPolicyHost, account);
+        }
+        // After the loop: one interruption for all deployments (backupWatch.ts). A failed policy read leaves an account out of the pairing.
+        await checkBackups(backupWatch, policiedAccounts(storage.getAccounts(), provider.orgPolicy));
+      },
+    });
     return provider.readiness;
   };
 

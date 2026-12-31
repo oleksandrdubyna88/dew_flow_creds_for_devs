@@ -91,8 +91,22 @@ export function wireSharedLock(wiring: LockWiring): { readonly started: Promise<
   const forgotten = storage.onDidChangeProfile((change) => forgetRemoved(blocked, change), failed);
   const look = setInterval(() => void vaultKeys.isLocked(), LOOK_EVERY_MS);
   let starting = true; // a window that starts while the vaults are open just starts open: nothing happened that a person must be told
-  const notices = [vaultKeys.onDidLock(sayLock), vaultKeys.onDidUnlock((origin) => sayUnlock(origin.followed && !starting))];
-  const started = blocked.load(storage.getAccounts().map((account) => account.accountId)).then(() => vaultKeys.start()).catch(failed).finally(() => (starting = false));
+  const notices = [
+    vaultKeys.onDidLock((origin) => {
+      log.info('lock', `the vaults are locked in this window; by: ${origin.by}`);
+      sayLock(origin);
+    }),
+    vaultKeys.onDidUnlock(({ followed }) => {
+      log.info('lock', `the vaults are open in this window; ${followed ? 'another window has them open' : 'unlocked here'}`);
+      sayUnlock(followed && !starting);
+    }),
+  ];
+  const started = blocked
+    .load(storage.getAccounts().map((account) => account.accountId))
+    .then(() => vaultKeys.start())
+    .then(() => log.info('lock', `this window starts ${vaultKeys.isLocked() ? 'locked' : 'open'}`))
+    .catch(failed)
+    .finally(() => (starting = false));
   return {
     started,
     dispose: () => {
