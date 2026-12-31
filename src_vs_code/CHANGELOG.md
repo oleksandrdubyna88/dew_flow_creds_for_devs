@@ -26,6 +26,13 @@ save in another window with a small delay, and a sync that replaces the vault in
 A stored value of one unusual damaged shape, for example a note with the text `{"v":1,"lock":null}`, made every sync of its account
 fail. It is now treated as damaged like any other: it is carried as it is, and all other entries sync.
 
+### Fixed — the browser page for a security key is stricter, and Cancel always ends it
+
+An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
+keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
+also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
+program opens the same page, the step ends and says so (also a reload, if your browser blocks cookies for the page). If you touch the key after the step has ended, the page tells you to start again from VS Code.
+
 ## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
 
 ### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
