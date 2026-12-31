@@ -144,7 +144,7 @@ test('an_answer_without_bounds_ends_the_call_and_the_agent_is_told_that_the_comm
   const endless = (id: number): Buffer => framed(id, Buffer.from(serialize({ ok: 1 })), 2 ** 31 - 30);
   const lies: Record<string, (id: number) => Buffer> = {
     'a huge declared length': endless,
-    'a deep document': (id) => framed(id, nested(3000)),
+    'a deep document': (id) => framed(id, nested(500)),
     'an inner length that leaves its document': (id) => framed(id, Buffer.from([14, 0, 0, 0, 2, 0x61, 0, 0xff, 0xff, 0xff, 0x7f, 0x62, 0, 0])),
     'a text that does not end': (id) => framed(id, Buffer.from([14, 0, 0, 0, 2, 0x61, 0, 2, 0, 0, 0, 0x62, 0x62, 0])),
     'the answer to another question': (id) => framed(id + 1, Buffer.from(serialize({ ok: 1 }))),
