@@ -71,39 +71,83 @@ public sealed class SessionStartFieldsTests
     {
         var greeted = Start($$"""{"program":"claude","sessionId":"{{Id}}","name":"n","resumeIfSaved":true,"greet":true}""");
 
-        UseTools.StartWithoutGreet(Refused(ShapeOf129), greeted)!.Select(p => p.Key).Should().Equal("program", "sessionId", "name", "resumeIfSaved");
-        UseTools.StartWithoutGreet(Refused(ShapeOf129), Start($$"""{"program":"claude","sessionId":"{{Id}}"}""")).Should().BeNull("no greet was sent");
-        UseTools.StartWithoutGreet(Refused(SessionRule.GrantNotAllowed), greeted).Should().BeNull("a refusal after the dialog is never asked again");
-        UseTools.StartWithoutGreet(Refused(SessionRule.StartBadShape), greeted).Should().BeNull("a window that knows greet refused something else");
-        UseTools.StartWithoutGreet(Refused(ShapeOf129, 500, "internal"), greeted).Should().BeNull("only the 400 of validate is before any dialog");
-        UseTools.StartWithoutGreet(Refused(ShapeOf129, 400, "denied"), greeted).Should().BeNull();
-        UseTools.StartWithoutGreet(new BrokerReply(200, ShapeOf129), greeted).Should().BeNull();
-        UseTools.StartWithoutGreet(null, greeted).Should().BeNull();
+        UseTools.StartForOlderWindow(Refused(ShapeOf129), greeted)!.Start.Select(p => p.Key).Should().Equal("program", "sessionId", "name", "resumeIfSaved");
+        UseTools.StartForOlderWindow(Refused(ShapeOf129), Start($$"""{"program":"claude","sessionId":"{{Id}}"}""")).Should().BeNull("no greet was sent");
+        UseTools.StartForOlderWindow(Refused(SessionRule.GrantNotAllowed), greeted).Should().BeNull("a refusal after the dialog is never asked again");
+        UseTools.StartForOlderWindow(Refused(SessionRule.StartBadShape), greeted).Should().BeNull("a window that knows greet refused something else");
+        UseTools.StartForOlderWindow(Refused(ShapeOf129, 500, "internal"), greeted).Should().BeNull("only the 400 of validate is before any dialog");
+        UseTools.StartForOlderWindow(Refused(ShapeOf129, 400, "denied"), greeted).Should().BeNull();
+        UseTools.StartForOlderWindow(new BrokerReply(200, ShapeOf129), greeted).Should().BeNull();
+        UseTools.StartForOlderWindow(null, greeted).Should().BeNull();
         greeted!.AsObject().ContainsKey("greet").Should().BeTrue("the caller's start is not changed");
     }
 
     [Fact]
     public void A_session_opened_without_the_greeting_says_so_and_a_refusal_stays_as_it_came()
     {
-        var opened = SessionRule.WithGreetSkipped("""{"opened":true,"session":"work"}""");
+        var opened = SessionRule.WithSkipped("""{"opened":true,"session":"work"}""", SessionRule.GreetSkippedKey, SessionRule.GreetSkipped);
 
         using var doc = JsonDocument.Parse(opened);
         doc.RootElement.GetProperty("session").GetString().Should().Be("work");
         doc.RootElement.GetProperty(SessionRule.GreetSkippedKey).GetString().Should().Be(SessionRule.GreetSkipped);
         const string refusal = """{"error":"x","hint":"y"}""";
-        SessionRule.WithGreetSkipped(refusal).Should().Be(refusal);
+        SessionRule.WithSkipped(refusal, SessionRule.GreetSkippedKey, SessionRule.GreetSkipped).Should().Be(refusal);
     }
 
-    [Fact]
-    public void Tools_list_advertises_greet_as_a_boolean_so_a_client_can_tell_this_build_takes_it()
+    [Theory]
+    [InlineData("greet")]
+    [InlineData("stayOpen")]
+    public void Tools_list_advertises_a_flag_as_a_boolean_so_a_client_can_tell_this_build_takes_it(string flag)
     {
         var tool = StartSchema.Declare("terminal", ModelContextProtocol.Server.McpServerTool.Create(
             (string id, JsonNode? start) => "",
             new ModelContextProtocol.Server.McpServerToolCreateOptions { Name = "creds_open_terminal" }));
 
-        var greet = tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("start").GetProperty("properties").GetProperty("greet");
+        var declared = tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("start").GetProperty("properties").GetProperty(flag);
 
-        greet.GetProperty("type").GetString().Should().Be("boolean");
-        SessionRule.StartBadShape.Should().Be("start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved and greet only.");
+        declared.GetProperty("type").GetString().Should().Be("boolean");
+        SessionRule.StartBadShape.Should().Be("start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved, greet and stayOpen only.");
+    }
+
+    // ---- stayOpen: a known conversation is continued and never replaced (#568) ------------------------------------------------------------
+
+    [Fact]
+    public void Stay_open_is_a_flag_only_needs_resume_and_is_sent_only_when_true()
+    {
+        foreach (var wrong in new[] { "\"true\"", "\"; id\"", "1", "null", "[true]" })
+        {
+            SessionRule.Refusal("work", null, Start($$"""{"program":"claude","resume":"{{Id}}","stayOpen":{{wrong}}}""")).Should().Be("start.stayOpen must be true or false.", wrong);
+        }
+
+        const string needsResume = "start.stayOpen needs start.resume.";
+        SessionRule.Refusal("work", null, Start("""{"program":"claude","stayOpen":true}""")).Should().Be(needsResume);
+        SessionRule.Refusal("work", null, Start($$"""{"program":"claude","sessionId":"{{Id}}","resumeIfSaved":true,"stayOpen":true}""")).Should().Be(needsResume);
+        SessionRule.Refusal("work", null, Start($$"""{"program":"claude","resume":"{{Id}}","sessionId":"{{Id}}","stayOpen":true}""")).Should().Be(SessionRule.StartBothIds);
+
+        var kept = Start($$"""{"program":"claude","resume":"{{Id}}","stayOpen":true}""");
+        SessionRule.Refusal("work", null, kept).Should().BeNull();
+        SessionRule.Normalised(kept)!.Select(p => p.Key).Should().Equal("program", "resume", "stayOpen");
+        var off = Start($$"""{"program":"claude","sessionId":"{{Id}}","stayOpen":false}""");
+        SessionRule.Refusal("work", null, off).Should().BeNull("false asks for nothing, also without resume");
+        SessionRule.Normalised(off)!.Select(p => p.Key).Should().Equal("program", "sessionId");
+    }
+
+    [Theory]
+    [InlineData("start must be an object with the fields program, resume and folder only.")]
+    [InlineData(ShapeOf129)]
+    [InlineData("start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved and greet only.")]
+    public void An_older_window_is_asked_again_without_stay_open_and_that_call_can_only_resume(string shape)
+    {
+        var kept = Start($$"""{"program":"claude","resume":"{{Id}}","name":"n","stayOpen":true}""");
+
+        var again = UseTools.StartForOlderWindow(Refused(shape), kept)!;
+
+        again.Start.Select(p => p.Key).Should().Equal("program", "resume", "name");
+        using var doc = JsonDocument.Parse(again.Say("""{"opened":true,"session":"work"}"""));
+        doc.RootElement.GetProperty("stayOpenSkipped").GetString().Should().Be(SessionRule.StayOpenSkipped);
+        UseTools.StartForOlderWindow(Refused(shape, 500, "internal"), kept).Should().BeNull("only the 400 of validate is before any dialog");
+        UseTools.StartForOlderWindow(Refused(SessionRule.GrantNotAllowed), kept).Should().BeNull();
+        UseTools.StartForOlderWindow(Refused(SessionRule.StartBadShape), kept).Should().BeNull("a window that knows stayOpen refused something else");
+        UseTools.StartForOlderWindow(Refused(shape), Start($$"""{"program":"claude","resume":"{{Id}}"}""")).Should().BeNull("no stayOpen was sent");
     }
 }

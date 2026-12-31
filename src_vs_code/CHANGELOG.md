@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — an agent can continue a Claude Code conversation without the risk of a new, empty one (#568)
+
+`start` of `creds_open_terminal` takes `stayOpen: true` together with `resume`. When Claude Code does not end normally, for example because it
+does not find the conversation, the terminal now says so under Claude Code's own message, and a shell stays open in the same folder. No new
+conversation is started. A normal end closes the session as before, and calls without `stayOpen` work as before. The approval text names the
+shell that stays open. It needs this version of the extension and a `creds-mcp` that knows the field.
+
 ### Fixed — a sync looks again before it replaces the vault, so it does not undo what you saved meanwhile (#578)
 
 A sync read your vault, combined it with the copy from the other computers, and then replaced everything with the result. If you saved,
