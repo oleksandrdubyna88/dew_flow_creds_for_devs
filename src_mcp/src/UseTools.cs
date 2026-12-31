@@ -134,8 +134,9 @@ internal static class UseTools
             The person's approval shows what will start. To end a session, use creds_end_session.
 
             `keepFocus: true` (optional, with or without `session`) opens the terminal and leaves the keyboard focus where it is: use it
-            when nobody is waiting for the tab, for example when you attach sessions again. The tab opens in the terminal panel, behind the
-            terminal that is in front there, and a tab that is open already is not brought to the front. The answer then has `keepFocus: true`. A window
+            when nobody is waiting for the tab, for example when you attach sessions again. No tab is brought to the front: a new
+            one opens in the background of the terminal panel, a reused one stays where it is. A call without `session` for an entry with a
+            password replaces that entry's earlier tab, as always, even when the person types in it. The answer then has `keepFocus: true`. A window
             older than the field opens the terminal and gives it the focus; the answer then has no `keepFocus` and adds `keepFocusSkipped`, a
             sentence that says so. The person's approval, when the entry asks for one, is a dialog and still takes the focus.
 

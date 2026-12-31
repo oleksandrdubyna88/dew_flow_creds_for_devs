@@ -64,8 +64,6 @@ export interface World {
   sshTerminals: { keyPath: string | undefined; options: unknown; platform?: string; prefix?: string; title?: string; place?: { title: string; accountId: string; color?: string } }[];
   created: Terminal[];
   existing: Terminal[];
-  /** What the window says had the focus last; a test sets it. */
-  activeTerminal?: Terminal;
   warnings: string[];
   /** The button labels each warning offered, in order. */
   offered: string[][];
@@ -289,9 +287,6 @@ function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): 
     TerminalLocation: { Panel: 'panel', Editor: 'editor' },
     window: {
       terminals: w.existing,
-      get activeTerminal(): Terminal | undefined {
-        return w.activeTerminal;
-      },
       createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string }; shellPath?: string; shellArgs?: readonly string[]; location?: unknown }): Terminal => {
         throwsAt(parts, 'createTerminal');
         const t: Terminal = { name: o.name, env: o.env, sent: [], disposed: false, ...('color' in o ? { color: o.color } : {}), ...('location' in o ? { location: o.location } : {}) };

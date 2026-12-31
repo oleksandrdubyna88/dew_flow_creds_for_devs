@@ -2,7 +2,7 @@ import * as os from 'node:os';
 import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
 import { DepColorKey } from './depColors';
-import { keepFocusOption, showLiveTerminal, showNewTerminal } from './terminalFocus';
+import { keepFocusOption, showUnlessKept } from './terminalFocus';
 import { folderColorOption } from './terminalColor';
 import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, sshTargetKey, whyNoLine } from './sshCommand';
 import { SessionRequest, sessionRemoteCommand } from './sshSessionCommand';
@@ -59,7 +59,7 @@ export function openSshTerminal(
   );
   // A reused terminal gets NO line: `openKeyTerminal` (sshConnect.ts) forgets the key file of such a call at once.
   if (existing) {
-    showLiveTerminal(existing, place.keepFocus);
+    showUnlessKept(existing, place.keepFocus);
     return existing;
   }
 
@@ -68,7 +68,7 @@ export function openSshTerminal(
   const terminal = vscode.window.createTerminal({ name: place.title, shellPath: composedShellPath(), ...folderColorOption(place.color), ...keepFocusOption(place.keepFocus) });
   claimSshTerminal(terminal, place.accountId, entity.id, undefined, target);
   watchComposedStart(terminal);
-  showNewTerminal(terminal, place.keepFocus);
+  showUnlessKept(terminal, place.keepFocus);
   terminal.sendText(`${prefix}${command}`, true);
   return terminal;
 }
@@ -128,7 +128,7 @@ export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSession
   const { session } = parts.request;
   const existing = liveSessionTerminal(entity, place, session);
   if (existing) {
-    showLiveTerminal(existing, place.keepFocus);
+    showUnlessKept(existing, place.keepFocus);
     return { terminal: existing, reused: true };
   }
   const terminal = vscode.window.createTerminal({
@@ -144,6 +144,6 @@ export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSession
     ...keepFocusOption(place.keepFocus),
   });
   claimSshTerminal(terminal, place.accountId, entity.id, session, targetOf(entity));
-  showNewTerminal(terminal, place.keepFocus);
+  showUnlessKept(terminal, place.keepFocus);
   return { terminal, reused: false };
 }

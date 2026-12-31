@@ -6,7 +6,7 @@ import { entryTerminalKeyOf, sshSessionLabel, sshTerminalTitle } from './termina
 import { requestGone, untilGone } from './requestLife';
 import { SessionRequest, sessionEndedSentence } from './sshSessionCommand';
 import { withAcceptNew } from './sshCommand';
-import { keepFocusOption, showNewTerminal } from './terminalFocus';
+import { keepFocusOption, showUnlessKept } from './terminalFocus';
 import { composedShellPath } from './pinnedTerminal';
 import { watchComposedStart } from './composedStartWatch';
 import { DiagnosticWriter } from './diagnosticWriter';
@@ -280,7 +280,7 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
   claimSshTerminal(passTerminal, place.accountId, ready.entity.id);
   // The Retry is the person's own click, so that tab takes the keyboard whatever the first call asked.
   watchComposedStart(passTerminal, () => { openPasswordTerminal(ready, { ...place, keepFocus: undefined }); });
-  showNewTerminal(passTerminal, place.keepFocus);
+  showUnlessKept(passTerminal, place.keepFocus);
   passTerminal.sendText(withAcceptNew(command, ready.acceptNew), true);
   return true;
 }

@@ -163,7 +163,7 @@ test('a pinned host key reaches the argv as the strict check and the pin file', 
 
 // ---- keepFocus (#556): the agent's call that must not take the keyboard ---------------------------------------------------------------------
 
-test('a call with keepFocus never moves the front of the terminals: in the panel, shown without the focus only when it is alone, and a live tab stays put', async () => {
+test('a call with keepFocus brings no tab to the front: a new one is made in the panel and not shown, a live one is not shown, and any other call shows it as before', async () => {
   const typed = { session: undefined, onSessionTerminal: undefined };
   const roads: [string, Partial<Parts>, Partial<ConnectOptions>, boolean][] = [
     ['a session', {}, {}, true],
@@ -176,14 +176,13 @@ test('a call with keepFocus never moves the front of the terminals: in the panel
       w.mod.connectEntity(ACCOUNT_ID, entity({ id }), connectWith([], { ...call, ...extra }));
 
     await connect({ keepFocus: true });
-    w.activeTerminal = { name: 'where the person types', sent: [], disposed: false };
-    await connect({ keepFocus: true }, 'e2');
     await connect({ keepFocus: true });
     await connect({});
+    await connect({}, 'e2');
 
     const shows = w.created.map((t) => [t.location, showsOf.get(t) ?? []]);
-    const alone = [PANEL, [[true]]];
-    const behind = [PANEL, []];
-    assert.deepEqual(shows, reused ? [[PANEL, [[true], []]], behind] : [alone, behind, behind, [undefined, [[]]]], road);
+    const quiet = [PANEL, []];
+    const plain = [undefined, [[]]];
+    assert.deepEqual(shows, reused ? [[PANEL, [[]]], plain] : [quiet, quiet, plain, plain], road);
   }
 });

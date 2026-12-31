@@ -29,7 +29,7 @@ import { E3_INHERITED_DROP, envWithout, hasAgentSocket, sshSpawnLaunch } from '.
 import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
-import { KeepFocus, focusOf, keepFocusRefusal } from './terminalFocus';
+import { KeepFocus, focusOf, keepFocusRefusal } from './keepFocus';
 import { SESSION_GREETING, SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
 import { END_SESSION_TIMEOUT_MS, endSessionAnswer, endSessionCommand, endSessionNameOf, endSessionSummary } from './sshEndSession';
 import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
