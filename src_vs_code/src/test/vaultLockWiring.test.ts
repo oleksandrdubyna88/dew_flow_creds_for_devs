@@ -7,6 +7,7 @@ import { loadWithVscode } from './vscodeStub';
 /** What a person reads when another window locked or unlocked (#464): in every window that follows, also one in the background. */
 test('a window says that it followed another one, and says nothing about its own start and its own person', async () => {
   const said: string[] = [];
+  const logged: string[] = [];
   const nothing = { dispose: (): void => undefined };
   const { wireSharedLock } = loadWithVscode<typeof import('../vaultLockWiring')>('../vaultLockWiring', {
     window: { state: { focused: false }, showInformationMessage: (text: string) => void said.push(text) },
@@ -27,7 +28,7 @@ test('a window says that it followed another one, and says nothing about its own
     vaultKeys,
     blocked: { load: async () => undefined },
     storage: { getAccounts: () => [], onDidChangeProfile: () => () => undefined },
-    log: { info: () => undefined, warn: () => undefined },
+    log: { info: (_source: string, line: string) => void logged.push(line), warn: () => undefined },
   } as never);
   try {
     await wired.started;
@@ -38,6 +39,15 @@ test('a window says that it followed another one, and says nothing about its own
     locked({ by: 'here' } as LockOrigin);
     unlocked({ followed: false });
     assert.equal(said.length, 2);
+    // The log is what tells, after the event, which window was open and why.
+    assert.deepEqual(logged, [
+      'the vaults are open in this window; another window has them open',
+      'this window starts open',
+      'the vaults are locked in this window; by: elsewhere',
+      'the vaults are open in this window; another window has them open',
+      'the vaults are locked in this window; by: here',
+      'the vaults are open in this window; unlocked here',
+    ]);
   } finally {
     wired.dispose();
   }
