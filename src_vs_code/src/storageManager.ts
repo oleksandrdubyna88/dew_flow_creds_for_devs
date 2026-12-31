@@ -795,7 +795,7 @@ export class StorageManager implements vscode.Disposable {
 
   // ---------- the corporate-recovery share this officer holds ----------
 
-  /** The corporate-recovery share this officer holds of the published set-up — see `escrowShareStore.ts`. */
+  /** The corporate-recovery share of the named set-up, or the one accepted last when the server names none — see `escrowShareStore.ts`. */
   getOrgEscrowShare(accountId: string, setupId: string | undefined): Promise<EscrowShareWrap | undefined> {
     return readOrgEscrowShare(this.secrets, accountId, setupId);
   }

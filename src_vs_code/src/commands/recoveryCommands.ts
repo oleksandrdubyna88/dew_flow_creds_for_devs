@@ -414,8 +414,8 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
     const share = await storage.getOrgEscrowShare(account.accountId, config.setupId);
     if (share === undefined) {
       void vscode.window.showErrorMessage(
-        'This machine holds no recovery share, so it cannot say what shape the split has — '
-          + 'accept your own share first.',
+        'This machine holds no share of the current recovery key, so it cannot say what shape the split has. '
+          + 'Finish from the machine where you accepted that share, or accept your invite here first.',
       );
       return;
     }

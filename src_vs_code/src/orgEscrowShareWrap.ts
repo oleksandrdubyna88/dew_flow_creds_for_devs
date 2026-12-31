@@ -128,7 +128,7 @@ export function isEscrowShareWrap(value: unknown): value is EscrowShareWrap {
 /**
  * Whether this stored share is still worth anything: it must belong to the ceremony whose key the server currently publishes.
  *
- * <p>A share from a superseded ceremony reconstructs a key nothing is sealed to any more, and is only a way to waste a quorum's time. The
+ * <p>A share from another ceremony does not rebuild the published key, and offered as if it did it only wastes a quorum's time. The
  * server names its set-up. One that is older than that field, or has published nothing, leaves only the fingerprint, which a share carries from the moment it was
  * accepted, before its own key was published: it answers for a key published before, and never better than that.</p>
  */
