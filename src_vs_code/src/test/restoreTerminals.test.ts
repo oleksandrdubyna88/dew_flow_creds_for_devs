@@ -330,3 +330,41 @@ test('the order of opening is kept across accounts', () => {
   const [a1, b, a2, a3] = [['A', '1'], ['B', '1'], ['A', '2'], ['A', '3']].map(([account, entry]) => ({ account, entry }));
   assert.deepEqual(accountRuns([a1, b, a2, a3]), [[a1], [b], [a2, a3]]);
 });
+
+test('an entry that got another dependency while the first one ran is not run by itself, it is offered', async (t) => {
+  clock(t);
+  const pc = computer();
+  const entries = [needing('a', 'dep')];
+  const outside = [step('dep'), step('new')];
+  shutDown(await opened(pc, entries, ['a'], { outside }));
+
+  const box: { w?: FolderWorld } = {};
+  const onExecute = (): void => void Object.assign(box.w?.nodes.find((node) => node.id === 'a') ?? {}, { details: needing('a', 'dep', 'new') });
+  const w = (box.w = folderWorld(entries, { ...pc, outside, onExecute, locked: true, holdDialogs: OFFER }));
+  w.unlock();
+  await settled();
+  assert.deepEqual(typed(w), []);
+  assert.match(w.held[0].text, /^Not started by itself: claude sessions \/ a\.$/);
+});
+
+test('a lock during the run of one account also stops the next one, so the order stays', async (t) => {
+  clock(t);
+  const pc = computer();
+  const entries = [needing('a', 'dep', 'dep2'), session('b')];
+  const outside = [step('dep'), step('dep2')];
+  shutDown(await opened(pc, entries, ['a', 'b'], { outside }));
+  const [key, records] = ['credSshManager.openTerminals', pc.windowMemory.get('credSshManager.openTerminals') as { entry: string }[]];
+  await pc.windowMemory.update(key, records.map((record) => (record.entry === 'b' ? { ...record, account: 'a2' } : record)));
+
+  const box: { w?: FolderWorld } = {};
+  const blink = (line: string): void => {
+    if (line === 'do-dep') {
+      box.w?.lock();
+      box.w?.unlock();
+    }
+  };
+  const w = (box.w = folderWorld(entries, { ...pc, outside, onExecute: blink, locked: true, holdDialogs: OFFER }));
+  w.unlock();
+  await settled();
+  assert.deepEqual(typed(w), [L('a'), L('b')]);
+});

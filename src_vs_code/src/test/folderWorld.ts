@@ -222,7 +222,7 @@ export function folderWorld(entries: readonly EntityMetadata[], o: FolderWorldOp
       getNode: (_account: string, id: string) => (account.signedIn ? nodes.find((n) => n.id === id) : undefined),
       getChildren: (_account: string, parent: string | null) => nodes.filter((n) => (n.parentId ?? null) === parent).sort(siblingOrder),
       getHistory: () => Promise.resolve([]),
-      getAccounts: () => (account.signedIn ? [{ accountId: 'a1' }] : []),
+      getAccounts: () => (account.signedIn ? [{ accountId: 'a1' }, { accountId: 'a2' }] : []),
       getNodes: colouring.getNodes,
       updateNodeFields: colouring.updateNodeFields,
     },

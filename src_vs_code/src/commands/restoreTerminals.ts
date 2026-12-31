@@ -12,7 +12,7 @@ import { untouched } from '../terminalActivityTracker';
 import { entryTerminalKey } from '../terminalTitles';
 import { escapeControl } from '../transitSecretReport';
 import type { TreeNode } from '../types';
-import { Chosen, RunGroup, factsOf, isSignedIn, runChosen, runGate } from './folderRunCommand';
+import { Chosen, factsOf, isSignedIn, runChosen, runGate } from './folderRunCommand';
 import type { RunCommandsHost } from './runCommands';
 
 /**
@@ -136,21 +136,35 @@ class Restore {
 
   /** Today's launcher, in the order the terminals were opened: a run for each stretch of one account, its dependencies first. */
   private async launch(records: readonly OpenRecord[], how: How): Promise<void> {
-    for (const run of accountRuns(records)) {
-      const { account } = run[0];
-      const group: RunGroup = { accountId: account, name: GROUP_NAME };
-      const gate = runGate(this.host, group, () => (isSignedIn(this.host, account) ? undefined : goneBeforeTyping(GROUP_NAME)));
-      const direct = records.filter((record) => record.account === account).map((record) => record.entry);
-      const exclude = new Set([...direct, ...idsIn(account, this.ran.values()), ...this.host.openTerminals.openIn(account)]);
-      const first = this.rowsNow(run, how);
-      const chosen: Chosen = { ...how, ...first, gate, stepDone: (entry) => void this.ran.set(keyOf({ account, entry }), { account, entry }), atTyping: () => this.lastLook(run, how) };
-      await runChosen(this.host, group, { rows: first.rows, subfolders: [], directIds: exclude }, chosen).finally(() => gate.dispose());
+    // One gate for them all: a lock during one account's run stops the later ones too, and the next pass goes on in the same order.
+    const now = { account: '' };
+    const gate = runGate(this.host, { accountId: '', name: GROUP_NAME }, () => (isSignedIn(this.host, now.account) ? undefined : goneBeforeTyping(GROUP_NAME)));
+    try {
+      for (const run of accountRuns(records)) {
+        if (gate.locked()) {
+          return;
+        }
+        now.account = run[0].account;
+        await this.launchRun(run, records, how, gate);
+      }
+    } finally {
+      gate.dispose();
     }
   }
 
-  /** The rows of those that are not open yet, and which tabs they may close. */
+  private async launchRun(run: readonly OpenRecord[], all: readonly OpenRecord[], how: How, gate: Chosen['gate']): Promise<void> {
+    const { account } = run[0];
+    const direct = all.filter((record) => record.account === account).map((record) => record.entry);
+    const exclude = new Set([...direct, ...idsIn(account, this.ran.values()), ...this.host.openTerminals.openIn(account)]);
+    const first = this.rowsNow(run, how);
+    const chosen: Chosen = { ...how, ...first, gate, stepDone: (entry) => void this.ran.set(keyOf({ account, entry }), { account, entry }), atTyping: () => this.lastLook(run, how) };
+    await runChosen(this.host, { accountId: account, name: GROUP_NAME }, { rows: first.rows, subfolders: [], directIds: exclude }, chosen);
+  }
+
+  /** The rows of those that are not open yet, and which tabs they may close. What needs the person by now is left for the notice. */
   private rowsNow(run: readonly OpenRecord[], how: How): Rows {
-    return rowsOf(this.judged(this.unopened(run), how), how.oldTabs);
+    const judged = this.judged(this.unopened(run), how);
+    return rowsOf(judged.filter(({ verdict }) => how.wanted || verdict.kind !== 'offer'), how.oldTabs);
   }
 
   /** Dependencies and PIN questions take their time: a line that may not run by now is reported by the launcher, once. */
