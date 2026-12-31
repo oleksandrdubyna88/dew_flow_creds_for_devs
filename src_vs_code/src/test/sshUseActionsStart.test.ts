@@ -24,5 +24,10 @@ test('the consent dialog says that a new session starts Claude Code, with the id
     `${head}; a new session starts Claude Code with the first message "Hello" if the conversation is new; an existing session is only attached`,
     'the person approves the first message too',
   );
+  assert.equal(
+    action.summarize({ session: 'work', start: { program: 'claude', resume: START_ID, stayOpen: true } }, CTX),
+    `${head}; a new session starts Claude Code resuming "${START_ID}", and leaves a shell open if Claude Code does not end normally; an existing session is only attached`,
+    'the person approves the shell too',
+  );
   assert.equal(action.summarize({ session: 'work' }, CTX), head, 'a call without start has the text it had');
 });

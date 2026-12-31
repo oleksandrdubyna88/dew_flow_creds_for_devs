@@ -18,7 +18,6 @@
 import { SESSION_NAME_MAX, SessionStart, isSessionName, isSessionStart, startOf, startRefusal, startWords } from './sshSessionStart';
 
 export {
-  SESSION_GREETING,
   SESSION_NAME_MAX,
   SESSION_START_ATTACH_ONLY_SENTENCE,
   SESSION_START_BAD_FOLDER_SENTENCE,
