@@ -229,8 +229,8 @@ export async function dropVanishedSecrets(
 
 /**
  * Drop the kept versions of entities that are GONE from the replaced tree. No bundle carries history (it is
- * local to this machine), so its silence about an entry that stays says nothing: until #574 it was read as
- * "delete", and every sync that applied a change emptied the history it had just recorded a losing edit in.
+ * local to this machine), so its silence about an entry that stays says nothing. Until #574 an apply deleted
+ * the history of every entry with no attachment, a losing edit recorded a moment earlier included.
  */
 export async function dropVanishedHistory(chest: SecretChest, accountId: string, vanished: readonly string[]): Promise<void> {
   for (const id of vanished) {

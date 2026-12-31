@@ -54,6 +54,7 @@ const REMOTE_LOST: ReadonlySet<ConflictWinner> = new Set(['protect-over-remote',
  * Every id the two sides edited CONCURRENTLY where the merge discards this machine's protected values:
  * the sealed state changed (a Protect or a Remove PIN from the other machine won), or this machine held
  * sealed values the merged entry no longer has (both edited under a PIN, and the other side's node won).
+ * Or where it discards the REMOTE side's values and only this machine can tell (`winnerOverRemote`).
  *
  * <p>Concurrent, and nothing else: a remote decision that DOMINATES this machine's node was made
  * after seeing it (a Protect synced in the ordinary way), and there is no lost edit to keep. Needs
