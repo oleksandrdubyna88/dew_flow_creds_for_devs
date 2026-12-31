@@ -35,10 +35,13 @@ export const PART_WITHOUT = 'Part of this entry was saved without the fingerprin
 /** Said with the PIN box when the entry carries authenticators and this version can use none of them. */
 export const NONE_USABLE = 'This version cannot use the fingerprint or key saved with this entry. Enter the PIN, then add or remove the fingerprint again.';
 
+/** Why an entry with authenticators asks for its PIN alone. */
+export type WhyOnlyPin = typeof PART_WITHOUT | typeof NONE_USABLE;
+
 /** What may open the entry beside its PIN. `why` is said only when a person would otherwise wonder where the fingerprint went. */
 export type Offer =
   | { readonly kind: 'authenticators'; readonly authenticators: readonly AuthenticatorItem[] }
-  | { readonly kind: 'pin'; readonly why?: string };
+  | { readonly kind: 'pin'; readonly why?: WhyOnlyPin };
 
 export async function offered(storage: StorageManager, accountId: string, entityId: string): Promise<Offer> {
   const live = headerAmong(await liveValues(storage, accountId, entityId));

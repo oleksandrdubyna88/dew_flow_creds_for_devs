@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { headerAmong, liveValues, oneHeader } from './entryHeader';
 import type { Opener } from './entryKey';
-import { NONE_USABLE, PART_WITHOUT } from './entryOpeners';
+import { NONE_USABLE, PART_WITHOUT, WhyOnlyPin } from './entryOpeners';
 import { Asked, waysInto } from './entryWays';
 import { keptUnderAnother } from './historyPin';
 import { cooldownMs } from './pinAttempts';
@@ -19,7 +19,7 @@ import { askEntryPin } from './pinPrompt';
 
 const PROMPT = 'Enter this entry’s PIN to remove its protection.';
 /** For an entry whose fingerprint or key is not offered: why, before the question. */
-const PROMPTS: Readonly<Record<string, string>> = {
+const PROMPTS: Readonly<Record<WhyOnlyPin, string>> = {
   [PART_WITHOUT]: `Part of this entry was saved without the fingerprint, so only the PIN opens all of it. ${PROMPT}`,
   [NONE_USABLE]: `This version cannot use the fingerprint or key saved with this entry. ${PROMPT}`,
 };
@@ -42,7 +42,7 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
 }
 
 function askedBy({ choose, why }: Ways, entryName: string): ReturnType<NonNullable<Ways['choose']>> {
-  return (choose ?? askEntryPin)(PROMPTS[why ?? ''] ?? PROMPT, entryName);
+  return (choose ?? askEntryPin)(why === undefined ? PROMPT : PROMPTS[why], entryName);
 }
 
 const TYPE_THE_PIN = 'Type the PIN Too';

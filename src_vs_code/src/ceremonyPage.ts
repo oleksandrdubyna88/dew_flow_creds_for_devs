@@ -65,9 +65,11 @@ export class CeremonyPage {
 
   /** Over, now: whoever waits for the answer hears `reason` at once, whatever a browser still holds open. The page hears it too. */
   end(reason: Error): void {
+    if (!this.over) {
+      this.listening.forEach((res) => this.sayLast(res, 200, reason)); // once, and not after its answer was taken
+    }
     this.over = true;
     this.reject(reason);
-    this.listening.forEach((res) => this.sayLast(res, 200, reason));
     this.close();
   }
 

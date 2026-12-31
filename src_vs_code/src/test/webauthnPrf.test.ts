@@ -289,6 +289,7 @@ test('the page hears why the flow ended', async () => {
     visit: async (url): Promise<void> => {
       ({ heard } = await listenForTheEnd(url, pageData((await fetchPage(url)).body).nonce));
       w.cancel();
+      w.cancel(); // a second reason at the same moment, such as a lock, is not said over the first
     },
   });
 

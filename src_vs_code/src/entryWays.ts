@@ -69,16 +69,16 @@ type Answer = { readonly given: Given } | { readonly failed: string };
 /** The list once, and what the chosen row leads to. */
 async function askedOnce(asked: Asking, touches: readonly Touch[], words: HowWords, askPin: () => Thenable<string | undefined>, failed: string | undefined): Promise<Answer> {
   const row = await pickedRow(asked, touches, words, failed);
-  const next = await nextAfter(row, words);
+  const next = await nextAfter(asked, row, words);
   if (next === undefined || pinEpoch() !== asked.since) {
     return { given: undefined };
   }
   return next === 'pin' ? { given: await askPin() } : touched(asked, next, words.what);
 }
 
-/** The PIN, the touch to ask for, or nothing when the person dismissed the list or the question after it. */
-async function nextAfter(row: Row | undefined, words: HowWords): Promise<'pin' | Touch | undefined> {
-  if (row === undefined) {
+/** The PIN, the touch to ask for, or nothing when the person dismissed the list or the question after it, or a lock came first. */
+async function nextAfter({ since }: Asking, row: Row | undefined, words: HowWords): Promise<'pin' | Touch | undefined> {
+  if (row === undefined || pinEpoch() !== since) {
     return undefined;
   }
   return row.touch === undefined ? 'pin' : beforeTouch(row.touch, words);

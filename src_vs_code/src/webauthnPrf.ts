@@ -326,7 +326,9 @@ function renderPage(options: PageOptions): string {
     return bytesToB64(bytes).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   }
   // Whether VS Code took it: after a cancel or a timeout nobody listens here any more.
+  let answering = false;
   async function post(payload) {
+    answering = true;
     try {
       const response = await fetch('/' + CONFIG.pathToken + '/result?nonce=' + encodeURIComponent(CONFIG.nonce), {
         method: 'POST',
@@ -339,17 +341,24 @@ function renderPage(options: PageOptions): string {
     }
   }
 
-  // VS Code tells the page why it ended: a cancel, the time limit, a locked vault. That takes the system's prompt away too.
+  const GONE = 'VS Code is no longer waiting for this page. Start again from VS Code.';
   const ended = new AbortController();
+  // Takes the system's prompt away too. No "Try again": nobody is there to hear the answer.
+  function overHere(why) {
+    ended.abort();
+    status.className = 'err';
+    status.textContent = why;
+    retry.style.display = 'none';
+  }
+  // VS Code tells the page why it ended: a cancel, the time limit, a locked vault. Cut without a word, it is gone —
+  // or it has just taken the answer, and then the answer's own request says how that went.
   async function hearTheEnd() {
-    const response = await fetch('/' + CONFIG.pathToken + '/end?nonce=' + encodeURIComponent(CONFIG.nonce));
-    const why = response.ok ? await response.text() : '';
-    if (why !== '') {
-      ended.abort();
-      status.className = 'err';
-      status.textContent = why;
-      retry.style.display = 'none';
-    }
+    let why = '';
+    try {
+      const response = await fetch('/' + CONFIG.pathToken + '/end?nonce=' + encodeURIComponent(CONFIG.nonce));
+      why = response.ok ? await response.text() : '';
+    } catch {}
+    if (why !== '' || !answering) { overHere(why || GONE); }
   }
 
   async function run() {
@@ -433,9 +442,8 @@ function renderPage(options: PageOptions): string {
         throw new Error(CONFIG.words.noPrf);
       }
       if (!(await post({ credentialId: assertion.id, prf: bytesToB64(first) }))) {
-        status.className = 'err';
-        status.textContent = 'VS Code is no longer waiting for this page. Start again from VS Code.';
-        return; // no "Try again": nobody is there to hear it
+        overHere(GONE);
+        return;
       }
       status.className = 'ok';
       status.textContent = 'Done — you can close this tab and return to VS Code.';
@@ -449,7 +457,7 @@ function renderPage(options: PageOptions): string {
   }
 
   retry.addEventListener('click', run);
-  hearTheEnd().catch(() => {}); // cut without a word: the answer was taken, or VS Code is gone
+  hearTheEnd();
   run();
 </script>
 </body>

@@ -1,4 +1,5 @@
 import type { EntryKey, Opener } from './entryKey';
+import type { WhyOnlyPin } from './entryOpeners';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted, unlockReleased } from './pinAttempts';
 import { forgetPin, grantEntryKey, grantPin, grantedOpener, pinEpoch } from './pinSession';
 import { SecretEnvelope, readSecret } from './secretEnvelope';
@@ -47,7 +48,7 @@ export interface Ways {
   /** Present only for an entry that an authenticator may open HERE; then it is asked instead of `PinGate.ask`. */
   readonly choose?: AskHow;
   /** What the PIN box says instead of its usual sentence: why no authenticator is offered. */
-  readonly why?: string;
+  readonly why?: WhyOnlyPin;
 }
 
 export interface PinGate {

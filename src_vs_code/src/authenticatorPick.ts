@@ -44,9 +44,8 @@ class Interrupted extends Error {}
 
 /** The list, the touch, and `use` with what it released — zeroed when `use` is over. Nothing when the person stopped. */
 export async function withOneToAdd<T>(adding: AddingTo, use: (released: Released) => Promise<T>): Promise<T | undefined> {
-  const known = await working('Looking for the fingerprints and security keys you use…', () => authenticatorsInUse(adding.storage, adding.accountId));
   try {
-    const got = await answeredOrStopped(adding, known);
+    const got = await answeredOrStopped(adding);
     return got === undefined ? undefined : await handedOver(adding, got, use);
   } catch (error) {
     if (!(error instanceof Interrupted)) {
@@ -57,18 +56,17 @@ export async function withOneToAdd<T>(adding: AddingTo, use: (released: Released
   }
 }
 
-async function answeredOrStopped(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Answered | undefined> {
-  let got = await picked(adding, known, undefined);
+async function answeredOrStopped(adding: AddingTo): Promise<Answered | undefined> {
+  let got = await picked(adding, undefined);
   while (got !== undefined && 'said' in got) {
     void vscode.window.showWarningMessage(got.said); // whole: the list's own line is short
-    got = await picked(adding, known, got.said);
+    got = await picked(adding, got.said);
   }
   return got;
 }
 
-async function picked(adding: AddingTo, known: readonly AuthenticatorItem[], said: string | undefined): Promise<Got> {
-  refuseAfterLock(adding);
-  const row = await vscode.window.showQuickPick(rowsFor(adding, known), { title: adding.title, placeHolder: said, ignoreFocusOut: true });
+async function picked(adding: AddingTo, said: string | undefined): Promise<Got> {
+  const row = await vscode.window.showQuickPick(rowsFor(adding, await inUseNow(adding)), { title: adding.title, placeHolder: said, ignoreFocusOut: true });
   return row === undefined ? undefined : row.run();
 }
 
@@ -94,6 +92,13 @@ interface Row extends vscode.QuickPickItem {
   readonly run: () => Promise<Got>;
 }
 
+/** The account's authenticators, read again each time: another window may have added one. Nothing goes on after a lock. */
+async function inUseNow(adding: AddingTo): Promise<readonly AuthenticatorItem[]> {
+  const items = await working('Looking for the fingerprints and security keys you use…', () => authenticatorsInUse(adding.storage, adding.accountId));
+  refuseAfterLock(adding);
+  return items;
+}
+
 /** Every authenticator the account's protected entries carry, once each. */
 async function authenticatorsInUse(storage: StorageManager, accountId: string): Promise<readonly AuthenticatorItem[]> {
   const entries = storage.getNodes(accountId).filter(({ details }) => details?.pinProtected === true);
@@ -102,7 +107,7 @@ async function authenticatorsInUse(storage: StorageManager, accountId: string): 
 }
 
 function rowsFor(adding: AddingTo, known: readonly AuthenticatorItem[]): readonly Row[] {
-  const hello: Row = { label: THIS_COMPUTER, detail: 'Only on Windows. Works on this computer only.', run: () => thisComputer(adding, known) };
+  const hello: Row = { label: THIS_COMPUTER, detail: 'Only on Windows. Works on this computer only.', run: () => thisComputer(adding) };
   const keys = keyItems(known).map((item): Row => ({
     label: securityKeyName(item.label),
     detail: 'You use it on other entries already.',
@@ -118,9 +123,9 @@ function ceremonyOf(adding: AddingTo, kind: AuthenticatorKind): EntryCeremony {
 
 const HELLO = { label: 'Windows Hello', attachment: PLATFORM } as const;
 
-function thisComputer(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Got> {
+function thisComputer(adding: AddingTo): Promise<Got> {
   const own = helloCredentialsHere(adding.accountId);
-  const register = (): Promise<Got> => newHello(adding, known);
+  const register = (): Promise<Got> => newHello(adding);
   return own.length === 0 ? register() : again(adding, PLATFORM, own, HELLO, register);
 }
 
@@ -174,16 +179,16 @@ async function remembered(got: Answered, note: (credentialId: string) => Promise
 }
 
 /** Windows Hello, registered. When Windows has one of the known credentials already, that one is asked, once, and remembered as this computer's. */
-async function newHello(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Got> {
+async function newHello(adding: AddingTo): Promise<Got> {
   const made = await answered(adding, () => registerNew(adding, PLATFORM), HELLO);
   if ('result' in made) {
     return remembered(made, (id) => helloRegistered(adding.accountId, id));
   }
-  return made.failed instanceof AlreadyRegistered ? knownHello(adding, known) : { said: describeError(made.failed) };
+  return made.failed instanceof AlreadyRegistered ? knownHello(adding) : { said: describeError(made.failed) };
 }
 
-async function knownHello(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Got> {
-  const ids = helloItems(known).map(({ id }) => id);
+async function knownHello(adding: AddingTo): Promise<Got> {
+  const ids = helloItems(await inUseNow(adding)).map(({ id }) => id);
   const got = await answered(adding, () => askForEntries(ceremonyOf(adding, PLATFORM), [...new Set([...ids, ...helloCredentialsHere(adding.accountId)])]), HELLO);
   return 'failed' in got ? { said: describeError(got.failed) } : remembered(got, (id) => helloAnswered(adding.accountId, id));
 }
@@ -200,9 +205,9 @@ async function registeredKey(adding: AddingTo, label: string): Promise<Got> {
 
 const USED_ALREADY = 'This security key is in use for your entries already. Choose it by its name.';
 
-/** Register, with every known credential excluded — read now, not when the list was drawn: another window may have added one since. */
+/** Register, with every known credential excluded. */
 async function registerNew(adding: AddingTo, kind: AuthenticatorKind): Promise<PrfResult> {
-  const inUse = (await authenticatorsInUse(adding.storage, adding.accountId)).map(({ id }) => id);
+  const inUse = (await inUseNow(adding)).map(({ id }) => id);
   return registerForEntries(ceremonyOf(adding, kind), [...new Set([...inUse, ...helloCredentialsHere(adding.accountId)])]);
 }
 
