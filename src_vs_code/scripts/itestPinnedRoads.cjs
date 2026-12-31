@@ -170,8 +170,8 @@ function openLeg(rig, port, parts = {}) {
     checks: [credentialOf(rig)],
     spawn: product.spawner.bridgeSpawner({ report: (error) => reported.push(String(error)) }),
     mocks: { '../sshExecRunner': runnerOf(recordingRunner(product.runner, outcomes)), ...mocks },
-    // The road that ships: the switch of the new bridge flow (the plan's §4.5, `bridgeFlowSwitch.ts`) is off in every released build, so the
-    // release gate's rows measure the released road. A leg that measures the new flow says `bridgeFlow: true`.
+    // The rows of this section were written for the old road (`legacyBridgeOpen.ts`) and hold its pin. The new flow, which ships, has its own
+    // harnesses: `itest:bridged-ssh` and `itest:bridge-note`.
     bridgeFlow: false,
     ...rest,
   });

@@ -6,6 +6,7 @@
  * `sshCommand.ts` for the same reason.</p>
  */
 
+import { dbEngineOf } from './dbEngine';
 import { DB_DEFAULT_PORTS, parseDbConnectionString } from './dbConnString';
 import { sshLineFor } from './sshCommand';
 import { CopiedLine, commandBlockOf } from './entityCommandRows';
@@ -57,12 +58,13 @@ export function formatEntityBlock(
       }
     }
   } else if (details.isDb) {
-    lines.push(`DB type: ${details.dbType ?? 'unknown'}`);
+    const engine = dbEngineOf(details);
+    lines.push(`DB type: ${engine ?? 'unknown'}`);
     if (dbConnection !== undefined && dbConnection.length > 0) {
       lines.push(`Connection string: ${dbConnection}`);
       const p = parseDbConnectionString(dbConnection);
       const port =
-        p.port ?? (details.dbType !== undefined ? DB_DEFAULT_PORTS[details.dbType] : undefined);
+        p.port ?? (engine !== undefined ? DB_DEFAULT_PORTS[engine] : undefined);
       if (p.host) {
         lines.push(`Host: ${p.host}`);
       }

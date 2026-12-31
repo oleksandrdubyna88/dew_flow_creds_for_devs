@@ -13,6 +13,70 @@ does not find the conversation, the terminal now says so under Claude Code's own
 conversation is started. A normal end closes the session as before, and calls without `stayOpen` work as before. The approval text names the
 shell that stays open. It needs this version of the extension and a `creds-mcp` that knows the field.
 
+### Fixed — a sync looks again before it replaces the vault, so it does not undo what you saved meanwhile (#578)
+
+A sync read your vault, combined it with the copy from the other computers, and then replaced everything with the result. If you saved,
+added or deleted something in between, in this window or another one, and the other copy brought a change too, your change was undone
+and nothing was said. Now the sync looks again right before it replaces anything, and starts again when something changed. If the vault
+keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
+save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
+
+### Fixed — one damaged value no longer stops the sync of the whole account (#579)
+
+A stored value of one unusual damaged shape, for example a note with the text `{"v":1,"lock":null}`, made every sync of its account
+fail. It is now treated as damaged like any other: it is carried as it is, and all other entries sync.
+
+## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
+
+### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
+
+The new flow of the Remote Bridge, built in 1.25.0 and kept off until now, is **on**:
+
+- **You pick what the agent on the server may use**, and it reaches only that. The old way gave the server every entry that is open to agents.
+- **Nothing to paste.** `creds` 0.6.0 and `creds-mcp` 0.12.0 or later on the server find the bridge by themselves. If yours are older, use
+  *Install creds on the Host…* first; an old one says that no window answers.
+- **It comes back** after a dropped connection, and after a restart of VS Code once the vault is open, until you close it. *Lock Vaults* closes
+  it too, until the next unlock.
+- **Every window shows every bridge** in the *Bridges* section, and can close it.
+- **An agent on the server can query databases near that server**: PostgreSQL, MySQL, MariaDB and SQL Server, and from this release MongoDB
+  and Redis. The agent does not get the password. On Windows a query of a SQL database runs in a container: *Prepare Database Container*
+  builds it once. *Settings* has *Accept Self Signed Database Certificates* for databases without a public certificate.
+  It had no effect until now: if you turned it on in an earlier version, it counts from this one.
+
+**The extension starts with every VS Code window now**, once the window is up, also when you do not open its view. Without that a bridge would
+not come back. If auto-sync is on, it runs then too, and so does the broker if an entry is open to agents.
+
+### Added — an agent on a server can query a MongoDB through a Remote Bridge (#519)
+
+For a VS Code on **Windows** or **Linux**:
+
+- **The extension asks MongoDB itself**, with no `mongosh` and no container. The password stays in the extension's process and is never sent to
+  the database: the login is SCRAM, and the server has to prove that it knows the password too.
+- **The agent sends one database command as JSON**, such as `{"find": "users", "limit": 10}`, not a line of `mongosh`. A fixed list of
+  commands goes through: reading, writing, aggregating, collections and indexes. JavaScript, other databases and the stored logins are refused.
+- **The certificate rules are those of the other databases.** With *Accept Self Signed Database Certificates* on, a MongoDB with no TLS is
+  accepted too, unless the entry says `tls=true` or `ssl=true`, or a certificate of this database is remembered.
+  Without TLS somebody in the database's place is not sent the password, but can guess a weak one from the login, and can use the login of
+  that query to work in the database.
+- An entry holds one `mongodb://` address. `mongodb+srv://`, several hosts and client certificates are refused.
+
+### Added — a database entry can be a Redis, and an agent on a server can query it through a Remote Bridge (#519)
+
+- **The type `redis` of a database entry**, with the address as `redis://` or `rediss://` and the number of the database. *Open in DB Extension*
+  hands it to Database Client.
+- **An older version of the extension** keeps such an entry as it is when it syncs. If you edit the entry there, it is saved as PostgreSQL: choose
+  `redis` again in this version.
+
+Through a Remote Bridge the extension asks Redis itself, on **Windows** and **Linux**:
+
+- **The agent sends one command**, written as for `redis-cli`. A fixed list goes through: commands that read or change keys and values, and
+  `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused. Off a Remote Bridge the query is refused.
+- **Redis is sent its password as it is.** When the entry has a password and Redis has no TLS, or shows a first certificate that no public CA vouches for, the query is refused
+  and you are asked: *Allow for this database* counts for that entry, server and address, and for a certificate only for the one shown. *Settings* lists what you
+  allowed without TLS, to take it back. Both also need *Accept Self Signed Database
+  Certificates*. An entry with `rediss://`, or whose certificate is remembered, never goes without TLS.
+- Client certificates, clusters and Sentinel are not supported.
+
 ### Fixed — a sync no longer deletes the previous versions of your entries (#574)
 
 A sync that brought any change from another computer deleted the *previous versions* of every entry in that account, unless the

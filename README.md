@@ -19,7 +19,7 @@ Your SSH keys are in `~/.ssh`, your connection strings are in `appsettings.Devel
 it can read all of it.
 
 - [x] SSH hosts, keys, jump hosts and port forwards — connect in one click, never retype
-- [x] Databases — Postgres, MySQL, SQL Server, MongoDB
+- [x] Databases — Postgres, MySQL, SQL Server, MongoDB, Redis
 - [x] VPN profiles — WireGuard and OpenVPN, up and down from the tree
 - [x] Terminal commands and scripts, arguments as rows, variables through the environment
 - [x] Config files kept out of git, read back from code in twenty languages

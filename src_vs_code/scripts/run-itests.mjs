@@ -96,6 +96,7 @@ const HARNESSES = [
   { name: 'ssh-agent', script: 'ssh-agent-itest.cjs', needs: 'OpenSSH; its subject is the Windows named-pipe path', windows: true },
   { name: 'mcp-wsl', script: 'creds-mcp-wsl-itest.cjs', needs: 'a WSL distribution with the .NET SDK, node and python3 inside it', windows: true },
   { name: 'wsl-relay', script: 'wsl-agent-relay-itest.cjs', needs: 'a WSL distribution with the .NET SDK, python3 and OpenSSH inside it', windows: true },
+  { name: 'bridged-mongo-windows', script: 'bridged-mongo-windows-itest.cjs', needs: 'WSL 2 with OpenSSH\'s server, openssl and node inside it, and BRIDGED_MONGOD naming a mongod there', windows: true },
   { name: 'wsl-setup', script: 'wsl-setup-itest.cjs', needs: 'WSL 2 and network; it makes and removes its own distribution', windows: true },
   {
     name: 'server',

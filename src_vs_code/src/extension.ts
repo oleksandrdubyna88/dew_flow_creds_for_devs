@@ -872,7 +872,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await applyInstallChoice(host, product, rid, action, picked);
   };
 
-  registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys });
+  registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, storageDir, treeView, vaultKeys });
 
   const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), standingOf: bridgeStanding(storage, loginKeys, vaultKeys), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;

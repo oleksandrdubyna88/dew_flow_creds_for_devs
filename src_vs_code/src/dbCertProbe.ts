@@ -341,13 +341,39 @@ async function ask(dbType: DbType, wire: Wire, host: string): Promise<DbTlsSeen>
   return carrier === undefined ? { tls: false } : handshake(wire, host, carrier);
 }
 
+/** TLS from the first byte of a connection that stays open: the certificate it shows and the socket behind it, for a client that goes on over the same one. */
+export async function startTls(stream: Duplex, options: DbProbeOptions): Promise<{ readonly seen: Extract<DbTlsSeen, { tls: true }>; readonly socket: tls.TLSSocket }> {
+  const socket = connectTls(stream, options.host, BARE);
+  try {
+    await limited(secured(socket), options);
+    const chain = sentChain(socket);
+    if (chain.length === 0) {
+      throw new DbProbeError('tls-failed');
+    }
+    return { seen: { tls: true, chain, publicCa: publicCaOf(socket) }, socket };
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
+}
+
+/** `work`, or a {@link DbProbeError} at the deadline or the first signal. It does not stop the work: the caller closes the connection. */
+export async function limited<T>(work: Promise<T>, options: Omit<DbProbeOptions, 'host'>): Promise<T> {
+  const limits = limitsOf(options);
+  try {
+    return await Promise.race([limits.hit, work]);
+  } finally {
+    limits.stop();
+  }
+}
+
 /** `hit` rejects at the deadline or at the first signal, and never resolves. */
-function limitsOf(options: DbProbeOptions): { readonly hit: Promise<never>; readonly stop: () => void } {
+function limitsOf(options: Omit<DbProbeOptions, 'host'>): { readonly hit: Promise<never>; readonly stop: () => void } {
   let stop = nothing;
   const hit = new Promise<never>((_resolve, reject) => {
     const abort = (): void => reject(new DbProbeError('aborted'));
     const timer = setTimeout(() => reject(new DbProbeError('timeout')), options.timeoutMs);
-    options.signals.forEach((signal) => signal.addEventListener('abort', abort, { once: true }));
+    options.signals.forEach((signal) => (signal.aborted ? abort() : signal.addEventListener('abort', abort, { once: true })));
     stop = () => {
       clearTimeout(timer);
       options.signals.forEach((signal) => signal.removeEventListener('abort', abort));
