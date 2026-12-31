@@ -1,4 +1,4 @@
-import { Authenticator, AuthenticatorItem, EntryHeader, EntryKey, MOST_AUTHENTICATORS, Opener, authenticatorsOf, entryKeyByPin, newEntryKey, openEntryKeyWrap, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
+import { Authenticator, AuthenticatorItem, EntryHeader, EntryKey, MOST_AUTHENTICATORS, Opener, authenticatorsOf, entryKeyByPin, newEntryKey, openEntryKeyWrap, unusableIn, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
 import { EntryAsRead, LiveValue, decisionsOf, entryAsRead, headerAmong, headersOf, ifUnchanged, liveValues, oneHeader, openerNow } from './entryHeader';
 import type { SecretSlot } from './entitySlots';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
@@ -32,6 +32,9 @@ export interface EntryAt {
 /** Said with the PIN box when some value still carries an authenticator and not all values carry the same. */
 export const PART_WITHOUT = 'Part of this entry was saved without the fingerprint. Enter the PIN, then add or remove the fingerprint again.';
 
+/** Said with the PIN box when the entry carries authenticators and this version can use none of them. */
+export const NONE_USABLE = 'This version cannot use the fingerprint or key saved with this entry. Enter the PIN, then add or remove the fingerprint again.';
+
 /** What may open the entry beside its PIN. `why` is said only when a person would otherwise wonder where the fingerprint went. */
 export type Offer =
   | { readonly kind: 'authenticators'; readonly authenticators: readonly AuthenticatorItem[] }
@@ -42,13 +45,18 @@ export async function offered(storage: StorageManager, accountId: string, entity
   if (live.kind === 'mixed' && live.enrolled) {
     return { kind: 'pin', why: PART_WITHOUT };
   }
-  const authenticators = authenticatorsOf(oneHeader(live));
-  return authenticators.length > 0 ? { kind: 'authenticators', authenticators } : { kind: 'pin' };
+  const header = oneHeader(live);
+  const authenticators = authenticatorsOf(header);
+  return authenticators.length > 0 ? { kind: 'authenticators', authenticators } : onlyPin(header);
 }
 
-/** Whether any live value carries an authenticator, also in an entry whose values do not agree: what *Remove* is offered for. */
+function onlyPin(header: EntryHeader | undefined): Offer {
+  return unusableIn(header) > 0 ? { kind: 'pin', why: NONE_USABLE } : { kind: 'pin' };
+}
+
+/** Whether any live value carries an authenticator, also one this version cannot use or in an entry whose values do not agree: what *Remove* is offered for. */
 export async function carriesAuthenticator(storage: StorageManager, accountId: string, entityId: string): Promise<boolean> {
-  return headersOf(await liveValues(storage, accountId, entityId)).some((header) => authenticatorsOf(header).length > 0);
+  return headersOf(await liveValues(storage, accountId, entityId)).some((header) => (header.keyWraps ?? []).length > 0);
 }
 
 /** The entry's key out of what an authenticator released, for the door (`Ways.choose`, which says a miss with `NOT_ITS_KEY`) — nothing when it is not the entry's any more. */

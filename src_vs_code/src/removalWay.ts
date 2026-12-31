@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { headerAmong, liveValues, oneHeader } from './entryHeader';
 import type { Opener } from './entryKey';
+import { NONE_USABLE, PART_WITHOUT } from './entryOpeners';
 import { Asked, waysInto } from './entryWays';
 import { keptUnderAnother } from './historyPin';
 import { cooldownMs } from './pinAttempts';
@@ -17,7 +18,11 @@ import { askEntryPin } from './pinPrompt';
  */
 
 const PROMPT = 'Enter this entry’s PIN to remove its protection.';
-const MIXED_PROMPT = `Part of this entry was saved without the fingerprint, so only the PIN opens all of it. ${PROMPT}`;
+/** For an entry whose fingerprint or key is not offered: why, before the question. */
+const PROMPTS: Readonly<Record<string, string>> = {
+  [PART_WITHOUT]: `Part of this entry was saved without the fingerprint, so only the PIN opens all of it. ${PROMPT}`,
+  [NONE_USABLE]: `This version cannot use the fingerprint or key saved with this entry. ${PROMPT}`,
+};
 
 /** The PIN typed, or the key an authenticator released (the caller's to forget) — or nothing, and why has been said. */
 export async function askedForRemoval(asked: Asked): Promise<Opener | undefined> {
@@ -37,7 +42,7 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
 }
 
 function askedBy({ choose, why }: Ways, entryName: string): ReturnType<NonNullable<Ways['choose']>> {
-  return (choose ?? askEntryPin)(why === undefined ? PROMPT : MIXED_PROMPT, entryName);
+  return (choose ?? askEntryPin)(PROMPTS[why ?? ''] ?? PROMPT, entryName);
 }
 
 const TYPE_THE_PIN = 'Type the PIN Too';

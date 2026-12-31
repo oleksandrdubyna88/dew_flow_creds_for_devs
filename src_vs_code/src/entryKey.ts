@@ -47,7 +47,12 @@ export const MOST_AUTHENTICATORS = 32;
 const CREDENTIAL_ID = /^[A-Za-z0-9_-]{1,1364}$/;
 
 export function isCredentialId(value: unknown): value is string {
-  return typeof value === 'string' && CREDENTIAL_ID.test(value);
+  return typeof value === 'string' && CREDENTIAL_ID.test(value) && isWholeBase64url(value);
+}
+
+/** The text of some bytes, and not one that only looks like it: the page cannot decode every such text, and would stop there. */
+function isWholeBase64url(text: string): boolean {
+  return Buffer.from(text, 'base64url').toString('base64url') === text;
 }
 
 const CONTEXT = 'creds-for-devs/entry-key/v1';
@@ -133,6 +138,11 @@ export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, accountId: str
  */
 export function authenticatorsOf(header: EntryHeader | undefined): readonly AuthenticatorItem[] {
   return (header?.keyWraps ?? []).slice(-MOST_AUTHENTICATORS).filter(isAuthenticatorItem);
+}
+
+/** How many items the header carries that this version cannot use: of a later version, damaged, or more than are read. */
+export function unusableIn(header: EntryHeader | undefined): number {
+  return (header?.keyWraps ?? []).length - authenticatorsOf(header).length;
 }
 
 function isAuthenticatorItem(item: unknown): item is AuthenticatorItem {

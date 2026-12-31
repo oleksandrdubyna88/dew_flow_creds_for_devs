@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { withOneToAdd } from './authenticatorPick';
 import { addToFolder } from './authenticatorFolder';
 import { headersOf, liveValues } from './entryHeader';
-import { AuthenticatorItem, PLATFORM, authenticatorsOf } from './entryKey';
+import { AuthenticatorItem, PLATFORM, authenticatorsOf, unusableIn } from './entryKey';
 import { EntryAt, Released, TypedPin, addAuthenticator, checkTypedPin, removeAuthenticators } from './entryOpeners';
 import { THIS_COMPUTER, plainName } from './entryTouches';
 import { helloCredentialsHere } from './helloCredentials';
@@ -85,20 +85,27 @@ async function removeAll(node: TreeNode, typed: TypedPin, deps: PinCommandDeps):
 }
 
 async function agreed(name: string, names: readonly string[]): Promise<boolean> {
-  const detail = `${listed(names)} will no longer open it. The PIN stays. Old backups still open with ${names.length === 1 ? 'it' : 'them'}. To keep one, add it again with a touch.`;
+  const detail = `${capitalised(listed(names))} will no longer open it. The PIN stays. Old backups still open with ${names.length === 1 ? 'it' : 'them'}. To keep one, add it again with a touch.`;
   const answer = await vscode.window.showWarningMessage(`Remove every fingerprint and security key from "${name}"?`, { modal: true, detail }, REMOVE);
   return answer === REMOVE;
+}
+
+function capitalised(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 function listed(names: readonly string[]): string {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** Every authenticator any live value carries, also in an entry whose values do not agree. */
+const UNUSABLE = 'a fingerprint or key that this version cannot use';
+
+/** Every authenticator any live value carries, also in an entry whose values do not agree — and that there are some without a name here. */
 async function namesOn(node: TreeNode, deps: PinCommandDeps): Promise<readonly string[]> {
   const own = helloCredentialsHere(deps.accountId);
-  const items = headersOf(await liveValues(deps.storage, deps.accountId, node.id)).flatMap(authenticatorsOf);
-  return [...new Map(items.map((item) => [item.id, nameHere(item, own)] as const)).values()];
+  const headers = headersOf(await liveValues(deps.storage, deps.accountId, node.id));
+  const named = new Map(headers.flatMap(authenticatorsOf).map((item) => [item.id, nameHere(item, own)] as const));
+  return [...named.values(), ...(headers.some((header) => unusableIn(header) > 0) ? [UNUSABLE] : [])];
 }
 
 function nameHere(item: AuthenticatorItem, own: readonly string[]): string {

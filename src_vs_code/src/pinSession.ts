@@ -171,6 +171,16 @@ export function forgetAllPins(): void {
   epoch += 1; // a question still open now stores nothing when it is answered
   granted.forEach(zeroed);
   granted.clear();
+  waiting.forEach((tell) => tell());
+}
+
+/** Questions that wait somewhere they cannot look at the epoch themselves: a page in the browser (#290). */
+const waiting = new Set<() => void>();
+
+/** Hear of the next {@link forgetAllPins}, for as long as the question is open. The answer stops the listening. */
+export function whenAllForgotten(tell: () => void): { dispose(): void } {
+  waiting.add(tell);
+  return { dispose: () => void waiting.delete(tell) };
 }
 
 /** How many grants are held — for the tests, and for a diagnostic that must never print a PIN. */

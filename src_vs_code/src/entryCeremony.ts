@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import { PLATFORM, entryPrfInput, isCredentialId } from './entryKey';
+import { whenAllForgotten } from './pinSession';
 import { Ceremony, CeremonyWords, PrfResult, WebAuthnError, runCeremony } from './webauthnPrf';
 import { CURRENT_RP_ID } from './webauthnRp';
 
@@ -26,14 +27,27 @@ export interface EntryCeremony {
 
 /** Make a new credential. `exclude`: the ones this account has already; the authenticator that holds one refuses (`AlreadyRegistered`). */
 export function registerForEntries(ceremony: EntryCeremony, exclude: readonly string[]): Promise<PrfResult> {
-  return checked(runCeremony({ ...common(ceremony), op: 'register', prfSalt: prfInput(ceremony), saltsByCredential: {}, exclude: exclude.filter(isCredentialId) }), isCredentialId);
+  return checked(untilLock({ ...common(ceremony), op: 'register', prfSalt: prfInput(ceremony), saltsByCredential: {}, exclude: exclude.filter(isCredentialId) }), isCredentialId);
 }
 
 /** Ask for one of these credentials. */
 export function askForEntries(ceremony: EntryCeremony, credentialIds: readonly string[]): Promise<PrfResult> {
   const asked = credentialIds.filter(isCredentialId);
   const saltsByCredential = Object.fromEntries(asked.map((id) => [id, prfInput(ceremony)]));
-  return checked(runCeremony({ ...common(ceremony), op: 'authenticate', prfSalt: '', saltsByCredential, exclude: [] }), (id) => asked.includes(id));
+  return checked(untilLock({ ...common(ceremony), op: 'authenticate', prfSalt: '', saltsByCredential, exclude: [] }), (id) => asked.includes(id));
+}
+
+const LOCKED = 'The vaults were locked, or an account was removed, so this step ended. Nothing has been changed. Start again from VS Code.';
+
+/** A lock or a sign-out ends the browser step at once: its answer would be refused, so nobody is asked for a touch. */
+async function untilLock(ceremony: Ceremony): Promise<PrfResult> {
+  const lock = new AbortController();
+  const listening = whenAllForgotten(() => lock.abort(new WebAuthnError(LOCKED, true)));
+  try {
+    return await runCeremony(ceremony, lock.signal);
+  } finally {
+    listening.dispose();
+  }
 }
 
 /** Work with a released secret, which is zeroed when the work is over, however that ends. The one way a caller may touch it. */

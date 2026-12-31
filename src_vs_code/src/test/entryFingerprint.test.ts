@@ -8,6 +8,7 @@ import { carried, stored } from '../storedSecret';
 import type { TreeNode } from '../types';
 import { CURRENT_RP_ID } from '../webauthnRp';
 import { ACCOUNT, Sinks, clickVscode, sinks } from './pinWorld';
+import { fetchPage, listenForTheEnd, postResult } from './pageRequests';
 import { loadWithVscode } from './vscodeStub';
 import { Disk, ENTRY, PIN, Saved, Window, add, authenticator, credential, disk, everWritten, heldIn, openByPin, protectedEntry, savingWriter, textsIn, windowOver } from './entryKeyWorld';
 
@@ -20,7 +21,7 @@ import { Disk, ENTRY, PIN, Saved, Window, add, authenticator, credential, disk, 
  */
 
 const BLUE = { ...authenticator('blue'), label: 'Blue key', rpId: CURRENT_RP_ID };
-const HELLO = { ...authenticator('hello'), label: 'Windows Hello', rpId: CURRENT_RP_ID, attachment: 'platform' as const };
+const HELLO = { ...authenticator('my-hello'), label: 'Windows Hello', rpId: CURRENT_RP_ID, attachment: 'platform' as const };
 
 interface Asked {
   readonly op: 'register' | 'authenticate';
@@ -34,17 +35,20 @@ interface Asked {
 /** The authenticators within reach, and every page the browser was sent to. */
 class Browser {
   readonly pages: Asked[] = [];
+  /** Why VS Code ended a page before its answer. */
+  readonly heard: Promise<string>[] = [];
   /** Runs while the page is open. */
   during: () => void = () => undefined;
   constructor(readonly holds: { id: string; attachment: string }[] = []) {}
 
   async visit(url: string): Promise<void> {
-    const at = url.replace(CURRENT_RP_ID, '127.0.0.1');
-    const html = await (await fetch(at)).text();
+    const html = (await fetchPage(url)).body;
     const asked = JSON.parse(/const CONFIG = (\{.*?\});/s.exec(html)?.[1] ?? '{}') as Asked;
     this.pages.push(asked);
+    const { heard } = await listenForTheEnd(url, asked.nonce);
+    this.heard.push(heard);
     this.during();
-    await fetch(`${at}/result?nonce=${asked.nonce}`, { method: 'POST', body: JSON.stringify(this.answer(asked)) });
+    await postResult(url, asked.nonce, this.answer(asked)).catch(() => undefined); // nobody is there after a lock
   }
 
   private answer(asked: Asked): object {
@@ -55,7 +59,7 @@ class Browser {
     if (mine.some((one) => asked.exclude.includes(one.id))) {
       return { error: 'The authenticator was previously registered', errorName: 'InvalidStateError' };
     }
-    const id = `new-${this.pages.length}`;
+    const id = `new-key${this.pages.length}`;
     this.holds.push({ id, attachment: asked.attachment });
     return released(id);
   }
@@ -147,7 +151,7 @@ async function entryWith(keys: readonly (typeof BLUE | typeof HELLO)[], twin = f
 
 test('an entry with a fingerprint asks how; a touch opens that one entry and no other, a touch that fails brings the list back, and the PIN is one row away', async () => {
   const browser = new Browser();
-  const p = personAt(disk(await entryWith([HELLO, BLUE], true)), browser, 'win32', ['hello']);
+  const p = personAt(disk(await entryWith([HELLO, BLUE], true)), browser, 'win32', ['my-hello']);
   p.picks.push('This computer');
   assert.equal((await open(p)).kind, 'declined', 'nothing within reach holds the credential, and the second list was dismissed');
   const rows = ['This computer (Windows Hello)', 'Security key "Blue key"', 'Enter the PIN'];
@@ -155,11 +159,11 @@ test('an entry with a fingerprint asks how; a touch opens that one entry and no 
   assert.match(p.lists[1].said ?? '', /cancelled, ran out of time/);
   assert.equal(p.w.attempts.cooldownMs(ACCOUNT, ENTRY, Date.now()), 0);
 
-  browser.holds.push({ id: 'hello', attachment: 'platform' });
+  browser.holds.push({ id: 'my-hello', attachment: 'platform' });
   p.picks.push('This computer');
   assert.equal((await open(p)).kind, 'in');
   assert.deepEqual([typeof p.w.session.grantedOpener(ACCOUNT, ENTRY), p.w.session.grantedOpener(ACCOUNT, 'e2')], ['object', undefined], 'one touch opened more than was asked for');
-  assert.deepEqual(browser.pages.map((page) => page.credentialIds), [['hello'], ['hello']], 'another credential was asked for');
+  assert.deepEqual(browser.pages.map((page) => page.credentialIds), [['my-hello'], ['my-hello']], 'another credential was asked for');
 
   p.picks.push('Enter the PIN');
   p.types.push(PIN);
@@ -172,10 +176,10 @@ test('only what can work on this computer is offered, and with nothing to offer 
   const hello = await entryWith([HELLO]);
   const blueAndPin = ['Security key "Blue key"', 'Enter the PIN'];
   const cases: [string, Saved, string, string[], string[] | undefined][] = [
-    ['not Windows', both, 'linux', ['hello'], blueAndPin],
-    ['the Hello of another computer', both, 'win32', ['other'], blueAndPin],
+    ['not Windows', both, 'linux', ['my-hello'], blueAndPin],
+    ['the Hello of another computer', both, 'win32', ['not-mine'], blueAndPin],
     ['only the Hello of another computer', hello, 'win32', [], undefined],
-    ['no authenticator', await protectedEntry(), 'win32', ['hello'], undefined],
+    ['no authenticator', await protectedEntry(), 'win32', ['my-hello'], undefined],
   ];
   for (const [name, saved, platform, own, rows] of cases) {
     const p = personAt(disk(saved), new Browser(), platform, own);
@@ -219,6 +223,7 @@ test('adding asks for the PIN also when the entry is open; a wrong PIN, a lock d
   p.picks.push('This computer');
   await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
   assert.equal(browser.pages.length, 1);
+  assert.match(await browser.heard[0], /^The vaults were locked/, 'the page still asked for a touch after the lock');
   assert.deepEqual(await idsIn(on), [], 'a vault locked during the touch got a fingerprint');
 });
 
@@ -229,7 +234,7 @@ test('a second entry gets the authenticator that is in use already; a new one is
   await w.storage.setPassword(ACCOUNT, 'e3', stored('third pw'));
   await w.pin.protectEntity(w.storage, ACCOUNT, 'e3', PIN);
   await w.storage.updateDetailsFields(ACCOUNT, 'e3', { pinProtected: true });
-  const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }, { id: 'hello', attachment: 'platform' }]);
+  const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }, { id: 'my-hello', attachment: 'platform' }]);
   const p = personAt(on, browser); // this computer has forgotten which Hello credential is its own
   const addTo = async (...picks: string[]): Promise<void> => {
     p.types.push(PIN);
@@ -242,8 +247,8 @@ test('a second entry gets the authenticator that is in use already; a new one is
   assert.match(p.s.infos.join(), /"third" now opens with its PIN or with security key "Blue key"\./);
 
   await addTo('This computer');
-  assert.deepEqual(browser.pages.slice(1).map(({ op, exclude }) => [op, [...exclude].sort()]), [['register', ['blue', 'hello']], ['authenticate', []]]);
-  assert.deepEqual(p.w.hello.helloCredentialsHere(ACCOUNT), ['hello'], 'the credential Windows has already was not learned');
+  assert.deepEqual(browser.pages.slice(1).map(({ op, exclude }) => [op, [...exclude].sort()]), [['register', ['blue', 'my-hello']], ['authenticate', []]]);
+  assert.deepEqual(p.w.hello.helloCredentialsHere(ACCOUNT), ['my-hello'], 'the credential Windows has already was not learned');
   assert.match(p.s.infos.join(), /with its PIN or with this computer \(Windows Hello\)\./);
   const [page] = browser.pages.slice(1);
   assert.deepEqual([page.attachment, page.userHandle], ['platform', crypto.createHash('sha256').update(`creds-for-devs/entry-user:${ACCOUNT}`).digest('base64url')]);
@@ -276,10 +281,10 @@ test('a known key that does not answer is never registered again by itself', asy
   p.s.modalAnswers.push('Try Again', 'Register Again');
   await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
   assert.deepEqual(browser.pages.map(({ op }) => op), ['authenticate', 'authenticate', 'register']);
-  assert.deepEqual(await idsIn(on), ['blue', 'new-3']);
+  assert.deepEqual(await idsIn(on), ['blue', 'new-key3']);
 });
 
-test('an entry with as many authenticators as are read refuses one more, and an id that is none is never offered', async () => {
+test('an entry with as many authenticators as are read refuses one more; ids that are none are never offered, the PIN box says why, and Remove takes them away', async () => {
   const on = disk(await entryWith([BLUE]));
   const w = windowOver(on);
   const password = (await w.storage.getPassword(ACCOUNT, ENTRY)) ?? assert.fail();
@@ -289,13 +294,20 @@ test('an entry with as many authenticators as are read refuses one more, and an 
       await w.storage[slot](ACCOUNT, ENTRY, withKeyWraps(value ?? assert.fail(), ids.map((id) => ({ ...item, id })) as never));
     }
   };
-  await holding(['"><script>', 'x'.repeat(1365)]);
-  assert.deepEqual(await w.openers.offered(w.storage, ACCOUNT, ENTRY), { kind: 'pin' });
-
-  const full = Array.from({ length: 32 }, (_one, i) => `key-${i}`);
+  const full = Array.from({ length: 32 }, (_one, i) => `key-${1000 + i}`);
   await holding(full);
   await assert.rejects(add(w, BLUE), /as many fingerprints and security keys as an entry can have \(32\)/);
   assert.deepEqual(await idsIn(on), full);
+
+  const none = ['"><script>', 'x'.repeat(1365), 'A', 'AB']; // the last two are characters of base64url and no bytes in it
+  await holding(none);
+  const p = personAt(on);
+  await open(p);
+  assert.match(p.s.boxPrompts[0], /^This version cannot use the fingerprint or key/, 'the person was not told why only the PIN is asked');
+  p.types.push(PIN);
+  p.s.modalAnswers.push('Remove');
+  await p.w.authenticators.removeFromEntry(nodeOf(p), depsOf(p));
+  assert.deepEqual(await idsIn(on), [], 'what this version cannot use cannot be removed either');
 });
 
 // ---- remove ----
@@ -323,7 +335,7 @@ test('the menu offers the removal on an entry that carries an authenticator, and
 
 test('after a removal the old key opens nothing in a new window and the PIN still does; a wrong PIN or a No keeps the key', async () => {
   const on = disk(await entryWith([HELLO, BLUE]));
-  const p = personAt(on, new Browser(), 'win32', ['hello']);
+  const p = personAt(on, new Browser(), 'win32', ['my-hello']);
   const remove = async (pin: string, answer?: string): Promise<void> => {
     p.types.push(pin);
     p.s.modalAnswers.splice(0, 9, answer);
@@ -331,14 +343,14 @@ test('after a removal the old key opens nothing in a new window and the PIN stil
   };
   await remove('not-the-pin', 'Remove');
   await remove(PIN, undefined);
-  assert.deepEqual(await idsIn(on), ['hello', 'blue'], 'a wrong PIN or a No took them away');
+  assert.deepEqual(await idsIn(on), ['my-hello', 'blue'], 'a wrong PIN or a No took them away');
   assert.match(p.s.modalDetails[0], /^This computer \(Windows Hello\) and "Blue key" will no longer open it\. The PIN stays\. Old backups still open with them\./);
 
   const [old] = [await heldIn(on.now())];
   await remove(PIN, 'Remove');
   assert.deepEqual(await idsIn(on), []);
 
-  const later = personAt(on, new Browser([{ id: 'blue', attachment: 'cross-platform' }]), 'win32', ['hello']);
+  const later = personAt(on, new Browser([{ id: 'blue', attachment: 'cross-platform' }]), 'win32', ['my-hello']);
   later.types.push(PIN);
   assert.equal((await open(later)).kind, 'in');
   assert.deepEqual([later.lists.length, later.s.boxes], [0, 1]);

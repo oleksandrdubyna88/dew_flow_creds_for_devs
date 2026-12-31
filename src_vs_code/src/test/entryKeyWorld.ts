@@ -135,12 +135,12 @@ export function protectedEntry(): Promise<Saved> {
   return made;
 }
 
-/** The same with one authenticator, `laptop`. */
+/** The same with one authenticator, `notebook`. */
 let enrolled: Promise<Saved> | undefined;
 export function enrolledEntry(): Promise<Saved> {
   enrolled ??= (async () => {
     const on = disk(await protectedEntry());
-    await add(windowOver(on), authenticator('laptop'));
+    await add(windowOver(on), authenticator('notebook'));
     return on.now();
   })();
   return enrolled;

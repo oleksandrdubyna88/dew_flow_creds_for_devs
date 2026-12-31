@@ -16,8 +16,8 @@ import {
  * commands that change it, the door, and everything that writes into such an entry.
  */
 
-const LAPTOP = authenticator('laptop');
-const STICK = authenticator('stick');
+const LAPTOP = authenticator('notebook');
+const STICK = authenticator('usbstick');
 
 /** What a step before must have left there. */
 function must<T>(value: T | undefined): T {
@@ -66,13 +66,13 @@ test('adding an authenticator, stopped after any write, leaves every value open 
   const on = disk(await protectedEntry());
   await add(windowOver(on), LAPTOP);
   await assertOpensAfterEveryWrite(on, SAME);
-  assertOneHeader(await heldIn(on.now()), ['laptop']);
+  assertOneHeader(await heldIn(on.now()), ['notebook']);
 
   const stopped = disk(await halfWay(on));
   const w = windowOver(stopped);
   assert.deepEqual(await w.openers.offered(w.storage, ACCOUNT, ENTRY), { kind: 'pin', why: w.openers.PART_WITHOUT }, 'a half-added authenticator was offered');
   await add(w, LAPTOP);
-  assertOneHeader(await heldIn(stopped.now()), ['laptop']);
+  assertOneHeader(await heldIn(stopped.now()), ['notebook']);
   assert.deepEqual(await textsIn(stopped.now()), { notes: 'a note', password: 'hunter2', kept: ['older pw'] });
 });
 
@@ -91,7 +91,7 @@ test('a second authenticator joins the same key, stopped after any write or not,
 
   await assertOpensAfterEveryWrite(on, SAME);
   const held = await heldIn(on.now());
-  assertOneHeader(held, ['laptop', 'later', 'stick']);
+  assertOneHeader(held, ['notebook', 'later', 'usbstick']);
   assert.equal(wrapOf(held.password), wrapOf(before.password), 'a second authenticator made a new key, so the first one was lost');
   assert.equal((await openByTouch(windowOver(on), LAPTOP)).kind, 'in');
   assert.equal((await openByTouch(windowOver(on), STICK)).kind, 'in');
@@ -100,7 +100,7 @@ test('a second authenticator joins the same key, stopped after any write or not,
 test('removing the authenticators, stopped after any write, leaves every value open to the PIN alone; at the end nothing carries one and the old key opens nothing', async () => {
   const on = disk(await enrolledEntry());
   const w = windowOver(on);
-  const oldKey = must(await w.openers.releasedKey(w.storage, ACCOUNT, ENTRY, 'laptop', LAPTOP.prfSecret));
+  const oldKey = must(await w.openers.releasedKey(w.storage, ACCOUNT, ENTRY, 'notebook', LAPTOP.prfSecret));
   const decisions = decisionsIn(on.now());
 
   await removeAll(w);
@@ -123,7 +123,7 @@ test('removing the authenticators, stopped after any write, leaves every value o
 test('removing the protection and restoring a version, by the touched key and stopped after any write, leave every value readable', async () => {
   const unprotected = disk(await enrolledEntry());
   const a = windowOver(unprotected);
-  const key = must(await a.openers.releasedKey(a.storage, ACCOUNT, ENTRY, 'laptop', LAPTOP.prfSecret));
+  const key = must(await a.openers.releasedKey(a.storage, ACCOUNT, ENTRY, 'notebook', LAPTOP.prfSecret));
   const result = await a.pin.unprotectEntity(a.storage, ACCOUNT, ENTRY, key);
   await assertOpensAfterEveryWrite({ ...unprotected, copies: [...unprotected.copies, unprotected.now(), unprotected.now()] }, SAME);
   assert.equal(result.foreignKept, 1, 'the version from before the authenticator opens only with the PIN, and that is said');
@@ -136,7 +136,7 @@ test('removing the protection and restoring a version, by the touched key and st
   restored.copies.length = 0;
   await b.restore.restoreVersion(b.storage, ACCOUNT, ENTRY, asVersion({ password: 'older pw', notes: 'older note' }), must(b.session.grantedOpener(ACCOUNT, ENTRY)));
   await assertOpensAfterEveryWrite(restored, { notes: ['a note', 'older note'], password: ['hunter2', 'older pw'], kept: ['a note', 'hunter2', 'older pw'] });
-  assertOneHeader(await heldIn(restored.now()), ['laptop']);
+  assertOneHeader(await heldIn(restored.now()), ['notebook']);
 });
 
 // ---- older versions and kept versions ----
@@ -153,7 +153,7 @@ test('a value an older version saved into the entry: the authenticator is not of
   const silent = w.gates.silentPinGate(ACCOUNT, ENTRY, 'prod-db');
   assert.equal(await w.admission.openedText(await w.storage.getNotes(ACCOUNT, ENTRY), silent), 'from 1.35.2');
   assert.equal(await w.admission.openedText(await w.storage.getPassword(ACCOUNT, ENTRY), silent), 'hunter2');
-  assert.deepEqual(await add(w, STICK), ['label of laptop'], 'the authenticator that has to be added again was not named');
+  assert.deepEqual(await add(w, STICK), ['label of notebook'], 'the authenticator that has to be added again was not named');
 });
 
 test('kept versions from before a new key open with the PIN they were sealed under and never by touch, carry no authenticator, and do not decide what is offered', async () => {
@@ -208,14 +208,14 @@ test('after a touch every write goes in under the entry\'s key with the authenti
   await Promise.all(a.background.map(({ work }) => work));
 
   const held = await heldIn(on.now());
-  assertOneHeader(held, ['laptop', 'stick']);
+  assertOneHeader(held, ['notebook', 'usbstick']);
   assert.equal(await withPin(must(held.notes)), 'a new note');
   const totp = must(carried(await a.storage.getTotp(ACCOUNT, ENTRY)));
   assert.equal(await withPin(totp), 'otpauth://totp/x?secret=ABC');
-  assert.deepEqual(idsOf(totp), ['laptop', 'stick']);
+  assert.deepEqual(idsOf(totp), ['notebook', 'usbstick']);
   await Promise.all([a.storage.setNotes(ACCOUNT, ENTRY, undefined), a.storage.deleteTotp(ACCOUNT, ENTRY), a.storage.deletePassword(ACCOUNT, ENTRY)]);
   await writer.setNotes(ACCOUNT, ENTRY, 'into the emptied entry');
-  assert.deepEqual(idsOf((await heldIn(on.now())).notes), ['laptop', 'stick'], 'the authenticator added last was forgotten');
+  assert.deepEqual(idsOf((await heldIn(on.now())).notes), ['notebook', 'usbstick'], 'the authenticator added last was forgotten');
   const kept = must(carried(held.kept[0].secrets.password));
   assert.equal(await withPin(kept), 'in the clear', 'the kept version was not sealed');
   assert.deepEqual(idsOf(kept), []);
@@ -344,7 +344,7 @@ test('a value another window saves while a run prepares is not lost: add, remove
 test('a touch opens during the wait after wrong PINs, counts nothing and ends the wait; it opens the one entry that was asked for', async () => {
   const on = disk(await enrolledEntry());
   const w = windowOver(on);
-  await w.storage.addNode(ACCOUNT, { id: 'e2', name: 'other', type: 'entity', parentId: null, details: credential('e2') });
+  await w.storage.addNode(ACCOUNT, { id: 'e2', name: 'not-mine', type: 'entity', parentId: null, details: credential('e2') });
   await w.storage.setPassword(ACCOUNT, 'e2', stored(must((await heldIn(on.now())).password))); // the same authenticator, another entry
   for (let i = 0; i < 5; i += 1) {
     w.attempts.noteWrong(ACCOUNT, ENTRY, Date.now());
@@ -458,7 +458,7 @@ test('two computers change the entry at once, whichever syncs first: the notes a
 test('an upload taken in the middle of an add or a removal does not stay on another computer once the finished entry is uploaded', async () => {
   const runs: [Promise<Saved>, (w: Window) => Promise<unknown>, string[]][] = [
     [enrolledEntry(), removeAll, []],
-    [protectedEntry(), (w) => add(w, LAPTOP), ['laptop']],
+    [protectedEntry(), (w) => add(w, LAPTOP), ['notebook']],
   ];
   for (const [start, run, ids] of runs) {
     const here = disk(await start);
@@ -473,7 +473,7 @@ test('an upload taken in the middle of an add or a removal does not stay on anot
 });
 
 test('a cleared value that a sync brings back has the authenticators of the entry as it is now, never those that were removed', async () => {
-  for (const [change, ids] of [[removeAll, []], [() => Promise.resolve(), ['laptop']]] as const) {
+  for (const [change, ids] of [[removeAll, []], [() => Promise.resolve(), ['notebook']]] as const) {
     const here = disk(await enrolledEntry());
     const w = windowOver(here);
     await w.storage.updateNodeFields(ACCOUNT, ENTRY, {});
@@ -519,7 +519,7 @@ test('where a fingerprint was removed and another computer\'s later edit brings 
       await synced(there, here);
     }
     const said = await synced(here, there);
-    assert.deepEqual(idsOf((await heldIn(here.now())).notes), ['laptop'], 'the fingerprint did not come back, so there is nothing to say');
+    assert.deepEqual(idsOf((await heldIn(here.now())).notes), ['notebook'], 'the fingerprint did not come back, so there is nothing to say');
     assert.deepEqual(said.map(({ won }) => won), ['authenticator-back'], `the edited computer synced first: ${editedFirst}`);
     assert.match(conflictNotice(said[0]), /opens with a fingerprint or a security key again.*Run Remove Fingerprints and Security Keys/);
   }
