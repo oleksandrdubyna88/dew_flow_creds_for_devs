@@ -33,6 +33,8 @@ export class CeremonyPage {
   private readonly cookie = `ceremony=${crypto.randomBytes(24).toString('base64url')}`;
   private readonly routes: ReadonlyMap<string, (req: http.IncomingMessage, res: http.ServerResponse) => void>;
   private served = false;
+  /** The refusal of a second reader, while it is being written: the one thing `close` waits for. */
+  private lastWords: http.ServerResponse | undefined;
   private resolve: (body: string) => void = () => undefined;
   private reject: (reason: Error) => void = () => undefined;
 
@@ -53,11 +55,20 @@ export class CeremonyPage {
     server.on('request', (req, res) => this.handle(req, res));
   }
 
-  /** Over, now: nothing is answered any more, and no connection a browser keeps open can hold it up. */
+  /** Over, now: whoever waits for the answer hears `reason` at once, whatever a browser still holds open. */
   end(reason: Error): void {
     this.reject(reason);
+    this.close();
+  }
+
+  /** Nothing is served any more, and no connection is left. */
+  close(): void {
     this.server.close();
-    this.server.closeAllConnections();
+    if (this.lastWords === undefined || this.lastWords.closed) {
+      this.server.closeAllConnections();
+    } else {
+      this.lastWords.once('close', () => this.server.closeAllConnections());
+    }
   }
 
   private handle(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -72,8 +83,9 @@ export class CeremonyPage {
   private servePage(req: http.IncomingMessage, res: http.ServerResponse): void {
     if (this.served && !this.isFirstReader(req)) {
       const reason = this.options.openedAgain();
-      res.once('close', () => this.end(reason));
-      res.writeHead(410, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end(reason.message);
+      this.lastWords = res.writeHead(410, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(reason.message);
+      this.end(reason); // before anyone can answer
       return;
     }
     this.served = true;
@@ -98,8 +110,8 @@ export class CeremonyPage {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
-      // The page hears that it was heard before the server goes away under it.
-      res.once('close', () => this.resolve(Buffer.concat(chunks).toString('utf8')));
+      // Only once the 204 is on its way, so that the page and VS Code say the same about how it ended.
+      res.once('finish', () => this.resolve(Buffer.concat(chunks).toString('utf8')));
       res.writeHead(204).end();
     });
   }

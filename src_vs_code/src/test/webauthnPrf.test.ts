@@ -27,6 +27,8 @@ type Prf = typeof import('../webauthnPrf');
 interface Browser {
   /** What the "browser" does once the extension opens the URL. */
   visit(url: string): Promise<void>;
+  /** VS Code is still asking whether to open the link. */
+  asking?: true;
 }
 
 interface World {
@@ -51,7 +53,7 @@ function world(browser: Browser, options: { cancel?: boolean } = {}): World {
         const url = uri.toString();
         w.opened.push(url);
         void browser.visit(url);
-        return Promise.resolve(true);
+        return browser.asking === true ? new Promise(() => undefined) : Promise.resolve(true);
       },
     },
     Uri: { parse: (u: string): { toString(): string } => ({ toString: () => u }) },
@@ -323,6 +325,12 @@ test('a cancel ends the flow at once, also while a request is still being receiv
       unfinished.flushHeaders();
     },
   });
+
+  await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
+});
+
+test('a cancel ends the flow also while VS Code still asks whether to open the link', { timeout: 10_000 }, async () => {
+  const w = world({ asking: true, visit: () => Promise.resolve() }, { cancel: true });
 
   await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
 });

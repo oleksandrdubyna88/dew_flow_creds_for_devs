@@ -27,7 +27,7 @@ const RP_NAME = 'CredsForDevs';
 const TIMEOUT_MS = 2 * 60_000;
 const CANCELLED = 'Security-key flow cancelled.';
 const OPENED_AGAIN =
-  'The page for the security key was opened a second time, by another browser or program, so it was stopped. Start again from VS Code.';
+  'The page for the security key was opened a second time, and VS Code could not confirm that it was the same browser, so it was stopped. Start again from VS Code.';
 
 export interface PrfResult {
   /** base64url credential id. */
@@ -126,7 +126,6 @@ async function runFlow(
   }, TIMEOUT_MS);
 
   try {
-    await vscode.env.openExternal(vscode.Uri.parse(`http://${host}/${pathToken}`));
     const answer = await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -138,6 +137,9 @@ async function runFlow(
       },
       (_progress, cancel) => {
         cancel.onCancellationRequested(() => served.end(new WebAuthnError(CANCELLED, true)));
+        // Not waited for: VS Code may ask first whether to open the link, and Cancel and the time limit hold then too.
+        // "No" is not the end either, because that question also offers to copy the link.
+        vscode.env.openExternal(vscode.Uri.parse(`http://${host}/${pathToken}`)).then(undefined, (error: Error) => served.end(error));
         return served.answer;
       },
     );
@@ -155,7 +157,7 @@ async function runFlow(
     return { credentialId: payload.credentialId, secret };
   } finally {
     clearTimeout(timeout);
-    served.end(new WebAuthnError(CANCELLED, true));
+    served.close();
   }
 }
 

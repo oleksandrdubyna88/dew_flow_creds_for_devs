@@ -25,7 +25,7 @@ computer: one with an older version can still lose such a change.
 An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
 keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
 also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
-program opens the same page, the step ends and says so. If you touch the key after the step has ended, the page tells you to start again from VS Code.
+program opens the same page, the step ends and says so (also a reload, if your browser blocks cookies for the page). If you touch the key after the step has ended, the page tells you to start again from VS Code.
 
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
