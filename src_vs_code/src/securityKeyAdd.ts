@@ -62,7 +62,7 @@ async function prepare(host: KeyAddHost, account: StoredAccount, replacing: KeyW
   if (ready === undefined) {
     return undefined;
   }
-  const key = await host.vaultKeys.unlock(account, ready.raw, { interactive: true });
+  const key = await host.vaultKeys.unlock(account, ready.raw, { interactive: true, ownVault: true });
   if (key === undefined) {
     void vscode.window.showErrorMessage('Could not unlock the vault — key not added.');
     return undefined;

@@ -89,5 +89,5 @@ test('X20 a certificate login (#279) after a lock in another window: the covered
   assert.equal(await certificateLogin(), true, 'answered "Allow once", the next certificate login signs: the key is still loaded');
   assert.equal(B.w.dialogs.length, 2, 'the login window of a certificate login in B outlived the lock in A');
   assert.match(B.w.dialogs[1], NAMES_THE_CERTIFICATE);
-  assert.ok(B.w.buttons[1].includes(LONGER), `B's own vault is unlocked, so a longer window is still offered: ${JSON.stringify(B.w.buttons[1])}`);
+  assert.ok(!B.w.buttons[1].includes(LONGER), `the lock in A locked B's vaults too (#464), so no longer window is offered: ${JSON.stringify(B.w.buttons[1])}`);
 });

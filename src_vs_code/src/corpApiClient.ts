@@ -1,5 +1,6 @@
 import { CLIENT_CONTRACT_VERSION, CONTRACT_HEADER, UPGRADE_REQUIRED, tooOldMessage } from './contractVersion';
 import { describeError } from './describeError';
+import { HearStanding, UNHEARD, tellStanding } from './serverStanding';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './serverTransport';
 import { StoredAccount } from './types';
 
@@ -25,6 +26,7 @@ export class CorpApiClient {
     readonly location: string,
     private readonly tokenFor: (account: StoredAccount) => Promise<string | undefined>,
     private readonly timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+    private readonly standing: HearStanding = UNHEARD,
   ) {}
 
   url(path: string): string {
@@ -65,12 +67,15 @@ export class CorpApiClient {
       throw new Error(`No usable token for ${account.email} — sign in again.`);
     }
     const headers = CorpApiClient.headersFor(init, token);
+    const askedAt = performance.now();
     try {
-      return await fetch(this.url(path), {
+      const response = await fetch(this.url(path), {
         ...init,
         headers,
         signal: AbortSignal.timeout(this.deadline(timeoutMs)),
       });
+      tellStanding(this.standing, account, response, askedAt);
+      return response;
     } catch (error) {
       throw new Error(`Vault server unreachable (${this.location}): ${describeError(error)}`);
     }

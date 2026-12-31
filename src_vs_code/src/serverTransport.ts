@@ -1,3 +1,4 @@
+import { HearStanding, UNHEARD, saysDeactivated, tellStanding } from './serverStanding';
 import {
   CLIENT_CONTRACT_VERSION,
   CONTRACT_HEADER,
@@ -76,12 +77,6 @@ async function refusalDetail(response: Response): Promise<string> {
   return body.length > 0 ? `${body} (HTTP ${response.status})` : `HTTP ${response.status}.`;
 }
 
-/** The header a corporate server sets when the CALLER's own account is the reason for a 403. */
-const REASON_HEADER = 'X-Creds-Reason';
-
-/** Its one value today: an administrator set this account to inactive. */
-const ACCOUNT_DEACTIVATED = 'account-deactivated';
-
 /**
  * What a 403 means, in the sender's own words rather than ours.
  *
@@ -95,7 +90,7 @@ const ACCOUNT_DEACTIVATED = 'account-deactivated';
  * was that their colleague had been deactivated.</p>
  */
 async function refusedMessage(account: StoredAccount, location: string, response: Response): Promise<string> {
-  if (response.headers.get(REASON_HEADER) === ACCOUNT_DEACTIVATED) {
+  if (saysDeactivated(response)) {
     return `${account.email} has been deactivated by an administrator on ${location} (403). Ask an administrator to re-activate the account.`;
   }
   const said = (await response.text().catch(() => '')).trim().slice(0, REFUSAL_QUOTE_LIMIT);
@@ -174,6 +169,7 @@ export class ServerTransport implements VaultTransport {
     private readonly timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
     /** Told once, if this extension turns out to be behind the server it is talking to. */
     private readonly warn: (message: string) => void = () => undefined,
+    private readonly standing: HearStanding = UNHEARD,
   ) {}
 
   /** The contract version the server last reported, or 0 if it has never said. */
@@ -238,6 +234,7 @@ export class ServerTransport implements VaultTransport {
       );
     }
     const headers = requestHeaders(init, token);
+    const askedAt = performance.now();
     let response: Response;
     try {
       response = await fetch(this.url(path), {
@@ -265,6 +262,7 @@ export class ServerTransport implements VaultTransport {
         `Vault server rejected the ${account.provider} token for ${account.email} (401). Sign in again.`,
       );
     }
+    tellStanding(this.standing, account, response, askedAt);
     if (response.status === 403) {
       throw new Error(await refusedMessage(account, this.location, response));
     }

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { VaultLockPlace } from '../vaultLock';
 import type * as vscode from 'vscode';
 import { loadWithVscode, StubEventEmitter } from './vscodeStub';
 import { encryptJsonWrapped } from '../cryptoUtils';
@@ -40,6 +41,18 @@ export function secretStorage(stored: Map<string, string>): vscode.SecretStorage
   } as vscode.SecretStorage;
 }
 
+/** The place of the lock for a test of ONE window: a stamp in memory. Two windows over a real one are `sharedWindows.ts`. */
+export function memoryPlace(): VaultLockPlace {
+  let stamp: string | undefined;
+  let made = 0;
+  return {
+    stamp: { read: () => stamp, publish: () => void (stamp = `stamp-${(made += 1)}`) },
+    idleMinutes: () => 720,
+    wait: () => Promise.resolve(),
+    tell: () => undefined,
+  };
+}
+
 /**
  * Store a PIN for ACCOUNT through the instance — the key it files a PIN under is its own business — so the
  * silent route (the one background sync takes) can open a vault without asking anybody anything.
@@ -67,7 +80,8 @@ export async function keysHolding(pin: string | undefined, typed?: string): Prom
     },
     workspace: { getConfiguration: () => ({ get: <T>(_k: string, d: T): T => d }) },
   });
-  const keys = new mod.VaultKeys(secretStorage(stored));
+  const keys = new mod.VaultKeys(secretStorage(stored), memoryPlace());
+  keys.unlockWithNothingToCheck(); // a window starts locked (#464); these tests are about an open one
   if (pin !== undefined) {
     await storePin(keys, pin);
   }

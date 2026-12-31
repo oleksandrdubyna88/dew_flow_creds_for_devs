@@ -126,6 +126,9 @@ export class SyncManager implements vscode.Disposable {
   /** Who the officers are, for the sentence shown when a vault enrols. */
   escrowOfficers: readonly string[] = [];
 
+  /** Settles when this window has found out whether the vaults are open in the other windows (#464); set once at activation. */
+  lockKnown: Promise<unknown> | undefined;
+
   /**
    * How a cycle finds out whether this account's vault should be sealed to the server's login key,
    * and with which key. A settable field for the reason `resolveEscrow` is one.
@@ -294,7 +297,7 @@ export class SyncManager implements vscode.Disposable {
     if (raw === undefined) {
       return 'none';
     }
-    const key = await this.keys.unlock(account, raw, { interactive: true });
+    const key = await this.keys.unlock(account, raw, { interactive: true, ownVault: true });
     if (key === undefined) {
       void vscode.window.showErrorMessage(
         'Could not unlock the vault with the current PIN/key — PIN not changed.',
@@ -346,7 +349,8 @@ export class SyncManager implements vscode.Disposable {
       vscode.workspace.getConfiguration(CONFIG_SECTION).get<number>(INTERVAL_SETTING, 5),
     );
     this.interval = setInterval(() => void this.syncAll(BACKGROUND), minutes * 60_000);
-    void this.syncAll(BACKGROUND); // initial pull on startup / enable
+    // Initial pull on startup / enable, once this window knows whether the vaults are open (#464): before that it would report a lock.
+    void Promise.resolve().then(() => this.lockKnown).then(() => this.syncAll(BACKGROUND));
   }
 
   private note(accountId: string, pushed: boolean, trigger: PushTrigger): Promise<void> {
@@ -465,7 +469,7 @@ export class SyncManager implements vscode.Disposable {
       }
     }
     // PIN, cached master key, or a security-key touch — VaultKeys decides.
-    const key = await this.keys.unlock(account, raw, { interactive });
+    const key = await this.keys.unlock(account, raw, { interactive, ownVault: true });
     if (key === undefined) {
       this.noteLocked(account, interactive);
       return { applied: false, pushed: false, stopped: true };

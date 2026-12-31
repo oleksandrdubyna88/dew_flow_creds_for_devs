@@ -43,7 +43,7 @@ import { refreshOrgPolicy } from './orgPolicyRefresh';
 import { checkBackups } from './backupWatch';
 import { corpPolicyWiring, policiedAccounts, vscodeBackupWatch } from './corpPolicyWiring';
 import { LoginKeySession } from './devLoginKeySession';
-import { evictAndLock, wireCorpEscrow, wireDevBinding } from './corpBindingWiring';
+import { bridgeStanding, evictAndLock, wireCorpEscrow, wireDevBinding } from './corpBindingWiring';
 import { RecoverySessionKeys } from './breakGlass';
 import { CredTreeDataProvider, VIEW_ID } from './treeDataProvider';
 import { ARRIVAL_WINDOW_MS, ArrivalHighlights } from './arrivalHighlight';
@@ -53,6 +53,9 @@ import { AgentDoors, DoorSources, doorsOf } from './agentDoors';
 import { DepDecorationProvider } from './depDecorations';
 import { ExpansionMemory, expansionKey } from './treeExpansion';
 import { formPanels } from './formPanels';
+import { BlockedAccounts } from './blockedAccounts';
+import { exceptLockShare } from './profileChanges';
+import { lockPlace, wireIdleLock, wireSharedLock } from './vaultLockWiring';
 import { closeFormsOnLock, forgetPinsOnLockOrSignOut, makeLockNow } from './lockNow';
 import { ConfigRouteSources } from './brokerConfigRoute';
 import { EntityFlagsRefresher, entityFlagSource, entityKey } from './entityFlags';
@@ -86,7 +89,6 @@ import { registerPinCommands } from './pinCommands';
 import { pushLogOver, syncReminderDue } from './syncReminder';
 export { maskingBanner } from './outputMask';
 import { wireSshAgent } from './sshAgentWiring';
-import { autoLockMinutesSetting } from './autoLockSetting';
 import { LockStatusBar } from './statusBar';
 import { asElement } from './commandTargets';
 import {
@@ -271,7 +273,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   // Unlock coordinator (PIN / security keys / cached master keys). Every lock closes the open forms (#258) and forgets the entry PINs, as a sign-out does (#446), before any command can grant one.
-  const vaultKeys = new VaultKeys(context.secrets);
+  const vaultKeys = new VaultKeys(context.secrets, lockPlace(storageDir, log));
+  const blocked = new BlockedAccounts(context.secrets, (message) => log.warn('corp', message));
   context.subscriptions.push(vaultKeys); // disposes the lock event with the extension
   context.subscriptions.push(vaultKeys.onDidLock(() => bridgeSessions.lockAll()), vaultKeys.onDidUnlock(() => bridgeSessions.unlockAll()), closeFormsOnLock(vaultKeys, formPanels), forgetPinsOnLockOrSignOut(vaultKeys, storage, log));
 
@@ -300,9 +303,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // The developer binding: the login key this window holds, the unlock path that needs it, and the
   // sync cycle that decides what a write should bind. A blocked answer evicts the cached key and
   // locks, so a session already open stops being one. See corpBindingWiring.ts.
-  const loginKeys = new LoginKeySession((a) => transports.orgLoginKeyFor(a), evictAndLock(vaultKeys), (m) => log.info('corp', m));
+  const loginKeys = new LoginKeySession((a) => transports.orgLoginKeyFor(a), evictAndLock(vaultKeys, blocked), (m) => log.info('corp', m));
   const corpPolicyOf = (accountId: string): CorpPolicyState | undefined => provider.orgPolicy.get(accountId);
-  wireDevBinding({ session: loginKeys, keys: vaultKeys, sync, policyOf: corpPolicyOf, storedPin: (a) => vaultKeys.storedPin(a), heartbeatOf: (id) => context.globalState.get<number>(policyHeartbeatKey(id)) });
+  wireDevBinding({ session: loginKeys, keys: vaultKeys, sync, blocked, transports, policyOf: corpPolicyOf, storedPin: (a) => vaultKeys.storedPin(a), heartbeatOf: (id) => context.globalState.get<number>(policyHeartbeatKey(id)) });
 
   // Corporate escrow and the developer binding, both attached to the sync cycle after the transports
   // exist. See corpBindingWiring.ts for what each answer means and why "could not ask" changes nothing.
@@ -374,17 +377,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     say: (message) => void vscode.window.showInformationMessage(message),
   });
 
-  // Auto-lock. Checked on a coarse timer: the window is measured in tens of minutes, so
-  // a minute of drift costs nothing and a tighter tick would only wake the machine more.
-  const autoLock = setInterval(() => {
-    const minutes = autoLockMinutesSetting();
-    if (vaultKeys.dueForAutoLock(Date.now(), minutes)) {
-      lockNow(
-        `Vaults locked after ${minutes} minutes idle. Local credentials still work; sync resumes when you unlock.`,
-      );
-    }
-  }, 60_000);
-  context.subscriptions.push({ dispose: () => clearInterval(autoLock) });
+  // One lock for every VS Code window of this computer (#464): this window opens when another one has the vaults open. Last, when all that follows a lock listens.
+  const lockLink = wireSharedLock({ secrets: context.secrets, vaultKeys, blocked, storage, log });
+  sync.lockKnown = lockLink.started;
+  context.subscriptions.push(lockLink, wireIdleLock(vaultKeys, lockNow));
 
   /**
    * Recompute what each account can and cannot do, and repaint.
@@ -416,7 +412,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
    */
   let secretsSettle: ReturnType<typeof setTimeout> | undefined;
   context.subscriptions.push(
-    context.secrets.onDidChange(() => {
+    context.secrets.onDidChange(exceptLockShare(() => {
       if (secretsSettle !== undefined) {
         clearTimeout(secretsSettle);
       }
@@ -424,7 +420,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         secretsSettle = undefined;
         void refreshEntityFlags();
       }, SECRETS_SETTLE_MS);
-    }),
+    })),
     { dispose: () => clearTimeout(secretsSettle) },
   );
 
@@ -878,7 +874,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys });
 
-  const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
+  const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), standingOf: bridgeStanding(storage, loginKeys, vaultKeys), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
   context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
   registerDbContainerCommand(register, db.container, context.extensionPath, (message) => log.info('db-container', message));

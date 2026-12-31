@@ -105,6 +105,24 @@ test('a per-account location beats the global one, so two accounts can use two b
   assert.equal(kindOf(factory.forAccount(other)), 'ServerTransport');
 });
 
+test('only the server an account syncs to says whether that account is active', async () => {
+  const other: StoredAccount = { accountId: 'a2', email: 'work@corp.com', provider: 'google' };
+  const { factory } = build({ nasBackupPath: 'https://vault.corp.com', accountNasPaths: { 'work@corp.com': 'https://other.corp.com' } }, '/storage');
+  (factory as unknown as { tokenFor: () => Promise<string> }).tokenFor = () => Promise.resolve('token');
+  const heard: string[] = [];
+  factory.onStanding = (account) => void heard.push(account.accountId);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response('no', { status: 200 })); // no list, so every account is tried
+  try {
+    await factory.forAccount(ACCOUNT)?.listTeam([other, ACCOUNT]).catch(() => undefined);
+    await factory.forAccount(ACCOUNT)?.listTeam([ACCOUNT]).catch(() => undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(heard.filter((id) => id === 'a2'), []);
+  assert.ok(heard.includes('a1'));
+});
+
 // ---------------------------------------------------------------------------------------------
 // Entry-PIN plan, D7: a git deploy key held by a PIN-protected entry. Sync is automatic — it has no
 // window to ask in — and it wrote the envelope to disk as the key, which then could not authenticate.

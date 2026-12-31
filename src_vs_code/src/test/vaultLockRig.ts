@@ -63,9 +63,11 @@ export async function lockRig(
   /** The storage folder; a second window of the same profile is handed the first one's. */
   storageRoot: string = storageDir(),
 ): Promise<LockRig> {
-  const w = world({ ...options, also: ['../vaultKeys', '../sshAgentWiring'] });
-  const [keysModule, wiring] = w.modules as [VaultKeysModule, Wiring];
-  const vaultKeys = new keysModule.VaultKeys(secretStorage(new Map()));
+  const w = world({ ...options, also: ['../vaultKeys', '../sshAgentWiring', '../vaultLockWiring'] });
+  const [keysModule, wiring, lockWiring] = w.modules as [VaultKeysModule, Wiring, typeof import('../vaultLockWiring')];
+  const log = { info: (_source: string, line: string): void => void w.logs.push(line), warn: (_source: string, line: string): void => void w.logs.push(line) };
+  const vaultKeys = new keysModule.VaultKeys(secretStorage(new Map()), lockWiring.lockPlace(storageRoot, log));
+  vaultKeys.unlockWithNothingToCheck(); // a window starts locked (#464); the vaults of these tests are open
   subscribeFirst(vaultKeys.onDidLock);
   const context = { subscriptions: [] as { dispose(): unknown }[] };
   const provider = {

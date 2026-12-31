@@ -11,7 +11,7 @@ import { replaceFileSync } from './replaceFile';
  * This is the road by which the other windows of the profile learn of it: ONE file, the STAMP, in the storage folder
  * every window of a profile already shares. It holds one random id and nothing else — no time, no pid, nothing to parse
  * and nothing to trust. <b>The signal is: what is read differs from what this window last saw or wrote</b> — the
- * bytes and, on POSIX, the file itself (its inode and change time). No clock of this process is compared, so a clock
+ * bytes and the file itself (its inode and change time; on Windows its file id). No clock of this process is compared, so a clock
  * that jumps can neither make a signal nor hide one.</p>
  *
  * <h3>Why a file, and not the keychain or the memento</h3>
@@ -37,8 +37,8 @@ import { replaceFileSync } from './replaceFile';
  * <p>It can write this folder, so it can try to hide a lock. What is closed: putting the old BYTES back is still a
  * change on POSIX (another inode, or another change time); taking the stamp away is a lock, and from then on "no
  * stamp" is never read as "no lock" by a window that once saw one; a link or a FIFO in the stamp's place is not
- * followed and cannot block (`unreadable`, which keeps no window). What stays open, and is accepted: on Windows only
- * the bytes are compared; a window that never knew of a stamp cannot tell "none yet" from "one was made, and such a
+ * followed and cannot block (`unreadable`, which keeps no window). What stays open, and is accepted: on Windows
+ * old bytes written into the SAME file are not a change; a window that never knew of a stamp cannot tell "none yet" from "one was made, and such a
  * process deleted it and what a removal leaves" (the publish's OWN removal it can tell: `goneStampFile`); the
  * folder above the stamp can be replaced; and such a process can reach the agent's socket and the person's files by
  * other roads anyway. The bounds that need no signal stay — a window's own end, this window's own lock and auto-lock.</p>
@@ -289,14 +289,15 @@ function readMark(file: string, max: number): string | undefined {
 
 /**
  * The bytes — and on POSIX the inode and the change time before them, so the same bytes in another file, or put back
- * into this one, are not the same mark. On Windows the bytes alone: its file ids and change times were not measured.
+ * into this one, are not the same mark. On Windows the file id and the bytes: a replaced file and a copy put back have another id there
+ * (measured on NTFS, 2026-12-30), and the change time is left out because a backup program moves it.
  */
 function markOf(descriptor: number, max: number): string {
   const stat = regularFile(descriptor);
   const bytes = Buffer.alloc(max);
   // latin1: one character per byte, so two different files never compare as the same text.
   const text = bytes.toString('latin1', 0, fs.readSync(descriptor, bytes, 0, max, 0));
-  return process.platform === 'win32' ? text : `${stat.ino}:${stat.ctimeNs}:${text}`;
+  return process.platform === 'win32' ? `${stat.ino}:${text}` : `${stat.ino}:${stat.ctimeNs}:${text}`;
 }
 
 /** A stamp is a regular file. Anything else in its place — a FIFO, a device, a folder — is refused, which reads as `unreadable`. */
@@ -344,4 +345,15 @@ export function lockSignalIn(storageDir: string, onUnreadable?: (reason: string)
   const file = lockStampFile(storageDir);
   sweepDrafts(path.dirname(file), Date.now());
   return new LockSignal(nodeLockSignalFs(note), file, onUnreadable, note);
+}
+
+/**
+ * The stamp as the shared lock of the vaults needs it (#464, `sharedLock.ts`): its mark now, and a way to change it. Unlike
+ * {@link LockSignal.look} it remembers nothing, so any number of readers can ask.
+ */
+export function lockStampIn(storageDir: string, note: (line: string) => void = () => undefined): { read(): string | undefined; publish(): void } {
+  const files = nodeLockSignalFs(note);
+  const file = lockStampFile(storageDir);
+  const signal = new LockSignal(files, file, undefined, note);
+  return { read: () => files.read(file, STAMP_READ_MAX), publish: () => signal.publish() };
 }

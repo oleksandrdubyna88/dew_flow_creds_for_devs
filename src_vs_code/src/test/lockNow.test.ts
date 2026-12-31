@@ -11,11 +11,16 @@ import { makeLockNow } from '../lockNow';
  * closes them. The repaint hangs on the lock event (`repaintOnLock`), so it follows every lock, this one too.</p>
  */
 
-function rig(closedForms = 0): { calls: string[]; messages: string[]; lockNow: (notice: string) => void } {
+function rig(closedForms = 0, othersTold = true): { calls: string[]; messages: string[]; lockNow: (notice: string) => void } {
   const calls: string[] = [];
   const messages: string[] = [];
   const lockNow = makeLockNow({
-    vaultKeys: { lock: () => void calls.push('lock') },
+    vaultKeys: {
+      lock: () => {
+        calls.push('lock');
+        return othersTold;
+      },
+    },
     openForms: () => {
       calls.push('openForms');
       return closedForms;
@@ -34,4 +39,13 @@ test('lockNow counts the open forms, then locks the vaults, then says so', () =>
   lockNow('Vaults locked.');
 
   assert.deepEqual(calls, ['openForms', 'lock', 'say'], 'a lock left a step out or did them in another order (the count must come before the lock event closes the forms)');
+});
+
+test('a lock that the other windows could not be told does not claim that they are locked', () => {
+  const { messages, lockNow } = rig(0, false);
+
+  lockNow('Vaults locked in every VS Code window of this computer.');
+
+  assert.equal(messages.length, 1);
+  assert.doesNotMatch(messages[0], /every VS Code window/);
 });

@@ -6,6 +6,14 @@ import { OwnedShare, ShareItem, StoredAccount, TeamMember } from './types';
 import { ShareOutcome, VaultTransport } from './vaultTransport';
 import { writeVaultFileAtomically } from './nasFileWrite';
 
+/** Not created yet is no vault. Any other failure is told: a file that could not be read must not be taken for none, or be written over. */
+function absentOnly(error: unknown): undefined {
+  if ((error as { code?: unknown } | undefined)?.code !== 'FileNotFound') {
+    throw error;
+  }
+  return undefined;
+}
+
 /**
  * The original transport: a shared folder of `vault_<email>.enc` files.
  * Pending shares live as a plaintext array inside the recipient's own vault
@@ -39,8 +47,18 @@ export class FolderTransport implements VaultTransport {
         vscode.Uri.joinPath(this.dir, fileName),
       );
       return Buffer.from(bytes).toString('utf8');
+    } catch (error) {
+      return absentOnly(error);
+    }
+  }
+
+  /** Whether the folder itself is there: a vault that is not found in a folder that is gone says nothing. */
+  async reachable(): Promise<boolean> {
+    try {
+      await vscode.workspace.fs.stat(this.dir);
+      return true;
     } catch {
-      return undefined; // most likely not created yet
+      return false;
     }
   }
 

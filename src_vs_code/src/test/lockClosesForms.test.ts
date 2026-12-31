@@ -32,7 +32,7 @@ test('a corporate deactivation closes the open forms: evictAndLock → VaultKeys
   const { keys, forms } = await rig(2);
   assert.equal(forms.count(), 2, 'the rig opened two forms');
 
-  evictAndLock(keys)(ACCOUNT);
+  evictAndLock(keys, { add: () => true })(ACCOUNT);
 
   assert.equal(forms.count(), 0, 'the vaults are locked and a form with a typed-in secret is still on screen');
 });

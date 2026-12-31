@@ -141,7 +141,7 @@ test('X4 a request that WAITED behind a prompt in B is asked when A locked befor
 
 for (const [road, lock] of [
   ['Lock Vaults and the idle timer (lockNow)', lockVaults],
-  ['a corporate deactivation (evictAndLock)', (r: LockRig): void => evictAndLock(r.vaultKeys)(ACCOUNT)],
+  ['a corporate deactivation (evictAndLock)', (r: LockRig): void => evictAndLock(r.vaultKeys, { add: () => true })(ACCOUNT)],
 ] as const) {
   test(`X5 every road to a lock in A ends B's window: ${road}`, async (t) => {
     const { A, B } = await twoWindows(t, {}, { answers: [ALLOW_WINDOW, ALLOW_ONCE] });
@@ -162,15 +162,16 @@ const POSIX_OWNER = { skip: process.platform === 'win32' || process.getuid?.() =
 function folderTakesNoChange(t: { after(fn: () => void): void }, storageRoot: string): void {
   const folder = path.dirname(lockStampFile(storageRoot));
   fs.mkdirSync(folder, { recursive: true });
+  fs.chmodSync(lockStampFile(storageRoot), 0o400); // nor can it be written over in place
   fs.chmodSync(folder, 0o500);
   t.after(() => fs.chmodSync(folder, 0o700));
 }
 
-test('X11c NO step works (no stamp to write over or remove): A\'s own windows end, and A shows an ERROR that the other windows may still sign', POSIX_OWNER, async (t) => {
+test('X11c NO step works (nothing can be written, written over or removed): A\'s own windows end, and A shows an ERROR that the other windows may still sign', POSIX_OWNER, async (t) => {
   const { A, B } = await twoWindows(t, { answers: [ALLOW_WINDOW, ALLOW_ONCE] }, { answers: [ALLOW_WINDOW] });
+  folderTakesNoChange(t, A.storageRoot);
   await sign(A);
   await sign(B);
-  folderTakesNoChange(t, A.storageRoot);
 
   A.vaultKeys.lock();
   await sign(A);
@@ -179,10 +180,10 @@ test('X11c NO step works (no stamp to write over or remove): A\'s own windows en
   assert.equal(A.w.errors.length, 1, JSON.stringify(A.w.errors));
   assert.match(
     A.w.errors[0],
-    /^The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told \(a new stamp: .*EACCES.*; removing the stamp: .*ENOENT.*\)\. SSH signing windows open in them may still sign without asking: lock the vault in each of them, or close them\.$/,
+    /^The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told \(a new stamp: .*EACCES.*; removing the stamp: .*EACCES.*\)\. Vaults, Remote Bridges and SSH signing windows open in them stay open: lock the vaults in each of them, or close them\.$/,
   );
   assert.deepEqual(A.w.warnings, [], 'an error, not a warning beside it');
-  assert.ok(A.w.logs.some((line) => line.includes('the other VS Code windows could not be told of the lock')), JSON.stringify(A.w.logs));
+  assert.ok(A.w.logs.some((line) => line.startsWith('others-not-locked: ')), JSON.stringify(A.w.logs));
   // What the error is about, shown and not hidden: with nothing published, B has nothing to hear.
   assert.equal(await sign(B), true);
   assert.equal(B.w.dialogs.length, 1, 'B heard a lock that was never published');
@@ -194,23 +195,27 @@ test('X12 B cannot read the stamp: it keeps no window, says so once per episode,
   assert.equal(await sign(B), true);
   assert.equal(B.w.dialogs.length, 1, 'the control: the window covers');
   const stamp = lockStampFile(B.storageRoot);
-  fs.mkdirSync(stamp, { recursive: true }); // a FOLDER where the stamp should be: a read fails with something other than "no such file"
+  fs.renameSync(stamp, `${stamp}.aside`);
+  fs.mkdirSync(stamp); // a FOLDER where the stamp should be: a read fails with something other than "no such file"
 
   await sign(B);
   assert.equal(B.w.dialogs.length, 2, 'nothing is known about the other windows, yet B signed without asking');
-  assert.equal(B.w.warnings.length, 1, JSON.stringify(B.w.warnings));
-  assert.match(B.w.warnings[0], /^CredsForDevs cannot read whether the vault was locked in another VS Code window \(.+\): until it can, no SSH signing window stays open in this window — every signature asks\.$/);
+  const agentSays = (): string[] => B.w.warnings.filter((text) => text.includes('SSH signing window'));
+  assert.equal(agentSays().length, 1, JSON.stringify(B.w.warnings));
+  assert.equal(B.vaultKeys.isLocked(), true, 'and the vaults of B are locked: it cannot know whether another window locked them (#464)');
+  assert.match(agentSays()[0], /^CredsForDevs cannot read whether the vault was locked in another VS Code window \(.+\): until it can, no SSH signing window stays open in this window — every signature asks\.$/);
   assert.ok(B.w.logs.some((line) => line.endsWith('every signing window ended: whether the vault was locked in another VS Code window cannot be read')), JSON.stringify(B.w.logs));
 
   await sign(B);
   assert.equal(B.w.dialogs.length, 3, 'the window granted while the stamp could not be read was used');
-  assert.equal(B.w.warnings.length, 1, 'one episode is said once');
+  assert.equal(agentSays().length, 1, 'one episode is said once');
   const before = B.provider.refreshes;
   B.agent.windowsFor('a1', KEY_ID);
   B.agent.windowsFor('a1', KEY_ID);
   assert.equal(B.provider.refreshes, before, 'painting the row started another repaint');
 
   fs.rmdirSync(stamp);
+  fs.renameSync(`${stamp}.aside`, stamp);
   await sign(B);
   assert.equal(await sign(B), true);
   assert.equal(B.w.dialogs.length, 4, 'the stamp reads again, so a window is kept again');

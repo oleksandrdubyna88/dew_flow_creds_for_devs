@@ -1,3 +1,4 @@
+import type { HearStanding } from './serverStanding';
 import { CorpApiClient } from './corpApiClient';
 import { NO_LOG_HERE, OrgEventPage, OrgEventQuery, eventQueryPath, isOrgEventPage, pageOf } from './eventQuery';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './serverTransport';
@@ -22,8 +23,9 @@ export class OrgEventsClient {
     readonly location: string,
     tokenFor: (account: StoredAccount) => Promise<string | undefined>,
     timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+    standing?: HearStanding,
   ) {
-    this.api = new CorpApiClient(location, tokenFor, timeoutMs);
+    this.api = new CorpApiClient(location, tokenFor, timeoutMs, standing);
   }
 
   /**
