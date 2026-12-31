@@ -215,7 +215,7 @@
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "markdownDescription": "After a reload or a restart of VS Code, open the terminals of your entries again.\n\nA Terminal entry whose line only attaches to tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) comes back by itself, once CredsForDevs has started in that window and the vaults are open. Its line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too. Every other entry that was open is only offered, in one notice.\n\nTurned off, nothing is remembered and the saved list is cleared. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
+          "markdownDescription": "After a reload or a restart of VS Code, open the terminals of your entries again.\n\nA Terminal entry whose line only attaches to tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) comes back by itself, once CredsForDevs has started in that window and the vaults are open. Its line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too. Every other entry that was open is only offered, in one notice: another command whose tab VS Code brought back, an entry set to *Runs over SSH*, dependencies that need a question. An entry whose line changed or is not approved is only named there.\n\nTurned off, nothing is remembered and the saved list is cleared. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
         },
         "credSshManager.accountBackupIntervals": {
           "type": "object",

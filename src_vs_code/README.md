@@ -316,8 +316,9 @@ only attaches to tmux (the two forms above, also through plain `ssh`) is opened 
 where it was open, in the same order, once CredsForDevs has started there and the vaults are open. The
 keyboard stays where you type. The line must be unchanged and approved on this computer, and if the
 entry runs its dependencies first, approved ones run again too. Everything else that was open is only
-offered, in one notice with **Run These**: another command, an entry set to *Runs over SSH*,
-dependencies that need a question. A tab you closed stays closed, and nothing in the Trash or in a
+offered, in one notice with **Run These**: another command whose tab VS Code brought back, an entry set
+to *Runs over SSH*, dependencies that need a question. An entry whose line changed or is not approved
+is only named there. A tab you closed stays closed, and nothing in the Trash or in a
 folder named `skip` comes back. The window remembers ids and a fingerprint of the approved line, never
 the line. `credSshManager.restoreTerminals` turns it off.
 
