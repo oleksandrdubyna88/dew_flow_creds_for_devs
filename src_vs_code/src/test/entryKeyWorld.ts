@@ -167,7 +167,7 @@ export function touch(w: Window, key: Key, entityId = ENTRY, during: () => void 
     choose: async () => {
       const released = await w.openers.releasedKey(w.storage, ACCOUNT, entityId, key.credentialId, key.prfSecret);
       during();
-      return released;
+      return released ?? w.gates.NOT_ITS_KEY;
     },
   };
 }

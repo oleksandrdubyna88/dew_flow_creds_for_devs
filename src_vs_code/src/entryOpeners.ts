@@ -47,7 +47,7 @@ export async function offered(storage: StorageManager, accountId: string, entity
   return authenticators.length > 0 ? { kind: 'authenticators', authenticators } : { kind: 'pin' };
 }
 
-/** The entry's key out of what an authenticator released, for the door (`PinGate.choose`) — nothing when it is not the entry's any more. */
+/** The entry's key out of what an authenticator released, for the door (`PinGate.choose`, which says a miss with `NOT_ITS_KEY`) — nothing when it is not the entry's any more. */
 export async function releasedKey(storage: StorageManager, accountId: string, entityId: string, credentialId: string, prfSecret: Buffer): Promise<EntryKey | undefined> {
   const decisions = decisionsOf(storage, accountId, entityId); // before the values: an older count can only refuse, never allow
   const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));

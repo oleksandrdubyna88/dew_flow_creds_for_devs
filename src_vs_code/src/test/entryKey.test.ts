@@ -212,6 +212,9 @@ test('after a touch every write goes in under the entry\'s key with the authenti
   const totp = must(carried(await a.storage.getTotp(ACCOUNT, ENTRY)));
   assert.equal(await withPin(totp), 'otpauth://totp/x?secret=ABC');
   assert.deepEqual(idsOf(totp), ['laptop', 'stick']);
+  await Promise.all([a.storage.setNotes(ACCOUNT, ENTRY, undefined), a.storage.deleteTotp(ACCOUNT, ENTRY), a.storage.deletePassword(ACCOUNT, ENTRY)]);
+  await writer.setNotes(ACCOUNT, ENTRY, 'into the emptied entry');
+  assert.deepEqual(idsOf((await heldIn(on.now())).notes), ['laptop', 'stick'], 'the authenticator added last was forgotten');
   const kept = must(carried(held.kept[0].secrets.password));
   assert.equal(await withPin(kept), 'in the clear', 'the kept version was not sealed');
   assert.deepEqual(idsOf(kept), []);
@@ -312,7 +315,7 @@ test('a touch opens during the wait after wrong PINs, counts nothing and ends th
   }
   assert.equal((await openByPin(w)).kind, 'refused', 'the PIN is not taken during the wait');
 
-  assert.equal((await openByTouch(w, STICK)).kind, 'declined', 'an authenticator the entry does not have released nothing');
+  assert.match(JSON.stringify(await openByTouch(w, STICK)), /"refused".*does not open this entry/, 'an authenticator the entry does not have');
   assert.ok(w.attempts.cooldownMs(ACCOUNT, ENTRY, Date.now()) > 0, 'a touch of another key ended the wait');
   assert.equal((await openByTouch(w, LAPTOP)).kind, 'in');
 

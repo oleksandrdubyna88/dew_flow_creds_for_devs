@@ -32,11 +32,15 @@ import type { StoredSecret } from './storedSecret';
 /** How a PIN is asked for. `undefined` means the person dismissed the box. */
 export type AskPin = (prompt: string, entryName: string) => Thenable<string | undefined>;
 
+/** The authenticator answered, and what it released opens no key of this entry — not the same as the person giving up. */
+export const NOT_ITS_KEY: unique symbol = Symbol('an authenticator the entry does not have');
+
 /**
- * How an entry with an authenticator is asked for (#290): the PIN, or the key the authenticator released. `cooling` is
- * the sentence of the wait after wrong PINs, when one runs: the PIN is refused then, an authenticator is not.
+ * How an entry with an authenticator is asked for (#290): the PIN, or the key the authenticator released, or
+ * {@link NOT_ITS_KEY}; `undefined` when the person dismissed it. `cooling` is the sentence of the wait after wrong PINs,
+ * when one runs: the PIN is refused then, an authenticator is not.
  */
-export type AskHow = (prompt: string, entryName: string, cooling: string | undefined) => Thenable<Opener | undefined>;
+export type AskHow = (prompt: string, entryName: string, cooling: string | undefined) => Thenable<Opener | typeof NOT_ITS_KEY | undefined>;
 
 export interface PinGate {
   readonly accountId: string;
@@ -140,7 +144,10 @@ async function askOnce(envelope: SecretEnvelope, gate: PinGate): Promise<PinOpen
 }
 
 /** What the person gave — a PIN, a released key, or nothing. */
-async function tried(envelope: SecretEnvelope, gate: PinGate, given: Opener | undefined, since: number): Promise<PinOpen> {
+async function tried(envelope: SecretEnvelope, gate: PinGate, given: Opener | typeof NOT_ITS_KEY | undefined, since: number): Promise<PinOpen> {
+  if (given === NOT_ITS_KEY) {
+    return { kind: 'wrong', reason: WRONG_KEY };
+  }
   if (typeof given === 'object') {
     return released(envelope, gate, given, since);
   }
@@ -153,7 +160,7 @@ function coolingNow(gate: PinGate): string | undefined {
   return cooling > 0 ? coolingReason(cooling, gate.entryName) : undefined;
 }
 
-function askedHow(gate: PinGate, cooling: string | undefined): Thenable<Opener | undefined> {
+function askedHow(gate: PinGate, cooling: string | undefined): Thenable<Opener | typeof NOT_ITS_KEY | undefined> {
   const prompt = pinPromptFor(gate.purpose);
   return gate.choose === undefined ? gate.ask(prompt, gate.entryName) : gate.choose(prompt, gate.entryName, cooling);
 }

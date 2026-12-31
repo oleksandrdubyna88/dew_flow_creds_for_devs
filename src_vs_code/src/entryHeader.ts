@@ -155,7 +155,11 @@ async function enrolledHeader(storage: StorageManager, accountId: string, entity
 export async function headerIfCurrent(storage: StorageManager, accountId: string, entityId: string, key: EntryKey): Promise<EntryHeader | undefined> {
   const live = headerAmong(await liveValues(storage, accountId, entityId));
   const header = live.kind === 'none' ? headerWhileEmpty(storage, accountId, entityId, key) : oneHeader(live);
-  return header !== undefined && key.opens(header.wrap) ? header : undefined;
+  if (header === undefined || !key.opens(header.wrap)) {
+    return undefined;
+  }
+  key.saw(header); // so that an entry emptied later gets back every authenticator it had, not only those of the opening
+  return header;
 }
 
 /** Nothing sealed is left to compare with: the key stands while nobody took a decision about the protection since it was opened. */

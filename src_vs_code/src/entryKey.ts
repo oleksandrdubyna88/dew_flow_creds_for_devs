@@ -133,11 +133,20 @@ export class EntryKey {
 
   constructor(
     private readonly key: Buffer,
-    /** The header as it was when the entry was opened. A write copies the live one (`entryHeader.ts`). */
-    readonly header: EntryHeader,
+    private seen: EntryHeader,
     /** The entry's count of protection decisions (`TreeNode.pinEpoch`) when it was opened. */
     readonly decisions: number,
   ) {}
+
+  /** The header as this window last saw it on the entry. A write copies the live one (`entryHeader.ts`). */
+  get header(): EntryHeader {
+    return this.seen;
+  }
+
+  /** The live header, seen again: the same key, perhaps with another authenticator since. Any other header is ignored. */
+  saw(header: EntryHeader): void {
+    this.seen = this.opens(header.wrap) ? header : this.seen;
+  }
 
   /** The key as the sealed value's passphrase — the encoding `lockSecret` uses, so released versions open it. */
   text(): string {
