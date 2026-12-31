@@ -1,6 +1,4 @@
-import { typeNotServed } from './bridgedDbProfile';
 import type { ErrorCode } from './brokerProtocol';
-import type { DbType } from './types';
 
 /**
  * Where a stored command or script runs when an agent asks for it through a Remote Bridge (parent plan §4.6; change 11.1, the 72-hour
@@ -68,12 +66,9 @@ export function MACOS_ON_BRIDGE(entityName: string): string {
  */
 export const SERVER_TEXT_AS_WRITTEN = 'When it runs on the server, its stored command or script goes there as written: keep secrets in creds:// references.';
 
-/** The pick row's detail line: the sentence above for a Terminal or script entry, why a database of a type no bridge serves is of no use there, nothing for any other. */
-export function scopePickDetail({ kind, dbType }: { readonly kind?: string; readonly dbType?: string }): string | undefined {
-  if (kind === 'terminal' || kind === 'script') {
-    return SERVER_TEXT_AS_WRITTEN;
-  }
-  return dbType === undefined ? undefined : typeNotServed(dbType as DbType);
+/** The pick row's detail line: the sentence above for a Terminal or script entry, nothing for any other. */
+export function scopePickDetail({ kind }: { readonly kind?: string }): string | undefined {
+  return kind === 'terminal' || kind === 'script' ? SERVER_TEXT_AS_WRITTEN : undefined;
 }
 
 const refused = (message: string): BridgedRunSite => ({ kind: 'refused', code: 'denied', message });

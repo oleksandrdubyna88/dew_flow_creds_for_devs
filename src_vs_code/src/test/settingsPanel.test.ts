@@ -1,5 +1,9 @@
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test } from 'node:test';
+import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
+import { plainStoreIn } from '../dbPlainStore';
 import { loadWithVscode } from './vscodeStub';
 
 /**
@@ -7,9 +11,11 @@ import { loadWithVscode } from './vscodeStub';
  * writes the User value only, takes nothing but a boolean, and after a save that failed shows what is still stored, not what was clicked.
  */
 
-type Message = { type: string; value?: unknown };
+const NAMES: Readonly<Record<string, string>> = { 'a/e': 'demo-cache', 'b/s': 'demo-server' };
 
-function page(stored: boolean, update: () => Promise<void> = () => Promise.resolve()) {
+type Message = { type: string; value?: unknown; rows?: { id: string; text: string }[] };
+
+function page(stored: boolean, update: () => Promise<void> = () => Promise.resolve(), storageDir = '/nonexistent') {
   const world = { stored, updates: [] as unknown[][], posted: [] as Message[], errors: [] as string[], html: '', click: (_message: unknown): void => undefined };
   const hook = { dispose: (): void => undefined };
   const webview = {
@@ -27,10 +33,10 @@ function page(stored: boolean, update: () => Promise<void> = () => Promise.resol
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     workspace: { getConfiguration: () => configuration, onDidChangeConfiguration: () => hook },
     window: {
-      createWebviewPanel: () => ({ webview, reveal: () => undefined, onDidDispose: () => hook }),
+      createWebviewPanel: () => ({ webview, reveal: () => undefined, onDidDispose: () => hook, onDidChangeViewState: () => hook }),
       showErrorMessage: (text: string) => { world.errors.push(text); return Promise.resolve(undefined); },
     },
-  }).showSettings();
+  }).showSettings({ storageDir, nameOf: (accountId, entityId) => NAMES[`${accountId}/${entityId}`] });
   return world;
 }
 
@@ -56,4 +62,26 @@ test('a box that could not be turned off shows that it is still on', async () =>
   await settle();
   assert.equal(shown(world), true);
   assert.match(world.errors[0], /is still on/);
+});
+
+test('a permission to send a Redis password without TLS is listed and can be taken back', async () => {
+  const scope = cleanupScope();
+  try {
+    const storageDir = ownedDir(scope, 'settings');
+    const store = plainStoreIn(storageDir);
+    const key = { accountId: 'a', entityId: 'e', serverAccountId: 'b', serverEntityId: 's', address: { host: 'localhost', port: 6379 } };
+    store.allow(key);
+    const [file] = fs.readdirSync(path.join(storageDir, 'db-plain-passwords'));
+    assert.doesNotMatch(fs.readFileSync(path.join(storageDir, 'db-plain-passwords', file), 'utf8'), /localhost|6379/, 'the address is not in the file');
+    const world = page(false, undefined, storageDir);
+    world.click({ type: 'ready' });
+    await settle();
+    const [row] = world.posted.at(-1)?.rows ?? [];
+    assert.match(row.text, /^"demo-cache", as seen from "demo-server", allowed on .*\d:\d\d/);
+    world.click({ type: 'forgetPlain', id: row.id });
+    await settle();
+    assert.deepEqual([world.posted.at(-1)?.rows, store.allowed(key)], [[], false]);
+  } finally {
+    scope.close();
+  }
 });

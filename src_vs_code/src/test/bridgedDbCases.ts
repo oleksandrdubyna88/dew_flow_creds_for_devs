@@ -26,7 +26,7 @@ const HOST_WORDS = "it must be one host name of letters, digits, '.', '-' and '_
 const DATABASE_WORDS = "it must hold no control character and must not begin with '-'";
 const CONNECTION_WORDS: Readonly<Record<string, string>> = {
   psql: 'it must be one postgres:// or postgresql:// URL with no "#" and no control character',
-  mongosh: 'a MongoDB connection is not carried',
+  MongoDB: 'it must be one mongodb:// URL (mongodb+srv:// is not carried) with no "#" and no control character',
 };
 const CONSTRAINTS: Readonly<Record<string, (client: string) => string>> = {
   connection: (client) => CONNECTION_WORDS[client] ?? 'it must be one URL with no "#", or one key=value string, with no control character',
@@ -166,7 +166,7 @@ const FIELDS: Refused[] = [
   { id: 'kv host in quotes', dbType: 'mssql', stored: (v) => `Server="db.example${v}";User Id=app;${PW_KEY}=pw`, sentence: dr6q('host', 'sqlcmd') },
   { id: 'kv database in quotes', dbType: 'mysql', stored: (v) => `Server=db.example;Database="orders${v}";User Id=app;${PW_KEY}=pw`, sentence: dr6q('database', 'mysql') },
   { id: 'kv port in quotes', dbType: 'mysql', stored: (v) => `Server=db.example;Port="3306";User Id=app;Password=pw${v}`, sentence: dr6q('port', 'mysql') },
-  { id: 'mongodb', dbType: 'mongodb', stored: (v) => `mongodb://app:pw${v}@db.example/orders`, sentence: dr6('connection', 'mongosh') },
+  { id: 'mongodb-srv', dbType: 'mongodb', stored: (v) => `mongodb+srv://app:pw${v}@db.example/orders`, sentence: dr6('connection', 'MongoDB') },
 ];
 
 const dp11: Refused[] = [

@@ -1,3 +1,4 @@
+import { dbEngineOf } from './dbEngine';
 import * as fs from 'node:fs';
 import {
   EXPORT_REFUSED,
@@ -29,13 +30,13 @@ import { commandTrustText, isCommandTrusted } from './commandTrust';
 import { type BridgedRunDeps, bridgedSiteOf, bridgedValidation, runBridged } from './bridgedRun';
 import { runScriptFile, untrusted } from './storedRun';
 import { buildDbQueryLaunch, isSafePostgresUri, refuseQuery, resolveDbCli } from './dbCliLauncher';
-import type { DbProfileRow } from './bridgedDbProfile';
+import { type DbProfileRow, hasOwnClient } from './bridgedDbProfile';
 import { bridgedDbAddress, hostPort } from './bridgedDbAddress';
 import { isWaiting } from './rotationQuarantine';
 import { DbClientCheck, bridgedDbClientCheck } from './bridgedDbClient';
 import { runBridgedDbQuery, storedConnectionOf } from './bridgedDbQuery';
 import type { ContainerDeps } from './containerDbQuery';
-import type { DbRoad } from './dbRoadQuery';
+import type { DbRoad } from './dbRoadCall';
 
 /**
  * The broker's non-SSH capabilities: a stored script, a stored terminal command, and a
@@ -593,8 +594,16 @@ async function tunnelledAddress(deps: AgentUseDeps, { accountId, entityId, entit
   return typeof stored === 'string' ? addressText(entity, stored) : undefined;
 }
 
+/** With the container every connection goes through the bridge's server; without it, only that of a type the extension asks itself. */
+function beginsAtServer(deps: AgentUseDeps & { readonly container?: ContainerDeps }, target: CallTarget): boolean {
+  const entity = entityFor(deps, target);
+  const dbType = entity && dbEngineOf(entity);
+  return deps.container !== undefined || (dbType !== undefined && hasOwnClient(dbType));
+}
+
 function addressText(entity: EntityMetadata, stored: string): string | undefined {
-  const address = entity.dbType === undefined ? undefined : bridgedDbAddress(entity.dbType, stored, entity.name);
+  const dbType = dbEngineOf(entity);
+  const address = dbType === undefined ? undefined : bridgedDbAddress(dbType, stored, entity.name);
   return address === undefined ? undefined : hostPort(address);
 }
 
@@ -619,8 +628,8 @@ export function dbQueryAction(
     mutatesSecrets: false,
     verb: 'run a query against',
     describeOutcome: execOutcome,
-    // Only with the container does the connection go through the bridge's server; elsewhere the client connects from this computer.
-    ...(deps.container === undefined ? {} : { bridgedTarget: (target: CallTarget) => tunnelledAddress(deps, target) }),
+    bridgedTarget: (target) => tunnelledAddress(deps, target),
+    namesTarget: (target) => beginsAtServer(deps, target),
     validate(body) {
       const query = (body as { query?: unknown }).query;
       if (typeof query !== 'string' || query.trim().length === 0) {
@@ -640,13 +649,16 @@ export function dbQueryAction(
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
-      const dbType = entity.dbType;
+      const dbType = dbEngineOf(entity);
       if (dbType === undefined) {
         return fail('no_credential', `"${ctx.entityName}" has no database type set.`);
       }
       // A call through a Remote Bridge takes its own road (E1.7 spec §S7.6): the gate, the checks, the client check and a spawn from a folder that holds nothing. Everything below is the main port's.
       if (ctx.bridge !== undefined) {
         return runBridgedDbQuery({ ...deps, dbClient }, ctx, entity, dbType, body);
+      }
+      if (dbType === 'redis') {
+        return fail('not_supported', 'A Redis can be queried only through a Remote Bridge, from an agent on a server.');
       }
       // Rule R2 of the entry-PIN plan: nothing automatic gets a sealed value, and the refusal is SAID (`storedConnectionOf`).
       const connection = await storedConnectionOf(deps, ctx, entity);

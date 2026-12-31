@@ -60,9 +60,12 @@ export interface NamedTarget {
   shown(): string | undefined;
 }
 
+/** Off a bridge, and for a call that does not go through the server. */
+const namesNone = (action: Pick<UseAction, 'namesTarget'>, target: CallTarget): boolean => targetBridge(target) === undefined || action.namesTarget?.(target) === false;
+
 /** {@link NamedTarget} of `UseAction.bridgedTarget`. */
-export function bridgedTargetFor(action: Pick<UseAction, 'bridgedTarget'>, target: CallTarget): NamedTarget {
-  const read = targetBridge(target) === undefined ? undefined : action.bridgedTarget;
+export function bridgedTargetFor(action: Pick<UseAction, 'bridgedTarget' | 'namesTarget'>, target: CallTarget): NamedTarget {
+  const read = namesNone(action, target) ? undefined : action.bridgedTarget;
   let shown: string | undefined;
   return { read: read && (() => read(target)), named: (address) => void (shown = address), shown: () => shown };
 }
@@ -259,6 +262,8 @@ export interface UseAction {
    * journal. Absent: the action's connection does not go through the server.
    */
   readonly bridgedTarget?: (target: CallTarget) => Promise<string | undefined>;
+  /** False for a call that does not go through the server: its dialog names no address, and does not say that one could not be read. Absent: every call does. */
+  readonly namesTarget?: (target: CallTarget) => boolean;
   /** Describe a finished call for the audit line (e.g. `exit 0`, `opened`). */
   describeOutcome(result: UseActionResult): string;
   /** Perform the action. Called only after validation and consent. */

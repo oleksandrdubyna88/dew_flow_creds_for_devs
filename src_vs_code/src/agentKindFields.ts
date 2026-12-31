@@ -1,7 +1,8 @@
 import { CONFIG_FORMATS } from './configFormat';
 import { OS_NAMES } from './hostShell';
 import { canConnectSsh, resolveKind } from './entityKind';
-import { DB_TYPES, ENTITY_KINDS, ENTITY_KIND_LABELS, EntityKind, EntityMetadata, VPN_TYPES } from './types';
+import { DB_ENGINES } from './dbEngine';
+import { ENTITY_KINDS, ENTITY_KIND_LABELS, EntityKind, EntityMetadata, VPN_TYPES } from './types';
 
 /**
  * What an agent may SET on an entry, kind by kind — the one table every agent-facing answer reads.
@@ -183,8 +184,8 @@ const VPN_CONFIG_FILE_NAME: AgentField = {
 const DB_TYPE: AgentField = {
   name: 'dbType',
   type: 'enum',
-  values: DB_TYPES,
-  summary: `the engine (${DB_TYPES.join(', ')})`,
+  values: DB_ENGINES,
+  summary: `the engine (${DB_ENGINES.join(', ')})`,
   help: 'Which database engine, so the right client is started for it.',
   example: 'postgres',
 };

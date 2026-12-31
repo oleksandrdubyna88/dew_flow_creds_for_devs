@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const { startFake, startRelay } = require('./dbRoadFakes.cjs');
 const { leaksIn, masked } = require('./dbRoadLeaks.cjs');
-const { carry, USER } = require('./dbRoadServers.cjs');
+const { carry, REDIS_LOG, USER } = require('./dbRoadServers.cjs');
 const { storedOf } = require('./dbRoadProduct.cjs');
 const { until } = require('./dbRoadTool.cjs');
 
@@ -75,8 +75,11 @@ function kitOf({ rig, window, at, processes = commandLines }) {
   const secret = (user, nonces = []) => ({ user, word: rig.word, nonces });
   const kit = {
     rig, window, at, processes, calls: [],
+    mongo: { mo: { host: 'mo', port: 27017 }, 'mo-plain': { host: 'mo-plain', port: 27017 } },
+    redis: { re: { host: 're', port: 6379 }, 're-plain': { host: 're-plain', port: 6379 } },
+    redisLog: async (name) => (await rig.tool.exec(rig.containers[name], REDIS_LOG)).out,
     /** An entry's connection, by the rig's own user and password unless the leg says another. */
-    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master' }[dbType], ...given }),
+    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig', redis: '0' }[dbType], ...given }),
     /** One query; `call.onStart` runs when its turn comes. */
     async ask(call) {
       const result = await window.ask(call);

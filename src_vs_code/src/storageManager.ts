@@ -29,7 +29,7 @@ import { EntityCreate, createEntityWithSecrets } from './entityWrite';
 import { CleanupPort, clearSecretsPending, isEmptyPending, markSecretsPending, parsePendingCleanup, finishBeforeReuse, removeWithIntent, resumePending } from './pendingCleanup';
 import { StoredSecret, carried, stored, storedRead } from './storedSecret';
 import { QuarantineStore, forgetHeld, quarantineStore } from './rotationQuarantine';
-import { dropVanishedSecrets, readSecretMaps, secretMapsOf, storeSecretMaps } from './secretMaps';
+import { dropVanishedHistory, dropVanishedSecrets, readSecretMaps, secretMapsOf, storeSecretMaps } from './secretMaps';
 import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys, fieldsSecretKey,
   imageSecretKey, notesSecretKey, paymentSecretKey, privateKeySecretKey, secretKey, totpSecretKey,
   secondSecretKey, vpnConfigSecretKey } from './secretKeys';
@@ -358,23 +358,21 @@ export class StorageManager implements vscode.Disposable {
     this.touch(accountId, WHOLE_PROFILE); // a removal a killed window left half-done ends here too, and the agent hears it (#257)
   }
 
-  /** Delete one key and mark the profile changed — the three lines every `deleteX` was. */
-  private async dropSecret(key: string, accountId: string, scope?: ProfileScope): Promise<void> {
-    await this.secrets.delete(key);
-    this.touch(accountId, scope);
+  /** Delete one key and mark the profile changed. */
+  private dropSecret(key: string, accountId: string, scope?: ProfileScope): Promise<void> {
+    return this.putSecret(key, accountId, undefined, scope);
   }
 
   /**
    * Store a value, or DELETE when there is none — the shape six secret kinds share. `setPassword` is
    * the one that does NOT (nothing means KEEP); its own comment and `writeOrderPaths.test.ts` say so.
+   * Under the lease, told before it ends: a sync replaces the account only when none of this came between (`syncSettle.ts`).
    */
   private async putSecret(key: string, accountId: string, value: string | undefined, scope?: ProfileScope): Promise<void> {
-    if (value === undefined || value.length === 0) {
-      await this.secrets.delete(key);
-    } else {
-      await this.secrets.store(key, value);
-    }
-    this.touch(accountId, scope);
+    await this.writes.run(async () => {
+      await (value === undefined || value.length === 0 ? this.secrets.delete(key) : this.secrets.store(key, value));
+      this.touch(accountId, scope);
+    });
   }
 
   /** Every keychain key this entity owns (its held rotation too), gone — safe for a failed CREATE: the id is new. */
@@ -491,9 +489,11 @@ export class StorageManager implements vscode.Disposable {
     // so "when was this made" survives every later edit. A node arriving with one
     // already set (an import, an accepted share) keeps the origin date it came with.
     const created = { ...node, createdAt: node.createdAt ?? Date.now() };
-    await this.saveNodes(accountId, [...this.getNodes(accountId), this.stampVector(created)]);
-    await forgetTombstone(this, accountId, created.id);
-    await this.bumpHorizonToSeq(accountId);
+    await this.writes.run(async () => {
+      await this.saveNodes(accountId, [...this.getNodes(accountId), this.stampVector(created)]);
+      await forgetTombstone(this, accountId, created.id);
+      await this.bumpHorizonToSeq(accountId);
+    });
   }
 
   /** REPLACES the node — for a caller that genuinely has the whole new one, which since 2026-09-06
@@ -628,20 +628,21 @@ export class StorageManager implements vscode.Disposable {
    * affected entity's secret. Returns the names of removed nodes.
    */
   async deleteNodeRecursive(accountId: string, id: string): Promise<string[]> {
-    const nodes = this.getNodes(accountId);
-    const removed = subtreeOf(nodes, id);
-    const toDelete = new Set(removed.map((n) => n.id));
     // THE ORDER IS THE GUARANTEE: tombstone, then node, then secrets — the tombstone is both the
     // sync record and the only durable list of ids that had secrets. See `orphanSweep.ts`.
-    await this.tombstone(accountId, removed);
-    await this.saveNodes(
-      accountId,
-      nodes.filter((n) => !toDelete.has(n.id)),
-    );
+    const removed = await this.writes.run(async () => {
+      const nodes = this.getNodes(accountId);
+      const subtree = subtreeOf(nodes, id);
+      const toDelete = new Set(subtree.map((n) => n.id));
+      await this.tombstone(accountId, subtree);
+      await this.saveNodes(accountId, nodes.filter((n) => !toDelete.has(n.id)));
+      await this.bumpHorizonToSeq(accountId);
+      return subtree;
+    });
+    // One turn of the lease per entry: a big folder is a thousand keychain calls, and an entry that came back meanwhile keeps its values.
     for (const n of removed.filter((one) => one.type === 'entity')) {
-      await this.forgetEntitySecrets(accountId, n.id);
+      await this.writes.run(() => this.forgetEntitySecrets(accountId, n.id, () => this.getNode(accountId, n.id) !== undefined));
     }
-    await this.bumpHorizonToSeq(accountId);
     return removed.map((n) => n.name);
   }
 
@@ -892,11 +893,11 @@ export class StorageManager implements vscode.Disposable {
   }
 
   setTotp(accountId: string, entityId: string, uri: StoredSecret): Promise<void> {
-    return Promise.resolve(this.secrets.store(totpSecretKey(accountId, entityId), carried(uri)));
+    return this.putSecret(totpSecretKey(accountId, entityId), accountId, carried(uri));
   }
 
   deleteTotp(accountId: string, entityId: string): Promise<void> {
-    return Promise.resolve(this.secrets.delete(totpSecretKey(accountId, entityId)));
+    return this.dropSecret(totpSecretKey(accountId, entityId), accountId);
   }
 
   // ---------- backup ----------
@@ -966,6 +967,7 @@ export class StorageManager implements vscode.Disposable {
     await port.write(markSecretsPending(clearSecretsPending(port.read(), accountId), accountId, vanishing));
     await this.saveNodes(accountId, bundle.nodes.map((n) => ({ ...n, children: undefined })));
     await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
+    await dropVanishedHistory(this.secrets, accountId, vanishing);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it
     await port.write(clearSecretsPending(port.read(), accountId));
 

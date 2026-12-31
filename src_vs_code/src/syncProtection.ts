@@ -1,4 +1,5 @@
-import type { Revision, RevisionSecrets } from './revisionHistory';
+import { isDeepStrictEqual } from 'node:util';
+import { Revision, RevisionSecrets, pushRevision } from './revisionHistory';
 import type { SecretMapKey } from './secretMaps';
 import type { StorageManager } from './storageManager';
 import type { ProfileSnapshot } from './syncMerge';
@@ -6,7 +7,7 @@ import { isLockedSecret } from './secretEnvelope';
 import { stored } from './storedSecret';
 import { SEALABLE_MAPS, SecretSide, sealedIn } from './syncPinRule';
 import type { TreeNode } from './types';
-import { VersionVector, concurrent, emptyVector } from './versionVector';
+import { VersionVector, concurrent, dominates, emptyVector } from './versionVector';
 
 /**
  * The LOSING side of a sync conflict about protection is kept — never dropped in silence (entry-PIN
@@ -19,7 +20,11 @@ import { VersionVector, concurrent, emptyVector } from './versionVector';
  * side's sealed values still go. Now each such entry is found here, its local state is recorded as this machine's NEWEST kept version BEFORE the merge
  * is applied, and the person is told once (`syncProtectionNotice.ts`).</p>
  *
- * <p>The recorded copy is this machine's own live value of a moment earlier, so nothing new is
+ * <p>And the mirror of it (#574): a decision that beat a LATER clock carries the merge of both vectors, so
+ * the machine whose edit lost cannot see that anything raced. There the machine that merges is the only
+ * one that can keep the edit, and it keeps the REMOTE side's state.</p>
+ *
+ * <p>A recorded local copy is this machine's own live value of a moment earlier, so nothing new is
  * exposed; and it is never openable without the PIN: the revision viewer asks the live entry's PIN
  * for every version of a protected entry, and the notice schedules the door's background seal of the
  * history (plan gate, finding 0).</p>
@@ -27,7 +32,7 @@ import { VersionVector, concurrent, emptyVector } from './versionVector';
  * <p>Pure of `vscode`; the storage arrives as an argument.</p>
  */
 
-/** One entry whose local values lost to the other machine's protection decision. */
+/** One entry where a protection decision or another sealed edit discarded one side's values. */
 export interface ProtectionConflict {
   readonly id: string;
   /** The name it has after the merge — what the person will see in the tree. */
@@ -35,16 +40,21 @@ export interface ProtectionConflict {
   /**
    * What won: a Protect (sealed now, this machine held it plain), a Remove PIN (plain now, this machine held
    * it sealed), or the other machine's own sealed edit (sealed on both, and this machine's sealed values lost).
+   * With `-over-remote`: the decision THIS machine holds won, and the other machine's edit is what lost.
    */
   readonly won: ConflictWinner;
 }
 
-export type ConflictWinner = 'protect' | 'unprotect' | 'other-sealed-edit';
+export type ConflictWinner = 'protect' | 'unprotect' | 'other-sealed-edit' | 'protect-over-remote' | 'unprotect-over-remote';
+
+/** The outcomes whose losing side is the remote one. */
+const REMOTE_LOST: ReadonlySet<ConflictWinner> = new Set(['protect-over-remote', 'unprotect-over-remote']);
 
 /**
  * Every id the two sides edited CONCURRENTLY where the merge discards this machine's protected values:
  * the sealed state changed (a Protect or a Remove PIN from the other machine won), or this machine held
  * sealed values the merged entry no longer has (both edited under a PIN, and the other side's node won).
+ * Or where it discards the REMOTE side's values and only this machine can tell (`winnerOverRemote`).
  *
  * <p>Concurrent, and nothing else: a remote decision that DOMINATES this machine's node was made
  * after seeing it (a Protect synced in the ordinary way), and there is no lost edit to keep. Needs
@@ -60,9 +70,26 @@ export function protectionConflicts(local: ProfileSnapshot, remote: ProfileSnaps
   const localById = byId(local.nodes);
   const remoteById = byId(remote.nodes);
   return merged.nodes.flatMap((node) => {
-    const won = raced(localById.get(node.id), remoteById.get(node.id)) ? winnerOver(local, merged, node.id) : undefined;
+    const [mine, theirs] = [localById.get(node.id), remoteById.get(node.id)];
+    if (!raced(mine, theirs)) {
+      return [];
+    }
+    const won = winnerOver(local, merged, node.id) ?? winnerOverRemote(remote, merged, node, theirs);
     return won === undefined ? [] : [{ id: node.id, name: node.name, won }];
   });
+}
+
+/**
+ * This machine's decision won, and no other machine can tell: the sealed state of the remote side is
+ * gone AND the kept node dominates it (`decideProtection` merged the vectors). Where the vectors stay
+ * apart the losing machine still sees the race and keeps its own copy, so keeping one here would be a second.
+ */
+function winnerOverRemote(remote: ProfileSnapshot, merged: ProfileSnapshot, kept: TreeNode, theirs: TreeNode): ConflictWinner | undefined {
+  const sealed = sealedIn(merged, kept.id);
+  if (sealedIn(remote, kept.id) === sealed || !dominates(vectorOf(kept), vectorOf(theirs))) {
+    return undefined;
+  }
+  return sealed ? 'protect-over-remote' : 'unprotect-over-remote';
 }
 
 /** What the merge did to this machine's protected values for one raced id — `undefined` when it kept them. */
@@ -95,7 +122,7 @@ function byId(nodes: readonly TreeNode[]): Map<string, TreeNode> {
 }
 
 /** Both sides hold the node and neither saw the other's edit. */
-function raced(a: TreeNode | undefined, b: TreeNode | undefined): boolean {
+function raced(a: TreeNode | undefined, b: TreeNode | undefined): b is TreeNode {
   return a !== undefined && b !== undefined && concurrent(vectorOf(a), vectorOf(b));
 }
 
@@ -136,12 +163,15 @@ export function revisionFromSnapshot(snapshot: ProfileSnapshot, id: string, at: 
   return { at, name: node.name, details: node.details, secrets };
 }
 
+/** What keeping a loser asks of the storage. */
+type LoserStore = Pick<StorageManager, 'recordRevision' | 'getHistory'>;
+
 /**
- * Record each loser's LOCAL state as its newest kept version — to be called BEFORE `applySnapshot`,
- * which is what replaces it. Answers the conflicts, for the notice.
+ * Record each losing side's state as the entry's newest kept version — to be called BEFORE
+ * `applySnapshot`, which is what replaces it. Answers the conflicts, for the notice.
  */
 export async function keepProtectionLosers(
-  storage: Pick<StorageManager, 'recordRevision'>,
+  storage: LoserStore,
   accountId: string,
   local: ProfileSnapshot,
   remote: ProfileSnapshot,
@@ -150,12 +180,29 @@ export async function keepProtectionLosers(
 ): Promise<ProtectionConflict[]> {
   const conflicts = protectionConflicts(local, remote, merged);
   for (const conflict of conflicts) {
-    const revision = revisionFromSnapshot(local, conflict.id, now);
-    if (revision !== undefined) {
-      await storage.recordRevision(accountId, conflict.id, revision);
-    }
+    await keepOnce(storage, accountId, conflict.id, revisionFromSnapshot(REMOTE_LOST.has(conflict.won) ? remote : local, conflict.id, now));
   }
   return conflicts;
+}
+
+/**
+ * Record the losing state unless it already is the newest kept version: an apply that failed is repeated by
+ * the next cycle, and recording the same loser each time would push the older versions out.
+ */
+async function keepOnce(storage: LoserStore, accountId: string, id: string, revision: Revision | undefined): Promise<void> {
+  if (revision !== undefined && !(await isNewest(storage, accountId, id, revision))) {
+    await storage.recordRevision(accountId, id, revision);
+  }
+}
+
+async function isNewest(storage: LoserStore, accountId: string, id: string, revision: Revision): Promise<boolean> {
+  const [newest] = await storage.getHistory(accountId, id);
+  return newest !== undefined && isDeepStrictEqual(stateOf(newest), stateOf(revision));
+}
+
+/** A version as it is stored, without the moment it was replaced. */
+function stateOf(revision: Revision): unknown {
+  return JSON.parse(JSON.stringify({ ...pushRevision([], revision)[0], at: 0 }));
 }
 
 /** The plan's sentence for each outcome — said once, when the merge that decided it is applied. */
@@ -176,4 +223,12 @@ const NOTICES: Readonly<Record<ConflictWinner, (name: string) => string>> = {
     `${name} was changed under its PIN on another machine while this one changed it too, and the other machine’s version `
     + 'was kept. What this machine had is now its newest previous version, still sealed under the PIN it was saved with — '
     + 'open it with that PIN to compare, or Restore This Version….',
+  'protect-over-remote': (name) =>
+    `${name} stays protected with its own PIN: another machine changed it while it held it unprotected. `
+    + 'That change is now its newest previous version on this machine — open it with the PIN to compare, or '
+    + 'Restore This Version….',
+  'unprotect-over-remote': (name) =>
+    `${name} stays without its own PIN: another machine changed it under that PIN before it saw that the PIN was removed. `
+    + 'That change is now its newest previous version on this machine, still sealed under that PIN — open it with '
+    + 'the PIN to compare, or Restore This Version….',
 };

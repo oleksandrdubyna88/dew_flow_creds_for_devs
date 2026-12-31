@@ -74,7 +74,7 @@ export interface TunnelledDb {
 /** What a bridged `query` says when its connection goes through the server: `localhost` is that server, not this computer, so the address never stands without it. */
 function tunnelledSentence(server: string, entry: string, db: TunnelledDb): string {
   const where = db.address === undefined ? `The address of the database stored in "${entry}" could not be read.` : `Database "${db.address}", as seen from "${server}".`;
-  return `${where} The database client runs on this computer, in a container with no network, and its connection goes through that server. The password is not sent to the agent. The output goes back to the agent on that server.`;
+  return `${where} The database client runs on this computer, and its connection goes through that server. The output goes back to the agent on that server, without the password.`;
 }
 
 /**
