@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — an agent can continue a Claude Code conversation without the risk of a new, empty one (#568)
+
+`start` of `creds_open_terminal` takes `stayOpen: true` together with `resume`. When Claude Code does not end normally, for example because it
+does not find the conversation, the terminal now says so under Claude Code's own message, and a shell stays open in the same folder. No new
+conversation is started. A normal end closes the session as before, and calls without `stayOpen` work as before. The approval text names the
+shell that stays open. It needs this version of the extension and a `creds-mcp` that knows the field.
+
 ### Fixed — a sync looks again before it replaces the vault, so it does not undo what you saved meanwhile (#578)
 
 A sync read your vault, combined it with the copy from the other computers, and then replaced everything with the result. If you saved,
@@ -13,6 +20,18 @@ added or deleted something in between, in this window or another one, and the ot
 and nothing was said. Now the sync looks again right before it replaces anything, and starts again when something changed. If the vault
 keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
 save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
+
+### Fixed — one damaged value no longer stops the sync of the whole account (#579)
+
+A stored value of one unusual damaged shape, for example a note with the text `{"v":1,"lock":null}`, made every sync of its account
+fail. It is now treated as damaged like any other: it is carried as it is, and all other entries sync.
+
+### Fixed — the browser page for a security key is stricter, and Cancel always ends it
+
+An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
+keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
+also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
+program opens the same page, the step ends and says so (also a reload, if your browser blocks cookies for the page). If you touch the key after the step has ended, the page tells you to start again from VS Code.
 
 ### Fixed — Google sign-in goes on after an unexpected request, and Cancel always ends it (#587)
 
