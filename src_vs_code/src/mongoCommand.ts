@@ -48,14 +48,10 @@ function insistThat(holds: boolean, sentence: string): void {
 const isPlain = (value: unknown): value is Document => typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 const quoted = (word: string): string => JSON.stringify(word.slice(0, 60));
 
-/** It would be sent as the first of January 1970. */
-const isNoDate = (value: unknown): boolean => value instanceof Date && Number.isNaN(value.getTime());
-
 /** Every name in the document, at any depth: no script, and no nesting that could not be read back. */
 function insistNoScript(value: unknown, depth = 0): void {
   insistThat(depth <= MAX_NESTING, 'This command is nested too deeply.');
   insistThat(!(value instanceof Code), 'JavaScript cannot be sent to a MongoDB through a Remote Bridge.');
-  insistThat(!isNoDate(value), 'A "$date" in this command is no date that MongoDB can hold.');
   for (const [key, inner] of partsOf(value)) {
     insistKey(key);
     insistNoScript(inner, depth + 1);
@@ -194,31 +190,38 @@ function insistExplained(inner: unknown): void {
 }
 
 const STRINGS = /"(?:[^"\\]|\\.)*"(\s*:)?/g;
-const count = (value: unknown): number => partsOf(value).reduce((sum, [, inner]) => sum + count(inner), Array.isArray(value) ? 0 : partsOf(value).length);
+/** Every field name in the order in which it is sent. */
+const namesIn = (value: unknown): readonly string[] => partsOf(value).flatMap(([name, inner]) => (Array.isArray(value) ? namesIn(inner) : [name, ...namesIn(inner)]));
 
-/** The person allows the text they read, so it must say what runs: JSON takes the last of two fields with one name, and a letter can be written as its number. */
+/**
+ * The person allows the text they read, so it must say what runs: JSON takes the last of two fields with one name and puts names that are numbers first, and a letter can be
+ * written as its number.
+ */
 function insistPlainText(query: string, value: unknown): void {
   const strings = [...query.matchAll(STRINGS)];
-  insistThat(strings.filter(([, colon]) => colon !== undefined).length === count(value), 'A field stands twice in this command. Write each field once.');
+  const written = strings.filter(([, colon]) => colon !== undefined).map(([text]) => String(JSON.parse(text.replace(/\s*:$/, ''))));
+  const names = namesIn(value);
+  insistThat(written.length === names.length, 'A field stands twice in this command. Write each field once.');
+  insistThat(written.every((name, at) => name === names[at]), 'Fields whose names are whole numbers would be sent before the others and in their own order. Write them so.');
   insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
 }
 
 /** `relaxed: false`: the types stay as the agent wrote them, a 64-bit number with all its digits. */
-function parsed(query: string): Document {
+function parsed(query: string): { readonly read: unknown; readonly command: Document } {
   const read: unknown = JSON.parse(query);
   insistPlainText(query, read);
-  const lost = inexact(query, read);
-  insistThat(lost === undefined, String(lost));
-  const value: unknown = EJSON.parse(query, { relaxed: false });
-  return isPlain(value) ? value : refuse(NOT_JSON);
+  const command: unknown = EJSON.parse(query, { relaxed: false });
+  return isPlain(command) ? { read, command } : refuse(NOT_JSON);
 }
 
 /** The command in `query`, or the sentence for the agent that says why it is not sent. */
 export function mongoCommandOf(query: string): MongoCommand {
   try {
-    const command = parsed(query);
+    const { read, command } = parsed(query);
     insistNoScript(command);
     insistCommand(command);
+    const lost = inexact(query, read, command);
+    insistThat(lost === undefined, String(lost));
     return { command };
   } catch (error) {
     return { refusal: error instanceof NotAllowed ? error.message : NOT_JSON };
