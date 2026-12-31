@@ -157,7 +157,8 @@ export function forgetPin(accountId: string, entityId: string): void {
 
 /**
  * Forget what was looked at and found old — and only that. The look reads the entry's values, and the person can lock
- * and open the entry again meanwhile: what they opened it with then is not the thing that was judged (#290).
+ * and open the entry again meanwhile: another key or another PIN they opened it with then is not what was judged, and
+ * stays (#290). The same PIN typed again is the same text, so it goes too, and the entry asks once more.
  */
 export function forgetOpener(accountId: string, entityId: string, judged: Opener): void {
   if (granted.get(keyOf(accountId, entityId)) === judged) {

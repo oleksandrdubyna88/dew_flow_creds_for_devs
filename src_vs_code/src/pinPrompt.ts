@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { PinGate } from './pinGate';
+import { waysInto } from './entryWays';
 import { coolingAmong, coolingReason } from './pinAttempts';
 import { pinValidator } from './pinInput';
 import { PinScope } from './pinPolicy';
@@ -22,26 +23,34 @@ import { StorageManager } from './storageManager';
  *
  * <p>`purpose` is what the box says pressing OK will do — <i>"edit it"</i>, <i>"copy its password"</i>
  * — and `pinGate.pinPromptFor` turns it into the sentence; the gate only carries it. Absent, the
- * generic question is asked, which is what every surface said before the entry-PIN plan.</p>
+ * generic question is asked, which is what every surface said before the entry-PIN plan. An entry with a
+ * fingerprint or a security key that works here is asked for with a list first (`entryWays`).</p>
  */
-export function entryPinGate(accountId: string, entityId: string, entryName: string, purpose?: string): PinGate {
+export function entryPinGate(storage: StorageManager, accountId: string, entityId: string, entryName: string, purpose?: string): PinGate {
+  const to = purpose === undefined ? '' : ` to ${purpose}`;
+  const words = { title: `Open "${entryName}"${to} — how?`, what: `Touch the reader to open "${entryName}"${to}.` };
   return {
     accountId,
     entityId,
     entryName,
     purpose,
-    ask: (prompt, name) =>
-      vscode.window.showInputBox({
-        title: `PIN for "${name}"`,
-        prompt,
-        password: true,
-        ignoreFocusOut: true,
-        // `entry`, not the vault default: the second lock has its own floor (issue #55, `pinPolicy.ts`).
-        // `entering`, not `choosing`: this box takes a PIN that already exists, so it must not
-        // lecture somebody about the strength of a value they cannot change from here.
-        validateInput: pinValidator('entering', 'entry'),
-      }),
+    ask: askEntryPin,
+    ways: () => waysInto({ storage, accountId, entityId, entryName }, words, askEntryPin),
   };
+}
+
+/** The PIN box itself. */
+export function askEntryPin(prompt: string, name: string): Thenable<string | undefined> {
+  return vscode.window.showInputBox({
+    title: `PIN for "${name}"`,
+    prompt,
+    password: true,
+    ignoreFocusOut: true,
+    // `entry`, not the vault default: the second lock has its own floor (issue #55, `pinPolicy.ts`).
+    // `entering`, not `choosing`: this box takes a PIN that already exists, so it must not
+    // lecture somebody about the strength of a value they cannot change from here.
+    validateInput: pinValidator('entering', 'entry'),
+  });
 }
 
 /**
@@ -139,7 +148,7 @@ export async function admitted(
   entryName: string,
   purpose?: string,
 ): Promise<{ readonly gate: PinGate; readonly release: Release } | undefined> {
-  const gate = entryPinGate(accountId, entityId, entryName, purpose);
+  const gate = entryPinGate(storage, accountId, entityId, entryName, purpose);
   const admission = await admit(storage, accountId, entityId, gate);
   if (admission.kind === 'refused') {
     void vscode.window.showWarningMessage(admission.reason);

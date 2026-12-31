@@ -1198,6 +1198,21 @@
         "category": "CredsForDevs"
       },
       {
+        "command": "credSshManager.addAuthenticator",
+        "title": "Add Fingerprint or Security Key…",
+        "category": "CredsForDevs"
+      },
+      {
+        "command": "credSshManager.removeAuthenticators",
+        "title": "Remove Fingerprints and Security Keys…",
+        "category": "CredsForDevs"
+      },
+      {
+        "command": "credSshManager.addAuthenticatorToFolder",
+        "title": "Add Fingerprint or Security Key to Every Protected Entry…",
+        "category": "CredsForDevs"
+      },
+      {
         "command": "credSshManager.restoreRevision",
         "title": "Restore This Version…",
         "category": "CredsForDevs"
@@ -1970,8 +1985,23 @@
           "group": "3_protect@0"
         },
         {
+          "command": "credSshManager.addAuthenticator",
+          "when": "view == credSshManagerView && viewItem =~ /^entity/ && viewItem =~ /:pinon/",
+          "group": "3_protect@1"
+        },
+        {
+          "command": "credSshManager.removeAuthenticators",
+          "when": "view == credSshManagerView && viewItem =~ /^entity/ && viewItem =~ /:authenticator/",
+          "group": "3_protect@2"
+        },
+        {
           "command": "credSshManager.unprotectEntry",
           "when": "view == credSshManagerView && viewItem =~ /^entity/ && viewItem =~ /:pinon/",
+          "group": "3_protect@3"
+        },
+        {
+          "command": "credSshManager.addAuthenticatorToFolder",
+          "when": "view == credSshManagerView && viewItem =~ /^folder/",
           "group": "3_protect@1"
         },
         {
@@ -1982,7 +2012,7 @@
         {
           "command": "credSshManager.stopAskingForPin",
           "when": "view == credSshManagerView && viewItem =~ /^folder/ && viewItem =~ /:asksforpin/",
-          "group": "3_protect@1"
+          "group": "3_protect@2"
         }
       ]
     }

@@ -190,19 +190,29 @@ export async function attemptAcross(
   pin: string,
   now: number = Date.now(),
 ): Promise<number> {
-  const opened = await countOpened(tries, accountId, pin, now);
-  if (opened === 0) {
-    chargeEach(tries, accountId, now);
+  return (await attemptEach(tries, accountId, pin, now, () => true)).length;
+}
+
+/**
+ * {@link attemptAcross}, answering WHICH entries the PIN opened. `goOn` is asked before each entry and may stop the
+ * round; a stopped round that opened nothing is a guess on the entries it had tried, or a cancel would make guesses free.
+ */
+export async function attemptEach(tries: readonly SiblingTry[], accountId: string, pin: string, now: number, goOn: (at: number) => boolean): Promise<readonly string[]> {
+  const opened: string[] = [];
+  const tried: SiblingTry[] = [];
+  for (const one of tries) {
+    if (!goOn(tried.length)) {
+      break;
+    }
+    tried.push(one);
+    opened.push(...(await openedOne(one, accountId, pin, now)));
   }
+  chargeEach(opened.length === 0 ? tried : [], accountId, now);
   return opened;
 }
 
-async function countOpened(tries: readonly SiblingTry[], accountId: string, pin: string, now: number): Promise<number> {
-  let opened = 0;
-  for (const one of tries) {
-    opened += (await openUncounted(one.envelope, accountId, one.entityId, pin, now)) === undefined ? 0 : 1;
-  }
-  return opened;
+async function openedOne({ envelope, entityId }: SiblingTry, accountId: string, pin: string, now: number): Promise<readonly string[]> {
+  return (await openUncounted(envelope, accountId, entityId, pin, now)) === undefined ? [] : [entityId];
 }
 
 function chargeEach(tries: readonly SiblingTry[], accountId: string, now: number): void {

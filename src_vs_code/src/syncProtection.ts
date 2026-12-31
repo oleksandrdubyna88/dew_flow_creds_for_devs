@@ -4,7 +4,8 @@ import { withoutAuthenticators } from './revisionStore';
 import type { SecretMapKey } from './secretMaps';
 import type { StorageManager } from './storageManager';
 import type { ProfileSnapshot } from './syncMerge';
-import { isLockedSecret } from './secretEnvelope';
+import { authenticatorsOf } from './entryKey';
+import { headerOf, isLockedSecret, lockOf, readSecret } from './secretEnvelope';
 import { stored } from './storedSecret';
 import { SEALABLE_MAPS, SecretSide, sealedIn } from './syncPinRule';
 import type { TreeNode } from './types';
@@ -41,12 +42,13 @@ export interface ProtectionConflict {
   /**
    * What won: a Protect (sealed now, this machine held it plain), a Remove PIN (plain now, this machine held
    * it sealed), or the other machine's own sealed edit (sealed on both, and this machine's sealed values lost).
+   * `authenticator-back`: that edit, over a *Remove* of this machine's, so a removed fingerprint opens the entry again (#290).
    * With `-over-remote`: the decision THIS machine holds won, and the other machine's edit is what lost.
    */
   readonly won: ConflictWinner;
 }
 
-export type ConflictWinner = 'protect' | 'unprotect' | 'other-sealed-edit' | 'protect-over-remote' | 'unprotect-over-remote';
+export type ConflictWinner = 'protect' | 'unprotect' | 'other-sealed-edit' | 'authenticator-back' | 'protect-over-remote' | 'unprotect-over-remote';
 
 /** The outcomes whose losing side is the remote one. */
 const REMOTE_LOST: ReadonlySet<ConflictWinner> = new Set(['protect-over-remote', 'unprotect-over-remote']);
@@ -75,7 +77,7 @@ export function protectionConflicts(local: ProfileSnapshot, remote: ProfileSnaps
     if (!raced(mine, theirs)) {
       return [];
     }
-    const won = winnerOver(local, merged, node.id) ?? winnerOverRemote(remote, merged, node, theirs);
+    const won = winnerOver({ local, remote, merged }, node.id) ?? winnerOverRemote(remote, merged, node, theirs);
     return won === undefined ? [] : [{ id: node.id, name: node.name, won }];
   });
 }
@@ -94,12 +96,40 @@ function winnerOverRemote(remote: ProfileSnapshot, merged: ProfileSnapshot, kept
 }
 
 /** What the merge did to this machine's protected values for one raced id — `undefined` when it kept them. */
-function winnerOver(local: ProfileSnapshot, merged: ProfileSnapshot, id: string): ConflictWinner | undefined {
+function winnerOver(sides: Sides, id: string): ConflictWinner | undefined {
+  const { local, merged } = sides;
   const [before, after] = [sealedIn(local, id), sealedIn(merged, id)];
   if (before !== after) {
     return after ? 'protect' : 'unprotect';
   }
-  return lostSealedValue(local, merged, id) ? 'other-sealed-edit' : undefined;
+  return lostSealedValue(local, merged, id) ? sealedWinner(sides, id) : undefined;
+}
+
+interface Sides {
+  readonly local: ProfileSnapshot;
+  readonly remote: ProfileSnapshot;
+  readonly merged: ProfileSnapshot;
+}
+
+/**
+ * The other machine's edit won over this one's. When this machine had taken the entry's authenticators away — it has
+ * none, and it decided about the protection once more than the other — and the merged entry has one again, the person
+ * must hear of THAT: they believe a lost key opens nothing here any more.
+ */
+function sealedWinner({ local, remote, merged }: Sides, id: string): ConflictWinner {
+  const cameBack = enrolledIn(merged, id) && !enrolledIn(local, id);
+  return cameBack && decisionsIn(local, id) > decisionsIn(remote, id) ? 'authenticator-back' : 'other-sealed-edit';
+}
+
+function enrolledIn(snapshot: ProfileSnapshot, id: string): boolean {
+  return SEALABLE_MAPS.some((key) => {
+    const lock = lockOf(readSecret(stored(valueIn(snapshot, key, id))));
+    return lock !== undefined && authenticatorsOf(headerOf(lock)).length > 0;
+  });
+}
+
+function decisionsIn(snapshot: ProfileSnapshot, id: string): number {
+  return snapshot.nodes.find((node) => node.id === id)?.pinEpoch ?? 0;
 }
 
 /** Whether this machine held a sealed value for `id` that the merged snapshot does not carry. */
@@ -224,6 +254,10 @@ const NOTICES: Readonly<Record<ConflictWinner, (name: string) => string>> = {
     `${name} was changed under its PIN on another machine while this one changed it too, and the other machine’s version `
     + 'was kept. What this machine had is now its newest previous version, still sealed under the PIN it was saved with — '
     + 'open it with that PIN to compare, or Restore This Version….',
+  'authenticator-back': (name) =>
+    `${name} opens with a fingerprint or a security key again: another machine changed it at the same time as they were removed `
+    + 'here, and the other machine’s version was kept. Run Remove Fingerprints and Security Keys… on it again. What this machine '
+    + 'had is now its newest previous version, sealed under its PIN.',
   'protect-over-remote': (name) =>
     `${name} stays protected with its own PIN: another machine changed it while it held it unprotected. `
     + 'That change is now its newest previous version on this machine — open it with the PIN to compare, or '

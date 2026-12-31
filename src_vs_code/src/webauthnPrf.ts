@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { webauthnUserHandle } from './cryptoUtils';
 import { startLoopbackServer } from './loopbackServer';
 import { browserErrorHint } from './webauthnHint';
-import { jsonForScript } from './webviewHtml';
+import { escapeHtml, jsonForScript } from './webviewHtml';
 import { CURRENT_RP_ID } from './webauthnRp';
 
 /**
@@ -46,6 +46,72 @@ export class WebAuthnError extends Error {
   }
 }
 
+/** The authenticator has a credential of this account already (`excludeCredentials`), so no second one was made. */
+export class AlreadyRegistered extends WebAuthnError {}
+
+/** What a ceremony asks the browser for, and the words around it. */
+export interface Ceremony {
+  readonly op: 'register' | 'authenticate';
+  /** The name the browser shows and stores with the credential. */
+  readonly userLabel: string;
+  readonly userHandle: Buffer;
+  readonly rpId: string;
+  /** register only: the PRF input, base64. */
+  readonly prfSalt: string;
+  /** authenticate only: the credentials that may answer, each with its own PRF input (base64). */
+  readonly saltsByCredential: Readonly<Record<string, string>>;
+  readonly attachment: 'platform' | 'cross-platform';
+  /** What the browser should offer first (`PublicKeyCredentialHint`); nothing for the vault, as ever. */
+  readonly hints: readonly string[];
+  /** register only: credential ids, one of which on the same authenticator refuses the registration. */
+  readonly exclude: readonly string[];
+  readonly words: CeremonyWords;
+}
+
+export interface CeremonyWords {
+  /** The page's tab title. */
+  readonly page: string;
+  /** The notification in VS Code while the browser waits. */
+  readonly progress: string;
+  /** On the page: the touch that registers, the one that derives after it, and the only one of an authentication. */
+  readonly first: string;
+  readonly second: string;
+  readonly touch: string;
+  /** On the page and as the error: the authenticator released nothing. */
+  readonly noPrf: string;
+  /** What the person reads for a browser's refusal: its message, and the `DOMException`'s name. */
+  readonly explain: (error: string, name?: string) => string;
+  readonly timedOut: string;
+  readonly cancelled: string;
+}
+
+const VAULT_WORDS: Omit<CeremonyWords, 'progress'> = {
+  page: 'CredsForDevs — security key',
+  first: 'Touch your security key (1 of 2) — registering it…',
+  second: 'Touch your security key (2 of 2) — this one derives the encryption key…',
+  touch: 'Touch your security key…',
+  noPrf: 'The key did not return a PRF result (needs Chrome/Edge + a FIDO2 key with hmac-secret).',
+  explain: (error) => browserErrorHint(error),
+  timedOut: 'Timed out waiting for the security key (2 minutes).',
+  cancelled: 'Security-key flow cancelled.',
+};
+
+/** The vault's own ceremony: a security key, under the handle derived from the account's email. */
+function vaultCeremony(op: Ceremony['op'], userLabel: string, progress: string, rpId: string): Ceremony {
+  return {
+    op,
+    userLabel,
+    userHandle: webauthnUserHandle(userLabel),
+    rpId,
+    prfSalt: '',
+    saltsByCredential: {},
+    attachment: 'cross-platform',
+    hints: [],
+    exclude: [],
+    words: { ...VAULT_WORDS, progress },
+  };
+}
+
 /**
  * Register a NEW security key for an account and return its PRF secret.
  * `prfSalt` must be stored alongside the wrap: the same salt is required to
@@ -55,7 +121,7 @@ export function registerSecurityKey(
   userLabel: string,
   prfSalt: string,
 ): Promise<PrfResult> {
-  return runFlow('register', userLabel, prfSalt, [], undefined, CURRENT_RP_ID);
+  return runCeremony({ ...vaultCeremony('register', userLabel, 'Touch your security key to register it…', CURRENT_RP_ID), prfSalt });
 }
 
 /**
@@ -68,83 +134,89 @@ export function authenticateSecurityKey(
   /** The RP ID these credentials were created under — legacy wraps answer only under `localhost`. */
   rpId: string = CURRENT_RP_ID,
 ): Promise<PrfResult> {
-  return runFlow('authenticate', userLabel, '', Object.keys(saltsByCredential), saltsByCredential, rpId);
+  return runCeremony({ ...vaultCeremony('authenticate', userLabel, 'Touch your security key to unlock the vault…', rpId), saltsByCredential });
 }
 
 interface FlowPayload {
   credentialId?: string;
   prf?: string;
   error?: string;
+  /** The `DOMException`'s name: the one way to tell "registered already" from a cancel. */
+  errorName?: string;
 }
 
-// eslint-disable-next-line complexity, max-lines-per-function
-async function runFlow(
-  op: 'register' | 'authenticate',
-  userLabel: string,
-  prfSalt: string,
-  credentialIds: readonly string[],
-  saltsByCredential: Readonly<Record<string, string>> | undefined,
-  rpId: string,
-): Promise<PrfResult> {
+/** One ceremony in the person's browser: the loopback page, the prompt of the system, and the 32 bytes it releases. */
+export async function runCeremony(ceremony: Ceremony): Promise<PrfResult> {
   const nonce = crypto.randomBytes(16).toString('hex');
   // Unguessable path segment: another local process cannot even fetch the
   // page (and thus the challenge/nonce) without knowing this secret path.
   const pathToken = crypto.randomBytes(24).toString('base64url');
-  const challenge = crypto.randomBytes(32).toString('base64url');
-  const page = renderPage({
-    op,
-    rpId,
-    nonce,
-    pathToken,
-    challenge,
-    prfSalt: prfSalt.length > 0 ? Buffer.from(prfSalt, 'base64').toString('base64url') : '',
-    userLabel,
-    userHandle: webauthnUserHandle(userLabel).toString('base64url'),
-    credentialIds: [...credentialIds],
-    saltsByCredential: Object.fromEntries(
-      Object.entries(saltsByCredential ?? {}).map(([id, salt]) => [
-        id,
-        Buffer.from(salt, 'base64').toString('base64url'),
-      ]),
-    ),
-  });
+  const page = renderPage(pageOptions(ceremony, nonce, pathToken));
 
   // Bound to loopback only; the browser reaches it through the RP ID's name, which resolves
   // to loopback without touching DNS (`.localhost`, RFC 6761) — the name IS the credential scope.
   const { server, port } = await startLoopbackServer();
-  const url = `http://${rpId}:${port}/${pathToken}`;
-
   try {
-    const resultPromise = waitForResult(server, nonce, pathToken, page);
-    await vscode.env.openExternal(vscode.Uri.parse(url));
+    const resultPromise = waitForResult(server, nonce, pathToken, page, ceremony.words);
+    await vscode.env.openExternal(vscode.Uri.parse(`http://${ceremony.rpId}:${port}/${pathToken}`));
     const payload = await vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        title:
-          op === 'register'
-            ? 'Touch your security key to register it…'
-            : 'Touch your security key to unlock the vault…',
-        cancellable: true,
-      },
+      { location: vscode.ProgressLocation.Notification, title: ceremony.words.progress, cancellable: true },
       (_progress, cancel) => {
         cancel.onCancellationRequested(() => server.close());
         return resultPromise;
       },
     );
-    if (payload.error !== undefined) {
-      throw new WebAuthnError(browserErrorHint(payload.error));
-    }
-    if (payload.credentialId === undefined || payload.prf === undefined) {
-      throw new WebAuthnError('The browser returned no PRF result.');
-    }
-    const secret = Buffer.from(payload.prf, 'base64');
-    if (secret.length !== 32) {
-      throw new WebAuthnError('The security key returned an unexpected PRF secret length.');
-    }
-    return { credentialId: payload.credentialId, secret };
+    return resultOf(payload, ceremony.words);
   } finally {
     server.close();
   }
+}
+
+function pageOptions(ceremony: Ceremony, nonce: string, pathToken: string): PageOptions {
+  const { page, first, second, touch, noPrf } = ceremony.words;
+  return {
+    op: ceremony.op,
+    rpId: ceremony.rpId,
+    nonce,
+    pathToken,
+    challenge: crypto.randomBytes(32).toString('base64url'),
+    prfSalt: base64url(ceremony.prfSalt),
+    userLabel: ceremony.userLabel,
+    userHandle: ceremony.userHandle.toString('base64url'),
+    credentialIds: Object.keys(ceremony.saltsByCredential),
+    saltsByCredential: Object.fromEntries(Object.entries(ceremony.saltsByCredential).map(([id, salt]) => [id, base64url(salt)])),
+    attachment: ceremony.attachment,
+    hints: ceremony.hints,
+    exclude: ceremony.exclude,
+    words: { page, first, second, touch, noPrf },
+  };
+}
+
+function base64url(base64: string): string {
+  return Buffer.from(base64, 'base64').toString('base64url');
+}
+
+function resultOf(payload: FlowPayload, words: CeremonyWords): PrfResult {
+  if (payload.error !== undefined) {
+    throw refusalOf(payload.error, payload.errorName, words);
+  }
+  if (payload.credentialId === undefined || payload.prf === undefined) {
+    throw new WebAuthnError('The browser returned no PRF result.');
+  }
+  return { credentialId: payload.credentialId, secret: secretOf(payload.prf) };
+}
+
+function secretOf(prf: string): Buffer {
+  const secret = Buffer.from(prf, 'base64');
+  if (secret.length !== 32) {
+    secret.fill(0);
+    throw new WebAuthnError('The security key returned an unexpected PRF secret length.');
+  }
+  return secret;
+}
+
+function refusalOf(error: string, name: string | undefined, words: CeremonyWords): WebAuthnError {
+  return name === 'InvalidStateError' ? new AlreadyRegistered(words.explain(error, name)) : new WebAuthnError(words.explain(error, name));
 }
 
 function waitForResult(
@@ -152,14 +224,15 @@ function waitForResult(
   nonce: string,
   pathToken: string,
   page: string,
+  words: CeremonyWords,
 ): Promise<FlowPayload> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
-      reject(new WebAuthnError('Timed out waiting for the security key (2 minutes).', true));
+      reject(new WebAuthnError(words.timedOut, true));
     }, TIMEOUT_MS);
     server.on('close', () => {
       clearTimeout(timeout);
-      reject(new WebAuthnError('Security-key flow cancelled.', true));
+      reject(new WebAuthnError(words.cancelled, true));
     });
     // eslint-disable-next-line complexity
     server.on('request', (req, res) => {
@@ -208,6 +281,10 @@ interface PageOptions {
   /** Stable per account, so re-registering REPLACES this key's slot — see webauthnUserHandle. */
   userHandle: string;
   credentialIds: string[];
+  attachment: Ceremony['attachment'];
+  hints: readonly string[];
+  exclude: readonly string[];
+  words: Pick<CeremonyWords, 'page' | 'first' | 'second' | 'touch' | 'noPrf'>;
 }
 
 /**
@@ -222,7 +299,7 @@ function renderPage(options: PageOptions): string {
 <html>
 <head>
 <meta charset="UTF-8">
-<title>CredsForDevs — security key</title>
+<title>${escapeHtml(options.words.page)}</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 12vh auto; max-width: 34rem;
          padding: 0 1.5rem; color: #ddd; background: #1e1e1e; }
@@ -280,7 +357,7 @@ function renderPage(options: PageOptions): string {
       let credentialId = CONFIG.credentialIds[0];
 
       if (CONFIG.op === 'register') {
-        status.textContent = 'Touch your security key (1 of 2) — registering it…';
+        status.textContent = CONFIG.words.first;
         const created = await navigator.credentials.create({
           publicKey: {
             challenge: challenge,
@@ -295,11 +372,14 @@ function renderPage(options: PageOptions): string {
             },
             pubKeyCredParams: [ { type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 } ],
             authenticatorSelection: {
-              authenticatorAttachment: 'cross-platform',
+              authenticatorAttachment: CONFIG.attachment,
               residentKey: 'required',
               // 'required', not 'preferred': see the note on browserErrorHint below.
               userVerification: 'required',
             },
+            hints: CONFIG.hints,
+            // A key that holds one of these already refuses, instead of silently replacing it.
+            excludeCredentials: CONFIG.exclude.map((id) => ({ type: 'public-key', id: b64urlToBytes(id) })),
             timeout: 90000,
             extensions: { prf: {} },
           },
@@ -314,8 +394,8 @@ function renderPage(options: PageOptions): string {
       // registration is necessarily create-then-get. Saying so stops the second
       // prompt reading as 'that did not work, try again'.
       status.textContent = CONFIG.op === 'register'
-        ? 'Touch your security key (2 of 2) — this one derives the encryption key…'
-        : 'Touch your security key…';
+        ? CONFIG.words.second
+        : CONFIG.words.touch;
       const allow = (CONFIG.op === 'register' ? [credentialId] : CONFIG.credentialIds)
         .filter(Boolean)
         .map((id) => ({ type: 'public-key', id: b64urlToBytes(id) }));
@@ -333,6 +413,7 @@ function renderPage(options: PageOptions): string {
           allowCredentials: allow,
           // 'required' — a touch alone is not enough; see browserErrorHint.
           userVerification: 'required',
+          hints: CONFIG.hints,
           timeout: 90000,
           extensions: { prf: prfExt },
         },
@@ -341,7 +422,7 @@ function renderPage(options: PageOptions): string {
       const results = assertion.getClientExtensionResults();
       const first = results && results.prf && results.prf.results && results.prf.results.first;
       if (!first) {
-        throw new Error('The key did not return a PRF result (needs Chrome/Edge + a FIDO2 key with hmac-secret).');
+        throw new Error(CONFIG.words.noPrf);
       }
       await post({ credentialId: assertion.id, prf: bytesToB64(first) });
       status.className = 'ok';
@@ -350,7 +431,7 @@ function renderPage(options: PageOptions): string {
       status.className = 'err';
       status.textContent = 'Failed: ' + (error && error.message ? error.message : String(error));
       retry.style.display = '';
-      await post({ error: (error && error.message) ? error.message : String(error) });
+      await post({ error: (error && error.message) ? error.message : String(error), errorName: error && error.name });
     }
   }
 

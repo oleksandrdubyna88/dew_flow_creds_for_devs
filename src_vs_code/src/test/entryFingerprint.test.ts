@@ -1,0 +1,481 @@
+import assert from 'node:assert/strict';
+import * as crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { afterEach, test } from 'node:test';
+import { withKeyWraps } from '../secretEnvelope';
+import { carried, stored } from '../storedSecret';
+import type { TreeNode } from '../types';
+import { CURRENT_RP_ID } from '../webauthnRp';
+import { ACCOUNT, Sinks, clickVscode, sinks } from './pinWorld';
+import { loadWithVscode } from './vscodeStub';
+import { Disk, ENTRY, PIN, Saved, Window, add, authenticator, credential, disk, everWritten, heldIn, openByPin, protectedEntry, savingWriter, textsIn, windowOver } from './entryKeyWorld';
+
+/**
+ * What a person does with the fingerprint of a PIN-protected entry (#290, epic E2): the list that asks how, the
+ * commands that add and remove, a whole folder, and *Remove PIN Protection…* by a touch.
+ *
+ * <p>Everything runs through the real commands, the real door and the real loopback page. The browser is a stand-in that
+ * fetches the page and answers as an authenticator does; the page itself was tried in Chromium by hand.</p>
+ */
+
+const BLUE = { ...authenticator('blue'), label: 'Blue key', rpId: CURRENT_RP_ID };
+const HELLO = { ...authenticator('hello'), label: 'Windows Hello', rpId: CURRENT_RP_ID, attachment: 'platform' as const };
+
+interface Asked {
+  readonly op: 'register' | 'authenticate';
+  readonly attachment: string;
+  readonly userHandle: string;
+  readonly credentialIds: string[];
+  readonly exclude: string[];
+  readonly nonce: string;
+}
+
+/** The authenticators within reach, and every page the browser was sent to. */
+class Browser {
+  readonly pages: Asked[] = [];
+  /** Runs while the page is open. */
+  during: () => void = () => undefined;
+  constructor(readonly holds: { id: string; attachment: string }[] = []) {}
+
+  async visit(url: string): Promise<void> {
+    const at = url.replace(CURRENT_RP_ID, '127.0.0.1');
+    const html = await (await fetch(at)).text();
+    const asked = JSON.parse(/const CONFIG = (\{.*?\});/s.exec(html)?.[1] ?? '{}') as Asked;
+    this.pages.push(asked);
+    this.during();
+    await fetch(`${at}/result?nonce=${asked.nonce}`, { method: 'POST', body: JSON.stringify(this.answer(asked)) });
+  }
+
+  private answer(asked: Asked): object {
+    const mine = this.holds.filter((one) => one.attachment === asked.attachment);
+    if (asked.op === 'authenticate') {
+      return released(mine.find((one) => asked.credentialIds.includes(one.id))?.id);
+    }
+    if (mine.some((one) => asked.exclude.includes(one.id))) {
+      return { error: 'The authenticator was previously registered', errorName: 'InvalidStateError' };
+    }
+    const id = `new-${this.pages.length}`;
+    this.holds.push({ id, attachment: asked.attachment });
+    return released(id);
+  }
+}
+
+function released(id: string | undefined): object {
+  return id === undefined
+    ? { error: 'The operation either timed out or was not allowed.', errorName: 'NotAllowedError' }
+    : { credentialId: id, prf: crypto.createHash('sha256').update(id).digest('base64') };
+}
+
+/** One list as it was shown. */
+interface Shown {
+  readonly title: string;
+  readonly rows: string[];
+  readonly said?: string;
+}
+
+interface Person {
+  readonly w: Window;
+  readonly s: Sinks;
+  readonly lists: Shown[];
+  /** Typed into the boxes, in order. */
+  readonly types: (string | undefined)[];
+  /** The start of the row pressed in each list, in order; a list with nothing queued is dismissed. */
+  readonly picks: string[];
+}
+
+const PLATFORM = process.platform;
+afterEach(() => Object.defineProperty(process, 'platform', { value: PLATFORM, configurable: true }));
+
+/** A person at a window over this disk. `own`: the Hello credentials this computer remembers as its own. */
+function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: readonly string[] = []): Person {
+  const s = sinks();
+  const types: (string | undefined)[] = [];
+  const picks: string[] = [];
+  const lists: Shown[] = [];
+  const vscode = clickVscode(types, s);
+  Object.assign(vscode.window as object, {
+    showQuickPick: (rows: { label: string }[], options: { title: string; placeHolder?: string }) => {
+      lists.push({ title: options.title, rows: rows.map(({ label }) => label), said: options.placeHolder });
+      const wanted = picks.shift();
+      return Promise.resolve(wanted === undefined ? undefined : (rows.find(({ label }) => label.startsWith(wanted)) ?? assert.fail(`no row ${wanted} in ${JSON.stringify(rows)}`)));
+    },
+    withProgress: (_o: unknown, task: (p: unknown, t: unknown) => unknown) => task({ report: () => undefined }, { isCancellationRequested: false, onCancellationRequested: () => undefined }),
+  });
+  Object.assign(vscode, { Uri: { parse: (url: string) => url } });
+  Object.assign(vscode.env as object, {
+    openExternal: (url: string) => {
+      void browser.visit(url);
+      return Promise.resolve(true);
+    },
+  });
+  const w = windowOver(on, s, vscode);
+  const memory = new Map<string, unknown>([[`credSshManager.helloCredentials.${ACCOUNT}`, own]]);
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  w.hello.useHelloCredentials({ get: (key: string) => memory.get(key), update: (key: string, value: unknown) => Promise.resolve(void memory.set(key, value)) } as never);
+  return { w, s, lists, types, picks };
+}
+
+const nodeOf = ({ w }: Person, id = ENTRY): TreeNode => w.storage.getNode(ACCOUNT, id) ?? assert.fail(`no ${id}`);
+const depsOf = ({ w }: Person) => ({ storage: w.storage, accountId: ACCOUNT, refresh: () => undefined });
+const open = ({ w }: Person, id = ENTRY) => w.admission.admit(w.storage, ACCOUNT, id, w.prompts.entryPinGate(w.storage, ACCOUNT, id, 'prod-db'));
+
+async function idsIn(on: Disk): Promise<string[]> {
+  const { password } = await heldIn(on.now());
+  return ((JSON.parse(password ?? '{}') as { lock?: { keyWraps?: { id: string }[] } }).lock?.keyWraps ?? []).map(({ id }) => id);
+}
+
+/** The entry with these authenticators, and with a second entry beside it when `twin` is asked for: same PIN, same authenticators. */
+async function entryWith(keys: readonly (typeof BLUE | typeof HELLO)[], twin = false): Promise<Saved> {
+  const on = disk(await protectedEntry());
+  const w = windowOver(on);
+  for (const key of keys) {
+    await add(w, key);
+  }
+  if (twin) {
+    await w.storage.addNode(ACCOUNT, { id: 'e2', name: 'twin', type: 'entity', parentId: null, details: { ...credential('e2'), name: 'twin', pinProtected: true } });
+    await w.storage.setPassword(ACCOUNT, 'e2', await w.storage.getPassword(ACCOUNT, ENTRY));
+  }
+  return on.now();
+}
+
+// ---- the door ----
+
+test('an entry with a fingerprint asks how; a touch opens that one entry and no other, a touch that fails brings the list back, and the PIN is one row away', async () => {
+  const browser = new Browser();
+  const p = personAt(disk(await entryWith([HELLO, BLUE], true)), browser, 'win32', ['hello']);
+  p.picks.push('This computer');
+  assert.equal((await open(p)).kind, 'declined', 'nothing within reach holds the credential, and the second list was dismissed');
+  const rows = ['This computer (Windows Hello)', 'Security key "Blue key"', 'Enter the PIN'];
+  assert.deepEqual(p.lists.map((list) => list.rows), [rows, rows]);
+  assert.match(p.lists[1].said ?? '', /cancelled, ran out of time/);
+  assert.equal(p.w.attempts.cooldownMs(ACCOUNT, ENTRY, Date.now()), 0);
+
+  browser.holds.push({ id: 'hello', attachment: 'platform' });
+  p.picks.push('This computer');
+  assert.equal((await open(p)).kind, 'in');
+  assert.deepEqual([typeof p.w.session.grantedOpener(ACCOUNT, ENTRY), p.w.session.grantedOpener(ACCOUNT, 'e2')], ['object', undefined], 'one touch opened more than was asked for');
+  assert.deepEqual(browser.pages.map((page) => page.credentialIds), [['hello'], ['hello']], 'another credential was asked for');
+
+  p.picks.push('Enter the PIN');
+  p.types.push(PIN);
+  assert.equal((await open(p, 'e2')).kind, 'in');
+  assert.equal(p.s.boxes, 1);
+});
+
+test('only what can work on this computer is offered, and with nothing to offer the PIN box comes at once', async () => {
+  const both = await entryWith([HELLO, BLUE]);
+  const hello = await entryWith([HELLO]);
+  const blueAndPin = ['Security key "Blue key"', 'Enter the PIN'];
+  const cases: [string, Saved, string, string[], string[] | undefined][] = [
+    ['not Windows', both, 'linux', ['hello'], blueAndPin],
+    ['the Hello of another computer', both, 'win32', ['other'], blueAndPin],
+    ['only the Hello of another computer', hello, 'win32', [], undefined],
+    ['no authenticator', await protectedEntry(), 'win32', ['hello'], undefined],
+  ];
+  for (const [name, saved, platform, own, rows] of cases) {
+    const p = personAt(disk(saved), new Browser(), platform, own);
+    await open(p);
+    assert.deepEqual(p.lists.map((list) => list.rows), rows === undefined ? [] : [rows], name);
+    assert.equal(p.s.boxes, rows === undefined ? 1 : 0, name);
+  }
+});
+
+test('while the entry waits after wrong PINs the list has no PIN row; an entry saved in part without the fingerprint asks for the PIN and says why', async () => {
+  const waiting = personAt(disk(await entryWith([BLUE])));
+  for (let i = 0; i < waiting.w.attempts.FREE_TRIES; i += 1) {
+    waiting.w.attempts.noteWrong(ACCOUNT, ENTRY, Date.now());
+  }
+  await open(waiting);
+  assert.deepEqual(waiting.lists[0].rows, ['Security key "Blue key"']);
+  assert.match(waiting.lists[0].title, /^Too many wrong PINs for "prod-db" — PIN again in \d+ s$/);
+
+  const part = disk(await entryWith([BLUE]));
+  const w = windowOver(part);
+  await w.storage.setNotes(ACCOUNT, ENTRY, withKeyWraps((await w.storage.getNotes(ACCOUNT, ENTRY)) ?? assert.fail(), undefined));
+  const p = personAt(part);
+  await open(p);
+  assert.deepEqual([p.lists.length, p.s.boxes], [0, 1]);
+  assert.match(p.s.boxPrompts[0], /saved without the fingerprint/);
+});
+
+// ---- add ----
+
+test('adding asks for the PIN also when the entry is open; a wrong PIN, a lock during the touch, or no answer changes nothing', async () => {
+  const on = disk(await protectedEntry());
+  const browser = new Browser();
+  const p = personAt(on, browser);
+  await openByPin(p.w);
+  p.types.push('not-the-pin');
+  await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
+  assert.deepEqual([p.s.boxes, browser.pages.length, p.lists.length], [1, 0, 0], 'a wrong PIN went on to the list');
+
+  browser.during = () => p.w.session.forgetAllPins();
+  p.types.push(PIN);
+  p.picks.push('This computer');
+  await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
+  assert.equal(browser.pages.length, 1);
+  assert.deepEqual(await idsIn(on), [], 'a vault locked during the touch got a fingerprint');
+});
+
+test('a second entry gets the authenticator that is in use already; a new one is registered under the entries\' own handle, with every known one excluded', async () => {
+  const on = disk(await entryWith([HELLO, BLUE], true));
+  const w = windowOver(on);
+  await w.storage.addNode(ACCOUNT, { id: 'e3', name: 'third', type: 'entity', parentId: null, details: { ...credential('e3'), name: 'third' } });
+  await w.storage.setPassword(ACCOUNT, 'e3', stored('third pw'));
+  await w.pin.protectEntity(w.storage, ACCOUNT, 'e3', PIN);
+  await w.storage.updateDetailsFields(ACCOUNT, 'e3', { pinProtected: true });
+  const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }, { id: 'hello', attachment: 'platform' }]);
+  const p = personAt(on, browser); // this computer has forgotten which Hello credential is its own
+  const addTo = async (...picks: string[]): Promise<void> => {
+    p.types.push(PIN);
+    p.picks.push(...picks);
+    await p.w.authenticators.addToEntry(nodeOf(p, 'e3'), depsOf(p));
+  };
+
+  await addTo('Security key "Blue key"');
+  assert.deepEqual(browser.pages.map(({ op, credentialIds }) => [op, credentialIds]), [['authenticate', ['blue']]]);
+  assert.match(p.s.infos.join(), /"third" now opens with its PIN or with security key "Blue key"\./);
+
+  await addTo('This computer');
+  assert.deepEqual(browser.pages.slice(1).map(({ op, exclude }) => [op, [...exclude].sort()]), [['register', ['blue', 'hello']], ['authenticate', []]]);
+  assert.deepEqual(p.w.hello.helloCredentialsHere(ACCOUNT), ['hello'], 'the credential Windows has already was not learned');
+  assert.match(p.s.infos.join(), /with its PIN or with this computer \(Windows Hello\)\./);
+  const [page] = browser.pages.slice(1);
+  assert.deepEqual([page.attachment, page.userHandle], ['platform', crypto.createHash('sha256').update(`creds-for-devs/entry-user:${ACCOUNT}`).digest('base64url')]);
+
+  p.types.push(PIN, 'Blue again');
+  p.picks.push('Another security key');
+  await p.w.authenticators.addToEntry(nodeOf(p, 'e3'), depsOf(p));
+  assert.match(p.lists.at(-1)?.said ?? '', /in use for your entries already/);
+  assert.equal(browser.holds.length, 2, 'a credential was replaced');
+});
+
+test('a known key that does not answer is never registered again by itself', async () => {
+  const on = disk(await entryWith([BLUE]));
+  const browser = new Browser();
+  const p = personAt(on, browser);
+  p.types.push(PIN);
+  p.picks.push('Security key');
+  p.s.modalAnswers.push('Try Again', 'Register Again');
+  await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
+  assert.deepEqual(browser.pages.map(({ op }) => op), ['authenticate', 'authenticate', 'register']);
+  assert.deepEqual(await idsIn(on), ['blue', 'new-3']);
+});
+
+test('an entry with as many authenticators as are read refuses one more, and an id that is none is never offered', async () => {
+  const on = disk(await entryWith([BLUE]));
+  const w = windowOver(on);
+  const password = (await w.storage.getPassword(ACCOUNT, ENTRY)) ?? assert.fail();
+  const [item] = (JSON.parse(carried(password) ?? '') as { lock: { keyWraps: { id: string }[] } }).lock.keyWraps;
+  const holding = async (ids: string[]): Promise<void> => {
+    for (const [slot, value] of [['setPassword', password], ['setNotes', await w.storage.getNotes(ACCOUNT, ENTRY)]] as const) {
+      await w.storage[slot](ACCOUNT, ENTRY, withKeyWraps(value ?? assert.fail(), ids.map((id) => ({ ...item, id })) as never));
+    }
+  };
+  await holding(['"><script>', 'x'.repeat(1365)]);
+  assert.deepEqual(await w.openers.offered(w.storage, ACCOUNT, ENTRY), { kind: 'pin' });
+
+  const full = Array.from({ length: 32 }, (_one, i) => `key-${i}`);
+  await holding(full);
+  await assert.rejects(add(w, BLUE), /as many fingerprints and security keys as an entry can have \(32\)/);
+  assert.deepEqual(await idsIn(on), full);
+});
+
+// ---- remove ----
+
+function whenOf(wanted: string): string {
+  const { menus } = (JSON.parse(readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as { contributes: { menus: Record<string, { command: string; when: string }[]> } }).contributes;
+  return menus['view/item/context'].find(({ command }) => command === wanted)?.when ?? assert.fail(`${wanted} is in no menu`);
+}
+
+test('the menu offers the removal on an entry that carries an authenticator, and on no other', async () => {
+  const flags = loadWithVscode<typeof import('../entityFlags')>('../entityFlags', {});
+  const { entityContextValue } = loadWithVscode<typeof import('../treeRowText')>('../treeRowText', {});
+  const when = whenOf('credSshManager.removeAuthenticators');
+  const patterns = [...when.matchAll(/viewItem =~ \/(.*?)\/(?= |$)/g)].map((found) => new RegExp(found[1]));
+  assert.equal(patterns.length, 2);
+  for (const [saved, offered] of [[await entryWith([BLUE]), true], [await protectedEntry(), false]] as const) {
+    const { storage } = windowOver(disk(saved));
+    const sets = { passwordIds: new Set<string>(), invalidConfigIds: new Set<string>(), urlIds: new Set<string>(), loginIds: new Set<string>(), waitingIds: new Set<string>(), authenticatorIds: new Set<string>() };
+    await new flags.EntityFlagsRefresher(flags.entityFlagSource(storage), { historyById: new Map(), ...sets, refresh: () => undefined }, undefined, flags.authenticatorHint(storage)).refresh();
+    const has = sets.authenticatorIds.has(flags.entityKey(ACCOUNT, ENTRY));
+    const row = entityContextValue(storage.getNode(ACCOUNT, ENTRY)?.details, true, false, false, false, false, false, false, has);
+    assert.equal(patterns.every((pattern) => pattern.test(row)), offered, row);
+  }
+});
+
+test('after a removal the old key opens nothing in a new window and the PIN still does; a wrong PIN or a No keeps the key', async () => {
+  const on = disk(await entryWith([HELLO, BLUE]));
+  const p = personAt(on, new Browser(), 'win32', ['hello']);
+  const remove = async (pin: string, answer?: string): Promise<void> => {
+    p.types.push(pin);
+    p.s.modalAnswers.splice(0, 9, answer);
+    await p.w.authenticators.removeFromEntry(nodeOf(p), depsOf(p));
+  };
+  await remove('not-the-pin', 'Remove');
+  await remove(PIN, undefined);
+  assert.deepEqual(await idsIn(on), ['hello', 'blue'], 'a wrong PIN or a No took them away');
+  assert.match(p.s.modalDetails[0], /^This computer \(Windows Hello\) and "Blue key" will no longer open it\. The PIN stays\. Old backups still open with them\./);
+
+  const [old] = [await heldIn(on.now())];
+  await remove(PIN, 'Remove');
+  assert.deepEqual(await idsIn(on), []);
+
+  const later = personAt(on, new Browser([{ id: 'blue', attachment: 'cross-platform' }]), 'win32', ['hello']);
+  later.types.push(PIN);
+  assert.equal((await open(later)).kind, 'in');
+  assert.deepEqual([later.lists.length, later.s.boxes], [0, 1]);
+  // Its item put back by hand opens nothing: the values are under a new key.
+  const items = (JSON.parse(old.password ?? '') as { lock: { keyWraps: never } }).lock.keyWraps;
+  for (const [get, set] of [['getPassword', 'setPassword'], ['getNotes', 'setNotes']] as const) {
+    await later.w.storage[set](ACCOUNT, ENTRY, withKeyWraps((await later.w.storage[get](ACCOUNT, ENTRY)) ?? assert.fail(), items));
+  }
+  assert.equal(await later.w.openers.releasedKey(later.w.storage, ACCOUNT, ENTRY, 'blue', BLUE.prfSecret), undefined);
+});
+
+test('the protection comes off with a touch; a kept version from before the key is named first, with the PIN as the way to open it too', async () => {
+  const start = await entryWith([BLUE]); // its kept version is from before the key
+  const run = async (picks: string[], answers: string[], types: string[], during?: (p: Person) => void): Promise<{ p: Person; browser: Browser; on: Disk }> => {
+    const on = disk(start);
+    const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }]);
+    const p = personAt(on, browser);
+    browser.during = () => during?.(p);
+    p.picks.push(...picks);
+    p.s.modalAnswers.push(...answers);
+    p.types.push(...types);
+    await p.w.commands.unprotectEntry(nodeOf(p), depsOf(p));
+    return { p, browser, on };
+  };
+  const plain = async (on: Disk): Promise<boolean[]> => {
+    const { password, kept } = await heldIn(on.now());
+    return [password === 'hunter2', carried(kept[0].secrets.password) === 'older pw'];
+  };
+
+  const byTouch = await run(['Security key'], ['Leave Them Sealed'], []);
+  assert.deepEqual([await plain(byTouch.on), byTouch.p.s.boxes], [[true, false], 0]);
+  assert.match(byTouch.p.s.modals[0], /hold 1 value from before the fingerprint or security key was added/);
+  assert.match(byTouch.p.s.infos.join(), /sealed under the PIN it was saved with/);
+
+  const byPin = await run(['Security key'], ['Type the PIN Too'], [PIN]);
+  assert.deepEqual([await plain(byPin.on), byPin.browser.pages.length], [[true, true], 0], 'the PIN opens all of it, without a touch');
+
+  const locked = await run(['Security key'], ['Leave Them Sealed'], [], ({ w }) => w.session.forgetAllPins());
+  assert.deepEqual([await plain(locked.on), await idsIn(locked.on)], [[false, false], ['blue']], 'a vault locked during the touch lost its protection');
+});
+
+// ---- a folder ----
+
+/** A folder with `prod-db` and `twin` under one PIN, `odd` under another, and one entry without a PIN. */
+let folder: Promise<Saved> | undefined;
+function folderOf(): Promise<Saved> {
+  folder ??= (async () => {
+    const on = disk(await entryWith([], true));
+    const { storage, pin } = windowOver(on);
+    await storage.addNode(ACCOUNT, { id: 'f', name: 'Servers', type: 'folder', parentId: null });
+    for (const id of [ENTRY, 'e2']) {
+      await storage.updateNodeFields(ACCOUNT, id, { parentId: 'f' });
+    }
+    for (const id of ['odd', 'free']) {
+      await storage.addNode(ACCOUNT, { id, name: id, type: 'entity', parentId: 'f', details: { ...credential(id), name: id } });
+      await storage.setPassword(ACCOUNT, id, stored(`${id} pw`));
+    }
+    await pin.protectEntity(storage, ACCOUNT, 'odd', 'the odd pin');
+    await storage.updateDetailsFields(ACCOUNT, 'odd', { pinProtected: true });
+    return on.now();
+  })();
+  return folder;
+}
+
+async function enrolledIn({ w }: Person): Promise<string[]> {
+  const has = await Promise.all([ENTRY, 'e2', 'odd', 'free'].map(async (id) => ((await w.openers.carriesAuthenticator(w.storage, ACCOUNT, id)) ? [id] : [])));
+  return has.flat();
+}
+
+const wrongOn = ({ w }: Person, id: string): number => {
+  // How many wrong attempts stand on the entry: the free ones that are left until it has to wait.
+  let more = 0;
+  while (w.attempts.cooldownMs(ACCOUNT, id, Date.now()) === 0) {
+    w.attempts.noteWrong(ACCOUNT, id, Date.now());
+    more += 1;
+  }
+  return w.attempts.FREE_TRIES - more;
+};
+
+test('one touch adds the authenticator to every entry of a folder whose PIN was typed; a PIN that opens some charges nobody, and a wrong one only the rest', async () => {
+  const browser = new Browser();
+  const p = personAt(disk(await folderOf()), browser);
+  p.types.push(PIN, 'nobody has it', undefined);
+  p.picks.push('This computer');
+  await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
+  assert.deepEqual([await enrolledIn(p), browser.pages.length], [[ENTRY, 'e2'], 1]);
+  assert.match(p.s.boxPrompts[1], /^The PIN you typed opens 2 of the 3 protected entries here\. Type the PIN of "odd", or press Escape/);
+  assert.match(p.s.infos.join(), /^Added to 2 entries in "Servers"\. "odd" was skipped: its PIN was not typed\.$/);
+  assert.equal(p.w.session.grantedOpener(ACCOUNT, 'e2'), undefined, 'adding opened an entry nobody asked to open');
+  assert.deepEqual([wrongOn(p, 'odd'), wrongOn(p, 'e2')], [1, 0]);
+});
+
+test('a vault locked while a folder asks for its PINs ends the command: no list, no browser, no guess counted', async () => {
+  for (const second of [undefined, 'nobody has it']) {
+    const browser = new Browser();
+    const p = personAt(disk(await folderOf()), browser);
+    p.types.push(PIN, second);
+    const shift = p.types.shift.bind(p.types);
+    p.types.shift = () => {
+      if (p.types.length === 1) {
+        p.w.session.forgetAllPins(); // locked while the second box is open
+      }
+      return shift();
+    };
+    await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
+    assert.deepEqual([p.s.boxes, p.lists.length, browser.pages.length], [2, 0, 0], String(second));
+    assert.match(p.s.warnings.join(), /locked/);
+    assert.equal(wrongOn(p, 'odd'), 0);
+  }
+});
+
+test('a lock in the middle of a folder run stops it with the count, and running it again does the rest', async () => {
+  const on = disk(await folderOf());
+  const browser = new Browser();
+  const p = personAt(on, browser);
+  const run = async (): Promise<void> => {
+    p.types.push(PIN, 'the odd pin');
+    p.picks.push('This computer');
+    await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
+  };
+  const store = p.w.storage.setPassword.bind(p.w.storage);
+  p.w.storage.setPassword = async (...args) => {
+    await store(...args);
+    p.w.session.forgetAllPins(); // the vault locks while the first entry is written
+  };
+  await run();
+  assert.match(p.s.infos.join(), /^Stopped: the vault was locked\. Added to 1 of 3 entries in "Servers"\. Run the command again for the rest\.$/);
+
+  p.w.storage.setPassword = store;
+  await run();
+  assert.match(p.s.infos[1], /^Added to 2 entries in "Servers"\. 1 entry had it already\.$/);
+  assert.deepEqual(await enrolledIn(p), [ENTRY, 'e2', 'odd']);
+});
+
+// ---- the PIN ----
+
+test('the PIN typed for these commands is written nowhere, and what the browser released is zeroed', async () => {
+  const on = disk(await protectedEntry());
+  const p = personAt(on);
+  p.types.push(PIN);
+  p.picks.push('This computer');
+  await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
+  p.picks.push('This computer');
+  assert.equal((await open(p)).kind, 'in');
+  await (await savingWriter(p.w)).setNotes(ACCOUNT, ENTRY, 'edited');
+  assert.equal((await textsIn(on.now())).notes, 'edited');
+  const everything = [everWritten(on), JSON.stringify([p.s, p.lists])].join('\n');
+  for (const form of [PIN, Buffer.from(PIN).toString('base64').replace(/=+$/, ''), Buffer.from(PIN).toString('hex')]) {
+    assert.ok(!everything.includes(form), 'the PIN was written somewhere');
+  }
+
+  const { withReleased } = loadWithVscode<typeof import('../entryCeremony')>('../entryCeremony', {});
+  const secret = Buffer.alloc(32, 7);
+  await assert.rejects(withReleased({ credentialId: 'x', secret }, () => Promise.reject(new Error('stopped'))), /stopped/);
+  assert.ok(secret.every((byte) => byte === 0));
+});

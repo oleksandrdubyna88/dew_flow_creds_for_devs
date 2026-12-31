@@ -293,7 +293,7 @@ async function viewerShows(w: World, field: SlotField): Promise<void> {
 }
 
 function gateOf(w: World): import('../pinGate').PinGate {
-  return w.m.prompt.entryPinGate(ACCOUNT, w.details.id, w.details.name);
+  return w.m.prompt.entryPinGate(w.storage, ACCOUNT, w.details.id, w.details.name);
 }
 
 /** Edit's prefill, behind the same grant: the plaintext for the seven it prefills, presence for the rest. */

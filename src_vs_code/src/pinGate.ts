@@ -37,18 +37,29 @@ export const NOT_ITS_KEY: unique symbol = Symbol('an authenticator the entry doe
 
 /**
  * How an entry with an authenticator is asked for (#290): the PIN, or the key the authenticator released, or
- * {@link NOT_ITS_KEY}; `undefined` when the person dismissed it. `cooling` is the sentence of the wait after wrong PINs,
- * when one runs: the PIN is refused then, an authenticator is not.
+ * {@link NOT_ITS_KEY}; `undefined` when the person dismissed it. It is asked during the wait after wrong PINs too: a PIN
+ * is refused then, an authenticator is not.
  */
-export type AskHow = (prompt: string, entryName: string, cooling: string | undefined) => Thenable<Opener | typeof NOT_ITS_KEY | undefined>;
+export type AskHow = (prompt: string, entryName: string) => Thenable<Opener | typeof NOT_ITS_KEY | undefined>;
+
+/** The ways into an entry at the moment it is asked for. */
+export interface Ways {
+  /** Present only for an entry that an authenticator may open HERE; then it is asked instead of `PinGate.ask`. */
+  readonly choose?: AskHow;
+  /** What the PIN box says instead of its usual sentence: why no authenticator is offered. */
+  readonly why?: string;
+}
 
 export interface PinGate {
   readonly accountId: string;
   readonly entityId: string;
   readonly entryName: string;
   readonly ask: AskPin;
-  /** Present only for an entry whose authenticators may open it (`entryOpeners.offered`); then it is asked instead of `ask`. */
-  readonly choose?: AskHow;
+  /**
+   * What beside the PIN opens this entry, looked up when it is asked for and not when the gate is made: a form can be
+   * open for an hour, and an authenticator added or removed meanwhile. Absent: the PIN alone.
+   */
+  readonly ways?: () => Promise<Ways>;
   /**
    * What the person is about to do, in the words the box says it: <i>"Enter it to copy its
    * password"</i>, <i>"… to edit it"</i>, <i>"… to save it"</i>. A box that names what pressing OK
@@ -135,12 +146,17 @@ function openWithGrant(envelope: SecretEnvelope, gate: PinGate): Promise<string 
  * question that cannot be answered.
  */
 async function askOnce(envelope: SecretEnvelope, gate: PinGate): Promise<PinOpen> {
+  const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
+  const ways = await waysOf(gate);
   const cooling = coolingNow(gate);
-  if (cooling !== undefined && gate.choose === undefined) {
+  if (cooling !== undefined && ways.choose === undefined) {
     return { kind: 'cooling', reason: cooling };
   }
-  const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
-  return tried(envelope, gate, await askedHow(gate, cooling), since);
+  return tried(envelope, gate, await askedHow(gate, ways), since);
+}
+
+function waysOf(gate: PinGate): Promise<Ways> {
+  return gate.ways === undefined ? Promise.resolve({}) : gate.ways();
 }
 
 /** What the person gave — a PIN, a released key, or nothing. */
@@ -160,9 +176,9 @@ function coolingNow(gate: PinGate): string | undefined {
   return cooling > 0 ? coolingReason(cooling, gate.entryName) : undefined;
 }
 
-function askedHow(gate: PinGate, cooling: string | undefined): Thenable<Opener | typeof NOT_ITS_KEY | undefined> {
-  const prompt = pinPromptFor(gate.purpose);
-  return gate.choose === undefined ? gate.ask(prompt, gate.entryName) : gate.choose(prompt, gate.entryName, cooling);
+function askedHow(gate: PinGate, ways: Ways): Thenable<Opener | typeof NOT_ITS_KEY | undefined> {
+  const prompt = ways.why ?? pinPromptFor(gate.purpose);
+  return ways.choose === undefined ? gate.ask(prompt, gate.entryName) : ways.choose(prompt, gate.entryName);
 }
 
 /** A PIN typed while the entry waits is not tried, and what the person reads is the wait — not that the PIN is wrong. */
@@ -226,7 +242,7 @@ export const WRONG_PIN =
   'That PIN does not open this entry. Nothing has been changed — try again, and remember there is '
   + 'no recovery for a forgotten entry PIN: the vault recovery code opens the VAULT, not an entry.';
 
-const WRONG_KEY = 'This fingerprint or security key does not open this entry. Nothing has been changed — open it with its PIN.';
+export const WRONG_KEY = 'This fingerprint or security key does not open this entry. Nothing has been changed — open it with its PIN.';
 
 /** The sentence a damaged wrap earns — exported so an automatic reader refuses one in the same words. */
 export function corruptReason(entryName: string, why: string): string {

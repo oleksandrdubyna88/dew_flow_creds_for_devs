@@ -3,6 +3,7 @@ import { ConfigFormat, describeConfigProblem } from './configFormat';
 import { resolveKind } from './entityKind';
 import { parseFields } from './entityFields';
 import { siteUrlToOpen } from './siteUrl';
+import { carriesAuthenticator } from './entryOpeners';
 import { unsealedText } from './secretOpener';
 import type { EntityMetadata } from './types';
 import type { StorageManager } from './storageManager';
@@ -49,6 +50,8 @@ export interface EntityFlagTarget {
   readonly invalidConfigIds: Set<string>;
   /** Entries with a rotated value waiting beside them for the PIN (`rotationQuarantine.ts`). */
   readonly waitingIds: Set<string>;
+  /** Protected entries of which some stored value carries a fingerprint or a security key (#290): *Remove* is offered there. */
+  readonly authenticatorIds: Set<string>;
   refresh(): void;
 }
 
@@ -76,9 +79,9 @@ function formatOf(details: EntityMetadata | undefined): ConfigFormat {
 }
 
 /** The caches that are plain sets of entity keys, swapped in together. */
-type FlagSet = 'passwordIds' | 'invalidConfigIds' | 'urlIds' | 'loginIds' | 'waitingIds';
+type FlagSet = 'passwordIds' | 'invalidConfigIds' | 'urlIds' | 'loginIds' | 'waitingIds' | 'authenticatorIds';
 
-const FLAG_SETS: readonly FlagSet[] = ['passwordIds', 'invalidConfigIds', 'urlIds', 'loginIds', 'waitingIds'];
+const FLAG_SETS: readonly FlagSet[] = ['passwordIds', 'invalidConfigIds', 'urlIds', 'loginIds', 'waitingIds', 'authenticatorIds'];
 
 function replaceAll(target: Set<string>, source: Set<string>): void {
   target.clear();
@@ -102,6 +105,7 @@ export class EntityFlagsRefresher {
      * local index and verifies it with one keychain get per LISTED entry. None by default: a walk with no source.
      */
     private readonly waiting: () => Promise<ReadonlySet<string>> = () => Promise.resolve(new Set()),
+    private readonly hasAuthenticator: AuthenticatorHint = () => Promise.resolve(false),
   ) {}
 
   /**
@@ -136,14 +140,23 @@ export class EntityFlagsRefresher {
     const invalidConfigs = new Set<string>();
     const withUrl = new Set<string>();
     const withLogin = new Set<string>();
+    const withAuthenticator = new Set<string>();
     for (const [accountId, node] of this.entities()) {
       await this.read(accountId, node, history, withPassword);
       await this.readConfigVerdict(accountId, node, invalidConfigs);
       await this.readFieldHints(accountId, node, withUrl, withLogin);
+      await this.readAuthenticator(accountId, node, withAuthenticator);
     }
     // A hint that cannot be read is a hint not given — never a walk that publishes nothing.
     const waiting = new Set(await this.waiting().catch(() => new Set<string>()));
-    this.swapIn(history, { passwordIds: withPassword, invalidConfigIds: invalidConfigs, urlIds: withUrl, loginIds: withLogin, waitingIds: waiting });
+    this.swapIn(history, { passwordIds: withPassword, invalidConfigIds: invalidConfigs, urlIds: withUrl, loginIds: withLogin, waitingIds: waiting, authenticatorIds: withAuthenticator });
+  }
+
+  /** A hint like the others: one that cannot be read is not given, and *Remove PIN Protection…* takes the authenticators away too. */
+  private async readAuthenticator(accountId: string, node: FlagNode, found: Set<string>): Promise<void> {
+    if (node.details?.pinProtected === true && (await this.hasAuthenticator(accountId, node.id).catch(() => false))) {
+      found.add(entityKey(accountId, node.id));
+    }
   }
 
   /**
@@ -261,6 +274,13 @@ export class EntityFlagsRefresher {
 /** Narrowing helper so `activate()` can hand the real storage to the refresher. */
 export function entityFlagSource(storage: StorageManager): EntityFlagSource {
   return storage as unknown as EntityFlagSource;
+}
+
+/** Whether an entry carries a fingerprint or a security key — a keychain read per slot, so the walk asks for protected entries only. */
+export type AuthenticatorHint = (accountId: string, entityId: string) => Promise<boolean>;
+
+export function authenticatorHint(storage: StorageManager): AuthenticatorHint {
+  return (accountId, entityId) => carriesAuthenticator(storage, accountId, entityId);
 }
 
 /**

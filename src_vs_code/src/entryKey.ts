@@ -29,6 +29,25 @@ export interface Authenticator {
   readonly credentialId: string;
   readonly label?: string;
   readonly rpId: string;
+  /** Windows Hello: works on the one computer it was made on, so another one does not offer it. Absent: a security key. */
+  readonly attachment?: typeof PLATFORM;
+}
+
+export const PLATFORM = 'platform';
+
+/** One authenticator's item in a header. */
+export interface AuthenticatorItem extends KeyWrap {
+  readonly attachment?: typeof PLATFORM;
+}
+
+/** An entry has at most this many authenticators that count. A stored header is not trusted to be short. */
+export const MOST_AUTHENTICATORS = 32;
+
+/** A WebAuthn credential id is at most 1023 bytes, 1364 characters in base64url. Nothing else is handed to the browser page. */
+const CREDENTIAL_ID = /^[A-Za-z0-9_-]{1,1364}$/;
+
+export function isCredentialId(value: unknown): value is string {
+  return typeof value === 'string' && CREDENTIAL_ID.test(value);
 }
 
 const CONTEXT = 'creds-for-devs/entry-key/v1';
@@ -66,7 +85,7 @@ function besideWrap(pinWrap: KeyWrap): Buffer {
  * The entry key wrapped for one authenticator, to stand beside `pinWrap`. Not bound to the entry's id: an import can
  * give the entry a new one, and the PIN wrap travels inside the same value.
  */
-export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, authenticator: Authenticator, prfSecret: Buffer, now: number): KeyWrap {
+export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, authenticator: Authenticator, prfSecret: Buffer, now: number): AuthenticatorItem {
   const salt = crypto.randomBytes(SALT_BYTES);
   const iv = crypto.randomBytes(IV_BYTES);
   const wrapping = wrappingKey(prfSecret, salt, accountId);
@@ -79,6 +98,7 @@ export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, a
     id: authenticator.credentialId,
     label: authenticator.label,
     rpId: authenticator.rpId,
+    ...(authenticator.attachment === undefined ? {} : { attachment: authenticator.attachment }),
     createdAt: now,
     salt: salt.toString('base64'),
     iv: iv.toString('base64'),
@@ -106,13 +126,21 @@ export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, accountId: str
   }
 }
 
-/** The authenticators of a header this version can use; an item of an unknown or damaged form is left out. */
-export function authenticatorsOf(header: EntryHeader | undefined): readonly KeyWrap[] {
-  return (header?.keyWraps ?? []).filter(isKeyWrap).filter((item) => item.kind === KIND);
+/**
+ * The authenticators of a header this version can use; an item of an unknown or damaged form is left out. Only the
+ * last {@link MOST_AUTHENTICATORS} items are looked at: whoever can write the stored values can make the list as long
+ * as they like, and a new item is always added at the end.
+ */
+export function authenticatorsOf(header: EntryHeader | undefined): readonly AuthenticatorItem[] {
+  return (header?.keyWraps ?? []).slice(-MOST_AUTHENTICATORS).filter(isAuthenticatorItem);
+}
+
+function isAuthenticatorItem(item: unknown): item is AuthenticatorItem {
+  return isKeyWrap(item) && item.kind === KIND && isCredentialId(item.id);
 }
 
 /** The header with this authenticator — in place of its own older item, beside every other one, unknown ones too. */
-export function withAuthenticator(header: EntryHeader, item: KeyWrap): EntryHeader {
+export function withAuthenticator(header: EntryHeader, item: AuthenticatorItem): EntryHeader {
   const others = (header.keyWraps ?? []).filter((other) => !(isKeyWrap(other) && other.kind === KIND && other.id === item.id));
   return { wrap: header.wrap, keyWraps: [...others, item] };
 }

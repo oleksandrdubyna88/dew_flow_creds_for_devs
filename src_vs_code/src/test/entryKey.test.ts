@@ -4,7 +4,7 @@ import type { Opener } from '../entryKey';
 import { withKeyWraps } from '../secretEnvelope';
 import { carried, stored } from '../storedSecret';
 import { mergeProfiles } from '../syncMerge';
-import { keepProtectionLosers } from '../syncProtection';
+import { ProtectionConflict, conflictNotice, keepProtectionLosers } from '../syncProtection';
 import { ACCOUNT } from './pinWorld';
 import {
   AT, Disk, ENTRY, Held, PIN, Saved, Window, add, asVersion, authenticator, credential, disk, enrolledEntry, everWritten, heldIn, onAnotherComputer, openByPin, openByTouch, protectedEntry,
@@ -504,15 +504,37 @@ test('a side that lost with its authenticator is kept once, however often the ap
   assert.deepEqual([...(await textsIn(mine.now())).kept].sort(), ['hunter2', 'mine', 'older pw']);
 });
 
+test('where a fingerprint was removed and another computer\'s later edit brings it back, that computer is told so by name, whichever syncs first', async () => {
+  const removed = disk(await enrolledEntry());
+  await removeAll(windowOver(removed));
+  const edited = disk(onAnotherComputer(await enrolledEntry()));
+  const w = windowOver(edited);
+  await openByPin(w);
+  await (await savingWriter(w)).setNotes(ACCOUNT, ENTRY, 'edited there');
+  await w.storage.updateNodeFields(ACCOUNT, ENTRY, (node) => ({ ...node, updatedAt: Date.now() + 60_000 }));
+
+  for (const editedFirst of [false, true]) {
+    const [here, there] = [disk(removed.now()), disk(edited.now())];
+    if (editedFirst) {
+      await synced(there, here);
+    }
+    const said = await synced(here, there);
+    assert.deepEqual(idsOf((await heldIn(here.now())).notes), ['laptop'], 'the fingerprint did not come back, so there is nothing to say');
+    assert.deepEqual(said.map(({ won }) => won), ['authenticator-back'], `the edited computer synced first: ${editedFirst}`);
+    assert.match(conflictNotice(said[0]), /opens with a fingerprint or a security key again.*Run Remove Fingerprints and Security Keys/);
+  }
+});
+
 /** One sync on `mine` with `theirs` as the uploaded copy, as `syncManager` runs it: the losers recorded, then the merge applied. */
-async function synced(mine: Disk, theirs: Disk): Promise<void> {
+async function synced(mine: Disk, theirs: Disk): Promise<ProtectionConflict[]> {
   const w = windowOver(mine);
   const local = await w.storage.getSnapshot(ACCOUNT);
   const remote = await windowOver(theirs).storage.getSnapshot(ACCOUNT);
   const { merged } = mergeProfiles(local, remote, Date.now());
-  await keepProtectionLosers(w.storage, ACCOUNT, local, remote, merged);
+  const said = await keepProtectionLosers(w.storage, ACCOUNT, local, remote, merged);
   await w.storage.applySnapshot(ACCOUNT, merged);
   assert.ok(!JSON.stringify((await heldIn(mine.now())).kept).includes('keyWraps'), 'the side that lost was kept with its authenticator');
+  return said;
 }
 
 // ---- the PIN ----

@@ -59,7 +59,7 @@ import { exceptLockShare } from './profileChanges';
 import { lockPlace, wireIdleLock, wireSharedLock } from './vaultLockWiring';
 import { closeFormsOnLock, forgetPinsOnLockOrSignOut, makeLockNow } from './lockNow';
 import { ConfigRouteSources } from './brokerConfigRoute';
-import { EntityFlagsRefresher, entityFlagSource, entityKey } from './entityFlags';
+import { EntityFlagsRefresher, authenticatorHint, entityFlagSource, entityKey } from './entityFlags';
 import { createDiagnosticLog } from './diagnosticLog';
 import { resolveKind } from './entityKind';
 import { burnOneUseIn } from './burnOnUse';
@@ -398,7 +398,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
    * caches are swapped at the end rather than cleared at the start, so a repaint that lands
    * mid-walk never shows a tree with every flag briefly off.
    */
-  const entityFlags = new EntityFlagsRefresher(entityFlagSource(storage), provider, () => waitingKeys(storage));
+  const entityFlags = new EntityFlagsRefresher(entityFlagSource(storage), provider, () => waitingKeys(storage), authenticatorHint(storage));
   const refreshEntityFlags = (): Promise<void> => entityFlags.refresh();
   void refreshEntityFlags();
 
@@ -806,7 +806,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
 
-  registerPinCommands({ register, storage, refresh: () => mutated() });
+  registerPinCommands({ register, storage, refresh: () => mutated(), state: context.globalState });
 
   // ---------- security keys (YubiKey / FIDO2) ----------
 

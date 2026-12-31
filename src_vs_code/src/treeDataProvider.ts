@@ -168,6 +168,7 @@ export class CredTreeDataProvider
 
   /** Entries with a rotated value waiting beside them for the PIN (`rotationQuarantine.ts`) — the same walk fills it. */
   readonly waitingIds = new Set<string>();
+  readonly authenticatorIds = new Set<string>(); // entries with a fingerprint or a security key (#290), the same walk
 
   /** Set by the extension: Team / Shared-with-me data source. */
   sharing: SharingManager | undefined;
@@ -637,6 +638,7 @@ export class CredTreeDataProvider
       signWindow !== '',
       this.loginIds.has(entityKey(accountId, node.id)),
       paused,
+      this.authenticatorIds.has(entityKey(accountId, node.id)),
     );
     // Both the kind glyph and — where an agent may reach this entry — the access ladder, because
     // a row has exactly one icon slot. See `entityIcon` for what that costs and why.

@@ -200,6 +200,7 @@ export function entityContextValue(
   signWindowOpen: boolean = false,
   /** A credential's stored login, per the flag walk (#242) — `:login`, *Copy Login*; an SSH or VPN `user` needs no flag. */ hasLogin: boolean = false,
   /** The agent paused this key's prompts (#260) — `:promptspaused`, *Resume SSH Agent Prompts*; live, like `:signwindow`. */ promptsPaused: boolean = false,
+  /** A fingerprint or a security key opens the entry too, per the flag walk (#290) — `:authenticator`, *Remove Fingerprints and Security Keys…*. */ hasAuthenticator: boolean = false,
 ): string {
   let contextValue = trashed ? 'entity:trashed' : 'entity';
   // One named predicate instead of two spellings of "is this SSH?" — the tree used to ask
@@ -253,12 +254,17 @@ export function entityContextValue(
   // Two tokens, the shape the agent/VPN/bridge pairs use: the menu offers *Protect with a PIN…* or
   // *Remove PIN Protection…*, never both. Read from the METADATA mirror, never from the keychain —
   // a tree row is drawn hundreds of times and a secret read per row per draw is not a tree.
-  contextValue += mixedToken(details) + noExportToken(details) + (details?.pinProtected === true ? ':pinon' : ':pinoff');
-  if (hasLifetime(details ?? {})) {
-    // Burn Now… is offered on exactly these rows (the owner, 2026-08-28).
-    contextValue += ':burnable';
-  }
+  contextValue += mixedToken(details) + noExportToken(details) + protectionTokens(details, hasAuthenticator);
+  // Burn Now… is offered on exactly these rows (the owner, 2026-08-28).
+  contextValue += hasLifetime(details ?? {}) ? ':burnable' : '';
   return isShareable(details, hasPassword) ? `${contextValue}:shareable` : contextValue;
+}
+
+function protectionTokens(details: EntityMetadata | undefined, hasAuthenticator: boolean): string {
+  if (details?.pinProtected !== true) {
+    return ':pinoff';
+  }
+  return hasAuthenticator ? ':pinon:authenticator' : ':pinon';
 }
 
 /**

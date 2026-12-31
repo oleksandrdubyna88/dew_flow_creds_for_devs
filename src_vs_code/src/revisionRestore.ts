@@ -77,7 +77,7 @@ function underOf(sealing: WritableSealing): RestoreUnder {
  * the first write, and a decline restores nothing (review of 2026-09-30).</p>
  */
 function sealingAfterConfirmation(ready: Ready, storage: StorageManager): Promise<Sealing> {
-  const gate = entryPinGate(ready.accountId, ready.live.id, ready.live.name);
+  const gate = entryPinGate(storage, ready.accountId, ready.live.id, ready.live.name);
   const opened = { locked: ready.locked, marked: ready.live.details.pinProtected === true, held: ready.held };
   const first = { adds: holdsValue(ready.version), choose: () => firstPinFor(storage, ready.accountId, ready.live) };
   return sealingAtWrite(storage, gate, opened, RESTORE_WORDS, (reason) => void vscode.window.showWarningMessage(reason), first);

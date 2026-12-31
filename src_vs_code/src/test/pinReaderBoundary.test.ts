@@ -76,6 +76,7 @@ const READERS: Readonly<Record<string, ReaderKind | readonly ReaderKind[]>> = {
   'entryFieldsDoor.ts': 'door', // a credential's login and URL for a click: Open Site in Browser, Copy Login
   'pinAdmission.ts': 'door', // the door itself
   'pinCommands.ts': 'carrier', // counts sealed kept values to offer Remove PIN
+  'removalWay.ts': 'carrier', // counts the kept values a touch cannot open, before Remove PIN goes on
   'restoreVersion.ts': 'carrier', // Restore's writes: sealed in memory before the first write
   'revisionRestore.ts': 'door', // Restore This Version…: the live door, then the version
   'revisionSnapshot.ts': 'carrier', // a snapshot keeps the stored strings as they are

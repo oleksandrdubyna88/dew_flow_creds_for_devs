@@ -72,7 +72,7 @@ test('the box that OPENS a protected entry accepts 1234', async () => {
   const w = recording();
   const mod = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', w.stub);
 
-  await mod.entryPinGate('a1', 'e1', 'prod-db').ask('Type the PIN.', 'prod-db');
+  await mod.askEntryPin('Type the PIN.', 'prod-db');
 
   assert.match(String(w.boxes[0]?.title), /PIN for "prod-db"/);
   assertEntryScope(w.boxes[0]);
