@@ -134,10 +134,25 @@ test('a_redis_whose_certificate_is_not_accepted_or_that_must_have_tls_gets_no_lo
   w.server.shows = FIRST;
   assert.equal((await w.ask()).body.exitCode, 0);
 
-  const slow = await allowedFirst(await world(FIRST));
+  const slow = await world(FIRST);
   slow.server.slowTlsMs = 500;
-  assert.equal((await slow.ask()).body.exitCode, 0, 'a slow TLS is still taken');
-  assert.ok(!Buffer.concat(slow.server.plain).includes(PASSWORD));
+  for (const mutePlain of [false, true]) {
+    slow.server.mutePlain = mutePlain;
+    const began = Date.now();
+    await refusedBeforeTheLogin(slow);
+    assert.ok(slow.server.plain.length > 0, 'it was asked in plain text too');
+    assert.ok(Date.now() - began < 5_000, 'an open question in plain text does not hold it up');
+  }
+  assert.deepEqual([slow.certificates.length, slow.notices.length], [2, 0], 'a slow TLS is still taken');
+});
+
+test('a_permission_to_go_without_tls_trusts_no_certificate', SKIP, async () => {
+  const w = await world();
+  await w.ask();
+  w.notices[0].allow();
+  w.server.shows = FIRST;
+  await refusedBeforeTheLogin(w);
+  assert.equal(w.certificates.length, 1, 'the person is asked about it');
 });
 
 test('a_redis_that_must_have_tls_is_asked_nothing_in_plain_text', SKIP, async () => {
@@ -145,7 +160,7 @@ test('a_redis_that_must_have_tls_is_asked_nothing_in_plain_text', SKIP, async ()
   assert.equal((await remembered.ask()).body.exitCode, 0);
   remembered.server.shows = undefined;
   const entryAsks = await world();
-  entryAsks.stored = `rediss://app:${PASSWORD}@localhost`;
+  entryAsks.stored = `rediss://app:${PASSWORD}@localhost?tls=true`;
   for (const w of [remembered, entryAsks]) {
     mock.timers.enable({ apis: ['setTimeout'] });
     const refused = refusedBeforeTheLogin(w);

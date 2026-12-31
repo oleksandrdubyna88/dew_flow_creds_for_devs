@@ -14,10 +14,10 @@ import { withTimeout } from './withTimeout';
 
 /**
  * One bridged query from the bridge's server with the extension itself as the client (issue #519, step 2), for a database whose own program would hand an agent the
- * password (MongoDB), or that needs none (Redis). Pure of `vscode`.
+ * password (MongoDB), or that needs no program (Redis). Pure of `vscode`.
  *
- * <p>One connection carries the certificate, the login and the command, so a server cannot show one certificate to the judge and another to the login. The password stays in
- * this process. TLS is tried first; only when it fails is a new connection asked in plain text, with no name in the question, and only a proper answer of that database counts
+ * <p>One connection carries the certificate, the login and the command, so a server cannot show one certificate to the judge and another to the login. No other
+ * program gets the password. MongoDB is sent only a proof of it; Redis is sent the password itself, once the server is accepted. TLS is tried first; only when it fails is a new connection asked in plain text, with no name in the question, and only a proper answer of that database counts
  * as "no TLS".</p>
  */
 
@@ -96,11 +96,12 @@ async function overTls(call: Call, client: DbOwnClient, tunnel: DbTunnel): Promi
   }
 }
 
-async function withoutTls(call: Call, client: DbOwnClient): Promise<Reached> {
+async function withoutTls(call: Call, client: DbOwnClient, ...giveUp: readonly AbortSignal[]): Promise<Reached> {
   const tunnel = await opened(call);
   const session = client.session(tunnel.stream);
+  const look = lookOptions(call);
   try {
-    await limited(session.greet(), lookOptions(call));
+    await limited(session.greet(), { ...look, signals: [...look.signals, ...giveUp] });
     return { tunnel, session, seen: { tls: false } };
   } catch (error) {
     throw failed(call, await whyNot(call, tunnel, error));
@@ -135,11 +136,23 @@ async function besideTls(call: Call, client: DbOwnClient, aloneMs: number): Prom
   const tunnel = await opened(call);
   const tls = settled(overTls(call, client, tunnel));
   const early = await withTimeout(tls, aloneMs);
-  const secure = early && wayOf(early);
-  if (secure !== undefined) {
-    return secure;
+  return (early && wayOf(early)) ?? bothAsked(call, client, tls, tunnel);
+}
+
+/** The first of the two that comes to something, with TLS before plain text. */
+async function bothAsked(call: Call, client: DbOwnClient, tls: Promise<Settled>, tunnel: DbTunnel): Promise<Reached> {
+  const giveUp = new AbortController();
+  const plain = settled(withoutTls(call, client, giveUp.signal));
+  const first = (await Promise.race([tls, plain.then(() => undefined)]))?.way;
+  if (first !== undefined) {
+    giveUp.abort(); // a server that has TLS and leaves the other question open must not hold up the query
+    await (await plain).way?.tunnel.close();
+    return first;
   }
-  const plain = await settled(withoutTls(call, client));
+  return afterBoth(tls, tunnel, await plain);
+}
+
+async function afterBoth(tls: Promise<Settled>, tunnel: DbTunnel, plain: Settled): Promise<Reached> {
   return plain.way === undefined ? afterPlain(await tls, plain) : besidePlain(tls, tunnel, plain.way);
 }
 

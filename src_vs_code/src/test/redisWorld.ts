@@ -14,6 +14,8 @@ export interface RedisServer {
   shows?: MadeCertificate;
   /** How long it waits before it answers TLS. */
   slowTlsMs: number;
+  /** Leaves a question in plain text without an answer, although it has TLS. */
+  mutePlain: boolean;
   /** What it says before the login, in place of asking for one. */
   greets?: string;
   /** Does not know `AUTH`, and says so with its arguments, as Redis does for a command it does not know. */
@@ -95,7 +97,9 @@ function overTls(server: RedisServer, socket: net.Socket, first: Buffer): void {
 function inPlainText(server: RedisServer, socket: net.Socket, first: Buffer): void {
   server.plain.push(first);
   if (server.shows !== undefined) {
-    socket.destroy();
+    if (!server.mutePlain) {
+      socket.destroy();
+    }
     return;
   }
   socket.on('data', (chunk: Buffer) => server.plain.push(chunk));
@@ -113,6 +117,6 @@ export async function redisServer(scope: ReturnType<typeof cleanupScope>, shows?
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
   const { port } = listener.address() as net.AddressInfo;
   const greeted = async (): Promise<void> => void (await once(silent, String(port)));
-  const server: RedisServer = { shows, slowTlsMs: 0, repeatsLogin: false, raw: '+OK\r\n', hangsUp: false, greeted, asked: [], plain: [], port };
+  const server: RedisServer = { shows, slowTlsMs: 0, mutePlain: false, repeatsLogin: false, raw: '+OK\r\n', hangsUp: false, greeted, asked: [], plain: [], port };
   return server;
 }

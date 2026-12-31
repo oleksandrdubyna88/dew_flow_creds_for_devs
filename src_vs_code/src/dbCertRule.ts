@@ -82,8 +82,9 @@ function againstRemembered(input: DbTlsInput, own: Buffer, tls: JudgedTls): DbTl
   return acceptsSelfSigned ? firstOrKnown(input, shown, tls) : refused('not-accepted-by-setting');
 }
 
+/** A permission to go without TLS says nothing about a certificate: whoever takes it back must not find one trusted that nobody was asked about. */
 const firstOrKnown = ({ remembered, plainPassword }: DbTlsInput, shown: string, tls: JudgedTls): DbTlsVerdict =>
-  remembered === undefined && plainPassword === 'asks' ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
+  remembered === undefined && plainPassword !== undefined ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
 
 /** `mysql` checks a name only if it can be made to mean the tunnel. */
 function nameForClient(dbType: DbEngine, name: string | undefined): string | undefined {

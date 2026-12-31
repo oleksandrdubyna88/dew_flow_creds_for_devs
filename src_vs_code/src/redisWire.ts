@@ -41,8 +41,9 @@ class Reading {
   async value(depth = 0): Promise<RedisReply> {
     this.values -= 1;
     insist(depth <= MAX_DEPTH && this.values >= 0, 'too-large');
-    const head = (await this.link.takeLine(MAX_LINE)).toString('utf8');
-    this.spend(head.length);
+    const raw = await this.link.takeLine(MAX_LINE);
+    this.spend(raw.length + END.length);
+    const head = raw.toString('utf8');
     const kind = this.kinds.get(head[0]);
     insist(kind !== undefined);
     return (kind as Kind)(head.slice(1), depth);
@@ -65,7 +66,7 @@ class Reading {
     if (length < 0) {
       return null;
     }
-    this.spend(length);
+    this.spend(length + END.length);
     const body = await this.link.take(length + END.length);
     insist(body.subarray(length).equals(END));
     return body.subarray(0, length);

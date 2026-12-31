@@ -671,7 +671,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
       vpnConfigFileName:
         isVpn && !clearVpnConfig && vpnFileName.length > 0 ? vpnFileName : undefined,
       isDb: isDb || undefined,
-      ...(isDb ? engineFields(dbType) : {}),
+      ...engineFields(isDb ? dbType : ''),
       isPayment: isPayment || undefined,
       // Defaulted rather than left absent, for `configFormat`'s reason: a payment whose form is
       // unknown cannot be rendered, validated, or cleared on a switch, and every one of those would
