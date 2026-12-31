@@ -11,7 +11,7 @@ export interface CeremonyPageOptions {
   readonly host: string;
   /** Unguessable path segment: without it another local process cannot even fetch the page. */
   readonly pathToken: string;
-  /** Stands in the page and nowhere else: an answer has to name it. */
+  /** Stands in the page: an answer has to name it. */
   readonly nonce: string;
   readonly html: string;
   /** Why the ceremony ends when a second browser or program asks for the page. */
