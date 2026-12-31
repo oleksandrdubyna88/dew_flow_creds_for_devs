@@ -14,6 +14,11 @@ and nothing was said. Now the sync looks again right before it replaces anything
 keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
 save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
 
+### Fixed — one damaged value no longer stops the sync of the whole account (#579)
+
+A stored value of one unusual damaged shape, for example a note with the text `{"v":1,"lock":null}`, made every sync of its account
+fail. It is now treated as damaged like any other: it is carried as it is, and all other entries sync.
+
 ## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
 
 ### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
