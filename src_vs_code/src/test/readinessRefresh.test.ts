@@ -28,6 +28,7 @@ function world(locked: boolean) {
       return { hasLocation: true, hasStoredPin: true, hasSecurityKey: false };
     },
     row: ({ accountId }, readiness) => void (painted[accountId] = readiness.state),
+    dropLocked: ({ accountId }) => void (painted[accountId] === 'locked' && delete painted[accountId]),
     repaintRows: () => void (shown.rows = { ...painted }), // a row shows what was set only once the tree is painted
     bar: (state) => void (shown.bar = state),
     askServers,
@@ -40,13 +41,11 @@ function world(locked: boolean) {
     stuck: '',
     /** Start a repaint and do not wait for anything. */
     start: (askServers = async (): Promise<void> => undefined): Promise<void> => refreshReadinessOf(view(askServers)),
-    /** Start a repaint, and wait until it asks the servers. */
+    /** Start a repaint, and wait until only the servers are left to answer. */
     repaint: async (): Promise<{ serversAnswer(): Promise<void> }> => {
       const asked = answers.length;
       const run = w.start(() => new Promise<void>((resolve) => answers.push(resolve)));
-      while (answers.length === asked) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await new Promise((resolve) => setImmediate(resolve)); // what this computer knows is read by now
       return { serversAnswer: () => (answers[asked](), run) };
     },
   };
@@ -81,17 +80,18 @@ test('a keychain that fails for one account: the others are painted, the servers
   [w.locked, w.broken] = [false, 'a'];
   let asked = false;
   await assert.rejects(w.start(async () => void (asked = true)), /the keychain does not answer/);
-  assert.deepEqual([w.shown, asked], [{ bar: false, rows: { a: 'locked', b: 'ready' } }, true]);
+  assert.deepEqual([w.shown, asked], [{ bar: false, rows: { b: 'ready' } }, true]);
 });
 
-test('a keychain that never answers for one account holds nobody else up, and a lock is on every row at once', async () => {
+test('a keychain that never answers for one account: the others are painted, the servers are asked, and a lock is on every row at once', async () => {
   const w = world(true);
   await w.start();
 
   [w.locked, w.stuck] = [false, 'a'];
-  void w.start();
+  let asked = false;
+  void w.start(async () => void (asked = true));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(w.shown, { bar: false, rows: { a: 'locked', b: 'ready' } });
+  assert.deepEqual([w.shown, asked], [{ bar: false, rows: { b: 'ready' } }, true]);
 
   w.locked = true;
   void w.start();

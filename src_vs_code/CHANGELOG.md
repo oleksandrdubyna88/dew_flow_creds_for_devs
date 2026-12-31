@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed — a window no longer says "Vault locked" while the vaults are open, or the other way round (#464)
 
 The status bar and the account icons were painted only after the servers of all accounts had answered, with the lock state from before the
-question. After a restart, or when you locked and unlocked in two windows, a window could keep the wrong answer. They are painted at once
-now, and always with the state of that moment. Each lock and unlock also leaves a line in the *CredsForDevs* output, with where it came from.
+question. After a restart, or when you locked and unlocked in two windows, a window could keep the wrong answer. A lock shows at once now, on
+the status bar and on every account. An unlock shows on the status bar at once and on each account as soon as its stored PIN is read. Each lock and unlock also leaves a line in the *CredsForDevs* output, with where it came from.
 
 ## [1.35.0] — 2026-12-31 — Added — an agent can open a terminal without taking the keyboard; Fixed — a second recovery set-up no longer costs an officer the share of the key in use
 

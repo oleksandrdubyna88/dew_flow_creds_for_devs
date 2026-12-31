@@ -451,6 +451,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         hasSecurityKey: sync.hasSecurityKey(account.accountId),
       }),
       row: (account, readiness) => void provider.readiness.set(account.accountId, readiness),
+      dropLocked: ({ accountId }) => void (provider.readiness.get(accountId)?.state === 'locked' && provider.readiness.delete(accountId)),
       repaintRows: () => provider.refresh(),
       bar: (locked) => statusBar.render(locked, storage.getAccounts().length, false),
       askServers: async () => {
@@ -458,8 +459,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           await refreshOrgAccess(account);
           await refreshOrgPolicy(orgPolicyHost, account);
         }
-        // After the loop, not inside it: one interruption for however many deployments have something
-        // to say (backupWatch.ts). A failed policy read leaves an account out of the pairing entirely.
+        // After the loop: one interruption for all deployments (backupWatch.ts). A failed policy read leaves an account out of the pairing.
         await checkBackups(backupWatch, policiedAccounts(storage.getAccounts(), provider.orgPolicy));
       },
     });
