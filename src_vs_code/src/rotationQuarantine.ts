@@ -5,7 +5,7 @@ import { lockedSlotCount } from './entityPin';
 import { CommitGuard, EntryWriter, writerFor } from './entryWriter';
 import type { LeasedQueue } from './leasedQueue';
 import { openStored, silentPinGate } from './pinGate';
-import { grantedPin } from './pinSession';
+import { grantedOpener } from './pinSession';
 import { Sealing, UpdateDoors, isMarked, sealingForUpdate, unattendedSealing } from './sealingAtWrite';
 import { plainText } from './secretOpener';
 import { rotationQuarantineSecretKey } from './secretKeys';
@@ -298,7 +298,7 @@ export const AT_THE_DOOR: ReleaseProof = (storage, accountId, entityId) => seali
 export const UNATTENDED: ReleaseProof = (storage, accountId, entityId, entryName) => unattendedSealing(storage, accountId, { id: entityId, name: entryName });
 
 function releaseDoors(accountId: string, entityId: string): UpdateDoors {
-  return { door: () => Promise.resolve(grantedPin(accountId, entityId)), firstPin: () => Promise.resolve(undefined) };
+  return { door: () => Promise.resolve(grantedOpener(accountId, entityId)), firstPin: () => Promise.resolve(undefined) };
 }
 
 /**

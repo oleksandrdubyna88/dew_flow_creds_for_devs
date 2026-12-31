@@ -1,5 +1,6 @@
 import { entryPinKey } from './pinSession';
-import { SecretEnvelope, unlockSecret } from './secretEnvelope';
+import type { EntryKey, Opener } from './entryKey';
+import { SecretEnvelope, unlockSecret, unlockWithEntryKey } from './secretEnvelope';
 
 /**
  * How many wrong PINs an entry takes before it makes the person wait (entry-PIN plan, D16).
@@ -119,15 +120,32 @@ export async function attemptUnlock(
  * the sixth Edit of such an entry find it cooling, for a PIN nobody had typed wrong. So a miss here
  * counts nothing; the cooldown still applies (a cooling entry opens for nobody), and a hit still
  * resets the run, because the PIN is right.</p>
+ *
+ * <p>An entry's KEY (#290) is no PIN and no guess: it opens during the wait, and neither a hit nor a miss touches
+ * the run — otherwise reading a value of an open entry would give whoever sits at the window five new guesses.</p>
  */
 export async function retryGranted(
   envelope: SecretEnvelope,
   accountId: string,
   entityId: string,
-  pin: string,
+  by: Opener,
   now: number = Date.now(),
 ): Promise<string | undefined> {
-  return openUncounted(envelope, accountId, entityId, pin, now);
+  return typeof by === 'string' ? openUncounted(envelope, accountId, entityId, by, now) : openedByKey(envelope, by);
+}
+
+/** The value under this key, or nothing — another key's value, or a key that was forgotten meanwhile. */
+function openedByKey(envelope: SecretEnvelope, key: EntryKey): Promise<string | undefined> {
+  return unlockWithEntryKey(envelope, key).catch(() => undefined);
+}
+
+/** A key an authenticator has just released (#290): nothing is counted, the wait does not stop it, and a hit ends the wait. */
+export async function unlockReleased(envelope: SecretEnvelope, accountId: string, entityId: string, key: EntryKey): Promise<string | undefined> {
+  const value = await openedByKey(envelope, key);
+  if (value !== undefined) {
+    noteRight(accountId, entityId);
+  }
+  return value;
 }
 
 /** One try whose miss counts nothing: the cooldown still refuses, a hit still resets the run. */

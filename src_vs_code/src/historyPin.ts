@@ -1,3 +1,4 @@
+import type { Opener } from './entryKey';
 import { sealValue } from './sealValue';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
 import { PinGate, PinOpen, interruptedReason, openStored, silentPinGate } from './pinGate';
@@ -63,43 +64,47 @@ export function lockedHistoryValues(kept: readonly Revision[]): number {
 }
 
 /**
- * Seal every kept value that is in the clear, under `pin`. Answers how many were sealed.
+ * Seal every kept value that is in the clear, under `by`. Answers how many were sealed.
  *
  * <p>Only a `value` is sealed: one already locked is left exactly as it is (under this PIN it is done,
  * under another it cannot be opened here and must not be replaced), and a `corrupt` one is the only
  * copy of the evidence, which no rewrite may touch — the rule `protectEntity` keeps for live slots.</p>
  *
- * <p>`stillWanted`, when given, is asked AFTER the sealing and before the write: the sealing costs
- * about a second per value, and a caller that decided "protected" before it (the door's background
- * heal) must not write a re-protection that a sync or a Remove PIN made wrong in that second. Nothing
- * is written, and 0 answered, when it says no.</p>
+ * <p>`through`, when given, runs the write AFTER the sealing: the sealing costs about a second per
+ * value, and a caller that decided "protected" before it (the door's background heal) must not write a
+ * re-protection that a sync or a Remove PIN made wrong in that second. It asks and writes under one
+ * lease; when it did not write, 0 is answered.</p>
  */
 export async function protectHistory(
   storage: HistoryStore,
   accountId: string,
   entityId: string,
-  pin: string,
-  stillWanted?: () => Promise<boolean>,
+  by: Opener,
+  through: Through = always,
 ): Promise<number> {
-  const sealed = await sealedInMemory(storedValues(await storage.getHistory(accountId, entityId)), accountId, pin);
+  const sealed = await sealedInMemory(storedValues(await storage.getHistory(accountId, entityId)), accountId, by);
   if (sealed.size === 0) {
     return 0;
   }
-  if (stillWanted !== undefined && !(await stillWanted())) {
-    return 0;
-  }
-  await rewriteHistory(storage, accountId, entityId, sealed);
-  return sealed.size;
+  return (await through(() => rewriteHistory(storage, accountId, entityId, sealed))) ? sealed.size : 0;
 }
 
+/** Runs the write if it is still wanted, and answers whether it ran. */
+export type Through = (write: () => Promise<void>) => Promise<boolean>;
+
+const always: Through = async (write) => {
+  await write();
+  return true;
+};
+
 /**
- * Every value in the clear among `values`, sealed in memory under `pin` — the ONE rule kept versions are
+ * Every value in the clear among `values`, sealed in memory under `by` — the ONE rule kept versions are
  * sealed by (`protectHistory` and `sealedRevision`): only a `value` is sealed, a locked or corrupt one is
  * left as it is.
  */
-async function sealedInMemory(values: readonly StoredSecret[], accountId: string, pin: string): Promise<Map<StoredSecret, StoredSecret>> {
+async function sealedInMemory(values: readonly StoredSecret[], accountId: string, by: Opener): Promise<Map<StoredSecret, StoredSecret>> {
   const plain = [...new Set(values)].filter((stored) => readSecret(stored).kind === 'value');
-  return new Map(await Promise.all(plain.map(async (stored) => [stored, await sealValue(stored, accountId, pin)] as const)));
+  return new Map(await Promise.all(plain.map(async (stored) => [stored, await sealValue(stored, accountId, by)] as const)));
 }
 
 /**
@@ -125,11 +130,12 @@ export interface OpenedHistory {
  * a sync) is left sealed and counted rather than failing the whole run.
  *
  * <p>The PIN has already been checked against the entry by the caller, so trying it on a kept value
- * is not a guess and counts no wrong attempt (`retryGranted`). A miss is a value under another PIN.</p>
+ * is not a guess and counts no wrong attempt (`retryGranted`). A miss is a value under another PIN — or, when `by` is
+ * an entry's key (#290), a version from before that key, which only the PIN it was sealed under opens.</p>
  */
-export async function openHistory(kept: readonly Revision[], accountId: string, entityId: string, pin: string): Promise<OpenedHistory> {
+export async function openHistory(kept: readonly Revision[], accountId: string, entityId: string, by: Opener): Promise<OpenedHistory> {
   const sealed = [...new Set(storedValues(kept))].filter((stored) => readSecret(stored).kind === 'locked');
-  const opened = await Promise.all(sealed.map((stored) => openedForm(stored, (envelope) => retryGranted(envelope, accountId, entityId, pin))));
+  const opened = await Promise.all(sealed.map((stored) => openedForm(stored, (envelope) => retryGranted(envelope, accountId, entityId, by))));
   const rewrite = new Map<StoredSecret, StoredSecret>();
   sealed.forEach((stored, at) => {
     const value = opened[at];

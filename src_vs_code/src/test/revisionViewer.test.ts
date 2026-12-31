@@ -78,6 +78,6 @@ test('a version sealed under the PIN the entry used to have asks for THAT PIN wi
   assert.deepEqual(w.s.boxPrompts, ['This kept version is sealed under the PIN the entry used to have. Enter it to see it.']);
   assert.equal(w.shown.length, 1);
   assert.deepEqual(await w.shown[0].resolvePayment?.(), JSON.parse(CARD));
-  assert.equal(session().grantedPin(ACCOUNT, ENTRY), undefined, 'the version’s PIN is not the entry’s, so it is not remembered as one');
+  assert.equal(session().grantedOpener(ACCOUNT, ENTRY), undefined, 'the version’s PIN is not the entry’s, so it is not remembered as one');
 });
 

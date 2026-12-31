@@ -36,7 +36,7 @@ test('the unattended sealing of an entry with a sealed slot is stopped, with the
 test('a new entry\'s sealing is plain when the folder asks nothing, sealed with the folder\'s PIN, and stopped when the PIN was not settled', () => {
   assert.equal(sealingForNew({ kind: 'none' }).kind, 'plain');
   const sealed = sealingForNew({ kind: 'pin', pin: '2468' });
-  assert.deepEqual([sealed.kind, sealed.kind === 'sealed' ? sealed.pin : ''], ['sealed', '2468']);
+  assert.deepEqual([sealed.kind, sealed.kind === 'sealed' ? sealed.by : ''], ['sealed', '2468']);
   assert.equal(sealingForNew({ kind: 'cancelled' }).kind, 'stopped');
 });
 

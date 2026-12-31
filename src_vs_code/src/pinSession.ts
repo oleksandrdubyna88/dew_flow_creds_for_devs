@@ -1,3 +1,5 @@
+import type { EntryKey, Opener } from './entryKey';
+
 /**
  * The PIN a person has already typed for one entry, remembered until the vault locks or this window closes.
  *
@@ -25,7 +27,8 @@
  */
 
 /**
- * account + entry -> the PIN that opened it in this window.
+ * account + entry -> what opened it in this window: its PIN, or — for an entry with a fingerprint or a security
+ * key (#290) — the entry's own key and NO PIN. A key is a Buffer, and it is zeroed whenever it leaves this map.
  *
  * <p>Keyed by BOTH, and a reviewer was right to insist. Ids are UUIDs, so a collision is not an
  * accident — but a RESTORE puts one id into two profiles, which this repository already has a test
@@ -33,7 +36,7 @@
  * profiles"). A grant keyed by the id alone would carry one profile's PIN into another's entry, and
  * if the two PINs happened to match it would open silently.</p>
  */
-const granted = new Map<string, string>();
+const granted = new Map<string, Opener>();
 
 /**
  * The one place the composite key is spelled, so no caller can build a different one.
@@ -70,11 +73,48 @@ export function pinEpoch(): number {
  * `false`: the next opening asks again.</p>
  */
 export function grantPin(accountId: string, entityId: string, pin: string, since: number): boolean {
+  return remember(accountId, entityId, pin, since);
+}
+
+/** The same for the key an authenticator released (#290). Refused after a lock or a sign-out, and then zeroed at once. */
+export function grantEntryKey(accountId: string, entityId: string, key: EntryKey, since: number): boolean {
+  return remember(accountId, entityId, key, since);
+}
+
+function remember(accountId: string, entityId: string, opener: Opener, since: number): boolean {
   if (since !== epoch) {
+    zeroed(opener);
     return false;
   }
-  granted.set(keyOf(accountId, entityId), pin);
+  put(keyOf(accountId, entityId), opener);
   return true;
+}
+
+/**
+ * The entry's key in place of the PIN it was opened with. Only over that very PIN: after a lock, a sign-out or a
+ * forget there is nothing to replace, and the key is zeroed instead of remembered.
+ */
+export function exchangePin(accountId: string, entityId: string, pin: string, key: EntryKey): void {
+  if (granted.get(keyOf(accountId, entityId)) === pin) {
+    put(keyOf(accountId, entityId), key);
+  } else {
+    key.forget();
+  }
+}
+
+/** The one write into the map: what stood there before is zeroed. */
+function put(at: string, opener: Opener): void {
+  const before = granted.get(at);
+  granted.set(at, opener);
+  if (before !== opener) {
+    zeroed(before);
+  }
+}
+
+function zeroed(opener: Opener | undefined): void {
+  if (typeof opener === 'object') {
+    opener.forget();
+  }
 }
 
 /**
@@ -85,7 +125,7 @@ export function grantPin(accountId: string, entityId: string, pin: string, since
  */
 let lookFirst: (accountId: string) => void = () => undefined;
 
-/** Install the look `grantedPin` takes first; the answer uninstalls it (only if it is still the one installed). */
+/** Install the look `grantedOpener` takes first; the answer uninstalls it (only if it is still the one installed). */
 export function lookBeforeGrants(look: (accountId: string) => void): { dispose(): void } {
   lookFirst = look;
   return {
@@ -97,26 +137,28 @@ export function lookBeforeGrants(look: (accountId: string) => void): { dispose()
   };
 }
 
-/** The PIN for this entry, or nothing — and nothing means ASK, never "it failed". Looks at other windows first. */
-export function grantedPin(accountId: string, entityId: string): string | undefined {
+/** What opens this entry, or nothing — and nothing means ASK, never "it failed". Looks at other windows first. */
+export function grantedOpener(accountId: string, entityId: string): Opener | undefined {
   lookFirst(accountId); // a removal found here forgets every grant before the read below
   return granted.get(keyOf(accountId, entityId));
 }
 
 /**
- * Forget one entry's PIN.
+ * Forget one entry's PIN, or its key.
  *
  * <p>Called when the entry stops being protected, when a PIN is replaced, and when a wrap refuses
  * to open with what is remembered — a stale grant that keeps failing is worse than no grant, since
  * it turns "type your PIN" into "this entry is broken".</p>
  */
 export function forgetPin(accountId: string, entityId: string): void {
+  zeroed(granted.get(keyOf(accountId, entityId)));
   granted.delete(keyOf(accountId, entityId));
 }
 
 /** Everything, at once: what every vault lock and every sign-out call (`forgetPinsOnLockOrSignOut`, #446). */
 export function forgetAllPins(): void {
   epoch += 1; // a question still open now stores nothing when it is answered
+  granted.forEach(zeroed);
   granted.clear();
 }
 

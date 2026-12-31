@@ -767,12 +767,12 @@ export class StorageManager implements vscode.Disposable {
 
   /** Record the CURRENT state as a revision, before it is overwritten. */
   recordRevision(accountId: string, entityId: string, revision: Revision): Promise<void> {
-    return writeRevision(this.secrets, accountId, entityId, revision);
+    return this.writes.run(() => writeRevision(this.secrets, accountId, entityId, revision));
   }
 
   /** Rewrite the kept versions in place; nothing when none are kept — `revisionStore.writeHistory`. */
   replaceHistory(accountId: string, entityId: string, revise: (kept: Revision[]) => Revision[]): Promise<void> {
-    return writeHistory(this.secrets, accountId, entityId, revise);
+    return this.writes.run(() => writeHistory(this.secrets, accountId, entityId, revise));
   }
 
   // ---------- attachments (SecretStorage, base64 content) ----------

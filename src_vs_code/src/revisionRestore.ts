@@ -11,7 +11,7 @@ import { firstPinFor } from './pinOnCreate';
 import { entryPinGate } from './pinPrompt';
 import { openKeptVersion } from './revisionDoor';
 import { MAX_REVISIONS, Revision } from './revisionHistory';
-import { RestoreUnder, damagedSlots, holdsValue, restoreVersion } from './restoreVersion';
+import { RestoreUnder, damagedSlots, holdsValue, restoreVersion, sealsUnder } from './restoreVersion';
 import { Sealing, WritableSealing, WriterWords, sealingAtWrite } from './sealingAtWrite';
 import type { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
@@ -64,7 +64,7 @@ export async function restoreRevision(target: unknown, deps: RestoreDeps): Promi
 
 /** The PIN for a sealed decision; the plain proof itself for a plain one — never dropped (the E2 security review, finding 2). */
 function underOf(sealing: WritableSealing): RestoreUnder {
-  return sealing.kind === 'sealed' ? sealing.pin : sealing;
+  return sealing.kind === 'sealed' ? sealing.by : sealing;
 }
 
 /**
@@ -89,7 +89,7 @@ function sealingAfterConfirmation(ready: Ready, storage: StorageManager): Promis
  */
 async function restoreWith(ready: Ready, deps: RestoreDeps, under: RestoreUnder): Promise<void> {
   const written = await restoreVersion(deps.storage, ready.accountId, ready.live.id, ready.version, under).catch((error: unknown) => {
-    void vscode.window.showWarningMessage(stoppedMessage(ready, typeof under === 'string', error));
+    void vscode.window.showWarningMessage(stoppedMessage(ready, sealsUnder(under) !== undefined, error));
     return undefined;
   });
   deps.refresh();

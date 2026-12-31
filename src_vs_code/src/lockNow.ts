@@ -61,7 +61,7 @@ export function closeFormsOnLock(
  * as the SSH windows and the open forms are, so the idle timer, *Lock Vaults* and a corporate deactivation all end
  * the grants. *Sign Out / Remove Account* locks nothing, so the grants also end on the storage's account-removal
  * change (`whole`): this window's removal, a half-done one a sweep finishes, and one another window made — heard at
- * the latest when a grant is next read, because `grantedPin` looks at other windows first (`lookBeforeGrants`, the
+ * the latest when a grant is next read, because `grantedOpener` looks at other windows first (`lookBeforeGrants`, the
  * storage's own look, as the SSH agent takes before a listing). A removal that fails part-way (`removal: 'failed'`)
  * fails closed the same way. Every grant goes, of every account, as on a lock — the cost is one PIN box more.</p>
  *

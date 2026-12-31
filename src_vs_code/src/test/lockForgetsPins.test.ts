@@ -8,7 +8,7 @@ import type { Revision } from '../revisionHistory';
 import { forgetPinsOnLockOrSignOut } from '../lockNow';
 import { forgetAllAttempts } from '../pinAttempts';
 import { openStored, type PinGate } from '../pinGate';
-import { forgetAllPins, grantCount, grantPin, grantedPin, pinEpoch } from '../pinSession';
+import { forgetAllPins, grantCount, grantPin, grantedOpener, pinEpoch } from '../pinSession';
 import { lockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
 import { stored } from '../storedSecret';
@@ -133,7 +133,7 @@ test('an entry of an account another window removed never opens with a remembere
 
   await b.removeAccount(ACCOUNT.accountId); // nothing in window A has looked since
 
-  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), undefined, "the grant of an account another window removed was handed out before this window looked");
+  assert.equal(grantedOpener(ACCOUNT.accountId, ENTITY), undefined, "the grant of an account another window removed was handed out before this window looked");
   assert.equal(grantCount(), 0, 'the look forgot every grant, as a removal heard any other way does');
 });
 
@@ -142,7 +142,7 @@ test('a look at other windows that throws fails closed: the grant is not handed 
   subscribed(forgetPinsOnLockOrSignOut((await keysHolding(undefined)).keys, blind, LOG));
   grantPin(ACCOUNT.accountId, ENTITY, PIN, pinEpoch());
 
-  assert.equal(grantedPin(ACCOUNT.accountId, ENTITY), undefined, 'a grant was handed out though nobody could tell whether its account still exists');
+  assert.equal(grantedOpener(ACCOUNT.accountId, ENTITY), undefined, 'a grant was handed out though nobody could tell whether its account still exists');
   assert.equal(faults.length, 1);
   assert.match(faults[0], /^pin: other windows' changes could not be read.*the memento could not be read/);
 });

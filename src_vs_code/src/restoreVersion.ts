@@ -1,6 +1,8 @@
 import { NOTHING_OPENED } from './editPrefill';
 import { protectEntity, sealValue } from './entityPin';
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
+import { asLive, currentHeader } from './entryHeader';
+import type { Opener } from './entryKey';
 import { writerFor } from './entryWriter';
 import { Revision } from './revisionHistory';
 import { snapshotForRevision } from './revisionSnapshot';
@@ -77,37 +79,34 @@ export function restoredDetails(version: Revision, live: EntityMetadata): Entity
   return { ...Object.fromEntries(content), ...Object.fromEntries(today), id: live.id, name: version.name, hasTotp } as EntityMetadata;
 }
 
-/** Every slot's fate, decided and SEALED in memory before the first write. */
+/** The version's values, SEALED in memory before the first write when the entry is protected. */
+type Wanted = readonly (readonly [SecretSlot, StoredSecret | undefined])[];
+
+function wantedValues(accountId: string, version: Revision, by: Opener | undefined): Promise<Wanted> {
+  return Promise.all(SECRET_SLOTS.map(async (slot) => [slot, await wantedValue(version.secrets[slot.revisionField], accountId, by)] as const));
+}
+
+async function wantedValue(value: StoredSecret | undefined, accountId: string, by: Opener | undefined): Promise<StoredSecret | undefined> {
+  if (value === undefined || isEmptySecret(value)) {
+    return undefined;
+  }
+  return by === undefined ? value : sealValue(value, accountId, by);
+}
+
+/** Every slot's fate, decided over the entry as it is at the write. */
 interface RestorePlan {
   readonly writes: readonly (readonly [SecretSlot, StoredSecret])[];
   readonly removals: readonly SecretSlot[];
 }
 
-async function planned(storage: StorageManager, accountId: string, entityId: string, version: Revision, pin: string | undefined): Promise<RestorePlan> {
-  const fates = await Promise.all(SECRET_SLOTS.map((slot) => fateOf(storage, accountId, entityId, slot, version, pin)));
+async function planned(storage: StorageManager, accountId: string, entityId: string, wanted: Wanted): Promise<RestorePlan> {
+  const held = await Promise.all(SECRET_SLOTS.map((slot) => slot.read(storage, accountId, entityId)));
   return {
-    writes: fates.flatMap((fate, at) => (fate.kind === 'write' ? [[SECRET_SLOTS[at], fate.value] as const] : [])),
-    removals: SECRET_SLOTS.filter((_slot, at) => fates[at].kind === 'remove'),
+    // A value already equal to the version's is left byte-identical (no sync churn).
+    writes: wanted.flatMap(([slot, value], at) => (value === undefined || value === held[at] ? [] : [[slot, value] as const])),
+    // The version held nothing here: whatever the entry holds now goes.
+    removals: wanted.flatMap(([slot, value], at) => (value === undefined && held[at] !== undefined ? [slot] : [])),
   };
-}
-
-type Fate = { readonly kind: 'write'; readonly value: StoredSecret } | { readonly kind: 'remove' } | { readonly kind: 'keep' };
-
-/** One slot: the version's value (sealed first when there is a PIN), a removal, or nothing to do. */
-async function fateOf(
-  storage: StorageManager,
-  accountId: string,
-  entityId: string,
-  slot: SecretSlot,
-  version: Revision,
-  pin: string | undefined,
-): Promise<Fate> {
-  const wanted = version.secrets[slot.revisionField];
-  const live = await slot.read(storage, accountId, entityId);
-  if (wanted === undefined || isEmptySecret(wanted)) {
-    return removalFate(live);
-  }
-  return pin === undefined ? plainFate(live, wanted) : { kind: 'write', value: await sealValue(wanted, accountId, pin) };
 }
 
 /**
@@ -118,23 +117,25 @@ export function holdsValue(version: Revision): boolean {
   return SECRET_SLOTS.some((slot) => !isEmptySecret(version.secrets[slot.revisionField]));
 }
 
-/** The version held nothing here: whatever the entry holds now goes. */
-function removalFate(live: StoredSecret | undefined): Fate {
-  return live === undefined ? { kind: 'keep' } : { kind: 'remove' };
+/** How a restore writes: what opened the entry (a protected one — every value sealed first), or the plain proof its decision made. */
+export type RestoreUnder = Opener | Extract<Sealing, { readonly kind: 'plain' }>;
+
+/** What a restore into a protected entry seals with; nothing for the plain proof. */
+export function sealsUnder(under: RestoreUnder): Opener | undefined {
+  return isPlainProof(under) ? undefined : under;
 }
 
-/** An unprotected entry: a value already equal to the version's is left byte-identical (no sync churn). */
-function plainFate(live: StoredSecret | undefined, wanted: StoredSecret): Fate {
-  return live === wanted ? { kind: 'keep' } : { kind: 'write', value: wanted };
+function isPlainProof(under: RestoreUnder): under is Extract<Sealing, { readonly kind: 'plain' }> {
+  return typeof under === 'object' && 'kind' in under;
 }
-
-/** How a restore writes: the entry's PIN (a protected entry — every value sealed first), or the plain proof its decision made. */
-export type RestoreUnder = string | Extract<Sealing, { readonly kind: 'plain' }>;
 
 /**
  * Restore `version` — already OPENED (`historyPin.openRevision`) — into the live entry `entityId`.
- * `under` is the entry's PIN when it is protected, and the plain proof `sealingAtWrite` gave when it is
+ * `under` is the entry's PIN or key when it is protected, and the plain proof `sealingAtWrite` gave when it is
  * not. Answers the details it wrote, for the terminal bindings the caller refreshes.
+ *
+ * <p>Everything is sealed first; then today's state is recorded and the version written as ONE step under the
+ * cross-window lease (#290), so a value another window saved a moment ago is in the recorded state and not lost.</p>
  */
 export async function restoreVersion(
   storage: StorageManager,
@@ -143,11 +144,20 @@ export async function restoreVersion(
   version: Revision,
   under: RestoreUnder,
 ): Promise<EntityMetadata> {
-  const pin = typeof under === 'string' ? under : undefined;
+  const by = sealsUnder(under);
+  liveEntry(storage, accountId, entityId); // before the slow part: an entry that is gone is said at once
+  const wanted = await wantedValues(accountId, version, by);
+  const details = await storage.writes.run(() => writeVersion(storage, accountId, entityId, version, wanted, under));
+  await sweep(storage, accountId, entityId, by);
+  return details;
+}
+
+async function writeVersion(storage: StorageManager, accountId: string, entityId: string, version: Revision, wanted: Wanted, under: RestoreUnder): Promise<EntityMetadata> {
   const live = liveEntry(storage, accountId, entityId);
-  const plan = await planned(storage, accountId, entityId, version, pin);
+  await refuseStaleKey(storage, accountId, entityId, sealsUnder(under));
+  const plan = await planned(storage, accountId, entityId, wanted);
   await storage.recordRevision(accountId, entityId, await snapshotForRevision(storage, accountId, live));
-  await (typeof under === 'string' ? writeSealed(storage, accountId, entityId, plan) : writePlain(storage, accountId, entityId, plan, under));
+  await (isPlainProof(under) ? writePlain(storage, accountId, entityId, plan, under) : writeSealed(storage, accountId, entityId, plan, under));
   let details = restoredDetails(version, live.details);
   await storage.updateNodeFields(accountId, entityId, (node) => {
     details = restoredDetails(version, node.details ?? live.details);
@@ -156,14 +166,20 @@ export async function restoreVersion(
   for (const slot of plan.removals) {
     await slot.remove(storage, accountId, entityId);
   }
-  await sweep(storage, accountId, entityId, pin);
   return details;
 }
 
-/** A protected entry: every value was sealed in memory under its PIN by `planned`, before the first write (R3). */
-async function writeSealed(storage: StorageManager, accountId: string, entityId: string, plan: RestorePlan): Promise<void> {
+/** A key the entry gave up meanwhile restores nothing, and records nothing. */
+async function refuseStaleKey(storage: StorageManager, accountId: string, entityId: string, by: Opener | undefined): Promise<void> {
+  if (typeof by === 'object') {
+    await currentHeader(storage, accountId, entityId, by);
+  }
+}
+
+/** A protected entry: every value was sealed in memory by `wantedValues`, before the first write (R3). */
+async function writeSealed(storage: StorageManager, accountId: string, entityId: string, plan: RestorePlan, by: Opener): Promise<void> {
   for (const [slot, value] of plan.writes) {
-    await slot.store(storage, accountId, entityId, value);
+    await slot.store(storage, accountId, entityId, await asLive(storage, accountId, entityId, by, value));
   }
 }
 
@@ -191,8 +207,8 @@ function liveEntry(storage: StorageManager, accountId: string, entityId: string)
   return { id: entityId, name: live.name, details: live.details };
 }
 
-function sweep(storage: StorageManager, accountId: string, entityId: string, pin: string | undefined): Promise<unknown> {
-  return pin === undefined ? Promise.resolve() : protectEntity(storage, accountId, entityId, pin);
+function sweep(storage: StorageManager, accountId: string, entityId: string, by: Opener | undefined): Promise<unknown> {
+  return by === undefined ? Promise.resolve() : protectEntity(storage, accountId, entityId, by);
 }
 
 /**

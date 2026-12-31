@@ -3,7 +3,7 @@ import { EntryWriter, writerFor } from './entryWriter';
 import { keepingMark } from './exportScope';
 import { firstPinFor } from './pinOnCreate';
 import { admitEntry } from './pinPrompt';
-import { grantedPin } from './pinSession';
+import { grantedOpener } from './pinSession';
 import { keepingSshLink } from './remoteLaunch';
 import { snapshotForRevision } from './revisionSnapshot';
 import { sealedRevision } from './historyPin';
@@ -137,7 +137,7 @@ function updatedEntry(id: string, name: string, existing: TreeNode | undefined, 
  */
 export function updateDoors(storage: StorageManager, accountId: string, entry: UpdatedEntry, purpose: string): UpdateDoors {
   return {
-    door: async () => ((await admitEntry(storage, accountId, entry.id, entry.name, purpose)) === undefined ? undefined : grantedPin(accountId, entry.id)),
+    door: async () => ((await admitEntry(storage, accountId, entry.id, entry.name, purpose)) === undefined ? undefined : grantedOpener(accountId, entry.id)),
     firstPin: () => firstPinFor(storage, accountId, entry),
   };
 }

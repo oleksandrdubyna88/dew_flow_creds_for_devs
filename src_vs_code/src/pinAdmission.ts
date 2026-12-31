@@ -1,6 +1,7 @@
 import { lockedSlotCount, protectEntity } from './entityPin';
 import { PinGate, PinOpen, openStored } from './pinGate';
-import { grantedPin } from './pinSession';
+import { dropStaleKey, keepKeyNotPin } from './entryHeader';
+import { grantedOpener } from './pinSession';
 import { SECRET_SLOTS } from './entitySlots';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
@@ -50,10 +51,12 @@ export async function admit(
     await repairFalseMark(storage, accountId, entityId);
     return released(storage, accountId, entityId, gate);
   }
+  await dropStaleKey(storage, accountId, entityId);
   const admission = decided(await openStored(locked, gate));
   if (admission.kind !== 'in') {
     return admission;
   }
+  await keepKeyNotPin(storage, accountId, entityId);
   await healProtected(storage, accountId, entityId);
   return released(storage, accountId, entityId, gate);
 }
@@ -88,9 +91,9 @@ async function released(storage: StorageManager, accountId: string, entityId: st
  */
 async function healProtected(storage: StorageManager, accountId: string, entityId: string): Promise<void> {
   await restoreMark(storage, accountId, entityId);
-  const pin = grantedPin(accountId, entityId);
-  if (pin !== undefined) {
-    await protectEntity(storage, accountId, entityId, pin).catch(() => undefined);
+  const by = grantedOpener(accountId, entityId);
+  if (by !== undefined) {
+    await protectEntity(storage, accountId, entityId, by).catch(() => undefined);
   }
 }
 

@@ -311,7 +311,7 @@ async function writeEdit(
   try {
     await applyAdditions(writer, accountId, node.id, result);
     await storage.updateNodeFields(accountId, node.id, { name: result.details.name, details: written });
-    await applyRemovals(storage, accountId, node.id, result);
+    await storage.writes.run(() => applyRemovals(storage, accountId, node.id, result));
     await sweepIfSealed(ctx, sealing);
   } catch (error) {
     warn(
@@ -326,7 +326,7 @@ async function writeEdit(
 /** Idempotent, and cheap when everything is already sealed: it reads the slots and wraps only a plain one. */
 async function sweepIfSealed(ctx: EditContext, sealing: Sealing): Promise<void> {
   if (sealing.kind === 'sealed') {
-    await protectEntity(ctx.storage, ctx.accountId, ctx.node.id, sealing.pin);
+    await protectEntity(ctx.storage, ctx.accountId, ctx.node.id, sealing.by);
   }
 }
 

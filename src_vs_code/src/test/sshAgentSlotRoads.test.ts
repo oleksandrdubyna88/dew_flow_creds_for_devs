@@ -204,7 +204,7 @@ const KNOWN: Known = {
     sites: [
       'plainWriter → setPrivateKey: (_a, _e, v) => through(() => storage.setPrivateKey(a, e, stored(v)))',
       'plainWriter → storage.setPrivateKey(a, e, stored(v))',
-      'sealingWriter → setPrivateKey: (_a, _e, v) => put(seal(v), commit, (s) => storage.setPrivateKey(a, e, s))',
+      'sealingWriter → setPrivateKey: (_a, _e, v) => putValue(seal(v), commit, (s) => storage.setPrivateKey(a, e, s))',
       'sealingWriter → storage.setPrivateKey(a, e, s)',
     ],
   },
