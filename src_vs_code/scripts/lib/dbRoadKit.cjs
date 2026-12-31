@@ -75,8 +75,9 @@ function kitOf({ rig, window, at, processes = commandLines }) {
   const secret = (user, nonces = []) => ({ user, word: rig.word, nonces });
   const kit = {
     rig, window, at, processes, calls: [],
+    mongo: { mo: { host: 'mo', port: 27017 }, 'mo-plain': { host: 'mo-plain', port: 27017 } },
     /** An entry's connection, by the rig's own user and password unless the leg says another. */
-    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master' }[dbType], ...given }),
+    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig' }[dbType], ...given }),
     /** One query; `call.onStart` runs when its turn comes. */
     async ask(call) {
       const result = await window.ask(call);

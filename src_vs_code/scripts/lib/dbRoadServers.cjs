@@ -9,6 +9,8 @@
 //   my-plain   MySQL 8.4 with no TLS.
 //   maria      MariaDB 11 with the certificate it makes itself.
 //   ms         SQL Server 2022 with the certificate it makes itself.
+//   mo         MongoDB 8 that takes TLS only, with a self-signed certificate that each start makes anew; a user each for SCRAM-SHA-256 and SCRAM-SHA-1.
+//   mo-plain   MongoDB 7 with no TLS.
 //
 // Every password is made at run time. The liars of `dbRoadFakes.cjs` run in this process; `ssh -R` of the rig's own puts each at `127.0.0.1:<port>` of the bridge's server.
 const crypto = require('node:crypto');
@@ -23,6 +25,8 @@ const IMAGES = {
   mysql: 'mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea',
   mariadb: 'mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8',
   mssql: 'mcr.microsoft.com/mssql/server:2022-CU24-ubuntu-22.04@sha256:49b45a911dc535e9345fbfd7101a1bd8a1e190a5f29b877ef75387a061e5fcf0',
+  mongo8: 'mongo:8.3.18@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236',
+  mongo7: 'mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208',
 };
 
 /** The users of every database: `road` signs in by the server's usual method, `cold` signs in once and by one leg only. */
@@ -74,6 +78,18 @@ const myStart = (program, options) => ['set -e', 'printf "%s\\n" "$RIG_SQL" > /d
 
 const shell = (script) => ['-c', script];
 
+/** The users of the database `rig`, and three documents. The password is in the environment of the container. */
+const MONGO_SETUP = [
+  "db.createUser({ user: '" + USER + "', pwd: process.env.RIG_WORD, roles: ['readWrite'] });", "db.createUser({ user: 'by_sha1', pwd: process.env.RIG_WORD, roles: ['read'], mechanisms: ['SCRAM-SHA-1'] });",
+  "db.c.insertMany([1, 2, 3].map((n) => ({ _id: n, big: Long('9007199254740993') })));",
+].join('\n');
+const MONGO_TLS = '--tlsMode requireTLS --tlsCertificateKeyFile /rig/server.pem --tlsCAFile /rig/server.crt --tlsAllowConnectionsWithoutCertificates';
+const mongoStart = (certificates, options) => [
+  'set -e', 'mkdir -p /rig && cd /rig', certificates, 'printf "%s\\n" "$RIG_SETUP" > /docker-entrypoint-initdb.d/rig.js', 'chown -R mongodb /rig', `exec docker-entrypoint.sh mongod --bind_ip_all ${options}`,
+].join('\n');
+/** The first start runs a server of its own for the setup, so the question goes to the process that stays. */
+const mongoUp = (options) => ['bash', '-c', `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet ${options} --eval 'db.hello().ok'`];
+
 /** What each database is: its image, its environment, its start and the question that says it is up. */
 function databases(word, adminWord) {
   const pg = (certificates, options) => ({
@@ -84,7 +100,13 @@ function databases(word, adminWord) {
     image: 'mysql', entry: 'bash', env: { MYSQL_ROOT_PASSWORD: adminWord, RIG_SQL: `${myUsers(word)}\n${MY_MARK}` },
     command: shell(myStart('mysqld', `--log-error-verbosity=3 ${options}`)), up: ['mysqladmin', 'ping', '-h', '127.0.0.1', '--silent'],
   });
+  const mongo = (image, certificates, options, asked) => ({
+    image, entry: 'bash', env: { MONGO_INITDB_ROOT_USERNAME: 'rig_admin', MONGO_INITDB_ROOT_PASSWORD: adminWord, MONGO_INITDB_DATABASE: 'rig', RIG_WORD: word, RIG_SETUP: MONGO_SETUP },
+    command: shell(mongoStart(certificates, options)), up: mongoUp(asked),
+  });
   return {
+    mo: mongo('mongo8', `${selfSigned('server', 'mo')}\ncat server.key server.crt > server.pem`, MONGO_TLS, '--tls --tlsAllowInvalidCertificates'),
+    'mo-plain': mongo('mongo7', 'true', '', ''),
     pg: { ...pg(`${selfSigned('server', 'creds-rig-pg')}\n${selfSigned('next', 'creds-rig-pg')}`, `${PG_TLS} -c listen_addresses=127.0.0.1`), beside: 'road' },
     'pg-leaf': pg(`${caSigned('server', 'pg-leaf')}\ncat ca.crt >> server.crt`, PG_TLS),
     'pg-plain': pg('true', ''),

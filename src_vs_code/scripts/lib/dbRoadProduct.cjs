@@ -47,7 +47,7 @@ function gate(count) {
 }
 
 /** The bridge's own SSH entry in the vault: the rig's server, its key pinned. */
-const sshEntry = (id, at) => ({ id, name: `the server ${id}`, kind: 'ssh', isSshEnabled: true, user: 'bridge', host: '127.0.0.1', port: at.ports[id], hostKey: at.hostPin });
+const sshEntry = (id, at) => ({ id, name: `the server ${id}`, kind: 'ssh', isSshEnabled: true, user: at.user ?? 'bridge', host: '127.0.0.1', port: at.ports[id], hostKey: at.hostPin });
 
 /** The person of one call: what the checkbox says, and what was asked. */
 function personOf(accepts) {
@@ -60,12 +60,12 @@ function personOf(accepts) {
 
 /** The connection text an entry stores. */
 const storedOf = (dbType, { user, word, host, port, database = '', query = '' }) => {
-  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql' }[dbType];
+  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql', mongodb: 'mongodb' }[dbType];
   return `${scheme}://${encodeURIComponent(user)}:${encodeURIComponent(word)}@${host}:${port}/${database}${query}`;
 };
 
 /**
- * A window. `at` is `{ storageDir, image, tool, ports: { road, closed }, keyText, hostPin }`. Its `ask` runs one query as an agent on the server asks it:
+ * A window. `at` is `{ storageDir, image, tool, ports: { road, closed }, keyText, hostPin }`; without an `image` the window has no container. Its `ask` runs one query as an agent on the server asks it:
  * `{ name, dbType, stored, query, accepts, server, signal }` in; `{ status, body, notes, told, ms }` out, or `threw` for a call that ended by an error.
  */
 async function openWindow(at) {
@@ -81,7 +81,7 @@ async function openWindow(at) {
   const client = parts.bridgedSshClientCheck({ storageDir: at.storageDir });
   const journal = [];
   const seeded = new Map();
-  const common = (note) => ({ storage, storageDir: at.storageDir, signal: closing.signal, acquireExecSlot: slots.acquire, note, container: { runtime: { tool: at.tool, image: at.image } } });
+  const common = (note) => ({ storage, storageDir: at.storageDir, signal: closing.signal, acquireExecSlot: slots.acquire, note, ...(at.image === undefined ? {} : { container: { runtime: { tool: at.tool, image: at.image } } }) });
   const depsOf = (note, person) => {
     const base = common(note);
     const ssh = {
@@ -102,7 +102,7 @@ async function openWindow(at) {
     const server = call.server ?? 'road';
     const notes = [];
     const { told, person } = personOf(call.accepts ?? true);
-    const bridge = parts.freezeBridgeContext({ bridgeId: 'rig', accountId: parts.world.ACCOUNT, serverEntityId: server, serverName: `the server ${server}`, target: `bridge@127.0.0.1:${at.ports[server]}`, remoteOs: 'linux' });
+    const bridge = parts.freezeBridgeContext({ bridgeId: 'rig', accountId: parts.world.ACCOUNT, serverEntityId: server, serverName: `the server ${server}`, target: `${at.user ?? 'bridge'}@127.0.0.1:${at.ports[server]}`, remoteOs: 'linux' });
     const ctx = { accountId: parts.world.ACCOUNT, entityId: id, entityName: call.name, signal: call.signal ?? new AbortController().signal, bridge };
     const deps = depsOf((line) => {
       notes.push(line);

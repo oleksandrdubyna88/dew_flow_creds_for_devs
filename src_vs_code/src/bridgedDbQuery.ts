@@ -1,6 +1,6 @@
 import { BRIDGE_USE_REFUSED } from './bridgeScope';
 import { DbClientCheck, DbClientVerdict, goodVerdict, inEmptyFolder } from './bridgedDbClient';
-import { BRIDGED_DB_PROFILES, DbProfileRow, bridgedDbConnection, bridgedDbPair, profileClientOf } from './bridgedDbProfile';
+import { BRIDGED_DB_PROFILES, DbProfileRow, bridgedDbConnection, bridgedDbPair, hasOwnClient, profileClientOf } from './bridgedDbProfile';
 import { DR9, clientNameOf } from './bridgedDbSentences';
 import { bridgedSshEnv } from './bridgedSshEnv';
 import { ErrorCode, clampExecTimeout, errorBody, statusForErrorCode } from './brokerProtocol';
@@ -10,7 +10,10 @@ import { fieldReadingOf } from './secretOpener';
 import { automaticOpenerFor } from './automaticRead';
 import { runBounded } from './sshExecRunner';
 import { CONTAINER_NOT_READY, type ContainerDeps, containerCheck } from './containerDbQuery';
-import { type DbRoad, queryFromServer } from './dbRoadQuery';
+import { queryWithOwnClient } from './dbOwnRoad';
+import type { DbRoad } from './dbRoadCall';
+import { queryFromServer } from './dbRoadQuery';
+import { MONGO_CLIENT } from './mongoClient';
 import type { AgentUseDeps } from './agentUseActions';
 import type { DbType, EntityMetadata } from './types';
 import { UseActionContext, UseActionResult, launchGuards } from './useActions';
@@ -32,7 +35,7 @@ export type BridgedDbQueryDeps = Pick<AgentUseDeps, 'storage' | 'storageDir' | '
   readonly dbClient?: DbClientCheck;
   /** The window's container (S3): present on Windows, where a bridged client runs in a Linux container and never on the host. */
   readonly container?: ContainerDeps;
-  /** With the container: the tunnel from the bridge's server, the person's side and the remembered certificates (issue #519). */
+  /** The tunnel from the bridge's server, the person's side and the remembered certificates (issue #519): for the container, and for a type the extension asks itself. */
   readonly road?: DbRoad;
 };
 
@@ -65,16 +68,21 @@ function gateRefusal(deps: Pick<AgentUseDeps, 'note'> & { profiles?: readonly Db
   return pair.served ? undefined : refused(deps, ctx, pair.sentence);
 }
 
+const queryRefusal = (dbType: DbType, query: string): string | undefined => (hasOwnClient(dbType) ? MONGO_CLIENT.refuseQuery(query) : refuseQuery(dbType, query));
+
+/** Whether the connection begins at the bridge's server and not on this computer. */
+const goesFromServer = (deps: Pick<BridgedDbQueryDeps, 'container'>, dbType: DbType): boolean => deps.container !== undefined || hasOwnClient(dbType);
+
 /**
  * Steps 4 and 5: the connection the profile cannot build (a setting outside it, a missing user, password or host, a field outside its shape) is refused with the rule's own sentence in
  * the journal, and then the query `refuseQuery` refuses, with its own sentence for the agent, as today.
  */
 function inputRefusal(deps: Pick<BridgedDbQueryDeps, 'note' | 'container'>, ctx: UseActionContext, dbType: DbType, stored: string, query: string): UseActionResult | undefined {
-  const connection = bridgedDbConnection(dbType, stored, ctx.entityName, deps.container === undefined ? undefined : 'container');
+  const connection = bridgedDbConnection(dbType, stored, ctx.entityName, goesFromServer(deps, dbType) ? 'container' : undefined);
   if (!connection.ok) {
     return refused(deps, ctx, connection.sentence);
   }
-  const refusal = refuseQuery(dbType, query);
+  const refusal = queryRefusal(dbType, query);
   return refusal === undefined ? undefined : fail('not_supported', refusal);
 }
 
@@ -122,10 +130,19 @@ async function launched(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbType:
 
 /** Steps 6 to 8: the client is on `PATH`, then the check and the build; with a container (S3), the image is checked and the client runs there. */
 async function afterInput(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbType: DbType, stored: string, query: string): Promise<UseActionResult> {
+  if (hasOwnClient(dbType)) {
+    return withOwnClient(deps, ctx, { dbType, stored, query });
+  }
   if (deps.container !== undefined) {
     return inContainer({ ...deps, container: deps.container }, ctx, dbType, stored, query);
   }
   return notOnPath(deps, dbType) ?? (await launched(deps, ctx, dbType, stored, query));
+}
+
+/** A type the extension asks itself: no program, no image (issue #519, step 2). */
+function withOwnClient(deps: BridgedDbQueryDeps, ctx: UseActionContext, asked: Parameters<typeof queryWithOwnClient>[2]): Promise<UseActionResult> | UseActionResult {
+  const { road } = deps;
+  return road === undefined ? refused(deps, ctx, DR9, 'internal') : queryWithOwnClient({ ...deps, road }, ctx, asked, MONGO_CLIENT);
 }
 
 /** The container road: the image's client is asked, and the query goes from the bridge's server (issue #519). */

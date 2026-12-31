@@ -497,6 +497,26 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:wsl-setup
 
+      # MongoDB through a Remote Bridge on Windows (#519, step 2): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server and two real
+      # MongoDB inside WSL. MongoDB's archive is taken by an exact version and checked against a checksum written here.
+      - name: Integration test (a bridged MongoDB query from Windows)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          MONGODB_URL: https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.26.tgz
+          MONGODB_SHA256: e5be0cc89d7439cd3fd49d78030c590c7d6f0d1bfe615ac54a30751b5d4c63f4
+          BRIDGED_MONGOD: /opt/mongodb/bin/mongod
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = Join-Path $env:RUNNER_TEMP 'mongodb.tgz'
+          Invoke-WebRequest -Uri $env:MONGODB_URL -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:MONGODB_SHA256) { throw "$env:MONGODB_URL is not the pinned archive" }
+          $inside = wsl -e wslpath -a $archive.Replace('\', '/')
+          wsl -u root -e bash -c "mkdir -p /opt/mongodb && tar -xzf '$inside' -C /opt/mongodb --strip-components=1"
+          wsl -u root -e bash -c 'DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends openssh-server openssl libcurl4t64'
+          npm run itest:bridged-mongo-windows
+
   # PS1 (the E1.7 spec §S7.4; parent §7's probe table): what a bridged `sqlcmd` signs in with. A job of its own, so that the receiver it needs (Microsoft's SQL Server container on the
   # runner's docker, a throwaway CA that the harness puts in the runner's trust store with `sudo` and takes out again, rule R3; and PK1's throwaway Kerberos realm, for the control that
   # needs a ticket) never touches `build-test`. Only the ODBC `sqlcmd` is under test; go-sqlcmd is the rig's own administrator of the SQL Server, downloaded by an exact version and checked against a checksum written here (rule R7), as the release's own asset. The SQL Server image is pinned by

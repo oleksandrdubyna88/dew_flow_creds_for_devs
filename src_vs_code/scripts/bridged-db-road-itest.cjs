@@ -3,7 +3,9 @@
 //
 //   npm run compile && node scripts/bridged-db-road-itest.cjs        (Linux with Docker and OpenSSH's client)
 //
-// The rig is `lib/dbRoadServers.cjs` (PostgreSQL, MySQL, MariaDB, SQL Server and the bridge's server on a private network) and `lib/dbRoadFakes.cjs` (servers that lie). The legs are in
+// MongoDB has no client in the image: the extension asks it itself (`lib/dbRoadMongo.cjs`).
+//
+// The rig is `lib/dbRoadServers.cjs` (PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB and the bridge's server on a private network) and `lib/dbRoadFakes.cjs` (servers that lie). The legs are in
 // `lib/dbRoadLegs.cjs` and `lib/dbRoadLeftovers.cjs`: one line each, PASS or FAIL with its fact; a leg that was not measured, or whose control did not show the danger, is a FAIL.
 //
 // The lock (`lib/dbServedJobs.cjs`, the job `bridged-db-container`): the list and the product's table must name the same builds of the platform `container`, the product's own check must read each in the
@@ -17,11 +19,16 @@ const servers = require('./lib/dbRoadServers.cjs');
 const { product, openWindow } = require('./lib/dbRoadProduct.cjs');
 const { kitOf, ledgerOf, freePort } = require('./lib/dbRoadKit.cjs');
 const { SERVED_JOBS, servedBuilds, keyOf, wordsOf } = require('./lib/dbServedJobs.cjs');
-const { TYPES, legsOf, LAST_LEGS, noWay } = require('./lib/dbRoadLegs.cjs');
+const roadLegs = require('./lib/dbRoadLegs.cjs');
+const mongo = require('./lib/dbRoadMongo.cjs');
 const { leftovers, LEFTOVER_LEGS, watchArguments } = require('./lib/dbRoadLeftovers.cjs');
 
+const { TYPES, legsOf, noWay } = roadLegs;
+const LAST_LEGS = [...roadLegs.LAST_LEGS, mongo.RENEWED];
+
 const COMMON = ['no-way', 'secrets', ...LEFTOVER_LEGS];
-const LEGS = [...TYPES.flatMap((type) => legsOf(type).map(({ id }) => id)), ...LAST_LEGS.map(({ id }) => id), ...COMMON];
+const FIRST_LEGS = [...TYPES.flatMap(legsOf), ...mongo.LEGS];
+const LEGS = [...FIRST_LEGS.map(({ id }) => id), ...LAST_LEGS.map(({ id }) => id), ...COMMON];
 
 /** The client image, built from the shipped recipe by the product's own words. */
 async function clientImage(tool, scope) {
@@ -69,7 +76,7 @@ async function measured(scope, { tool = toolOf(), dir = owned.ownedDir(scope, 'd
   const { leg, results } = ledgerOf(rig.word);
   console.log(`rig: everything is up ${Math.round(process.uptime())} s after the start`);
   const secrets = watchArguments(kit);
-  await Promise.all([...TYPES.flatMap(legsOf).map(({ id, run }) => leg(id, () => run(kit))), leg('no-way', () => noWay(kit))]);
+  await Promise.all([...FIRST_LEGS.map(({ id, run }) => leg(id, () => run(kit))), leg('no-way', () => noWay(kit))]);
   await Promise.all([leftovers(kit, leg), ...LAST_LEGS.map(({ id, run }) => leg(id, () => run(kit)))]);
   await leg('secrets', secrets);
   const problems = await lock(window, results);

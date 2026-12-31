@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Not on in this release — an agent on a server can query a MongoDB through the new Remote Bridge flow (#519)
+
+The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What a later release turns on, for a VS Code on
+**Windows** or **Linux**:
+
+- **The extension asks MongoDB itself**, with no `mongosh` and no container. The password stays in the extension's process and is never sent to
+  the database: the login is SCRAM, and the server has to prove that it knows the password too.
+- **The agent sends one database command as JSON**, such as `{"find": "users", "limit": 10}`, not a line of `mongosh`. A fixed list of
+  commands goes through: reading, writing, aggregating, collections and indexes. JavaScript, other databases and the stored logins are refused.
+- **The certificate rules are those of the other databases.** With *Accept Self Signed Database Certificates* on, a MongoDB with no TLS is
+  accepted too, unless the entry says `tls=true` or a certificate of this database is remembered.
+- An entry holds one `mongodb://` address. `mongodb+srv://`, several hosts and client certificates are refused.
+
 ### Fixed — a window no longer says "Vault locked" while the vaults are open, or the other way round (#464)
 
 The status bar and the account icons were painted only after the servers of all accounts had answered, with the lock state from before the

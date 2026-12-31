@@ -1,0 +1,107 @@
+// A bridged query of MongoDB on Windows (issue #519, step 2): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
+// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`); a leg that was not measured is a FAIL.
+//
+//   npm run compile && node scripts/bridged-mongo-windows-itest.cjs        (Windows with WSL 2; in the default distribution OpenSSH's server, openssl, node, and the mongod that BRIDGED_MONGOD names)
+const path = require('node:path');
+const fs = require('node:fs');
+const readline = require('node:readline');
+const { spawn } = require('node:child_process');
+const harnessScope = require('./lib/harnessScope.cjs');
+const owned = require('./lib/leftovers.cjs');
+const { openWindow } = require('./lib/dbRoadProduct.cjs');
+const { kitOf, ledgerOf, freePort } = require('./lib/dbRoadKit.cjs');
+const { newWord } = require('./lib/dbRoadServers.cjs');
+const { finished, until } = require('./lib/dbRoadTool.cjs');
+const { LEGS } = require('./lib/dbRoadMongo.cjs');
+
+/** Why this computer does not run it, or `undefined`. In CI a missing piece is a failure. */
+function whyNotHere() {
+  if (process.platform !== 'win32') {
+    return `it needs Windows, and this is ${process.platform}`;
+  }
+  return process.env.BRIDGED_MONGOD === undefined ? 'BRIDGED_MONGOD names no mongod inside WSL' : undefined;
+}
+
+async function wslPath(file) {
+  const answer = await finished('wsl.exe', ['-e', 'wslpath', '-a', file.replaceAll('\\', '/')], { ms: 60_000 });
+  if (answer.code !== 0) {
+    throw new Error(`rig: no path inside WSL for ${file}: ${answer.err}`);
+  }
+  return answer.out.trim();
+}
+
+/** The servers inside WSL: `{ hostPin, log(name) }`. The scope ends them. */
+async function startInWsl(scope, { word, publicKey, ports }) {
+  const [script, setup] = await Promise.all(['mongoInWsl.sh', 'mongoSetup.cjs'].map((name) => wslPath(path.join(__dirname, 'lib', name))));
+  const child = spawn('wsl.exe', ['-u', 'root', '-e', 'bash', script, process.env.BRIDGED_MONGOD, setup, ...ports.map(String)], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); // NOSONAR: the rig's own tool
+  const over = new Promise((resolve) => {
+    child.once('close', resolve);
+    child.once('error', resolve);
+  });
+  child.stdin.on('error', () => undefined);
+  scope.after(() => {
+    child.stdin.end();
+    return over;
+  });
+  const lines = [];
+  readline.createInterface({ input: child.stdout }).on('line', (line) => lines.push(line));
+  child.stdin.write(`${word}\n${publicKey}\n`);
+  const said = await until(() => lines.find((line) => line === 'READY' || line.startsWith('FAILED')) ?? (child.exitCode === null ? undefined : 'it ended'), 120_000, 100);
+  if (said !== 'READY') {
+    throw new Error(`rig: the servers inside WSL did not start: ${said} ${lines.join(' | ').slice(-800)}`);
+  }
+  const hostPin = lines.find((line) => line.startsWith('HOSTKEY ')).slice('HOSTKEY '.length);
+  let turn = Promise.resolve();
+  const read = async (name) => {
+    lines.length = 0;
+    child.stdin.write(`log ${name}\n`);
+    await until(() => lines.includes('END'), 20_000, 50);
+    return lines.join('\n');
+  };
+  const log = (name) => {
+    turn = turn.then(() => read(name));
+    return turn;
+  };
+  return { hostPin, log };
+}
+
+async function measured(scope) {
+  const dir = owned.ownedDir(scope, 'mongo-windows');
+  const keyFile = path.join(dir, 'user_key');
+  const made = await finished('ssh-keygen.exe', ['-q', '-t', 'ed25519', '-N', '', '-C', 'rig', '-f', keyFile]);
+  if (made.code !== 0) {
+    throw new Error(`rig: the key was not made: ${made.err}`);
+  }
+  const ports = [await freePort(), await freePort(), await freePort()];
+  const word = newWord();
+  const wsl = await startInWsl(scope, { word, publicKey: fs.readFileSync(`${keyFile}.pub`, 'utf8').trim(), ports });
+  const storageDir = path.join(dir, 'storage dir');
+  fs.mkdirSync(storageDir);
+  const window = await openWindow({ storageDir, ports: { road: ports[0], closed: ports[0] }, user: 'root', keyText: fs.readFileSync(keyFile, 'utf8'), hostPin: wsl.hostPin });
+  const rig = { scope, word, containers: { mo: 'mo', 'mo-plain': 'mo-plain' }, tool: { logs: wsl.log } };
+  const kit = Object.assign(kitOf({ rig, window, at: {} }), { mongo: { mo: { host: '127.0.0.1', port: ports[1] }, 'mo-plain': { host: '127.0.0.1', port: ports[2] } } });
+  const { leg, results } = ledgerOf(word);
+  console.log(`rig: everything is up ${Math.round(process.uptime())} s after the start`);
+  await Promise.all(LEGS.map(({ id, run }) => leg(id, () => run(kit))));
+  await leg('mongodb-password-kept', async () => {
+    const said = JSON.stringify([kit.calls, window.journal]);
+    if (kit.calls.length === 0 || said.includes(word.slice(-18))) {
+      throw new Error('an answer or the journal holds the password');
+    }
+    return `${kit.calls.length} calls: no answer and no journal line holds the password`;
+  });
+  const failed = [...results].filter(([, ok]) => !ok).map(([id]) => id);
+  console.log(`\n${results.size - failed.length} of ${results.size} legs passed after ${Math.round(process.uptime())} s${failed.length === 0 ? '' : `; failed: ${failed.join(', ')}`}`);
+  return failed.length === 0 ? 0 : 1;
+}
+
+if (require.main === module) {
+  harnessScope.run(async (scope) => {
+    const why = whyNotHere();
+    if (why === undefined) {
+      return measured(scope);
+    }
+    console.log(`SKIP: MongoDB through a bridge on Windows: ${why}`);
+    return process.env.CI === 'true' ? 1 : 0;
+  });
+}

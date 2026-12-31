@@ -28,7 +28,9 @@ export interface DbTlsInput {
 type SeenTls = Extract<DbTlsSeen, { tls: true }>;
 
 /** The types whose login, as this road runs it, does not give the password away without TLS. */
-const MAY_LACK_TLS: readonly DbType[] = ['postgres', 'mysql'];
+const MAY_LACK_TLS: readonly DbType[] = ['postgres', 'mysql', 'mongodb'];
+/** The types the extension asks itself, over the very connection that was judged (`dbOwnRoad.ts`): there is no second connection to hold to anything. */
+const ONE_CONNECTION: readonly DbType[] = ['mongodb'];
 /** No leading `-` and no leading `.`: the first reads as an option, the second matches every subdomain in OpenSSL. */
 const PLAIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$/;
 
@@ -42,12 +44,13 @@ export function judgeDbTls(input: DbTlsInput): DbTlsVerdict {
   return seen.publicCa === 'names-host' ? { ok: true, tls: { kind: 'public', name: input.host }, remember: PUBLIC_MARK } : judgeOther(input, seen);
 }
 
-function mustHaveTls(input: DbTlsInput): boolean {
+/** Whether a server with no TLS is refused whatever the checkbox says. */
+export function needsTls(input: DbTlsInput): boolean {
   return !MAY_LACK_TLS.includes(input.dbType) || input.entryTls !== 'any' || input.remembered !== undefined;
 }
 
 function judgeNoTls(input: DbTlsInput): DbTlsVerdict {
-  if (mustHaveTls(input)) {
+  if (needsTls(input)) {
     return refused('tls-missing');
   }
   return input.acceptsSelfSigned ? { ok: true, tls: { kind: 'none' } } : refused('not-accepted-by-setting');
@@ -82,6 +85,10 @@ function nameForClient(dbType: DbType, name: string | undefined): string | undef
 /** `undefined`: a client's own connection could not be held to this server. */
 function heldTo({ host, dbType }: DbTlsInput, seen: SeenTls): JudgedTls | undefined {
   const certificates = seen.chain.map((der) => new X509Certificate(der));
+  return ONE_CONNECTION.includes(dbType) ? { kind: 'anchor', pem: certificates[0].toString() } : heldInClient(dbType, host, seen, certificates);
+}
+
+function heldInClient(dbType: DbType, host: string, seen: SeenTls, certificates: readonly X509Certificate[]): JudgedTls | undefined {
   const name = nameForClient(dbType, nameOf(certificates[0], host));
   return seen.publicCa === 'other-name' ? publicFor(name) : anchored(certificates[0], anchorOf(certificates), name);
 }

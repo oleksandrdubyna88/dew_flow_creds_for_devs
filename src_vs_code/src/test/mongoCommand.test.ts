@@ -1,0 +1,45 @@
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Long } from 'bson';
+import { mongoCommandOf } from '../mongoCommand';
+
+/** Only a command of the list goes to a MongoDB through a Remote Bridge, and none of them reaches the stored logins, another database or JavaScript (issue #519, step 2). */
+
+const pipeline = (...stages: unknown[]): string => JSON.stringify({ aggregate: 'c', pipeline: stages, cursor: {} });
+
+const REFUSED: readonly string[] = [
+  // Not one command as JSON.
+  'db.users.find()', '[]', '1', '{}', '{"find": "c"} {"drop": "c"}',
+  // Not on the list, in any place or letter case.
+  '{"usersInfo": 1, "showCredentials": true}', '{"createUser": "x", "pwd": "y", "roles": []}', '{"getParameter": "*"}', '{"getCmdLineOpts": 1}', '{"FIND": "c"}', '{"eval": "1"}', '{"mapReduce": "c"}',
+  '{"getMore": 1, "collection": "c"}', '{"comment": "x", "find": "c"}', '{"explain": {"usersInfo": 1}}', '{"explain": {"explain": {"find": "c"}}}', '{"explain": "x"}',
+  // The stored logins and the oplog, which holds them too: by name, through a stage, through a view, and by an id in place of the name.
+  '{"find": "system.users"}', '{"find": "SYSTEM.users"}', '{"find": "oplog.rs"}', '{"insert": "system.js", "documents": []}', '{"explain": {"find": "system.users"}}', '{"find": {"$uuid": "3b241101-e2bb-4255-8caf-4136c566a962"}}',
+  '{"create": "v", "viewOn": "system.users", "pipeline": []}', '{"create": "v", "viewOn": "c", "pipeline": [{"$lookup": {"from": "system.users", "as": "u"}}]}', '{"aggregate": 1, "pipeline": []}',
+  pipeline({ $lookup: { from: 'system.users', as: 'u' } }), pipeline({ $lookup: { from: { db: 'local', coll: 'oplog.rs' }, as: 'u' } }), pipeline({ $unionWith: 'system.users' }), pipeline({ $unionWith: { coll: 'system.users' } }),
+  pipeline({ $graphLookup: { from: 'system.users' } }), pipeline({ $facet: { a: [{ $unionWith: 'system.users' }] } }), pipeline({ $lookup: { from: 'c', pipeline: [{ $unionWith: 'system.users' }], as: 'u' } }),
+  // Another database, and stages about other people's work.
+  '{"find": "c", "$db": "admin"}', pipeline({ $out: { db: 'other', coll: 'c' } }), pipeline({ $merge: { into: { db: 'other', coll: 'c' } } }), pipeline({ $currentOp: { allUsers: true } }), pipeline({ $match: {}, $currentOp: {} }),
+  // JavaScript on the server, and the mark of a value of `bson`.
+  '{"find": "c", "filter": {"$where": "sleep(1000)"}}', '{"find": "c", "filter": {"a": [{"$expr": {"$function": {}}}]}}', '{"insert": "c", "documents": [{"a": {"$code": "x"}}]}', pipeline({ $group: { _id: 1, x: { $accumulator: {} } } }),
+  '{"find": "c", "filter": {"a": {"$ref": "c", "$id": 1, "b": {"$where": "1"}}}}', '{"find": "c", "filter": {"a": {"_bsontype": "Code", "code": "x"}}}',
+  // The session of the connection.
+  '{"find": "c", "lsid": {"id": 1}}', '{"insert": "c", "documents": [], "txnNumber": 1, "autocommit": false}',
+  `{"find": "c", "filter": ${'{"a":'.repeat(500)}1${'}'.repeat(500)}}`,
+];
+
+const ALLOWED: readonly string[] = [
+  '{"find": "users", "filter": {"age": {"$gt": 21}}, "limit": 10}', '{"insert": "c", "documents": [{"note": "about system.users"}]}', '{"update": "c", "updates": [{"q": {}, "u": [{"$set": {"a": 1}}], "multi": true}]}',
+  '{"delete": "c", "deletes": [{"q": {"_id": {"$oid": "507f1f77bcf86cd799439011"}}, "limit": 1}]}', '{"explain": {"find": "c"}}', '{"listCollections": 1}', '{"ping": 1}',
+  pipeline({ $match: { a: 1 } }, { $lookup: { from: 'd', localField: 'a', foreignField: 'b', as: 'e' } }, { $facet: { n: [{ $count: 'n' }] } }, { $merge: { into: 'd', whenMatched: [{ $set: { a: 1 } }] } }),
+];
+
+test('only_a_command_of_the_list_is_sent_and_none_reaches_the_stored_logins_another_database_or_javascript', () => {
+  REFUSED.forEach((query) => assert.ok('refusal' in mongoCommandOf(query), query.slice(0, 120)));
+  ALLOWED.forEach((query) => assert.deepEqual('refusal' in mongoCommandOf(query) ? mongoCommandOf(query) : '', '', query));
+});
+
+test('a_64_bit_number_goes_to_the_server_with_all_its_digits', () => {
+  const asked = mongoCommandOf('{"find": "c", "filter": {"n": {"$numberLong": "9007199254740993"}}}');
+  assert.equal('command' in asked && (asked.command.filter.n as Long).toString(), '9007199254740993');
+});
