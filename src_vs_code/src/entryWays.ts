@@ -35,12 +35,13 @@ export interface HowWords {
 
 /** The ways into the entry at this moment (`PinGate.ways`). */
 export async function waysInto(asked: Asked, words: HowWords, askPin: (prompt: string, entryName: string) => Thenable<string | undefined>): Promise<Ways> {
+  const since = pinEpoch(); // a lock from here on ends the question (#446)
   const offer = await offered(asked.storage, asked.accountId, asked.entityId);
   if (offer.kind === 'pin') {
     return { why: offer.why };
   }
   const touches = touchesHere(asked.accountId, offer.authenticators);
-  return touches.length === 0 ? {} : { choose: (prompt, name) => chosen(asked, touches, words, () => askPin(prompt, name)) };
+  return touches.length === 0 ? {} : { choose: (prompt, name) => chosen({ ...asked, since }, touches, words, () => askPin(prompt, name)) };
 }
 
 interface Row extends vscode.QuickPickItem {
@@ -49,10 +50,14 @@ interface Row extends vscode.QuickPickItem {
 
 type Given = Opener | typeof NOT_ITS_KEY | undefined;
 
-async function chosen(asked: Asked, touches: readonly Touch[], words: HowWords, askPin: () => Thenable<string | undefined>): Promise<Given> {
-  const since = pinEpoch();
+/** The question, with the session's lock count from before it. */
+interface Asking extends Asked {
+  readonly since: number;
+}
+
+async function chosen(asked: Asking, touches: readonly Touch[], words: HowWords, askPin: () => Thenable<string | undefined>): Promise<Given> {
   let answer = await askedOnce(asked, touches, words, askPin, undefined);
-  while ('failed' in answer && pinEpoch() === since) { // a lock during the touch ends the question (#446)
+  while ('failed' in answer && pinEpoch() === asked.since) {
     void vscode.window.showWarningMessage(answer.failed); // whole: the list's own line is short
     answer = await askedOnce(asked, touches, words, askPin, answer.failed);
   }
@@ -62,20 +67,24 @@ async function chosen(asked: Asked, touches: readonly Touch[], words: HowWords, 
 type Answer = { readonly given: Given } | { readonly failed: string };
 
 /** The list once, and what the chosen row leads to. */
-async function askedOnce(asked: Asked, touches: readonly Touch[], words: HowWords, askPin: () => Thenable<string | undefined>, failed: string | undefined): Promise<Answer> {
+async function askedOnce(asked: Asking, touches: readonly Touch[], words: HowWords, askPin: () => Thenable<string | undefined>, failed: string | undefined): Promise<Answer> {
   const row = await pickedRow(asked, touches, words, failed);
-  if (row === undefined) {
+  const next = await nextAfter(row, words);
+  if (next === undefined || pinEpoch() !== asked.since) {
     return { given: undefined };
   }
-  const next = await nextAfter(row, words);
-  return next === 'pin' ? { given: await askPin() } : next === undefined ? { given: undefined } : touched(asked, next, words.what);
+  return next === 'pin' ? { given: await askPin() } : touched(asked, next, words.what);
 }
 
-/** The PIN, the touch to ask for, or nothing when the person stopped at the question before it. */
-async function nextAfter({ touch }: Row, words: HowWords): Promise<'pin' | Touch | undefined> {
-  if (touch === undefined) {
-    return 'pin';
+/** The PIN, the touch to ask for, or nothing when the person dismissed the list or the question after it. */
+async function nextAfter(row: Row | undefined, words: HowWords): Promise<'pin' | Touch | undefined> {
+  if (row === undefined) {
+    return undefined;
   }
+  return row.touch === undefined ? 'pin' : beforeTouch(row.touch, words);
+}
+
+async function beforeTouch(touch: Touch, words: HowWords): Promise<'pin' | Touch | undefined> {
   const answer = words.beforeTouch === undefined ? 'touch' : await words.beforeTouch();
   return answer === 'touch' ? touch : answer;
 }

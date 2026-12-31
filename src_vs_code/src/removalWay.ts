@@ -4,7 +4,7 @@ import type { Opener } from './entryKey';
 import { Asked, waysInto } from './entryWays';
 import { keptUnderAnother } from './historyPin';
 import { cooldownMs } from './pinAttempts';
-import { NOT_ITS_KEY, WRONG_KEY } from './pinGate';
+import { NOT_ITS_KEY, WRONG_KEY, Ways } from './pinGate';
 import { askEntryPin } from './pinPrompt';
 
 /**
@@ -17,6 +17,7 @@ import { askEntryPin } from './pinPrompt';
  */
 
 const PROMPT = 'Enter this entry’s PIN to remove its protection.';
+const MIXED_PROMPT = `Part of this entry was saved without the fingerprint, so only the PIN opens all of it. ${PROMPT}`;
 
 /** The PIN typed, or the key an authenticator released (the caller's to forget) — or nothing, and why has been said. */
 export async function askedForRemoval(asked: Asked): Promise<Opener | undefined> {
@@ -26,13 +27,17 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
     what: `Touch the reader to remove the PIN protection from "${entryName}".`,
     beforeTouch: () => aboutKeptVersions(asked),
   };
-  const { choose } = await waysInto(asked, words, askEntryPin);
-  const given = await (choose ?? askEntryPin)(PROMPT, entryName);
+  const ways = await waysInto(asked, words, askEntryPin);
+  const given = await askedBy(ways, entryName);
   if (given === NOT_ITS_KEY) {
     void vscode.window.showWarningMessage(WRONG_KEY);
     return undefined;
   }
   return given === '' ? undefined : given;
+}
+
+function askedBy({ choose, why }: Ways, entryName: string): ReturnType<NonNullable<Ways['choose']>> {
+  return (choose ?? askEntryPin)(why === undefined ? PROMPT : MIXED_PROMPT, entryName);
 }
 
 const TYPE_THE_PIN = 'Type the PIN Too';
@@ -61,6 +66,6 @@ async function outOfReach({ storage, accountId, entityId }: Asked): Promise<numb
 }
 
 function keptQuestion(name: string, count: number): string {
-  const [values, them] = count === 1 ? ['1 value', 'it'] : [`${count} values`, 'them'];
-  return `The previous versions of "${name}" hold ${values} from before the fingerprint or security key was added. A touch cannot open ${them}, only the PIN can.`;
+  const [values, them] = count === 1 ? ['1 value', 'it was'] : [`${count} values`, 'they were'];
+  return `The previous versions of "${name}" hold ${values} that the fingerprint or security key does not open. Only the PIN ${them} saved under does.`;
 }

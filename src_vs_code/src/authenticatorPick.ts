@@ -47,7 +47,7 @@ export async function withOneToAdd<T>(adding: AddingTo, use: (released: Released
   const known = await working('Looking for the fingerprints and security keys you use…', () => authenticatorsInUse(adding.storage, adding.accountId));
   try {
     const got = await answeredOrStopped(adding, known);
-    return got === undefined ? undefined : await handedOver(got, use);
+    return got === undefined ? undefined : await handedOver(adding, got, use);
   } catch (error) {
     if (!(error instanceof Interrupted)) {
       throw error;
@@ -67,12 +67,16 @@ async function answeredOrStopped(adding: AddingTo, known: readonly Authenticator
 }
 
 async function picked(adding: AddingTo, known: readonly AuthenticatorItem[], said: string | undefined): Promise<Got> {
+  refuseAfterLock(adding);
   const row = await vscode.window.showQuickPick(rowsFor(adding, known), { title: adding.title, placeHolder: said, ignoreFocusOut: true });
   return row === undefined ? undefined : row.run();
 }
 
-function handedOver<T>({ result, as }: Answered, use: (released: Released) => Promise<T>): Promise<T> {
-  return withReleased(result, ({ credentialId, secret }) => use({ ...as, credentialId, rpId: CURRENT_RP_ID, prfSecret: secret }));
+function handedOver<T>(adding: AddingTo, { result, as }: Answered, use: (released: Released) => Promise<T>): Promise<T> {
+  return withReleased(result, async ({ credentialId, secret }) => {
+    refuseAfterLock(adding); // here, so that the secret is zeroed on that way out too
+    return use({ ...as, credentialId, rpId: CURRENT_RP_ID, prfSecret: secret });
+  });
 }
 
 type Called = Pick<Released, 'label' | 'attachment'>;
@@ -102,9 +106,9 @@ function rowsFor(adding: AddingTo, known: readonly AuthenticatorItem[]): readonl
   const keys = keyItems(known).map((item): Row => ({
     label: securityKeyName(item.label),
     detail: 'You use it on other entries already.',
-    run: () => again(adding, 'cross-platform', [item.id], { label: item.label }, () => newKey(adding, known, item.label)),
+    run: () => again(adding, 'cross-platform', [item.id], { label: item.label }, () => newKey(adding, item.label)),
   }));
-  const another: Row = { label: 'Another security key…', detail: 'Registers a new one. Two touches the first time.', run: () => newKey(adding, known, undefined) };
+  const another: Row = { label: 'Another security key…', detail: 'Registers a new one. Two touches the first time.', run: () => newKey(adding, undefined) };
   return [...(helloWorksHere() ? [hello] : []), ...keys, another];
 }
 
@@ -171,7 +175,7 @@ async function remembered(got: Answered, note: (credentialId: string) => Promise
 
 /** Windows Hello, registered. When Windows has one of the known credentials already, that one is asked, once, and remembered as this computer's. */
 async function newHello(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Got> {
-  const made = await answered(adding, () => registerForEntries(ceremonyOf(adding, PLATFORM), excluded(adding, known)), HELLO);
+  const made = await answered(adding, () => registerNew(adding, PLATFORM), HELLO);
   if ('result' in made) {
     return remembered(made, (id) => helloRegistered(adding.accountId, id));
   }
@@ -184,20 +188,22 @@ async function knownHello(adding: AddingTo, known: readonly AuthenticatorItem[])
   return 'failed' in got ? { said: describeError(got.failed) } : remembered(got, (id) => helloAnswered(adding.accountId, id));
 }
 
-async function newKey(adding: AddingTo, known: readonly AuthenticatorItem[], name: string | undefined): Promise<Got> {
+async function newKey(adding: AddingTo, name: string | undefined): Promise<Got> {
   const label = name ?? (await askedName());
-  return label === undefined ? undefined : registeredKey(adding, known, label);
+  return label === undefined ? undefined : registeredKey(adding, label);
 }
 
-async function registeredKey(adding: AddingTo, known: readonly AuthenticatorItem[], label: string): Promise<Got> {
-  const made = await answered(adding, () => registerForEntries(ceremonyOf(adding, 'cross-platform'), excluded(adding, known)), { label });
+async function registeredKey(adding: AddingTo, label: string): Promise<Got> {
+  const made = await answered(adding, () => registerNew(adding, 'cross-platform'), { label });
   return 'result' in made ? made : { said: made.failed instanceof AlreadyRegistered ? USED_ALREADY : describeError(made.failed) };
 }
 
 const USED_ALREADY = 'This security key is in use for your entries already. Choose it by its name.';
 
-function excluded(adding: AddingTo, known: readonly AuthenticatorItem[]): readonly string[] {
-  return [...new Set([...known.map(({ id }) => id), ...helloCredentialsHere(adding.accountId)])];
+/** Register, with every known credential excluded — read now, not when the list was drawn: another window may have added one since. */
+async function registerNew(adding: AddingTo, kind: AuthenticatorKind): Promise<PrfResult> {
+  const inUse = (await authenticatorsInUse(adding.storage, adding.accountId)).map(({ id }) => id);
+  return registerForEntries(ceremonyOf(adding, kind), [...new Set([...inUse, ...helloCredentialsHere(adding.accountId)])]);
 }
 
 async function askedName(): Promise<string | undefined> {

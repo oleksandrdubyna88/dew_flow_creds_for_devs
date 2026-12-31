@@ -82,6 +82,8 @@ interface Person {
   readonly types: (string | undefined)[];
   /** The start of the row pressed in each list, in order; a list with nothing queued is dismissed. */
   readonly picks: string[];
+  /** Runs while a list is open. */
+  readonly during: { list: () => void };
 }
 
 const PLATFORM = process.platform;
@@ -93,10 +95,12 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
   const types: (string | undefined)[] = [];
   const picks: string[] = [];
   const lists: Shown[] = [];
+  const during = { list: (): void => undefined };
   const vscode = clickVscode(types, s);
   Object.assign(vscode.window as object, {
     showQuickPick: (rows: { label: string }[], options: { title: string; placeHolder?: string }) => {
       lists.push({ title: options.title, rows: rows.map(({ label }) => label), said: options.placeHolder });
+      during.list();
       const wanted = picks.shift();
       return Promise.resolve(wanted === undefined ? undefined : (rows.find(({ label }) => label.startsWith(wanted)) ?? assert.fail(`no row ${wanted} in ${JSON.stringify(rows)}`)));
     },
@@ -113,7 +117,7 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
   const memory = new Map<string, unknown>([[`credSshManager.helloCredentials.${ACCOUNT}`, own]]);
   Object.defineProperty(process, 'platform', { value: platform, configurable: true });
   w.hello.useHelloCredentials({ get: (key: string) => memory.get(key), update: (key: string, value: unknown) => Promise.resolve(void memory.set(key, value)) } as never);
-  return { w, s, lists, types, picks };
+  return { w, s, lists, types, picks, during };
 }
 
 const nodeOf = ({ w }: Person, id = ENTRY): TreeNode => w.storage.getNode(ACCOUNT, id) ?? assert.fail(`no ${id}`);
@@ -251,6 +255,18 @@ test('a second entry gets the authenticator that is in use already; a new one is
   assert.equal(browser.holds.length, 2, 'a credential was replaced');
 });
 
+test('a vault locked while a list is open starts no browser step, at the door and in the Add command', async () => {
+  const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }]);
+  const p = personAt(disk(await entryWith([BLUE])), browser);
+  p.during.list = () => p.w.session.forgetAllPins();
+  p.picks.push('Security key', 'Security key');
+  await open(p);
+  p.types.push(PIN);
+  await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
+  assert.deepEqual([p.lists.length, browser.pages.length], [2, 0]);
+  assert.match(p.s.warnings.join(), /locked/);
+});
+
 test('a known key that does not answer is never registered again by itself', async () => {
   const on = disk(await entryWith([BLUE]));
   const browser = new Browser();
@@ -354,7 +370,7 @@ test('the protection comes off with a touch; a kept version from before the key 
 
   const byTouch = await run(['Security key'], ['Leave Them Sealed'], []);
   assert.deepEqual([await plain(byTouch.on), byTouch.p.s.boxes], [[true, false], 0]);
-  assert.match(byTouch.p.s.modals[0], /hold 1 value from before the fingerprint or security key was added/);
+  assert.match(byTouch.p.s.modals[0], /hold 1 value that the fingerprint or security key does not open\. Only the PIN it was saved under does\./);
   assert.match(byTouch.p.s.infos.join(), /sealed under the PIN it was saved with/);
 
   const byPin = await run(['Security key'], ['Type the PIN Too'], [PIN]);

@@ -219,16 +219,19 @@ function count(one: Exclude<One, 'stopped'>, counts: { added: number; there: num
 
 /** One entry — its failure kept, not thrown: the others still deserve theirs. */
 async function addedTo(typed: TypedPin, released: Released, deps: PinCommandDeps, notes: string[]): Promise<One> {
-  if (await hasIt(typed, released, deps)) {
-    return 'there';
+  const outcome = await addedOrThere(typed, released, deps).catch((): HeaderChange => ({ kind: 'refused', reason: `"${typed.at.entryName}" could not be changed: run the command again for it.` }));
+  if (outcome === 'there') {
+    return outcome;
   }
-  const failed: HeaderChange = { kind: 'refused', reason: `"${typed.at.entryName}" could not be changed: run the command again for it.` };
-  const outcome = await addAuthenticator(deps.storage, typed, released).catch(() => failed);
   if (outcome.kind === 'done') {
     notes.push(...outcome.dropped.map((one) => `"${typed.at.entryName}" no longer opens with "${plainName(one)}": add that again.`));
     return 'added';
   }
   return outcome.kind === 'interrupted' ? 'stopped' : { not: outcome.reason };
+}
+
+async function addedOrThere(typed: TypedPin, released: Released, deps: PinCommandDeps): Promise<HeaderChange | 'there'> {
+  return (await hasIt(typed, released, deps)) ? 'there' : addAuthenticator(deps.storage, typed, released);
 }
 
 async function hasIt({ at }: TypedPin, released: Released, deps: PinCommandDeps): Promise<boolean> {
