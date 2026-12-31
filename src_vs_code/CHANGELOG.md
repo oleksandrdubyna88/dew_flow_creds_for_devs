@@ -4,6 +4,16 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — a sync looks again before it replaces the vault, so it does not undo what you saved meanwhile (#578)
+
+A sync read your vault, combined it with the copy from the other computers, and then replaced everything with the result. If you saved,
+added or deleted something in between, in this window or another one, and the other copy brought a change too, your change was undone
+and nothing was said. Now the sync looks again right before it replaces anything, and starts again when something changed. If the vault
+keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
+save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
+
 ## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
 
 ### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
