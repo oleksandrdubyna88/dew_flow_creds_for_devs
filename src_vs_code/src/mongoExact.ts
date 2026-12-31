@@ -1,4 +1,5 @@
 import { deserialize, type Document, EJSON, serialize } from 'bson';
+import { WIRE_FORM } from './mongoWire';
 
 /**
  * Whether the text of a MongoDB command says exactly what is sent (issue #519, step 2). The person allows the text they read, and `bson` rounds, cuts, drops or replaces some values
@@ -32,8 +33,10 @@ function placed(sign: string, whole: string, part: string, power: number): strin
   return end === 0 ? '0' : `${sign}${digits.slice(0, end).replace(/^0+/, '')}e${power - part.length + digits.length - end}`;
 }
 
+/** Above it no 64-bit number can be meant, and a number is written as any other double. */
+const WHOLE = 2 ** 64;
 /** A whole number with all its digits: `String` prints 1000000000000000100 for a value that is …128. */
-const printed = (value: number): string => (Number.isInteger(value) ? BigInt(value).toString() : String(value));
+const printed = (value: number): string => (Number.isInteger(value) && Math.abs(value) < WHOLE ? BigInt(value).toString() : String(value));
 
 /** The first number that JSON's own reader rounds. */
 function roundedNumber(text: string): string | undefined {
@@ -106,27 +109,36 @@ function difference(read: unknown, sent: unknown): Difference | undefined {
   if (!isObject(read)) {
     return unless(typeof read === 'number' ? sameNumber(read, sent) : read === sent, read, sent);
   }
-  const [name] = Object.keys(read);
-  const same = TYPED.get(name);
-  return same === undefined ? differenceOfPlain(read, sent) : unless(same(only(read, name), sent), read, sent);
+  return Array.isArray(read) ? differenceInList(read, sent) : differenceInDocument(read, Object.keys(read), sent);
+}
+
+function differenceInList(read: readonly unknown[], sent: unknown): Difference | undefined {
+  return Array.isArray(sent) && sent.length === read.length ? firstDifference(read.keys(), read, sent) : { read, sent };
+}
+
+function differenceInDocument(read: Document, names: readonly string[], sent: unknown): Difference | undefined {
+  const same = names.length === 1 ? TYPED.get(names[0]) : undefined;
+  return same === undefined ? differenceOfPlain(read, names, sent) : unless(same(read[names[0]], sent), read, sent);
 }
 
 /** The operator `$regex` and its `$options` are sent as one regular expression, which asks the same. */
-function differenceOfPlain(read: Document, sent: unknown): Difference | undefined {
-  const { $regex, $options = '', ...others } = read;
-  return Object.keys(others).length === 0 && sameRegex($regex, $options, sent) ? undefined : differenceInside(read, sent);
+const isRegex = (read: Document, names: readonly string[], sent: unknown): boolean =>
+  '$regex' in read && names.every((name) => name === '$regex' || name === '$options') && sameRegex(read.$regex, read.$options ?? '', sent);
+
+function differenceOfPlain(read: Document, names: readonly string[], sent: unknown): Difference | undefined {
+  return isRegex(read, names, sent) ? undefined : differenceOfNames(names, sent) ?? firstDifference(names, read, sent as Document);
 }
 
-/** Inside `$timestamp` and `$minKey` a number stands as it is. */
-const sameNumber = (read: number, sent: unknown): boolean => read === sent || NUMBER_TYPES.some((name) => sameDigits(printed(read), only(sent, name)));
-
-function differenceInside(read: Document, sent: unknown): Difference | undefined {
-  return isObject(sent) && sameNames(read, sent) ? firstDifference(read, sent) : { read, sent };
+/** The order counts too: a sort and an embedded document depend on it. */
+function differenceOfNames(names: readonly string[], sent: unknown): Difference | undefined {
+  const others = isObject(sent) ? Object.keys(sent) : [];
+  const at = Array.from({ length: Math.max(names.length, others.length) }).findIndex((_, place) => names[place] !== others[place]);
+  return at === -1 && isObject(sent) ? undefined : { read: names[at], sent: others[at] };
 }
 
-function firstDifference(read: Document, sent: Document): Difference | undefined {
-  for (const name in read) {
-    const found = difference(read[name], sent[name]);
+function firstDifference(places: Iterable<string | number>, read: Document, sent: Document): Difference | undefined {
+  for (const place of places) {
+    const found = difference(read[place], sent[place]);
     if (found !== undefined) {
       return found;
     }
@@ -134,24 +146,22 @@ function firstDifference(read: Document, sent: Document): Difference | undefined
   return undefined;
 }
 
-/** The order counts too: a sort and an embedded document depend on it. */
-function sameNames(read: Document, sent: Document): boolean {
-  if (Array.isArray(read)) {
-    return Array.isArray(sent) && sent.length === read.length;
-  }
-  const names = Object.keys(sent);
-  return Object.keys(read).length === names.length && Object.keys(read).every((name, at) => name === names[at]);
-}
+/** Inside `$timestamp` and `$minKey` a number stands as it is. */
+const sameNumber = (read: number, sent: unknown): boolean => read === sent || NUMBER_TYPES.some((name) => sameDigits(printed(read), only(sent, name)));
 
-/** By the options of `mongoWire.ts`. */
-const asSent = (command: Document): unknown => JSON.parse(EJSON.stringify(deserialize(serialize(command, { ignoreUndefined: true }), { promoteValues: false, bsonRegExp: true }), { relaxed: false }));
-const shown = (value: unknown): string => String(JSON.stringify(value)).slice(0, 100);
+const asSent = (command: Document): unknown => EJSON.serialize(deserialize(serialize(command, WIRE_FORM), { promoteValues: false, bsonRegExp: true }), { relaxed: false });
+
+const SHOWN = 100;
+function shown(value: unknown): string {
+  const text = JSON.stringify(value) ?? 'nothing';
+  return text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text;
+}
 
 /** The sentence for the agent, or `undefined` when the text says what is sent. `read` is `text` as JSON alone reads it, `command` as `bson` does. */
 export function inexact(text: string, read: unknown, command: Document): string | undefined {
   const rounded = roundedNumber(text);
   if (rounded !== undefined) {
-    return `${shown(rounded)} would be rounded on the way. Write it as {"$numberLong": "…"}, {"$numberDouble": "…"} or {"$numberDecimal": "…"}.`;
+    return `${shown(rounded)} would be rounded on the way. Write it as {"$numberLong": "…"} or {"$numberDecimal": "…"}.`;
   }
   const found = difference(read, asSent(command));
   return found === undefined ? undefined : `${shown(found.read)} would be sent as ${shown(found.sent)}. Write exactly what is meant.`;

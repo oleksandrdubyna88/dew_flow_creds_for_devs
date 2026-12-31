@@ -12,10 +12,13 @@ const OLDEST_WIRE = 6;
 /** All of one reply. An agent is shown 256 KB of it at most. */
 export const MAX_REPLY = 4 * 1024 * 1024;
 
+/** How a command is written; `mongoExact.ts` compares the same form with the text of the command. */
+export const WIRE_FORM = { ignoreUndefined: true };
+
 export type Ask = (command: Document) => Promise<Document>;
 
 function message(id: number, command: Document): Buffer {
-  const body = serialize(command, { ignoreUndefined: true });
+  const body = serialize(command, WIRE_FORM);
   const head = Buffer.alloc(BEFORE_BODY);
   head.writeInt32LE(BEFORE_BODY + body.length, 0);
   head.writeInt32LE(id, 4);

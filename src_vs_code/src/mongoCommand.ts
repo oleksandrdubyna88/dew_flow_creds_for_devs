@@ -31,6 +31,7 @@ const SCRIPT = /^\$(?:where|function|accumulator|_.*)$/s;
 /** Fields of the connection's own business: which database, whose session, which transaction. */
 const NOT_THE_AGENTS: ReadonlySet<string> = new Set(['lsid', 'txnNumber', 'startTransaction', 'autocommit', 'apiVersion', 'apiStrict', 'apiDeprecationErrors']);
 const MAX_NESTING = 100;
+const TOO_DEEP = 'This command is nested too deeply.';
 
 /** Ends the check with the sentence the agent reads. */
 class NotAllowed extends Error {}
@@ -50,7 +51,7 @@ const quoted = (word: string): string => JSON.stringify(word.slice(0, 60));
 
 /** Every name in the document, at any depth: no script, and no nesting that could not be read back. */
 function insistNoScript(value: unknown, depth = 0): void {
-  insistThat(depth <= MAX_NESTING, 'This command is nested too deeply.');
+  insistThat(depth <= MAX_NESTING, TOO_DEEP);
   insistThat(!(value instanceof Code), 'JavaScript cannot be sent to a MongoDB through a Remote Bridge.');
   for (const [key, inner] of partsOf(value)) {
     insistKey(key);
@@ -190,8 +191,17 @@ function insistExplained(inner: unknown): void {
 }
 
 const STRINGS = /"(?:[^"\\]|\\.)*"(\s*:)?/g;
-/** Every field name in the order in which it is sent. */
-const namesIn = (value: unknown): readonly string[] => partsOf(value).flatMap(([name, inner]) => (Array.isArray(value) ? namesIn(inner) : [name, ...namesIn(inner)]));
+/** Every field name, in the order in which it is sent. */
+function addNames(value: unknown, names: string[], depth = 0): readonly string[] {
+  insistThat(depth <= MAX_NESTING, TOO_DEEP);
+  for (const [name, inner] of partsOf(value)) {
+    if (!Array.isArray(value)) {
+      names.push(name);
+    }
+    addNames(inner, names, depth + 1);
+  }
+  return names;
+}
 
 /**
  * The person allows the text they read, so it must say what runs: JSON takes the last of two fields with one name and puts names that are numbers first, and a letter can be
@@ -200,9 +210,9 @@ const namesIn = (value: unknown): readonly string[] => partsOf(value).flatMap(([
 function insistPlainText(query: string, value: unknown): void {
   const strings = [...query.matchAll(STRINGS)];
   const written = strings.filter(([, colon]) => colon !== undefined).map(([text]) => String(JSON.parse(text.replace(/\s*:$/, ''))));
-  const names = namesIn(value);
+  const names = addNames(value, []);
   insistThat(written.length === names.length, 'A field stands twice in this command. Write each field once.');
-  insistThat(written.every((name, at) => name === names[at]), 'Fields whose names are whole numbers would be sent before the others and in their own order. Write them so.');
+  insistThat(written.every((name, at) => name === names[at]), 'JSON puts fields whose names are numbers (0, 1, 2…) first, in ascending order. Write them so.');
   insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
 }
 
