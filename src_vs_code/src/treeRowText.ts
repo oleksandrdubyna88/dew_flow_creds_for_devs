@@ -7,6 +7,7 @@ import { normalizeTags } from './sshOptions';
 import { EntityMetadata, FolderType, TreeNode } from './types';
 import { canConnectSsh } from './entityKind';
 import { plainLogin } from './entryLogin';
+import { dbEngineOf } from './dbEngine';
 import { hostIsAField } from './agentKindFields';
 import { canStartVpn } from './vpnLauncher';
 
@@ -39,7 +40,7 @@ export function tagLabel(node: TreeNode): string {
 export function baseTarget(node: TreeNode): string {
   const d = node.details;
   if (d?.isDb && !d.host) {
-    return d.dbType ?? 'db';
+    return dbEngineOf(d) ?? 'db';
   }
   if (d?.isVpn && !d.host) {
     return d.vpnType ?? 'vpn';

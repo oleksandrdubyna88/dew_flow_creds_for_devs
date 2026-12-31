@@ -5,8 +5,9 @@ import { BackupError } from './cryptoUtils';
 import { StorageManager } from './storageManager';
 import { UnlockOffer, reportLockedVaults } from './lockedVaultPrompt';
 import { sharesFromEnvelope } from './shareFormat';
-import { emptySnapshot, mergeProfiles, ProfileSnapshot } from './syncMerge';
-import { keepProtectionLosers, tellProtectionLosers } from './syncProtectionNotice';
+import { emptySnapshot, ProfileSnapshot } from './syncMerge';
+import { tellProtectionLosers } from './syncProtectionNotice';
+import { settleAccount } from './syncSettle';
 import { ConvergedMark, isIdleCycle, markAfterCycle } from './syncIdle';
 import { CycleResult, PushLog, PushNotes, PushTrigger, SyncClock, cycleSummary, notePush, systemClock } from './syncSummary';
 import {
@@ -554,41 +555,24 @@ export class SyncManager implements vscode.Disposable {
     // an unreadable file with local-only data.
     const migrateV1 = raw !== undefined && key.version === 1;
 
-    // The token is read BEFORE the snapshot, on purpose: a write that lands while the snapshot
-    // is being read leaves a mark with the older token, and the next cycle sees the difference.
-    // Read after, the same write could be marked as synced without ever having been merged.
-    const token = this.storage.changeToken(account.accountId);
-    if (!migrateV1 && isIdleCycle(this.converged.get(account.accountId), token, rawHash)) {
+    if (!migrateV1 && isIdleCycle(this.converged.get(account.accountId), this.storage.changeToken(account.accountId), rawHash)) {
       // Nothing moved on either side since the cycle that last found them identical: the
       // snapshot would cost seven keychain reads per entity to rebuild what that cycle proved.
       return { applied: false, pushed: false };
     }
 
-    const local = await this.storage.getSnapshot(account.accountId);
-
-    // FAIL CLOSED when the local tree could not be read.
-    //
-    // A sealed metadata slot that will not open yields an EMPTY node list while the tombstone
-    // and horizon slots — which are not sealed — survive intact. Merging that is not a no-op:
-    // the phantom-rollback guard drops every remote node as "already deleted and collected"
-    // (syncMerge: no local node, no local tombstone, covered by the local horizon), so the
-    // merge result is empty, `remoteChanged` is true, and the next line would push the emptied
-    // vault over the good one — then the pushed horizon would empty every other machine on its
-    // own next cycle. A keychain reset would destroy the vault everywhere.
-    //
-    // So an unreadable local tree stops the cycle before the merge. The remote is left exactly
-    // as it is, which is also the copy the data can be restored from.
-    if (this.storage.metadataFault !== undefined) {
+    const settled = await settleAccount(this.storage, account.accountId, remote);
+    if (settled.kind === 'unreadable') {
       this.warnMetadataFault(account, interactive); // a manual run shows the cause again, like `warnOnce`
       return { applied: false, pushed: false, stopped: true };
     }
-
-    const { merged, localChanged, remoteChanged } = mergeProfiles(local, remote, Date.now());
-    // A protection conflict's losing local copy is recorded BEFORE the merge replaces it (§5.9).
-    const losers = await keepProtectionLosers(this.storage, account.accountId, local, remote, merged);
-    if (localChanged) {
-      await this.storage.applySnapshot(account.accountId, merged);
+    if (settled.kind === 'removed') {
+      return { applied: false, pushed: false, stopped: true };
     }
+    if (settled.kind === 'busy') {
+      return this.leaveForNext(account, interactive);
+    }
+    const { merged, localChanged, remoteChanged, losers } = settled;
     tellProtectionLosers(this.storage, account.accountId, losers);
     // Corporate escrow rides the ordinary write: enrolling is a wrap change, and a wrap change
     // is a reason to write even when nothing else moved.
@@ -613,7 +597,7 @@ export class SyncManager implements vscode.Disposable {
       // re-decrypts once and re-caches — the idle-cycle case is what this optimizes.
       this.decryptedByHash.delete(account.accountId);
     }
-    const mark = markAfterCycle(localChanged, willWrite, token, rawHash);
+    const mark = markAfterCycle(localChanged, willWrite, settled.token, rawHash);
     if (mark === undefined) {
       this.converged.delete(account.accountId);
     } else {
@@ -754,6 +738,15 @@ export class SyncManager implements vscode.Disposable {
         `${this.storage.metadataFault ?? ''} Nothing was written to the sync location — the copy there is intact ` +
         'and is what this machine will restore from once it can be read again.',
     );
+  }
+
+  /** The account moved under every attempt (#578): quiet in the background, and a person who asked is not told "Already in sync". */
+  private leaveForNext(account: StoredAccount, interactive: boolean): CycleResult {
+    if (interactive) {
+      throw new Error('the vault was being changed while it was synced. Nothing was replaced; run the sync again.');
+    }
+    this.log?.info('sync', `${account.email} was being changed while it was synced; the next cycle does it`);
+    return { applied: false, pushed: false, stopped: true };
   }
 
   /** Note that this vault is locked; the cycle reports all of them in ONE message at its end (three popups stacked and hid each other's buttons). `always`: a manual run reports it again. */

@@ -75,6 +75,7 @@ test('the run is handed the address the dialog named, not the one the entry has 
   const action: UseAction = {
     ...(qw.action as UseAction),
     bridgedTarget: () => Promise.resolve(addresses.shift()),
+    namesTarget: () => true,
     run: (ctx) => {
       handed = ctx.address;
       return Promise.resolve({ status: 200, body: {} });

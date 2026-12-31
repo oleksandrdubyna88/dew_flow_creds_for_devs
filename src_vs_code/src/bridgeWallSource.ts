@@ -1,10 +1,11 @@
+import { type DbEngine, dbEngineOf } from './dbEngine';
 import { AGENT_FORWARD_REFUSED, BRIDGE_USE_REFUSED, type BridgeWallSource } from './bridgeScope';
 import { type DbPlatform, type DbProfileRow, bridgedDbPair } from './bridgedDbProfile';
 import type { Refusal } from './brokerRequests';
 import { accountOnlyVault } from './mcpAccountVault';
 import { type McpVaultSource, visibleConfigDetails, visibleMcpEntries } from './mcpEntries';
 import { referenceTextsOf } from './runPlan';
-import type { DbType, EntityMetadata } from './types';
+import type { EntityMetadata } from './types';
 
 /**
  * Everything of a {@link BridgeWallSource} that comes from the vault, over one {@link McpVaultSource} (Amendment 2, B.6).
@@ -42,7 +43,7 @@ export interface DbGate {
 }
 
 /** The database type of a database entry, or nothing for an entry of another kind and a database entry with no type. */
-const dbTypeOf = (details: EntityMetadata | undefined): DbType | undefined => (details?.kind === 'db' ? details.dbType : undefined);
+const dbTypeOf = (details: EntityMetadata | undefined): DbEngine | undefined => (details?.kind === 'db' ? dbEngineOf(details) : undefined);
 
 /**
  * A database entry whose client has no served row on this system is refused before the dialog: the code `not_supported` and the generic sentence for the agent, DR1 as the journal's detail.

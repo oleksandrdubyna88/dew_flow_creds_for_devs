@@ -1,6 +1,6 @@
 import { bridgedDbConnection } from './bridgedDbProfile';
 import { DB_DEFAULT_PORTS, type DbAddress } from './bridgedDbRoad';
-import type { DbType } from './types';
+import type { DbEngine } from './dbEngine';
 
 /**
  * The address a bridged query of a stored connection goes to. One function for the consent dialog and for the road, so the address a person
@@ -8,7 +8,7 @@ import type { DbType } from './types';
  */
 
 /** The host and the port, the type's default port filled in; `undefined` when the profile cannot build the connection. Nothing else of the connection leaves here. */
-export function bridgedDbAddress(dbType: DbType, stored: string, entityName: string): DbAddress | undefined {
+export function bridgedDbAddress(dbType: DbEngine, stored: string, entityName: string): DbAddress | undefined {
   const connection = bridgedDbConnection(dbType, stored, entityName, 'container');
   return connection.ok ? withPort(connection.host, connection.port ?? DB_DEFAULT_PORTS[dbType]) : undefined;
 }

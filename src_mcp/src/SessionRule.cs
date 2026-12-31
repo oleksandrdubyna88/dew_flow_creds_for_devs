@@ -31,7 +31,7 @@ internal static class SessionRule
 
     internal const string StartNeedsSession = "start needs session.";
     internal const string StartAttachOnly = "start cannot be used with sessionMode \"attach-only\": a reconnect never starts anything.";
-    internal const string StartBadShape = "start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved and greet only.";
+    internal const string StartBadShape = "start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved, greet and stayOpen only.";
     internal const string StartBadName = "start.name must be 1 to 64 characters: letters, digits, \"_\" and \"-\", and it must not start with \"-\".";
     internal const string StartBadSessionId = "start.sessionId must be a session id: 8-4-4-4-12 hexadecimal digits.";
     internal const string StartBadResumeIfSaved = "start.resumeIfSaved must be true or false.";
@@ -39,12 +39,17 @@ internal static class SessionRule
     internal const string StartBothIds = "start takes resume or sessionId, not both.";
     internal const string StartBadGreet = "start.greet must be true or false.";
     internal const string StartGreetNeedsId = "start.greet needs start.sessionId.";
+    internal const string StartBadStayOpen = "start.stayOpen must be true or false.";
+    internal const string StartStayOpenNeedsResume = "start.stayOpen needs start.resume.";
 
     /// <summary>What a window of 1.28.0 answers to a field of <c>start</c> it does not know, as it shipped.</summary>
     private const string ShippedShape = "start must be an object with the fields program, resume and folder only.";
 
     /// <summary>What a window of 1.29.0 answers to <c>greet</c>, as it shipped: its shape sentence, given in <c>validate</c> before any dialog.</summary>
     private const string ShapeBeforeGreet = "start must be an object with the fields program, resume, folder, name, sessionId and resumeIfSaved only.";
+
+    /// <summary>What a window from 1.30.0 on that is older than <c>stayOpen</c> answers to it, as it shipped.</summary>
+    private const string ShapeBeforeStayOpen = "start must be an object with the fields program, resume, folder, name, sessionId, resumeIfSaved and greet only.";
 
     internal const string OldWindowFieldsError =
         "Nothing was opened: that window's CredsForDevs is older than the start fields name, sessionId and resumeIfSaved.";
@@ -79,16 +84,18 @@ internal static class SessionRule
 
     private const string GreetKey = "greet";
 
+    private const string StayOpenKey = "stayOpen";
+
     internal const string ClaudeProgram = "claude";
 
-    /// <summary>The fields only a window newer than 1.28.0 knows (<c>greet</c>, newer still, is known only after 1.29.0).</summary>
+    /// <summary>The fields only a window newer than 1.28.0 knows (<c>greet</c> and <c>stayOpen</c> are newer still).</summary>
     private static readonly string[] NewKeys = [NameKey, SessionIdKey, ResumeIfSavedKey];
 
     /// <summary>The fields of <c>start</c>, in the order of the window's own list and of the tool's schema, which is built from this list.</summary>
-    internal static readonly string[] Keys = [ProgramKey, ResumeKey, FolderKey, .. NewKeys, GreetKey];
+    internal static readonly string[] Keys = [ProgramKey, ResumeKey, FolderKey, .. NewKeys, GreetKey, StayOpenKey];
 
     /// <summary>The flags of <c>start</c>, in the order they are judged, with the sentence of each.</summary>
-    private static readonly (string Key, string Sentence)[] FlagRules = [(ResumeIfSavedKey, StartBadResumeIfSaved), (GreetKey, StartBadGreet)];
+    private static readonly (string Key, string Sentence)[] FlagRules = [(ResumeIfSavedKey, StartBadResumeIfSaved), (GreetKey, StartBadGreet), (StayOpenKey, StartBadStayOpen)];
 
     /// <summary>The optional text fields with their test and sentence, in the order they are judged.</summary>
     private static readonly (string Key, Func<string?, bool> Passes, string Sentence)[] TextRules =
@@ -168,12 +175,16 @@ internal static class SessionRule
             return StartResumeIfSavedNeedsId;
         }
 
-        return GreetRefusal(fields) ?? (fields.ContainsKey(ResumeKey) && fields.ContainsKey(SessionIdKey) ? StartBothIds : null);
+        return GreetRefusal(fields) ?? StayOpenRefusal(fields) ?? (fields.ContainsKey(ResumeKey) && fields.ContainsKey(SessionIdKey) ? StartBothIds : null);
     }
 
     /// <summary><c>greet</c> gives a NEW conversation its first message, so it needs the id of one: never with <c>resume</c> alone or with no id.</summary>
     private static string? GreetRefusal(JsonObject fields) =>
         FlagOf(fields, GreetKey) is true && !fields.ContainsKey(SessionIdKey) ? StartGreetNeedsId : null;
+
+    /// <summary><c>stayOpen</c> is about a known conversation, so it needs <c>resume</c>: a call with it can never start a new one.</summary>
+    private static string? StayOpenRefusal(JsonObject fields) =>
+        FlagOf(fields, StayOpenKey) is true && !fields.ContainsKey(ResumeKey) ? StartStayOpenNeedsResume : null;
 
     /// <summary>The flag of a field, or null when it is missing, null, or not a boolean.</summary>
     private static bool? FlagOf(JsonObject fields, string key) =>
@@ -194,7 +205,7 @@ internal static class SessionRule
 
     /// <summary>
     /// The start as it goes on the wire and as the window must echo it: the program, the ids in lower case, the other fields as sent, each
-    /// only when it was sent, and <c>resumeIfSaved</c> and <c>greet</c> only when they are true. Call only after <see cref="Refusal"/> passed.
+    /// only when it was sent, and the flags only when they are true. Call only after <see cref="Refusal"/> passed.
     /// </summary>
     internal static JsonObject? Normalised(JsonNode? start)
     {
@@ -220,24 +231,41 @@ internal static class SessionRule
         return wire;
     }
 
-    /// <summary>
-    /// Whether a refusal is the one of a 1.29.0 window to a call that sent <c>greet</c>: that window knows every other field, and refuses an
-    /// unknown one by its own shape sentence in <c>validate</c>, before any dialog, key or terminal. Only then may the call be posted again
-    /// without <c>greet</c>.
-    /// </summary>
-    internal static bool IsOlderThanGreet(string? message, JsonNode? start) =>
-        message == ShapeBeforeGreet && start is JsonObject fields && FlagOf(fields, GreetKey) is true;
-
     internal const string GreetSkippedKey = "greetSkipped";
 
     internal const string GreetSkipped =
         "That window's CredsForDevs is older than greet, so the call was sent again without it and Claude Code got no first message. If this started a NEW, empty conversation that the person wants to resume later, Claude Code saves it only once they send a message in it; a resumed conversation or an already running session needs nothing. Ask the person to update the CredsForDevs extension.";
 
+    internal const string StayOpenSkippedKey = "stayOpenSkipped";
+
+    internal const string StayOpenSkipped =
+        "That window's CredsForDevs is older than stayOpen, so the call was sent again without it. Claude Code still only resumes that conversation and never starts a new one, but when it cannot, the tab closes at once and its message is not seen. Updating the CredsForDevs extension adds stayOpen.";
+
     /// <summary>
-    /// A successful answer of a call that was posted again without <c>greet</c>, with <see cref="GreetSkippedKey"/> added, so a client is told
-    /// the greeting it asked for was not sent; a refusal, or a body that is not an object, as it came.
+    /// The flags a window can be too old for, each with the shape sentences of the released windows that do not know it. Such a window refuses the
+    /// call in <c>validate</c>, before any dialog, key or terminal, so only then may the call be posted again without the flag. Neither second call
+    /// starts another conversation than the first would: without <c>greet</c> only a message is missing, and <c>stayOpen</c> stands with
+    /// <c>resume</c>, which never starts a new one.
     /// </summary>
-    internal static string WithGreetSkipped(string answer)
+    private static readonly (string Flag, string[] Shapes, string SaidKey, string Said)[] LaterFlags =
+    [
+        (GreetKey, [ShapeBeforeGreet], GreetSkippedKey, GreetSkipped),
+        (StayOpenKey, [ShippedShape, ShapeBeforeGreet, ShapeBeforeStayOpen], StayOpenSkippedKey, StayOpenSkipped),
+    ];
+
+    /// <summary>What to post once more to a window whose refusal says it does not know a flag this call sent, or null for any other refusal.</summary>
+    internal static StartWithoutFlag? WithoutUnknownFlag(string? message, JsonNode? start) =>
+        start is JsonObject fields
+            ? LaterFlags.Where(later => FlagOf(fields, later.Flag) is true && later.Shapes.Contains(message, StringComparer.Ordinal))
+                .Select(later => new StartWithoutFlag(Without(fields, later.Flag), later.SaidKey, later.Said))
+                .FirstOrDefault()
+            : null;
+
+    /// <summary>
+    /// A successful answer of a call that was posted again without a flag, with the sentence that says so added; a refusal, or a body that is
+    /// not an object, as it came.
+    /// </summary>
+    internal static string WithSkipped(string answer, string key, string sentence)
     {
         if (Answer.IsRefusal(answer))
         {
@@ -246,7 +274,7 @@ internal static class SessionRule
 
         try
         {
-            return JsonNode.Parse(answer) is JsonObject body ? Added(body) : answer;
+            return JsonNode.Parse(answer) is JsonObject body ? Added(body, key, sentence) : answer;
         }
         catch (JsonException)
         {
@@ -254,17 +282,16 @@ internal static class SessionRule
         }
     }
 
-    private static string Added(JsonObject body)
+    private static string Added(JsonObject body, string key, string sentence)
     {
-        body[GreetSkippedKey] = GreetSkipped;
+        body[key] = sentence;
         return body.ToJsonString();
     }
 
-    /// <summary>A copy of <c>start</c> without <c>greet</c>: what a window older than it is asked instead.</summary>
-    internal static JsonObject WithoutGreet(JsonObject start)
+    private static JsonObject Without(JsonObject start, string flag)
     {
         var copy = start.DeepClone().AsObject();
-        copy.Remove(GreetKey);
+        copy.Remove(flag);
         return copy;
     }
 
@@ -319,4 +346,10 @@ internal static class SessionRule
             return false;
         }
     }
+}
+
+/// <summary>The same <c>start</c> without the one flag an older window does not know, and what the answer then says of it.</summary>
+internal sealed record StartWithoutFlag(JsonObject Start, string SaidKey, string Said)
+{
+    internal string Say(string answer) => SessionRule.WithSkipped(answer, SaidKey, Said);
 }

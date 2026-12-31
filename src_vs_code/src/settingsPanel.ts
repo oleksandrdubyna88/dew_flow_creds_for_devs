@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
-import { BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { DB_CERT_SETTING, acceptsSelfSigned, setAcceptsSelfSigned } from './dbCertSetting';
 import { describeError } from './describeError';
+import { plainPlaceText } from './dbRoadNotices';
+import { plainStoreIn } from './dbPlainStore';
 import { renderSettingsHtml } from './settingsPage';
 import { applyZoomDelta, currentUiScale, pushUiScaleTo } from './uiScaleHost';
 
@@ -9,9 +10,16 @@ import { applyZoomDelta, currentUiScale, pushUiScaleTo } from './uiScaleHost';
 
 let panel: vscode.WebviewPanel | undefined;
 
+/** What the page needs from the extension: its folder, and the name an entry has now. */
+export interface SettingsHost {
+  readonly storageDir: string;
+  readonly nameOf: (accountId: string, entityId: string) => string | undefined;
+}
+
 interface SettingsMessage {
   readonly type?: unknown;
   readonly value?: unknown;
+  readonly id?: unknown;
   readonly delta?: unknown;
 }
 
@@ -33,17 +41,34 @@ async function save(webview: vscode.Webview, value: unknown): Promise<void> {
   showStored(webview, true);
 }
 
-async function onMessage(webview: vscode.Webview, message: SettingsMessage): Promise<void> {
-  if (message.type === 'acceptSelfSigned') {
-    await save(webview, message.value);
-  } else if (message.type === 'zoom') {
-    await applyZoomDelta(message.delta);
-  }
+/** Again what is stored: a permission that could not be taken back is still in the list. */
+function showPlain(webview: vscode.Webview, { storageDir, nameOf }: SettingsHost): void {
+  const rows = plainStoreIn(storageDir).list().map((one) => ({ id: one.id, text: plainPlaceText(nameOf(one.accountId, one.entityId), nameOf(one.serverAccountId, one.serverEntityId), one.at) }));
+  void webview.postMessage({ type: 'plainPasswords', rows });
 }
 
-export function showSettings(): void {
+function forgetPlain(webview: vscode.Webview, host: SettingsHost, id: unknown): void {
+  try {
+    plainStoreIn(host.storageDir).forget(String(id));
+  } catch (error) {
+    void vscode.window.showErrorMessage(`The permission could not be taken back and still holds: ${describeError(error)}`);
+  }
+  showPlain(webview, host);
+}
+
+type Handler = (webview: vscode.Webview, message: SettingsMessage, host: SettingsHost) => Promise<void> | void;
+
+const HANDLERS: Readonly<Record<string, Handler>> = {
+  acceptSelfSigned: (webview, { value }) => save(webview, value),
+  zoom: (_webview, { delta }) => applyZoomDelta(delta),
+  ready: (webview, _message, host) => showPlain(webview, host),
+  forgetPlain: (webview, { id }, host) => forgetPlain(webview, host, id),
+};
+
+export function showSettings(host: SettingsHost): void {
   if (panel !== undefined) {
     panel.reveal();
+    showPlain(panel.webview, host);
     return;
   }
   const opened = vscode.window.createWebviewPanel('credSshSettings', 'CredsForDevs: Settings', vscode.ViewColumn.Active, {
@@ -53,11 +78,12 @@ export function showSettings(): void {
   });
   panel = opened;
   const { webview } = opened;
-  webview.onDidReceiveMessage((message: SettingsMessage) => void onMessage(webview, message));
-  webview.html = renderSettingsHtml({ acceptsSelfSigned: acceptsSelfSigned(), bridgeFlow: BRIDGE_FLOW_ENABLED, uiScale: currentUiScale() });
+  webview.onDidReceiveMessage((message: SettingsMessage) => void HANDLERS[String(message.type)]?.(webview, message, host));
+  webview.html = renderSettingsHtml({ acceptsSelfSigned: acceptsSelfSigned(), uiScale: currentUiScale() });
   const hooks = [
     pushUiScaleTo(webview),
     vscode.workspace.onDidChangeConfiguration((change) => change.affectsConfiguration(DB_CERT_SETTING) && showStored(webview, false)),
+    opened.onDidChangeViewState(() => opened.visible && showPlain(webview, host)), // allowed in a message meanwhile
   ];
   opened.onDidDispose(() => {
     hooks.forEach((hook) => hook.dispose());

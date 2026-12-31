@@ -69,3 +69,11 @@ test('#519: an entry that asks for a checked certificate, or for TLS, is read so
   assert.deepEqual(['DISABLED', 'PREFERRED', 'required', 'verify_ca', 'VERIFY_IDENTITY'].map(mysql), ['any', 'any', 'required', 'ca', 'ca']);
   assert.equal(asked('mssql', 'Server=::1;User Id=sa;Password=pw;Encrypt=False;TrustServerCertificate=True'), 'required');
 });
+
+test('#519: a MongoDB entry keeps what it says about TLS and its login, in any letter case, and nothing twice', () => {
+  const mongo = (query: string): string => asked('mongodb', `mongodb://app:pw@localhost/orders?${query}`);
+  assert.deepEqual(['ssl=true', 'TLS=TRUE', 'tls=false', 'directConnection=true'].map(mongo), ['required', 'required', 'any', 'any']);
+  assert.deepEqual(['tls=true&TLS=false', 'authSource=a&authsource=b', 'authMechanism=PLAIN', 'authSource=$external', 'tlsInsecure=true'].map(mongo), Array.from({ length: 5 }, () => 'refused'));
+  const built = bridgedDbConnection('mongodb', 'mongodb://app:pw@localhost/orders?authSource=admin&authMechanism=SCRAM-SHA-1', ENTRY, 'container');
+  assert.deepEqual(built.ok && built.settings, { authsource: 'admin', authmechanism: 'SCRAM-SHA-1' });
+});

@@ -53,6 +53,23 @@ test('a click on an old notice trusts the certificate that notice showed, never 
   notices[0].answer('Trust the new one');
   await settle();
   assert.deepEqual(trusted, ['b']);
+
+  person.certificateChanged({ ...changed('d', () => trusted.push('d')), remembered: '' });
+  assert.match(notices[1].text, /Redis is sent its password as it is/);
+  notices[1].answer('Allow for this database');
+  await settle();
+  assert.deepEqual(trusted, ['b', 'd'], 'the first certificate of a Redis');
+});
+
+test('only a click on the button that says so allows a password without TLS', async () => {
+  for (const [answer, allowed] of [['Not now', 0], [undefined, 0], ['Allow for this database', 1]] as const) {
+    const { person, notices } = personWith();
+    let times = 0;
+    person.passwordInPlain({ key: KEY, entryName: 'cache', serverName: 'build', allow: () => { times += 1; } });
+    notices[0].answer(answer);
+    await settle();
+    assert.equal(times, allowed, String(answer));
+  }
 });
 
 test('an agent that calls again and again cannot flood the person: one open notice, and after a close without a click a pause', async () => {
