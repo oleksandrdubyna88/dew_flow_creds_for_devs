@@ -280,7 +280,6 @@ async function plainWorld(inputs: (string | undefined)[] = [PIN]): Promise<Plain
 /** What another window or a sync does: the values unsealed with the PIN, the mark off — no door here. */
 async function unprotectedElsewhere(w: DoorWorld): Promise<void> {
   await unprotectEntity(w.storage, ACCOUNT, ENTRY, PIN);
-  await w.storage.updateNodeFields(ACCOUNT, ENTRY, protectionDecision(false));
   w.written.length = 0;
 }
 

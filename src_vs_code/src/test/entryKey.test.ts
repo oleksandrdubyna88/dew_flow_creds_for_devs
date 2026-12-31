@@ -127,6 +127,7 @@ test('removing the protection and restoring a version, by the touched key and st
   await assertOpensAfterEveryWrite({ ...unprotected, copies: [...unprotected.copies, unprotected.now(), unprotected.now()] }, SAME);
   assert.equal(result.foreignKept, 1, 'the version from before the authenticator opens only with the PIN, and that is said');
   assert.equal((await heldIn(unprotected.now())).password, 'hunter2');
+  assert.equal(a.storage.getNode(ACCOUNT, ENTRY)?.details?.pinProtected, undefined, 'the entry still claims a PIN');
 
   const restored = disk(await enrolledEntry());
   const b = windowOver(restored);
