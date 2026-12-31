@@ -14,6 +14,12 @@ and nothing was said. Now the sync looks again right before it replaces anything
 keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
 save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
 
+### Fixed — Google sign-in goes on after an unexpected request, and Cancel always ends it (#587)
+
+While you signed in with Google, an unexpected request from another program on this computer could raise an error inside the
+extension. It is now refused and the sign-in goes on. *Cancel* and the time limit now also work while VS Code still asks whether to
+open the link.
+
 ## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
 
 ### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
