@@ -189,7 +189,7 @@ async function placesOfPointer(run: StepRunner, distro: string): Promise<string[
 export async function probe(run: StepRunner, distro: string, linuxBinary: string, pointer: string, inWsl: string): Promise<CliCheck[]> {
   const login = loginRow(await run(loginFindsArgv(distro), STEP_TIMEOUT_MS), linuxBinary);
   const plain = plainRow(await run(plainFindsArgv(distro), STEP_TIMEOUT_MS), linuxBinary);
-  const routes = otherRoutesRow(await run(otherRoutesArgv(distro), STEP_TIMEOUT_MS));
+  const routes = otherRoutesRow(await run(otherRoutesArgv(distro, inWsl), STEP_TIMEOUT_MS), inWsl);
   const trip = roundTripRow(await run(roundTripArgv(distro), STEP_TIMEOUT_MS), pointer, inWsl);
   return [login, plain, routes, trip];
 }
