@@ -175,14 +175,18 @@ test('a call with keepFocus brings no tab to the front: a new one is made in the
     const connect = (extra: Partial<ConnectOptions>, id = 'e1'): Promise<boolean> =>
       w.mod.connectEntity(ACCOUNT_ID, entity({ id }), connectWith([], { ...call, ...extra }));
 
-    await connect({ keepFocus: true });
-    await connect({ keepFocus: true });
-    await connect({});
-    await connect({}, 'e2');
-
-    const shows = w.created.map((t) => [t.location, showsOf.get(t) ?? []]);
+    /** Where each tab was made and how it was shown so far: read after every call, or a wrong call would hide behind the next one. */
+    const tabs = (): unknown[] => w.created.map((t) => [t.location, showsOf.get(t) ?? []]);
     const quiet = [PANEL, []];
     const plain = [undefined, [[]]];
-    assert.deepEqual(shows, reused ? [[PANEL, [[]]], plain] : [quiet, quiet, plain, plain], road);
+
+    await connect({ keepFocus: true });
+    assert.deepEqual(tabs(), [quiet], `${road}: a new tab`);
+    await connect({ keepFocus: true });
+    assert.deepEqual(tabs(), reused ? [quiet] : [quiet, quiet], `${road}: again`);
+    await connect({});
+    assert.deepEqual(tabs(), reused ? [[PANEL, [[]]]] : [quiet, quiet, plain], `${road}: again, without the field`);
+    await connect({}, 'e2');
+    assert.deepEqual(tabs().at(-1), plain, `${road}: a new tab, without the field`);
   }
 });
