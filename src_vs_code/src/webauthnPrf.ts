@@ -325,7 +325,9 @@ function renderPage(options: PageOptions): string {
         throw new Error('The key did not return a PRF result (needs Chrome/Edge + a FIDO2 key with hmac-secret).');
       }
       if (!(await post({ credentialId: assertion.id, prf: bytesToB64(first) }))) {
-        throw new Error('VS Code is no longer waiting for this page. Start again from VS Code.');
+        status.className = 'err';
+        status.textContent = 'VS Code is no longer waiting for this page. Start again from VS Code.';
+        return; // no "Try again": nobody is there to hear it
       }
       status.className = 'ok';
       status.textContent = 'Done — you can close this tab and return to VS Code.';
