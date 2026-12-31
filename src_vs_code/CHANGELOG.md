@@ -4,7 +4,16 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
+
+### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
+
+After *Add to PATH* the `creds.exe` that the WSL side uses is also found on the PATH inside WSL. *Set Up in WSL…* took that for a
+second route and said that `creds` is not fully set up, although everything worked. It now accepts the
+pointer's own file on PATH, and names both paths when the `creds.exe` there is a different file. A `CREDS_WINDOWS_BINARY` that is set is
+still reported.
+
+## [1.35.1] — 2026-12-31 — Fixed — a window no longer says "Vault locked" while the vaults are open
 
 ### Not on in this release — an agent on a server can query a MongoDB through the new Remote Bridge flow (#519)
 
@@ -28,6 +37,8 @@ question. After a restart, or when you locked and unlocked in two windows, a win
 the status bar and on every account. An unlock shows on the status bar at once and on each account as soon as its stored PIN is read. Each lock and unlock also leaves a line in the *CredsForDevs* output, with where it came from.
 
 ## [1.35.0] — 2026-12-31 — Added — an agent can open a terminal without taking the keyboard; Fixed — a second recovery set-up no longer costs an officer the share of the key in use
+
+*1.35.0 was not published. Its changes come with 1.35.1.*
 
 ### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
 

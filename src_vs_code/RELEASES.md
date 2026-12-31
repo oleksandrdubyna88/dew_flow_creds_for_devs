@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.35.2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.35.1...extension-v1.35.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **extension:** Set Up in WSL accepts the creds.exe on PATH when it is the pointer's own file ([#570](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/570)) ([#571](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/571)) ([203a199](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/203a199175cc6e977e043fc2f96cdfcf5487ffa1))
+
+## [1.35.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.35.0...extension-v1.35.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **extension:** the status bar and the account icons show the lock state of this moment ([#565](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/565)) ([0243361](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/0243361157ae338e933a5a3a90b854a31bf596ff))
+
 ## [1.35.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.34.0...extension-v1.35.0) (2026-12-31)
 
 

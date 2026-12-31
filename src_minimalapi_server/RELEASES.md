@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/server-v0.12.1...server-v0.12.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* an officer keeps the recovery share of the published key when a later set-up is accepted ([#561](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/561)) ([314246b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/314246b5afd2e46fad999ab0474cf83d3fd9df09))
+
 ## [0.12.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/server-v0.12.0...server-v0.12.1) (2026-12-31)
 
 

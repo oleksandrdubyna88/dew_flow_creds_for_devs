@@ -192,16 +192,24 @@ export const roundTripArgv = (distro: string): string[] => [...inDistro(distro),
 /** Fences the other-routes answer. */
 export const OTHER_ROUTES_MARKER = 'creds-other-routes';
 
+/** What the third value says when the `creds.exe` on PATH and the pointer's are one file. */
+const SAME_FILE = 'same';
+
 /**
- * Whether anything but the pointer could carry the round trip: the override set in the login environment, or a
- * `creds.exe` on its PATH (plan gate, finding 2). It READS the override's name; it sets nothing.
+ * Whether the round trip could have started another program than the pointer's: the override set in the login environment,
+ * or a `creds.exe` on its PATH that is a different file. After Add to PATH the pointer's own file is on PATH (#570), and
+ * the distribution says that they are one (`-ef`): two spellings of a path are not two programs. The line is a constant;
+ * the pointer's path is its argument `$1`. It READS the override; it sets nothing.
  */
-export const otherRoutesArgv = (distro: string): string[] => [
+export const otherRoutesArgv = (distro: string, windowsBinaryInWsl: string): string[] => [
   ...inDistro(distro),
   '-e',
   'bash',
   '-lc',
-  `printf '%s\\0%s\\0%s\\0' ${OTHER_ROUTES_MARKER} "\${${OVERRIDE_VARIABLE}-}" "$(command -v creds.exe)"`,
+  `f="$(command -v creds.exe || true)"; printf '%s\\0%s\\0%s\\0%s\\0' ${OTHER_ROUTES_MARKER} "\${${OVERRIDE_VARIABLE}-}" "$f" ` +
+    `"$([ "$f" -ef "$1" ] && echo ${SAME_FILE})"`,
+  'creds',
+  windowsBinaryInWsl,
 ];
 
 /** The last non-empty line — what `command -v` printed after any greeting. */
@@ -223,7 +231,7 @@ export type ProbeResult = { kind: 'timeout' } | { kind: 'exited'; code: number |
 
 const LOGIN_LABEL = 'a login shell finds the installed `creds`';
 const PLAIN_LABEL = 'a program started without a login shell finds it';
-const ROUTES_LABEL = 'nothing but the pointer leads to `creds.exe`';
+const ROUTES_LABEL = 'nothing leads to another `creds.exe`';
 const ROUND_TRIP_LABEL = 'the window answers through `creds`';
 
 function found(result: ProbeResult): string {
@@ -258,28 +266,32 @@ export function plainRow(result: ProbeResult, linuxBinary: string): CliCheck {
   };
 }
 
-export function otherRoutesRow(result: ProbeResult): ReadinessCheck {
-  const routes = otherRoutes(result);
+export function otherRoutesRow(result: ProbeResult, windowsBinaryInWsl: string): ReadinessCheck {
+  const routes = otherRoutes(result, windowsBinaryInWsl);
   if (routes === undefined) {
     return { label: ROUTES_LABEL, ok: false, fix: 'the distribution did not answer which other routes exist' };
   }
   return {
     label: ROUTES_LABEL,
     ok: routes.length === 0,
-    fix: `${routes.join(', and ')} — the round trip may have gone through that, not the pointer (the override is read first, the Windows PATH last)`,
+    fix: `${routes.join(', and ')} — the round trip may have gone through that, not the pointer (the override is read first, then the pointer, the Windows PATH last)`,
   };
 }
 
 /** The routes other than the pointer the answer names, or `undefined` when it did not answer. The override's value is never kept. */
-function otherRoutes(result: ProbeResult): string[] | undefined {
-  const values = result.kind === 'exited' ? afterMarker(result.stdout, OTHER_ROUTES_MARKER, 2) : undefined;
-  return values === undefined ? undefined : routesNamed(values[0], values[1].trim());
+function otherRoutes(result: ProbeResult, windowsBinaryInWsl: string): string[] | undefined {
+  const values = result.kind === 'exited' ? afterMarker(result.stdout, OTHER_ROUTES_MARKER, 3) : undefined;
+  if (values === undefined) {
+    return undefined;
+  }
+  const [override, onPath, same] = values;
+  return routesNamed(override, same === SAME_FILE ? '' : onPath.trim(), windowsBinaryInWsl);
 }
 
-function routesNamed(override: string, onPath: string): string[] {
+function routesNamed(override: string, anotherOnPath: string, windowsBinaryInWsl: string): string[] {
   return [
     ...(override.length > 0 ? [`${OVERRIDE_VARIABLE} is set in your login environment`] : []),
-    ...(onPath.length > 0 ? [`${onPath} is on PATH`] : []),
+    ...(anotherOnPath.length > 0 ? [`${anotherOnPath} is on PATH and is not ${windowsBinaryInWsl}, the one the pointer names`] : []),
   ];
 }
 
