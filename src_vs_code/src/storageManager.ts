@@ -29,7 +29,7 @@ import { EntityCreate, createEntityWithSecrets } from './entityWrite';
 import { CleanupPort, clearSecretsPending, isEmptyPending, markSecretsPending, parsePendingCleanup, finishBeforeReuse, removeWithIntent, resumePending } from './pendingCleanup';
 import { StoredSecret, carried, stored, storedRead } from './storedSecret';
 import { QuarantineStore, forgetHeld, quarantineStore } from './rotationQuarantine';
-import { dropVanishedSecrets, readSecretMaps, secretMapsOf, storeSecretMaps } from './secretMaps';
+import { dropVanishedHistory, dropVanishedSecrets, readSecretMaps, secretMapsOf, storeSecretMaps } from './secretMaps';
 import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys, fieldsSecretKey,
   imageSecretKey, notesSecretKey, paymentSecretKey, privateKeySecretKey, secretKey, totpSecretKey,
   secondSecretKey, vpnConfigSecretKey } from './secretKeys';
@@ -966,6 +966,7 @@ export class StorageManager implements vscode.Disposable {
     await port.write(markSecretsPending(clearSecretsPending(port.read(), accountId), accountId, vanishing));
     await this.saveNodes(accountId, bundle.nodes.map((n) => ({ ...n, children: undefined })));
     await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
+    await dropVanishedHistory(this.secrets, accountId, vanishing);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it
     await port.write(clearSecretsPending(port.read(), accountId));
 
