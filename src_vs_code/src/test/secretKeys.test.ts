@@ -10,6 +10,7 @@ import {
   imageSecretKey,
   notesSecretKey,
   secondSecretKey,
+  orgEscrowSetupShareSecretKey,
   orgEscrowShareSecretKey,
   paymentSecretKey,
   privateKeySecretKey,
@@ -57,9 +58,10 @@ test('every per-entity key is byte for byte what it was before the extraction', 
   assert.equal(totpSecretKey(A, E), 'acct-7_ent-42:totp');
 });
 
-test('the two account-scoped keys are unchanged, and carry no entity part', () => {
+test('the account-scoped keys are unchanged, and carry no entity part', () => {
   assert.equal(signingKeySecretKey(A), 'acct-7:shareSigningKey');
   assert.equal(orgEscrowShareSecretKey(A), 'acct-7:orgEscrowShare');
+  assert.equal(orgEscrowSetupShareSecretKey(A, 'set-1'), 'acct-7:orgEscrowShare:set-1');
 });
 
 /**

@@ -197,6 +197,27 @@ public sealed class OrgRecoverySetupTests
     }
 
     [Fact]
+    public async Task TheConfigNamesThePublishedSetup_AndASecondOneThatIsNotPublishedDoesNotChangeIt()
+    {
+        // An officer may hold a share of each, and uses the one of this id (#554).
+        using var server = Server();
+        using var cto = server.ClientFor(Cto);
+        async Task<string?> Named() =>
+            JsonDocument.Parse(await cto.GetStringAsync("/api/org-recovery/config", Ct)).RootElement.GetProperty("setupId").GetString();
+
+        var first = await SendInvitesAsync(server, Guid.NewGuid().ToString());
+        await AckAllAsync(server);
+        (await Named()).Should().BeEmpty("nothing is published yet");
+        (await cto.PostAsJsonAsync("/api/org-recovery/setup", new { setupId = first, orgPublicKey = PublicKey(), rosterFingerprint = "" }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await SendInvitesAsync(server, Guid.NewGuid().ToString());
+        await AckAllAsync(server);
+
+        (await Named()).Should().Be(first);
+    }
+
+    [Fact]
     public async Task RepublishingTheSameCeremonyIsIdempotent_ButSwappingItsKeyIsRefused()
     {
         // A retry after a dropped response must succeed. The same ceremony offering a DIFFERENT

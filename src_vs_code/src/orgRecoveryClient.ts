@@ -67,6 +67,8 @@ const METRICS_REFUSALS: Readonly<Record<ServerFailure, (email: string, location:
 
 export interface OrgRecoveryConfigResponse {
   enabled: boolean;
+  /** The set-up whose key is published; empty while none is, absent from a server older than the field (#554). */
+  setupId?: string;
   officerEmails: string[];
   threshold: number;
   setupComplete: boolean;
@@ -158,6 +160,7 @@ function isConfigResponse(value: unknown): value is OrgRecoveryConfigResponse {
   const v = value as Record<string, unknown>;
   return (
     typeof v.enabled === 'boolean' &&
+    (v.setupId === undefined || typeof v.setupId === 'string') &&
     Array.isArray(v.officerEmails) &&
     typeof v.threshold === 'number' &&
     typeof v.setupComplete === 'boolean' &&

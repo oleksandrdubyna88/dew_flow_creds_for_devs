@@ -4,6 +4,15 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — a second recovery set-up no longer costs an officer the share of the key in use (#554)
+
+An officer's computer kept one share of the recovery key. Accepting the share of a new set-up replaced it, and when that set-up was never
+finished, the officer had no share of the key every vault is sealed to. Each set-up's share is kept now, and the one of the published key is
+used. The recovery page also said "This machine does not hold your share" to an officer who holds it; it is right now. Both need a vault
+server with this change too; with an older one the share accepted last is used, as before.
+
 ## [1.34.0] — 2026-12-31 — Changed — one lock and one unlock for every VS Code window; Fixed — a recovery share opens the invite your PIN is for, `creds ls` leaves out deleted entries
 
 ### Changed — one lock and one unlock for every VS Code window of this computer (#464)

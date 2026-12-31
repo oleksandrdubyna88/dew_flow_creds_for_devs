@@ -1039,7 +1039,8 @@ app.MapGet("/api/org-recovery/config", async (HttpContext ctx, CancellationToken
             OrgPublicKey: current ? setup!.OrgPublicKey : "",
             OrgPublicKeyFingerprint: current ? setup!.OrgPublicKeyFingerprint : "",
             RosterFingerprint: orgRecovery.Enabled ? orgRecovery.RosterFingerprint() : "",
-            PublishedAt: current ? setup!.PublishedAt : 0),
+            PublishedAt: current ? setup!.PublishedAt : 0,
+            SetupId: current ? setup!.SetupId : ""),
         AppJsonContext.Default.OrgRecoveryConfigDto,
         cancellationToken: ct);
 });

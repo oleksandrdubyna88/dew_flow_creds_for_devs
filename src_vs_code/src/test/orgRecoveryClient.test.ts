@@ -86,6 +86,15 @@ test('the config comes back parsed, and the request is authenticated', async () 
   assert.equal(seen[0].headers.get('Authorization'), 'Bearer token');
 });
 
+test('the config carries the id of the published set-up; an older server sends none, and one that is no text is refused', async () => {
+  respondWith(200, { ...CONFIG, setupId: 's1' });
+  assert.equal((await client().readConfig(account)).setupId, 's1');
+  respondWith(200, CONFIG);
+  assert.equal((await client().readConfig(account)).setupId, undefined);
+  respondWith(200, { ...CONFIG, setupId: 7 });
+  await assert.rejects(client().readConfig(account));
+});
+
 test('the target vault comes back with its ETag, so the write-back can be conditional', async () => {
   globalThis.fetch = (() =>
     Promise.resolve(

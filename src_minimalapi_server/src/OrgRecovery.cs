@@ -377,6 +377,9 @@ public sealed record AuditEntryDto(
 /// entirely in the private half, which this server never sees in any form.
 /// <c>SetupComplete</c> is false between "the operator listed officers" and "the officers
 /// finished the ceremony" — a window in which clients must not try to enrol.</para>
+///
+/// <para><c>SetupId</c> is the ceremony whose key is published, empty with no key. An officer's
+/// machine may hold shares of several ceremonies and picks the one of this id (#554). It opens nothing.</para>
 /// </summary>
 public sealed record OrgRecoveryConfigDto(
     bool Enabled,
@@ -386,4 +389,5 @@ public sealed record OrgRecoveryConfigDto(
     string OrgPublicKey,
     string OrgPublicKeyFingerprint,
     string RosterFingerprint,
-    long PublishedAt);
+    long PublishedAt,
+    string SetupId);
