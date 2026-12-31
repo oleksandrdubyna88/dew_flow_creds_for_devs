@@ -357,12 +357,27 @@ test('a dependency that failed is run again by Run These, not skipped', async (t
 
   const ran: string[] = [];
   const exitCodes: Record<string, number> = { 'do-dep': 1 };
-  const w = await restarted(pc, entries, { outside, exitCodes, notification: 'Stop', onExecute: (line) => ran.push(line) });
-  assert.deepEqual([ran, typed(w)], [['do-dep'], []]);
+  const w = await restarted(pc, entries, { outside, exitCodes, onExecute: (line) => ran.push(line) });
+  assert.deepEqual([ran, typed(w), w.infos], [['do-dep'], [], ['Not started by itself: claude sessions / a.']], 'and nobody is asked by the background pass');
   exitCodes['do-dep'] = 0;
   w.held[0].answer('Run These');
   await settled();
   assert.deepEqual([ran, typed(w)], [['do-dep', 'do-dep'], [L('a')]]);
+});
+
+test('a dependency whose end cannot be seen is not started by the background pass; Run These starts it and asks', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = [needing('a', 'dep')];
+  const outside = [step('dep')];
+  shutDown(await opened(pc, entries, ['a'], { outside }));
+
+  const w = await restarted(pc, entries, { outside, integration: 'absent' });
+  await pass(10_000);
+  assert.deepEqual([typed(w), w.infos], [[], ['Not started by itself: claude sessions / a.']]);
+  w.held[0].answer('Run These');
+  await pass(10_000);
+  assert.deepEqual(typed(w), ['do-dep', L('a')]);
 });
 
 test('the order of opening is kept across accounts', () => {

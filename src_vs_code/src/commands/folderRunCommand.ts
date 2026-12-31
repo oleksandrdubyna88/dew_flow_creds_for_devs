@@ -423,7 +423,7 @@ export async function runChosen(host: RunCommandsHost, folder: RunGroup, plan: F
 async function chainThenType(host: RunCommandsHost, folder: RunGroup, plan: FolderPlan, chosen: Chosen): Promise<void> {
   const lines = linesToType(plan, chosen.closing);
   const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, host.context.globalState, plan.directIds), host.sshRoad, folder.accountId, host.storage);
-  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, keepFocus: chosen.background, stepDone: chosen.stepDone, personStop: () => chosen.gate.stopReason() !== undefined });
+  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, background: chosen.background, stepDone: chosen.stepDone, personStop: () => chosen.gate.stopReason() !== undefined });
   if (chain.ready) {
     await prepareAndType(host, folder, plan, chosen);
   } else if (!stoppedAt(chosen)) {
