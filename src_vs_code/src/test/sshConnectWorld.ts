@@ -43,9 +43,14 @@ export interface Terminal {
   /** A session terminal's own process (S3): present only when the terminal was created with a `shellPath`. */
   shellPath?: string;
   shellArgs?: readonly string[];
+  /** The `location` of the creation options; absent when they carried none. */
+  location?: unknown;
   disposed: boolean;
   exitStatus?: unknown;
 }
+
+/** The arguments of each `show` of a terminal of this world, in order: `[]` is a plain show, `[true]` one that leaves the keyboard. */
+export const showsOf = new WeakMap<Terminal, unknown[][]>();
 
 export interface World {
   mod: Connect;
@@ -279,14 +284,17 @@ function terminalManagerFake(w: World, opened: unknown): Record<string, unknown>
 /** The `vscode` the connect path sees: terminals and dialogs that record, a clipboard that records (E4.S4). */
 function vscodeStub(w: World, parts: Parts, closed: StubEventEmitter<unknown>): Record<string, unknown> {
   return {
+    TerminalLocation: { Panel: 'panel', Editor: 'editor' },
     window: {
       terminals: w.existing,
-      createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string }; shellPath?: string; shellArgs?: readonly string[] }): Terminal => {
+      createTerminal: (o: { name: string; env?: Record<string, string>; color?: { id: string }; shellPath?: string; shellArgs?: readonly string[]; location?: unknown }): Terminal => {
         throwsAt(parts, 'createTerminal');
-        const t: Terminal = { name: o.name, env: o.env, sent: [], disposed: false, ...('color' in o ? { color: o.color } : {}) };
+        const t: Terminal = { name: o.name, env: o.env, sent: [], disposed: false, ...('color' in o ? { color: o.color } : {}), ...('location' in o ? { location: o.location } : {}) };
         Object.assign(t, ownProcess(parts, o));
         Object.assign(t, {
-          show: (): void => undefined,
+          show: (...args: unknown[]): void => {
+            showsOf.set(t, [...(showsOf.get(t) ?? []), args]);
+          },
           sendText: (line: string): void => {
             throwsAt(parts, 'sendText');
             t.sent.push(line);

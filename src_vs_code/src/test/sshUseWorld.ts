@@ -43,6 +43,7 @@ export interface ConnectCall {
   session?: { session: string; mode: string; start?: unknown };
   onSessionTerminal?: (landed: { reused: boolean; label: string }) => void;
   startGate?: AbortSignal;
+  keepFocus?: boolean;
 }
 
 export interface World extends Log {

@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
+
+An agent or a tool that opens an SSH terminal can send `keepFocus: true`: what you type keeps going where it went, into a file or into
+another terminal. No tab is brought to the front: a new one opens in the background of the terminal panel, and a reused one stays where
+it is. (A plain call for an entry with a password replaces that entry's earlier tab, as before.) Without the field the terminal takes the focus, as before. The answer says `keepFocus: true`; a window older than this
+version opens the terminal with the focus and `creds-mcp` then adds `keepFocusSkipped`. A dialog that asks for your approval still
+takes the focus.
+
 ### Fixed — a second recovery set-up no longer costs an officer the share of the key in use (#554)
 
 An officer's computer kept one share of the recovery key. Accepting the share of a new set-up replaced it, and when that set-up was never

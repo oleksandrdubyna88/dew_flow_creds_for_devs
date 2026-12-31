@@ -2,6 +2,7 @@ import * as os from 'node:os';
 import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
 import { DepColorKey } from './depColors';
+import { keepFocusOption, showUnlessKept } from './terminalFocus';
 import { folderColorOption } from './terminalColor';
 import { SshArgvOptions, SshCommandOptions, buildSshArgv, buildSshCommand, describeSshTarget, sshTargetKey, whyNoLine } from './sshCommand';
 import { SessionRequest, sessionRemoteCommand } from './sshSessionCommand';
@@ -19,6 +20,8 @@ export interface SshTerminalPlace {
   readonly accountId: string;
   /** The folder's colour, when it has one: the new terminal wears it (VS Code fixes it at creation). */
   readonly color?: DepColorKey;
+  /** The agent's call asked that the tab, new or reused, does not take the keyboard (`terminalFocus.ts`). */
+  readonly keepFocus?: boolean;
 }
 
 /**
@@ -56,16 +59,16 @@ export function openSshTerminal(
   );
   // A reused terminal gets NO line: `openKeyTerminal` (sshConnect.ts) forgets the key file of such a call at once.
   if (existing) {
-    existing.show();
+    showUnlessKept(existing, place.keepFocus);
     return existing;
   }
 
   // The line is composed for `platform`; in a local window that is this machine, so its shell is
   // pinned — a Windows ssh line typed into a WSL-bash default profile is issue #103 again.
-  const terminal = vscode.window.createTerminal({ name: place.title, shellPath: composedShellPath(), ...folderColorOption(place.color) });
+  const terminal = vscode.window.createTerminal({ name: place.title, shellPath: composedShellPath(), ...folderColorOption(place.color), ...keepFocusOption(place.keepFocus) });
   claimSshTerminal(terminal, place.accountId, entity.id, undefined, target);
   watchComposedStart(terminal);
-  terminal.show();
+  showUnlessKept(terminal, place.keepFocus);
   terminal.sendText(`${prefix}${command}`, true);
   return terminal;
 }
@@ -125,7 +128,7 @@ export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSession
   const { session } = parts.request;
   const existing = liveSessionTerminal(entity, place, session);
   if (existing) {
-    existing.show();
+    showUnlessKept(existing, place.keepFocus);
     return { terminal: existing, reused: true };
   }
   const terminal = vscode.window.createTerminal({
@@ -138,8 +141,9 @@ export function openSshSessionTerminal(entity: EntityMetadata, parts: SshSession
     isTransient: true,
     ...(parts.env === undefined ? {} : { env: parts.env }),
     ...folderColorOption(place.color),
+    ...keepFocusOption(place.keepFocus),
   });
   claimSshTerminal(terminal, place.accountId, entity.id, session, targetOf(entity));
-  terminal.show();
+  showUnlessKept(terminal, place.keepFocus);
   return { terminal, reused: false };
 }

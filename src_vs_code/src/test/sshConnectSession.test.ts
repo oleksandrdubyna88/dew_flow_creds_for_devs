@@ -8,6 +8,7 @@ import {
   OPTIONS,
   connectBase,
   entity,
+  showsOf,
   world,
   writtenCallKey,
 } from './sshConnectWorld';
@@ -20,6 +21,9 @@ import type { Parts, Terminal, World } from './sshConnectWorld';
  * session. They are tested as sequences over the REAL `openSshSessionTerminal` (`realTerminal`): which key files were written, which
  * were forgotten, and when; which terminal each call got.</p>
  */
+
+/** What the stub calls `TerminalLocation.Panel`. */
+const PANEL = 'panel';
 
 const WORK: SessionRequest = { session: 'work', mode: 'create-or-attach' };
 const KEY_SOURCE = { kind: 'storedKey', keyEntityId: 'k1', content: 'PRIVATE' };
@@ -155,4 +159,34 @@ test('a pinned host key reaches the argv as the strict check and the pin file', 
   const at = args.indexOf('StrictHostKeyChecking=yes');
   assert.ok(at > 0, args.join(' '));
   assert.equal(args[at + 2], `UserKnownHostsFile=${pin}`);
+});
+
+// ---- keepFocus (#556): the agent's call that must not take the keyboard ---------------------------------------------------------------------
+
+test('a call with keepFocus brings no tab to the front: a new one is made in the panel and not shown, a live one is not shown, and any other call shows it as before', async () => {
+  const typed = { session: undefined, onSessionTerminal: undefined };
+  const roads: [string, Partial<Parts>, Partial<ConnectOptions>, boolean][] = [
+    ['a session', {}, {}, true],
+    ['a typed line', {}, typed, true],
+    ['a password, which gets a new tab each time', { source: { kind: 'password', password: 'hunter2' } }, typed, false],
+  ];
+  for (const [road, parts, call, reused] of roads) {
+    const w = sessionWorld(parts);
+    const connect = (extra: Partial<ConnectOptions>, id = 'e1'): Promise<boolean> =>
+      w.mod.connectEntity(ACCOUNT_ID, entity({ id }), connectWith([], { ...call, ...extra }));
+
+    /** Where each tab was made and how it was shown so far: read after every call, or a wrong call would hide behind the next one. */
+    const tabs = (): unknown[] => w.created.map((t) => [t.location, showsOf.get(t) ?? []]);
+    const quiet = [PANEL, []];
+    const plain = [undefined, [[]]];
+
+    await connect({ keepFocus: true });
+    assert.deepEqual(tabs(), [quiet], `${road}: a new tab`);
+    await connect({ keepFocus: true });
+    assert.deepEqual(tabs(), reused ? [quiet] : [quiet, quiet], `${road}: again`);
+    await connect({});
+    assert.deepEqual(tabs(), reused ? [[PANEL, [[]]]] : [quiet, quiet, plain], `${road}: again, without the field`);
+    await connect({}, 'e2');
+    assert.deepEqual(tabs().at(-1), plain, `${road}: a new tab, without the field`);
+  }
 });
