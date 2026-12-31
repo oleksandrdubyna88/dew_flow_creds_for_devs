@@ -1,4 +1,6 @@
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import { plainStoreIn } from '../dbPlainStore';
@@ -8,6 +10,8 @@ import { loadWithVscode } from './vscodeStub';
  * The checkbox of the *Settings* page decides whether a stored database password may go to a server that no public CA vouches for. So the page
  * writes the User value only, takes nothing but a boolean, and after a save that failed shows what is still stored, not what was clicked.
  */
+
+const NAMES: Readonly<Record<string, string>> = { 'a/e': 'demo-cache', 'b/s': 'demo-server' };
 
 type Message = { type: string; value?: unknown; rows?: { id: string; text: string }[] };
 
@@ -32,7 +36,7 @@ function page(stored: boolean, update: () => Promise<void> = () => Promise.resol
       createWebviewPanel: () => ({ webview, reveal: () => undefined, onDidDispose: () => hook, onDidChangeViewState: () => hook }),
       showErrorMessage: (text: string) => { world.errors.push(text); return Promise.resolve(undefined); },
     },
-  }).showSettings(storageDir);
+  }).showSettings({ storageDir, nameOf: (accountId, entityId) => NAMES[`${accountId}/${entityId}`] });
   return world;
 }
 
@@ -66,12 +70,14 @@ test('a permission to send a Redis password without TLS is listed and can be tak
     const storageDir = ownedDir(scope, 'settings');
     const store = plainStoreIn(storageDir);
     const key = { accountId: 'a', entityId: 'e', serverAccountId: 'b', serverEntityId: 's', address: { host: 'localhost', port: 6379 } };
-    store.allow({ key, entryName: 'demo-cache', serverName: 'demo-server' });
+    store.allow(key);
+    const [file] = fs.readdirSync(path.join(storageDir, 'db-plain-passwords'));
+    assert.doesNotMatch(fs.readFileSync(path.join(storageDir, 'db-plain-passwords', file), 'utf8'), /localhost|6379/, 'the address is not in the file');
     const world = page(false, undefined, storageDir);
     world.click({ type: 'ready' });
     await settle();
     const [row] = world.posted.at(-1)?.rows ?? [];
-    assert.equal(row.text, '"demo-cache" at localhost:6379, as seen from "demo-server"');
+    assert.match(row.text, /^"demo-cache", as seen from "demo-server", allowed on \d{4}-\d\d-\d\d$/);
     world.click({ type: 'forgetPlain', id: row.id });
     await settle();
     assert.deepEqual([world.posted.at(-1)?.rows, store.allowed(key)], [[], false]);

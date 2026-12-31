@@ -8,28 +8,27 @@ import { replaceFileSync } from './replaceFile';
 /**
  * The databases that may get their password without TLS, one small file for each entry, bridge server and address (issue #519, step 2). Pure: no `vscode`.
  *
- * <p>Every window of VS Code shares the folder. A record that cannot be read allows nothing. The names are those of the moment the person allowed it, for the list in Settings.</p>
+ * <p>Every window of VS Code shares the folder. A record that cannot be read allows nothing. It holds ids and a day only: the names of entries and servers, and their addresses, are
+ * kept sealed everywhere else (`metadataCipher.ts`), and a plain file here would give them away. The address is in the name of the file, hashed with the ids.</p>
  */
 
-export interface PlainPlace {
-  readonly key: DbCertKey;
-  readonly entryName: string;
-  readonly serverName: string;
-}
+type Ids = Omit<DbCertKey, 'address'>;
 
-export interface AllowedPlain extends PlainPlace {
+export interface AllowedPlain extends Ids {
   readonly id: string;
+  /** The day it was allowed, `2026-12-31`. */
+  readonly day: string;
 }
 
 const idOf = (key: DbCertKey): string => crypto.createHash('sha256').update(certKeyText(key)).digest('hex');
 const ID = /^[0-9a-f]{64}$/;
 const FILE = /^([0-9a-f]{64})\.json$/;
+const FIELDS = ['accountId', 'entityId', 'serverAccountId', 'serverEntityId', 'day'] as const;
 
-/** A record counts only under the name its own key gives. */
-function placeIn(text: string, id: string): PlainPlace | undefined {
+function recordIn(text: string, id: string): AllowedPlain | undefined {
   try {
-    const { v, key, entryName, serverName } = JSON.parse(text) as { v: unknown } & PlainPlace;
-    return v === 1 && idOf(key) === id ? { key, entryName: String(entryName), serverName: String(serverName) } : undefined;
+    const record = JSON.parse(text) as { v: unknown } & AllowedPlain;
+    return record.v === 1 && FIELDS.every((field) => typeof record[field] === 'string') ? { ...record, id } : undefined;
   } catch {
     return undefined;
   }
@@ -42,9 +41,11 @@ export class DbPlainStore {
     return this.read(idOf(key)) !== undefined;
   }
 
-  allow({ key, entryName, serverName }: PlainPlace): void {
+  allow(key: DbCertKey): void {
+    const { accountId, entityId, serverAccountId, serverEntityId } = key;
+    const day = new Date().toISOString().slice(0, 10);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    replaceFileSync(this.fileOf(idOf(key)), JSON.stringify({ v: 1, key, entryName, serverName }), () => undefined);
+    replaceFileSync(this.fileOf(idOf(key)), JSON.stringify({ v: 1, accountId, entityId, serverAccountId, serverEntityId, day }), () => undefined);
   }
 
   list(): readonly AllowedPlain[] {
@@ -52,8 +53,8 @@ export class DbPlainStore {
   }
 
   private recordOf(id: string): AllowedPlain[] {
-    const place = this.read(id);
-    return place === undefined ? [] : [{ id, ...place }];
+    const record = this.read(id);
+    return record === undefined ? [] : [record];
   }
 
   /** Throws when it could not be taken back. */
@@ -63,9 +64,9 @@ export class DbPlainStore {
     }
   }
 
-  private read(id: string): PlainPlace | undefined {
+  private read(id: string): AllowedPlain | undefined {
     try {
-      return placeIn(fs.readFileSync(this.fileOf(id), 'utf8'), id);
+      return recordIn(fs.readFileSync(this.fileOf(id), 'utf8'), id);
     } catch {
       return undefined;
     }
