@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/server-v0.12.0...server-v0.12.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **server:** a recovery key cannot be published while an officer's share is not stored; the PIN chooses the invite ([#555](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/555)) ([e273f83](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e273f83dabd87836bdbc122488dbfba67bc7b1da))
+
 ## [0.12.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/server-v0.11.1...server-v0.12.0) (2026-11-09)
 
 
