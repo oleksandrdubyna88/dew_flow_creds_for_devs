@@ -4,7 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
 
 ### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
 
