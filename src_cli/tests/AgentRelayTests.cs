@@ -69,7 +69,8 @@ public sealed class AgentRelayTests : IDisposable
         using (var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
         {
             socket.Bind(new UnixDomainSocketEndPoint(bound));
-            socket.Listen(1);
+            // Bound and never listening: a dial is refused, as after a crash. A child that a parallel test starts can keep a
+            // listener open for a moment, between its fork and its exec, and the dial would then find a live server.
             // .NET removes the path it bound when the socket closes; a crash does not. A rename keeps the file.
             File.Move(bound, path);
         }
