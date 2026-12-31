@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.35.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.35.0...extension-v1.35.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **extension:** the status bar and the account icons show the lock state of this moment ([#565](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/565)) ([0243361](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/0243361157ae338e933a5a3a90b854a31bf596ff))
+
+## [1.35.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.34.0...extension-v1.35.0) (2026-12-31)
+
+
+### Features
+
+* creds_open_terminal opens a terminal without taking the keyboard focus (keepFocus) ([#559](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/559)) ([0ad283b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/0ad283b1796997a9a42fec518c216bf95c77c087))
+
+
+### Bug Fixes
+
+* an officer keeps the recovery share of the published key when a later set-up is accepted ([#561](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/561)) ([314246b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/314246b5afd2e46fad999ab0474cf83d3fd9df09))
+
 ## [1.34.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.33.0...extension-v1.34.0) (2026-12-31)
 
 

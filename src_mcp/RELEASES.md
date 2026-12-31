@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.16.1...mcp-v0.17.0) (2026-12-31)
+
+
+### Features
+
+* creds_open_terminal opens a terminal without taking the keyboard focus (keepFocus) ([#559](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/559)) ([0ad283b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/0ad283b1796997a9a42fec518c216bf95c77c087))
+
 ## [0.16.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.16.0...mcp-v0.16.1) (2026-12-30)
 
 
