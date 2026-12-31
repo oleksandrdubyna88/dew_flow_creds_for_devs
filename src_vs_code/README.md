@@ -524,8 +524,15 @@ afterwards, including when the folder was empty at the time — the one case not
 **Stop Asking for a PIN Here** turns that back off; it changes nothing about the entries, which keep
 their own PINs.
 
-**Remove PIN Protection** takes it back off, given the PIN. And the one thing to read twice: a
-forgotten PIN is gone data. There is no recovery — the vault recovery code opens the VAULT, not an
+**A fingerprint or a security key can open it too.** *Add Fingerprint or Security Key…* asks for the
+entry's PIN and puts Windows Hello (Windows only, on that computer only) or a FIDO2 security key
+beside it. The PIN stays and opens the entry as before. One touch opens the one entry you asked for. On a
+folder, one touch (two when the key is new) adds it to every protected entry whose PIN you type. *Remove Fingerprints and Security
+Keys…* takes them off again.
+
+**Remove PIN Protection** takes it back off, given the PIN or a touch. And the one thing to read twice: a
+forgotten PIN is gone data, unless a fingerprint or a security key was added before: that still opens what the
+entry holds now, but not the previous versions from before it was added. There is no other recovery — the vault recovery code opens the VAULT, not an
 entry.
 
 ## A password stored woven with a decoy
