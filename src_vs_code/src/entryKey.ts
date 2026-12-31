@@ -52,13 +52,27 @@ function wrappingKey(prfSecret: Buffer, salt: Buffer, accountId: string): Buffer
   return Buffer.from(crypto.hkdfSync('sha256', prfSecret, salt, Buffer.from(`${CONTEXT}\u0000${accountId}`), 32));
 }
 
-/** The entry key wrapped for one authenticator. Not bound to the entry's id: an import can give the entry a new one. */
-export function wrapEntryKey(key: Buffer, accountId: string, authenticator: Authenticator, prfSecret: Buffer, now: number): KeyWrap {
+/**
+ * What an item is bound to beside the account: the PIN wrap it stands next to, by every field that wrap opens with. So
+ * nobody can put an item of one entry beside the PIN wrap of another, or replace the PIN wrap under an item, and still
+ * have the authenticator open it. A JSON array, so no two wraps have the same text.
+ */
+function besideWrap(pinWrap: KeyWrap): Buffer {
+  const { salt, iv, tag, data, kdfN = null, kdfR = null, kdfP = null } = pinWrap;
+  return Buffer.from(JSON.stringify([CONTEXT, salt, iv, tag, data, kdfN, kdfR, kdfP]));
+}
+
+/**
+ * The entry key wrapped for one authenticator, to stand beside `pinWrap`. Not bound to the entry's id: an import can
+ * give the entry a new one, and the PIN wrap travels inside the same value.
+ */
+export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, authenticator: Authenticator, prfSecret: Buffer, now: number): KeyWrap {
   const salt = crypto.randomBytes(SALT_BYTES);
   const iv = crypto.randomBytes(IV_BYTES);
   const wrapping = wrappingKey(prfSecret, salt, accountId);
   const cipher = crypto.createCipheriv('aes-256-gcm', wrapping, iv, { authTagLength: TAG_BYTES });
   wrapping.fill(0); // the cipher has its own copy of it now
+  cipher.setAAD(besideWrap(pinWrap));
   const data = Buffer.concat([cipher.update(key), cipher.final()]);
   return {
     kind: KIND,
@@ -73,12 +87,13 @@ export function wrapEntryKey(key: Buffer, accountId: string, authenticator: Auth
   };
 }
 
-/** The entry key an authenticator's released secret opens, or nothing — another account's, a damaged item, another secret. */
-export function openEntryKeyWrap(item: KeyWrap, accountId: string, prfSecret: Buffer): Buffer | undefined {
+/** The entry key an authenticator's released secret opens, or nothing — another account's, a damaged item, another secret, another PIN wrap beside it. */
+export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, accountId: string, prfSecret: Buffer): Buffer | undefined {
   const wrapping = wrappingKey(prfSecret, Buffer.from(item.salt, 'base64'), accountId);
   let key: Buffer | undefined;
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', wrapping, Buffer.from(item.iv, 'base64'), { authTagLength: TAG_BYTES });
+    decipher.setAAD(besideWrap(pinWrap));
     decipher.setAuthTag(Buffer.from(item.tag, 'base64')); // a tag of any other length throws
     key = decipher.update(Buffer.from(item.data, 'base64')); // GCM: all of it, and `final` only checks the tag — so no second copy
     decipher.final();

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Revision, RevisionSecrets, pushRevision } from './revisionHistory';
+import { withoutAuthenticators } from './revisionStore';
 import type { SecretMapKey } from './secretMaps';
 import type { StorageManager } from './storageManager';
 import type { ProfileSnapshot } from './syncMerge';
@@ -202,7 +203,7 @@ async function isNewest(storage: LoserStore, accountId: string, id: string, revi
 
 /** A version as it is stored, without the moment it was replaced. */
 function stateOf(revision: Revision): unknown {
-  return JSON.parse(JSON.stringify({ ...pushRevision([], revision)[0], at: 0 }));
+  return JSON.parse(JSON.stringify({ ...pushRevision([], withoutAuthenticators(revision))[0], at: 0 }));
 }
 
 /** The plan's sentence for each outcome — said once, when the merge that decided it is applied. */

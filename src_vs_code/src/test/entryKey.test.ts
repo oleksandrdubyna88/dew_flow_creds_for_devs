@@ -368,6 +368,23 @@ test('the typed PIN is a guess that is counted, and an entry it does not open wh
   assert.match(two.kind === 'refused' ? two.reason : two.kind, /does not open every value of "prod-db": password went under another PIN/);
 });
 
+test('an authenticator opens only beside the PIN wrap it was added to: one of another entry, or a replaced wrap, opens nothing', async () => {
+  const other = disk(await protectedEntry());
+  await add(windowOver(other), LAPTOP);
+  const theirs = await heldIn(other.now());
+  const forgeries: Record<string, (raw: string) => string> = {
+    'the wrap of another entry': (raw) => JSON.stringify({ v: 1, lock: { ...lockOf(raw), wrap: lockOf(theirs.password).wrap } }),
+    'the value and authenticator of another entry': (raw) => JSON.stringify({ v: 1, lock: { ...lockOf(theirs.password), wrap: lockOf(raw).wrap } }),
+  };
+  for (const [name, forged] of Object.entries(forgeries)) {
+    const w = windowOver(disk(await enrolledEntry()));
+    for (const slot of ['Notes', 'Password'] as const) {
+      await w.storage[`set${slot}`](ACCOUNT, ENTRY, stored(forged(must(carried(await w.storage[`get${slot}`](ACCOUNT, ENTRY))))));
+    }
+    assert.equal((await openByTouch(w, LAPTOP)).kind, 'refused', name);
+  }
+});
+
 // ---- sync ----
 
 test('two computers change the entry at once, whichever syncs first: the notes and the password of both are live or a kept version afterwards, and open with the PIN', async () => {
@@ -400,6 +417,55 @@ test('two computers change the entry at once, whichever syncs first: the notes a
       }
     }
   }
+});
+
+test('an upload taken in the middle of an add or a removal does not stay on another computer once the finished entry is uploaded', async () => {
+  const runs: [Promise<Saved>, (w: Window) => Promise<unknown>, string[]][] = [
+    [enrolledEntry(), removeAll, []],
+    [protectedEntry(), (w) => add(w, LAPTOP), ['laptop']],
+  ];
+  for (const [start, run, ids] of runs) {
+    const here = disk(await start);
+    await run(windowOver(here));
+    for (const [at, copy] of here.copies.entries()) {
+      const there = disk(onAnotherComputer(await start));
+      await synced(there, disk(copy));
+      await synced(there, here);
+      assert.deepEqual([idsOf((await heldIn(there.now())).notes), idsOf((await heldIn(there.now())).password)], [ids, ids], `uploaded after write ${at + 1}`);
+    }
+  }
+});
+
+test('a cleared value that a sync brings back has the authenticators of the entry as it is now, never those that were removed', async () => {
+  for (const [change, ids] of [[removeAll, []], [() => Promise.resolve(), ['laptop']]] as const) {
+    const here = disk(await enrolledEntry());
+    const w = windowOver(here);
+    await w.storage.updateNodeFields(ACCOUNT, ENTRY, {});
+    await w.storage.deletePassword(ACCOUNT, ENTRY);
+    await change(w);
+    await synced(here, disk(onAnotherComputer(await enrolledEntry())));
+    const { password } = await heldIn(here.now());
+    assert.equal(await withPin(must(password)), 'hunter2');
+    assert.deepEqual(idsOf(password), ids);
+  }
+});
+
+test('a side that lost with its authenticator is kept once, however often the apply fails', async () => {
+  const mine = disk(await enrolledEntry());
+  const theirs = disk(onAnotherComputer(await enrolledEntry()));
+  for (const [on, text] of [[mine, 'mine'], [theirs, 'theirs']] as const) {
+    const w = windowOver(on);
+    await openByPin(w);
+    await (await savingWriter(w)).setNotes(ACCOUNT, ENTRY, text);
+    await w.storage.updateNodeFields(ACCOUNT, ENTRY, (node) => ({ ...node, updatedAt: text === 'mine' ? 1 : 2 }));
+  }
+  const w = windowOver(mine);
+  const [local, remote] = [await w.storage.getSnapshot(ACCOUNT), await windowOver(theirs).storage.getSnapshot(ACCOUNT)];
+  const { merged } = mergeProfiles(local, remote, Date.now());
+  for (const failed of [1, 2]) {
+    assert.equal((await keepProtectionLosers(w.storage, ACCOUNT, local, remote, merged, failed)).length, 1);
+  }
+  assert.deepEqual([...(await textsIn(mine.now())).kept].sort(), ['hunter2', 'mine', 'older pw']);
 });
 
 /** One sync on `mine` with `theirs` as the uploaded copy, as `syncManager` runs it: the losers recorded, then the merge applied. */

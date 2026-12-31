@@ -52,8 +52,11 @@ export async function releasedKey(storage: StorageManager, accountId: string, en
   const decisions = decisionsOf(storage, accountId, entityId); // before the values: an older count can only refuse, never allow
   const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));
   const item = authenticatorsOf(header).find((one) => one.id === credentialId);
-  const key = item === undefined ? undefined : openEntryKeyWrap(item, accountId, prfSecret);
-  return header === undefined || key === undefined ? undefined : new EntryKey(key, header, decisions);
+  if (header === undefined || item === undefined) {
+    return undefined;
+  }
+  const key = openEntryKeyWrap(item, header.wrap, accountId, prfSecret);
+  return key === undefined ? undefined : new EntryKey(key, header, decisions);
 }
 
 class CheckedPin {
@@ -261,10 +264,16 @@ async function writtenOnce(storage: StorageManager, typed: TypedPin, before: Ent
   return wrote ? (ended ?? { kind: 'done', dropped: made.dropped }) : undefined;
 }
 
+/**
+ * The values, and the entry stamped as changed once more after the last one. A sync reads without the lease, so it can
+ * upload the first stamp with values from before the run. The second stamp is newer than that, so the finished entry
+ * replaces such an upload everywhere. A run stopped before it left the entry unfinished or unsaid, and is run again.
+ */
 async function storeEach(storage: StorageManager, at: EntryAt, values: Prepared['values']): Promise<void> {
   for (const [slot, value] of values) {
     await slot.store(storage, at.accountId, at.entityId, value);
   }
+  await storage.updateNodeFields(at.accountId, at.entityId, {}); // not a decision about the PIN
 }
 
 async function withOneMore(opened: readonly Opened[], typed: TypedPin, released: Released, now: number): Promise<Prepared> {
@@ -275,7 +284,7 @@ async function withOneMore(opened: readonly Opened[], typed: TypedPin, released:
 /** The entry's key stays: the sealed values change nothing but their list of authenticators. A value found in the clear is sealed. */
 async function underSameKey(opened: readonly Opened[], header: EntryHeader, typed: TypedPin, released: Released, now: number): Promise<Prepared> {
   const raw = await entryKeyByPin(header, typed.at.accountId, typed.pin);
-  const next = await zeroedIfItFails(raw, () => withAuthenticator(header, wrapEntryKey(raw, typed.at.accountId, released, released.prfSecret, now)));
+  const next = await zeroedIfItFails(raw, () => withAuthenticator(header, wrapEntryKey(raw, header.wrap, typed.at.accountId, released, released.prfSecret, now)));
   const values = await sealedUnder(opened, new EntryKey(raw, next, 0), (one) => (one.read.kind === 'locked' ? withKeyWraps(one.raw, next.keyWraps) : undefined));
   return { values, dropped: [] };
 }
@@ -283,7 +292,7 @@ async function underSameKey(opened: readonly Opened[], header: EntryHeader, type
 /** A new key for every value, held by the PIN — and by this one authenticator, when one is added. */
 async function underNewKey(opened: readonly Opened[], typed: TypedPin, released: Released | undefined, now: number): Promise<Prepared> {
   const { key, header } = await newEntryKey(typed.at.accountId, typed.pin, now);
-  const next = await zeroedIfItFails(key, () => (released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, typed.at.accountId, released, released.prfSecret, now))));
+  const next = await zeroedIfItFails(key, () => (released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, header.wrap, typed.at.accountId, released, released.prfSecret, now))));
   return { values: await sealedUnder(opened, new EntryKey(key, next, 0), () => undefined), dropped: namesOf(opened, released?.credentialId) };
 }
 

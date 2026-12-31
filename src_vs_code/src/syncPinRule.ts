@@ -1,6 +1,7 @@
 import { SECRET_KINDS, SecretMapKey } from './secretMaps';
-import { isLockedSecret } from './secretEnvelope';
-import { stored } from './storedSecret';
+import { EntryHeader, sameWrap } from './entryKey';
+import { headerOf, isLockedSecret, lockOf, readSecret, withKeyWraps } from './secretEnvelope';
+import { carried, stored } from './storedSecret';
 import type { TreeNode } from './types';
 import { VersionVector, concurrent, dominates, emptyVector, mergeVectors } from './versionVector';
 
@@ -147,6 +148,34 @@ export function fallbackValue(value: string | undefined, rule: FallbackRule): st
     return undefined;
   }
   return isLockedSecret(stored(value)) === (rule === 'sealed') ? value : undefined;
+}
+
+/**
+ * The sealed values the fallback brought into the kept entry take ITS authenticators, not the ones they came with
+ * (#290): under the winner's entry key the winner's list, under any other key none. A value the winner had cleared
+ * would otherwise bring back an authenticator that was removed, and once it is the only value left, that
+ * authenticator would open the entry again. The PIN opens it as before.
+ */
+export function settleBorrowed(merged: SecretSide, winner: SecretSide, id: string): void {
+  for (const key of SEALABLE_MAPS.filter((one) => winner[one]?.[id] === undefined)) {
+    const side = merged[key] ?? {};
+    const value = side[id];
+    if (value !== undefined) {
+      side[id] = carried(withKeyWraps(stored(value), authenticatorsBeside(value, winner, id)));
+    }
+  }
+}
+
+/** The authenticators of the winner's sealed values, when they are under the key `value` is under. */
+function authenticatorsBeside(value: string, winner: SecretSide, id: string): readonly unknown[] | undefined {
+  const wrap = sealedHeader(value)?.wrap;
+  const headers = SEALABLE_MAPS.map((key) => sealedHeader(winner[key]?.[id]));
+  return headers.find((header) => header !== undefined && wrap !== undefined && sameWrap(header.wrap, wrap))?.keyWraps;
+}
+
+function sealedHeader(value: string | undefined): EntryHeader | undefined {
+  const lock = lockOf(readSecret(stored(value)));
+  return lock === undefined ? undefined : headerOf(lock);
 }
 
 /**

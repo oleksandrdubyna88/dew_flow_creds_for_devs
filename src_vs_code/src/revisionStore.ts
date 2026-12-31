@@ -36,7 +36,7 @@ function parseHistory(raw: string): Revision[] {
  * A kept version carries no authenticator (#290): its values keep their PIN wrap alone, whoever recorded it — an
  * edit, a restore, the side a sync did not take. Otherwise a fingerprint that was removed would go on opening it.
  */
-function withoutAuthenticators(revision: Revision): Revision {
+export function withoutAuthenticators(revision: Revision): Revision {
   const secrets: RevisionSecrets = { ...revision.secrets };
   for (const field of SMALL_FIELDS) {
     const kept = secrets[field];
