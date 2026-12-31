@@ -84,17 +84,21 @@ function loginWorld({ OUT, itestStorage }) {
   /** A real `VaultKeys`, the lock link and the settings link (auto-lock at its default, 720) and a manager of its own. */
   function legWorld(rig) {
     const { VaultKeys } = require(path.join(OUT, 'vaultKeys.js'));
+    const { lockStampIn } = require(path.join(OUT, 'lockSignal.js'));
     const { connectAgentToLock, connectAgentToOtherWindows, connectAgentToSettings } = require(path.join(OUT, 'sshAgentWiring.js'));
     const { SshAgentManager } = require(path.join(OUT, 'sshAgentManager.js'));
     const published = {};
-    const vaultKeys = new VaultKeys(mapSecretStorage());
+    const storageDir = path.join(rig.dir, rig.folder);
+    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    const vaultKeys = new VaultKeys(mapSecretStorage(), { stamp: lockStampIn(storageDir, () => undefined), idleMinutes: () => 720, wait, tell: () => undefined });
+    vaultKeys.unlockWithNothingToCheck(); // a window starts locked (#464); these legs begin in an open one
     const manager = new SshAgentManager(
       itestStorage(rig.pem),
-      path.join(rig.dir, rig.folder),
+      storageDir,
       { replace: (name, value) => { published[name] = value; }, delete: () => undefined, set description(_v) {} },
       () => vaultKeys.noteUserActivity(),
     );
-    const heard = connectAgentToOtherWindows(path.join(rig.dir, rig.folder), manager); // #270: the lock link publishes to the other windows
+    const heard = connectAgentToOtherWindows(storageDir, manager); // #270: a lock in another window ends this one's login windows
     const links = [connectAgentToLock(vaultKeys, manager, heard), connectAgentToSettings(vaultKeys, manager)];
     const close = () => {
       links.forEach((link) => link.dispose());

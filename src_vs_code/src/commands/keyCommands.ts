@@ -27,9 +27,9 @@ import { showRecoveryCodeView } from '../recoveryCodeView';
 import { isRecoveryCodeError } from '../recoveryCode';
 import { envelopeWithoutRecoveryCode } from '../securityKeyOps';
 import { autoLockMinutesSetting } from '../autoLockSetting';
-import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, unlockWithNoVault } from '../noVaultUnlock';
+import { NO_VAULT_CONFIRM, NO_VAULT_UNLOCK, NoVaultUnlockHost, VaultSeen, noVaultAnswer, unlockWithNoVault } from '../noVaultUnlock';
 import { nasPathFor } from '../nasPaths';
-import { repaintOnLock } from '../lockNow';
+import { repaintOnFollowedUnlock, repaintOnLock } from '../lockNow';
 export interface KeyCommandsHost {
   readonly keyHost: KeyAddHost;
   readonly lockNow: (notice: string) => void;
@@ -47,6 +47,8 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
   const { keyHost, lockNow, log, refreshReadiness, register, storage, sync, transports, vaultKeys } = host;
   // The emitter is disposed with `vaultKeys` (extension.ts pushes it to the subscriptions), and its listeners with it.
   repaintOnLock(vaultKeys, refreshReadiness, log);
+  repaintOnFollowedUnlock(vaultKeys, refreshReadiness, log);
+  vaultKeys.noVaultAnywhere = async (account) => noVaultAnswer(await noVaultHost(host, account).facts()).kind === 'confirm';
 
   register('credSshManager.addSecurityKey', async (target) => {
     const account = await accountFromTargetOrPick(target, storage, 'Add a security key to…');
@@ -113,7 +115,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
     if (confirmed !== 'Remove') {
       return;
     }
-    const key = await vaultKeys.unlock(account, raw, { interactive: true });
+    const key = await vaultKeys.unlock(account, raw, { interactive: true, ownVault: true });
     if (key === undefined) {
       void vscode.window.showErrorMessage(
         wouldRekey
@@ -216,7 +218,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
         return;
       }
     }
-    const key = await vaultKeys.unlock(account, raw, { interactive: true });
+    const key = await vaultKeys.unlock(account, raw, { interactive: true, ownVault: true });
     if (key === undefined) {
       void vscode.window.showErrorMessage('Could not unlock the vault — no recovery code was set.');
       return;
@@ -277,12 +279,11 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       );
       return;
     }
-    const typed = await vaultKeys.promptRecoveryCode(account);
-    if (typed === undefined) {
-      return;
-    }
     try {
-      const key = await vaultKeys.unlockWithRecoveryCode(account, raw, typed);
+      const key = await vaultKeys.unlockWithRecoveryCode(account, raw);
+      if (key === 'refused' || key === 'cancelled') {
+        return; // the organisation's sentence is on the screen already, or the person closed the box
+      }
       if (isRecoveryCodeError(key) || key === 'no-recovery-code') {
         void vscode.window.showErrorMessage(
           key === 'bad-checksum'
@@ -328,7 +329,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
     if (confirmed !== 'Remove') {
       return;
     }
-    const key = await vaultKeys.unlock(account, raw, { interactive: true });
+    const key = await vaultKeys.unlock(account, raw, { interactive: true, ownVault: true });
     if (key === undefined) {
       void vscode.window.showErrorMessage('Could not unlock the vault — nothing removed.');
       return;
@@ -359,7 +360,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       return;
     }
     try {
-      const key = await vaultKeys.unlock(account, raw, { interactive: true });
+      const key = await vaultKeys.unlock(account, raw, { interactive: true, ownVault: true });
       if (key === undefined) {
         void vscode.window.showErrorMessage('Vault stays locked.');
         return;
@@ -390,9 +391,9 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
         minutes: h * 60,
       })),
       {
-        label: 'Only when the window closes',
+        label: 'Never by itself',
         detail:
-          'No idle timer. The cached key lives only in memory, so closing VS Code always locks — this switches off just the idle lock.',
+          'No idle timer. The vaults stay open, also after a restart of VS Code, until you lock them.',
         description: current === 0 ? '$(check) current' : undefined,
         minutes: 0,
       },
@@ -409,14 +410,14 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
     await config.update('autoLockMinutes', picked.minutes, vscode.ConfigurationTarget.Global);
     void vscode.window.showInformationMessage(
       picked.minutes === 0
-        ? 'Idle auto-lock is off. The vaults still lock whenever the window closes.'
+        ? 'Idle auto-lock is off. The vaults stay open until you lock them.'
         : `Vaults will lock after ${picked.label} idle.`,
     );
   });
 
   register('credSshManager.lockVaults', () => {
     lockNow(
-      'Vaults locked. Background sync is paused until you unlock; your saved credentials still work locally.',
+      'Vaults locked in every VS Code window of this computer. Background sync is paused until you unlock; your saved credentials still work locally.',
     );
   });
 }
@@ -453,7 +454,10 @@ async function vaultSeen(transports: TransportFactory, account: StoredAccount): 
     return 'absent';
   }
   try {
-    return (await transport.readVault(account)) === undefined ? 'absent' : 'present';
+    if ((await transport.readVault(account)) !== undefined) {
+      return 'present';
+    }
+    return (await transport.reachable?.()) === false ? 'unknown' : 'absent';
   } catch {
     return 'unknown';
   }

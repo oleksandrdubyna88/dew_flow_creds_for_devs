@@ -132,6 +132,8 @@ export interface Parts {
   mocks?: Record<string, unknown>;
   /** The switch of the new flow (§4.5), as the host hands it. Default: on, as CI runs the new flow; `false` is the released road. */
   bridgeFlow?: boolean;
+  /** Why the account of a bridge may not be used now (#464). Default: it may. */
+  standing?: string;
 }
 
 /** The disposable vault of the host (E3.S4): the three credentials the real resolve tells apart. At most one is given. */
@@ -426,6 +428,7 @@ export function world(parts: Parts = {}): World {
     aliasMap: () => ({}),
     bridges: w.bridges,
     bridgeFlow: parts.bridgeFlow ?? true,
+    standingOf: () => Promise.resolve(parts.standing ?? ''),
     // S2: a session keeps each bridge; this window always owns it here and the vault is unlocked.
     bridgeSessions: new BridgeSessions({ takeOwnership: () => Promise.resolve({ owns: () => true, release: () => Promise.resolve() }), unlocked: () => true, onState: () => undefined }),
     log: { info: say, warn: say },

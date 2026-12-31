@@ -119,6 +119,14 @@ test('S1: Open Remote Bridge forwards to the bridge\'s OWN listener (not the mai
   assert.equal(w.listeners[0].closed, true, 'the bridge ended: its listener is closed');
 });
 
+test('#464: an account that may not be used gets no bridge: no listener, no ssh, no note, and the person reads why', async () => {
+  const w = world({ standing: 'me@corp.test has been deactivated by an administrator', clicks: [writtenKey('/storage/keys/1/call.key')] });
+  await click(w, 'openRemoteBridge');
+  await settled();
+  assert.deepEqual([w.listeners.length, w.children.length, w.notes.length], [0, 0, 0]);
+  assert.ok(w.warnings.some((text) => text.includes('was not opened: me@corp.test has been deactivated')), JSON.stringify(w.warnings));
+});
+
 /** Runs the note command with a real `sh`, as sshd would: HOME is `home`, the note on stdin. */
 function runNoteCommand(command: string, home: string, stdin: string): { status: number | null; stderr: string } {
   const result = spawnSync('/bin/sh', ['-c', command], { input: stdin, env: { ...process.env, HOME: home }, encoding: 'utf8' });

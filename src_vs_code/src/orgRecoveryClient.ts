@@ -1,3 +1,4 @@
+import type { HearStanding } from './serverStanding';
 import { CorpApiClient } from './corpApiClient';
 import { ServerMetrics, isServerMetrics } from './serverMetricsPage';
 import { StoredAccount } from './types';
@@ -196,8 +197,9 @@ export class OrgRecoveryClient {
     readonly location: string,
     tokenFor: (account: StoredAccount) => Promise<string | undefined>,
     timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+    standing?: HearStanding,
   ) {
-    this.api = new CorpApiClient(location, tokenFor, timeoutMs);
+    this.api = new CorpApiClient(location, tokenFor, timeoutMs, standing);
   }
 
   private request(account: StoredAccount, path: string, init: RequestInit = {}): Promise<Response> {

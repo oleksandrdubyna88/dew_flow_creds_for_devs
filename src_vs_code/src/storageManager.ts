@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import { ProfileSnapshot } from './syncMerge';
 import { rememberedQuarantine } from './idQuarantine';
-import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, REMOVAL_FAILED, WHOLE_PROFILE } from './profileChanges';
+import { APPLY_BEGINS, APPLY_ENDED, FaultReporter, ProfileChanges, ProfileListener, ProfileScope, REMOVAL_FAILED, WHOLE_PROFILE, exceptLockShare } from './profileChanges';
 import { ForeignTreeWrites } from './foreignTreeWrites';
 import { SigningKeypair } from './shareSignature';
 import { ensureSigningKeypair, readSigningKeypair } from './signingKeyStore';
@@ -127,10 +127,10 @@ export class StorageManager implements vscode.Disposable {
     this.writes = leasedWrites(lockDir);
     this.heldRotations = quarantineStore(secrets, globalState, this.writes);
     // A password written by another window of this profile lands in the keychain without passing through this instance; the change event is the only way to learn of it.
-    this.secretsListener = secrets.onDidChange((event?: { key?: string }) => {
+    this.secretsListener = secrets.onDidChange(exceptLockShare((event) => {
       this.secretsEpoch += 1;
       this.changes.emit({ secretKey: event?.key });
-    });
+    }));
   }
 
   dispose(): void {

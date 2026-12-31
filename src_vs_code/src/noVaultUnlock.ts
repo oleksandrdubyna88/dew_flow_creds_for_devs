@@ -9,8 +9,8 @@
  * because sync was off, and sync does not run while the window is locked, so the file could not appear.</p>
  *
  * <p>What the lock guards there is nothing a PIN or a key could prove: there is no envelope, no wrap and no
- * master key, and the saved credentials work locally while locked. The lock is in memory only, so a restart of
- * VS Code already clears it. So the person is asked once, and the lock opens.</p>
+ * master key, and the saved credentials work locally while locked. So the person is asked once, and
+ * the lock of this window opens.</p>
  *
  * <p>Only when NO account of the window has a vault. While one does, that vault is what a person proves
  * against, and opening the one shared lock from an account with nothing to check would make its lock
@@ -116,6 +116,6 @@ export async function unlockWithNoVault(email: string, host: NoVaultUnlockHost):
     return;
   }
   host.unlock();
-  host.say('info', 'Vaults unlocked. No account here has a vault yet, so there was nothing to check.');
+  host.say('info', 'Vaults unlocked in this VS Code window only. No account here has a vault yet, so there was nothing to check.');
   await host.refresh();
 }

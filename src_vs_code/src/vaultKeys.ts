@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { LockState } from './lockState';
+import { LockArrivedError, Ticket } from './sharedLock';
+import { accountHash } from './keyPassing';
+import { Attempt, UnlockOptions, VaultLock } from './vaultLock';
 import { isBoundVault } from './devLoginKeyOps';
 import {
   BackupError,
@@ -9,6 +11,7 @@ import {
   readVaultVersion,
   readVaultWraps,
   requireIntactEnvelope,
+  verifyEnvelopeMac,
 } from './cryptoUtils';
 import {
   KeyWrap,
@@ -92,7 +95,7 @@ async function assertUnder(email: string, wraps: readonly KeyWrap[], step: Asser
   }
 }
 
-export class VaultKeys {
+export class VaultKeys extends VaultLock {
   /**
    * Told when a legacy (bare-`localhost`) credential opened a vault, so the host can offer the
    * re-registration — after the caller's own work, never inside it (security-tail item 1).
@@ -101,26 +104,29 @@ export class VaultKeys {
 
   private readonly cache = new Map<string, VaultKey>();
 
-  /**
-   * Fires, once, after every lock — whichever road reached `lock()` (the *Lock Vaults* command, the idle
-   * timer, a corporate deactivation). A multicast event on purpose, never a settable callback like
-   * `loginKeys`: a second subsystem assigning one later would silently replace the SSH agent's handler
-   * and leave signing windows open after a lock (#197, E2.1).
-   */
-  private readonly locked = new vscode.EventEmitter<void>();
+  protected wipeKeys(): void {
+    this.clearCache();
+  }
 
-  readonly onDidLock: vscode.Event<void> = this.locked.event;
+  /** Accounts whose vault this window has bound to an organisation, or read as bound: the cached wraps may be older, and an old copy lifts nothing. */
+  private readonly boundHere = new Set<string>();
 
-  private readonly unlocked = new vscode.EventEmitter<void>();
+  protected passable(account: string): Buffer | undefined {
+    for (const [accountId, key] of this.cache) {
+      if (accountHash(accountId) === account) {
+        return this.boundHere.has(accountId) ? undefined : unboundKey(key);
+      }
+    }
+    return undefined;
+  }
 
-  /** Fired when a locked vault opens again: a Remote Bridge that Lock ended connects again (change 11.1, S2). Not fired for an open that was not locked. */
-  readonly onDidUnlock: vscode.Event<void> = this.unlocked.event;
-
-  /** Locked-ness and the idle clock. Kept out of this class so its rules are testable
-   *  without a `vscode` runtime — see lockState.ts. */
-  private readonly lockState = new LockState();
-
-  constructor(private readonly secrets: vscode.SecretStorage) {}
+  /** The key another window passes on, when it opens this very file and the file's signature says so. */
+  private async passedKey(account: StoredAccount, wraps: readonly KeyWrap[], vaultContent: string): Promise<Buffer | undefined> {
+    if (isBoundVault(wraps)) {
+      return undefined;
+    }
+    return this.passing.ask(account.accountId, (key) => verifyEnvelopeMac(vaultContent, key) === 'ok');
+  }
 
   /**
    * Where a bound vault's server key comes from — set once at activation for a corporate
@@ -182,51 +188,6 @@ export class VaultKeys {
     }
   }
 
-  /**
-   * Lock the vaults: forget the cached keys AND refuse the stored PIN until somebody
-   * unlocks deliberately.
-   *
-   * <p>The second half is the part that was missing. Clearing the cache alone left the
-   * Sync PIN sitting in the OS keychain, and the next automatic sync — five minutes
-   * later by default — opened the vault again without asking anyone.</p>
-   */
-  lock(): void {
-    // Dropping the reference is not forgetting the key: it leaves the bytes in the
-    // heap for the collector to move around at its convenience, and a dump taken in
-    // between reads them. Locking is supposed to mean the key is gone.
-    for (const key of this.cache.values()) {
-      wipe(key);
-    }
-    this.cache.clear();
-    this.lockState.lock();
-    // Last, after the vault is already locked: a listener (the SSH agent ends its windows) sees the final state.
-    this.locked.fire();
-  }
-
-  /** Ends the lock event with the extension: a lock after this still locks, and tells nobody. */
-  dispose(): void {
-    this.locked.dispose();
-    this.unlocked.dispose();
-  }
-
-  /** The person opened the vault: the lock state learns it, and a vault that WAS locked says so. */
-  private noteUnlocked(): void {
-    const was = this.lockState.isLocked();
-    this.lockState.noteUnlocked(Date.now());
-    if (was) {
-      this.unlocked.fire();
-    }
-  }
-
-  isLocked(): boolean {
-    return this.lockState.isLocked();
-  }
-
-  /** Whether the idle window has elapsed. The caller owns the timer; this owns the rule. */
-  dueForAutoLock(nowMs: number, idleMinutes: number): boolean {
-    return this.lockState.dueForAutoLock(nowMs, idleMinutes);
-  }
-
   // ---------- PIN storage ----------
 
   /** This account's PIN, falling back to the legacy machine-wide one. */
@@ -242,7 +203,18 @@ export class VaultKeys {
 
   async savePin(account: StoredAccount, pin: string): Promise<void> {
     await this.secrets.store(pinKey(account.accountId), pin);
-    this.cache.delete(account.accountId);
+    this.clearCache(account.accountId);
+  }
+
+  /** The PIN a person typed during an unlock. A lock or a deactivation that comes while it is stored wins: the PIN goes again. */
+  private async savePinUnder(account: StoredAccount, pin: string, ticket: Ticket): Promise<void> {
+    await this.secrets.store(pinKey(account.accountId), pin); // not `savePin`, which forgets the key this PIN has just opened
+    try {
+      this.requireStillAllowed(account, ticket);
+    } catch (error) {
+      await this.secrets.delete(pinKey(account.accountId));
+      throw error;
+    }
   }
 
   /**
@@ -250,7 +222,7 @@ export class VaultKeys {
    * kept for this machine, a code that lives on disk is a code that stopped being an
    * offline factor.
    */
-  async promptRecoveryCode(account: StoredAccount): Promise<string | undefined> {
+  private async promptRecoveryCode(account: StoredAccount): Promise<string | undefined> {
     return vscode.window.showInputBox({
       title: `Unlock ${account.email} with the recovery code`,
       prompt: 'The printed code — RC1-XXXXX-…  Dashes, spaces and case do not matter.',
@@ -267,12 +239,20 @@ export class VaultKeys {
    * key — so no automatic path would ever reach the code. It goes through `remember`, so
    * the caller's follow-up "set a new PIN" finds the master key already cached and needs
    * no second gesture.</p>
+   *
+   * <p>It asks for the code itself, after the ticket is taken: a lock while the box is open wins, as on every other road (#464).</p>
    */
-  async unlockWithRecoveryCode(
-    account: StoredAccount,
-    vaultContent: string,
-    typed: string,
-  ): Promise<VaultKey | RecoveryCodeError | 'no-recovery-code'> {
+  async unlockWithRecoveryCode(account: StoredAccount, vaultContent: string): Promise<VaultKey | RecoveryCodeError | 'no-recovery-code' | 'refused' | 'cancelled'> {
+    // As every other road: an account the organisation deactivated is not opened by its paper code either. The sentence is shown there.
+    if (this.refusedByStanding(account, true)) {
+      return 'refused';
+    }
+    const ticket = this.shared.ticket(true);
+    const typed = await this.promptRecoveryCode(account);
+    return typed === undefined ? 'cancelled' : this.openWithCode(account, vaultContent, typed, ticket);
+  }
+
+  private openWithCode(account: StoredAccount, vaultContent: string, typed: string, ticket: Ticket): VaultKey | RecoveryCodeError | 'no-recovery-code' {
     const parsed = parseRecoveryCode(typed);
     if (isRecoveryCodeError(parsed)) {
       return parsed;
@@ -282,9 +262,8 @@ export class VaultKeys {
     if (wrap === undefined) {
       return 'no-recovery-code';
     }
-    const master = unwrapWithRecoveryCode(wrap, parsed.secret);
-    const key = this.remember(account, master, wraps, vaultContent);
-    this.noteUnlocked();
+    const key = this.remember(account, unwrapWithRecoveryCode(wrap, parsed.secret), wraps, vaultContent, { ticket, keeps: true });
+    this.openOrWipe(() => this.forgetOpened(account, key), { ticket, opens: 'all', keeps: true });
     return key;
   }
 
@@ -313,20 +292,25 @@ export class VaultKeys {
   async unlock(
     account: StoredAccount,
     vaultContent: string | undefined,
-    options: { interactive: boolean },
+    options: UnlockOptions,
   ): Promise<VaultKey | undefined> {
-    const key = await this.unlockInner(account, vaultContent, options);
-    if (key !== undefined) {
-      // Only a caller that CAN prompt is the user being present. A background cycle
-      // opening the vault must not postpone auto-lock — that is what made the setting
-      // inert as soon as auto-sync was switched on.
-      if (options.interactive) {
-        this.noteUnlocked();
-      } else {
-        this.lockState.noteBackgroundUnlock(Date.now());
+    const ticket = this.shared.ticket(options.interactive);
+    const attempt: Attempt = { ticket, opens: 'nothing', keeps: options.ownVault === true || !this.lockState.isLocked() };
+    try {
+      const key = await this.unlockInner(account, vaultContent, options, attempt);
+      if (key !== undefined) {
+        this.noteOpened(() => this.forgetOpened(account, key), options, attempt);
       }
+      return key;
+    } catch (error) {
+      return this.lockWon(error, options.interactive);
     }
-    return key;
+  }
+
+  /** The unlock lost at its last step: neither the caller's copy nor the cached key stays. */
+  private forgetOpened(account: StoredAccount, key: VaultKey): void {
+    wipe(key);
+    this.clearCache(account.accountId);
   }
 
   /**
@@ -350,7 +334,7 @@ export class VaultKeys {
       this.saidStanding.delete(account.accountId);
       return false;
     }
-    this.cache.delete(account.accountId);
+    this.clearCache(account.accountId);
     this.sayStandingOnce(account.accountId, standing, always);
     return true;
   }
@@ -370,20 +354,54 @@ export class VaultKeys {
    * and the same `onDidUnlock`, so a bridge that the lock closed comes back (NV10); no key is made or cached.
    */
   unlockWithNothingToCheck(): void {
-    this.noteUnlocked();
+    this.shared.opened(this.shared.ticket(true), false); // this window alone: nobody proved anything
   }
 
-  /** The user touched a stored secret. Postpones auto-lock; does not unlock anything. */
-  noteUserActivity(): void {
-    this.lockState.noteUserActivity(Date.now());
+  /**
+   * Whether this window has no vault at all that a person could be checked against: no account has one, and every sync location could be
+   * read (`noVaultUnlock.ts`). Asked while locked. Not wired is no.
+   */
+  noVaultAnywhere: ((account: StoredAccount) => Promise<boolean>) | undefined;
+
+  private async mayAskPin(account: StoredAccount, vaultContent: string | undefined): Promise<boolean> {
+    return vaultContent !== undefined || this.nothingToCheck(account);
+  }
+
+  private async nothingToCheck(account: StoredAccount): Promise<boolean> {
+    return (await this.noVaultAnywhere?.(account)) === true;
+  }
+
+  /**
+   * The key of a file that only a PIN opens, or of no file yet, for a LOCKED window (#464). Such a key is made from whatever was typed, so
+   * the PIN is tried on the file first; with no file a PIN is asked only where there is nothing to check anywhere.
+   */
+  private async checkedPinKey(account: StoredAccount, vaultContent: string | undefined, attempt: Attempt): Promise<VaultKey | undefined> {
+    if (!(await this.mayAskPin(account, vaultContent))) {
+      return undefined;
+    }
+    const key = pinOnlyKey(account, await this.promptPin(account, 'Unlock vault'));
+    return key !== undefined && (await this.fits(account, vaultContent, key, attempt)) ? key : undefined;
+  }
+
+  /** Throws for a wrong PIN. With no file it looks again: a vault can appear while the PIN is typed. */
+  private async fits(account: StoredAccount, vaultContent: string | undefined, key: VaultKey, attempt: Attempt): Promise<boolean> {
+    if (vaultContent === undefined) {
+      attempt.opens = 'here';
+      return this.nothingToCheck(account);
+    }
+    await this.decrypt(vaultContent, key);
+    attempt.opens = 'all';
+    return true;
   }
 
   // eslint-disable-next-line complexity, max-lines-per-function
   private async unlockInner(
     account: StoredAccount,
     vaultContent: string | undefined,
-    options: { interactive: boolean },
+    options: UnlockOptions,
+    attempt: Attempt,
   ): Promise<VaultKey | undefined> {
+    const { ticket } = attempt;
     // The corporate standing comes first: an account an administrator deactivated, or one whose
     // offline lease has run out, is not opened by ANY route — including a person typing their PIN.
     // Nothing is deleted, and one successful sync restores it; the sentence says so.
@@ -401,13 +419,9 @@ export class VaultKeys {
 
     if (version === 1) {
       // A v1 vault has no security-key wrap to touch, so presence means typing the PIN.
-      const pin = this.lockState.requiresPresence()
-        ? await this.promptPin(account, 'Unlock vault')
-        : await this.resolvePin(account, options.interactive);
-      if (pin === undefined) {
-        return undefined;
-      }
-      return { version: 1, passphrase: account.accountId + pin, pin };
+      return this.lockState.requiresPresence()
+        ? this.checkedPinKey(account, vaultContent, attempt)
+        : pinOnlyKey(account, await this.resolvePin(account, options.interactive, ticket));
     }
 
     // Unlocking a LOCKED vault has to cost a gesture. Everything below that opens it
@@ -425,6 +439,7 @@ export class VaultKeys {
       // original finding, one level up.
       if (vaultContent !== undefined) {
         requireIntactEnvelope(vaultContent, cached.masterKey);
+        this.noteBoundFile(account, readVaultWraps(vaultContent).filter(isKeyWrap));
       }
       // A detached copy: a caller holding this across awaits must not have its bytes
       // zeroed by an auto-lock tick wiping the cache mid-operation. See detachVaultKey.
@@ -437,7 +452,16 @@ export class VaultKeys {
 
     const pinWrap = wraps.find((w) => w.kind === 'pin');
     const salts = prfSaltsByCredential(wraps);
-    const storedPin = pinWrap !== undefined ? await this.resolvePin(account, false) : undefined;
+    const storedPin = pinWrap !== undefined ? await this.resolvePin(account, false, ticket) : undefined;
+
+    // Another window of this computer may hold the key of a vault that no saved PIN opens: one touch, not one per window (#464).
+    if (!needsGesture && storedPin === undefined) {
+      const passed = await this.passedKey(account, wraps, vaultContent!);
+      if (passed !== undefined) {
+        return this.remember(account, passed, wraps, vaultContent!, attempt); // which zeroes it when a lock came
+      }
+      this.shared.requireStanding(ticket);
+    }
 
     // The cascade broke three times while it lived inline here; the decision is
     // unlockPlan now, tested on its own — including the one question the old cascade
@@ -474,8 +498,11 @@ export class VaultKeys {
           storedPin!,
           await this.loginKeyFor(account, wraps),
         );
-        return this.remember(account, master, wraps, vaultContent!);
+        return this.remember(account, master, wraps, vaultContent!, attempt);
       } catch (error) {
+        if (error instanceof LockArrivedError) {
+          throw error; // not a wrong PIN: a lock came, and nothing is asked again
+        }
         // A TAMPERED file is not a wrong PIN, and this catch is where the two would be confused:
         // the stored PIN opened the wrap perfectly well, and what failed afterwards was the
         // envelope's own signature. Swallowing it here would send a background cycle on as though
@@ -527,7 +554,8 @@ export class VaultKeys {
     if (way === 'key') {
       const { result, used } = await this.assertKey(account, wraps);
       const master = unwrapWithPrf(used, result.secret, await this.loginKeyFor(account, wraps));
-      const vaultKey = this.remember(account, master, wraps, vaultContent!);
+      const vaultKey = this.remember(account, master, wraps, vaultContent!, attempt);
+      attempt.opens = 'all';
       if (isLegacyKeyWrap(used)) {
         // Opened by a credential bound to the bare `localhost` (pre-0.81). Said, not done: the
         // re-registration rewrites the envelope, and this unlock's caller may be about to as well.
@@ -547,8 +575,14 @@ export class VaultKeys {
       // The key is verified BEFORE the PIN is persisted: a refusal must leave nothing behind, and
       // `savePin` writes to SecretStorage. Raised by the review gate against the first version,
       // which saved first and threw second.
-      const verified = this.remember(account, master, wraps, vaultContent!);
-      await this.savePin(account, pin);
+      const verified = this.remember(account, master, wraps, vaultContent!, attempt);
+      attempt.opens = 'all';
+      if (attempt.keeps) {
+        await this.savePinUnder(account, pin, ticket).catch((error: unknown) => {
+          this.forgetOpened(account, verified);
+          throw error;
+        });
+      }
       return verified;
     }
     return undefined;
@@ -593,6 +627,7 @@ export class VaultKeys {
     wraps?: readonly KeyWrap[],
   ): Promise<string> {
     if (key.version === 2) {
+      this.noteBinding(account, wraps);
       return encryptJsonWrapped(payload, key.masterKey, wrapsToWrite(key, wraps), account, shares);
     }
     const cached = this.cache.get(account.accountId);
@@ -600,14 +635,34 @@ export class VaultKeys {
       // Already upgraded this session — reuse that master rather than mint a second one.
       return encryptJsonWrapped(payload, cached.masterKey, cached.wraps, account, shares);
     }
+    const ticket = this.shared.ticket(false);
     // The one scrypt a v1→v3 upgrade costs, off the thread the editor types on.
     const init = await wrapPinVaultAsync(payload, account.accountId, key.pin, Date.now(), account, shares);
-    this.cache.set(account.accountId, {
-      version: 2,
-      masterKey: init.masterKey,
-      wraps: init.wraps,
-    });
+    this.keepUpgraded(account, { version: 2, masterKey: init.masterKey, wraps: init.wraps }, ticket);
     return init.content;
+  }
+
+  /** The signed file this window has just read is bound: its key is passed on no more. */
+  private noteBoundFile(account: StoredAccount, wraps: readonly KeyWrap[]): void {
+    if (isBoundVault(wraps)) {
+      this.boundHere.add(account.accountId);
+    }
+  }
+
+  /** What this write says about the vault: bound to an organisation from now on, or free of it. A write that names no wraps changes nothing. */
+  private noteBinding(account: StoredAccount, wraps: readonly KeyWrap[] | undefined): void {
+    if (wraps !== undefined) {
+      this.boundHere[isBoundVault(wraps) ? 'add' : 'delete'](account.accountId);
+    }
+  }
+
+  /** The file is written either way; its new key stays here only in an open window, and only if no lock came meanwhile. */
+  private keepUpgraded(account: StoredAccount, key: VaultKey, ticket: Ticket): void {
+    if (!this.isLocked() && this.shared.stands(ticket)) {
+      this.cache.set(account.accountId, key);
+    } else {
+      wipe(key);
+    }
   }
 
   /**
@@ -649,19 +704,39 @@ export class VaultKeys {
     masterKey: Buffer,
     wraps: KeyWrap[],
     vaultContent: string,
+    { ticket, keeps }: Pick<Attempt, 'ticket' | 'keeps'>,
   ): VaultKey {
-    // Throws BackupError('tampered'). Before the cache, deliberately — see above.
-    requireIntactEnvelope(vaultContent, masterKey);
+    try {
+      this.requireStillAllowed(account, ticket);
+      // Throws BackupError('tampered'). Before the cache, deliberately — see above.
+      requireIntactEnvelope(vaultContent, masterKey);
+    } catch (error) {
+      masterKey.fill(0);
+      throw error;
+    }
     const key: VaultKey = { version: 2, masterKey, wraps };
+    if (!keeps) {
+      return key;
+    }
+    this.noteBoundFile(account, wraps);
     this.cache.set(account.accountId, key);
     // Cache the original; hand back a detached copy, so a later lock() wiping the cached
     // Buffer cannot zero the key a caller is still using. See detachVaultKey.
     return detachVaultKey(key);
   }
 
+  /** A lock that came while the vault was being opened wins (#464), and so does the organisation's word that came meanwhile. */
+  private requireStillAllowed(account: StoredAccount, ticket: Ticket): void {
+    this.shared.requireStanding(ticket);
+    if (this.refusedByStanding(account, false)) {
+      throw new LockArrivedError();
+    }
+  }
+
   private async resolvePin(
     account: StoredAccount,
     interactive: boolean,
+    ticket: Ticket,
   ): Promise<string | undefined> {
     const stored = await this.storedPin(account);
     if (stored !== undefined) {
@@ -674,9 +749,20 @@ export class VaultKeys {
     if (entered === undefined) {
       return undefined;
     }
-    await this.savePin(account, entered);
+    this.shared.requireStanding(ticket); // a lock while the box was open: the PIN is not saved
+    await this.savePinUnder(account, entered, ticket);
     return entered;
   }
+}
+
+/** The key of a vault that only a PIN opens. */
+function pinOnlyKey(account: StoredAccount, pin: string | undefined): VaultKey | undefined {
+  return pin === undefined ? undefined : { version: 1, passphrase: account.accountId + pin, pin };
+}
+
+/** A copy of a vault key that may be passed to another window: never the key of a vault bound to an organisation's server (#464). */
+function unboundKey(key: VaultKey): Buffer | undefined {
+  return key.version === 2 && !isBoundVault(key.wraps) ? Buffer.from(key.masterKey) : undefined;
 }
 
 /** The caller's wrap list when it supplied one, the key's own otherwise. */

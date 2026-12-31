@@ -40,6 +40,8 @@ export interface ScopedBridgeHost {
   /** The credential resolver and the note writer, handed in by the command module so its stand-ins in a test stand in here too. */
   readonly resolve: typeof resolveExecAuth;
   readonly writeNote: typeof writeBridgeNote;
+  /** Why this account's bridge may not connect now, or empty: a deactivated account keeps no bridge, whoever unlocked (#464). */
+  readonly standingOf: (accountId: string) => Promise<string>;
   /** Where a reconnect's reasons go: the person is not interrupted by a background attempt. */
   readonly log: (message: string) => void;
 }
@@ -138,15 +140,32 @@ function startReady(host: ScopedBridgeHost, plan: StartPlan, credential: ReadyCa
  */
 export async function connectScoped(host: ScopedBridgeHost, accountId: string, node: { id: string; name: string }, details: EntityMetadata, first: boolean): Promise<BridgeConnection | undefined> {
   const tell = first ? toPerson : toLog(host.log);
+  return (await refusedByStanding(host, accountId, node.name, tell)) ? undefined : connectAllowed(host, { accountId, node, details, tell, interactive: first });
+}
+
+type AllowedPlan = Pick<StartPlan, 'accountId' | 'node' | 'details' | 'tell' | 'interactive'>;
+
+async function connectAllowed(host: ScopedBridgeHost, allowed: AllowedPlan): Promise<BridgeConnection | undefined> {
+  const { accountId, node, details, tell } = allowed;
   const id = bridgeId(() => crypto.randomUUID());
   const listener = await host.agentServer.openBridgeListener({ bridgeId: id, accountId, serverEntityId: node.id, serverName: node.name, target: targetOf(details), remoteOs: details.terminalOs });
   const remotePath = remoteSocketPath(details.user ?? '', id);
-  const started = await startConnection(host, { accountId, node, details, id, port: listener.port, remotePath, tell, interactive: first });
+  const started = await startConnection(host, { ...allowed, id, port: listener.port, remotePath });
   if (started === undefined) {
     await listener.close();
     return undefined;
   }
   return connectionOf(host, started, { listener, remotePath, node, tell, brokerPort: host.agentServer.listeningPort });
+}
+
+/** The account may not be used now: the reason is told, and nothing is started. */
+async function refusedByStanding(host: ScopedBridgeHost, accountId: string, name: string, tell: Tell): Promise<boolean> {
+  const reason = await host.standingOf(accountId);
+  if (reason === '') {
+    return false;
+  }
+  tell.warn(`The Remote Bridge to "${name}" was not opened: ${reason}`);
+  return true;
 }
 
 /** `user@host:port`, as the bridge's context names its target. */

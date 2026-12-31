@@ -6,8 +6,7 @@ import { signWindowLabel } from './treeRowText';
 import type { VaultKeys } from './vaultKeys';
 import { autoLockMinutesSetting } from './autoLockSetting';
 import { autoLockIsOn } from './agentConsent';
-import { KEYS_SERVED_NOTICE, lockSignalUnreadableWarning, othersNotToldError } from './sshAgentTexts';
-import { describeError } from './describeError';
+import { KEYS_SERVED_NOTICE, lockSignalUnreadableWarning } from './sshAgentTexts';
 import { LockSignal, lockSignalIn } from './lockSignal';
 import { markWindowInTerminals } from './windowVariable';
 import { resumeAgentPrompts } from './sshPromptsCommand';
@@ -49,28 +48,19 @@ export interface SshAgentWiringDeps {
  * the idle timer, *Lock Vaults* and a corporate deactivation (which calls `lock()` directly and skips the
  * command's own steps) all arrive here. A key stays loaded — the next signature simply asks again.</p>
  *
- * <p><b>EVERY lock is published (#270, Q1), and this listener is the one place that decides it.</b> Two steps, in
- * this order: this window's own windows end, THEN the lock is published to the other windows (`lockSignal.ts`). So
- * a publish that fails leaves nothing open here. The publish itself tries every way of changing the stamp before it
- * gives up (`PUBLISH_STEPS`); when none worked the other windows were NOT told and may go on signing, and that is an
- * ERROR message with what to do — a line in a log is not enough for a consent the person believes ended. Both steps
- * run inside `lock()`, synchronously: when the person reads "Vaults locked", the stamp is changed or the error is up.
- * The other windows' vaults, forms and bridges are NOT locked by it (Q2): the signal has one reader, the agent's
- * holder of windows (`wireSshAgent`).</p>
+ * <p><b>The lock itself tells the other windows</b> (#464, `sharedLock.ts`): it changes the stamp before this event fires, and says so
+ * to the person when it could not. The agent keeps a reader of its own (`connectAgentToOtherWindows`), asked before every signature.</p>
  */
 export function connectAgentToLock(
   vaultKeys: Pick<VaultKeys, 'onDidLock'>,
-  sshAgent: Pick<SshAgentManager, 'endAllWindows' | 'warn'>,
-  signal: Pick<LockSignal, 'publish'>,
+  sshAgent: Pick<SshAgentManager, 'endAllWindows'>,
+  signal: Pick<LockSignal, 'look'>,
 ): vscode.Disposable {
-  return vaultKeys.onDidLock(() => {
-    sshAgent.endAllWindows('the vaults were locked');
-    try {
-      signal.publish();
-    } catch (error) {
-      const reason = describeError(error);
-      sshAgent.warn(`the other VS Code windows could not be told of the lock: ${reason}`, othersNotToldError(reason), 'error');
+  return vaultKeys.onDidLock(({ by }) => {
+    if (by === 'here') {
+      signal.look(); // this window's own stamp, taken note of before the holder looks: it must not read as a lock made elsewhere
     }
+    sshAgent.endAllWindows(by === 'here' ? 'the vaults were locked' : 'the vaults were locked in another VS Code window');
   });
 }
 

@@ -14,6 +14,28 @@ it is. (A plain call for an entry with a password replaces that entry's earlier 
 version opens the terminal with the focus and `creds-mcp` then adds `keepFocusSkipped`. A dialog that asks for your approval still
 takes the focus.
 
+## [1.34.0] — 2026-12-31 — Changed — one lock and one unlock for every VS Code window; Fixed — a recovery share opens the invite your PIN is for, `creds ls` leaves out deleted entries
+
+### Changed — one lock and one unlock for every VS Code window of this computer (#464)
+
+**Reload every VS Code window after this update.** A window that still runs an older version does not follow the others.
+
+- **A lock in one window locks all of them**, by hand or by auto-lock, in every VS Code profile of this computer. It outlives a restart of
+  VS Code: until now a new window started open.
+- **An unlock in one window opens all of them**: with the PIN, a security key or the recovery code. A window that needs the key gets it from
+  a window that has it, encrypted, on request, and nothing that is stored holds the key itself. If no open window has the key any more, one
+  touch is asked.
+- **Vaults that were open and recently used come back open** after a restart. If they were not used for longer than the auto-lock time
+  (12 hours by default), VS Code starts locked.
+- **The first click after the auto-lock time locks the vaults.** Until now it counted as use and kept them open.
+- **Every window that follows says so** in a message, so you find the reason in each window you come to.
+- **Only a vault opens the lock.** While no account here has a vault yet, an unlock opens its own window only. A backup file you choose is
+  read with its PIN or key, but the lock stays.
+- **A vault file that cannot be read is an error, not "no vault yet".** This is for a synced folder and a git repository: a sync could
+  otherwise write a new vault over one it could not read.
+- **A vault bound to an organisation's server** asks for its own touch in every window: its key is never passed on. When the server says that
+  an account is deactivated, every window locks once, and the account stays refused in all of them until the server says it is active again.
+
 ### Fixed — accepting a recovery share opens the invite your PIN is for (#546)
 
 When a recovery set-up was started again, the invites of both were waiting and only the first was tried: the PIN of the other one

@@ -42,13 +42,13 @@ export function corpPolicyWiring(
   // `server-v*`, and the TTL that keeps an editor left open for a week to about four requests a
   // day. Unauthenticated and anonymous: it carries no token, no email and no server location.
   caches.server.published = (memo, now) => rememberedLatestRelease(SERVER_TAG_PREFIX, memo, now);
+  const reconcile = projectFolderReconciler(vscodeProjectFolderDeps(storage, sync, transports, (m) => void vscode.window.showInformationMessage(m)));
   return policyHost(
     caches,
     (account) => transports.orgMembersFor(account),
     (id, at) => context.globalState.update(policyHeartbeatKey(id), at),
     Date.now,
-    projectFolderReconciler(vscodeProjectFolderDeps(
-      storage, sync, transports, (m) => void vscode.window.showInformationMessage(m))),
+    reconcile,
   );
 }
 

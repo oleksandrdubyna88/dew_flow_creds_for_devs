@@ -29,11 +29,14 @@ export interface LockNowDeps {
   readonly say: (message: string) => void;
 }
 
+/** Said when the lock could not be shared; an error message beside it says what to do about the other windows. */
+const THIS_WINDOW_ONLY = 'Vaults locked in this VS Code window.';
+
 export function makeLockNow(deps: LockNowDeps): (notice: string) => void {
   return (notice) => {
     const closingForms = deps.openForms();
-    deps.vaultKeys.lock();
-    deps.say(lockNotice(notice, closingForms));
+    const othersTold = deps.vaultKeys.lock();
+    deps.say(lockNotice(othersTold ? notice : THIS_WINDOW_ONLY, closingForms));
   };
 }
 
@@ -126,5 +129,18 @@ export function repaintOnLock(
     refreshReadiness().catch((error: unknown) =>
       log.warn('lock', `the vaults are locked, but the account rows were not repainted: ${describeError(error)}`),
     );
+  });
+}
+
+/** Another window's unlock opened this one (#464): the rows and the status bar still say "locked". This window's own unlock repaints by itself. */
+export function repaintOnFollowedUnlock(
+  vaultKeys: { onDidUnlock: (listener: (origin: { readonly followed: boolean }) => void) => { dispose(): void } },
+  refreshReadiness: () => Promise<unknown>,
+  log: { warn(source: string, message: string): void },
+): { dispose(): void } {
+  return vaultKeys.onDidUnlock(({ followed }) => {
+    if (followed) {
+      refreshReadiness().catch((error: unknown) => log.warn('lock', `the vaults are open, but the account rows were not repainted: ${describeError(error)}`));
+    }
   });
 }
