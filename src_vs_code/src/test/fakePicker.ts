@@ -66,13 +66,13 @@ function emulate(w: World, panel: FakePanel): void {
 export function fakePicker(w: World, emulated: boolean): FakePanel[] {
   const panels: FakePanel[] = [];
   const noHook = { dispose: (): undefined => undefined };
-  const worldSettings = w.vscode.workspace as { getConfiguration(): object };
+  const world = w.vscode.workspace as { getConfiguration(): object };
   Object.assign(w.vscode, {
     ViewColumn: { Active: -1 },
     ConfigurationTarget: { Global: 1 },
     workspace: {
-      getConfiguration: () => ({ ...worldSettings.getConfiguration(), update: () => Promise.resolve() }),
-      onDidChangeConfiguration: () => noHook,
+      ...world,
+      getConfiguration: () => ({ ...world.getConfiguration(), update: () => Promise.resolve() }),
     },
   });
   (w.vscode.window as Record<string, unknown>).createWebviewPanel = (viewType: string, title: string, _column: unknown, options: unknown) => {

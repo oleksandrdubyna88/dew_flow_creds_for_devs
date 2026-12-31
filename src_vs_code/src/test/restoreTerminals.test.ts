@@ -220,10 +220,43 @@ test('a terminal that is still running after a reload is left alone, also when i
   tell(41);
   await settled();
   assert.deepEqual([w.infos, typed(w)], [[], []]);
+  assert.equal((pc.windowMemory.get('credSshManager.openTerminals') as unknown[]).length, 1, 'still remembered');
   w.exit(w.live[T('c')], 0, EXIT_REASON.User);
   const next = await restarted(pc, entries, { revived: [T('c')] });
   await pass(5_000);
   assert.deepEqual(next.infos, [], 'it is followed again: closing it forgets it');
+});
+
+test('a tab whose process id is not known in time is left alone, and still offered after the next restart', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = [plain('c')];
+  shutDown(await opened(pc, entries, ['c']));
+  await settled();
+
+  const unknown = await restarted(pc, entries, { revived: [T('c')], pids: { [T('c')]: new Promise(() => undefined) } });
+  await pass(5_000);
+  await pass(2_000);
+  assert.deepEqual([unknown.infos, typed(unknown)], [[], []]);
+  shutDown(unknown);
+  const next = await restarted(pc, entries, { revived: [T('c')] });
+  await pass(5_000);
+  assert.deepEqual(next.infos, ['Not started by itself: claude sessions / c.']);
+});
+
+test('closing a tab that entries of two accounts share forgets both', async (t) => {
+  clock(t);
+  const pc = computer();
+  const entries = [session('a')];
+  shutDown(await opened(pc, entries, ['a']));
+  const key = 'credSshManager.openTerminals';
+  const [record] = pc.windowMemory.get(key) as object[];
+  await pc.windowMemory.update(key, [record, { ...record, account: 'a2' }]);
+
+  const w = await restarted(pc, entries);
+  assert.deepEqual(typed(w), [L('a')]);
+  w.exit(w.live[T('a')], undefined, EXIT_REASON.User);
+  assert.deepEqual(typed(await restarted(pc, entries)), []);
 });
 
 test('approved dependencies run first, once; any other chain makes the entry an offer', async (t) => {
@@ -262,6 +295,12 @@ test('switched off, terminals are made as before, nothing is remembered and what
   await w.arrow('a');
   assert.equal(named(w, 'a')[0].transient, undefined);
   assert.deepEqual(typed(await restarted(pc, [session('a')])), []);
+
+  const between = await opened(pc, [session('a')], ['a']);
+  between.changeSetting('restoreTerminals', false);
+  between.changeSetting('restoreTerminals', true);
+  shutDown(between);
+  assert.deepEqual(typed(await restarted(pc, [session('a')])), [], 'off and on again, with no restart between');
 });
 
 test('a lock while the dependencies run types nothing; the next unlock goes on, and a dependency that ran is not run again', async (t) => {

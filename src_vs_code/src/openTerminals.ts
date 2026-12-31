@@ -44,14 +44,14 @@ export class OpenTerminals {
   /** The terminal of this run that each record stands for. A record without one is from before the start. */
   private readonly owners = new Map<string, vscode.Terminal>();
   private readonly timers = new Set<NodeJS.Timeout>();
-  private readonly closing: vscode.Disposable;
+  private readonly hooks: readonly vscode.Disposable[];
 
   constructor(
     private readonly memory: vscode.Memento,
     private readonly log: DiagnosticWriter,
   ) {
     this.records = memory.get<OpenRecord[]>(OPEN_TERMINALS_KEY) ?? [];
-    this.closing = vscode.window.onDidCloseTerminal((terminal) => this.closed(terminal));
+    this.hooks = [vscode.window.onDidCloseTerminal((terminal) => this.closed(terminal)), vscode.workspace.onDidChangeConfiguration(() => this.switched())];
   }
 
   /** What was open before this start and is not open again. */
@@ -96,8 +96,14 @@ export class OpenTerminals {
   }
 
   dispose(): void {
-    this.closing.dispose();
+    this.hooks.forEach((hook) => hook.dispose());
     this.timers.forEach((timer) => clearTimeout(timer));
+  }
+
+  private switched(): void {
+    if (!restoreTerminalsOn()) {
+      this.clear();
+    }
   }
 
   private identified(key: string, terminal: vscode.Terminal, pid: number | undefined): void {
@@ -107,10 +113,8 @@ export class OpenTerminals {
   }
 
   private closed(terminal: vscode.Terminal): void {
-    const record = this.records.find((one) => this.owners.get(keyOf(one)) === terminal);
-    if (record !== undefined) {
-      this.ended(record, terminal);
-    }
+    // More than one: entries of two accounts with one title share a tab.
+    this.records.filter((one) => this.owners.get(keyOf(one)) === terminal).forEach((record) => this.ended(record, terminal));
   }
 
   private ended(record: OpenRecord, terminal: vscode.Terminal): void {

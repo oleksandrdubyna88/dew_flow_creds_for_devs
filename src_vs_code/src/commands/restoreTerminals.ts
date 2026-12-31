@@ -257,10 +257,10 @@ function tabVerdict(record: OpenRecord, live: readonly vscode.Terminal[], { pids
   return processVerdict(record, live, pids);
 }
 
-/** The same process after a reload; one that is not known to be another may be the running one, so it is left alone. */
+/** The same process after a reload; one that is not known to be another may be the running one, so it is followed and not offered. */
 function processVerdict(record: OpenRecord, live: readonly vscode.Terminal[], pids: Pids): Verdict | undefined {
-  const known = [record.pid, ...live.map((terminal) => pids.get(terminal))].every((pid) => pid !== undefined);
-  return known ? runningOr(live.find((terminal) => pids.get(terminal) === record.pid), undefined) : GONE;
+  const unknown = (terminal: vscode.Terminal): boolean => record.pid === undefined || pids.get(terminal) === undefined;
+  return runningOr(live.find((terminal) => pids.get(terminal) === record.pid) ?? live.find(unknown), undefined);
 }
 
 const runningOr = (terminal: vscode.Terminal | undefined, otherwise: Verdict | undefined): Verdict | undefined => (terminal === undefined ? otherwise : { kind: 'running', terminal });

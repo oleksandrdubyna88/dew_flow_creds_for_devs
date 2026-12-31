@@ -84,6 +84,8 @@ export interface World {
   list(terminal: LiveTerminal): LiveTerminal;
   /** The terminal really ends: `exitStatus` set, gone from `window.terminals`, the close event fired. */
   exit(terminal: LiveTerminal, code?: number, reason?: number): void;
+  /** Change a setting of `credSshManager` and tell every `onDidChangeConfiguration` listener, as VS Code does. */
+  changeSetting(key: string, value: unknown): void;
   /** How many times `window.terminals` was read after the first `dispose` of the world's terminals. */
   listReadsAfterDispose(): number;
   /** The `preopened` terminals and the ones a flow created, by name: the newest of each. */
@@ -164,8 +166,22 @@ function pidOf(opts: WorldOptions, name: string): Promise<number | undefined> {
   return opts.pids?.[name] ?? Promise.resolve((lastPid += 1));
 }
 
-function settingsOf(opts: WorldOptions): { getConfiguration(): object } {
-  return { getConfiguration: () => ({ get: (key: string, whenUnset: unknown) => opts.settings?.[key] ?? whenUnset }) };
+function settingsOf(opts: WorldOptions): { workspace: object; changeSetting: World['changeSetting'] } {
+  const settings = { ...opts.settings };
+  const listeners: Listener[] = [];
+  return {
+    workspace: {
+      getConfiguration: () => ({ get: (key: string, whenUnset: unknown) => settings[key] ?? whenUnset }),
+      onDidChangeConfiguration: (listener: Listener) => {
+        listeners.push(listener);
+        return { dispose: () => listeners.splice(listeners.indexOf(listener), 1) };
+      },
+    },
+    changeSetting: (key, value) => {
+      settings[key] = value;
+      [...listeners].forEach((listener) => listener({ affectsConfiguration: () => true }));
+    },
+  };
 }
 
 /** The terminals that are live before the flow starts, each with the options VS Code tells of it. */
@@ -180,6 +196,7 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
   const held: HeldDialog[] = [];
   const executions: { terminal: LiveTerminal; execution: object }[] = [];
   const [started, ended, closed]: [Listener[], Listener[], Listener[]] = [[], [], []];
+  const { workspace, changeSetting } = settingsOf(opts);
   const subscribe = (list: Listener[]) => (l: Listener) => {
     list.push(l);
     return { dispose: () => list.splice(list.indexOf(l), 1) };
@@ -251,7 +268,7 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
   }
   const vscode = {
     ...EDITOR_NAMES,
-    workspace: settingsOf(opts),
+    workspace,
     env: { remoteName: undefined, shell: undefined },
     window: {
       get terminals(): LiveTerminal[] {
@@ -287,14 +304,14 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
     },
     end: (terminal, execution, exitCode) => fire(ended, terminal, { execution, exitCode }),
   };
-  const list = (terminal: LiveTerminal): LiveTerminal => listed[(listed = [...listed, terminal]).length - 1];
+  const list = (terminal: LiveTerminal): LiveTerminal => ((listed = [...listed, terminal]), terminal);
   const exit = (terminal: LiveTerminal, code = 0, reason: number = EXIT_REASON.Process): void => {
     terminal.exitStatus = { code, reason };
     listed = listed.filter((t) => t !== terminal);
     [...closed].forEach((l) => l(terminal));
   };
   const open = (name: string, shellPath?: string): LiveTerminal => makeTerminal({ name, shellPath }, { name, shellPath });
-  return { vscode, terminals, warnings, infos, held, open, list, exit, listReadsAfterDispose: () => reads.afterDispose, live, shell, userActivity: 0, executions, listenerCounts: () => ({ ended: ended.length, closed: closed.length }) };
+  return { vscode, terminals, warnings, infos, held, open, list, exit, changeSetting, listReadsAfterDispose: () => reads.afterDispose, live, shell, userActivity: 0, executions, listenerCounts: () => ({ ended: ended.length, closed: closed.length }) };
 }
 
 function reply(opts: WorldOptions, buttons: string[], modal: boolean): string | undefined {
