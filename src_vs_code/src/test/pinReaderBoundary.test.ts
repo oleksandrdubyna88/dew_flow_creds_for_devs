@@ -38,7 +38,7 @@ import { SlotRead, containsOneOf, localGates, slotReads, ungated } from './reade
  * file (review of 2026-09-30: a regular expression for `.getX(` and a per-file primitive check let a
  * `.bind` alias, a bracket access and an extra ungated function in a classified file through).
  * Modules that read no slot themselves — `pinClick`, `secretOpener`, `revisionDoor`,
- * `shareUpdateSeal`, `syncProtection` — are the primitives or take their values from a caller, and
+ * `shareUpdateSeal` — are the primitives or take their values from a caller, and
  * the table refuses to list a file that reads nothing, so it can never go stale in that direction
  * either.</p>
  */
@@ -84,6 +84,7 @@ const READERS: Readonly<Record<string, ReaderKind | readonly ReaderKind[]>> = {
   'shareWithheld.ts': 'door', // the share's "not sent" notice, with the share's grant
   'sshAgentManager.ts': 'automatic', // Add Key to Agent (click opener passed in) and the startup sweep
   'sshCredential.ts': 'automatic', // SSH connect: automatic opener by default, a click opener passed in
+  'syncProtection.ts': 'carrier', // compares a sync's losing copy with the newest kept version, as stored strings
   'transportFactory.ts': 'automatic', // the git deploy key
   'viewerOptions.ts': 'door', // the viewer's gated reader
   'vpnLauncherRun.ts': 'door', // Start VPN

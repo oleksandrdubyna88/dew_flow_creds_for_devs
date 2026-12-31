@@ -17,7 +17,8 @@ already deleted cannot be brought back.
 If you changed an entry on one computer while another one protected it with a PIN or removed its PIN, the decision about the PIN
 wins and the change becomes a previous version. That did not happen when the computer with the change synced first: the change was
 lost and nothing was said. Now one of the two computers always keeps it as the entry's newest previous version. It is the computer
-that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every computer: one with an older version can still lose such a change.
+that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
+computer: one with an older version can still lose such a change.
 
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
