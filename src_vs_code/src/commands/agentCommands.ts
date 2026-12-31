@@ -102,7 +102,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
   const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, standingOf: host.standingOf, log: (message) => log.info('bridge', message) };
   const optIns = new BridgeOptIns(storageDir, (message) => log.warn('bridge', message));
-  // §4.5: off in every build that ships. Off, Open Remote Bridge is the released road (`legacyBridgeOpen.ts`) and nothing is restored.
+  // On in every build that ships. Off, Open Remote Bridge is the old road (`legacyBridgeOpen.ts`) and nothing is restored.
   const flowOn = host.bridgeFlow ?? BRIDGE_FLOW_ENABLED;
   const isOpen = (key: string): boolean => (flowOn ? bridgeSessions.has(key) : bridges.isOpen(key));
   /** The person's Close, or a check that found the bridge not up: no reconnect, and no restore after a reboot. With the switch off, the old road's stop. */
@@ -428,7 +428,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     }
 
     if (!flowOn) {
-      // §4.5: the released road (it forwards to the main broker port; cause D5) until E4.1 turns the switch on. The check closes nothing, as before.
+      // The old road (it forwards to the main broker port; cause D5). The check closes nothing, as before.
       await openLegacyBridge(scopedHost, accountId, node, details, (remote) => void verifyBridgeSocket(accountId, details, remote, () => Promise.resolve()));
       return;
     }

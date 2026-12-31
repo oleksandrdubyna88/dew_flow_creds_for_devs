@@ -6,10 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Not on in this release — an agent on a server can query a MongoDB through the new Remote Bridge flow (#519)
+### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
 
-The new Remote Bridge flow is still **off** in every build that is published (see 1.25.0). What a later release turns on, for a VS Code on
-**Windows** or **Linux**:
+The new flow of the Remote Bridge, built in 1.25.0 and kept off until now, is **on**:
+
+- **You pick what the agent on the server may use**, and it reaches only that. The old way gave the server every entry that is open to agents.
+- **Nothing to paste.** `creds` 0.6.0 and `creds-mcp` 0.12.0 or later on the server find the bridge by themselves. If yours are older, use
+  *Install creds on the Host…* first; an old one says that no window answers.
+- **It comes back** after a dropped connection, and after a restart of VS Code once the vault is open, until you close it. *Lock Vaults* closes
+  it too, until the next unlock.
+- **Every window shows every bridge** in the *Bridges* section, and can close it.
+- **An agent on the server can query databases near that server**: PostgreSQL, MySQL, MariaDB and SQL Server, and from this release MongoDB
+  and Redis. The agent does not get the password. On Windows a query of a SQL database runs in a container: *Prepare Database Container*
+  builds it once. *Settings* has *Accept Self Signed Database Certificates* for databases without a public certificate.
+  It had no effect until now: if you turned it on in an earlier version, it counts from this one.
+
+**The extension starts with every VS Code window now**, once the window is up, also when you do not open its view. Without that a bridge would
+not come back. If auto-sync is on, it runs then too, and so does the broker if an entry is open to agents.
+
+### Added — an agent on a server can query a MongoDB through a Remote Bridge (#519)
+
+For a VS Code on **Windows** or **Linux**:
 
 - **The extension asks MongoDB itself**, with no `mongosh` and no container. The password stays in the extension's process and is never sent to
   the database: the login is SCRAM, and the server has to prove that it knows the password too.
@@ -21,14 +38,14 @@ The new Remote Bridge flow is still **off** in every build that is published (se
   that query to work in the database.
 - An entry holds one `mongodb://` address. `mongodb+srv://`, several hosts and client certificates are refused.
 
-### Added — a database entry can be a Redis; not on in this release: an agent on a server can query it (#519)
+### Added — a database entry can be a Redis, and an agent on a server can query it through a Remote Bridge (#519)
 
 - **The type `redis` of a database entry**, with the address as `redis://` or `rediss://` and the number of the database. *Open in DB Extension*
   hands it to Database Client.
 - **An older version of the extension** keeps such an entry as it is when it syncs. If you edit the entry there, it is saved as PostgreSQL: choose
   `redis` again in this version.
 
-With the new Remote Bridge flow, which is still **off** in every published build, the extension will ask Redis itself, on **Windows** and **Linux**:
+Through a Remote Bridge the extension asks Redis itself, on **Windows** and **Linux**:
 
 - **The agent sends one command**, written as for `redis-cli`. A fixed list goes through: commands that read or change keys and values, and
   `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused. Off a Remote Bridge the query is refused.

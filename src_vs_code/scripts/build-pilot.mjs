@@ -1,10 +1,10 @@
 // The Remote Bridge pilot (change 11.1, S5; the plan's E2.4): one folder with everything the owner's check needs, built from ONE
-// committed state of this branch. It is never released and never published: the switch stays off in the source.
+// committed state of this branch. It is never released and never published.
 //
 //   node scripts/build-pilot.mjs --out <folder outside the repository> [--rid linux-x64]
 //
 // The folder gets:
-//   creds-for-devs-<version>-bridge-pilot-<sha>.vsix   the shipped bundle with the switch ON and `onStartupFinished` (lib/pilotBuild.cjs)
+//   creds-for-devs-<version>-bridge-pilot-<sha>.vsix   the bundle of this commit, its name marked (lib/pilotBuild.cjs)
 //   <rid>/creds, <rid>/creds-mcp, <rid>/SHA256SUMS     the clients of this commit (Native AOT), version <released>-pilot.<sha>
 //   <rid>/creds-pilot.sh                               install / status / undo on the server (scripts/pilot/creds-pilot.sh)
 //   SHA256SUMS                                         of the VSIX
@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { switchOn, pilotManifest, pilotVersion, pilotVsixName } = require('./lib/pilotBuild.cjs');
+const { pilotManifest, pilotVersion, pilotVsixName } = require('./lib/pilotBuild.cjs');
 
 const EXTENSION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(EXTENSION, '..');
@@ -64,7 +64,7 @@ function committedState() {
   return run('git', ['rev-parse', 'HEAD'], REPO).trim();
 }
 
-/** The VSIX: bundle, stage a copy, switch on in the copy, package the copy. The extension folder itself is not changed. */
+/** The VSIX: bundle, stage a copy, mark the copy as the pilot, package the copy. The extension folder itself is not changed. */
 function buildVsix(out, sha) {
   run('npm', ['run', 'bundle'], EXTENSION);
   const stage = freshFolder(out, '.stage');
@@ -76,8 +76,7 @@ function buildVsix(out, sha) {
     }
     fs.mkdirSync(path.join(stage, 'dist'));
     for (const file of fs.readdirSync(path.join(EXTENSION, 'dist')).filter((name) => name.endsWith('.js'))) {
-      const text = fs.readFileSync(path.join(EXTENSION, 'dist', file), 'utf8');
-      fs.writeFileSync(path.join(stage, 'dist', file), file === 'extension.js' ? switchOn(text) : text);
+      fs.copyFileSync(path.join(EXTENSION, 'dist', file), path.join(stage, 'dist', file));
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(EXTENSION, 'package.json'), 'utf8'));
     fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(pilotManifest(manifest), null, 2)}\n`);
