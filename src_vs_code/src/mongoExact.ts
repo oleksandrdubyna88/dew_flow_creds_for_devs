@@ -1,67 +1,132 @@
+import { deserialize, type Document, EJSON, serialize } from 'bson';
+
 /**
- * Whether the text of a MongoDB command says exactly what would be sent (issue #519, step 2). The person allows the text they read, and `bson` rounds, cuts or drops some values without
- * a word: a `delete` would then look for another document than the one that was allowed. Pure.
+ * Whether the text of a MongoDB command says exactly what is sent (issue #519, step 2). The person allows the text they read, and `bson` rounds, cuts, drops or replaces some values
+ * without a word: `{"$numberLong": "18446744073709551617"}` becomes 1, and a `delete` would look for another document than the person allowed.
+ *
+ * <p>So the command is written as it is sent, read back, and compared with the text. What may differ is listed here; every other difference is refused. Pure.</p>
  */
 
 const STRINGS = /"(?:[^"\\]|\\.)*"/g;
 const NUMBERS = /-?\d[\d.eE+-]*/g;
-const MAX_UINT32 = 0xffff_ffff;
+const NUMBER = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 
-/** A number as its digits and the place of the last one, the same for every way to write it. */
-function digitsOf(number: string): string {
-  const [mantissa, power = '0'] = number.toLowerCase().split('e');
-  const [whole, part = ''] = mantissa.split('.');
-  const digits = `${whole}${part}`.replace(/^(-?)0+/, '$1');
-  const kept = digits.replace(/0+$/, '');
-  return /\d/.test(kept) ? `${kept}e${Number(power) - part.length + digits.length - kept.length}` : '0';
+/** The place after the last digit that is not a zero. By a loop: a pattern that ends in `0+$` takes quadratic time. */
+function endOfDigits(digits: string): number {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === '0') {
+    end -= 1;
+  }
+  return end;
+}
+
+/** A number as its digits and the place of the last one, the same for every way to write it; a text that is no number stays as it is. */
+function digitsOf(text: string): string {
+  const found = NUMBER.exec(text);
+  return found === null ? text : placed(found[1], found[2], found[3] ?? '', Number(found[4] ?? 0));
+}
+
+function placed(sign: string, whole: string, part: string, power: number): string {
+  const digits = `${whole}${part}`;
+  const end = endOfDigits(digits);
+  return end === 0 ? '0' : `${sign}${digits.slice(0, end).replace(/^0+/, '')}e${power - part.length + digits.length - end}`;
 }
 
 /** A whole number with all its digits: `String` prints 1000000000000000100 for a value that is …128. */
 const printed = (value: number): string => (Number.isInteger(value) ? BigInt(value).toString() : String(value));
 
-const isRounded = (number: string): boolean => digitsOf(number) !== digitsOf(printed(Number(number)));
+/** The first number that JSON's own reader rounds. */
+function roundedNumber(text: string): string | undefined {
+  for (const [number] of text.replace(STRINGS, '""').matchAll(NUMBERS)) {
+    if (digitsOf(number) !== digitsOf(printed(Number(number)))) {
+      return number;
+    }
+  }
+  return undefined;
+}
 
-const roundedNumber = (text: string): string | undefined => [...text.replace(STRINGS, '""').matchAll(NUMBERS)].map(([number]) => number).find(isRounded);
+const isObject = (value: unknown): value is Document => typeof value === 'object' && value !== null;
+/** The value of `{"<name>": value}`, and nothing beside it. */
+const only = (value: unknown, name: string): unknown => (isObject(value) && Object.keys(value).length === 1 ? value[name] : undefined);
 
-type Holds = (value: unknown) => boolean;
-const fitsBits = (bits: number): Holds => (value) => typeof value === 'string' && /^-?\d+$/.test(value) && BigInt.asIntN(bits, BigInt(value)) === BigInt(value);
-const isDouble: Holds = (value) => typeof value === 'string' && (/^(?:-?Infinity|NaN)$/.test(value) || (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value) && !isRounded(value)));
-const isUint32: Holds = (value) => Number.isInteger(value) && Number(value) >= 0 && Number(value) <= MAX_UINT32;
-const partOf = (value: unknown, name: string): unknown => (value as Readonly<Record<string, unknown>> | null)?.[name];
-const isTimestamp: Holds = (value) => isUint32(partOf(value, 't')) && isUint32(partOf(value, 'i'));
-const readElsewhere: Holds = () => true;
+const sameDigits = (read: unknown, sent: unknown): boolean => typeof read === 'string' && typeof sent === 'string' && digitsOf(read) === digitsOf(sent);
 
-/** The typed values of Extended JSON, `{"$numberLong": "5"}`, and what each may hold so that nothing of it is lost. The others throw at a value that they cannot hold. */
-const TYPED: ReadonlyMap<string, Holds> = new Map([
-  ['$numberLong', fitsBits(64)], ['$numberInt', fitsBits(32)], ['$numberDouble', isDouble], ['$timestamp', isTimestamp],
-  ...['$numberDecimal', '$oid', '$uuid', '$date', '$binary', '$symbol', '$minKey', '$maxKey', '$undefined', '$regularExpression'].map((name): [string, Holds] => [name, readElsewhere]),
+/** A date and a time with its zone, or a date alone: without a zone the time would be the one of this computer. */
+const DATE = /^(\d{4}-\d\d-\d\d)(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:?\d\d))?$/;
+
+/** JavaScript reads the 30th of February as the 2nd of March. */
+function isRealDay(day: string): boolean {
+  const read = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(read.getTime()) && read.toISOString().startsWith(day);
+}
+
+/** A date as text; one as a number of milliseconds is compared like any other value. */
+function sameDate(read: unknown, sent: unknown): boolean {
+  return typeof read === 'string' ? sameDateText(read, only(only(sent, '$date'), '$numberLong')) : difference(read, only(sent, '$date')) === undefined;
+}
+
+function sameDateText(read: string, milliseconds: unknown): boolean {
+  const day = DATE.exec(read)?.[1];
+  return day !== undefined && isRealDay(day) && milliseconds === String(Date.parse(read));
+}
+
+const hexOf = (base64: unknown): string => Buffer.from(String(base64), 'base64').toString('hex');
+const sameUuid = (read: unknown, sent: unknown): boolean => hexOf(fieldOf(only(sent, '$binary'), 'base64')) === String(read).replaceAll('-', '').toLowerCase();
+const fieldOf = (value: unknown, name: string): unknown => (isObject(value) ? value[name] : undefined);
+
+const lettersOf = (options: unknown): string => [...String(options)].sort().join('');
+
+/** The options have no order. */
+function sameRegex(pattern: unknown, options: unknown, sent: unknown): boolean {
+  const regex = only(sent, '$regularExpression');
+  return typeof pattern === 'string' && pattern === fieldOf(regex, 'pattern') && lettersOf(options) === fieldOf(regex, 'options');
+}
+
+type Same = (read: unknown, sent: unknown) => boolean;
+const NUMBER_TYPES = ['$numberInt', '$numberLong', '$numberDouble', '$numberDecimal'];
+
+/** The typed values that may be written in more than one way. `read` is what stands in the type, `sent` the whole value. */
+const TYPED: ReadonlyMap<string, Same> = new Map<string, Same>([
+  ...NUMBER_TYPES.map((name): [string, Same] => [name, (read, sent) => sameDigits(read, only(sent, name))]),
+  ['$oid', (read, sent) => String(read).toLowerCase() === only(sent, '$oid')],
+  ['$uuid', sameUuid],
+  ['$date', sameDate],
+  ['$regularExpression', (read, sent) => sameRegex(fieldOf(read, 'pattern'), fieldOf(read, 'options'), sent) && Object.keys(read as Document).length === 2],
 ]);
 
-const HALF_SIGN = /\p{Surrogate}/u;
-
-function wrongEntry([key, value]: [string, unknown], beside: number): string | undefined {
-  const holds = TYPED.get(key);
-  if (holds === undefined) {
-    return HALF_SIGN.test(key) ? HALF : wrongIn(value);
-  }
-  return beside > 0 ? `Write {${JSON.stringify(key)}: …} with no other field beside it.` : wrongTyped(key, holds, value);
+interface Difference {
+  readonly read: unknown;
+  readonly sent: unknown;
 }
 
-const wrongTyped = (key: string, holds: Holds, value: unknown): string | undefined => (holds(value) ? wrongIn(value) : `This value of ${JSON.stringify(key)} would be changed on the way: it does not fit that type.`);
+const unless = (same: boolean, read: unknown, sent: unknown): Difference | undefined => (same ? undefined : { read, sent });
 
-const HALF = 'A text in this command has half of a sign (a lone surrogate), which would be changed on the way.';
-
-function wrongIn(value: unknown): string | undefined {
-  if (typeof value === 'string') {
-    return HALF_SIGN.test(value) ? HALF : undefined;
+/** `read` as JSON alone reads the text, `sent` as canonical Extended JSON. */
+function difference(read: unknown, sent: unknown): Difference | undefined {
+  if (!isObject(read)) {
+    return unless(typeof read === 'number' ? sameNumber(read, sent) : read === sent, read, sent);
   }
-  const entries = Object.entries(value ?? {});
-  return firstOf(entries, (entry) => wrongEntry(entry, entries.length - 1));
+  const [name] = Object.keys(read);
+  const same = TYPED.get(name);
+  return same === undefined ? differenceOfPlain(read, sent) : unless(same(only(read, name), sent), read, sent);
 }
 
-function firstOf<T>(all: readonly T[], look: (one: T) => string | undefined): string | undefined {
-  for (const one of all) {
-    const found = look(one);
+/** The operator `$regex` and its `$options` are sent as one regular expression, which asks the same. */
+function differenceOfPlain(read: Document, sent: unknown): Difference | undefined {
+  const { $regex, $options = '', ...others } = read;
+  return Object.keys(others).length === 0 && sameRegex($regex, $options, sent) ? undefined : differenceInside(read, sent);
+}
+
+/** Inside `$timestamp` and `$minKey` a number stands as it is. */
+const sameNumber = (read: number, sent: unknown): boolean => read === sent || NUMBER_TYPES.some((name) => sameDigits(printed(read), only(sent, name)));
+
+function differenceInside(read: Document, sent: unknown): Difference | undefined {
+  return isObject(sent) && sameNames(read, sent) ? firstDifference(read, sent) : { read, sent };
+}
+
+function firstDifference(read: Document, sent: Document): Difference | undefined {
+  for (const name in read) {
+    const found = difference(read[name], sent[name]);
     if (found !== undefined) {
       return found;
     }
@@ -69,8 +134,25 @@ function firstOf<T>(all: readonly T[], look: (one: T) => string | undefined): st
   return undefined;
 }
 
-/** The sentence for the agent, or `undefined` when the text says what would be sent. `value` is `text` as JSON alone reads it. */
-export function inexact(text: string, value: unknown): string | undefined {
+/** The order counts too: a sort and an embedded document depend on it. */
+function sameNames(read: Document, sent: Document): boolean {
+  if (Array.isArray(read)) {
+    return Array.isArray(sent) && sent.length === read.length;
+  }
+  const names = Object.keys(sent);
+  return Object.keys(read).length === names.length && Object.keys(read).every((name, at) => name === names[at]);
+}
+
+/** By the options of `mongoWire.ts`. */
+const asSent = (command: Document): unknown => JSON.parse(EJSON.stringify(deserialize(serialize(command, { ignoreUndefined: true }), { promoteValues: false, bsonRegExp: true }), { relaxed: false }));
+const shown = (value: unknown): string => String(JSON.stringify(value)).slice(0, 100);
+
+/** The sentence for the agent, or `undefined` when the text says what is sent. `read` is `text` as JSON alone reads it, `command` as `bson` does. */
+export function inexact(text: string, read: unknown, command: Document): string | undefined {
   const rounded = roundedNumber(text);
-  return rounded === undefined ? wrongIn(value) : `${JSON.stringify(rounded.slice(0, 60))} would be rounded on the way. Write it as {"$numberLong": "…"} or {"$numberDecimal": "…"}.`;
+  if (rounded !== undefined) {
+    return `${shown(rounded)} would be rounded on the way. Write it as {"$numberLong": "…"}, {"$numberDouble": "…"} or {"$numberDecimal": "…"}.`;
+  }
+  const found = difference(read, asSent(command));
+  return found === undefined ? undefined : `${shown(found.read)} would be sent as ${shown(found.sent)}. Write exactly what is meant.`;
 }
