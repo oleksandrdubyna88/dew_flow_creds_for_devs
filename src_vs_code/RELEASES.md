@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.34.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.33.0...extension-v1.34.0) (2026-12-31)
+
+
+### Features
+
+* **extension:** one lock and one unlock for every VS Code window ([#464](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/464)) ([#541](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/541)) ([14406f2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/14406f2205dfcc6cf39785b52f3250e71c6ad49b))
+
+
+### Bug Fixes
+
+* **extension:** creds ls leaves out a name whose entry was deleted ([#553](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/553)) ([e9a43bf](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e9a43bff21dd1c47838eeed6cec83b9ce5fe427e))
+* **server:** a recovery key cannot be published while an officer's share is not stored; the PIN chooses the invite ([#555](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/555)) ([e273f83](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e273f83dabd87836bdbc122488dbfba67bc7b1da))
+
 ## [1.33.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.32.0...extension-v1.33.0) (2026-12-30)
 
 
