@@ -20,6 +20,12 @@ lost and nothing was said. Now one of the two computers always keeps it as the e
 that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
 computer: one with an older version can still lose such a change.
 
+### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
+
+*Remove PIN Protection…* and *Restore This Version…* prepare an entry's new values first and write them a moment later. A value
+that another VS Code window saved into the same entry in that moment was written over, with no previous version kept. Now the
+removal starts again with the new value, and a restore keeps it as a previous version.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)

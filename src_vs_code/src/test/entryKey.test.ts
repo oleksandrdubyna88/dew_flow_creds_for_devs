@@ -370,7 +370,7 @@ test('the typed PIN is a guess that is counted, and an entry it does not open wh
 
 // ---- sync ----
 
-test('two computers change the entry at once, whichever syncs first: the notes and the password of both are live or were recorded as a kept version, and open with the PIN', async () => {
+test('two computers change the entry at once, whichever syncs first: the notes and the password of both are live or a kept version afterwards, and open with the PIN', async () => {
   const edit = async (w: Window, text: string): Promise<void> => {
     await openByPin(w);
     await (await savingWriter(w)).setNotes(ACCOUNT, ENTRY, text);
@@ -390,9 +390,10 @@ test('two computers change the entry at once, whichever syncs first: the notes a
     for (const [first, second] of [[a, b], [b, a]]) {
       const one = disk(first.now());
       const two = disk(second.now());
-      const recorded = [await synced(one, two), await synced(two, one)]; // `one` takes what `two` uploaded, then `two` takes the result
+      await synced(one, two); // `one` takes what `two` uploaded, then `two` takes the result
+      await synced(two, one);
 
-      const everywhere = [...recorded, await textsIn(one.now()), await textsIn(two.now())].flatMap((texts) => [texts.notes, texts.password, ...texts.kept]);
+      const everywhere = [await textsIn(one.now()), await textsIn(two.now())].flatMap((texts) => [texts.notes, texts.password, ...texts.kept]);
       for (const side of sides) {
         assert.ok(everywhere.includes(await withPin(must(side.notes))), `${name}: the notes of one computer are gone`);
         assert.ok(everywhere.includes(await withPin(must(side.password))), `${name}: the password of one computer is gone`);
@@ -401,22 +402,15 @@ test('two computers change the entry at once, whichever syncs first: the notes a
   }
 });
 
-/**
- * One sync on `mine` with `theirs` as the uploaded copy, as `syncManager` runs it: the losers recorded, then the merge
- * applied. Answers what the entry held in between, because an apply still deletes the kept versions it should leave
- * alone (#574); that they outlive it is that fix's own test.
- */
-async function synced(mine: Disk, theirs: Disk): Promise<Awaited<ReturnType<typeof textsIn>>> {
+/** One sync on `mine` with `theirs` as the uploaded copy, as `syncManager` runs it: the losers recorded, then the merge applied. */
+async function synced(mine: Disk, theirs: Disk): Promise<void> {
   const w = windowOver(mine);
   const local = await w.storage.getSnapshot(ACCOUNT);
   const remote = await windowOver(theirs).storage.getSnapshot(ACCOUNT);
   const { merged } = mergeProfiles(local, remote, Date.now());
   await keepProtectionLosers(w.storage, ACCOUNT, local, remote, merged);
-  const held = await heldIn(mine.now());
-  assert.ok(!JSON.stringify(held.kept).includes('keyWraps'), 'the side that lost was kept with its authenticator');
-  const recorded = await textsIn(mine.now());
   await w.storage.applySnapshot(ACCOUNT, merged);
-  return recorded;
+  assert.ok(!JSON.stringify((await heldIn(mine.now())).kept).includes('keyWraps'), 'the side that lost was kept with its authenticator');
 }
 
 // ---- the PIN ----
