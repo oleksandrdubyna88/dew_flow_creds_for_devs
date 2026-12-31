@@ -8,7 +8,7 @@ import { replaceFileSync } from './replaceFile';
 /**
  * The databases that may get their password without TLS, one small file for each entry, bridge server and address (issue #519, step 2). Pure: no `vscode`.
  *
- * <p>Every window of VS Code shares the folder. A record that cannot be read allows nothing. It holds ids and a day only: the names of entries and servers, and their addresses, are
+ * <p>Every window of VS Code shares the folder. A record that cannot be read allows nothing. It holds ids and a time only: the names of entries and servers, and their addresses, are
  * kept sealed everywhere else (`metadataCipher.ts`), and a plain file here would give them away. The address is in the name of the file, hashed with the ids.</p>
  */
 
@@ -16,14 +16,15 @@ type Ids = Omit<DbCertKey, 'address'>;
 
 export interface AllowedPlain extends Ids {
   readonly id: string;
-  /** The day it was allowed, `2026-12-31`. */
-  readonly day: string;
+  /** When it was allowed. It also tells two addresses of one entry apart in the list. */
+  readonly at: string;
 }
 
 const idOf = (key: DbCertKey): string => crypto.createHash('sha256').update(certKeyText(key)).digest('hex');
 const ID = /^[0-9a-f]{64}$/;
 const FILE = /^([0-9a-f]{64})\.json$/;
-const FIELDS = ['accountId', 'entityId', 'serverAccountId', 'serverEntityId', 'day'] as const;
+const IDS = ['accountId', 'entityId', 'serverAccountId', 'serverEntityId'] as const;
+const FIELDS = [...IDS, 'at'] as const;
 
 function recordIn(text: string, id: string): AllowedPlain | undefined {
   try {
@@ -38,14 +39,14 @@ export class DbPlainStore {
   constructor(private readonly dir: string) {}
 
   allowed(key: DbCertKey): boolean {
-    return this.read(idOf(key)) !== undefined;
+    const record = this.read(idOf(key));
+    return record !== undefined && IDS.every((field) => record[field] === key[field]); // the list must show what is allowed
   }
 
   allow(key: DbCertKey): void {
     const { accountId, entityId, serverAccountId, serverEntityId } = key;
-    const day = new Date().toISOString().slice(0, 10);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    replaceFileSync(this.fileOf(idOf(key)), JSON.stringify({ v: 1, accountId, entityId, serverAccountId, serverEntityId, day }), () => undefined);
+    replaceFileSync(this.fileOf(idOf(key)), JSON.stringify({ v: 1, accountId, entityId, serverAccountId, serverEntityId, at: new Date().toISOString() }), () => undefined);
   }
 
   list(): readonly AllowedPlain[] {
