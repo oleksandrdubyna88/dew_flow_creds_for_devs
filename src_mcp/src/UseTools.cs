@@ -133,8 +133,9 @@ internal static class UseTools
             conversation is then saved only once the person types in it; a resumed one needs nothing).
             The person's approval shows what will start. To end a session, use creds_end_session.
 
-            `keepFocus: true` (optional, with or without `session`) shows the terminal and leaves the keyboard focus where it is: use it
-            when nobody is waiting for the tab, for example when you attach sessions again. The answer then has `keepFocus: true`. A window
+            `keepFocus: true` (optional, with or without `session`) opens the terminal and leaves the keyboard focus where it is: use it
+            when nobody is waiting for the tab, for example when you attach sessions again. The tab opens in the terminal panel, behind the
+            terminal that is in front there, and a tab that is open already is not brought to the front. The answer then has `keepFocus: true`. A window
             older than the field opens the terminal and gives it the focus; the answer then has no `keepFocus` and adds `keepFocusSkipped`, a
             sentence that says so. The person's approval, when the entry asks for one, is a dialog and still takes the focus.
 

@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
 
-An agent or a tool that opens an SSH terminal can send `keepFocus: true`: the tab opens and is shown, and what you type keeps going
-where it went. Without the field the terminal takes the focus, as before. The answer says `keepFocus: true`; a window older than this
+An agent or a tool that opens an SSH terminal can send `keepFocus: true`: what you type keeps going where it went, into a file or into
+another terminal. The tab opens in the terminal panel, behind the terminal that is in front, and a tab that is open already stays where
+it is. Without the field the terminal takes the focus, as before. The answer says `keepFocus: true`; a window older than this
 version opens the terminal with the focus and `creds-mcp` then adds `keepFocusSkipped`. A dialog that asks for your approval still
 takes the focus.
 

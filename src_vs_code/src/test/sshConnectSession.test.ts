@@ -22,6 +22,9 @@ import type { Parts, Terminal, World } from './sshConnectWorld';
  * were forgotten, and when; which terminal each call got.</p>
  */
 
+/** What the stub calls `TerminalLocation.Panel`. */
+const PANEL = 'panel';
+
 const WORK: SessionRequest = { session: 'work', mode: 'create-or-attach' };
 const KEY_SOURCE = { kind: 'storedKey', keyEntityId: 'k1', content: 'PRIVATE' };
 
@@ -160,22 +163,27 @@ test('a pinned host key reaches the argv as the strict check and the pin file', 
 
 // ---- keepFocus (#556): the agent's call that must not take the keyboard ---------------------------------------------------------------------
 
-test('a tab opened or shown for a call with keepFocus leaves the keyboard, and any other call shows it as before', async () => {
+test('a call with keepFocus never moves the front of the terminals: in the panel, shown without the focus only when it is alone, and a live tab stays put', async () => {
+  const typed = { session: undefined, onSessionTerminal: undefined };
   const roads: [string, Partial<Parts>, Partial<ConnectOptions>, boolean][] = [
     ['a session', {}, {}, true],
-    ['a typed line', {}, { session: undefined, onSessionTerminal: undefined }, true],
-    ['a password, which gets a new tab each time', { source: { kind: 'password', password: 'hunter2' } }, { session: undefined, onSessionTerminal: undefined }, false],
+    ['a typed line', {}, typed, true],
+    ['a password, which gets a new tab each time', { source: { kind: 'password', password: 'hunter2' } }, typed, false],
   ];
   for (const [road, parts, call, reused] of roads) {
     const w = sessionWorld(parts);
-    const connect = (keepFocus?: boolean): Promise<boolean> =>
-      w.mod.connectEntity(ACCOUNT_ID, entity(), connectWith([], { ...call, ...(keepFocus === undefined ? {} : { keepFocus }) }));
+    const connect = (extra: Partial<ConnectOptions>, id = 'e1'): Promise<boolean> =>
+      w.mod.connectEntity(ACCOUNT_ID, entity({ id }), connectWith([], { ...call, ...extra }));
 
-    await connect(true);
-    await connect(true);
-    await connect();
+    await connect({ keepFocus: true });
+    w.activeTerminal = { name: 'where the person types', sent: [], disposed: false };
+    await connect({ keepFocus: true }, 'e2');
+    await connect({ keepFocus: true });
+    await connect({});
 
-    const shows = w.created.map((t) => showsOf.get(t));
-    assert.deepEqual(shows, reused ? [[[true], [true], []]] : [[[true]], [[true]], [[]]], road);
+    const shows = w.created.map((t) => [t.location, showsOf.get(t) ?? []]);
+    const alone = [PANEL, [[true]]];
+    const behind = [PANEL, []];
+    assert.deepEqual(shows, reused ? [[PANEL, [[true], []]], behind] : [alone, behind, behind, [undefined, [[]]]], road);
   }
 });
