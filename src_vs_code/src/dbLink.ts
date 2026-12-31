@@ -29,6 +29,7 @@ export function insist(holds: boolean, reason: DbLinkFailure = 'not-the-protocol
   }
 }
 
+const LINE_END = Buffer.from('\r\n');
 const nothing = (): void => undefined;
 
 /** Bytes by count, in order. One reader at a time. */
@@ -58,9 +59,32 @@ export class DbLink {
     while (this.held < count) {
       await this.more();
     }
-    const all = Buffer.concat(this.chunks);
-    this.chunks = [all.subarray(count)];
-    this.held = all.length - count;
+    return this.cut(count, 0);
+  }
+
+  /** The bytes before the next CR LF, which is taken too; rejects when there are more than `limit`. */
+  async takeLine(limit: number): Promise<Buffer> {
+    for (;;) {
+      const at = this.joined().subarray(0, limit + LINE_END.length).indexOf(LINE_END);
+      if (at >= 0) {
+        return this.cut(at, LINE_END.length);
+      }
+      insist(this.held < limit + LINE_END.length);
+      await this.more();
+    }
+  }
+
+  private joined(): Buffer {
+    if (this.chunks.length !== 1) {
+      this.chunks = [Buffer.concat(this.chunks)];
+    }
+    return this.chunks[0];
+  }
+
+  private cut(count: number, drop: number): Buffer {
+    const all = this.joined();
+    this.chunks = [all.subarray(count + drop)];
+    this.held = all.length - count - drop;
     return all.subarray(0, count);
   }
 

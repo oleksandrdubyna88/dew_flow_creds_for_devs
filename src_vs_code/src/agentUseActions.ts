@@ -1,3 +1,4 @@
+import { dbEngineOf } from './dbEngine';
 import * as fs from 'node:fs';
 import {
   EXPORT_REFUSED,
@@ -595,12 +596,14 @@ async function tunnelledAddress(deps: AgentUseDeps, { accountId, entityId, entit
 
 /** With the container every connection goes through the bridge's server; without it, only that of a type the extension asks itself. */
 function beginsAtServer(deps: AgentUseDeps & { readonly container?: ContainerDeps }, target: CallTarget): boolean {
-  const dbType = entityFor(deps, target)?.dbType;
+  const entity = entityFor(deps, target);
+  const dbType = entity && dbEngineOf(entity);
   return deps.container !== undefined || (dbType !== undefined && hasOwnClient(dbType));
 }
 
 function addressText(entity: EntityMetadata, stored: string): string | undefined {
-  const address = entity.dbType === undefined ? undefined : bridgedDbAddress(entity.dbType, stored, entity.name);
+  const dbType = dbEngineOf(entity);
+  const address = dbType === undefined ? undefined : bridgedDbAddress(dbType, stored, entity.name);
   return address === undefined ? undefined : hostPort(address);
 }
 
@@ -646,13 +649,16 @@ export function dbQueryAction(
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
-      const dbType = entity.dbType;
+      const dbType = dbEngineOf(entity);
       if (dbType === undefined) {
         return fail('no_credential', `"${ctx.entityName}" has no database type set.`);
       }
       // A call through a Remote Bridge takes its own road (E1.7 spec §S7.6): the gate, the checks, the client check and a spawn from a folder that holds nothing. Everything below is the main port's.
       if (ctx.bridge !== undefined) {
         return runBridgedDbQuery({ ...deps, dbClient }, ctx, entity, dbType, body);
+      }
+      if (dbType === 'redis') {
+        return fail('not_supported', 'A Redis can be queried only through a Remote Bridge, from an agent on a server.');
       }
       // Rule R2 of the entry-PIN plan: nothing automatic gets a sealed value, and the refusal is SAID (`storedConnectionOf`).
       const connection = await storedConnectionOf(deps, ctx, entity);

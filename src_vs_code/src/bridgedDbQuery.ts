@@ -1,6 +1,6 @@
 import { BRIDGE_USE_REFUSED } from './bridgeScope';
 import { DbClientCheck, DbClientVerdict, goodVerdict, inEmptyFolder } from './bridgedDbClient';
-import { BRIDGED_DB_PROFILES, DbProfileRow, bridgedDbConnection, bridgedDbPair, hasOwnClient, profileClientOf } from './bridgedDbProfile';
+import { BRIDGED_DB_PROFILES, DbProfileRow, type OwnClientType, bridgedDbConnection, bridgedDbPair, hasOwnClient, profileClientOf } from './bridgedDbProfile';
 import { DR9, clientNameOf } from './bridgedDbSentences';
 import { bridgedSshEnv } from './bridgedSshEnv';
 import { ErrorCode, clampExecTimeout, errorBody, statusForErrorCode } from './brokerProtocol';
@@ -10,11 +10,13 @@ import { fieldReadingOf } from './secretOpener';
 import { automaticOpenerFor } from './automaticRead';
 import { runBounded } from './sshExecRunner';
 import { CONTAINER_NOT_READY, type ContainerDeps, containerCheck } from './containerDbQuery';
-import { queryWithOwnClient } from './dbOwnRoad';
-import type { DbRoad } from './dbRoadCall';
+import { type DbOwnClient, queryWithOwnClient } from './dbOwnRoad';
+import type { DbRoad, RoadAsked } from './dbRoadCall';
 import { queryFromServer } from './dbRoadQuery';
 import { MONGO_CLIENT } from './mongoClient';
+import { REDIS_CLIENT } from './redisClient';
 import type { AgentUseDeps } from './agentUseActions';
+import type { DbEngine } from './dbEngine';
 import type { DbType, EntityMetadata } from './types';
 import { UseActionContext, UseActionResult, launchGuards } from './useActions';
 
@@ -63,21 +65,23 @@ export async function storedConnectionOf(deps: Pick<AgentUseDeps, 'storage'>, ct
 }
 
 /** Step 2 (§S6.15 Z1, Q18): the pair of this entry's client and this system must be served. Asked before the stored connection is read, so a refused pair touches nothing of the entry. */
-function gateRefusal(deps: Pick<AgentUseDeps, 'note'> & { profiles?: readonly DbProfileRow[]; container?: ContainerDeps }, ctx: UseActionContext, dbType: DbType): UseActionResult | undefined {
+function gateRefusal(deps: Pick<AgentUseDeps, 'note'> & { profiles?: readonly DbProfileRow[]; container?: ContainerDeps }, ctx: UseActionContext, dbType: DbEngine): UseActionResult | undefined {
   const pair = bridgedDbPair(deps.profiles ?? BRIDGED_DB_PROFILES, dbType, deps.container === undefined ? process.platform : 'container');
   return pair.served ? undefined : refused(deps, ctx, pair.sentence);
 }
 
-const queryRefusal = (dbType: DbType, query: string): string | undefined => (hasOwnClient(dbType) ? MONGO_CLIENT.refuseQuery(query) : refuseQuery(dbType, query));
+const OWN_CLIENTS: Readonly<Record<OwnClientType, DbOwnClient>> = { mongodb: MONGO_CLIENT, redis: REDIS_CLIENT };
+
+const queryRefusal = (dbType: DbEngine, query: string): string | undefined => (hasOwnClient(dbType) ? OWN_CLIENTS[dbType].refuseQuery(query) : refuseQuery(dbType, query));
 
 /** Whether the connection begins at the bridge's server and not on this computer. */
-const goesFromServer = (deps: Pick<BridgedDbQueryDeps, 'container'>, dbType: DbType): boolean => deps.container !== undefined || hasOwnClient(dbType);
+const goesFromServer = (deps: Pick<BridgedDbQueryDeps, 'container'>, dbType: DbEngine): boolean => deps.container !== undefined || hasOwnClient(dbType);
 
 /**
  * Steps 4 and 5: the connection the profile cannot build (a setting outside it, a missing user, password or host, a field outside its shape) is refused with the rule's own sentence in
  * the journal, and then the query `refuseQuery` refuses, with its own sentence for the agent, as today.
  */
-function inputRefusal(deps: Pick<BridgedDbQueryDeps, 'note' | 'container'>, ctx: UseActionContext, dbType: DbType, stored: string, query: string): UseActionResult | undefined {
+function inputRefusal(deps: Pick<BridgedDbQueryDeps, 'note' | 'container'>, ctx: UseActionContext, dbType: DbEngine, stored: string, query: string): UseActionResult | undefined {
   const connection = bridgedDbConnection(dbType, stored, ctx.entityName, goesFromServer(deps, dbType) ? 'container' : undefined);
   if (!connection.ok) {
     return refused(deps, ctx, connection.sentence);
@@ -129,7 +133,7 @@ async function launched(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbType:
 }
 
 /** Steps 6 to 8: the client is on `PATH`, then the check and the build; with a container (S3), the image is checked and the client runs there. */
-async function afterInput(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbType: DbType, stored: string, query: string): Promise<UseActionResult> {
+async function afterInput(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbType: DbEngine, stored: string, query: string): Promise<UseActionResult> {
   if (hasOwnClient(dbType)) {
     return withOwnClient(deps, ctx, { dbType, stored, query });
   }
@@ -140,9 +144,9 @@ async function afterInput(deps: BridgedDbQueryDeps, ctx: UseActionContext, dbTyp
 }
 
 /** A type the extension asks itself: no program, no image (issue #519, step 2). */
-function withOwnClient(deps: BridgedDbQueryDeps, ctx: UseActionContext, asked: Parameters<typeof queryWithOwnClient>[2]): Promise<UseActionResult> | UseActionResult {
+function withOwnClient(deps: BridgedDbQueryDeps, ctx: UseActionContext, asked: RoadAsked & { readonly dbType: OwnClientType }): Promise<UseActionResult> | UseActionResult {
   const { road } = deps;
-  return road === undefined ? refused(deps, ctx, DR9, 'internal') : queryWithOwnClient({ ...deps, road }, ctx, asked, MONGO_CLIENT);
+  return road === undefined ? refused(deps, ctx, DR9, 'internal') : queryWithOwnClient({ ...deps, road }, ctx, asked, OWN_CLIENTS[asked.dbType]);
 }
 
 /** The container road: the image's client is asked, and the query goes from the bridge's server (issue #519). */
@@ -168,7 +172,7 @@ async function imageVerdict(deps: BridgedDbQueryDeps & { container: ContainerDep
 }
 
 /** The bridged call, from the gate on (the entry and its type are the caller's). */
-export async function runBridgedDbQuery(deps: BridgedDbQueryDeps, ctx: UseActionContext, entity: EntityMetadata, dbType: DbType, body: unknown): Promise<UseActionResult> {
+export async function runBridgedDbQuery(deps: BridgedDbQueryDeps, ctx: UseActionContext, entity: EntityMetadata, dbType: DbEngine, body: unknown): Promise<UseActionResult> {
   const gated = gateRefusal(deps, ctx, dbType);
   if (gated !== undefined) {
     return gated;

@@ -47,7 +47,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Health report** | Reused passwords, weak ones, unencrypted keys in `~/.ssh`, plaintext credentials in a workspace `.env` — all on this machine. An optional breach check sends five characters of a hash and nothing else |
 | **Keyboard and orientation** | `Ctrl+Alt+P` jumps to any credential by name, plus filter, copy, connect and lock bindings, a walkthrough, and a status-bar item that says whether the vault is open or locked |
 | **VPN** | OpenVPN / WireGuard / IKEv2 / L2TP / other, with host, login, port and a key or certificate. The config file is a secret like any other; *Start VPN* / *Stop VPN* bring the tunnel up and down through the OS's own elevation prompt |
-| **Databases** | postgres / mysql / mssql / mongodb, entered as a connection string **or** as fields that rebuild it in the right dialect. *Open in DB Extension* hands the connection to Database Client, MongoDB for VS Code or the SQL Server extension |
+| **Databases** | postgres / mysql / mssql / mongodb / redis, entered as a connection string **or** as fields that rebuild it in the right dialect. *Open in DB Extension* hands the connection to Database Client, MongoDB for VS Code or the SQL Server extension |
 | **Terminal commands** | `aws sso login --sso-session OD-org` is unfindable in shell history a week later, and the part you forgot is never the verb. So each argument is a **row** with its own note and a tick to keep a flag without using it. *Run in Terminal*, *Run in Folder…* to pick from a whole Terminal folder, *Copy Command*, *Show Command and Notes* |
 | **Plain credentials** | Anything that is just a login and a password — plus a **login** and a **URL** stored encrypted like the password and shown in clear on the card — with notes that live in the keychain rather than in plaintext metadata |
 | **Attachments** | Every entity can carry one encrypted **file** (PDF, Office, text, archives — the executable family is refused, double extensions included) and one encrypted **image**, 4 MB each, shown as a zoomable preview |
@@ -775,6 +775,10 @@ The new Remote Bridge flow, still switched off in released builds, asks MongoDB 
 agent sends one database command as JSON, such as `{"find": "users", "limit": 10}`. Only commands of a fixed list go out: reading, writing,
 aggregating, collections and indexes. JavaScript, other databases and the stored logins (`system.users`) are refused.
 
+**Redis is asked only by that new flow**, in the same way: one command, written as for `redis-cli`, such as `GET user:1`. Only commands of a fixed
+list go out: those that read or change keys and values, and `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused.
+Off a Remote Bridge an agent's query of a Redis entry is refused.
+
 **SSH keys are excluded** for a duller reason: a key means nothing except attached to a host, and the
 host entry already has `exec`.
 
@@ -1264,7 +1268,7 @@ Relay* already writes to User settings.
 | `wslAgentRelay` | `false` | Serve the SSH agent on a unix socket inside WSL distributions, so `ssh` and `git` there use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours). **From the UI:** *Set Up the WSL Agent Relay* |
 | `wslRelayCommand` | *(auto)* | What the relay runs inside the distribution — override only if `creds` is not on the default path there |
 | `wslRelayDistros` | `[]` | Which distributions get the relay; empty means the default distribution |
-| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB or MongoDB with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
+| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB or Redis with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. A Redis with no TLS is sent the password as it is, so you are asked once for each such entry, server and address, and can take that back in *Settings*. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
 | `gitDeployKeys` | `{}` | Per-repository SSH key for the **git sync** transport: maps a repo URL to the entity whose key pushes it |
 
 ### Everything else

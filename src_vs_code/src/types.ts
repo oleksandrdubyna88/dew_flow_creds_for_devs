@@ -104,6 +104,8 @@ export interface EntityMetadata {
   /** Marks this entity as a database (type + connection string secret). */
   isDb?: boolean;
   dbType?: DbType;
+  /** A database that is no {@link DbType}; read it through `dbEngine.ts`, which says why. */
+  dbEngine?: string;
   /** Original filename of the uploaded VPN config (content is a secret). */
   vpnConfigFileName?: string;
   /**

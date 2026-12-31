@@ -60,6 +60,19 @@ export function settingNotice(entryName: string): string {
   );
 }
 
+export type PlainPasswordNotice = Parameters<DbRoadPerson['passwordInPlain']>[0];
+
+/** Which database it is, in a notice and in the list of Settings. */
+export const plainPlaceText = ({ key, entryName, serverName }: Omit<PlainPasswordNotice, 'allow'>): string =>
+  `${noticeName(entryName)} at ${hostPort(key.address)}, as seen from "${noticeName(serverName)}"`;
+
+export function plainPasswordNotice(notice: Omit<PlainPasswordNotice, 'allow'>): string {
+  return (
+    `The query for "${noticeName(notice.entryName)}" was not run. Redis at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", has no TLS, ` +
+    'and Redis is sent its password as it is. A program that takes the place of this database on that server gets the password, and the agent runs on that server.'
+  );
+}
+
 type Shown = Pick<CertificateNotice, 'key' | 'entryName' | 'serverName' | 'remembered' | 'shown'>;
 
 export function certificateNotice(notice: Shown): string {

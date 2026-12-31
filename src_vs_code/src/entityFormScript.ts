@@ -340,12 +340,13 @@ export function formPageScript(
   updateVisibility();
 
   // ---- DB: connection string <-> parts, default port per type ----
-  const DB_DEFAULT_PORTS = { postgres: '5432', mysql: '3306', mssql: '1433', mongodb: '27017' };
+  const DB_DEFAULT_PORTS = { postgres: '5432', mysql: '3306', mssql: '1433', mongodb: '27017', redis: '6379' };
   const dbPartIds = { host: 'dbHost', port: 'dbPort', database: 'dbName', user: 'dbUser', password: 'dbPassword' };
   let dbSyncing = false;
 
   function updateDbPortPlaceholder() {
     document.getElementById('dbPort').placeholder = DB_DEFAULT_PORTS[val('dbType')] || '';
+    document.getElementById('dbNameLabel').textContent = val('dbType') === 'redis' ? 'Database number' : 'Database';
   }
 
   function cleanHostValue(h) {
@@ -405,9 +406,11 @@ export function formPageScript(
       if (p.password) { out.push('Password=' + p.password); }
       return out.join(';');
     }
-    const scheme = type === 'postgres' ? 'postgresql' : type === 'mongodb' ? 'mongodb' : 'mysql';
+    // Redis: the scheme says TLS, so it stays as it is, and a password may stand with no user.
+    const redis = /^rediss:/i.test(val('dbConnection').trim()) ? 'rediss' : 'redis';
+    const scheme = { postgres: 'postgresql', mongodb: 'mongodb', redis }[type] || 'mysql';
     let s = scheme + '://';
-    if (p.user) {
+    if (p.user || (type === 'redis' && p.password)) {
       s += encodeURIComponent(p.user);
       if (p.password) { s += ':' + encodeURIComponent(p.password); }
       s += '@';

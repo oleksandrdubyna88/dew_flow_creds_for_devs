@@ -14,7 +14,7 @@ import { withTimeout } from './withTimeout';
 
 /**
  * One bridged query from the bridge's server with the extension itself as the client (issue #519, step 2), for a database whose own program would hand an agent the
- * password. Pure of `vscode`.
+ * password (MongoDB), or that needs none (Redis). Pure of `vscode`.
  *
  * <p>One connection carries the certificate, the login and the command, so a server cannot show one certificate to the judge and another to the login. The password stays in
  * this process. TLS is tried first; only when it fails is a new connection asked in plain text, with no name in the question, and only a proper answer of that database counts
@@ -32,6 +32,8 @@ export interface DbOwnSession {
 }
 
 export interface DbOwnClient {
+  /** For a server that without TLS says nothing to a greeting of TLS: how long TLS is waited for alone, before it is asked in plain text too. */
+  readonly tlsAloneMs?: number;
   /** The sentence for the agent when `query` is not on the client's list. */
   refuseQuery(query: string): string | undefined;
   session(stream: Duplex): DbOwnSession;
@@ -81,8 +83,7 @@ function ofTheWay(call: Call, reason: LookFailure, way: TunnelFailure | undefine
 
 const closedBy = (way: 'ssh-failed' | undefined): LookFailure | 'ssh-failed' => way ?? 'closed';
 
-async function overTls(call: Call, client: DbOwnClient): Promise<Reached | undefined> {
-  const tunnel = await opened(call);
+async function overTls(call: Call, client: DbOwnClient, tunnel: DbTunnel): Promise<Reached | undefined> {
   try {
     const { seen, socket } = await startTls(tunnel.stream, lookOptions(call));
     return { tunnel, session: client.session(socket), seen };
@@ -106,13 +107,64 @@ async function withoutTls(call: Call, client: DbOwnClient): Promise<Reached> {
   }
 }
 
-/** A server that must have TLS and gave none is refused here: it is not asked anything in plain text. */
-async function reached(call: Call, client: DbOwnClient): Promise<Reached> {
-  const secure = await overTls(call, client);
+type Settled = { readonly way?: Reached; readonly error?: unknown };
+
+const settled = (work: Promise<Reached | undefined>): Promise<Settled> => work.then((way) => ({ way }), (error: unknown) => ({ error }));
+
+/** The way that `end` came to, or its error. */
+function wayOf({ way, error }: Settled): Reached | undefined {
+  if (error !== undefined) {
+    throw error;
+  }
+  return way;
+}
+
+/** Both were asked, and the server answered in plain text: TLS still comes first if it is there by now. */
+async function besidePlain(tls: Promise<Settled>, tunnel: DbTunnel, plain: Reached): Promise<Reached> {
+  const secure = (await withTimeout(tls, 0))?.way;
+  if (secure === undefined) {
+    await tunnel.close();
+    return plain;
+  }
+  await plain.tunnel.close();
+  return secure;
+}
+
+/** A server that is silent on TLS is asked in plain text beside it, on a connection of its own. One that has TLS gives no proper answer there, and TLS is waited for. */
+async function besideTls(call: Call, client: DbOwnClient, aloneMs: number): Promise<Reached> {
+  const tunnel = await opened(call);
+  const tls = settled(overTls(call, client, tunnel));
+  const early = await withTimeout(tls, aloneMs);
+  const secure = early && wayOf(early);
   if (secure !== undefined) {
     return secure;
   }
-  if (needsTls(tlsInputOf(call, { tls: false }))) {
+  const plain = await settled(withoutTls(call, client));
+  return plain.way === undefined ? afterPlain(await tls, plain) : besidePlain(tls, tunnel, plain.way);
+}
+
+function afterPlain(tls: Settled, plain: Settled): Reached {
+  if (tls.way !== undefined) {
+    return tls.way;
+  }
+  throw plain.error;
+}
+
+async function onlyTls(call: Call, client: DbOwnClient): Promise<Reached | undefined> {
+  return overTls(call, client, await opened(call));
+}
+
+/** A server that must have TLS and gave none is refused here: it is not asked anything in plain text. */
+async function reached(call: Call, client: DbOwnClient): Promise<Reached> {
+  const mustHaveTls = needsTls(tlsInputOf(call, { tls: false }));
+  if (client.tlsAloneMs !== undefined && !mustHaveTls) {
+    return besideTls(call, client, client.tlsAloneMs);
+  }
+  return (await onlyTls(call, client)) ?? afterNoTls(call, client, mustHaveTls);
+}
+
+function afterNoTls(call: Call, client: DbOwnClient, mustHaveTls: boolean): Promise<Reached> {
+  if (mustHaveTls) {
     judged(call, { tls: false });
   }
   return withoutTls(call, client);
@@ -127,7 +179,7 @@ function cut(text: string): { readonly text: string; readonly truncated: boolean
   return bytes.length <= MAX_STREAM_BYTES ? { text, truncated: false } : { text: bytes.subarray(0, MAX_STREAM_BYTES).toString('utf8'), truncated: true };
 }
 
-/** The broker masks the password in it, as in every answer. Nothing here looks for it: the server never got it, and to say "it was in there" would answer a guess. */
+/** The broker masks the password in it, as in every answer. Nothing here looks for it: to say "it was in there" would answer a guess. */
 function shown(began: number, { exitCode, stdout, stderr }: Extract<OwnEnd, { text: unknown }>['text']): SshExecOutcome {
   const [out, err] = [cut(stdout), cut(stderr)];
   return outcome(began, { exitCode, stdout: out.text, stderr: err.text, stdoutTruncated: out.truncated, stderrTruncated: err.truncated });

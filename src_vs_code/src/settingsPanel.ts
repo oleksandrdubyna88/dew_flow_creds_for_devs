@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { DB_CERT_SETTING, acceptsSelfSigned, setAcceptsSelfSigned } from './dbCertSetting';
 import { describeError } from './describeError';
+import { plainPlaceText } from './dbRoadNotices';
+import { plainStoreIn } from './dbPlainStore';
 import { renderSettingsHtml } from './settingsPage';
 import { applyZoomDelta, currentUiScale, pushUiScaleTo } from './uiScaleHost';
 
@@ -12,6 +14,7 @@ let panel: vscode.WebviewPanel | undefined;
 interface SettingsMessage {
   readonly type?: unknown;
   readonly value?: unknown;
+  readonly id?: unknown;
   readonly delta?: unknown;
 }
 
@@ -33,15 +36,31 @@ async function save(webview: vscode.Webview, value: unknown): Promise<void> {
   showStored(webview, true);
 }
 
-async function onMessage(webview: vscode.Webview, message: SettingsMessage): Promise<void> {
-  if (message.type === 'acceptSelfSigned') {
-    await save(webview, message.value);
-  } else if (message.type === 'zoom') {
-    await applyZoomDelta(message.delta);
-  }
+/** Again what is stored: a permission that could not be taken back is still in the list. */
+function showPlain(webview: vscode.Webview, storageDir: string): void {
+  const rows = plainStoreIn(storageDir).list().map((place) => ({ id: place.id, text: plainPlaceText(place) }));
+  void webview.postMessage({ type: 'plainPasswords', rows });
 }
 
-export function showSettings(): void {
+function forgetPlain(webview: vscode.Webview, storageDir: string, id: unknown): void {
+  try {
+    plainStoreIn(storageDir).forget(String(id));
+  } catch (error) {
+    void vscode.window.showErrorMessage(`The permission could not be taken back and still holds: ${describeError(error)}`);
+  }
+  showPlain(webview, storageDir);
+}
+
+type Handler = (webview: vscode.Webview, message: SettingsMessage, storageDir: string) => Promise<void> | void;
+
+const HANDLERS: Readonly<Record<string, Handler>> = {
+  acceptSelfSigned: (webview, { value }) => save(webview, value),
+  zoom: (_webview, { delta }) => applyZoomDelta(delta),
+  ready: (webview, _message, storageDir) => showPlain(webview, storageDir),
+  forgetPlain: (webview, { id }, storageDir) => forgetPlain(webview, storageDir, id),
+};
+
+export function showSettings(storageDir: string): void {
   if (panel !== undefined) {
     panel.reveal();
     return;
@@ -53,11 +72,12 @@ export function showSettings(): void {
   });
   panel = opened;
   const { webview } = opened;
-  webview.onDidReceiveMessage((message: SettingsMessage) => void onMessage(webview, message));
+  webview.onDidReceiveMessage((message: SettingsMessage) => void HANDLERS[String(message.type)]?.(webview, message, storageDir));
   webview.html = renderSettingsHtml({ acceptsSelfSigned: acceptsSelfSigned(), bridgeFlow: BRIDGE_FLOW_ENABLED, uiScale: currentUiScale() });
   const hooks = [
     pushUiScaleTo(webview),
     vscode.workspace.onDidChangeConfiguration((change) => change.affectsConfiguration(DB_CERT_SETTING) && showStored(webview, false)),
+    opened.onDidChangeViewState(() => opened.visible && showPlain(webview, storageDir)), // allowed in a message meanwhile
   ];
   opened.onDidDispose(() => {
     hooks.forEach((hook) => hook.dispose());

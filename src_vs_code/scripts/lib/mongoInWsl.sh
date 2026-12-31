@@ -1,13 +1,13 @@
 #!/bin/bash
-# The servers of `bridged-mongo-windows-itest.cjs`, inside the WSL distribution, as root and in the foreground: an OpenSSH server and two MongoDB, `mo` (TLS only, a self-signed
-# certificate) and `mo-plain` (no TLS). They end when standard input ends, and this script removes its folder.
+# The servers of `bridged-mongo-windows-itest.cjs`, inside the WSL distribution, as root and in the foreground: an OpenSSH server, two MongoDB, `mo` (TLS only, a self-signed
+# certificate) and `mo-plain` (no TLS), and two Redis, `re` and `re-plain`, the same way. They end when standard input ends, and this script removes its folder.
 #
-#   mongoInWsl.sh <mongod> <setup.cjs> <port of sshd> <port of mo> <port of mo-plain>
+#   mongoInWsl.sh <mongod> <setup.cjs> <port of sshd> <port of mo> <port of mo-plain> <port of re> <port of re-plain>
 #
 # Standard input, a line each: the database password; the public key that may sign in. Standard output: `HOSTKEY <key>`, then `READY`, or `FAILED <why>`.
-# After `READY` a line `log mo` or `log mo-plain` prints that server's log and then `END`. The end of the input ends the servers.
+# After `READY` a line `log <server>` prints that server's log, or the `ACL LOG` of a Redis, and then `END`. The end of the input ends the servers.
 set -u
-mongod=$1 setup=$(realpath "$2") ssh_port=$3 tls_port=$4 plain_port=$5
+mongod=$1 setup=$(realpath "$2") ssh_port=$3 tls_port=$4 plain_port=$5 redis_tls_port=$6 redis_port=$7
 IFS= read -r word
 IFS= read -r authorized
 dir=$(mktemp -d /tmp/testsToDelete-creds-mongo-XXXXXX) || exit 1
@@ -67,6 +67,32 @@ bring() { # name port options...
 }
 bring mo "$tls_port" --tlsMode requireTLS --tlsCertificateKeyFile "$dir/server.pem" --tlsCAFile "$dir/server.crt" --tlsAllowConnectionsWithoutCertificates
 bring mo-plain "$plain_port"
+
+# The password goes in by standard input and the environment, never in an argument.
+export REDISCLI_AUTH=$word
+redis() { # name command...
+  local ask=(-p "$redis_port")
+  [ "$1" = re ] && ask=(-p "$redis_tls_port" --tls --insecure)
+  shift
+  redis-cli "${ask[@]}" --no-auth-warning "$@"
+}
+bring_redis() { # name options...
+  local name=$1
+  shift
+  redis-server --bind 127.0.0.1 --save '' --dir "$dir" --logfile "$dir/$name.log" "$@" > /dev/null &
+  started+=("$!")
+  local at
+  for ((at = 0; at < 120; at += 1)); do
+    [ "$(REDISCLI_AUTH='' redis "$name" ping 2> /dev/null)" = PONG ] && break
+    sleep 0.25
+  done
+  printf '>%s' "$word" | REDISCLI_AUTH='' redis "$name" -x acl setuser road on '~*' '&*' '+@all' > /dev/null || fail "$name got no user"
+  REDISCLI_AUTH='' redis "$name" set big 9007199254740993 > /dev/null
+  REDISCLI_AUTH='' redis "$name" acl setuser default off > /dev/null
+  [ "$(redis "$name" --user road get big)" = 9007199254740993 ] || fail "$name does not know its user"
+}
+bring_redis re --port 0 --tls-port "$redis_tls_port" --tls-cert-file "$dir/server.pem" --tls-key-file "$dir/server.pem" --tls-ca-cert-file "$dir/server.crt" --tls-auth-clients no
+bring_redis re-plain --port "$redis_port"
 ready "$ssh_port" || fail 'the OpenSSH server did not start'
 
 echo "HOSTKEY $(cut -d' ' -f1,2 host.pub)"
@@ -75,6 +101,7 @@ echo 'READY'
 while IFS= read -r order; do
   case $order in
     'log mo' | 'log mo-plain') cat "$dir/${order#log }.log" ;;
+    'log re' | 'log re-plain') redis "${order#log }" --user road acl log ;;
   esac
   echo 'END'
 done

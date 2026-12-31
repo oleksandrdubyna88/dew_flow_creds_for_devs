@@ -57,7 +57,8 @@ async function world(shows?: MadeCertificate): Promise<World> {
       self.tunnels = 0;
       const road: DbRoad = {
         openTunnel: () => { self.tunnels += 1; return Promise.resolve(tunnelTo(server.port)); },
-        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice) },
+        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice), passwordInPlain: () => undefined },
+        plain: { allowed: () => false, allow: () => undefined },
         certs: new DbCertStore(path.join(storageDir, 'certs')),
       };
       const deps = {

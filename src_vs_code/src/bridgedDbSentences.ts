@@ -1,4 +1,4 @@
-import type { DbType } from './types';
+import type { DbEngine } from './dbEngine';
 import type { DbPlatform } from './bridgedDbProfile';
 import type { DbAddress, DbTlsRefusal } from './bridgedDbRoad';
 import type { DbProbeFailure } from './dbCertProbe';
@@ -12,11 +12,11 @@ import type { TunnelFailure } from './dbTunnel';
  * on a fixed list of the client's own setting names kept here, and by that list's spelling, never by what the connection said.</p>
  */
 
-/** The program each database type is launched as. MongoDB has none here: the extension asks it itself, so a refusal names the database. */
-const CLIENT_NAMES: Readonly<Record<DbType, string>> = { postgres: 'psql', mysql: 'mysql', mssql: 'sqlcmd', mongodb: 'MongoDB' };
+/** The program each database type is launched as. MongoDB and Redis have none here: the extension asks them itself, so a refusal names the database. */
+const CLIENT_NAMES: Readonly<Record<DbEngine, string>> = { postgres: 'psql', mysql: 'mysql', mssql: 'sqlcmd', mongodb: 'MongoDB', redis: 'Redis' };
 
 /** The client's program name for a type; a type the code does not know is named by the words `a database client`. */
-export function clientNameOf(dbType: DbType): string {
+export function clientNameOf(dbType: DbEngine): string {
   return CLIENT_NAMES[dbType] ?? 'a database client';
 }
 
@@ -28,7 +28,7 @@ export function systemNameOf(platform: DbPlatform): string {
 }
 
 /** A type the extension asks itself, on a system where that was not measured. */
-export function OWN_CLIENT_NOT_HERE(dbType: DbType, platform: DbPlatform): string {
+export function OWN_CLIENT_NOT_HERE(dbType: DbEngine, platform: DbPlatform): string {
   return `${clientNameOf(dbType)} can be queried through a Remote Bridge from Windows and Linux. On ${systemNameOf(platform)} it was not measured yet.`;
 }
 
@@ -65,14 +65,18 @@ const MONGODB_KEYS = ['authsource', 'authmechanism', 'authmechanismproperties', 
   'maxstalenessseconds', 'w', 'wtimeoutms', 'journal', 'retrywrites', 'retryreads', 'appname', 'compressors', 'zlibcompressionlevel', 'connecttimeoutms', 'sockettimeoutms',
   'serverselectiontimeoutms', 'maxpoolsize', 'minpoolsize', 'maxidletimems', 'srvservicename', 'srvmaxhosts', 'proxyhost', 'proxyport', 'proxyusername', 'proxypassword'];
 
+/** What the clients of Redis read from its URL. */
+const REDIS_KEYS = ['tls', 'ssl', 'db', 'protocol', 'client_name', 'ssl_cert_reqs', 'ssl_ca_certs', 'ssl_certfile', 'ssl_keyfile', 'ssl_check_hostname', 'sentinelmasterid', 'timeout', 'socket_timeout'];
+
 /** The list of names a dialect's keys are looked up in. */
-export type KeyDialect = 'libpq' | 'mysql' | 'ado' | 'mongodb';
+export type KeyDialect = 'libpq' | 'mysql' | 'ado' | 'mongodb' | 'redis';
 
 const KNOWN: Readonly<Record<KeyDialect, ReadonlySet<string>>> = {
   libpq: new Set(LIBPQ_KEYS),
   mysql: new Set([...MYSQL_KEYS, ...ADO_KEYS]),
   ado: new Set([...ADO_KEYS, ...MYSQL_KEYS]),
   mongodb: new Set(MONGODB_KEYS),
+  redis: new Set(REDIS_KEYS),
 };
 
 /** `<key>` of DR2 and DR3: the key in quotes when it is on the dialect's list, otherwise the words `an unknown setting`. */
@@ -108,6 +112,12 @@ const DATABASE_WORDS = "it must hold no control character and must not begin wit
 const CONNECTION_WORDS: Readonly<Record<string, string>> = {
   psql: 'it must be one postgres:// or postgresql:// URL with no "#" and no control character',
   MongoDB: 'it must be one mongodb:// URL (mongodb+srv:// is not carried) with no "#" and no control character',
+  Redis: 'it must be one redis:// or rediss:// URL with no "#" and no control character',
+};
+
+const DATABASE_OF: Readonly<Record<string, string>> = {
+  psql: `${DATABASE_WORDS}, must hold no "=" and must not begin with a postgres URL scheme`,
+  Redis: 'it must be the number of a database',
 };
 
 /** The constraint each field or profile setting must meet, in fixed words that hold no value of the connection. `sqlcmd` takes no IPv6 address yet (E1.7 measures how its `-S` reads one), and so no `host\\instance` either. Only `psql` reads a database name as a connection string. */
@@ -122,7 +132,7 @@ const CONSTRAINTS: Readonly<Record<string, (client: string) => string>> = {
   tls: () => 'it must be true or false',
   ssl: () => 'it must be true or false',
   directconnection: () => 'it must be true or false',
-  database: (client) => (client === 'psql' ? `${DATABASE_WORDS}, must hold no "=" and must not begin with a postgres URL scheme` : DATABASE_WORDS),
+  database: (client) => DATABASE_OF[client] ?? DATABASE_WORDS,
   sslmode: () => 'it must be one of disable, allow, prefer, require, verify-ca or verify-full',
   connect_timeout: () => 'it must be one to four digits',
   application_name: () => 'it must be 1 to 63 letters, digits, spaces, "_", "." or "-"',
@@ -213,6 +223,7 @@ const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
     'shows a self-signed certificate, one of a private CA or one for another name, or uses no TLS. To accept such databases, turn on "Accept Self Signed Database Certificates" in Settings, in the "…" menu of CredsForDevs.',
   changed: 'shows another certificate than the one remembered. If the certificate was replaced on purpose, press "Trust the new one" in the notice and ask again.',
   'tls-missing': 'does not offer TLS. TLS is needed here: the entry asks for it, a certificate of this database is remembered, or it is a SQL Server.',
+  'password-in-plain': 'has no TLS, and Redis is sent its password as it is. To allow that for this database, press "Allow for this database" in the notice and ask again, or turn on TLS in Redis.',
   'entry-asks-for-ca': 'has no certificate of a public CA for its name, and the entry itself asks for a checked one (sslmode verify-ca or verify-full, ssl-mode VERIFY_CA or VERIFY_IDENTITY).',
   'cannot-be-held':
     "has a certificate that its client cannot be held to. A server with a private CA must send that CA's certificate together with its own, and the certificate of a SQL Server needs a plain host name. For a public certificate, store the name it is made out to as the host of the entry.",

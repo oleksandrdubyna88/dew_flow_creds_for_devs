@@ -1,7 +1,7 @@
-// A bridged query of MongoDB on Windows (issue #519, step 2): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
-// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`); a leg that was not measured is a FAIL.
+// A bridged query of MongoDB and of Redis on Windows (issue #519, step 2): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
+// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`); a leg that was not measured is a FAIL.
 //
-//   npm run compile && node scripts/bridged-mongo-windows-itest.cjs        (Windows with WSL 2; in the default distribution OpenSSH's server, openssl, node, and the mongod that BRIDGED_MONGOD names)
+//   npm run compile && node scripts/bridged-mongo-windows-itest.cjs        (Windows with WSL 2; in the default distribution OpenSSH's server, openssl, node, redis-server, and the mongod that BRIDGED_MONGOD names)
 const path = require('node:path');
 const fs = require('node:fs');
 const readline = require('node:readline');
@@ -12,7 +12,7 @@ const { openWindow } = require('./lib/dbRoadProduct.cjs');
 const { kitOf, ledgerOf, freePort } = require('./lib/dbRoadKit.cjs');
 const { newWord } = require('./lib/dbRoadServers.cjs');
 const { finished, until } = require('./lib/dbRoadTool.cjs');
-const { LEGS } = require('./lib/dbRoadMongo.cjs');
+const LEGS = ['Mongo', 'Redis'].flatMap((type) => require(`./lib/dbRoad${type}.cjs`).LEGS);
 
 /** Why this computer does not run it, or `undefined`. In CI a missing piece is a failure. */
 function whyNotHere() {
@@ -64,18 +64,24 @@ async function measured(scope) {
   if (made.code !== 0) {
     throw new Error(`rig: the key was not made: ${made.err}`);
   }
-  const ports = [await freePort(), await freePort(), await freePort()];
+  const ports = [];
+  while (ports.length < 5) {
+    ports.push(await freePort());
+  }
   const word = newWord();
   const wsl = await startInWsl(scope, { word, publicKey: fs.readFileSync(`${keyFile}.pub`, 'utf8').trim(), ports });
   const storageDir = path.join(dir, 'storage dir');
   fs.mkdirSync(storageDir);
   const window = await openWindow({ storageDir, ports: { road: ports[0], closed: ports[0] }, user: 'root', keyText: fs.readFileSync(keyFile, 'utf8'), hostPin: wsl.hostPin });
   const rig = { scope, word, containers: { mo: 'mo', 'mo-plain': 'mo-plain' }, tool: { logs: wsl.log } };
-  const kit = Object.assign(kitOf({ rig, window, at: {} }), { mongo: { mo: { host: '127.0.0.1', port: ports[1] }, 'mo-plain': { host: '127.0.0.1', port: ports[2] } } });
+  const kit = Object.assign(kitOf({ rig, window, at: {} }), {
+    mongo: { mo: { host: '127.0.0.1', port: ports[1] }, 'mo-plain': { host: '127.0.0.1', port: ports[2] } },
+    redis: { re: { host: '127.0.0.1', port: ports[3] }, 're-plain': { host: '127.0.0.1', port: ports[4] } }, redisLog: wsl.log,
+  });
   const { leg, results } = ledgerOf(word);
   console.log(`rig: everything is up ${Math.round(process.uptime())} s after the start`);
   await Promise.all(LEGS.map(({ id, run }) => leg(id, () => run(kit))));
-  await leg('mongodb-password-kept', async () => {
+  await leg('password-kept', async () => {
     const said = JSON.stringify([kit.calls, window.journal]);
     if (kit.calls.length === 0 || said.includes(word.slice(-18))) {
       throw new Error('an answer or the journal holds the password');
@@ -93,7 +99,7 @@ if (require.main === module) {
     if (why === undefined) {
       return measured(scope);
     }
-    console.log(`SKIP: MongoDB through a bridge on Windows: ${why}`);
+    console.log(`SKIP: MongoDB and Redis through a bridge on Windows: ${why}`);
     return process.env.CI === 'true' ? 1 : 0;
   });
 }

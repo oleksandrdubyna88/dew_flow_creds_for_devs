@@ -3,9 +3,9 @@
 //
 //   npm run compile && node scripts/bridged-db-road-itest.cjs        (Linux with Docker and OpenSSH's client)
 //
-// MongoDB has no client in the image: the extension asks it itself (`lib/dbRoadMongo.cjs`).
+// MongoDB and Redis have no client in the image: the extension asks them itself (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`).
 //
-// The rig is `lib/dbRoadServers.cjs` (PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB and the bridge's server on a private network) and `lib/dbRoadFakes.cjs` (servers that lie). The legs are in
+// The rig is `lib/dbRoadServers.cjs` (PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB, Redis and the bridge's server on a private network) and `lib/dbRoadFakes.cjs` (servers that lie). The legs are in
 // `lib/dbRoadLegs.cjs` and `lib/dbRoadLeftovers.cjs`: one line each, PASS or FAIL with its fact; a leg that was not measured, or whose control did not show the danger, is a FAIL.
 //
 // The lock (`lib/dbServedJobs.cjs`, the job `bridged-db-container`): the list and the product's table must name the same builds of the platform `container`, the product's own check must read each in the
@@ -21,13 +21,14 @@ const { kitOf, ledgerOf, freePort } = require('./lib/dbRoadKit.cjs');
 const { SERVED_JOBS, servedBuilds, keyOf, wordsOf } = require('./lib/dbServedJobs.cjs');
 const roadLegs = require('./lib/dbRoadLegs.cjs');
 const mongo = require('./lib/dbRoadMongo.cjs');
+const redis = require('./lib/dbRoadRedis.cjs');
 const { leftovers, LEFTOVER_LEGS, watchArguments } = require('./lib/dbRoadLeftovers.cjs');
 
 const { TYPES, legsOf, noWay } = roadLegs;
-const LAST_LEGS = [...roadLegs.LAST_LEGS, mongo.RENEWED];
+const LAST_LEGS = [...roadLegs.LAST_LEGS, mongo.RENEWED, redis.RENEWED];
 
 const COMMON = ['no-way', 'secrets', ...LEFTOVER_LEGS];
-const FIRST_LEGS = [...TYPES.flatMap(legsOf), ...mongo.LEGS];
+const FIRST_LEGS = [...TYPES.flatMap(legsOf), ...mongo.LEGS, ...redis.LEGS];
 const LEGS = [...FIRST_LEGS.map(({ id }) => id), ...LAST_LEGS.map(({ id }) => id), ...COMMON];
 
 /** The client image, built from the shipped recipe by the product's own words. */
