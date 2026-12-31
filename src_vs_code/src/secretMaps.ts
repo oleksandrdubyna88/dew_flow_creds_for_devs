@@ -214,7 +214,7 @@ function nonEmpty(text: string | undefined): string | undefined {
   return text !== undefined && text.length > 0 ? text : undefined;
 }
 
-/** Drop the secrets of entities that will disappear with a replaced tree. */
+/** Drop, for every entity the replaced tree held, the secrets the new one does not carry. */
 export async function dropVanishedSecrets(
   chest: SecretChest,
   accountId: string,
@@ -224,9 +224,16 @@ export async function dropVanishedSecrets(
 ): Promise<void> {
   for (const id of entityIds) {
     await dropAbsentKinds(chest, accountId, id, maps, onKeySlot);
-    // As it has always been: the kept versions go with the attachment map's silence.
-    if (maps.attachments[id] === undefined) {
-      await chest.delete(historySecretKey(accountId, id));
-    }
+  }
+}
+
+/**
+ * Drop the kept versions of entities that are GONE from the replaced tree. No bundle carries history (it is
+ * local to this machine), so its silence about an entry that stays says nothing: until #574 it was read as
+ * "delete", and every sync that applied a change emptied the history it had just recorded a losing edit in.
+ */
+export async function dropVanishedHistory(chest: SecretChest, accountId: string, vanished: readonly string[]): Promise<void> {
+  for (const id of vanished) {
+    await chest.delete(historySecretKey(accountId, id));
   }
 }

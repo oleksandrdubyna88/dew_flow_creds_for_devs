@@ -4,6 +4,21 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — a sync no longer deletes the previous versions of your entries (#574)
+
+A sync that brought any change from another computer deleted the *previous versions* of every entry in that account, unless the
+entry had an attached file. Restoring a backup did the same. Now only an entry that is itself gone loses them. Versions that were
+already deleted cannot be brought back.
+
+### Fixed — a change that loses to *Protect with a PIN…* or *Remove PIN…* on another computer is always kept (#574)
+
+If you changed an entry on one computer while another one protected it with a PIN or removed its PIN, the decision about the PIN
+wins and the change becomes a previous version. That did not happen when the computer with the change synced first: the change was
+lost and nothing was said. Now the other computer keeps it as the entry's newest previous version, under the PIN if the entry has
+one, and says so once. Update the extension on every computer: one with an older version can still lose such a change.
+
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
 ### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)

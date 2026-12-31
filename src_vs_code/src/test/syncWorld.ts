@@ -105,6 +105,8 @@ export interface World {
   order: string[];
   /** The revisions the cycle recorded, by entity id. */
   recorded: Record<string, unknown>;
+  /** The background work a status-bar line stood for — a test awaits it to see the end. */
+  background: (Promise<unknown> | undefined)[];
 }
 
 export interface Parts {
@@ -155,6 +157,7 @@ export function world(): World {
     savedPins: [],
     order: [],
     recorded: {},
+    background: [],
   };
   const config = configStub({ autoSync: false });
   w.mod = loadWithVscode<Sync>('../syncManager', {
@@ -173,6 +176,10 @@ export function world(): World {
         return Promise.resolve(undefined);
       },
       showInputBox: (): Promise<string | undefined> => Promise.resolve(w.pin),
+      setStatusBarMessage: (_text: string, work?: Promise<unknown>): { dispose(): void } => {
+        w.background.push(work);
+        return { dispose: (): void => undefined };
+      },
       showInformationMessage: (m: string): Promise<undefined> => {
         w.warnings.push(m);
         return Promise.resolve(undefined);
@@ -197,6 +204,7 @@ export interface CycleStorage {
   getSnapshot(accountId: string): Promise<unknown>;
   applySnapshot(accountId: string, snapshot: never): Promise<void>;
   recordRevision(accountId: string, entityId: string, revision: never): Promise<void>;
+  getHistory(accountId: string, entityId: string): Promise<unknown[]>;
   readonly metadataFault: string | undefined;
 }
 
@@ -243,6 +251,7 @@ function fakeStorage(w: World, parts: Parts): CycleStorage {
       w.recorded[id] = revision;
       return Promise.resolve();
     },
+    getHistory: (): Promise<unknown[]> => Promise.resolve([]),
     get metadataFault(): string | undefined {
       return parts.metadataFault;
     },
