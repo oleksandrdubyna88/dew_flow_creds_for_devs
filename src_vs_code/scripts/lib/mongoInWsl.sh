@@ -58,6 +58,7 @@ bring() { # name port options...
   local name=$1 port=$2
   shift 2
   serve "$name" "$port"
+  started+=("$last")
   ready "$port" || fail "$name did not start"
   printf '%s\n' "$word" | node "$setup" "$port" || fail "$name got no users"
   kill "$last" && wait "$last"
