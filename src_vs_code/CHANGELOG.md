@@ -4,7 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.35.1] — 2026-12-31 — Fixed — a window no longer says "Vault locked" while the vaults are open
 
 ### Fixed — a window no longer says "Vault locked" while the vaults are open, or the other way round (#464)
 
@@ -13,6 +13,8 @@ question. After a restart, or when you locked and unlocked in two windows, a win
 the status bar and on every account. An unlock shows on the status bar at once and on each account as soon as its stored PIN is read. Each lock and unlock also leaves a line in the *CredsForDevs* output, with where it came from.
 
 ## [1.35.0] — 2026-12-31 — Added — an agent can open a terminal without taking the keyboard; Fixed — a second recovery set-up no longer costs an officer the share of the key in use
+
+*1.35.0 was not published. Its changes come with 1.35.1.*
 
 ### Added — `creds_open_terminal` can leave the keyboard where it is (#556)
 
