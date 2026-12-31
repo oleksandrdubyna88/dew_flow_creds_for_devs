@@ -1,6 +1,6 @@
 import { type Document, deserialize, serialize } from 'bson';
 import { insistBson } from './bsonBounds';
-import { DbLink, insist } from './dbLink';
+import { DbLink, DbLinkError, insist } from './dbLink';
 
 /** One connection to a MongoDB server: a command out, its reply in, as `OP_MSG` with one body section (issue #519, step 2). Pure. */
 
@@ -33,6 +33,15 @@ function bodyLength(head: Buffer, id: number): number {
   return length;
 }
 
+/** Whole 64-bit numbers, and a regular expression as text: this process never compiles one that a server sent. What `bson` refuses, bad UTF-8 for one, is a broken answer. */
+function documentIn(body: Buffer): Document {
+  try {
+    return deserialize(body, { promoteLongs: false, bsonRegExp: true });
+  } catch {
+    throw new DbLinkError('not-the-protocol');
+  }
+}
+
 export class MongoLink {
   private last = 0;
 
@@ -44,8 +53,7 @@ export class MongoLink {
     const length = bodyLength(await this.link.take(BEFORE_BODY), this.last);
     const body = await this.link.take(length);
     insistBson(body);
-    // Whole 64-bit numbers, and a regular expression as text: this process never compiles one that a server sent.
-    return deserialize(body, { promoteLongs: false, bsonRegExp: true });
+    return documentIn(body);
   };
 
   /** Asks who is there, with no name and no password in it. Rejects unless a MongoDB that this client can talk to answers. */

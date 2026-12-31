@@ -22,18 +22,10 @@ function whyNotHere() {
   return process.env.BRIDGED_MONGOD === undefined ? 'BRIDGED_MONGOD names no mongod inside WSL' : undefined;
 }
 
-async function wslPath(file) {
-  const answer = await finished('wsl.exe', ['-e', 'wslpath', '-a', file.replaceAll('\\', '/')], { ms: 60_000 });
-  if (answer.code !== 0) {
-    throw new Error(`rig: no path inside WSL for ${file}: ${answer.err}`);
-  }
-  return answer.out.trim();
-}
-
 /** The servers inside WSL: `{ hostPin, log(name) }`. The scope ends them. */
 async function startInWsl(scope, { word, publicKey, ports }) {
-  const [script, setup] = await Promise.all(['mongoInWsl.sh', 'mongoSetup.cjs'].map((name) => wslPath(path.join(__dirname, 'lib', name))));
-  const child = spawn('wsl.exe', ['-u', 'root', '-e', 'bash', script, process.env.BRIDGED_MONGOD, setup, ...ports.map(String)], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); // NOSONAR: the rig's own tool
+  // WSL starts in the same folder, so the scripts go by their names.
+  const child = spawn('wsl.exe', ['-u', 'root', '-e', 'bash', 'mongoInWsl.sh', process.env.BRIDGED_MONGOD, 'mongoSetup.cjs', ...ports.map(String)], { cwd: path.join(__dirname, 'lib'), windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); // NOSONAR: the rig's own tool
   const over = new Promise((resolve) => {
     child.once('close', resolve);
     child.once('error', resolve);

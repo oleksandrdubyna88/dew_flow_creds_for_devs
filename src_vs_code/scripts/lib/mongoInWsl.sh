@@ -4,9 +4,10 @@
 #
 #   mongoInWsl.sh <mongod> <setup.cjs> <port of sshd> <port of mo> <port of mo-plain>
 #
-# Standard input, a line each: the database password; the public key that may sign in; then nothing until the end. Standard output: `HOSTKEY <key>`, then `READY`, or `FAILED <why>`.
+# Standard input, a line each: the database password; the public key that may sign in. Standard output: `HOSTKEY <key>`, then `READY`, or `FAILED <why>`.
+# After `READY` a line `log mo` or `log mo-plain` prints that server's log and then `END`. The end of the input ends the servers.
 set -u
-mongod=$1 setup=$2 ssh_port=$3 tls_port=$4 plain_port=$5
+mongod=$1 setup=$(realpath "$2") ssh_port=$3 tls_port=$4 plain_port=$5
 IFS= read -r word
 IFS= read -r authorized
 dir=$(mktemp -d /tmp/testsToDelete-creds-mongo-XXXXXX) || exit 1

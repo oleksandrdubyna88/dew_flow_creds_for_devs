@@ -198,17 +198,27 @@ function insistPlainText(query: string, value: unknown): void {
   insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
 }
 
-/** A whole number that JSON's own reader rounds would ask about, or change, another document than the agent named. */
-function insistExactNumbers(query: string): unknown {
-  return JSON.parse(query, (_key, value: unknown) => {
-    insistThat(typeof value !== 'number' || !Number.isInteger(value) || Number.isSafeInteger(value), 'Write a number this large as {"$numberLong": "…"} or {"$numberDouble": "…"}: as it is, its last digits would be lost.');
-    return value;
-  });
+const NUMBERS = /-?\d[\d.eE+-]*/g;
+
+/** A number as its digits and the place of the last one, the same for every way to write it. */
+function digitsOf(number: string): string {
+  const [mantissa, power = '0'] = number.toLowerCase().split('e');
+  const [whole, part = ''] = mantissa.split('.');
+  const digits = `${whole}${part}`.replace(/^(-?)0+/, '$1');
+  const kept = digits.replace(/0+$/, '');
+  return /\d/.test(kept) ? `${kept}e${Number(power) - part.length + digits.length - kept.length}` : '0';
+}
+
+/** A number that JSON's own reader rounds would ask about, or change, another document than the agent named. */
+function insistExactNumbers(query: string): void {
+  const rounded = [...query.replace(STRINGS, '""').matchAll(NUMBERS)].map(([number]) => number).find((number) => digitsOf(number) !== digitsOf(String(Number(number))));
+  insistThat(rounded === undefined, `${quoted(String(rounded))} would be rounded on the way. Write it as {"$numberLong": "…"} or {"$numberDecimal": "…"}.`);
 }
 
 /** `relaxed: false`: the types stay as the agent wrote them, a 64-bit number with all its digits. */
 function parsed(query: string): Document {
-  insistPlainText(query, insistExactNumbers(query));
+  insistPlainText(query, JSON.parse(query));
+  insistExactNumbers(query);
   const value: unknown = EJSON.parse(query, { relaxed: false });
   return isPlain(value) ? value : refuse(NOT_JSON);
 }

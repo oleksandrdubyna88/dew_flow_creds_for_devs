@@ -29,7 +29,7 @@ const REFUSED: readonly string[] = [
   // Other users' logins, and the storage engine.
   '{"hello": 1, "saslSupportedMechs": "admin.root"}', '{"create": "c", "storageEngine": {}}', '{"createIndexes": "c", "indexes": [{"key": {"a": 1}, "name": "a", "storageEngine": {}}]}',
   // A number that would lose its last digits before it is sent.
-  '{"delete": "c", "deletes": [{"q": {"_id": 9007199254740993}, "limit": 1}]}',
+  ...['9007199254740993', '1e-400', '1e999', '0.99999999999999999999'].map((n) => `{"delete": "c", "deletes": [{"q": {"_id": ${n}}, "limit": 1}]}`),
   // The session of the connection.
   '{"find": "c", "lsid": {"id": 1}}', '{"insert": "c", "documents": [], "txnNumber": 1, "autocommit": false}',
   `{"find": "c", "filter": ${'{"a":'.repeat(500)}1${'}'.repeat(500)}}`,
@@ -37,7 +37,7 @@ const REFUSED: readonly string[] = [
 
 const ALLOWED: readonly string[] = [
   '{"find": "users", "filter": {"age": {"$gt": 21}}, "limit": 10}', '{"insert": "c", "documents": [{"note": "about system.users"}]}', '{"update": "c", "updates": [{"q": {}, "u": [{"$set": {"a": 1}}], "multi": true}]}',
-  '{"delete": "c", "deletes": [{"q": {"_id": {"$oid": "507f1f77bcf86cd799439011"}}, "limit": 1}]}', '{"explain": {"find": "c"}}', '{"hello": 1}', '{"insert": "c", "documents": [{"a": "say \\"b\\": \\u00fc \\\\u0041", "b": [{"a": 1}, {"a": 2}]}]}', '{"listCollections": 1}', '{"ping": 1}',
+  '{"delete": "c", "deletes": [{"q": {"_id": {"$oid": "507f1f77bcf86cd799439011"}}, "limit": 1}]}', '{"explain": {"find": "c"}}', '{"hello": 1}', '{"insert": "c", "documents": [{"a": "say \\"b\\": \\u00fc \\\\u0041", "b": [{"a": 1}, {"a": 2}]}]}', '{"find": "c", "filter": {"a": [0.30000000000000004, -1.50, 0.0, 1E+2, -0, 9007199254740991], "b": "9007199254740993"}}', '{"listCollections": 1}', '{"ping": 1}',
   pipeline({ $match: { a: 1 } }, { $lookup: { from: 'd', localField: 'a', foreignField: 'b', as: 'e' } }, { $facet: { n: [{ $count: 'n' }] } }, { $merge: { into: 'd', whenMatched: [{ $set: { a: 1 } }] } }),
 ];
 
