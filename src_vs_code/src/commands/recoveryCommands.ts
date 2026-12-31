@@ -16,7 +16,7 @@ import { OrgRecoveryClient } from '../orgRecoveryClient';
 import { judgeOrgRecovery } from '../orgRecoveryPinning';
 import { showOrgRecoveryView } from '../orgRecoveryPanel';
 import { orgRecoveryNotice } from '../orgRecoveryPinning';
-import { shareMatchesCurrentKey } from '../orgEscrowShareWrap';
+import { shareIsCurrent } from '../orgEscrowShareWrap';
 import { OrgRecoveryVerdict } from '../orgRecoveryPinning';
 import { OrgRecoveryFacts } from '../orgRecoveryPinning';
 import { pinOrgRecovery } from '../orgRecoveryPinning';
@@ -99,7 +99,7 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
     };
     const verdict = judgeOrgRecovery(pinStore(context), account.accountId, facts);
     const isOfficer = config.officerEmails.includes(account.email.toLowerCase());
-    const share = await storage.getOrgEscrowShare(account.accountId);
+    const share = await storage.getOrgEscrowShare(account.accountId, config.setupId);
     showOrgRecoveryView({
       accountEmail: account.email,
       location: client.location,
@@ -107,7 +107,7 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
       notice: orgRecoveryNotice(verdict, facts),
       isOfficer,
       holdsShare:
-        share !== undefined && shareMatchesCurrentKey(share, config.orgPublicKeyFingerprint),
+        share !== undefined && shareIsCurrent(share, config),
       pendingInvites: isOfficer ? (await client.listInvites(account)).length : 0,
       audit: isOfficer ? await client.readAudit(account) : [],
     });
@@ -325,9 +325,10 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
     if (agreed !== 'The code matches — contribute my share') {
       return;
     }
-    const wrap = await storage.getOrgEscrowShare(account.accountId);
+    const { setupId } = await client.readConfig(account);
+    const wrap = await storage.getOrgEscrowShare(account.accountId, setupId);
     if (wrap === undefined) {
-      void vscode.window.showErrorMessage('This machine holds no recovery share for you.');
+      void vscode.window.showErrorMessage('This machine holds no share of the current recovery key for you.');
       return;
     }
     const vaultPin = await vaultKeys.storedPin(account);
@@ -410,11 +411,11 @@ export function registerRecoveryCommands(host: RecoveryCommandsHost): void {
   ): Promise<void> {
     const config = await client.readConfig(account);
     const session = await client.readSession(account, sessionId);
-    const share = await storage.getOrgEscrowShare(account.accountId);
+    const share = await storage.getOrgEscrowShare(account.accountId, config.setupId);
     if (share === undefined) {
       void vscode.window.showErrorMessage(
-        'This machine holds no recovery share, so it cannot say what shape the split has — '
-          + 'accept your own share first.',
+        'This machine holds no share of the current recovery key, so it cannot say what shape the split has. '
+          + 'Finish from the machine where you accepted that share, or accept your invite here first.',
       );
       return;
     }

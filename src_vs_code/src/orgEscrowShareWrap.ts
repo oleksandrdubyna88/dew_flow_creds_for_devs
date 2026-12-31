@@ -36,7 +36,7 @@ export interface EscrowShareWrap {
   totalShares: number;
   /** Proves a recombination produced the real key. See `shamir.verifyRecombined`. */
   integrityTag: string;
-  /** Which generation of the org key this share reconstructs. */
+  /** The key that was published when this share was accepted: NOT the key of its own set-up, which is published later (`shareIsCurrent`). */
   orgPublicKeyFingerprint: string;
   createdAt: number;
   /** The share bytes, sealed under this officer's PIN or security key. */
@@ -126,15 +126,17 @@ export function isEscrowShareWrap(value: unknown): value is EscrowShareWrap {
 }
 
 /**
- * Whether this stored share is still worth anything: it must belong to the ceremony whose key
- * the server currently publishes.
+ * Whether this stored share is still worth anything: it must belong to the ceremony whose key the server currently publishes.
  *
- * <p>A share from a superseded ceremony reconstructs a key nothing is sealed to any more. Kept
- * on disk it is only a way to waste a quorum's time, so the officer is told to re-accept.</p>
+ * <p>A share from another ceremony does not rebuild the published key, and offered as if it did it only wastes a quorum's time. The
+ * server names its set-up. One that is older than that field, or has published nothing, leaves only the fingerprint, which a share carries from the moment it was
+ * accepted, before its own key was published: it answers for a key published before, and never better than that.</p>
  */
-export function shareMatchesCurrentKey(
+export function shareIsCurrent(
   wrap: EscrowShareWrap,
-  orgPublicKeyFingerprint: string,
+  published: { readonly setupId?: string; readonly orgPublicKeyFingerprint: string },
 ): boolean {
-  return wrap.orgPublicKeyFingerprint === orgPublicKeyFingerprint;
+  return published.setupId === undefined || published.setupId === ''
+    ? wrap.orgPublicKeyFingerprint === published.orgPublicKeyFingerprint
+    : wrap.setupId === published.setupId;
 }

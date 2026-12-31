@@ -76,6 +76,11 @@ export function orgEscrowShareSecretKey(accountId: string): string {
   return `${accountId}:orgEscrowShare`;
 }
 
+/** The share of ONE set-up of the recovery key (`escrowShareStore.ts`). */
+export function orgEscrowSetupShareSecretKey(accountId: string, setupId: string): string {
+  return `${accountId}:orgEscrowShare:${keyPart(setupId)}`;
+}
+
 /** SecretStorage key for an entity's VPN config file content. */
 export function vpnConfigSecretKey(accountId: string, entityId: string): string {
   return suffixed(accountId, entityId, 'vpnConfig');
