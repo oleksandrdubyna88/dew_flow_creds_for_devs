@@ -4,16 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
-
-### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
-
-After *Add to PATH* the `creds.exe` that the WSL side uses is also found on the PATH inside WSL. *Set Up in WSL…* took that for a
-second route and said that `creds` is not fully set up, although everything worked. It now accepts the
-pointer's own file on PATH, and names both paths when the `creds.exe` there is a different file. A `CREDS_WINDOWS_BINARY` that is set is
-still reported.
-
-## [1.35.1] — 2026-12-31 — Fixed — a window no longer says "Vault locked" while the vaults are open
+## [Unreleased]
 
 ### Not on in this release — an agent on a server can query a MongoDB through the new Remote Bridge flow (#519)
 
@@ -29,6 +20,17 @@ The new Remote Bridge flow is still **off** in every build that is published (se
   Without TLS somebody in the database's place is not sent the password, but can guess a weak one from the login, and can use the login of
   that query to work in the database.
 - An entry holds one `mongodb://` address. `mongodb+srv://`, several hosts and client certificates are refused.
+
+## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
+
+### Fixed — Set Up in WSL… no longer reports a problem after Add to PATH (#570)
+
+After *Add to PATH* the `creds.exe` that the WSL side uses is also found on the PATH inside WSL. *Set Up in WSL…* took that for a
+second route and said that `creds` is not fully set up, although everything worked. It now accepts the
+pointer's own file on PATH, and names both paths when the `creds.exe` there is a different file. A `CREDS_WINDOWS_BINARY` that is set is
+still reported.
+
+## [1.35.1] — 2026-12-31 — Fixed — a window no longer says "Vault locked" while the vaults are open
 
 ### Fixed — a window no longer says "Vault locked" while the vaults are open, or the other way round (#464)
 
