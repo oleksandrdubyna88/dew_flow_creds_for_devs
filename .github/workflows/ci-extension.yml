@@ -497,10 +497,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:wsl-setup
 
-      # MongoDB, Redis and ClickHouse through a Remote Bridge on Windows (#519, steps 2 and 3): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server,
-      # two real MongoDB, two real Redis and one real ClickHouse (with and without TLS) inside WSL. The archives of MongoDB and ClickHouse are taken by an exact version and checked against a
+      # MongoDB, Redis, ClickHouse and Cassandra through a Remote Bridge on Windows (#519, steps 2 and 3): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server,
+      # two real MongoDB, two real Redis, one real ClickHouse (with and without TLS) and a scripted Cassandra inside WSL. The archives of MongoDB and ClickHouse are taken by an exact version and checked against a
       # checksum written here. ClickHouse is 24.8, the version that gives a password sent as HTTP Basic back: the leg about that has its control here too.
-      - name: Integration test (a bridged query of MongoDB, Redis and ClickHouse from Windows)
+      - name: Integration test (a bridged query of MongoDB, Redis, ClickHouse and Cassandra from Windows)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MONGODB_URL: https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.26.tgz
@@ -681,6 +681,36 @@ jobs:
       - name: Assert the road of a bridged query to ClickHouse, against real servers
         run: node scripts/bridged-db-road-itest.cjs clickhouse
 
+  # The same road to Cassandra (issue #519, step 3), a job of its own for the same reason: 5.0 with TLS and 4.1 without, pinned by digest in `scripts/lib/dbRoadCassandraServers.cjs`.
+  bridged-db-cassandra:
+    name: bridged database queries through the server · Cassandra · linux
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: src_vs_code/package-lock.json
+
+      - name: Install
+        run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Assert the road of a bridged query to Cassandra, against real servers
+        run: node scripts/bridged-db-road-itest.cjs cassandra
+
   # THE REQUIRED "typecheck · test · package" (#501): the verdict over every job of this file, so a job that runs only in a full
   # run (the release pull request, the tag, the nightly) blocks the release pull request without a branch-protection change.
   # Fail-closed: anything but success is red, except a SKIP of a FULL-only job in a fast run. `always()`, never `!cancelled()`:
@@ -690,14 +720,14 @@ jobs:
   verdict:
     name: typecheck · test · package
     if: always()
-    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container, bridged-db-clickhouse]
+    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container, bridged-db-clickhouse, bridged-db-cassandra]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job that had to run passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container", "bridged-db-clickhouse"]'
+          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container", "bridged-db-clickhouse", "bridged-db-cassandra"]'
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

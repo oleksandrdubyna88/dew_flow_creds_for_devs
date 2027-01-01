@@ -239,4 +239,4 @@ const LEGS = [
 /** The `ssh` of this road, by its arguments: a program of the extension that an argument could be seen in. */
 const ROAD = { pattern: /-W ch(?:-plain)?:/, words: "the road's ssh" };
 
-module.exports = { LEGS, RENEWED: { id: 'clickhouse-renewed', run: renewed }, KEPT: { id: 'clickhouse-kept-nowhere', run: kept }, ROAD };
+module.exports = { filesWithout, mark, questions, LEGS, RENEWED: { id: 'clickhouse-renewed', run: renewed }, KEPT: { id: 'clickhouse-kept-nowhere', run: kept }, ROAD };

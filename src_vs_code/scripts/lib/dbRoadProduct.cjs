@@ -62,7 +62,7 @@ function personOf(accepts) {
 
 /** The connection text an entry stores. */
 const storedOf = (dbType, { user, word, host, port, database = '', query = '' }) => {
-  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse' }[dbType];
+  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse', cassandra: 'cassandra' }[dbType];
   return `${scheme}://${encodeURIComponent(user)}:${encodeURIComponent(word)}@${host}:${port}/${database}${query}`;
 };
 

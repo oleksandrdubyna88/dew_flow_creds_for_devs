@@ -1,5 +1,5 @@
-// A bridged query of MongoDB, of Redis and of ClickHouse on Windows (issue #519, steps 2 and 3): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
-// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`, `lib/dbRoadClickhouse.cjs`); a leg that was not measured is a FAIL.
+// A bridged query of MongoDB, of Redis, of ClickHouse and of a scripted Cassandra on Windows (issue #519, steps 2 and 3): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
+// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`, `lib/dbRoadClickhouse.cjs`, and of `lib/dbRoadCassandra.cjs` one); a leg that was not measured is a FAIL.
 //
 //   npm run compile && node scripts/bridged-mongo-windows-itest.cjs        (Windows with WSL 2; in the default distribution OpenSSH's server, openssl, node, redis-server, the mongod that BRIDGED_MONGOD names and the clickhouse that BRIDGED_CLICKHOUSE names)
 const path = require('node:path');
@@ -13,7 +13,8 @@ const { kitOf, ledgerOf, freePort } = require('./lib/dbRoadKit.cjs');
 const { newWord } = require('./lib/dbRoadServers.cjs');
 const { finished, until } = require('./lib/dbRoadTool.cjs');
 const clickhouse = require('./lib/dbRoadClickhouse.cjs');
-const LEGS = [...['Mongo', 'Redis'].flatMap((type) => require(`./lib/dbRoad${type}.cjs`).LEGS), ...clickhouse.LEGS];
+const cassandra = require('./lib/dbRoadCassandra.cjs');
+const LEGS = [...['Mongo', 'Redis'].flatMap((type) => require(`./lib/dbRoad${type}.cjs`).LEGS), ...clickhouse.LEGS, cassandra.SCRIPTED];
 
 /** Why this computer does not run it, or `undefined`. In CI a missing piece is a failure. */
 function whyNotHere() {
@@ -67,7 +68,7 @@ async function measured(scope) {
     throw new Error(`rig: the key was not made: ${made.err}`);
   }
   const ports = [];
-  while (ports.length < 8) {
+  while (ports.length < 9) {
     ports.push(await freePort());
   }
   const word = newWord();
@@ -75,11 +76,12 @@ async function measured(scope) {
   const storageDir = path.join(dir, 'storage dir');
   fs.mkdirSync(storageDir);
   const window = await openWindow({ storageDir, ports: { road: ports[0], closed: ports[0] }, user: 'root', keyText: fs.readFileSync(keyFile, 'utf8'), hostPin: wsl.hostPin });
-  const rig = { scope, word, containers: { mo: 'mo', 'mo-plain': 'mo-plain', ch: 'ch', 'ch-plain': 'ch-plain' }, tool: { logs: wsl.log } };
+  const rig = { scope, word, containers: { mo: 'mo', 'mo-plain': 'mo-plain', ch: 'ch', 'ch-plain': 'ch-plain', 'ca-scripted': 'ca-scripted' }, tool: { logs: wsl.log } };
   const kit = Object.assign(kitOf({ rig, window, at: { storageDir } }), {
     mongo: { mo: { host: '127.0.0.1', port: ports[1] }, 'mo-plain': { host: '127.0.0.1', port: ports[2] } },
     redis: { re: { host: '127.0.0.1', port: ports[3] }, 're-plain': { host: '127.0.0.1', port: ports[4] } }, redisLog: wsl.log,
     clickhouse: { ch: { host: '127.0.0.1', port: ports[5] }, 'ch-plain': { host: '127.0.0.1', port: ports[6] } }, clickhouseTables: wsl.tables, reach: ({ port }) => port,
+    cassandra: { 'ca-scripted': { host: '127.0.0.1', port: ports[8] } },
   });
   const { leg, results } = ledgerOf(word);
   console.log(`rig: everything is up ${Math.round(process.uptime())} s after the start`);
@@ -103,7 +105,7 @@ if (require.main === module) {
     if (why === undefined) {
       return measured(scope);
     }
-    console.log(`SKIP: MongoDB, Redis and ClickHouse through a bridge on Windows: ${why}`);
+    console.log(`SKIP: MongoDB, Redis, ClickHouse and Cassandra through a bridge on Windows: ${why}`);
     return process.env.CI === 'true' ? 1 : 0;
   });
 }
