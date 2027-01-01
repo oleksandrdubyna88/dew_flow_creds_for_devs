@@ -4,7 +4,8 @@
    days. Remove this header as the LAST step of A1, when the file is a thin composition. */
 import { registerEntityCommands } from './commands/entityCommands';
 import { registerTreeMutationCommands } from './commands/treeMutationCommands';
-import { AlwaysRun } from './alwaysRun';
+import { AlwaysRun, CHOICE_NOT_SAVED } from './alwaysRun';
+import { describeError } from './describeError';
 import { registerExportCommand } from './commands/exportCommand';
 import { registerRunCommands } from './commands/runCommands';
 import { registerRecoveryCommands } from './commands/recoveryCommands';
@@ -805,7 +806,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
 
-  registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
+  const alwaysRun = new AlwaysRun(context.globalState, (error) => {
+    log.warn('terminals', `the entries that always run were not saved: ${describeError(error)}`);
+    void vscode.window.showWarningMessage(CHOICE_NOT_SAVED);
+  });
+  registerRunCommands({ alwaysRun, context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
 
   registerPinCommands({ register, storage, refresh: () => mutated() });
 
@@ -899,7 +904,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   registerEntityCommands({ doorsAt, log, mutated, register, storage, storageDir, vaultKeys, trust: context.globalState, sshRoad: sshRoadOf(sshDeps) });
-  registerTreeMutationCommands({ alwaysRun: new AlwaysRun(context.globalState), announceArrival, doorsFor, log, mutated, policyOf: corpPolicyOf, register, storage, transports, vaultKeys });
+  registerTreeMutationCommands({ alwaysRun, announceArrival, doorsFor, log, mutated, policyOf: corpPolicyOf, register, storage, transports, vaultKeys });
   registerExportCommand({ corpPolicyOf, log, register, storage, vaultKeys });
 
   registerShareCommands({ register, shareInbox, sharing, storage });

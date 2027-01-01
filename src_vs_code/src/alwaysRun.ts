@@ -19,17 +19,26 @@ export interface AlwaysMemory {
 
 const KEY = 'credSshManager.alwaysRunAfterRestart';
 
+/** What the person is told when the memory was not written: the entry itself, or the run, is not affected. */
+export const CHOICE_NOT_SAVED = 'CredsForDevs could not save which entries run again by themselves. Everything else was done; set it again with the box in the entry\'s form.';
+
 type Prints = Readonly<Record<string, string>>;
 
+/** One for the window. A write that fails is told to `failed` and never stops what the person was doing. */
 export class AlwaysRun {
-  constructor(private readonly memory: AlwaysMemory) {}
+  constructor(
+    private readonly memory: AlwaysMemory,
+    private readonly failed: (error: unknown) => void,
+  ) {}
 
   has({ id, line }: TrustedLine): boolean {
-    return this.prints().get(id) === commandFingerprint(id, line);
+    return this.printOf(id) === commandFingerprint(id, line);
   }
 
-  remember(lines: readonly TrustedLine[]): Thenable<void> {
-    return this.save(new Map([...this.prints(), ...lines.map(({ id, line }) => [id, commandFingerprint(id, line)] as const)]));
+  async remember(lines: readonly TrustedLine[]): Promise<void> {
+    if (lines.length > 0) {
+      await this.save({ ...this.prints(), ...Object.fromEntries(lines.map(({ id, line }) => [id, commandFingerprint(id, line)])) });
+    }
   }
 
   /** The box as the entry's form opens with it. */
@@ -41,17 +50,26 @@ export class AlwaysRun {
   async tick(entry: EntityMetadata, ticked: boolean | undefined): Promise<void> {
     if (ticked === true) {
       await this.remember(linesOf(entry));
-    } else if (ticked === false && this.prints().has(entry.id)) {
-      await this.save(new Map([...this.prints()].filter(([id]) => id !== entry.id)));
+    } else if (ticked === false && this.printOf(entry.id) !== undefined) {
+      await this.save(Object.fromEntries(Object.entries(this.prints()).filter(([id]) => id !== entry.id)));
     }
   }
 
-  private prints(): ReadonlyMap<string, string> {
-    return new Map(Object.entries((this.memory.get(KEY) ?? {}) as Prints));
+  private prints(): Prints {
+    return (this.memory.get(KEY) ?? {}) as Prints;
   }
 
-  private save(prints: ReadonlyMap<string, string>): Thenable<void> {
-    return this.memory.update(KEY, Object.fromEntries(prints));
+  private printOf(id: string): string | undefined {
+    const prints = this.prints();
+    return Object.hasOwn(prints, id) ? prints[id] : undefined;
+  }
+
+  private async save(prints: Prints): Promise<void> {
+    try {
+      await this.memory.update(KEY, prints);
+    } catch (error) {
+      this.failed(error);
+    }
   }
 }
 

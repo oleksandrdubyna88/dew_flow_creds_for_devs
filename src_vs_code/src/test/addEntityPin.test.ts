@@ -85,7 +85,7 @@ async function world(folder: { asks?: boolean; sibling?: boolean }, inputs: (str
   }) as [typeof import('../commands/treeMutationCommands')];
   (require('../envCollectionRef') as typeof import('../envCollectionRef')).setEnvCollection({ replace: () => undefined, delete: () => undefined } as never);
   mod.registerTreeMutationCommands({
-    alwaysRun: new AlwaysRun({ get: () => undefined, update: () => Promise.resolve() }),
+    alwaysRun: new AlwaysRun({ get: () => undefined, update: () => Promise.resolve() }, () => undefined),
     announceArrival: () => Promise.resolve(),
     log: { write: (): void => undefined },
     doorsFor: () => ({}),

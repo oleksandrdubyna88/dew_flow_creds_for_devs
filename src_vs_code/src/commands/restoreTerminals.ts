@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { TrustedLine, commandFingerprint, isCommandTrusted } from '../commandTrust';
+import { commandFingerprint, isCommandTrusted } from '../commandTrust';
 import { DependencyRunRequest, dependencyRequest, quietChain, withSshSteps } from '../dependencyRunHost';
 import { describeError } from '../describeError';
 import { FolderPlan, FolderRow, LineRow, NotRunRow, accountRuns, approvalOf, goneBeforeTyping, lockedBeforeTyping, planFolderRun, reasonGroups, rowLabel } from '../folderRun';
@@ -35,7 +35,7 @@ export function registerRestore(host: RunCommandsHost): void {
 }
 
 export const RUN_THESE = 'Run These';
-/** Runs them, and from now on they run by themselves. */
+/** Runs them, and from now on those on this computer run by themselves, unless a dependency needs a question. */
 export const ALWAYS_RUN_THESE = 'Always Run These';
 
 const GROUP_NAME = 'Terminals that were open';
@@ -206,12 +206,11 @@ class Restore {
       return;
     }
     const oldTabs = oldTabsOf(asked);
-    const own = asked.map(({ verdict }) => verdict.row).filter((row) => row.remote === undefined).map(approvalOf);
     const records = asked.map(({ record }) => record);
     records.forEach((record) => this.offered.add(keyOf(record)));
-    const choice = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...buttonsOf(asked.length, own.length));
+    const choice = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...buttonsOf(asked));
     if (choice !== undefined) {
-      await this.inTurn(() => this.chosen(choice === ALWAYS_RUN_THESE ? own : [], records, oldTabs).finally(() => this.release(records)));
+      await this.inTurn(() => this.runThese(records, oldTabs, choice === ALWAYS_RUN_THESE).finally(() => this.release(records)));
     } else {
       this.unopened(records).forEach((record) => this.host.openTerminals.forget(record));
       this.release(records);
@@ -222,27 +221,27 @@ class Restore {
     records.forEach((record) => this.offered.delete(keyOf(record)));
   }
 
-  private async chosen(always: readonly TrustedLine[], records: readonly OpenRecord[], oldTabs: How['oldTabs']): Promise<void> {
-    if (always.length > 0) {
-      await Promise.resolve(this.host.alwaysRun.remember(always)).catch((error: unknown) => this.host.log.warn('terminals', `the choice to always run them was not saved: ${describeError(error)}`));
-    }
-    await this.runThese(records, oldTabs);
-  }
-
-  private async runThese(records: readonly OpenRecord[], oldTabs: How['oldTabs']): Promise<void> {
+  private async runThese(records: readonly OpenRecord[], oldTabs: How['oldTabs'], always: boolean): Promise<void> {
     const pids = records.every((record) => record.transient) ? new Map() : await pidsNow();
     if (this.host.vaultKeys.isLocked()) {
       void vscode.window.showWarningMessage(lockedBeforeTyping(GROUP_NAME));
       return;
     }
-    await this.launch(this.unopened(records).filter((record) => !this.ran.has(keyOf(record))), { closing: true, pids, wanted: true, oldTabs });
+    const left = this.unopened(records).filter((record) => !this.ran.has(keyOf(record)));
+    if (always) {
+      // As they are now, not as the notice named them. Before the run, which makes their terminals ones that VS Code does not bring back.
+      await this.host.alwaysRun.remember(this.judged(left, { pids, wanted: true }).filter(isRunnable).filter(isOwn).map(({ verdict }) => approvalOf(verdict.row)));
+    }
+    await this.launch(left, { closing: true, pids, wanted: true, oldTabs });
   }
 }
 
 const idsIn = (account: string, entries: Iterable<EntryOf>): readonly string[] => [...entries].filter((one) => one.account === account).map((one) => one.entry);
 
 /** An entry that runs over SSH is only ever offered (the owner's rule), so *Always* is there when another one is. */
-const buttonsOf = (asked: number, own: number): readonly string[] => [...(asked > 0 ? [RUN_THESE] : []), ...(own > 0 ? [ALWAYS_RUN_THESE] : [])];
+const isOwn = ({ verdict }: Runnable): boolean => verdict.row.remote === undefined;
+
+const buttonsOf = (asked: readonly Runnable[]): readonly string[] => [...(asked.length > 0 ? [RUN_THESE] : []), ...(asked.some(isOwn) ? [ALWAYS_RUN_THESE] : [])];
 
 /** What a verdict means for the window's record, whoever asked. */
 function settle(host: RunCommandsHost, record: OpenRecord, verdict: Verdict): void {
@@ -325,11 +324,13 @@ function changedReason(host: RunCommandsHost, record: OpenRecord, row: LineRow):
   return isCommandTrusted(host.context.globalState, row.id, line) ? undefined : 'its command is not approved on this computer';
 }
 
+/** The tab of a transient terminal is not brought back, so an open one of its title is somebody's. */
+const isFree = (record: OpenRecord, row: LineRow): boolean => !record.transient || row.kind === 'run';
+
 /** The owner's rules: a re-attach or an entry they chose, not over SSH, and only a chain that asks nothing. */
 function runsAlone(host: RunCommandsHost, record: OpenRecord, row: LineRow, { ran }: Asked): boolean {
-  const attaches = [record.transient, row.kind === 'run', isReattachLine(row.line)].every(Boolean);
-  const isOurs = row.remote === undefined && (attaches || host.alwaysRun.has(approvalOf(row)));
-  return isOurs && quietChain(chainOf(host, record, row, ran)) !== undefined;
+  const attaches = record.transient && isReattachLine(row.line);
+  return [row.remote === undefined, isFree(record, row), attaches || host.alwaysRun.has(approvalOf(row))].every(Boolean) && quietChain(chainOf(host, record, row, ran)) !== undefined;
 }
 
 function chainOf(host: RunCommandsHost, { account }: OpenRecord, row: LineRow, ran: readonly EntryOf[]): DependencyRunRequest {
@@ -370,10 +371,14 @@ async function pidsNow(): Promise<Pids> {
   return new Map(terminals.map((terminal, i) => [terminal, ids[i]]));
 }
 
+/** Said only where *Always Run These* stands beside an entry it does not cover. */
+const SSH_ASKS = 'Entries that run over SSH ask every time.';
+
 function restoreNotice(asked: readonly LineRow[], refused: readonly NotRunRow[]): string {
   const why = reasonGroups(refused.slice(0, NAMES_SHOWN).map((row) => ({ name: rowLabel(row), reason: row.reason }))).join('; ');
   return [
     asked.length > 0 ? `Not started by itself: ${asked.slice(0, NAMES_SHOWN).map((row) => escapeControl(rowLabel(row))).join(', ')}${more(asked)}.` : '',
+    new Set(asked.map((row) => row.remote === undefined)).size > 1 ? SSH_ASKS : '',
     refused.length > 0 ? `Not opened again: ${why}${more(refused)}.` : '',
   ].filter((part) => part !== '').join(' ');
 }

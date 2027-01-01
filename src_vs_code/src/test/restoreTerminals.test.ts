@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { TestContext, test } from 'node:test';
-import { AlwaysRun } from '../alwaysRun';
 import { accountRuns } from '../folderRun';
 import type { EntityMetadata } from '../types';
-import { WindowMemory, windowMemory } from './arrowWorld';
+import { WindowMemory, alwaysRunOver, windowMemory } from './arrowWorld';
 import { FolderWorld, FolderWorldOptions, L, T, folderWorld, named, needing, session, step } from './folderWorld';
 import { fakeRoad, sshNode } from './sshRoadWorld';
 import { EXIT_REASON, memoryTrust } from './vpnWorld';
@@ -146,7 +145,7 @@ test('another kind of line and an entry that runs over SSH are only offered; Run
   const w = (box.w = await restarted(pc, entries, { ...o, revived: [T('c')] }));
   await pass(5_000);
   assert.deepEqual(typed(w), []);
-  assert.deepEqual(w.held.map((dialog) => [dialog.text, dialog.buttons]), [['Not started by itself: claude sessions / c, claude sessions / far.', ['Run These', 'Always Run These']]]);
+  assert.deepEqual(w.held.map((dialog) => [dialog.text, dialog.buttons]), [['Not started by itself: claude sessions / c, claude sessions / far. Entries that run over SSH ask every time.', ['Run These', 'Always Run These']]]);
   w.held[0].answer('Run These');
   await settled();
 
@@ -178,12 +177,33 @@ test('Always Run These runs them now and by themselves after the next restart, u
   assert.deepEqual([typed(changed), changed.infos], [['watch-d'], ['Not opened again: claude sessions / c — its command changed since it was opened.']]);
 });
 
+test('Always Run These pressed while the vaults are locked, or for a line that changed meanwhile, remembers nothing', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = [plain('c')];
+  shutDown(await opened(pc, entries, ['c']));
+  const always = alwaysRunOver(pc.store);
+
+  const w = await restarted(pc, entries, { revived: [T('c')] });
+  await pass(5_000);
+  w.lock();
+  w.held[0].answer('Always Run These');
+  await settled();
+  assert.equal(always.isTicked(entries[0]), false);
+  w.unlock();
+  await pass(10);
+  Object.assign(w.nodes.find((n) => n.id === 'c') ?? {}, { details: plain('c', { command: 'other' }) });
+  w.held[1].answer('Always Run These');
+  await settled();
+  assert.deepEqual([typed(w), always.isTicked(entries[0]), always.isTicked(plain('c', { command: 'other' }))], [[], false, false]);
+});
+
 test('an entry ticked in its form while its terminal was open runs by itself, in place of its empty tab', async (t) => {
   const pass = clock(t);
   const pc = computer();
   const entries = [plain('c'), plain('used')];
   shutDown(await opened(pc, entries, ['c', 'used']));
-  const always = new AlwaysRun(pc.store);
+  const always = alwaysRunOver(pc.store);
   await always.tick(entries[0], true);
   await always.tick(entries[1], true);
 
@@ -207,7 +227,7 @@ test('an entry that runs over SSH is offered with no Always, and a ticked box do
   box.w = folderWorld(entries, { ...pc, ...o });
   await box.w.arrow('far');
   shutDown(box.w);
-  await new AlwaysRun(pc.store).tick(entries[0], true);
+  await alwaysRunOver(pc.store).tick(entries[0], true);
 
   const w = (box.w = await restarted(pc, entries, { ...o, revived: [T('far')] }));
   await pass(5_000);

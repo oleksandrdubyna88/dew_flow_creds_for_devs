@@ -21,7 +21,7 @@ import { EntryTerminalKey, entryTerminalKeyOf, entryTerminalTitle, maskedRunTitl
 import { registerFolderRun } from './folderRunCommand';
 import { registerRestore } from './restoreTerminals';
 import { OpenTerminals, comesBack } from '../openTerminals';
-import { AlwaysRun } from '../alwaysRun';
+import type { AlwaysRun } from '../alwaysRun';
 import { trackTerminalActivity } from '../terminalActivityTracker';
 import { commandFingerprint, commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
@@ -71,8 +71,8 @@ export interface RunCommandsHost {
  * to add the entry's OS, the dependency chain and the pinned shell — the three used to be one
  * closure each, over the size limits and carrying their own copies of the trust modal.</p>
  */
-export function registerRunCommands(given: Omit<RunCommandsHost, 'openTerminals' | 'alwaysRun'>): void {
-  const host: RunCommandsHost = { ...given, openTerminals: new OpenTerminals(given.context.workspaceState, given.log), alwaysRun: new AlwaysRun(given.context.globalState) };
+export function registerRunCommands(given: Omit<RunCommandsHost, 'openTerminals'>): void {
+  const host: RunCommandsHost = { ...given, openTerminals: new OpenTerminals(given.context.workspaceState, given.log) };
   host.context.subscriptions.push(trackTerminalActivity(), host.openTerminals);
   host.register('credSshManager.runCommand', (target) => runCommand(host, target));
   host.register('credSshManager.runScript', (target) => runScript(host, target));
