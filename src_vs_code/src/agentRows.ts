@@ -40,7 +40,7 @@ const MAX_ADDRESS = 200;
 
 const joined = (parts: readonly string[]): string => parts.filter((part) => part !== '').join('  ·  ');
 const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
-const zoneAt = (now: number): number => -new Date(now).getTimezoneOffset();
+const zoneAt = (instant: number): number => -new Date(instant).getTimezoneOffset();
 
 /** Text of another window's file: no control character, no line break, no more than `max`. Not `displayText`, which doubles the backslashes of a pipe's name. */
 function shown(text: string, max: number): string {
@@ -162,7 +162,7 @@ export function windowDescription(window: AgentWindow, now: number): string {
     case 'live':
       return liveDescription(window, now);
     case 'quiet':
-      return `stopped reporting at ${clockAt(window.at, now, zoneAt(now))}, state unknown`;
+      return `stopped reporting at ${clockAt(window.at, now, zoneAt)}, state unknown`;
     case 'unreadable':
       return 'reports, but its details cannot be read';
     default:
@@ -203,7 +203,7 @@ function openWindowsText(open: number): string {
 }
 
 function forwardedText(at: number | undefined, now: number): string {
-  return at === undefined ? '' : `forwarded request seen ${clockAt(at, now, zoneAt(now))}`;
+  return at === undefined ? '' : `forwarded request seen ${clockAt(at, now, zoneAt)}`;
 }
 
 /** What a key's row says: what is open, paused and seen, then the start of its fingerprint unless that is the row's name. */

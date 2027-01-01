@@ -510,9 +510,14 @@ export function askedAgainMessage(name: string, hadWindow: boolean): string {
 }
 
 /** What *Unload from This Agent* in the SSH Agents section says (#468): the entry keeps its mark, so the key is not gone for good. */
-export function unloadedHereNotice(name: string, marked: boolean): string {
+export function unloadedHereNotice(name: string, entry: { sshAgent?: boolean; pinProtected?: boolean } | undefined): string {
   const unloaded = `"${displayText(name, MAX_DISPLAY)}" was unloaded from the agent of this window.`;
-  return marked ? `${unloaded} It is still marked for the agent, so it comes back when this window reloads.` : unloaded;
+  return entry?.sshAgent === true ? `${unloaded} It is still marked for the agent${wayBack(entry.pinProtected === true)}` : unloaded;
+}
+
+/** The agent never asks for a PIN by itself, so a reload does not bring a protected key back. */
+function wayBack(pinProtected: boolean): string {
+  return pinProtected ? ', but it has its own PIN: Add to SSH Agent serves it again.' : ', so it comes back when this window reloads.';
 }
 
 /** An action of that section on a row whose key was unloaded or replaced before the click. */

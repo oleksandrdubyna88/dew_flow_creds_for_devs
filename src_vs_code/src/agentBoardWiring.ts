@@ -58,7 +58,7 @@ function agentKeyCommands(deps: AgentViewDeps, view: AgentView): vscode.Disposab
     'credSshManager.agentKeyResume': (key, name) => (sshAgent.resumePrompts(key.entityId) ? promptsResumedNotice(name) : NO_PAUSED_PROMPTS),
     'credSshManager.agentKeyUnload': (key, name) => {
       sshAgent.unload(key.entityId);
-      return unloadedHereNotice(name, storage.getNode(key.accountId, key.entityId)?.details?.sshAgent === true);
+      return unloadedHereNotice(name, storage.getNode(key.accountId, key.entityId)?.details);
     },
   };
   return Object.entries(actions).map(([id, action]) => vscode.commands.registerCommand(id, (target: unknown) => actOn(deps, view, target, action)));

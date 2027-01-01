@@ -6,6 +6,8 @@ import { ALLOW_WINDOW } from '../agentConsent';
 import type { AgentKeyFacts, AgentWindow } from '../agentBoard';
 import { AgentView } from '../agentView';
 import type { AgentSource } from '../agentRows';
+import { clockAt } from '../requestTime';
+import { ExpansionMemory, expansionKey } from '../treeExpansion';
 import type { EntityMetadata, TreeElement, TreeNode } from '../types';
 import { World, agentEnv, agentStorage, keyEntity, realPrivateKey, storageDir, world } from './sshAgentWorld';
 
@@ -64,7 +66,7 @@ function drawn(tree: Tree): string[] {
 const keyRow = (tree: Tree): TreeElement => tree.getChildren(tree.getChildren({ kind: 'agentsRoot' })[0])[0];
 const short = (fingerprint: string): string => `${fingerprint.slice(0, 11)}…`;
 
-test('the section: one row for each window with what is known of it, its keys inside, and a menu only on the keys of this window', () => {
+test('the section: one row for each window with what is known of it, its keys inside, and a menu only on the keys of this window', async () => {
   const w = world({ also: ['../treeDataProvider'], vscode: VSCODE });
   const tree = new (w.modules[0] as TreeModule).CredTreeDataProvider(agentStorage({}) as never, {} as never);
   const now = new Date(2027, 0, 1, 11, 55).getTime();
@@ -110,6 +112,20 @@ test('the section: one row for each window with what is known of it, its keys in
     '  VS Code window 53 | reports, but its details cannot be read',
   ]);
 
+  const autumn = Date.UTC(2026, 10, 1, 6); // New York sets its clocks back at this instant
+  const newYork = (instant: number): number => (instant < autumn ? -240 : -300);
+  assert.equal(clockAt(Date.UTC(2026, 10, 1, 5, 15), Date.UTC(2026, 10, 1, 7, 30), newYork), '01:15', 'on the clock of that moment');
+
+  const saved = new Map<string, unknown>();
+  const store = { get: <T>(key: string, fallback: T): T => (saved.get(key) as T) ?? fallback, update: async (key: string, value: unknown) => void saved.set(key, value) };
+  const [root] = tree.getChildren().filter((one) => one.kind === 'agentsRoot');
+  const [first, second] = tree.getChildren(root);
+  const before = new ExpansionMemory(store);
+  await before.set(expansionKey(root), true);
+  await before.set(expansionKey(first), true);
+  const reloaded = new ExpansionMemory(store);
+  assert.deepEqual([root, first, second].map((row) => reloaded.isOpen(expansionKey(row), false)), [true, true, false], 'what was open is open after a reload');
+
   windows.length = 0;
   assert.deepEqual(drawn(tree), ['SSH Agents | none', '  No VS Code window serves an SSH agent']);
 });
@@ -117,7 +133,8 @@ test('the section: one row for each window with what is known of it, its keys in
 test('two windows with the same key: each action, through the row of A, changes A and leaves B; Unload keeps the mark; a key replaced before the click is left alone', async (t) => {
   const dir = storageDir();
   const pem = { k1: realPrivateKey() };
-  const a = openWindow(t, { dir, keys: pem, nodes: [markedEntry('k1')], answers: [ALLOW_WINDOW, ALLOW_WINDOW] });
+  const entry = markedEntry('k1');
+  const a = openWindow(t, { dir, keys: pem, nodes: [entry], answers: [ALLOW_WINDOW, ALLOW_WINDOW] });
   await a.agent.load('a1', keyEntity('k1', 'k1 name'));
 
   // B is a second manager with a view of its own, under another process id: two windows cannot share the one of this test.
@@ -183,6 +200,9 @@ test('two windows with the same key: each action, through the row of A, changes 
   assert.deepEqual(drawn(a.tree).slice(1, 3), ['  This window | agent stopped  ·  no keys', '    k1 name | marked, not loaded here'], 'the window stays listed until it closes');
   assert.equal(await a.agent.loadMarked(), 1, 'and the next start loads it again');
   assert.equal(drawn(a.tree)[2], `    k1 name | ${short(a.agent.loadedKeys()[0].fingerprint)}`);
+
+  Object.assign(entry.details as EntityMetadata, { pinProtected: true });
+  assert.match(press('agentKeyUnload', keyRow(a.tree)), /Add to SSH Agent serves it again/, 'a reload does not bring back a key with its own PIN');
 
   a.close();
   await until('a closed window leaves the list', async () => (await viewOfB.watch.poll(), viewOfB.watch.all().length === 0));

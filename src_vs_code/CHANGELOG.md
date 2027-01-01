@@ -13,9 +13,10 @@ one row for each window of this profile on this computer whose agent has started
 and whether one signs without asking (`3 keys · 1 signs without asking until 12:10`); open it to see the keys.
 
 - A key shows until when it signs or logs in without asking, whether its prompts are paused, when a request marked as forwarded was last
-  seen, and its fingerprint. An entry marked for the agent that a window does not serve is shown as *marked, not loaded there*.
+  seen, and its fingerprint. An entry marked for the agent that a window does not serve is shown as *marked, not loaded there*,
+  unless that window has more keys than its report lists (128).
 - The keys of this window have three actions: **Ask for Every Use Again**, **Resume Prompts** and **Unload from This Agent**. Unload does not
-  clear the mark of the entry, so the key comes back when the window reloads, and the message says so. No action reaches another window;
+  clear the mark of the entry, so the key comes back when the window reloads (one with its own PIN needs *Add to SSH Agent* again), and the message says so. No action reaches another window;
   locking the vaults still ends every signing window in all of them.
 - What another window holds is shown as that window reported it, up to about 8 seconds late. A window that stopped reporting while its process
   runs, and one whose report cannot be read, say that; they never look like a window with no keys.
