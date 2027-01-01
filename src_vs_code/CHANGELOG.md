@@ -27,7 +27,8 @@ The new database type `elasticsearch` takes an `http://` or `https://` address (
   mappings and settings, and creating or deleting one index by its full name. SQL is not among them.
 - **An index whose name starts with a dot cannot be named**, neither in the path nor in a body, because Elasticsearch keeps the password hashes of its users in one. Even so, give the entry a user with
   rights to the needed indices only: an administrator can read more than a list can stop, for example through an alias that already exists.
-- **A `_bulk` that failed in part is an error**, and the failed actions are named first.
+- **A `_bulk` that failed in part is an error**, and the failed actions are named first. Elasticsearch 6.8 wants `"_type": "_doc"` in every action, and has no `_update/{id}`: use `_bulk` there.
+- A new index takes no aliases, because under a name that others write to it would take their writes.
 - Elasticsearch is sent its password as it is, so the rules of Redis and ClickHouse hold, with the checkbox *Require TLS* too.
 
 ### Added — a database entry can be a ClickHouse, and an agent on a server can query it through a Remote Bridge (#519)
