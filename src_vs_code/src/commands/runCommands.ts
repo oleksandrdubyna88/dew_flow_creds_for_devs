@@ -21,7 +21,8 @@ import { EntryTerminalKey, entryTerminalKeyOf, entryTerminalTitle, maskedRunTitl
 import { registerFolderRun } from './folderRunCommand';
 import { registerRestore } from './restoreTerminals';
 import { OpenTerminals, comesBack } from '../openTerminals';
-import type { AlwaysRun } from '../alwaysRun';
+import { AlwaysRun, CHOICE_NOT_SAVED } from '../alwaysRun';
+import { describeError } from '../describeError';
 import { trackTerminalActivity } from '../terminalActivityTracker';
 import { commandFingerprint, commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
@@ -70,15 +71,26 @@ export interface RunCommandsHost {
  * <p>Each handler is a short sequence of named steps since issue #103, when they were touched
  * to add the entry's OS, the dependency chain and the pinned shell — the three used to be one
  * closure each, over the size limits and carrying their own copies of the trust modal.</p>
+ *
+ * @returns the window's `AlwaysRun`, for the entry's form
  */
-export function registerRunCommands(given: Omit<RunCommandsHost, 'openTerminals'>): void {
-  const host: RunCommandsHost = { ...given, openTerminals: new OpenTerminals(given.context.workspaceState, given.log) };
+export function registerRunCommands(given: Omit<RunCommandsHost, 'openTerminals' | 'alwaysRun'>): AlwaysRun {
+  const host: RunCommandsHost = { ...given, openTerminals: new OpenTerminals(given.context.workspaceState, given.log), alwaysRun: alwaysRunOf(given) };
   host.context.subscriptions.push(trackTerminalActivity(), host.openTerminals);
   host.register('credSshManager.runCommand', (target) => runCommand(host, target));
   host.register('credSshManager.runScript', (target) => runScript(host, target));
   host.register('credSshManager.runWithSecrets', (target) => runWithSecrets(host, target));
   registerFolderRun(host);
   registerRestore(host);
+  return host.alwaysRun;
+}
+
+/** The window's one memory of the entries that always run; a write that failed is said and stops nothing. */
+function alwaysRunOf({ context, log }: Pick<RunCommandsHost, 'context' | 'log'>): AlwaysRun {
+  return new AlwaysRun(context.globalState, (error) => {
+    log.warn('terminals', `the entries that always run were not saved: ${describeError(error)}`);
+    warn(CHOICE_NOT_SAVED);
+  });
 }
 
 interface Entry {

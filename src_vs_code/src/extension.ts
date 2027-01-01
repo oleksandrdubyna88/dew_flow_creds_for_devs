@@ -4,8 +4,6 @@
    days. Remove this header as the LAST step of A1, when the file is a thin composition. */
 import { registerEntityCommands } from './commands/entityCommands';
 import { registerTreeMutationCommands } from './commands/treeMutationCommands';
-import { AlwaysRun, CHOICE_NOT_SAVED } from './alwaysRun';
-import { describeError } from './describeError';
 import { registerExportCommand } from './commands/exportCommand';
 import { registerRunCommands } from './commands/runCommands';
 import { registerRecoveryCommands } from './commands/recoveryCommands';
@@ -806,11 +804,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
 
-  const alwaysRun = new AlwaysRun(context.globalState, (error) => {
-    log.warn('terminals', `the entries that always run were not saved: ${describeError(error)}`);
-    void vscode.window.showWarningMessage(CHOICE_NOT_SAVED);
-  });
-  registerRunCommands({ alwaysRun, context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
+  const alwaysRun = registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
 
   registerPinCommands({ register, storage, refresh: () => mutated() });
 

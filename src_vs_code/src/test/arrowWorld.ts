@@ -178,7 +178,6 @@ export function registerRunWorld(w: World, host: RunWorldHost): Record<string, H
   });
   const handlers: Record<string, Handler> = {};
   mod.registerRunCommands({
-    alwaysRun: alwaysRunOver(host.store),
     context: { globalState: host.store, workspaceState: memoryOf(host), subscriptions: host.subscriptions ?? [] },
     refSource: host.refSource ?? {},
     register: (command: string, handler: Handler) => {
