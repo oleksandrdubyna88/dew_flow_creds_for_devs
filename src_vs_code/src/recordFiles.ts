@@ -1,4 +1,3 @@
-import * as crypto from 'node:crypto';
 import { StateFs, parseStateFile, stateFilePath } from './stateFile';
 
 /** The pauses between the looks at a file that Windows refuses for a moment. */
@@ -20,23 +19,32 @@ export class RecordFiles {
     private readonly io: StateFs,
   ) {}
 
-  async get(name: string): Promise<unknown> {
-    for (const ms of PAUSES_MS) {
-      try {
-        return this.read(name);
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, ms));
-      }
-    }
-    return this.read(name);
+  get(name: string): Promise<unknown> {
+    return triedAgain(() => this.read(name));
   }
 
   put(name: string, value: unknown): Promise<void> {
-    return this.io.write(this.fileOf(name), JSON.stringify({ v: 1, name: hashed(name), values: { [VALUE]: value } }));
+    return this.io.write(stateFilePath(this.dir, name), JSON.stringify({ v: 1, name, values: { [VALUE]: value } }));
+  }
+
+  async remove(name: string): Promise<void> {
+    await triedAgain(() => this.io.remove(stateFilePath(this.dir, name)));
+    this.known.delete(name);
+  }
+
+  /** The names of the files that are there. */
+  async names(): Promise<readonly string[]> {
+    const found = await Promise.all(this.io.list(this.dir).map((file) => triedAgain(() => this.nameOf(file))));
+    return found.filter((name) => name !== undefined);
+  }
+
+  /** Nothing for a damaged file, and for one that another window has removed since the folder was listed. */
+  private nameOf(file: string): string | undefined {
+    return this.io.stampOf(file) === undefined ? undefined : parseStateFile(this.io.read(file))?.name;
   }
 
   private read(name: string): unknown {
-    const stamp = this.io.stampOf(this.fileOf(name));
+    const stamp = this.io.stampOf(stateFilePath(this.dir, name));
     if (stamp === undefined) {
       return undefined;
     }
@@ -45,15 +53,19 @@ export class RecordFiles {
   }
 
   private load(name: string, stamp: string): unknown {
-    const value = parseStateFile(this.io.read(this.fileOf(name)), hashed(name))?.values[VALUE];
+    const value = parseStateFile(this.io.read(stateFilePath(this.dir, name)), name)?.values[VALUE];
     this.known.set(name, { stamp, value });
     return value;
   }
-
-  private fileOf(name: string): string {
-    return stateFilePath(this.dir, hashed(name));
-  }
 }
 
-/** A key of the keychain holds the ids of an account and an entry: the files do not repeat them. */
-const hashed = (name: string): string => crypto.createHash('sha256').update(name).digest('hex');
+async function triedAgain<T>(work: () => T): Promise<T> {
+  for (const ms of PAUSES_MS) {
+    try {
+      return work();
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    }
+  }
+  return work();
+}

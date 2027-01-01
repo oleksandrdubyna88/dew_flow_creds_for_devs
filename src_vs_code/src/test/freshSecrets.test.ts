@@ -172,6 +172,39 @@ test('without a usable record the keychain counts as it is, and a start that fai
   assert.equal(await b.secrets.get(KEY), 'secret-2');
 });
 
+test('the values of one entry share a file, which goes once every open window has heard, and no sooner', async () => {
+  const computer = new Computer();
+  const [a, b] = await computer.two('secret-0');
+  const folder = nodePath.join(computer.folder, 'records');
+  const files = (): number => fs.readdirSync(folder).length - 2; // the windows and the device key have a file of their own
+  const tidy = async (...windows: Window[]): Promise<number> => {
+    for (const { secrets } of windows) {
+      await secrets.tidy();
+    }
+    return files();
+  };
+  await write(a, 'secret-1');
+  await a.secrets.store(`${KEY}:notes`, 'n');
+  await a.secrets.store('other', 'o');
+  assert.equal(await tidy(a, b), 2);
+
+  await computer.pass(10_000);
+  const c = await computer.open();
+  b.late.hear();
+  assert.equal(await tidy(a, b, c, a), 2, 'a window that has just started may have started with the old value');
+  await write(a, 'secret-2');
+  await computer.pass(10_000);
+  c.late.hear();
+  assert.equal(await tidy(a, b, c, a), 1, 'b has not heard of the last change');
+  await assert.rejects(b.secrets.get(KEY), STILL);
+
+  computer.running.delete(a.pid);
+  assert.equal(await tidy(c, b, c), 1);
+  computer.running.delete(b.pid);
+  assert.equal(await tidy(c), 0, 'a closed window needs none');
+  assert.equal(await c.secrets.get(KEY), 'secret-2');
+});
+
 test('a value the keychain refused is not called new', async () => {
   const computer = new Computer();
   const [a, b] = await computer.two('secret-0');

@@ -11,7 +11,15 @@ export interface SecretRecord {
   readonly replaced: readonly string[];
   /** The number of the window that stored it (`WindowNumbers`). */
   readonly by: number;
+  /** When: a record goes once every open window has heard of all changes up to then. */
+  readonly at: number;
 }
+
+/** The file of one entry: a record for each of its values that was changed a moment ago, by its key. */
+export type SecretRecords = Readonly<Record<string, SecretRecord>>;
+
+/** All values of one entry share a file. A keychain key is the account and the entry, and a suffix after `:` (`secretKeys.ts`). */
+export const fileOfSecret = (key: string): string => key.split(':', 1)[0];
 
 /** Far more than the values one key can have on their way at once: a window would have to hear nothing for as many changes of one secret. */
 const KEPT = 200;
@@ -22,10 +30,10 @@ export function digestOfSecret(device: Buffer, key: string, value: string | unde
 }
 
 /** The record of a change to `next`, made by a window that still reads `read`. */
-export function recordOf(was: SecretRecord | undefined, read: string, next: string, by: number): SecretRecord {
+export function recordOf(was: SecretRecord | undefined, read: string, next: string, by: number, at: number): SecretRecord {
   const known = was === undefined ? [] : [...was.replaced, was.now];
   const replaced = [...new Set([...known, read])].filter((digest) => digest !== next);
-  return { now: next, replaced: replaced.slice(-KEPT), by };
+  return { now: next, replaced: replaced.slice(-KEPT), by, at };
 }
 
 /** Whether what a window reads was replaced since. A digest no record names is a value that an older version stored: it is taken. */
@@ -33,7 +41,13 @@ export function isReplaced(record: SecretRecord | undefined, read: string): bool
   return record?.replaced.includes(read) === true;
 }
 
-export function secretRecordIn(value: unknown): SecretRecord | undefined {
+export const isSameRecord = (one: SecretRecord, other: SecretRecord | undefined): boolean => one.now === other?.now && one.by === other.by && one.at === other.at;
+
+export function secretRecordsIn(value: unknown): SecretRecords {
+  return Object.fromEntries(Object.entries(Object(value) as object).filter(([, record]) => isRecord(record)));
+}
+
+function isRecord(value: unknown): value is SecretRecord {
   const record = Object(value) as Partial<SecretRecord>;
-  return typeof record.now === 'string' && Array.isArray(record.replaced) && Number.isInteger(record.by) ? (value as SecretRecord) : undefined;
+  return typeof record.now === 'string' && Array.isArray(record.replaced) && Number.isInteger(record.by) && typeof record.at === 'number';
 }

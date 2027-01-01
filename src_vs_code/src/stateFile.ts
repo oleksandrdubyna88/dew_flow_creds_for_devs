@@ -24,6 +24,8 @@ export interface StateFs {
   read(file: string): string;
   /** Replaces `file` as a whole, flushed to the disk, and makes its folder when it is missing. */
   write(file: string, text: string): Promise<void>;
+  /** A file that is not there is no error. */
+  remove(file: string): void;
   /** The names in the folder; none when it is not there. */
   list(dir: string): readonly string[];
 }
@@ -56,7 +58,7 @@ function isStateFile(value: unknown): value is StateFile {
 
 /** Without `flush` a write is quicker, and may be lost when the computer loses its power. */
 export function nodeStateFs(flush = true): StateFs {
-  return { stampOf, read: (file) => fs.readFileSync(file, 'utf8'), write: (file, text) => replace(file, text, flush), list: stateFilesIn };
+  return { stampOf, read: (file) => fs.readFileSync(file, 'utf8'), write: (file, text) => replace(file, text, flush), remove: (file) => fs.rmSync(file, { force: true }), list: stateFilesIn };
 }
 
 /** 64-bit numbers: the inode of a Windows file does not fit a double, and a time in whole milliseconds misses a second write. */

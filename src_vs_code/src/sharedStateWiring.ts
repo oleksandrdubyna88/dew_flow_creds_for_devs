@@ -32,7 +32,11 @@ export interface WindowStorage {
   readonly logTo: (warn: (line: string) => void) => void;
 }
 
+/** How often this window looks for records that nobody needs any more. */
+const TIDY_EVERY_MS = 10_000;
+
 let copyOfThisWindow: StateCopy | undefined;
+let tidying: ReturnType<typeof setInterval> | undefined;
 
 /**
  * The one place that holds the real `globalState`. Everything else gets a context whose `globalState` is the shared state, so nothing can
@@ -61,6 +65,7 @@ export async function openStorage(real: vscode.ExtensionContext): Promise<Window
     nameOf: (key) => nameOfSecret(storage, key),
   });
   const storage: StorageManager = new StorageManager(state, secrets, writes);
+  keepTidy(secrets, onceEach(warn));
   const copy = new StateCopy({
     state,
     memento: real.globalState,
@@ -80,13 +85,17 @@ export async function openStorage(real: vscode.ExtensionContext): Promise<Window
     copy.start();
     copyOfThisWindow = copy;
   }
-  if (moved === true) {
-    void vscode.window.showInformationMessage(RELOAD_THE_OTHERS);
-  }
+  void (moved === true && vscode.window.showInformationMessage(RELOAD_THE_OTHERS));
   return {
     context: Object.create(real, { globalState: { value: state, enumerable: true }, secrets: { value: secrets, enumerable: true } }) as vscode.ExtensionContext,
     storage, logTo,
   };
+}
+
+function keepTidy(secrets: FreshSecrets, warn: (line: string) => void): void {
+  const failed = (error: unknown): void => warn(`old records of changed values were not removed: ${describeError(error)}`);
+  tidying = setInterval(() => void secrets.tidy().catch(failed), TIDY_EVERY_MS);
+  tidying.unref();
 }
 
 /** Lines are kept until there is a log to write them to. */
@@ -116,6 +125,7 @@ function nameOfSecret(storage: StorageManager, key: string): string {
 
 /** At the close of the window: the last copy, when one is due. */
 export async function closeStorage(): Promise<void> {
+  clearInterval(tidying);
   await copyOfThisWindow?.stop();
   copyOfThisWindow = undefined;
 }

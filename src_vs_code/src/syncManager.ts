@@ -570,7 +570,7 @@ export class SyncManager implements vscode.Disposable {
       return { applied: false, pushed: false, stopped: true };
     }
     if (settled.kind === 'busy') {
-      return this.leaveForNext(account, interactive, settled.why);
+      return this.leaveForNext(account, interactive);
     }
     const { merged, localChanged, remoteChanged, losers } = settled;
     tellProtectionLosers(this.storage, account.accountId, losers);
@@ -741,9 +741,9 @@ export class SyncManager implements vscode.Disposable {
   }
 
   /** The account moved under every attempt (#578): quiet in the background, and a person who asked is not told "Already in sync". */
-  private leaveForNext(account: StoredAccount, interactive: boolean, why = 'the vault was being changed while it was synced. Nothing was replaced; run the sync again.'): CycleResult {
+  private leaveForNext(account: StoredAccount, interactive: boolean): CycleResult {
     if (interactive) {
-      throw new Error(why);
+      throw new Error('the vault was being changed while it was synced. Nothing was replaced; run the sync again.');
     }
     this.log?.info('sync', `${account.email} was being changed while it was synced; the next cycle does it`);
     return { applied: false, pushed: false, stopped: true };

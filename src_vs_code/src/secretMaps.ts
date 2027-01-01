@@ -116,44 +116,43 @@ export async function readKindsInto(
 export type KeySlotWritten = (entityId: string) => void;
 
 /**
- * Every map's entries into the keychain, kind by kind — the values that DIFFER from what is stored, and no others (#257).
+ * Every map's entries into the keychain, kind by kind — the values that DIFFER from what is stored, and no others (#257). Everything is
+ * read before the first value is stored: a read may end the turn of the lease, which then begins again (`freshSecrets.ts`, #582).
  *
  * <p>A sync apply used to rewrite every slot, which told every other window of the profile that every slot had changed and
  * left the SSH agent no way to tell a key that was replaced from one that was not. `onKeySlot` hears each private-key slot
  * the moment it is written.</p>
  */
 export async function storeSecretMaps(chest: SecretChest, accountId: string, maps: SecretMaps, onKeySlot: KeySlotWritten): Promise<void> {
+  const due: Change[] = [];
   for (const kind of SECRET_KINDS) {
-    await storeKind(chest, (entityId) => kind.key(accountId, entityId), maps[kind.bundleKey], tellFor(kind.bundleKey, onKeySlot));
+    due.push(...(await changesOf(chest, accountId, kind, maps)));
+  }
+  for (const { kind, entityId, value } of due) {
+    await chest.store(kind.key(accountId, entityId), value);
+    tellFor(kind.bundleKey, onKeySlot)?.(entityId);
   }
 }
 
-/**
- * One kind's values into the keychain. The kind `tell` is given for (the private key) is compared first and stored only when
- * it differs, and `tell` hears each one written; every other kind is stored as it always was, with no read before the write.
- */
-async function storeKind(chest: SecretChest, keyOf: (entityId: string) => string, values: Record<string, string>, tell: KeySlotWritten | undefined): Promise<void> {
-  for (const [entityId, value] of Object.entries(values)) {
-    if (tell === undefined) {
-      await chest.store(keyOf(entityId), value);
-    } else if (await storeIfChanged(chest, keyOf(entityId), value)) {
-      tell(entityId);
+interface Change {
+  readonly kind: (typeof SECRET_KINDS)[number];
+  readonly entityId: string;
+  readonly value: string;
+}
+
+async function changesOf(chest: SecretChest, accountId: string, kind: Change['kind'], maps: SecretMaps): Promise<Change[]> {
+  const changes: Change[] = [];
+  for (const [entityId, value] of Object.entries(maps[kind.bundleKey])) {
+    if ((await chest.get(kind.key(accountId, entityId))) !== value) {
+      changes.push({ kind, entityId, value });
     }
   }
+  return changes;
 }
 
 /** Only the private-key kind is told to the agent. */
 function tellFor(bundleKey: SecretMapKey, onKeySlot: KeySlotWritten): KeySlotWritten | undefined {
   return bundleKey === 'privateKeys' ? onKeySlot : undefined;
-}
-
-/** Store the value unless the keychain holds exactly it; whether it was written. */
-async function storeIfChanged(chest: SecretChest, key: string, value: string): Promise<boolean> {
-  if ((await chest.get(key)) === value) {
-    return false;
-  }
-  await chest.store(key, value);
-  return true;
 }
 
 /** The kinds the incoming maps do not carry for this entity are gone from the keychain. */

@@ -3,8 +3,8 @@ import type * as vscode from 'vscode';
 import { RunAgain } from './leasedQueue';
 import { isLockShareKey } from './lockRecord';
 import { RecordFiles } from './recordFiles';
-import { SecretRecord, digestOfSecret, isReplaced, recordOf, secretRecordIn } from './secretRecord';
-import { Here, openWindows, windowListIn, withWindow } from './windowNumbers';
+import { SecretRecord, SecretRecords, digestOfSecret, fileOfSecret, isReplaced, isSameRecord, recordOf, secretRecordsIn } from './secretRecord';
+import { Here, heardByAll, openWindows, windowListIn, withHeard, withWindow } from './windowNumbers';
 
 /**
  * The keychain, without the values another window has just replaced (#582). It has the shape of `vscode.SecretStorage` and takes its place.
@@ -18,6 +18,9 @@ import { Here, openWindows, windowListIn, withWindow } from './windowNumbers';
  *
  * <p><b>A value that never comes</b> is never shown as the current one: after 10 s the read throws `SecretNotYet`. Only a window that
  * started after the writer was gone takes what it reads: nothing else can come any more.</p>
+ *
+ * <p><b>The records are short-lived</b>, one file for each entry that was changed a moment ago: `tidy` removes it once every open window
+ * has heard.</p>
  *
  * <p>The items of the shared lock (`lockRecord.ts`) pass through as they are: they are messages, with an order of their own.</p>
  */
@@ -47,7 +50,7 @@ export class SecretNotYet extends Error {
 const HEARD_BY_MS = 10_000;
 const LOOK_MS = 100;
 const AGAIN_MS = 1_000;
-/** The two files that are no value's record. */
+/** The two files that are no entry's records. */
 const WINDOWS = 'windows';
 const DEVICE = 'device';
 const DEVICE_KEY_BYTES = 32;
@@ -182,19 +185,19 @@ export class FreshSecrets {
     const look = await this.look(key);
     const { digest, record } = look;
     const next = digestOfSecret(this.device, key, value);
-    if (digest !== next || look.old !== undefined) {
-      await this.deps.files.put(key, recordOf(record, digest, next, this.me));
-      await this.orPutBack(key, record, write);
-    } else if (value === undefined) {
-      await write(); // nothing is there as far as this window knows; a window of an older version may have stored something since
+    if (digest === next && look.old === undefined) {
+      await write(); // as far as this window knows it changes nothing; a window of an older version may have stored something since
+      return;
     }
+    await this.putRecord(key, recordOf(record, digest, next, this.me, this.now()));
+    await this.orPutBack(key, record, write);
   }
 
   private async orPutBack(key: string, record: SecretRecord | undefined, write: () => Thenable<void>): Promise<void> {
     try {
       await write();
     } catch (error) {
-      await this.deps.files.put(key, record).catch(() => undefined); // the error that counts is the keychain's
+      await this.putRecord(key, record).catch(() => undefined); // the error that counts is the keychain's
       throw error;
     }
   }
@@ -203,20 +206,28 @@ export class FreshSecrets {
   private async look(key: string): Promise<Look> {
     const value = await this.deps.raw.get(key);
     const digest = digestOfSecret(this.device, key, value);
-    const record = secretRecordIn(await this.deps.files.get(key));
+    const record = (await this.records(fileOfSecret(key)))[key];
     return { value, digest, record, old: isReplaced(record, digest) ? record : undefined };
+  }
+
+  private async records(file: string): Promise<SecretRecords> {
+    return secretRecordsIn(await this.deps.files.get(file));
+  }
+
+  private async putRecord(key: string, record: SecretRecord | undefined): Promise<void> {
+    const file = fileOfSecret(key);
+    const { [key]: _, ...others } = await this.records(file);
+    const all = record === undefined ? others : { ...others, [key]: record };
+    await (Object.keys(all).length === 0 ? this.deps.files.remove(file) : this.deps.files.put(file, all));
   }
 
   /** The value, once this window has heard of it. */
   private async heard(key: string): Promise<string | undefined> {
     let look = await this.look(key);
     while (look.old !== undefined) {
-      if (this.now() - this.missedSince(key, look.old) >= HEARD_BY_MS) {
-        await this.takeAsItIs(key, look, look.old);
-        return look.value;
-      }
-      await this.pause(LOOK_MS);
-      look = await this.look(key);
+      const isOver = this.now() - this.missedSince(key, look.old) >= HEARD_BY_MS;
+      await (isOver ? this.takeAsItIs(key, look, look.old) : this.pause(LOOK_MS));
+      look = await this.look(key); // also after it was taken: another window may have stored a new one meanwhile
     }
     return look.value;
   }
@@ -227,7 +238,7 @@ export class FreshSecrets {
     if (this.wasGoneBefore(record)) {
       return this.startedAt;
     }
-    if (known?.record === record) {
+    if (known !== undefined && isSameRecord(record, known.record)) {
       return known.since;
     }
     this.late.set(key, { record, since: this.now() });
@@ -240,9 +251,53 @@ export class FreshSecrets {
       throw new SecretNotYet(this.deps.nameOf(key), !(await this.isOpen(record.by)));
     }
     await this.deps.writes.run(async () => {
-      const isSame = (await this.deps.files.get(key)) === record;
-      await (isSame ? this.deps.files.put(key, { now: digest, replaced: [], by: this.me }) : undefined);
+      const isSame = isSameRecord(record, (await this.records(fileOfSecret(key)))[key]);
+      await (isSame ? this.putRecord(key, { now: digest, replaced: [], by: this.me, at: this.now() }) : undefined);
     });
+  }
+
+  /**
+   * Notes up to when this window has heard, and removes the files that no open window needs any more. Called every few seconds. A window
+   * that has just started waits with its word: what it read at its start may itself be late.
+   */
+  async tidy(): Promise<void> {
+    const isSettled = this.device.length > 0 && this.now() - this.startedAt >= HEARD_BY_MS;
+    const files = isSettled ? (await this.deps.files.names()).filter((name) => name !== WINDOWS && name !== DEVICE) : [];
+    if (files.length > 0) {
+      const heard = await this.heardUntil(files);
+      await this.noteHeard(heard);
+      await this.removeOld(files);
+    }
+  }
+
+  /** The last change, or the one before the first that has not arrived. */
+  private async heardUntil(files: readonly string[]): Promise<number> {
+    const all = (await Promise.all(files.map((file) => this.records(file)))).flatMap((records) => Object.entries(records));
+    const missed = await Promise.all(all.map(async ([key, { at }]) => (this.isMissed((await this.look(key)).old) ? [at - 1] : [])));
+    return Math.min(Math.max(...all.map(([, { at }]) => at)), ...missed.flat());
+  }
+
+  /** Nothing else comes from a writer that was gone when this window started. */
+  private isMissed(old: SecretRecord | undefined): boolean {
+    return old !== undefined && !this.wasGoneBefore(old);
+  }
+
+  private async noteHeard(heard: number): Promise<void> {
+    const noted = windowListIn(await this.deps.files.get(WINDOWS)).open.find(({ n }) => n === this.me)?.heard;
+    if (noted !== heard) {
+      await this.deps.writes.run(async () => this.deps.files.put(WINDOWS, withHeard(windowListIn(await this.deps.files.get(WINDOWS)), this.me, heard)));
+    }
+  }
+
+  private async removeOld(files: readonly string[]): Promise<void> {
+    const old = await this.oldOnes(files);
+    await (old.length === 0 ? undefined : this.deps.writes.run(async () => void (await Promise.all((await this.oldOnes(old)).map((file) => this.deps.files.remove(file))))));
+  }
+
+  private async oldOnes(files: readonly string[]): Promise<readonly string[]> {
+    const heard = heardByAll(windowListIn(await this.deps.files.get(WINDOWS)), this.deps.here);
+    const isOld = async (file: string): Promise<readonly string[]> => (Object.values(await this.records(file)).every(({ at }) => at <= heard) ? [file] : []);
+    return (await Promise.all(files.map(isOld))).flat();
   }
 
   private wasGoneBefore(record: SecretRecord): boolean {

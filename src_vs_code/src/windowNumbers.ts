@@ -6,6 +6,8 @@ export interface NumberedWindow {
   readonly n: number;
   readonly pid: number;
   readonly boot: number;
+  /** Every change of a keychain value up to this time has reached it (`freshSecrets.ts`); none so far in a window that has just started. */
+  readonly heard?: number;
 }
 
 /** Every window that starts gets the next number, so a smaller one started earlier. */
@@ -37,6 +39,16 @@ export function withWindow(list: WindowList, here: Here): WindowList {
   const n = list.last + 1;
   const others = openWindows(list, here).filter((window) => window.pid !== here.pid); // a process that starts again was another window
   return { last: n, open: [...others, { n, pid: here.pid, boot: here.boot }] };
+}
+
+/** The list after the window `n` has heard of every change up to `heard`. */
+export function withHeard(list: WindowList, n: number, heard: number): WindowList {
+  return { ...list, open: list.open.map((window) => (window.n === n ? { ...window, heard } : window)) };
+}
+
+/** Up to when every open window has heard. */
+export function heardByAll(list: WindowList, here: Here): number {
+  return Math.min(...openWindows(list, here).map(({ heard }) => heard ?? 0));
 }
 
 export function windowListIn(value: unknown): WindowList {

@@ -166,9 +166,8 @@ test('a sync in a window that has not heard of a new password takes that one, an
   assert.equal(settled.kind, 'settled');
   assert.deepEqual(settled.kind === 'settled' && [settled.merged.passwords, settled.remoteChanged], [{ mail: 'new' }, true]);
 
-  const without = (writerGone: boolean): StorageManager => Object.create(b.storage, { getSnapshot: { value: () => Promise.reject(new SecretNotYet('"mail"', writerGone)) } }) as StorageManager;
-  assert.equal((await settleAccount(without(false), ACCOUNT.accountId, remote)).kind, 'busy');
-  await assert.rejects(settleAccount(without(true), ACCOUNT.accountId, remote), /Reload this window/);
+  const without = Object.create(b.storage, { getSnapshot: { value: () => Promise.reject(new SecretNotYet('"mail"', false)) } }) as StorageManager;
+  await assert.rejects(settleAccount(without, ACCOUNT.accountId, remote), /still storing a value of "mail"/);
 });
 
 test('beside an older window: its saves are taken over, and the old state it puts back changes nothing', async () => {
