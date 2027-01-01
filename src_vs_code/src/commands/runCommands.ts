@@ -173,10 +173,11 @@ async function runCommand(host: RunCommandsHost, target: unknown): Promise<void>
 
 /**
  * The order of the arrow (E2.S1): the line (no command and the `{name}` refusal in today's words, for a linked entry
- * too), then the SSH link, then the local road or the linked one.
+ * too), then the SSH link, then the local road or the linked one. An entry that keeps Claude Code in tmux (#593) has no line of its own and
+ * is always a linked one: `planLaunch` composes its line, or says why not.
  */
 async function runEntryLine(host: RunCommandsHost, entry: Entry): Promise<void> {
-  const line = arrowLine(entry);
+  const line = entry.details.claudeTmux === undefined ? arrowLine(entry) : '';
   if (line === undefined) {
     return;
   }

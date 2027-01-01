@@ -4,6 +4,8 @@ import { commandRefusal, resolveCommand } from './commandLine';
 import { resolveKind } from './entityKind';
 import { CheckedPin, checkExistingPin } from './hostKeyPin';
 import { commandTrustText } from './commandTrust';
+import { CLAUDE_NEEDS_PERSON, ClaudeFact, ClaudeSession, claudeSession, claudeTrustText, typedServer } from './claudeTmux';
+import { claudeTmuxLine } from './claudeTmuxLine';
 import { HostShell, asOsName, hasOs, isWindowsPowerShell51, nativeArgumentMode, quoteFor } from './hostShell';
 import type { PinClient } from './pinClient';
 import { buildSshExecArgv } from './sshExecCommand';
@@ -35,7 +37,7 @@ import { isInTrash } from './trash';
  */
 
 /** What the composer reads of a Terminal entry. `id` for the self check; `terminalOs` for D9. */
-export type LaunchEntry = Pick<EntityMetadata, 'id' | 'name' | 'command' | 'commandArgs' | 'terminalOs' | 'sshEntityId'>;
+export type LaunchEntry = Pick<EntityMetadata, 'id' | 'name' | 'command' | 'commandArgs' | 'terminalOs' | 'sshEntityId' | 'claudeTmux'>;
 
 /** The vault as the composer may see it: one node by id. The same shape `isInTrash` takes. */
 export type NodeLookup = (id: string) => TreeNode | undefined;
@@ -47,6 +49,8 @@ export type SshLink =
 
 const UNLINK = 'set "Runs over SSH" to "Do not use".';
 const CHOOSE = 'Edit it and choose an SSH connection';
+/** An entry that keeps Claude Code in tmux always needs a server, so it has no "Do not use" (#593). */
+const orElse = (entry: LaunchEntry): string => (entry.claudeTmux === undefined ? UNLINK : 'type a host.');
 
 function refusedLink(reason: string): SshLink {
   return { kind: 'refused', reason };
@@ -92,12 +96,21 @@ function linkToNode(entry: LaunchEntry, node: UsableNode, lookup: NodeLookup): S
 
 function linkTo(entry: LaunchEntry, id: string, lookup: NodeLookup): SshLink {
   if (id === entry.id) {
-    return refusedLink(`"${entry.name}" is set to run over itself. ${CHOOSE}, or ${UNLINK}`);
+    return refusedLink(`"${entry.name}" is set to run over itself. ${CHOOSE}, or ${orElse(entry)}`);
   }
   const node = lookup(id);
   return isUsable(node)
     ? linkToNode(entry, node, lookup)
-    : refusedLink(`"${entry.name}" runs over an SSH connection that is no longer in this vault. ${CHOOSE}, or ${UNLINK}`);
+    : refusedLink(`"${entry.name}" runs over an SSH connection that is no longer in this vault. ${CHOOSE}, or ${orElse(entry)}`);
+}
+
+/** With no SSH entry: an entry that keeps Claude Code in tmux has its typed host as the target (#593), and every other one runs here. */
+function unlinked(entry: LaunchEntry): SshLink {
+  if (entry.claudeTmux === undefined) {
+    return { kind: 'none' };
+  }
+  const ssh = typedServer(entry);
+  return typeof ssh === 'string' ? refusedLink(ssh) : { kind: 'linked', ssh, sshName: ssh.name };
 }
 
 /**
@@ -106,14 +119,11 @@ function linkTo(entry: LaunchEntry, id: string, lookup: NodeLookup): SshLink {
  */
 export function sshLinkOf(entry: LaunchEntry, lookup: NodeLookup): SshLink {
   const id = entry.sshEntityId;
-  if (id === undefined || id === '') {
-    return { kind: 'none' };
-  }
-  return linkTo(entry, id, lookup);
+  return id === undefined || id === '' ? unlinked(entry) : linkTo(entry, id, lookup);
 }
 
 /** What the E1.S1 refusal reads. */
-export type LinkedEntry = Pick<EntityMetadata, 'id' | 'name' | 'sshEntityId'>;
+export type LinkedEntry = Pick<EntityMetadata, 'id' | 'name' | 'sshEntityId' | 'claudeTmux'>;
 
 /**
  * The sentence every road says instead of running a linked entry (E1.S1, D8).
@@ -131,9 +141,17 @@ export type LinkedEntry = Pick<EntityMetadata, 'id' | 'name' | 'sshEntityId'>;
  * callers); a road that moves to `planLaunch` leaves that list.</p>
  */
 export function sshLinkRefusal(entry: LinkedEntry): string | undefined {
+  if (entry.claudeTmux !== undefined) {
+    return claudeRefusal(entry.name);
+  }
   return sshLinkOf(entry, () => undefined).kind === 'none'
     ? undefined
     : `"${entry.name}" is set to run over SSH, which this version cannot do yet. To run it on this machine, edit it and ${UNLINK}`;
+}
+
+/** Said by every road that has no person at a terminal (#593). */
+export function claudeRefusal(name: string): string {
+  return `"${name}" will not run: ${CLAUDE_NEEDS_PERSON}`;
 }
 
 /**
@@ -174,6 +192,8 @@ export type LaunchPlan =
       readonly line: string;
       /** The ONE remote argument: the bare line or the stay-open wrapper, run by the server's login shell (`loginShellCommand`). */
       readonly remoteCommand: string;
+      /** Set when the entry keeps Claude Code in tmux (#593): then its facts are approved (`planTrustText`), and `line` is the remote command. */
+      readonly claude?: ClaudeSession;
     };
 
 export interface PlanOptions {
@@ -211,10 +231,33 @@ function planReady(entry: LaunchEntry, link: SshLink, line: string, options: Pla
 }
 
 /**
+ * An entry that keeps Claude Code in tmux (#593): only for a road with a person at a terminal (`stayOpen`). The line goes to the server as it
+ * is, with no login shell and no stay-open wrapper around it: it has both inside, and a second level of quotes is read differently by fish.
+ */
+function planClaude(entry: LaunchEntry, link: SshLink, options: PlanOptions): LaunchPlan {
+  const session = options.stayOpen ? claudeSession(entry) : claudeRefusal(entry.name);
+  return typeof session === 'string' ? { kind: 'refused', reason: session } : claudeOverLink(entry, link, session);
+}
+
+/** `none` is a road that reads no link, such as an agent's own run on this computer: there is no server to keep it on. */
+function claudeOverLink(entry: LaunchEntry, link: SshLink, session: ClaudeSession): LaunchPlan {
+  return link.kind === 'linked' ? claudePlanOf(entry, link, session) : { kind: 'refused', reason: link.kind === 'refused' ? link.reason : claudeRefusal(entry.name) };
+}
+
+function claudePlanOf(entry: LaunchEntry, link: Extract<SshLink, { kind: 'linked' }>, session: ClaudeSession): LaunchPlan {
+  const line = claudeTmuxLine(session);
+  return { kind: 'remote', ssh: link.ssh, sshName: link.sshName, entryName: entry.name, line, remoteCommand: line, claude: session };
+}
+
+/**
  * Rows P1-P7: nothing to run (checked first: an empty entry runs nowhere, linked or not), the line's own refusal (the
  * `{name}` refusal, unchanged), the link's refusal, no link (the local line), a Windows remote, a line break, remote.
  */
 export function planLaunch(entry: LaunchEntry, link: SshLink, options: PlanOptions): LaunchPlan {
+  return entry.claudeTmux === undefined ? planCommand(entry, link, options) : planClaude(entry, link, options);
+}
+
+function planCommand(entry: LaunchEntry, link: SshLink, options: PlanOptions): LaunchPlan {
   const resolved = resolveCommand(entry);
   switch (resolved.kind) {
     case 'empty':
@@ -281,8 +324,29 @@ export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line
 }
 
 /** The ssh line itself, posix-quoted: what a person may copy and paste. The approval text is this plus the facts of `commandTrustText`, which a paste must never carry. */
-function sshLineOf(ssh: EntityMetadata, jump: string | undefined, line: string): string {
-  return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
+function sshLineOf(ssh: EntityMetadata, jump: string | undefined, line: string, tty: readonly string[] = []): string {
+  return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), ...tty, '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
+}
+
+/**
+ * What a person approves for a plan, with the target as `ssh` and `jump` say it: the trust line of a command, or the facts of an entry that
+ * keeps Claude Code in tmux (#593).
+ */
+export function planTrustText(plan: RemotePlan, ssh: EntityMetadata, jump: string | undefined): string {
+  return plan.claude === undefined ? trustLineFor(ssh, jump, plan.line, plan.terminalOs) : claudeTrustText(claudeFacts(plan.claude, ssh, jump));
+}
+
+/** The full target, as the ssh line has it, and the session. A fact that is not there is left out. */
+function claudeFacts({ name, folder }: ClaudeSession, ssh: EntityMetadata, jump: string | undefined): readonly ClaudeFact[] {
+  const port = portArgv(ssh.port, 'linux')[1];
+  const facts: readonly (readonly [string, string | undefined])[] = [
+    ['Server', `${sshDestination(ssh)}${port === undefined ? '' : `, port ${port}`}`],
+    ['Through', jump],
+    ['Forwards', sshOptionArgv(ssh, undefined).join(' ')],
+    ['Session', name],
+    ['Folder', folder],
+  ];
+  return facts.flatMap(([label, value]) => (value === undefined || value === '' ? [] : [{ label, value }]));
 }
 
 // ---- the typed line -------------------------------------------------------------------------------------------------
@@ -438,12 +502,15 @@ export function secretsStdin(env: Readonly<Record<string, string>>, line: string
  */
 export function shownTrustLine(plan: RemotePlan, lookup: NodeLookup): { kind: 'shown'; line: string } | { kind: 'refused'; reason: string } {
   const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
-  return chain.ok ? { kind: 'shown', line: trustLineFor(plan.ssh, chain.value, plan.line, plan.terminalOs) } : { kind: 'refused', reason: chain.reason };
+  return chain.ok ? { kind: 'shown', line: planTrustText(plan, plan.ssh, chain.value) } : { kind: 'refused', reason: chain.reason };
 }
 
 /** What every copy of a linked line says beside it (parent §4.4 "Copy Command / viewer"). */
 export const COPY_NOTE =
   "This line uses your own ssh setup (agent, ~/.ssh/config); the vault's key and password are not in it, and on the server it does not start your login shell — use Run to connect with them.";
+
+/** The same for an entry that keeps Claude Code in tmux, whose line starts the login shell itself. */
+export const CLAUDE_COPY_NOTE = "Copy Command copies the full line, as it is typed. It uses your own ssh setup (agent, ~/.ssh/config); the vault's key and password are not in it — use Run to connect with them.";
 
 /**
  * What a copy shows for a Terminal entry: `local` (no link, or no command: the caller's own words), `linked` (the trust
@@ -451,13 +518,14 @@ export const COPY_NOTE =
  */
 export type CopiedLine =
   | { readonly kind: 'local' }
-  | { readonly kind: 'linked'; readonly line: string; readonly note: string }
+  /** `facts`: what is shown instead of the line of an entry that keeps Claude Code in tmux (#593). */
+  | { readonly kind: 'linked'; readonly line: string; readonly note: string; readonly facts?: readonly ClaudeFact[] }
   | { readonly kind: 'refused'; readonly reason: string };
 
 /** The ONE reader of "what do the copies of this entry show": Copy Command, the viewer's row and copy, and Copy All. */
 export function copiedLineOf(entry: LaunchEntry, lookup: NodeLookup): CopiedLine {
   const link = sshLinkOf(entry, lookup);
-  return link.kind === 'none' ? { kind: 'local' } : copyOfPlan(entry, planLaunch(entry, link, { stayOpen: false }), lookup);
+  return link.kind === 'none' ? { kind: 'local' } : copyOfPlan(entry, planLaunch(entry, link, { stayOpen: entry.claudeTmux !== undefined }), lookup);
 }
 
 function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): CopiedLine {
@@ -474,7 +542,13 @@ function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): C
 /** The copy of a linked line: the ssh line ALONE (a pasted approval suffix is a line a shell rejects, and a recorded system is data that was never checked to be one line). */
 function copyOfSshLine(plan: RemotePlan, lookup: NodeLookup): CopiedLine {
   const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
-  return chain.ok ? { kind: 'linked', line: sshLineOf(plan.ssh, chain.value, plan.line), note: COPY_NOTE } : { kind: 'refused', reason: chain.reason };
+  return chain.ok ? copyWithJump(plan, chain.value) : { kind: 'refused', reason: chain.reason };
+}
+
+function copyWithJump(plan: RemotePlan, jump: string | undefined): CopiedLine {
+  return plan.claude === undefined
+    ? { kind: 'linked', line: sshLineOf(plan.ssh, jump, plan.line), note: COPY_NOTE }
+    : { kind: 'linked', line: sshLineOf(plan.ssh, jump, plan.line, ['-t']), note: CLAUDE_COPY_NOTE, facts: claudeFacts(plan.claude, plan.ssh, jump) };
 }
 
 /**

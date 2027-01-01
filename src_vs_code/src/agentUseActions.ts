@@ -24,7 +24,7 @@ import { runBounded } from './sshExecRunner';
 import { notStarted } from './requestLife';
 import { resolveScriptEnv, scriptTrustText } from './scriptRender';
 import { scriptRunPlan } from './scriptRun';
-import { LaunchPlan, SshLink, planLaunch, refusalSaid, sshLinkOf, trustLineFor } from './remoteLaunch';
+import { LaunchPlan, SshLink, claudeRefusal, planLaunch, refusalSaid, sshLinkOf, trustLineFor } from './remoteLaunch';
 import { capturedRun, hostShell, osMismatch, windowKind } from './hostShell';
 import { commandTrustText, isCommandTrusted } from './commandTrust';
 import { type BridgedRunDeps, bridgedSiteOf, bridgedValidation, runBridged } from './bridgedRun';
@@ -264,6 +264,11 @@ function usableGate(deps: AgentUseDeps, target: CallTarget, link: LinkedLink): L
 
 /** Step 4: the link, through `sshLinkOf` (the one reader), with a lookup bound to the Terminal entry's account. */
 function linkGate(deps: AgentUseDeps, target: CallTarget, entity: EntityMetadata): LinkedCall {
+  // #593: it needs a person at a terminal, whatever its server is. Said before the server is looked up.
+  return entity.claudeTmux === undefined ? gateOfLink(deps, target, entity) : refusedCall('not_supported', claudeRefusal(target.entityName), 'the entry keeps Claude Code in tmux');
+}
+
+function gateOfLink(deps: AgentUseDeps, target: CallTarget, entity: EntityMetadata): LinkedCall {
   const link = sshLinkOf(entity, (id) => deps.storage.getNode(target.accountId, id));
   if (link.kind === 'refused') {
     return refusedCall('denied', linkedRunRefused(target.entityName), link.reason);

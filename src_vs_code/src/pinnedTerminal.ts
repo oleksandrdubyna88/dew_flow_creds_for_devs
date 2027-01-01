@@ -209,15 +209,15 @@ export function findSshTerminal(key: EntryTerminalKey): vscode.Terminal | undefi
 }
 
 /**
- * A NEW terminal for an SSH-linked line, shown — created, never found, nothing disposed (D10). `env` is a password
+ * A NEW terminal for an SSH-linked line, shown unless `keepFocus` — created, never found, nothing disposed (D10). `env` is a password
  * session's askpass environment: VS Code sets a terminal's environment only at creation, so a terminal with one is
  * never reused. Its shell is SSH Connect's (`composedShellPath`, D14); *Runs on* is the REMOTE's system and is not read.
  */
-export function openSshEntryTerminal(key: EntryTerminalKey, env: Record<string, string> | undefined): vscode.Terminal {
+export function openSshEntryTerminal(key: EntryTerminalKey, env: Record<string, string> | undefined, keepFocus?: boolean): vscode.Terminal {
   // Transient: `env` may be a password session's askpass environment, which VS Code must not save in the workspace storage.
-  const terminal = vscode.window.createTerminal({ name: entryTerminalTitle(key), shellPath: composedShellPath(), env, isTransient: true, ...folderColorOption(key.folderColor) });
+  const terminal = vscode.window.createTerminal({ name: entryTerminalTitle(key), shellPath: composedShellPath(), env, isTransient: true, ...folderColorOption(key.folderColor), ...keepFocusOption(keepFocus) });
   watchComposedStart(terminal);
-  terminal.show();
+  showUnlessKept(terminal, keepFocus);
   return terminal;
 }
 
