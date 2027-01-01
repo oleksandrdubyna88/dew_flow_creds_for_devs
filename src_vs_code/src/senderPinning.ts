@@ -1,3 +1,4 @@
+import { PINNED_SENDERS_KEY as KEY } from './sharedStateKeys';
 import { changeIn } from './stateStore';
 import { ShareTranscript, keyFingerprint, verifyShare } from './shareSignature';
 
@@ -19,8 +20,6 @@ export interface PinStore {
   get(key: string): Record<string, string> | undefined;
   update(key: string, value: Record<string, string>): Thenable<void>;
 }
-
-const KEY = 'credSshManager.pinnedSenderKeys';
 
 function pinKeyFor(accountId: string): string {
   return `${KEY}.${accountId}`;

@@ -14,22 +14,22 @@ import { StateFile, StateFs, parseStateFile, stateFilePath } from './stateFile';
  * the SAME object is handed out, which the node cache and `ForeignTreeWrites` compare by. <b>Writing</b> takes the lease that the storage
  * manager's writes take, reads the file itself again, and replaces it as a whole.</p>
  *
- * <p><b>A file that cannot be used is never "empty".</b> One that is missing, damaged or stays unreadable is answered with what this window
- * last read of it, else with the copy in `globalState`, and the person is told. A deleted value is a file without the key, never a missing
- * file. What the person allowed (`isGrant`) never comes from the copy.</p>
+ * <p><b>A file that cannot be used is never "empty".</b> One that is gone, damaged or stays unreadable is answered with what this window
+ * last read of it, else with the copy in `globalState`, and the person is told. What the person allowed (`isGrant`) is the exception: it
+ * counts as not given. A deleted value is a file without the key, never a missing file.</p>
+ *
+ * <p><b>A read inside a turn of the lease</b> may be written back, so it is never answered with an old value: while Windows refuses the
+ * file it is tried again, and when that goes on it throws, and nothing is written.</p>
  */
 export interface SharedStateDeps {
   readonly dir: string;
   readonly io: StateFs;
   /** The lease of the storage manager: nested work of its holder runs at once (`leasedQueue.ts`). */
-  readonly writes: { run<T>(work: () => Promise<T>): Promise<T> };
+  readonly writes: { run<T>(work: () => Promise<T>): Promise<T>; inside(): boolean };
   /** The copy in `globalState`. */
   readonly copy: (key: string) => unknown;
   /** Told once for each file that could not be used. */
-  readonly fault: (problem: string) => void;
-  /** Calls back when this turn of the event loop is over. */
-  readonly afterTurn?: (then: () => void) => void;
-  readonly pause?: (ms: number) => Promise<void>;
+  readonly fault: (name: string, problem: string) => void;
 }
 
 type Values = Readonly<Record<string, unknown>>;
@@ -40,14 +40,20 @@ interface Held {
   readonly values: Values;
 }
 
-/** The pauses between the looks at a file that Windows refuses for a moment, before a write gives up. */
-const READ_PAUSES_MS = [25, 50, 100, 200, 400] as const;
+/** The pauses between the looks at a file that Windows refuses for a moment (a virus scanner has it open), before a write gives up. */
+const READ_PAUSES_MS = [10, 20, 40, 80, 160] as const;
+/** For how long a file may refuse plain reads before the person is told. */
+const TELL_AFTER_MS = 2_000;
 
 export class SharedState {
   private readonly held = new Map<string, Held>();
   private readonly looked = new Set<string>();
   private readonly told = new Set<string>();
-  private readonly listeners = new Set<() => void>();
+  /** Since when a file could not be read. */
+  private readonly refused = new Map<string, number>();
+  /** Which name a file is for: its own name is a hash of it, so this never changes. */
+  private readonly nameOf = new Map<string, string>();
+  private readonly listeners = new Set<(name: string) => void>();
 
   constructor(private readonly deps: SharedStateDeps) {}
 
@@ -75,14 +81,17 @@ export class SharedState {
   /** The same for every key of one file, in one write. */
   changeFile(name: string, of: (now: Values) => Values): Promise<void> {
     return this.deps.writes.run(async () => {
-      const was = await this.fresh(name);
+      const was = this.insist(name);
       const values = settled(of(was.values), was.values);
-      const file = stateFilePath(this.deps.dir, name);
-      await this.deps.io.write(file, JSON.stringify({ v: 1, name, values } satisfies StateFile));
-      this.held.set(name, { stamp: this.deps.io.stampOf(file), values });
-      this.told.delete(name);
-      this.listeners.forEach((listener) => listener());
+      await (was.stamp !== undefined && isSame(values, was.values) ? undefined : this.write(name, values));
     });
+  }
+
+  private async write(name: string, values: Values): Promise<void> {
+    const file = stateFilePath(this.deps.dir, name);
+    await this.deps.io.write(file, JSON.stringify({ v: 1, name, values } satisfies StateFile));
+    this.keep(name, { stamp: this.deps.io.stampOf(file), values });
+    this.listeners.forEach((listener) => listener(name));
   }
 
   /** Whether a file of this name was ever written: a key without one has not been moved out of `globalState` yet. */
@@ -90,8 +99,8 @@ export class SharedState {
     return this.deps.io.stampOf(stateFilePath(this.deps.dir, name)) !== undefined;
   }
 
-  /** Told after each write of this window. */
-  onDidWrite(listener: () => void): () => void {
+  /** Told the name of the file after each write of this window. */
+  onDidWrite(listener: (name: string) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -104,11 +113,20 @@ export class SharedState {
   private names(): readonly string[] {
     return this.deps.io.list(this.deps.dir).flatMap((file) => {
       try {
-        return parseStateFile(this.deps.io.read(file))?.name ?? [];
+        return this.nameOf.get(file) ?? this.named(file);
       } catch {
         return []; // it is asked for by its key, and told there
       }
     });
+  }
+
+  private named(file: string): string | readonly string[] {
+    const name = parseStateFile(this.deps.io.read(file))?.name;
+    if (name === undefined) {
+      return [];
+    }
+    this.nameOf.set(file, name);
+    return name;
   }
 
   private look(name: string): Held {
@@ -117,18 +135,38 @@ export class SharedState {
       return held;
     }
     this.noteLook(name);
-    try {
-      return this.read(name);
-    } catch (error) {
-      return this.standIn(name, describeError(error));
-    }
+    return this.deps.writes.inside() ? this.insist(name) : this.glance(name);
   }
 
   private noteLook(name: string): void {
     if (this.looked.size === 0) {
-      (this.deps.afterTurn ?? setImmediate)(() => this.looked.clear());
+      setImmediate(() => this.looked.clear());
     }
     this.looked.add(name);
+  }
+
+  /** A plain read: when the file cannot be read for now, what is known of it. */
+  private glance(name: string): Held {
+    try {
+      return this.read(name);
+    } catch (error) {
+      this.looked.delete(name);
+      const since = this.refused.get(name) ?? Date.now();
+      this.refused.set(name, since);
+      return Date.now() - since < TELL_AFTER_MS ? this.lastKnown(name) : this.standIn(name, describeError(error));
+    }
+  }
+
+  /** A read whose value may be written back. It blocks this window for a moment, up to 0.3 s, and then throws. */
+  private insist(name: string): Held {
+    for (const ms of READ_PAUSES_MS) {
+      try {
+        return this.read(name);
+      } catch {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      }
+    }
+    return this.read(name);
   }
 
   /** The file, from memory while it is the one that was read. Throws when it is there and cannot be read for now. */
@@ -136,10 +174,15 @@ export class SharedState {
     const file = stateFilePath(this.deps.dir, name);
     const stamp = this.deps.io.stampOf(file);
     const held = this.held.get(name);
-    if (held !== undefined && [held.stamp, undefined].includes(stamp)) {
-      return held;
+    if (stamp === undefined) {
+      return this.absent(name, held);
     }
-    return stamp === undefined ? this.keep(name, { stamp, values: this.copied(name) }) : this.load(name, file, stamp);
+    return held?.stamp === stamp ? held : this.load(name, file, stamp);
+  }
+
+  /** Never written is usual; a file that this window has read and that is not there any more is not. */
+  private absent(name: string, held: Held | undefined): Held {
+    return held?.stamp === undefined ? this.lastKnown(name) : this.standIn(name, 'it is gone');
   }
 
   private load(name: string, file: string, stamp: string): Held {
@@ -147,41 +190,50 @@ export class SharedState {
     return content === undefined ? this.standIn(name, 'its content is damaged') : this.keep(name, { stamp, values: content.values });
   }
 
+  /** The file as it is now. */
   private keep(name: string, held: Held): Held {
     this.held.set(name, held);
+    this.told.delete(name);
+    this.refused.delete(name);
     return held;
   }
 
-  /** What is answered for a file that cannot be used: what this window last read of it, else the copy. Said once. */
+  /** What is known of a file that cannot be used, said once. It has no stamp, so the next write replaces the file. */
   private standIn(name: string, why: string): Held {
     if (!this.told.has(name)) {
       this.told.add(name);
-      this.deps.fault(`${name}: ${why}`);
+      this.deps.fault(name, why);
     }
-    return this.held.get(name) ?? this.keep(name, { stamp: undefined, values: this.copied(name) });
+    return { ...this.lastKnown(name), stamp: undefined };
   }
 
-  private copied(name: string): Values {
-    const known = keysOfFile(name).filter((key) => !isGrant(key)).map((key) => [key, this.deps.copy(key)] as const);
-    return Object.fromEntries(known.filter(([, value]) => value !== undefined));
+  /** What this window last read, else the copy; of what the person allowed, nothing. */
+  private lastKnown(name: string): Held {
+    if (isGrant(name)) {
+      this.held.delete(name);
+      return NOTHING;
+    }
+    return this.held.get(name) ?? this.copied(name);
   }
 
-  /** The file itself, for a write. Windows may refuse a look for a moment; when it goes on refusing, nothing is written over it. */
-  private async fresh(name: string): Promise<Held> {
-    const pause = this.deps.pause ?? ((ms: number) => new Promise<void>((go) => setTimeout(go, ms)));
-    for (const ms of READ_PAUSES_MS) {
-      try {
-        return this.read(name);
-      } catch {
-        await pause(ms);
-      }
-    }
-    return this.read(name);
+  /** Held, so that the same object is handed out until there is a file. */
+  private copied(name: string): Held {
+    const known = keysOfFile(name).map((key) => [key, this.deps.copy(key)] as const);
+    const held = { stamp: undefined, values: Object.fromEntries(known.filter(([, value]) => value !== undefined)) };
+    this.held.set(name, held);
+    return held;
   }
 }
+
+const NOTHING: Held = { stamp: undefined, values: {} };
 
 /** The values as a file gives them back: a changed one is copied through JSON, an unchanged one stays the object it was, and none is `undefined`. */
 function settled(next: Values, was: Values): Values {
   const kept = Object.entries(next).filter(([, value]) => value !== undefined);
   return Object.fromEntries(kept.map(([key, value]) => [key, value === was[key] ? value : (JSON.parse(JSON.stringify(value)) as unknown)]));
+}
+
+function isSame(a: Values, b: Values): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }

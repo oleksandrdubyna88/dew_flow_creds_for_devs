@@ -28,12 +28,24 @@ export function keysOfFile(name: string): readonly string[] {
   return accountId === undefined ? [name] : TREE_KEYS.map((keyOf) => keyOf(accountId));
 }
 
+export const ACCOUNTS_KEY = 'credSshManager.accounts';
+export const DEVICE_ID_KEY = 'credSshManager.deviceId';
+export const DEVICE_SEQ_KEY = 'credSshManager.deviceSeq';
+export const TRUSTED_COMMANDS_KEY = 'credSshManager.trustedCommands';
+export const ALWAYS_RUN_KEY = 'credSshManager.alwaysRunAfterRestart';
+/** Where the agents' consent stamps live. */
+export const STAMPS_KEY = 'credSshManager.mcpConsentStamps';
+export const FORGOTTEN_KEY = 'credSshManager.mcpConsentForgotten';
+/** Each with an account id after it. */
+export const PINNED_SENDERS_KEY = 'credSshManager.pinnedSenderKeys';
+export const PINNED_RECOVERY_KEY = 'credSshManager.pinnedOrgRecovery';
+export const EXPANSION_KEY = 'credSshManager.expandedRows';
+export const PICKS_KEY = 'credSshManager.folderRunPicks';
+export const BACKUP_NOTICE_KEY = 'credSshManager.backupNoticeShown';
+export const KEYRING_WARNING_KEY = 'credSshManager.keyringWarningShown';
+
 /** What the person allowed on this computer. Never taken from a copy: without their file they count as not given, and the person is asked again. */
-const GRANTS: ReadonlySet<string> = new Set([
-  'credSshManager.trustedCommands',
-  'credSshManager.alwaysRunAfterRestart',
-  'credSshManager.mcpConsentStamps',
-]);
+const GRANTS: ReadonlySet<string> = new Set([TRUSTED_COMMANDS_KEY, ALWAYS_RUN_KEY, STAMPS_KEY]);
 
 export const isGrant = (key: string): boolean => GRANTS.has(key);
 
@@ -41,16 +53,8 @@ export const isGrant = (key: string): boolean => GRANTS.has(key);
 export const COPIES_KEY = 'credSshManager.copies';
 /** In `globalState` only: a copy was made there, so it is no longer where the truth is. */
 export const COPY_MADE_KEY = 'credSshManager.copyMade';
-export const ACCOUNTS_KEY = 'credSshManager.accounts';
 
 /** What only this computer's view is made of: lost at an uninstall without harm, so it is not copied. */
-const NOT_COPIED: ReadonlySet<string> = new Set([
-  COPIES_KEY,
-  COPY_MADE_KEY,
-  'credSshManager.expandedRows',
-  'credSshManager.folderRunPicks',
-  'credSshManager.backupNoticeShown',
-  'credSshManager.keyringWarningShown',
-]);
+const NOT_COPIED: ReadonlySet<string> = new Set([COPIES_KEY, COPY_MADE_KEY, EXPANSION_KEY, PICKS_KEY, BACKUP_NOTICE_KEY, KEYRING_WARNING_KEY]);
 
 export const isCopied = (key: string): boolean => !NOT_COPIED.has(key);

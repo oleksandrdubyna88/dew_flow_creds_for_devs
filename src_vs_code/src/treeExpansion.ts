@@ -1,3 +1,4 @@
+import { EXPANSION_KEY } from './sharedStateKeys';
 import { changeIn } from './stateStore';
 import { TreeElement } from './types';
 
@@ -26,7 +27,7 @@ export interface ExpansionStore {
   update(key: string, value: unknown): Thenable<void> | Promise<void>;
 }
 
-export const EXPANSION_KEY = 'credSshManager.expandedRows';
+export { EXPANSION_KEY };
 
 /**
  * A bound on how much of this can accumulate.

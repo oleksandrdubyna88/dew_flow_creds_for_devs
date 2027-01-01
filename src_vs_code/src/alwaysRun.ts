@@ -1,3 +1,4 @@
+import { ALWAYS_RUN_KEY as KEY } from './sharedStateKeys';
 import { changeIn } from './stateStore';
 import { resolveCommand } from './commandLine';
 import { TrustedLine, commandFingerprint, commandTrustText } from './commandTrust';
@@ -17,8 +18,6 @@ export interface AlwaysMemory {
   get(key: string): unknown;
   update(key: string, value: unknown): Thenable<void>;
 }
-
-const KEY = 'credSshManager.alwaysRunAfterRestart';
 
 /** What the person is told when the memory was not written: the entry itself, or the run, is not affected. */
 export const CHOICE_NOT_SAVED = 'CredsForDevs could not save which entries run again by themselves. Set it again with the box in the entry\'s form.';

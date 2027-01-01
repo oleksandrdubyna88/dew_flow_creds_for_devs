@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { describeError } from './describeError';
 import { leasedWrites } from './leasedWrites';
 import { SharedState } from './sharedState';
+import { isGrant } from './sharedStateKeys';
 import { StateCopy } from './sharedStateCopy';
 import { nodeStateFs } from './stateFile';
 import { StorageManager } from './storageManager';
@@ -12,6 +13,7 @@ const STATE_DIR = 'state';
 
 const LAST_CHANGES_MISSING =
   'CredsForDevs could not read a part of its data on this computer and uses its last copy. Your latest changes may be missing: look at the entries you changed last. The next sync brings back what was synced.';
+const ASKED_AGAIN = 'CredsForDevs could not read what you allowed on this computer, so you will be asked again.';
 const RELOAD_THE_OTHERS = 'CredsForDevs was updated. Reload your other VS Code windows, so that they save the new way too.';
 
 /** The window's storage, and its context with the shared state (`sharedState.ts`) in the place of `globalState`. */
@@ -31,6 +33,8 @@ let copyOfThisWindow: StateCopy | undefined;
 export async function openStorage(real: vscode.ExtensionContext): Promise<WindowStorage> {
   const lines: string[] = [];
   let warn = (line: string): void => void lines.push(line);
+  const said = new Set<string>(); // many files can fail at once: one message of each kind, every file in the log
+  const sayOnce = (text: string): void => void (said.has(text) || (said.add(text), vscode.window.showWarningMessage(text)));
   const folder = real.globalStorageUri.fsPath;
   const writes = leasedWrites(folder, () => state.lookAgain());
   const state: SharedState = new SharedState({
@@ -38,9 +42,9 @@ export async function openStorage(real: vscode.ExtensionContext): Promise<Window
     io: nodeStateFs(),
     writes,
     copy: (key) => real.globalState.get(key),
-    fault: (problem) => {
-      warn(`a part of the shared state could not be used: ${problem}`);
-      void vscode.window.showWarningMessage(LAST_CHANGES_MISSING);
+    fault: (name, problem) => {
+      warn(`a part of the shared state could not be used: ${name}: ${problem}`);
+      sayOnce(isGrant(name) ? ASKED_AGAIN : LAST_CHANGES_MISSING);
     },
   });
   const storage = new StorageManager(state, real.secrets, writes);

@@ -15,8 +15,8 @@ and sees the work of another window at once.
 
 - **Reload every VS Code window after the update.** A window with the older version still saves the old way. Its saves are taken over, and
   its old state undoes nothing in the new windows, but a save made in it can still be lost. One message reminds you at the first start.
-- Nothing is lost by a downgrade or a reinstall: a copy stays where the older versions read it, made a few seconds after a change and when
-  the window closes. What you allowed on this computer (trusted commands, *Always Run These*, agent approvals) is not restored from that
+- A downgrade or a reinstall finds a copy where the older versions read it. It is made about three seconds after a change and when the
+  window closes, so only a crash in those seconds can leave the last change out of it. What you allowed on this computer (trusted commands, *Always Run These*, agent approvals) is not restored from that
   copy after a reinstall; you are asked again.
 - When a file cannot be read, its last copy is used and a message says that the latest changes may be missing.
 - Two windows that edit at the same moment no longer give their edits the same version number.

@@ -1,4 +1,4 @@
-import { isGrant } from './sharedStateKeys';
+import { DEVICE_ID_KEY, DEVICE_SEQ_KEY, FORGOTTEN_KEY, PINNED_RECOVERY_KEY, PINNED_SENDERS_KEY, isGrant } from './sharedStateKeys';
 
 /**
  * What becomes of one value that a window of an older version wrote into `globalState` (#582); an account's tree has `treeFold.ts`.
@@ -26,8 +26,8 @@ const numberOf = (value: unknown): number => (typeof value === 'number' ? value 
 const mine: Rule = (here, old) => here ?? old;
 const theirsWhenOnlyTheyChanged: Rule = (here, old, unchanged) => (unchanged ? old : here);
 
-const PINNED = ['credSshManager.pinnedSenderKeys.', 'credSshManager.pinnedOrgRecovery.', 'credSshManager.deviceId'];
-const HIGHEST: ReadonlySet<string> = new Set(['credSshManager.deviceSeq', 'credSshManager.mcpConsentForgotten']);
+const PINNED = [`${PINNED_SENDERS_KEY}.`, `${PINNED_RECOVERY_KEY}.`, DEVICE_ID_KEY];
+const HIGHEST: ReadonlySet<string> = new Set([DEVICE_SEQ_KEY, FORGOTTEN_KEY]);
 
 function ruleOf(key: string): Rule {
   if (isGrant(key)) {

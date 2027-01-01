@@ -36,7 +36,7 @@ import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys
 import { BackupBundle, EntityMetadata, StoredAccount, TreeNode, isStoredAccount, isTreeNode, withOwnId } from './types';
 import { EntityFields, serializeFields } from './entityFields';
 import { SecondValues, serializeSecondValues } from './secondValues';
-import { ACCOUNTS_KEY } from './sharedStateKeys';
+import { ACCOUNTS_KEY, DEVICE_ID_KEY, DEVICE_SEQ_KEY } from './sharedStateKeys';
 import { foldTree } from './treeFold';
 import { AccountTree, StateStore, TreeChange, changeIn, changeTreeIn } from './stateStore';
 import { horizonKey, lastPushKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
@@ -47,8 +47,6 @@ const SEEDED_KEY = 'credSshManager.defaultsSeeded';
 /** SecretStorage slot of the device key that seals the local metadata cache (audit B8). */
 const METADATA_KEY_SLOT = 'credSshManager.metadataKey';
 
-const DEVICE_ID_KEY = 'credSshManager.deviceId';
-const DEVICE_SEQ_KEY = 'credSshManager.deviceSeq';
 
 /** Work started and not yet finished — LOCAL, never synced. See `pendingCleanup.ts`. */
 const PENDING_KEY = 'credSshManager.pendingCleanup';
@@ -473,16 +471,16 @@ export class StorageManager implements vscode.Disposable {
   /**
    * One change of an account's tree, its deletion records and its horizon: read, changed and written in one turn of the lease, in ONE
    * write, so a killed window cannot leave a deletion without its tombstone. Every version it gives out is a new number of this
-   * device: the number is stored before the tree that carries it, and is never below what the horizon already saw (#582).
+   * device: the number is stored before the tree that carries it, and is above what the horizon, and `seen`, already saw (#582).
    */
-  private changeTree(accountId: string, of: (now: AccountTree, next: (v: VersionVector | undefined) => VersionVector) => Partial<AccountTree>): Promise<void> {
+  private changeTree(accountId: string, of: (now: AccountTree, next: (v: VersionVector | undefined) => VersionVector) => Partial<AccountTree>, seen: VersionVector = {}): Promise<void> {
     return this.writes.run(async () => {
       const now: AccountTree = { nodes: this.getNodes(accountId), tombstones: this.getTombstones(accountId), horizon: this.getHorizon(accountId) };
       const device = await this.deviceId();
-      let seq = Math.max(this.globalState.get<number>(DEVICE_SEQ_KEY) ?? 0, now.horizon[device] ?? 0);
+      let seq = Math.max(this.globalState.get<number>(DEVICE_SEQ_KEY) ?? 0, mergeVectors(now.horizon, seen)[device] ?? 0);
       const changed = of(now, (v) => bumpVector(v ?? {}, device, (seq += 1)));
       await changeIn<number>(this.globalState, DEVICE_SEQ_KEY, () => seq);
-      await this.saveTree(accountId, { horizon: mergeVectors(now.horizon, { [device]: seq }), ...changed });
+      await this.saveTree(accountId, { ...changed, horizon: mergeVectors(mergeVectors(now.horizon, seen), { [device]: seq }) });
     });
   }
 
@@ -622,7 +620,7 @@ export class StorageManager implements vscode.Disposable {
     }
     const tree = { nodes, tombstones: parseTombstones(old[tombstonesKey(accountId)]), horizon: horizonIn(old[horizonKey(accountId)]) };
     const device = await this.deviceId();
-    await this.changeTree(accountId, (now, next) => foldTree(now, tree, device, next));
+    await this.changeTree(accountId, (now, next) => foldTree(now, tree, device, next), tree.horizon);
   }
 
   /** An account an older window removed: unlisted, its tree kept. */

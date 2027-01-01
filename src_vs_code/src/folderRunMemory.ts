@@ -1,3 +1,4 @@
+import { PICKS_KEY } from './sharedStateKeys';
 import { changeIn } from './stateStore';
 import * as crypto from 'node:crypto';
 
@@ -17,7 +18,7 @@ import * as crypto from 'node:crypto';
  * never a run, because a remembered tick is restored only for a line approved on this machine ({@link openState}).</p>
  */
 
-export const PICKS_KEY = 'credSshManager.folderRunPicks';
+export { PICKS_KEY };
 
 /** The most (account, folder, search) pairs kept: chosen, not measured. */
 export const MAX_PAIRS = 200;

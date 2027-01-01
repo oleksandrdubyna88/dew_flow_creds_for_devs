@@ -68,10 +68,13 @@ class Computer {
     fs.mkdirSync(this.folder);
   }
 
-  damage(key: string): void {
-    const file = stateFilePath(nodePath.join(this.folder, 'state'), key);
-    assert.ok(fs.existsSync(file));
-    fs.writeFileSync(file, '{"v":1,');
+  file(name: string): string {
+    return stateFilePath(nodePath.join(this.folder, 'state'), name);
+  }
+
+  damage(name: string): void {
+    assert.ok(fs.existsSync(this.file(name)));
+    fs.writeFileSync(this.file(name), '{"v":1,');
   }
 }
 
@@ -80,8 +83,14 @@ const names = ({ storage }: Window): string[] => storage.getNodes(ACCOUNT.accoun
 const add = ({ storage }: Window, id: string): Promise<void> => storage.addNode(ACCOUNT.accountId, entry(id));
 const rename = ({ storage }: Window, id: string, name: string): Promise<void> => storage.updateNodeFields(ACCOUNT.accountId, id, { name });
 const remove = ({ storage }: Window, id: string): Promise<unknown> => storage.deleteNodeRecursive(ACCOUNT.accountId, id);
+const numbersOf = ({ storage }: Window, id: string): number[] => Object.values(storage.getNode(ACCOUNT.accountId, id)?.v ?? {});
+const horizonOf = async ({ storage }: Window): Promise<number> => Math.max(...Object.values((await storage.exportBundle(ACCOUNT.accountId)).horizon ?? {}));
 /** The clock moves on, so that the later of two edits is the later one. */
-const later = (): Promise<void> => new Promise((done) => setTimeout(done, 5));
+async function later(): Promise<void> {
+  for (const now = Date.now(); Date.now() === now; ) {
+    await new Promise((done) => setImmediate(done));
+  }
+}
 
 async function signedIn(window: Window, ...ids: string[]): Promise<Window> {
   await window.storage.upsertAccount(ACCOUNT);
@@ -137,12 +146,12 @@ test('after a reinstall and after a downgrade every save is there, a deleted ent
 
 test('beside an older window: its saves are taken over, and the old state it puts back changes nothing', async () => {
   const computer = new Computer();
-  const older = await signedIn(await computer.openOlder(), 'one', 'two', 'three');
+  const older = await signedIn(await computer.openOlder(), 'one', 'two', 'three', 'four');
   await older.state.update(TRUSTED, ['x', 'y']);
   await older.state.update(ALIASES, { old: 1 });
 
   const a = await computer.open();
-  assert.deepEqual(names(a), ['one', 'three', 'two']);
+  assert.deepEqual(names(a), ['four', 'one', 'three', 'two']);
   assert.deepEqual(a.state.get(TRUSTED), ['x', 'y'], 'an update keeps what was allowed');
   assert.match(computer.told.join(), /Reload your other VS Code windows/);
 
@@ -150,9 +159,13 @@ test('beside an older window: its saves are taken over, and the old state it put
   await rename(a, 'one', 'one by the new');
   await rename(a, 'three', 'an edit before the last one');
   await remove(a, 'two');
+  await rename(a, 'four', 'the higher number');
   await a.state.update(TRUSTED, ['x', 'y', 'z']);
   await later();
-  await rename(older, 'three', 'three by the old');
+  await rename(older, 'four', 'the later edit');
+  for (const name of ['a', 'b', 'c', 'three by the old']) {
+    await rename(older, 'three', name); // its numbers run ahead
+  }
   await add(older, 'added by the old');
   await older.state.update(TRUSTED, ['x']);
   await older.state.update(ALIASES, { old: 2 });
@@ -160,16 +173,18 @@ test('beside an older window: its saves are taken over, and the old state it put
   await a.close();
 
   const b = await computer.open();
-  assert.deepEqual(names(b), ['added by the old', 'one by the new', 'three by the old']);
+  assert.deepEqual(names(b), ['added by the old', 'one by the new', 'the later edit', 'three by the old']);
+  const [sent, [taken], known] = [await horizonOf(older), numbersOf(b, 'three'), await horizonOf(b)];
+  assert.ok(sent < taken && taken <= known, `${taken} is above ${sent}, which the older window may have synced, and the horizon ${known} knows it`);
   assert.deepEqual(b.state.get(TRUSTED), ['x'], 'only what both allow');
   assert.deepEqual(b.state.get(ALIASES), { old: 2 });
 
   // The older window still holds the state from before: any write of it puts all of that back.
   await older.state.update(ROWS, { row: true });
   const c = await computer.open();
-  assert.deepEqual(names(c), ['added by the old', 'one by the new', 'three by the old']);
+  assert.deepEqual(names(c), ['added by the old', 'one by the new', 'the later edit', 'three by the old']);
   await Promise.all([b.close(), c.close()]);
-  assert.deepEqual(names(await computer.openOlder()), ['added by the old', 'one by the new', 'three by the old'], 'and the copy is right again');
+  assert.deepEqual(names(await computer.openOlder()), ['added by the old', 'one by the new', 'the later edit', 'three by the old'], 'and the copy is right again');
 });
 
 test('an older window that never heard of an account or a setting does not delete it', async () => {
@@ -187,6 +202,31 @@ test('an older window that never heard of an account or a setting does not delet
   await b.close();
 });
 
+test('a file that Windows refuses for a moment is not written over with what was read before', async (t) => {
+  const computer = new Computer();
+  const a = await signedIn(await computer.open(), 'one');
+  const b = await computer.open();
+  assert.deepEqual(names(a), ['one']);
+  await add(b, 'two');
+
+  const read = fs.readFileSync;
+  let refusals = 2;
+  t.mock.method(require('node:fs') as typeof fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (String(args[0]) === computer.file(`tree.${ACCOUNT.accountId}`) && refusals-- > 0) {
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    }
+    return read(...args);
+  });
+  await add(a, 'three');
+  assert.ok(refusals < 1, 'the file did refuse');
+
+  refusals = Infinity;
+  await assert.rejects(add(b, 'four'), /busy/);
+  refusals = 0;
+  assert.deepEqual(names(b), ['one', 'three', 'two']);
+  await Promise.all([a.close(), b.close()]);
+});
+
 test('a damaged file is not "empty": its last copy is used and said, and what was allowed is asked again', async () => {
   const computer = new Computer();
   const a = await signedIn(await computer.open(), 'one');
@@ -201,5 +241,11 @@ test('a damaged file is not "empty": its last copy is used and said, and what wa
   assert.match(computer.told.join(), /latest changes may be missing/);
   await add(b, 'two');
   assert.deepEqual(names(await computer.open()), ['one', 'two'], 'and the next save repairs it');
+
+  await b.state.update(TRUSTED, ['print']);
+  assert.deepEqual(b.state.get(TRUSTED), ['print']);
+  computer.damage(TRUSTED);
+  await later();
+  assert.deepEqual([b.state.get(TRUSTED), b.state.get(TRUSTED)], [undefined, undefined], 'also in a window that had read it');
   await b.close();
 });

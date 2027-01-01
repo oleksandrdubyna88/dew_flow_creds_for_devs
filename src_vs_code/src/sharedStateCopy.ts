@@ -35,9 +35,12 @@ export interface CopyDeps {
 type Copies = Readonly<Record<string, readonly string[]>>;
 
 const NONE = '-';
-/** An older window can hold, and put back, any earlier copy it read: enough of them are remembered to know one. */
+/**
+ * An older window can put back an earlier copy. It hears of each new one within a second, and they are made 3 s apart, so it is only ever a
+ * few behind. That a key was not there yet is remembered for good: taken for a deletion, it would cost an account.
+ */
 const REMEMBERED = 20;
-export const COPY_AFTER_MS = 3_000;
+const COPY_AFTER_MS = 3_000;
 const LOOK_EVERY_MS = 5_000;
 
 export class StateCopy {
@@ -45,6 +48,8 @@ export class StateCopy {
   private readonly seen = new Map<string, unknown>();
   private due: NodeJS.Timeout | undefined;
   private looking: NodeJS.Timeout | undefined;
+  /** The passes, one after another; never rejects. */
+  private passes: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: CopyDeps) {}
 
@@ -56,10 +61,10 @@ export class StateCopy {
     const first = this.deps.memento.get(COPY_MADE_KEY) === undefined && !this.deps.state.hasFile(COPIES_KEY);
     const names = new Set(this.keysThere().filter((key) => first || !isGrant(key)).map(fileNameOf));
     await this.deps.writes.run(async () => {
-      for (const name of [...names].filter((one) => !this.deps.state.hasFile(one))) {
-        const keys = keysOfFile(name);
-        await this.remember(Object.fromEntries(keys.map((key) => [key, digestOf(this.deps.memento.get(key))])));
-        await this.deps.state.changeFile(name, () => Object.fromEntries(keys.map((key) => [key, this.deps.memento.get(key)])));
+      const missing = [...names].filter((one) => !this.deps.state.hasFile(one));
+      await this.remember(missing.flatMap(keysOfFile), (key) => [this.deps.memento.get(key)]);
+      for (const name of missing) {
+        await this.deps.state.changeFile(name, () => Object.fromEntries(keysOfFile(name).map((key) => [key, this.deps.memento.get(key)])));
       }
     });
     return first && names.size > 0;
@@ -67,24 +72,26 @@ export class StateCopy {
 
   /** Copies from now on: a moment after each write of this window, and when another window's state arrived. */
   start(): void {
-    this.deps.state.onDidWrite(() => this.copySoon());
+    this.deps.state.onDidWrite((name) => (keysOfFile(name).some(isCopied) ? this.copySoon() : undefined));
     this.looking = setInterval(() => void (this.moved() ? this.now() : undefined), LOOK_EVERY_MS);
     this.looking.unref?.();
-    this.copySoon();
   }
 
-  /** The last copy of a closing window, when one is due. */
-  async stop(): Promise<void> {
+  /** The last copy of a closing window, when one is due; one that is being made is waited for. */
+  stop(): Promise<void> {
     clearInterval(this.looking);
-    if (this.due !== undefined) {
-      await this.now();
-    }
+    return this.due === undefined ? this.passes : this.now();
   }
 
   /** Folds in what an older window wrote, then copies. A failure is told and tried again at the next change. */
-  async now(): Promise<void> {
+  now(): Promise<void> {
     clearTimeout(this.due);
     this.due = undefined;
+    this.passes = this.passes.then(() => this.pass());
+    return this.passes;
+  }
+
+  private async pass(): Promise<void> {
     this.noteSeen();
     try {
       await this.deps.writes.run(async () => {
@@ -118,12 +125,12 @@ export class StateCopy {
   /** Every key whose value in `globalState` was not copied there by a window of this version. */
   private async foldIn(): Promise<void> {
     const foreign = [...new Set([...this.keysThere(), ...Object.keys(this.copies())])].filter((key) => isCopied(key) && this.isForeign(key));
-    await this.foldAccounts(foreign);
     for (const key of foreign.filter((one) => one !== ACCOUNTS_KEY && accountOfTreeKey(one) === undefined)) {
       const unchanged = (this.copies()[key]?.at(-1) ?? NONE) === digestOf(this.deps.state.get(key));
       await this.deps.state.change(key, (now) => foldValue(key, now, this.deps.memento.get(key), unchanged));
     }
-    await this.remember(Object.fromEntries(foreign.map((key) => [key, digestOf(this.deps.memento.get(key))])));
+    await this.foldAccounts(foreign);
+    await this.remember(foreign, (key) => [this.deps.memento.get(key)]);
   }
 
   /** An account that is new there is added; one that was removed here stays removed; one that was removed there is no longer listed. */
@@ -153,8 +160,7 @@ export class StateCopy {
   private async copy(): Promise<void> {
     const keys = [...new Set([...this.deps.state.keys(), ...this.keysThere()])].filter((key) => isCopied(key));
     const behind = keys.filter((key) => digestOf(this.deps.state.get(key)) !== digestOf(this.deps.memento.get(key)));
-    await this.remember(Object.fromEntries(behind.map((key) => [key, digestOf(this.deps.memento.get(key))])));
-    await this.remember(Object.fromEntries(behind.map((key) => [key, digestOf(this.deps.state.get(key))])));
+    await this.remember(behind, (key) => [this.deps.memento.get(key), this.deps.state.get(key)]);
     const sent = behind.map((key) => this.deps.memento.update(key, this.deps.state.get(key)));
     await Promise.all([...sent, this.deps.memento.get(COPY_MADE_KEY) === undefined ? this.deps.memento.update(COPY_MADE_KEY, 1) : undefined]);
     this.noteSeen();
@@ -164,18 +170,36 @@ export class StateCopy {
     return this.deps.state.get<Copies>(COPIES_KEY, {});
   }
 
-  private async remember(digests: Readonly<Record<string, string>>): Promise<void> {
-    if (Object.keys(digests).length > 0) {
-      await this.deps.state.change<Copies>(COPIES_KEY, (now = {}) => ({
-        ...now,
-        ...Object.fromEntries(Object.entries(digests).map(([key, digest]) => [key, [...(now[key] ?? []).filter((one) => one !== digest), digest].slice(-REMEMBERED)])),
-      }));
+  private async remember(keys: readonly string[], valuesOf: (key: string) => readonly unknown[]): Promise<void> {
+    if (keys.length > 0) {
+      await this.deps.state.change<Copies>(COPIES_KEY, (now = {}) => ({ ...now, ...Object.fromEntries(keys.map((key) => [key, longer(now[key] ?? [], valuesOf(key).map(digestOf))])) }));
     }
   }
 }
 
+function longer(known: readonly string[], added: readonly string[]): readonly string[] {
+  const all = [...known.filter((one) => !added.includes(one)), ...added];
+  return [...all.slice(0, -REMEMBERED).filter((one) => one === NONE), ...all.slice(-REMEMBERED)];
+}
+
 const accountsOf = (value: unknown): readonly StoredAccount[] => (Array.isArray(value) ? value.filter(isStoredAccount) : []);
 
+/** Both stores hand out the same object until it changes, and a tree is large: its digest is made once. */
+const digests = new WeakMap<object, string>();
+
 function digestOf(value: unknown): string {
-  return value === undefined ? NONE : crypto.createHash('sha256').update(JSON.stringify(value)).digest('base64');
+  if (value === undefined) {
+    return NONE;
+  }
+  return typeof value === 'object' && value !== null ? remembered(value) : hashed(value);
+}
+
+function remembered(value: object): string {
+  const digest = digests.get(value) ?? hashed(value);
+  digests.set(value, digest);
+  return digest;
+}
+
+function hashed(value: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(value)).digest('base64');
 }

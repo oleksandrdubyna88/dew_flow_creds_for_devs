@@ -77,6 +77,11 @@ export class LeasedQueue {
     return (await this.inner.run(() => this.enter(() => this.holding(work, true)))) as T;
   }
 
+  /** Whether the caller runs inside a turn of this lease: what it reads may be what it writes back. */
+  inside(): boolean {
+    return this.siblings.getStore()?.open === true;
+  }
+
   /**
    * Run `work` with a FRESH queue for whatever it starts in turn.
    *

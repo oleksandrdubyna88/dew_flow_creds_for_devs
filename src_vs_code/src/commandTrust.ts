@@ -1,3 +1,4 @@
+import { TRUSTED_COMMANDS_KEY as KEY } from './sharedStateKeys';
 import { changeIn } from './stateStore';
 import * as crypto from 'node:crypto';
 import { trustSafe } from './trustMarker';
@@ -35,7 +36,6 @@ export interface TrustStore {
   update(key: string, value: string[]): Thenable<void>;
 }
 
-const KEY = 'credSshManager.trustedCommands';
 
 /**
  * What a person approves when they allow an entry's OWN line to run on this machine: the line, verbatim and first, and — when the
@@ -90,7 +90,10 @@ export function trustCommand(store: TrustStore, entityId: string, line: string):
  */
 export function trustCommands(store: TrustStore, lines: readonly TrustedLine[]): Thenable<void> {
   const prints = [...new Set(lines.map((entry) => commandFingerprint(entry.id, entry.line)))];
-  const added = (trusted: readonly string[]): string[] => prints.filter((print) => !trusted.includes(print));
+  const added = (trusted: readonly string[]): string[] => {
+    const known = new Set(trusted);
+    return prints.filter((print) => !known.has(print));
+  };
   return added(store.get(KEY) ?? []).length === 0 ? Promise.resolve() : changeIn<string[]>(store, KEY, (trusted = []) => [...trusted, ...added(trusted)]);
 }
 

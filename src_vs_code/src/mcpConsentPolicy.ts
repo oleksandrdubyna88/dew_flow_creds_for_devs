@@ -1,3 +1,4 @@
+import { FORGOTTEN_KEY, STAMPS_KEY } from './sharedStateKeys';
 import { changeIn } from './stateStore';
 import { McpAskPolicy } from './mcpAccess';
 import { SerialQueue } from './serialQueue';
@@ -41,7 +42,7 @@ export const ASK_WINDOW_MS = 12 * 60 * 60_000;
 export const MAX_STAMPS = 256;
 
 /** Where the record lives. Exported so a test reads it back rather than spelling it again. */
-export const STAMPS_KEY = 'credSshManager.mcpConsentStamps';
+export { STAMPS_KEY };
 
 /**
  * When Forget was last run on this machine — and the reason a second key exists.
@@ -54,7 +55,6 @@ export const STAMPS_KEY = 'credSshManager.mcpConsentStamps';
  *
  * <p>Written BEFORE the map is cleared, so a crash between the two leaves the stricter half.</p>
  */
-const FORGOTTEN_KEY = 'credSshManager.mcpConsentForgotten';
 
 /**
  * When a dialog was last answered for one entry, and what it covered.

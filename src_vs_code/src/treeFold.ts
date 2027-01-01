@@ -13,7 +13,7 @@ import { VersionVector, dominates, mergeVectors, normalizeTombstone } from './ve
  *
  * <p>A stale tree changes nothing: what it lacks is kept, and what it still holds is older than the entry or the deletion here.</p>
  */
-export function foldTree(here: AccountTree, old: AccountTree, device: string, next: (v: VersionVector | undefined) => VersionVector): AccountTree {
+export function foldTree(here: AccountTree, old: AccountTree, device: string, next: (v: VersionVector | undefined) => VersionVector): Omit<AccountTree, 'horizon'> {
   const known = changesOf(here);
   for (const [id, theirs] of [...changesOf(old)].filter(([one, change]) => isNews(change, known.get(one), device))) {
     known.set(id, numbered(theirs, next(mergeVectors(theirs.v, versionOf(known.get(id))))));
@@ -24,7 +24,6 @@ export function foldTree(here: AccountTree, old: AccountTree, device: string, ne
   return {
     nodes: nodes.map((node) => rooted(node, ids)),
     tombstones: Object.fromEntries(deleted.map(([id, { at, v }]) => [id, { deletedAt: at, v }])),
-    horizon: mergeVectors(here.horizon, old.horizon),
   };
 }
 
