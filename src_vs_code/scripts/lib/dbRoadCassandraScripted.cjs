@@ -26,22 +26,22 @@ const SET_KEYSPACE = 3;
 /** What one connection is answered: `[the kind of the answer, its body...]`. */
 function conversation(word) {
   let isIn = false;
-  return {
-    [OPTIONS]: () => [SUPPORTED, count(1), text('CQL_VERSION'), count(1), text('3.4.7')],
-    [STARTUP]: () => [AUTHENTICATE, text('org.apache.cassandra.auth.PasswordAuthenticator')],
-    [LOGIN](body) {
+  return new Map([
+    [OPTIONS, () => [SUPPORTED, count(1), text('CQL_VERSION'), count(1), text('3.4.7')]],
+    [STARTUP, () => [AUTHENTICATE, text('org.apache.cassandra.auth.PasswordAuthenticator')]],
+    [LOGIN, (body) => {
       const [, user, password] = body.toString('utf8', 4).split('\0');
       isIn = user === 'road' && password === word;
       console.log(`login of ${user}: ${isIn ? 'good' : 'refused'}`);
       return isIn ? [LOGGED_IN, int(-1)] : fault(0x0100, `Provided username ${user} and/or password are incorrect`);
-    },
-    [QUERY](body) {
+    }],
+    [QUERY, (body) => {
       if (!isIn) {
         return fault(0x000a, 'a statement before the login');
       }
       return body.toString('utf8', 4).startsWith('USE ') ? [RESULT, int(SET_KEYSPACE), text('rig')] : [RESULT, EVERY_TYPE.subarray(HEADER)];
-    },
-  };
+    }],
+  ]);
 }
 
 /** A greeting of TLS ends the connection at once, as at a real server without TLS. */
@@ -57,7 +57,8 @@ function serve(socket, word) {
     }
     while (held.length >= HEADER && held.length >= HEADER + held.readInt32BE(5)) {
       const end = HEADER + held.readInt32BE(5);
-      const [op, ...parts] = (answers[held[4]] ?? (() => fault(0x000a, 'not in the script')))(held.subarray(HEADER, end));
+      const answer = answers.get(held[4]);
+      const [op, ...parts] = typeof answer === 'function' ? answer(held.subarray(HEADER, end)) : fault(0x000a, 'not in the script');
       const body = Buffer.concat(parts);
       socket.write(Buffer.concat([Buffer.from([0x84, 0]), held.subarray(2, 4), Buffer.from([op]), int(body.length), body]));
       held = held.subarray(end);
