@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { AlwaysRun } from '../alwaysRun';
 import type { EntityFormOptions, EntityFormValues } from '../entityFormShape';
 import { isLockedSecret, readSecret, unlockSecret } from '../secretEnvelope';
 import type { StorageManager } from '../storageManager';
@@ -84,6 +85,7 @@ async function world(folder: { asks?: boolean; sibling?: boolean }, inputs: (str
   }) as [typeof import('../commands/treeMutationCommands')];
   (require('../envCollectionRef') as typeof import('../envCollectionRef')).setEnvCollection({ replace: () => undefined, delete: () => undefined } as never);
   mod.registerTreeMutationCommands({
+    alwaysRun: new AlwaysRun({ get: () => undefined, update: () => Promise.resolve() }),
     announceArrival: () => Promise.resolve(),
     log: { write: (): void => undefined },
     doorsFor: () => ({}),

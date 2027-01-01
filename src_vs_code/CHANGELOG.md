@@ -17,6 +17,9 @@ window where it was open, in the same order, without taking the keyboard.
 - Everything else that was open is offered in one notice with **Run These**: another command whose tab VS Code brought back, an entry
   set to *Runs over SSH*, and dependencies that need a question. An entry whose line changed or is not approved is only named there. The old
   empty tab is closed only when CredsForDevs can see that no command was started in it; otherwise it stays beside the new one.
+- **Always Run These** in that notice runs them and lets them start by themselves from then on. The whole command runs, so one that creates a
+  tmux session creates it again when it is gone. The choice is kept on this computer and holds for exactly that command; the entry's form
+  shows it as *Run again by itself after a restart of VS Code*. An entry set to *Runs over SSH* is still only offered.
 - A tab you closed stays closed. An entry in the Trash or in a folder named `skip` does not come back.
 - *Restore Terminals* in the settings turns it off. Terminals opened before this version are not remembered.
 

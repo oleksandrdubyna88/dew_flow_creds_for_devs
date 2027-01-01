@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { commandFingerprint, isCommandTrusted } from '../commandTrust';
+import { TrustedLine, commandFingerprint, isCommandTrusted } from '../commandTrust';
 import { DependencyRunRequest, dependencyRequest, quietChain, withSshSteps } from '../dependencyRunHost';
 import { describeError } from '../describeError';
 import { FolderPlan, FolderRow, LineRow, NotRunRow, accountRuns, approvalOf, goneBeforeTyping, lockedBeforeTyping, planFolderRun, reasonGroups, rowLabel } from '../folderRun';
@@ -19,7 +19,8 @@ import type { RunCommandsHost } from './runCommands';
  * Opening the terminals of entries again after a reload or a restart of VS Code (#470), with the folder run's launcher.
  *
  * <p>It runs once the vaults are open, whenever the extension starts. By itself it opens only an entry whose line does nothing but
- * re-attach to tmux and whose dependencies, if it runs them first, are all approved. What else was open is offered in one notice. A line
+ * re-attach to tmux, or one the person chose with *Always Run These* (`alwaysRun.ts`), and only when its dependencies, if it runs them
+ * first, are all approved. What else was open is offered in one notice. A line
  * that changed, or that is not approved on this computer, is named and not run.</p>
  *
  * <p>Judged from the vault as it is now, and once more when *Run These* is pressed. An entry leaves the list of what is still to open
@@ -34,6 +35,8 @@ export function registerRestore(host: RunCommandsHost): void {
 }
 
 export const RUN_THESE = 'Run These';
+/** Runs them, and from now on they run by themselves. */
+export const ALWAYS_RUN_THESE = 'Always Run These';
 
 const GROUP_NAME = 'Terminals that were open';
 /** VS Code brings its own tabs back in the background: what has none by then had none. */
@@ -97,12 +100,26 @@ class Restore {
     if (this.host.vaultKeys.isLocked()) {
       return;
     }
-    const alone = this.judged(this.pending().filter((record) => record.transient)).filter(({ verdict }) => verdict.kind === 'alone');
-    await this.launch(alone.map(({ record }) => record), { closing: false, background: true, pids: new Map(), wanted: false, oldTabs: new Map() });
+    await this.launchAlone(this.judged(this.pending().filter((record) => record.transient)));
     const pids = await this.tabsAreBack();
+    await this.launchInTabs(pids);
     if (!this.stopped()) {
       void this.offer(this.judged(this.pending(), { pids })).catch((error: unknown) => this.host.log.warn('terminals', `the open terminals were not offered: ${describeError(error)}`));
     }
+  }
+
+  /** Those the person chose after their terminal was made: VS Code brought it back as an empty tab, and that one is closed. */
+  private async launchInTabs(pids: Pids): Promise<void> {
+    if (!this.stopped()) {
+      const judged = this.judged(this.pending().filter((record) => !record.transient), { pids });
+      await this.launchAlone(judged, { pids, oldTabs: oldTabsOf(judged.filter(isRunnable)) });
+    }
+  }
+
+  /** Those that need nobody, without taking the keyboard. */
+  private launchAlone(judged: readonly Judged[], tabs?: Pick<How, 'pids' | 'oldTabs'>): Promise<void> {
+    const alone = judged.filter(({ verdict }) => verdict.kind === 'alone').map(({ record }) => record);
+    return this.launch(alone, { closing: tabs !== undefined, background: true, wanted: false, ...(tabs ?? { pids: new Map(), oldTabs: new Map() }) });
   }
 
   /** Locked, or locked and open again meanwhile: then the next pass goes on with what is left. */
@@ -188,12 +205,13 @@ class Restore {
     if (refused.length + asked.length === 0) {
       return;
     }
-    const oldTabs = new Map(asked.flatMap(({ record, verdict: { live } }) => (isRevivedAlone(live) ? [[keyOf(record), live[0]] as const] : [])));
+    const oldTabs = oldTabsOf(asked);
+    const own = asked.map(({ verdict }) => verdict.row).filter((row) => row.remote === undefined).map(approvalOf);
     const records = asked.map(({ record }) => record);
     records.forEach((record) => this.offered.add(keyOf(record)));
-    const choice = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...(asked.length > 0 ? [RUN_THESE] : []));
-    if (choice === RUN_THESE) {
-      await this.inTurn(() => this.runThese(records, oldTabs).finally(() => this.release(records)));
+    const choice = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...buttonsOf(asked.length, own.length));
+    if (choice !== undefined) {
+      await this.inTurn(() => this.chosen(choice === ALWAYS_RUN_THESE ? own : [], records, oldTabs).finally(() => this.release(records)));
     } else {
       this.unopened(records).forEach((record) => this.host.openTerminals.forget(record));
       this.release(records);
@@ -202,6 +220,13 @@ class Restore {
 
   private release(records: readonly OpenRecord[]): void {
     records.forEach((record) => this.offered.delete(keyOf(record)));
+  }
+
+  private async chosen(always: readonly TrustedLine[], records: readonly OpenRecord[], oldTabs: How['oldTabs']): Promise<void> {
+    if (always.length > 0) {
+      await Promise.resolve(this.host.alwaysRun.remember(always)).catch((error: unknown) => this.host.log.warn('terminals', `the choice to always run them was not saved: ${describeError(error)}`));
+    }
+    await this.runThese(records, oldTabs);
   }
 
   private async runThese(records: readonly OpenRecord[], oldTabs: How['oldTabs']): Promise<void> {
@@ -215,6 +240,9 @@ class Restore {
 }
 
 const idsIn = (account: string, entries: Iterable<EntryOf>): readonly string[] => [...entries].filter((one) => one.account === account).map((one) => one.entry);
+
+/** An entry that runs over SSH is only ever offered (the owner's rule), so *Always* is there when another one is. */
+const buttonsOf = (asked: number, own: number): readonly string[] => [...(asked > 0 ? [RUN_THESE] : []), ...(own > 0 ? [ALWAYS_RUN_THESE] : [])];
 
 /** What a verdict means for the window's record, whoever asked. */
 function settle(host: RunCommandsHost, record: OpenRecord, verdict: Verdict): void {
@@ -297,9 +325,10 @@ function changedReason(host: RunCommandsHost, record: OpenRecord, row: LineRow):
   return isCommandTrusted(host.context.globalState, row.id, line) ? undefined : 'its command is not approved on this computer';
 }
 
-/** The owner's rules: only a re-attach, not over SSH, and only a chain that asks nothing. */
+/** The owner's rules: a re-attach or an entry they chose, not over SSH, and only a chain that asks nothing. */
 function runsAlone(host: RunCommandsHost, record: OpenRecord, row: LineRow, { ran }: Asked): boolean {
-  const isOurs = [record.transient, row.kind === 'run', row.remote === undefined, isReattachLine(row.line)].every(Boolean);
+  const attaches = [record.transient, row.kind === 'run', isReattachLine(row.line)].every(Boolean);
+  const isOurs = row.remote === undefined && (attaches || host.alwaysRun.has(approvalOf(row)));
   return isOurs && quietChain(chainOf(host, record, row, ran)) !== undefined;
 }
 
@@ -312,6 +341,10 @@ function chainOf(host: RunCommandsHost, { account }: OpenRecord, row: LineRow, r
 const isRevived = (terminal: vscode.Terminal): boolean => (terminal.creationOptions as vscode.TerminalOptions).name === undefined;
 
 const isRevivedAlone = (live: readonly vscode.Terminal[]): boolean => live.length === 1 && isRevived(live[0]);
+
+/** The empty tab of each entry, by the record's key: its only live terminal, and one that VS Code brought back. */
+const oldTabsOf = (entries: readonly Runnable[]): How['oldTabs'] =>
+  new Map(entries.flatMap(({ record, verdict: { live } }) => (isRevivedAlone(live) ? [[keyOf(record), live[0]] as const] : [])));
 
 type Rows = Pick<FolderPlan, 'rows'> & Pick<Chosen, 'snapshot' | 'beside'>;
 

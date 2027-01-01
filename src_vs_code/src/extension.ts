@@ -4,6 +4,7 @@
    days. Remove this header as the LAST step of A1, when the file is a thin composition. */
 import { registerEntityCommands } from './commands/entityCommands';
 import { registerTreeMutationCommands } from './commands/treeMutationCommands';
+import { AlwaysRun } from './alwaysRun';
 import { registerExportCommand } from './commands/exportCommand';
 import { registerRunCommands } from './commands/runCommands';
 import { registerRecoveryCommands } from './commands/recoveryCommands';
@@ -898,7 +899,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   registerEntityCommands({ doorsAt, log, mutated, register, storage, storageDir, vaultKeys, trust: context.globalState, sshRoad: sshRoadOf(sshDeps) });
-  registerTreeMutationCommands({ announceArrival, doorsFor, log, mutated, policyOf: corpPolicyOf, register, storage, transports, vaultKeys });
+  registerTreeMutationCommands({ alwaysRun: new AlwaysRun(context.globalState), announceArrival, doorsFor, log, mutated, policyOf: corpPolicyOf, register, storage, transports, vaultKeys });
   registerExportCommand({ corpPolicyOf, log, register, storage, vaultKeys });
 
   registerShareCommands({ register, shareInbox, sharing, storage });

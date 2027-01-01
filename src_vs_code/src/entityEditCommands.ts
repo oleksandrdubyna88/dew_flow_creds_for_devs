@@ -39,6 +39,7 @@ import { admitEntry } from './pinPrompt';
 import { firstPinFor } from './pinOnCreate';
 import { parseSecondValues } from './secondValues';
 import { describeError } from './describeError';
+import type { AlwaysRun } from './alwaysRun';
 
 export type DoorsFor = (accountId: string, node: TreeNode) => Partial<Pick<EntityFormOptions, 'agentDoors' | 'entityTarget'>>;
 
@@ -59,6 +60,7 @@ export async function editNode(
   storage: StorageManager,
   onMutated: () => void,
   doorsFor: DoorsFor = () => ({}),
+  alwaysRun?: AlwaysRun,
 ): Promise<void> {
   if (node.type === 'folder') {
     await editFolder(accountId, node, storage, onMutated);
@@ -67,7 +69,7 @@ export async function editNode(
   if (node.details === undefined) {
     return;
   }
-  await editEntry({ accountId, node, details: node.details, storage, onMutated, doorsFor });
+  await editEntry({ accountId, node, details: node.details, storage, onMutated, doorsFor, alwaysRun });
 }
 
 /** What every step of an entry edit is handed. */
@@ -78,6 +80,8 @@ interface EditContext {
   readonly storage: StorageManager;
   readonly onMutated: () => void;
   readonly doorsFor: DoorsFor;
+  /** Absent: the form has no *Run again by itself* box. */
+  readonly alwaysRun: AlwaysRun | undefined;
 }
 
 /** The gate that admitted the entry, and what was opened behind it. */
@@ -199,6 +203,7 @@ async function editFormOptions(ctx: EditContext, door: Door, storedPayment: Paym
     launcherCandidates: collectLauncherCandidates(storage, accountId, node.id),
     sshCandidates: collectSshCandidates(storage, accountId, node.id),
     hostOs: newEntryOs(vscode.env.remoteName, process.platform),
+    alwaysRun: alwaysBox(ctx),
     hasStoredHostKey: storedHostKey !== undefined,
     hostKeyFingerprint: storedHostKey === undefined ? undefined : hostKeyFingerprint(storedHostKey),
     // What this entry would inherit if it answered no cadence of its own (#95) — the same helper
@@ -209,6 +214,8 @@ async function editFormOptions(ctx: EditContext, door: Door, storedPayment: Paym
     ...ctx.doorsFor(accountId, node),
   };
 }
+
+const alwaysBox = ({ alwaysRun, details }: EditContext): boolean | undefined => alwaysRun?.isTicked(details);
 
 /**
  * The form's LAST gate for a protected entry: the PIN, re-checked at Save (`pinForSave`). A decline
@@ -342,6 +349,7 @@ async function sweepIfSealed(ctx: EditContext, sealing: Sealing): Promise<void> 
  */
 async function afterSave(ctx: EditContext, result: EntityFormValues, written: EntityMetadata): Promise<void> {
   void warnIfTrackedCopy(result.details);
+  await ctx.alwaysRun?.tick(written, result.alwaysRun);
   await applyDependencyColors(ctx.storage, ctx.accountId, result.dependsOnColors);
   showEnvNotice(
     await applyEnvBindings(envCollection(), ctx.storage, ctx.accountId, written, ctx.details.envBindings, heldEnvValues(result)),

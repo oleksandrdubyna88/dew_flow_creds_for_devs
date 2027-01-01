@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { TestContext, test } from 'node:test';
+import { AlwaysRun } from '../alwaysRun';
 import { accountRuns } from '../folderRun';
 import type { EntityMetadata } from '../types';
 import { WindowMemory, windowMemory } from './arrowWorld';
@@ -145,7 +146,7 @@ test('another kind of line and an entry that runs over SSH are only offered; Run
   const w = (box.w = await restarted(pc, entries, { ...o, revived: [T('c')] }));
   await pass(5_000);
   assert.deepEqual(typed(w), []);
-  assert.deepEqual(w.held.map((dialog) => [dialog.text, dialog.buttons]), [['Not started by itself: claude sessions / c, claude sessions / far.', ['Run These']]]);
+  assert.deepEqual(w.held.map((dialog) => [dialog.text, dialog.buttons]), [['Not started by itself: claude sessions / c, claude sessions / far.', ['Run These', 'Always Run These']]]);
   w.held[0].answer('Run These');
   await settled();
 
@@ -153,6 +154,64 @@ test('another kind of line and an entry that runs over SSH are only offered; Run
   assert.deepEqual(named(w, 'c')[1].sent, ['watch-c']);
   assert.equal(named(w, 'far').length, 1);
   assert.match(named(w, 'far')[0].sent[0], /^ssh /);
+});
+
+test('Always Run These runs them now and by themselves after the next restart, until the line changes', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = [plain('c'), plain('d')];
+  shutDown(await opened(pc, entries, ['c', 'd']));
+
+  const asked = await restarted(pc, entries, { revived: [T('c'), T('d')] });
+  await pass(5_000);
+  asked.held[0].answer('Always Run These');
+  await settled();
+  assert.deepEqual(typed(asked), ['watch-c', 'watch-d']);
+  shutDown(asked);
+
+  const next = await restarted(pc, entries);
+  assert.deepEqual([typed(next), next.infos], [['watch-c', 'watch-d'], []]);
+  assert.deepEqual(next.terminals.map((x) => [x.transient, x.shown]), [[true, 0], [true, 0]], 'VS Code brings no empty tab back, and the keyboard stays');
+  shutDown(next);
+
+  const changed = await restarted(pc, [plain('c', { command: 'other' }), plain('d')]);
+  assert.deepEqual([typed(changed), changed.infos], [['watch-d'], ['Not opened again: claude sessions / c — its command changed since it was opened.']]);
+});
+
+test('an entry ticked in its form while its terminal was open runs by itself, in place of its empty tab', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = [plain('c'), plain('used')];
+  shutDown(await opened(pc, entries, ['c', 'used']));
+  const always = new AlwaysRun(pc.store);
+  await always.tick(entries[0], true);
+  await always.tick(entries[1], true);
+
+  const w = folderWorld(entries, { ...pc, holdDialogs: OFFER, revived: [T('c'), T('used')] });
+  w.shell.start(w.live[T('used')]);
+  await settled();
+  await pass(5_000);
+  assert.deepEqual([typed(w), w.held.length], [['watch-c', 'watch-used'], 0]);
+  assert.deepEqual([named(w, 'c')[0].disposed, named(w, 'used')[0].disposed], [1, 0], 'a tab in use stays');
+
+  await always.tick(entries[0], false);
+  assert.deepEqual([always.isTicked(entries[0]), always.isTicked(entries[1])], [false, true]);
+});
+
+test('an entry that runs over SSH is offered with no Always, and a ticked box does not change that', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const box: { w?: FolderWorld } = {};
+  const o = { more: [sshNode('s1')], sshRoad: fakeRoad(undefined, (id) => box.w?.nodes.find((n) => n.id === id), []) };
+  const entries = [session('far', { sshEntityId: 's1' })];
+  box.w = folderWorld(entries, { ...pc, ...o });
+  await box.w.arrow('far');
+  shutDown(box.w);
+  await new AlwaysRun(pc.store).tick(entries[0], true);
+
+  const w = (box.w = await restarted(pc, entries, { ...o, revived: [T('far')] }));
+  await pass(5_000);
+  assert.deepEqual([typed(w), w.held.map((dialog) => dialog.buttons)], [[], [['Run These']]]);
 });
 
 test('Run These judges the lines again, and nothing runs when the vaults were locked meanwhile; closing the notice forgets them', async (t) => {

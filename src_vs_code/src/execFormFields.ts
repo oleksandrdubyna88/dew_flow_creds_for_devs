@@ -88,6 +88,17 @@ export function sshLinkField(d: EntityMetadata | undefined, candidates: readonly
   return entityPicker(text, d?.sshEntityId ?? '', candidates.map((c) => ({ id: c.id, label: c.name })));
 }
 
+/** Nothing where the form was given no state: an entry made for somebody else stays on no list of this computer. */
+export function alwaysRunField(ticked: boolean | undefined): string {
+  return ticked === undefined
+    ? ''
+    : `<div class="check">
+        <input id="alwaysRun" type="checkbox" ${ticked ? 'checked' : ''}>
+        <label for="alwaysRun">Run again by itself after a restart of VS Code</label>
+      </div>
+      <p class="hint">When the terminal of this entry was open. The whole command runs, so a command that creates something creates it again. A command that only attaches to tmux comes back without this. Kept on this computer, for exactly this command; not used while the entry runs over SSH.</p>`;
+}
+
 /** Inside the Depends-on body, so it is shown exactly while a dependency can be chosen. */
 export function runDependenciesField(d: EntityMetadata | undefined): string {
   return `<div class="check">

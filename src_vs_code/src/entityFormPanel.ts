@@ -734,6 +734,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
     newTotp: totpParsed?.uri,
     clearTotp,
     clearHostKey: bool(data, 'clearHostKey'),
+    alwaysRun: options.alwaysRun === undefined ? undefined : isTerminal && bool(data, 'alwaysRun'),
     // Only the rows whose colour is one this build knows. A row posting an unrecognised key
     // still creates the RELATIONSHIP above — it just does not restamp the target's colour,
     // which is the safe half to drop.

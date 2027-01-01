@@ -30,9 +30,9 @@ export function restoreTerminalsOn(): boolean {
   return vscode.workspace.getConfiguration('credSshManager').get<boolean>('restoreTerminals', true);
 }
 
-/** Whether a terminal made for this line is opened again by us, and so must not be brought back empty by VS Code. */
-export function comesBack(line: string): boolean {
-  return isReattachLine(line) && restoreTerminalsOn();
+/** Whether a terminal made for this line is opened again by us, and so must not be brought back empty by VS Code. `always`: the person chose so. */
+export function comesBack(line: string, always: boolean): boolean {
+  return (always || isReattachLine(line)) && restoreTerminalsOn();
 }
 
 export type EntryOf = Pick<OpenRecord, 'account' | 'entry'>;
