@@ -45,7 +45,7 @@ export function wireAgentView(deps: AgentViewDeps): { readonly view: AgentView; 
     now: () => Date.now(),
   };
   view.watch.start();
-  return { view, disposables: [{ dispose: () => void view.close() }, ...agentKeyCommands(deps, view)] };
+  return { view, disposables: [{ dispose: () => view.close() }, ...agentKeyCommands(deps, view)] };
 }
 
 /** One action: does it, and answers what the person is told. */
