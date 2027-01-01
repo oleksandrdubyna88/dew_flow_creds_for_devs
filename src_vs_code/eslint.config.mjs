@@ -20,6 +20,7 @@ const DESCRIBE_ERROR = {
 // Module boundaries that used to be source-reading unit tests (test triage, 2026-12-29). Each is one file's rule.
 const VSCODE = { name: 'vscode', message: 'This module is kept free of vscode so it stays pure and unit-testable.' };
 const BOUNDARIES = [
+  { files: ['src/sharedStateWiring.ts'], rules: { 'no-restricted-syntax': ['error', DESCRIBE_ERROR] } },
   {
     files: ['src/archiveExtract.ts'],
     rules: {
@@ -57,6 +58,13 @@ const BOUNDARIES = [
   },
 ];
 
+// `globalState` is one value of which every window holds a copy: a write of a late window puts back what another one changed (#582).
+// `activate` gets the real context as `real`; what it hands on has the shared state in that place.
+const REAL_GLOBAL_STATE = {
+  selector: "MemberExpression[object.name='real'][property.name='globalState']",
+  message: 'Only sharedStateWiring.ts touches the real globalState. Use the globalState of the context that openStorage() returns.',
+};
+
 export default [
   // Fixtures MEANT not to compile — typedFixtures.test.ts compiles them, one program each.
   { ignores: ['src/test/fixtures/typed/**'] },
@@ -84,7 +92,7 @@ export default [
       // the sweep that created it had already missed two call sites by the time it landed.
       // Only the MESSAGE form. `x instanceof Error ? x : new Error(String(x))` normalizes
       // an unknown into an Error object, which is a different job and stays allowed.
-      'no-restricted-syntax': ['error', DESCRIBE_ERROR],
+      'no-restricted-syntax': ['error', DESCRIBE_ERROR, REAL_GLOBAL_STATE],
     },
   },
   ...BOUNDARIES,

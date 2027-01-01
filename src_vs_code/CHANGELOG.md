@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a save in one VS Code window is never undone by another window (#582)
+
+With two windows open, a save in one could be lost when the other window wrote anything in the next half second, even the opening of a
+folder. VS Code keeps the whole local state of an extension as one value, and a window that has not heard of a change puts its old copy back.
+The state that all windows share is now in files of the extension's own storage folder, where a window changes only what it means to change
+and sees the work of another window at once.
+
+- **Reload every VS Code window after the update.** A window with the older version still saves the old way. Its saves are taken over, and
+  its old state undoes nothing in the new windows, but a save made in it can still be lost. One message reminds you at the first start.
+- Nothing is lost by a downgrade or a reinstall: a copy stays where the older versions read it, made a few seconds after a change and when
+  the window closes. What you allowed on this computer (trusted commands, *Always Run These*, agent approvals) is not restored from that
+  copy after a reinstall; you are asked again.
+- When a file cannot be read, its last copy is used and a message says that the latest changes may be missing.
+- Two windows that edit at the same moment no longer give their edits the same version number.
+- Not in this version yet: a password changed in one window can still be read as the old one in another for about half a second.
+
 ### Added — the SSH agents of every VS Code window, in one section of the tree (#468)
 
 Each VS Code window runs its own SSH agent, and until now a window showed only its own. The new section **SSH Agents**, below *Bridges*, has

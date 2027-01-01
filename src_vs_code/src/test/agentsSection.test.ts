@@ -117,7 +117,7 @@ test('the section: one row for each window with what is known of it, its keys in
   assert.equal(clockAt(Date.UTC(2026, 10, 1, 5, 15), Date.UTC(2026, 10, 1, 7, 30), newYork), '01:15', 'on the clock of that moment');
 
   const saved = new Map<string, unknown>();
-  const store = { get: <T>(key: string, fallback: T): T => (saved.get(key) as T) ?? fallback, update: async (key: string, value: unknown) => void saved.set(key, value) };
+  const store = { get: <T>(key: string, fallback?: T): T => (saved.get(key) ?? fallback) as T, update: async (key: string, value: unknown) => void saved.set(key, value) };
   const [root] = tree.getChildren().filter((one) => one.kind === 'agentsRoot');
   const [first, second] = tree.getChildren(root);
   const before = new ExpansionMemory(store);

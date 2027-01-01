@@ -1,3 +1,4 @@
+import { changeIn } from './stateStore';
 import { TreeElement } from './types';
 
 /**
@@ -21,7 +22,7 @@ import { TreeElement } from './types';
 
 /** What a store must offer — `context.globalState` satisfies it, and so does a fake. */
 export interface ExpansionStore {
-  get<T>(key: string, fallback: T): T;
+  get<T>(key: string, fallback?: T): T;
   update(key: string, value: unknown): Thenable<void> | Promise<void>;
 }
 
@@ -132,14 +133,12 @@ export class ExpansionMemory {
       return;
     }
     this.state = { ...this.state, [key]: open };
-    await this.persist();
+    // Only this row is changed in the store: what another window opened meanwhile stays. This window keeps its own view.
+    await changeIn<Record<string, boolean>>(this.store, EXPANSION_KEY, (rows) => pruned({ ...rows, [key]: open }));
   }
+}
 
-  private async persist(): Promise<void> {
-    const entries = Object.entries(this.state);
-    // Insertion order is the order these were touched, so the oldest go first.
-    const kept = entries.length > MAX_REMEMBERED ? entries.slice(-MAX_REMEMBERED) : entries;
-    this.state = Object.fromEntries(kept);
-    await this.store.update(EXPANSION_KEY, this.state);
-  }
+/** Insertion order is the order these were touched, so the oldest go first. */
+function pruned(rows: Record<string, boolean>): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(rows).slice(-MAX_REMEMBERED));
 }

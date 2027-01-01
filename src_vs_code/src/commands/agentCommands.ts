@@ -67,7 +67,7 @@ export interface AgentCommandsHost {
   readonly offerInstall: (product: CredsProduct) => Promise<void>;
   readonly provider: CredTreeDataProvider;
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
-  readonly setAliasMap: (next: AliasMap) => Thenable<void>;
+  readonly changeAliases: (of: (now: AliasMap) => AliasMap) => Promise<void>;
   readonly sshAgent: SshAgentManager;
   readonly state: ConsentStampStore;
   /** The WSL relays this window runs, so Connect can tell which machine its terminal is on. */
@@ -97,7 +97,7 @@ export interface AgentCommandsApi {
 }
 
 export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi {
-  const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, setAliasMap, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
+  const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, changeAliases, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
 
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
   const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, standingOf: host.standingOf, log: (message) => log.info('bridge', message) };
@@ -487,7 +487,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
         title: `"${node.name}" is available to the CLI as "${existing}"`,
       });
       if (answer?.startsWith('Remove') === true) {
-        await setAliasMap(withoutAlias(aliasMap(), existing));
+        await changeAliases((now) => withoutAlias(now, existing));
         void vscode.window.showInformationMessage(`"${existing}" is no longer available to the CLI.`);
       }
       return;
@@ -506,7 +506,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
       return;
     }
 
-    await setAliasMap(withAlias(aliasMap(), name.trim(), { accountId, entityId: node.id, kind: resolveKind(details) }));
+    await changeAliases((now) => withAlias(now, name.trim(), { accountId, entityId: node.id, kind: resolveKind(details) }));
     void vscode.window.showInformationMessage(`"${node.name}" is now available in the terminal${cliAliasNote(details)} as: ${cliCommandFor(details, name.trim())}`);
   });
 

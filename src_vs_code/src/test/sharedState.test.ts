@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as nodePath from 'node:path';
+import { after, test } from 'node:test';
+import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
+import { PinStore, pinSenderKey, pinnedKey } from '../senderPinning';
+import type { WindowStorage } from '../sharedStateWiring';
+import { stateFilePath } from '../stateFile';
+import type { StorageManager } from '../storageManager';
+import type { StoredAccount, TreeNode } from '../types';
+import { LateGlobalState, LateWindow } from './lateGlobalState';
+import { sharedSecrets, storageManagerOver } from './twoWindowsWorld';
+import { loadWithVscode } from './vscodeStub';
+
+/**
+ * What one VS Code window saved stays saved, whatever another one does before it has heard of it (#582). The real storage, its real files and
+ * its real lease, over a `globalState` that is as late as the measured one.
+ */
+const scope = cleanupScope();
+after(() => scope.close());
+
+const ACCOUNT: StoredAccount = { accountId: 'acc-1', email: 'a@example.com', provider: 'microsoft' };
+const ROWS = 'credSshManager.expandedRows';
+const ALIASES = 'credSshManager.cliAliases';
+const TRUSTED = 'credSshManager.trustedCommands';
+
+interface Window {
+  readonly storage: StorageManager;
+  readonly state: PinStore & { get<T>(key: string): T | undefined; update(key: string, value: unknown): PromiseLike<void> };
+  readonly late: LateWindow;
+  /** The window closes; what an older window wrote is taken over and the copy is made, when one of them is due. */
+  close(): Promise<void>;
+}
+
+/** One computer: a profile's `globalState`, its keychain and the extension's folder. */
+class Computer {
+  readonly told: string[] = [];
+  readonly folder = ownedDir(scope, 'shared-state');
+  private readonly globalState = new LateGlobalState();
+  private readonly secrets = sharedSecrets().api;
+
+  async open(): Promise<Window> {
+    const late = this.globalState.open();
+    const say = (text: string): Promise<undefined> => Promise.resolve(void this.told.push(text));
+    const { openStorage, closeStorage } = loadWithVscode<typeof import('../sharedStateWiring')>('../sharedStateWiring', {
+      EventEmitter: class {
+        event = (): void => {};
+        fire(): void {}
+      },
+      window: { showInformationMessage: say, showWarningMessage: say, setStatusBarMessage: () => ({ dispose: (): void => undefined }) },
+      workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+    });
+    const { storage, context }: WindowStorage = await openStorage({ globalState: late, secrets: this.secrets, globalStorageUri: { fsPath: this.folder } } as never);
+    return { storage, state: context.globalState, late, close: closeStorage };
+  }
+
+  /** A window of a version from before the files. */
+  async openOlder(): Promise<Window> {
+    const late = this.globalState.open();
+    const storage = storageManagerOver<StorageManager>(late, this.secrets, this.folder);
+    await storage.init();
+    return { storage, state: late, late, close: () => Promise.resolve() };
+  }
+
+  /** What VS Code does at an uninstall: the folder goes, `globalState` stays. */
+  uninstall(): void {
+    fs.rmSync(this.folder, { recursive: true });
+    fs.mkdirSync(this.folder);
+  }
+
+  damage(key: string): void {
+    const file = stateFilePath(nodePath.join(this.folder, 'state'), key);
+    assert.ok(fs.existsSync(file));
+    fs.writeFileSync(file, '{"v":1,');
+  }
+}
+
+const entry = (id: string, name = id): TreeNode => ({ id, name, type: 'entity', parentId: null, details: { id, name, isSshEnabled: false } });
+const names = ({ storage }: Window): string[] => storage.getNodes(ACCOUNT.accountId).map((node) => node.name).sort();
+const add = ({ storage }: Window, id: string): Promise<void> => storage.addNode(ACCOUNT.accountId, entry(id));
+const rename = ({ storage }: Window, id: string, name: string): Promise<void> => storage.updateNodeFields(ACCOUNT.accountId, id, { name });
+const remove = ({ storage }: Window, id: string): Promise<unknown> => storage.deleteNodeRecursive(ACCOUNT.accountId, id);
+/** The clock moves on, so that the later of two edits is the later one. */
+const later = (): Promise<void> => new Promise((done) => setTimeout(done, 5));
+
+async function signedIn(window: Window, ...ids: string[]): Promise<Window> {
+  await window.storage.upsertAccount(ACCOUNT);
+  for (const id of ids) {
+    await add(window, id);
+  }
+  return window;
+}
+
+test('a save stays when another window writes before it has heard of it, and two edits never share a version number', async () => {
+  const computer = new Computer();
+  const a = await signedIn(await computer.open(), 'first');
+  const b = await computer.open();
+
+  await add(a, 'second');
+  await a.state.update(TRUSTED, ['print']);
+  await b.state.update(ROWS, { row: true });
+  assert.deepEqual([names(a), names(b)], [['first', 'second'], ['first', 'second']]);
+  assert.deepEqual(b.state.get(TRUSTED), ['print']);
+
+  await Promise.all([rename(a, 'first', 'by a'), rename(b, 'second', 'by b'), a.state.update(TRUSTED, [])]);
+  assert.deepEqual([names(a), names(b)], [['by a', 'by b'], ['by a', 'by b']]);
+  assert.deepEqual(b.state.get(TRUSTED), [], 'what was taken back does not return');
+  const numbers = a.storage.getNodes(ACCOUNT.accountId).flatMap((node) => Object.values(node.v ?? {}));
+  assert.equal(new Set(numbers).size, 2, `the numbers are ${numbers.join(', ')}`);
+
+  for (const [window, sender] of [[a, 'x'], [b, 'y'], [a, 'z']] as const) {
+    await pinSenderKey(window.state, ACCOUNT.accountId, sender, 'key');
+  }
+  assert.equal(pinnedKey(a.state, ACCOUNT.accountId, 'y'), 'key', 'two windows that change one list keep what each added');
+  await Promise.all([a.close(), b.close()]);
+});
+
+test('after a reinstall and after a downgrade every save is there, a deleted entry stays deleted, and nothing is allowed that was not', async () => {
+  const computer = new Computer();
+  const a = await signedIn(await computer.open(), 'kept', 'deleted');
+  const b = await computer.open();
+  await a.state.update(TRUSTED, ['print']);
+  await add(b, 'by b');
+  await b.close();
+  await remove(a, 'deleted');
+  await a.close(); // it never heard of the copy that b made
+
+  const older = await computer.openOlder();
+  assert.deepEqual(names(older), ['by b', 'kept']);
+
+  computer.uninstall();
+  const again = await computer.open();
+  assert.deepEqual(names(again), ['by b', 'kept']);
+  assert.equal(again.state.get(TRUSTED), undefined, 'the person is asked again');
+  await again.close();
+});
+
+test('beside an older window: its saves are taken over, and the old state it puts back changes nothing', async () => {
+  const computer = new Computer();
+  const older = await signedIn(await computer.openOlder(), 'one', 'two', 'three');
+  await older.state.update(TRUSTED, ['x', 'y']);
+  await older.state.update(ALIASES, { old: 1 });
+
+  const a = await computer.open();
+  assert.deepEqual(names(a), ['one', 'three', 'two']);
+  assert.deepEqual(a.state.get(TRUSTED), ['x', 'y'], 'an update keeps what was allowed');
+  assert.match(computer.told.join(), /Reload your other VS Code windows/);
+
+  // Neither has heard of the other: each numbers its edits by itself, and the higher number is not the later edit.
+  await rename(a, 'one', 'one by the new');
+  await rename(a, 'three', 'an edit before the last one');
+  await remove(a, 'two');
+  await a.state.update(TRUSTED, ['x', 'y', 'z']);
+  await later();
+  await rename(older, 'three', 'three by the old');
+  await add(older, 'added by the old');
+  await older.state.update(TRUSTED, ['x']);
+  await older.state.update(ALIASES, { old: 2 });
+  a.late.hear();
+  await a.close();
+
+  const b = await computer.open();
+  assert.deepEqual(names(b), ['added by the old', 'one by the new', 'three by the old']);
+  assert.deepEqual(b.state.get(TRUSTED), ['x'], 'only what both allow');
+  assert.deepEqual(b.state.get(ALIASES), { old: 2 });
+
+  // The older window still holds the state from before: any write of it puts all of that back.
+  await older.state.update(ROWS, { row: true });
+  const c = await computer.open();
+  assert.deepEqual(names(c), ['added by the old', 'one by the new', 'three by the old']);
+  await Promise.all([b.close(), c.close()]);
+  assert.deepEqual(names(await computer.openOlder()), ['added by the old', 'one by the new', 'three by the old'], 'and the copy is right again');
+});
+
+test('an older window that never heard of an account or a setting does not delete it', async () => {
+  const computer = new Computer();
+  const older = await computer.openOlder();
+  const a = await signedIn(await computer.open(), 'one');
+  await a.state.update(ALIASES, { mine: 1 });
+  await a.close();
+
+  await older.state.update(ROWS, { row: true });
+  const b = await computer.open();
+  assert.deepEqual(b.storage.getAccounts(), [ACCOUNT]);
+  assert.deepEqual(names(b), ['one']);
+  assert.deepEqual(b.state.get(ALIASES), { mine: 1 });
+  await b.close();
+});
+
+test('a damaged file is not "empty": its last copy is used and said, and what was allowed is asked again', async () => {
+  const computer = new Computer();
+  const a = await signedIn(await computer.open(), 'one');
+  await a.state.update(TRUSTED, ['print']);
+  await a.close();
+  computer.damage(`tree.${ACCOUNT.accountId}`);
+  computer.damage(TRUSTED);
+
+  const b = await computer.open();
+  assert.deepEqual(names(b), ['one']);
+  assert.equal(b.state.get(TRUSTED), undefined);
+  assert.match(computer.told.join(), /latest changes may be missing/);
+  await add(b, 'two');
+  assert.deepEqual(names(await computer.open()), ['one', 'two'], 'and the next save repairs it');
+  await b.close();
+});

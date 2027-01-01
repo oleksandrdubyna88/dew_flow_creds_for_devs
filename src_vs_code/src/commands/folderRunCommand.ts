@@ -271,12 +271,11 @@ function readPicks(host: RunCommandsHost): Picks {
 
 /** One memory write, pruned by the growth budget. A failed write is logged; the person is told once per picker; the run goes on. */
 async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Picks) => Picks, failed: { said: boolean }): Promise<void> {
-  const before = readPicks(host);
   const live = {
     accounts: new Set(host.storage.getAccounts().map((account) => account.accountId)),
     folderExists: (id: string) => host.storage.getNode(key.a, id)?.type === 'folder',
   };
-  await writePicks(host.context.globalState, before, pruned(change(before), key, live)).catch((error: unknown) => {
+  await writePicks(host.context.globalState, (picks) => pruned(change(picks), key, live)).catch((error: unknown) => {
     host.log.warn('folderRun', `the folder run picker's ticks were not saved: ${describeError(error)}`);
     if (!failed.said) {
       failed.said = true;

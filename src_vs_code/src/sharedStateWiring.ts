@@ -1,0 +1,77 @@
+import * as nodePath from 'node:path';
+import * as vscode from 'vscode';
+import { describeError } from './describeError';
+import { leasedWrites } from './leasedWrites';
+import { SharedState } from './sharedState';
+import { StateCopy } from './sharedStateCopy';
+import { nodeStateFs } from './stateFile';
+import { StorageManager } from './storageManager';
+
+/** Under `globalStorageUri`, where the lease lives too. */
+const STATE_DIR = 'state';
+
+const LAST_CHANGES_MISSING =
+  'CredsForDevs could not read a part of its data on this computer and uses its last copy. Your latest changes may be missing: look at the entries you changed last. The next sync brings back what was synced.';
+const RELOAD_THE_OTHERS = 'CredsForDevs was updated. Reload your other VS Code windows, so that they save the new way too.';
+
+/** The window's storage, and its context with the shared state (`sharedState.ts`) in the place of `globalState`. */
+export interface WindowStorage {
+  readonly context: vscode.ExtensionContext;
+  readonly storage: StorageManager;
+  /** What went wrong so far, and from now on: the log is made after the storage. */
+  readonly logTo: (warn: (line: string) => void) => void;
+}
+
+let copyOfThisWindow: StateCopy | undefined;
+
+/**
+ * The one place that holds the real `globalState`. Everything else gets a context whose `globalState` is the shared state, so nothing can
+ * write the real one by mistake and put back what another window changed (#582).
+ */
+export async function openStorage(real: vscode.ExtensionContext): Promise<WindowStorage> {
+  const lines: string[] = [];
+  let warn = (line: string): void => void lines.push(line);
+  const folder = real.globalStorageUri.fsPath;
+  const writes = leasedWrites(folder, () => state.lookAgain());
+  const state: SharedState = new SharedState({
+    dir: nodePath.join(folder, STATE_DIR),
+    io: nodeStateFs(),
+    writes,
+    copy: (key) => real.globalState.get(key),
+    fault: (problem) => {
+      warn(`a part of the shared state could not be used: ${problem}`);
+      void vscode.window.showWarningMessage(LAST_CHANGES_MISSING);
+    },
+  });
+  const storage = new StorageManager(state, real.secrets, writes);
+  const copy = new StateCopy({
+    state,
+    memento: real.globalState,
+    writes,
+    foldTree: (accountId, old) => storage.foldOlderTree(accountId, old),
+    unlist: (accountId) => storage.unlist(accountId),
+    failed: (error) => warn(`the copy of the shared state was not made: ${describeError(error)}`),
+  });
+  const firstTime = await copy.migrate();
+  await storage.init();
+  await copy.now();
+  copy.start();
+  copyOfThisWindow = copy;
+  if (firstTime) {
+    void vscode.window.showInformationMessage(RELOAD_THE_OTHERS);
+  }
+  return {
+    context: Object.create(real, { globalState: { value: state, enumerable: true } }) as vscode.ExtensionContext,
+    storage,
+    logTo: (to) => {
+      warn = to;
+      lines.splice(0).forEach(to);
+    },
+  };
+}
+
+/** At the close of the window: the last copy, when one is due. */
+export async function closeStorage(): Promise<void> {
+  await copyOfThisWindow?.stop();
+  copyOfThisWindow = undefined;
+}

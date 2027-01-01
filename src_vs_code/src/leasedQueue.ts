@@ -23,6 +23,8 @@ export interface LeaseDeps {
   readonly notice?: WaitNotice;
   readonly wait?: (ms: number) => Promise<void>;
   readonly every?: (ms: number, tick: () => void) => { stop: () => void };
+  /** Told each time the lease was taken, before the work: what was read until then may be older than another window's last write (#582). */
+  readonly taken?: () => void;
 }
 
 const POLL_MS = 250;
@@ -120,15 +122,17 @@ export class LeasedQueue {
       return work();
     }
     const held = patient ? await this.await(this.lock) : await this.lock.take();
-    if (held === undefined) {
-      return UNHELD;
-    }
-    const beat = this.beating(this.lock, held);
+    return held === undefined ? UNHELD : this.during(this.lock, held, work);
+  }
+
+  private async during<T>(lock: WindowLock, held: Holding, work: () => Promise<T>): Promise<T> {
+    const beat = this.beating(lock, held);
+    this.deps.taken?.();
     try {
       return await work();
     } finally {
       beat.stop();
-      await this.lock.release(held);
+      await lock.release(held);
     }
   }
 
