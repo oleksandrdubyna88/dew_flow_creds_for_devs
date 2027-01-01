@@ -12,8 +12,8 @@ import type { TunnelFailure } from './dbTunnel';
  * on a fixed list of the client's own setting names kept here, and by that list's spelling, never by what the connection said.</p>
  */
 
-/** The program each database type is launched as. MongoDB and Redis have none here: the extension asks them itself, so a refusal names the database. */
-const CLIENT_NAMES: Readonly<Record<DbEngine, string>> = { postgres: 'psql', mysql: 'mysql', mssql: 'sqlcmd', mongodb: 'MongoDB', redis: 'Redis' };
+/** The program each database type is launched as. The others have none here: the extension asks them itself, so a refusal names the database. */
+const CLIENT_NAMES: Readonly<Record<DbEngine, string>> = { postgres: 'psql', mysql: 'mysql', mssql: 'sqlcmd', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' };
 
 /** The client's program name for a type; a type the code does not know is named by the words `a database client`. */
 export function clientNameOf(dbType: DbEngine): string {
@@ -68,8 +68,11 @@ const MONGODB_KEYS = ['authsource', 'authmechanism', 'authmechanismproperties', 
 /** What the clients of Redis read from its URL. */
 const REDIS_KEYS = ['tls', 'ssl', 'db', 'protocol', 'client_name', 'ssl_cert_reqs', 'ssl_ca_certs', 'ssl_certfile', 'ssl_keyfile', 'ssl_check_hostname', 'sentinelmasterid', 'timeout', 'socket_timeout'];
 
+/** What the clients of ClickHouse read from its URL, in the spelling of each. */
+const CLICKHOUSE_KEYS = ['tls', 'ssl', 'secure', 'skip_verify', 'sslmode', 'database', 'username', 'user', 'password', 'protocol', 'compress', 'session_id', 'client_name', 'dial_timeout', 'read_timeout', 'max_execution_time', 'default_format'];
+
 /** The list of names a dialect's keys are looked up in. */
-export type KeyDialect = 'libpq' | 'mysql' | 'ado' | 'mongodb' | 'redis';
+export type KeyDialect = 'libpq' | 'mysql' | 'ado' | 'mongodb' | 'redis' | 'clickhouse';
 
 const KNOWN: Readonly<Record<KeyDialect, ReadonlySet<string>>> = {
   libpq: new Set(LIBPQ_KEYS),
@@ -77,6 +80,7 @@ const KNOWN: Readonly<Record<KeyDialect, ReadonlySet<string>>> = {
   ado: new Set([...ADO_KEYS, ...MYSQL_KEYS]),
   mongodb: new Set(MONGODB_KEYS),
   redis: new Set(REDIS_KEYS),
+  clickhouse: new Set(CLICKHOUSE_KEYS),
 };
 
 /** `<key>` of DR2 and DR3: the key in quotes when it is on the dialect's list, otherwise the words `an unknown setting`. */
@@ -113,6 +117,7 @@ const CONNECTION_WORDS: Readonly<Record<string, string>> = {
   psql: 'it must be one postgres:// or postgresql:// URL with no "#" and no control character',
   MongoDB: 'it must be one mongodb:// URL (mongodb+srv:// is not carried) with no "#" and no control character',
   Redis: 'it must be one redis:// or rediss:// URL with no "#" and no control character',
+  ClickHouse: 'it must be one http://, https:// or clickhouse:// URL with no "#" and no control character',
 };
 
 const DATABASE_OF: Readonly<Record<string, string>> = {
@@ -156,6 +161,16 @@ export function DR6(entity: string, field: string, client: string): string {
 /** DR6 with a constraint of the container road, which takes values that a client on a system is not given. `constraint` is fixed words. */
 export function DR6Container(entity: string, field: string, client: string, constraint: string): string {
   return `The ${field} of "${entity}" has a form that cannot be given to ${client} through a Remote Bridge: ${constraint}.`;
+}
+
+/** DR6 for a login that goes in headers. */
+export function DR6Header(entity: string, field: string, client: string): string {
+  return DR6Container(entity, field, client, 'it must hold only letters, digits and signs of ASCII, with no space at its start or end');
+}
+
+/** DR6 for the port of ClickHouse's other protocol. */
+export function DR6NativePort(entity: string): string {
+  return `The port of "${entity}" is that of ClickHouse's native protocol. Through a Remote Bridge ClickHouse is asked over HTTP: store its HTTP port instead, usually 8123, or 8443 with TLS.`;
 }
 
 /** DR6 for `host\\instance`. */
@@ -205,6 +220,7 @@ export const IMAGE_NOT_READY =
 
 /** Who and where, for a sentence of the road: `server` is the name of the bridge's own SSH entry. */
 export interface RoadPlace {
+  readonly dbType: DbEngine;
   readonly entry: string;
   readonly address: DbAddress;
   readonly server: string;
@@ -218,14 +234,15 @@ function placeWords({ entry, address, server }: RoadPlace): string {
 
 const NOTHING_SENT = 'No password was sent.';
 
+/** `NAME` stands for the name of the database. */
 const REFUSALS: Readonly<Record<DbTlsRefusal, string>> = {
   'not-accepted-by-setting':
     'shows a self-signed certificate, one of a private CA or one for another name, or uses no TLS. To accept such databases, turn on "Accept Self Signed Database Certificates" in Settings, in the "…" menu of CredsForDevs.',
   changed: 'shows another certificate than the one remembered. If the certificate was replaced on purpose, press "Trust the new one" in the notice and ask again.',
   'tls-missing': 'does not offer TLS. TLS is needed here: the entry asks for it, a certificate of this database is remembered, or it is a SQL Server.',
-  'password-in-plain': 'has no TLS, and Redis is sent its password as it is. To allow that for this database, press "Allow for this database" in the notice and ask again, or turn on TLS in Redis.',
+  'password-in-plain': 'has no TLS, and NAME is sent its password as it is. To allow that for this database, press "Allow for this database" in the notice and ask again, or turn on TLS in NAME.',
   'first-certificate':
-    'shows a certificate that no public CA vouches for, and Redis is sent its password as it is. If this is your database, press "Allow for this database" in the notice and ask again.',
+    'shows a certificate that no public CA vouches for, and NAME is sent its password as it is. If this is your database, press "Allow for this database" in the notice and ask again.',
   'entry-asks-for-ca': 'has no certificate of a public CA for its name, and the entry itself asks for a checked one (sslmode verify-ca or verify-full, ssl-mode VERIFY_CA or VERIFY_IDENTITY).',
   'cannot-be-held':
     "has a certificate that its client cannot be held to. A server with a private CA must send that CA's certificate together with its own, and the certificate of a SQL Server needs a plain host name. For a public certificate, store the name it is made out to as the host of the entry.",
@@ -238,15 +255,16 @@ export function addressChanged(place: RoadPlace, shown: string): string {
 
 /** Why the server at the end of the tunnel was not accepted. */
 export function roadRefusal(why: DbTlsRefusal, place: RoadPlace): string {
-  return `${placeWords(place)} ${REFUSALS[why]} ${NOTHING_SENT}`;
+  return `${placeWords(place)} ${REFUSALS[why].replaceAll('NAME', clientNameOf(place.dbType))} ${NOTHING_SENT}`;
 }
 
 /** Why the extension's own client stopped at a server it had accepted, before the command was sent. */
-export type OwnRefusal = 'weak-login' | 'not-proved';
+export type OwnRefusal = 'weak-login' | 'not-proved' | 'hangs-up';
 
 const OWN_REFUSALS: Readonly<Record<OwnRefusal, string>> = {
   'weak-login': 'asked for a login with fewer than 4096 rounds, or with far too many. Fewer rounds make a password easy to guess, so the login was not finished.',
   'not-proved': 'took the login but did not prove that it knows the password itself. Something else may be answering in its place. No command was sent.',
+  'hangs-up': `ends the connection after its first answer. A login on another connection could reach another program, so the query was not run. ${NOTHING_SENT}`,
 };
 
 export function ownRefusal(why: OwnRefusal, place: RoadPlace): string {

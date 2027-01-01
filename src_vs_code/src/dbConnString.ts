@@ -8,6 +8,7 @@ export const DB_DEFAULT_PORTS: Record<DbEngine, string> = {
   mssql: '1433',
   mongodb: '27017',
   redis: '6379',
+  clickhouse: '8123',
 };
 
 /**
