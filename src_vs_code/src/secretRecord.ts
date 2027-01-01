@@ -13,8 +13,8 @@ export interface SecretRecord {
   readonly by: number;
 }
 
-/** More than the values one key can have on their way at once. */
-const KEPT = 20;
+/** Far more than the values one key can have on their way at once: a window would have to hear nothing for as many changes of one secret. */
+const KEPT = 200;
 
 /** Keyed, so a short password cannot be guessed from the file; over the key's name as well, so that equal values of two entries look different. */
 export function digestOfSecret(device: Buffer, key: string, value: string | undefined): string {

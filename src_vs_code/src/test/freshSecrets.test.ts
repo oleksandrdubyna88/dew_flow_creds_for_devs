@@ -5,6 +5,7 @@ import { after, test } from 'node:test';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import { FreshSecrets } from '../freshSecrets';
 import { LeasedQueue } from '../leasedQueue';
+import { OPEN_RECORD_KEY } from '../lockRecord';
 import { RecordFiles } from '../recordFiles';
 import { nodeStateFs } from '../stateFile';
 import { WindowLock, nodeLockFs } from '../windowLock';
@@ -132,12 +133,43 @@ test('a value that does not come is refused, and only a window that started afte
   await assert.rejects(b.writes.run(() => b.secrets.get(KEY)), STILL);
   assert.equal(computer.now, before, 'who has waited 10 s does not wait again');
 
+  await old.store(KEY, 'secret-1');
+  c.late.hear();
+  assert.equal(await c.secrets.get(KEY), 'secret-1', 'it came after all');
+  await old.store(KEY, 'secret-0');
+  c.late.hear();
+
   computer.running.delete(a.pid);
   await assert.rejects(b.secrets.get(KEY), CLOSED);
   await assert.rejects(c.secrets.get(KEY), CLOSED);
   const d = await computer.open();
   assert.equal(await d.secrets.get(KEY), 'secret-0');
   assert.equal(await b.secrets.get(KEY), 'secret-0', 'settled for every window');
+});
+
+test('without a usable record the keychain counts as it is, and a start that failed is made again', async () => {
+  const computer = new Computer();
+  const [a, b] = await computer.two('secret-0');
+  const folder = nodePath.join(computer.folder, 'records');
+  const before = new Set(fs.readdirSync(folder));
+  await a.secrets.store(OPEN_RECORD_KEY, 'open');
+  assert.equal(fs.readdirSync(folder).length, before.size, 'the shared lock has an order of its own');
+  await write(a, 'secret-1');
+  const [record] = fs.readdirSync(folder).filter((name) => !before.has(name));
+  fs.truncateSync(nodePath.join(folder, record), 10);
+  assert.equal(await b.secrets.get(KEY), 'secret-0');
+
+  b.late.hear();
+  fs.rmSync(folder, { recursive: true });
+  fs.writeFileSync(folder, 'no folder can be made here');
+  const c = computer.prepare();
+  await assert.rejects(c.secrets.start(DEVICE));
+  assert.equal(await c.secrets.get(KEY), 'secret-1');
+  fs.rmSync(folder);
+  await computer.pass(1_000);
+  await write(c, 'secret-2');
+  computer.in(200, () => b.late.hear());
+  assert.equal(await b.secrets.get(KEY), 'secret-2');
 });
 
 test('a value the keychain refused is not called new', async () => {

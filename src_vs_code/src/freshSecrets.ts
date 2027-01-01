@@ -38,7 +38,7 @@ export class SecretNotYet extends Error {
     super(
       writerGone
         ? `Another window closed while it stored a value of ${name}. Reload this window to see what was stored.`
-        : `Another window is still storing a value of ${name}. Try again in a moment.`,
+        : `Another window is still storing a value of ${name}. Try again in a moment. If this stays, save the value again.`,
     );
     this.name = 'SecretNotYet';
   }
@@ -46,6 +46,7 @@ export class SecretNotYet extends Error {
 
 const HEARD_BY_MS = 10_000;
 const LOOK_MS = 100;
+const AGAIN_MS = 1_000;
 /** The two files that are no value's record. */
 const WINDOWS = 'windows';
 const DEVICE = 'device';
@@ -60,8 +61,10 @@ interface Look {
 }
 
 export class FreshSecrets {
-  /** Empty until `start` has found it: until then, and when it failed, this is the keychain as it is. */
+  /** Empty until `start` has found it: until then this is the keychain as it is. */
   private device: Buffer = Buffer.alloc(0);
+  /** Where the device key is, once `start` was asked for. */
+  private slot: string | undefined;
   private me = 0;
   /** The windows that were open when this one started. */
   private besides: ReadonlySet<number> = new Set();
@@ -86,9 +89,22 @@ export class FreshSecrets {
    * a file names it before it is stored, so a window that starts at the same moment waits for it and makes no second one.
    */
   async start(slot: string): Promise<void> {
+    this.slot = slot;
     this.startedAt = this.now();
     await this.deps.writes.run(() => this.takeNumber());
     this.device = await this.agreedKey(slot);
+  }
+
+  /** A start that failed, on a disk that was full for a moment, is made again by the next one who asks. Not in a turn of the lease: it may wait. */
+  private async startAgain(): Promise<void> {
+    const slot = this.device.length === 0 ? this.slot : undefined;
+    if (slot !== undefined && this.mayStartNow()) {
+      await this.start(slot).catch(() => undefined);
+    }
+  }
+
+  private mayStartNow(): boolean {
+    return this.now() - this.startedAt >= AGAIN_MS && !this.deps.writes.inside();
   }
 
   private async takeNumber(): Promise<void> {
@@ -129,6 +145,7 @@ export class FreshSecrets {
   }
 
   async get(key: string): Promise<string | undefined> {
+    await this.startAgain();
     if (this.isPassed(key)) {
       return this.deps.raw.get(key);
     }
@@ -157,6 +174,7 @@ export class FreshSecrets {
 
   /** The record, then the value, in one turn of the lease. */
   private async change(key: string, value: string | undefined, write: () => Thenable<void>): Promise<void> {
+    await this.startAgain();
     await (this.isPassed(key) ? write() : this.deps.writes.run(() => this.recorded(key, value, write)));
   }
 
