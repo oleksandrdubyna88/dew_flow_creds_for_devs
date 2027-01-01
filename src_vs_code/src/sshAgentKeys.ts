@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import type { SignOrigin } from './sshAgentProtocol';
 import { AgentKey } from './sshAgentServer';
 import { ParsedSshKey, parseSshPrivateKey } from './sshKeyParse';
 import { materializedKeyPath } from './materializedKeys';
@@ -105,4 +106,34 @@ export interface LoadedKey extends AgentKey {
    * public bytes: a replacement with identical bytes is a different object and revokes the old one.
    */
   revoke(): void;
+}
+
+/** A served key as the rest of the extension may see it: nothing that can sign. */
+export interface ServedKey {
+  readonly accountId: string;
+  readonly entityId: string;
+  readonly name: string;
+  readonly fingerprint: string;
+  readonly publicLine: string;
+  /** When the last request marked as forwarded (#271) came for this key; absent: none did since it was loaded. */
+  readonly forwardedAt?: number;
+}
+
+/**
+ * The time of the last forwarded request of each served key (#468), kept by the key OBJECT: a key that is unloaded or loaded again is
+ * another object, so the mark goes with the old one.
+ */
+export class ForwardedMarks {
+  private readonly at = new WeakMap<LoadedKey, number>();
+
+  note(key: LoadedKey, origin: SignOrigin, asked: Date): void {
+    if (origin === 'forwarded') {
+      this.at.set(key, asked.getTime());
+    }
+  }
+
+  served(key: LoadedKey): ServedKey {
+    const { accountId, entityId, name, fingerprint, publicLine } = key;
+    return { accountId, entityId, name, fingerprint, publicLine, forwardedAt: this.at.get(key) };
+  }
 }

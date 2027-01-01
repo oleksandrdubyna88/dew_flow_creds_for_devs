@@ -1,7 +1,7 @@
 import { DEFAULT_SSH_PORT } from './sshCommand';
 import { describeRemaining, hasLifetime } from './entityExpiry';
 import { clockUntil } from './requestTime';
-import type { ScopeWindows, WindowScope } from './allowWindows';
+import type { OpenWindow, WindowScope } from './allowWindows';
 import { PROMPTS_PAUSED_ROW } from './sshAgentTexts';
 import { normalizeTags } from './sshOptions';
 import { EntityMetadata, FolderType, TreeNode } from './types';
@@ -72,7 +72,7 @@ const WINDOW_PHRASE: Readonly<Record<WindowScope, string>> = {
  * gate would honour), and the zone is a number. The time is the window's end, which is stable until it passes —
  * the manager's expiry timer, not a clock in the tree, is what repaints the row when it does.</p>
  */
-export function signWindowLabel(windows: ScopeWindows, now: number, offsetMinutes: number): string {
+export function signWindowLabel(windows: Readonly<Partial<Record<WindowScope, Pick<OpenWindow, 'until'>>>>, now: number, offsetMinutes: number): string {
   return (['all', 'login'] as const)
     .flatMap((scope) => {
       const window = windows[scope];

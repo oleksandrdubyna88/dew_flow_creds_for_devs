@@ -264,6 +264,8 @@ export function world(options: {
   nodes?: TreeNode[];
   answers?: (string | undefined | Promise<string>)[];
   also?: string[];
+  /** More of `vscode`, for a module of `also` that draws rows (#468). */
+  vscode?: Record<string, unknown>;
   /** What a person types when a vault loaded via `also` asks for the PIN (the interactive unlock). */
   typed?: string;
   /** Keep the REAL `SshAgentServer` (a real socket) instead of the stub — for the test that crosses the server's own lambda. */
@@ -337,6 +339,7 @@ export function world(options: {
     {
       // A working emitter: the real semantics, so `VaultKeys.onDidLock` delivers to its listeners as it does in VS Code.
       EventEmitter: StubEventEmitter,
+      ...options.vscode,
       // What a real `VaultKeys` reads when it is loaded beside the manager: its silent routes ask nobody anything.
       workspace: workspaceStub(w, configListeners),
       CancellationTokenSource: class extends StubCancellationTokenSource {

@@ -1,8 +1,10 @@
 import * as vscode from 'vscode';
 import { CorpPolicyState, isCorpAdmin, teamMemberDescription, teamRowRole } from './corpPolicy';
 import { MemberListEntry, ProjectRow } from './orgMembersClient';
+import { shareLabelTrusted } from './shareFormat';
 import { TeamFailure, diagnoseTeamFailure } from './teamDiagnosis';
-import { StoredAccount, TeamMember, TreeElement } from './types';
+import { kindIcon } from './treeIcons';
+import { OwnedShare, StoredAccount, TeamMember, TreeElement } from './types';
 
 /**
  * The Team rows — the scope row and one row per colleague — out of `treeDataProvider.ts`, which
@@ -187,5 +189,25 @@ export function sharedRootItem(count: number): vscode.TreeItem {
   item.contextValue = 'sharedRoot';
   item.iconPath = new vscode.ThemeIcon('gift');
   item.description = `${count}`;
+  return item;
+}
+
+/**
+ * One received share, out of `treeDataProvider.ts` for its size limit (#468).
+ *
+ * <p>WHERE it arrived matters as much as who sent it: with several accounts, the sender alone leaves you guessing which vault (and which
+ * sync PIN) accepting will involve. `toEmail` is that account's address, when it is still here.</p>
+ *
+ * <p>A share from a build older than 0.82 carries no binding between its label and its ciphertext. A share from a vault server needs none —
+ * the label is stamped from a verified token (`stamped`) — so the warning belongs only on the transport that can be written by hand.</p>
+ */
+export function sharedItemRow({ item: share }: OwnedShare, toEmail: string | undefined, stamped: boolean): vscode.TreeItem {
+  const item = new vscode.TreeItem(share.entityName, vscode.TreeItemCollapsibleState.None);
+  item.id = `share:${share.id}`;
+  item.contextValue = 'sharedItem';
+  item.iconPath = new vscode.ThemeIcon(kindIcon(share.entityKind));
+  const [to, toAccount] = toEmail === undefined ? ['', ''] : [` → ${toEmail}`, ` → to your account ${toEmail}`];
+  item.description = `${share.entityKind}${to}${shareLabelTrusted(share, stamped) ? '' : ' · label not bound'}`;
+  item.tooltip = `Shared by ${share.fromEmail}${toAccount} · ${new Date(share.createdAt).toLocaleString()}`;
   return item;
 }

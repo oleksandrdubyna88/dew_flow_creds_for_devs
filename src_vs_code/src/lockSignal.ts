@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { openCareful, openToRead, regularFile } from './carefulFile';
 import { describeError } from './describeError';
 import { replaceFileSync } from './replaceFile';
 
@@ -250,8 +251,8 @@ export class LockSignal {
   }
 }
 
-/** Never through a link, and never waiting for the other end of a FIFO. Neither flag exists on Windows. */
-const CAREFUL = (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+/** What an error calls the stamp when something else stands in its place; the look that meets it reads as `unreadable`. */
+const STAMP = 'the lock stamp';
 
 /**
  * The real file system: a bounded read through one descriptor, the shared draft-and-rename write, the write in place
@@ -271,14 +272,9 @@ export function nodeLockSignalFs(note: (line: string) => void): LockSignalFs {
 }
 
 function readMark(file: string, max: number): string | undefined {
-  let descriptor: number;
-  try {
-    descriptor = fs.openSync(file, fs.constants.O_RDONLY | CAREFUL);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined;
-    }
-    throw error;
+  const descriptor = openToRead(file);
+  if (descriptor === undefined) {
+    return undefined;
   }
   try {
     return markOf(descriptor, max);
@@ -293,26 +289,17 @@ function readMark(file: string, max: number): string | undefined {
  * (measured on NTFS, 2026-12-30), and the change time is left out because a backup program moves it.
  */
 function markOf(descriptor: number, max: number): string {
-  const stat = regularFile(descriptor);
+  const stat = regularFile(descriptor, STAMP);
   const bytes = Buffer.alloc(max);
   // latin1: one character per byte, so two different files never compare as the same text.
   const text = bytes.toString('latin1', 0, fs.readSync(descriptor, bytes, 0, max, 0));
   return process.platform === 'win32' ? `${stat.ino}:${text}` : `${stat.ino}:${stat.ctimeNs}:${text}`;
 }
 
-/** A stamp is a regular file. Anything else in its place — a FIFO, a device, a folder — is refused, which reads as `unreadable`. */
-function regularFile(descriptor: number): fs.BigIntStats {
-  const stat = fs.fstatSync(descriptor, { bigint: true });
-  if (!stat.isFile()) {
-    throw new Error('the lock stamp is not a regular file');
-  }
-  return stat;
-}
-
 function overwriteInPlace(file: string, text: string): void {
-  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | CAREFUL);
+  const descriptor = openCareful(file, fs.constants.O_WRONLY);
   try {
-    regularFile(descriptor);
+    regularFile(descriptor, STAMP);
     fs.writeSync(descriptor, text, 0, 'latin1');
     fs.ftruncateSync(descriptor, Buffer.byteLength(text, 'latin1'));
   } finally {

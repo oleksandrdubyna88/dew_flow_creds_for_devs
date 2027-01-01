@@ -59,7 +59,15 @@ export function expansionKey(element: TreeElement): string | undefined {
   if (element.kind === 'dependentsFolder') {
     return `depfolder:${element.accountId}:${element.targetId}:${element.folderId ?? 'root'}`;
   }
-  return sharingKey(element);
+  return sharingKey(element) ?? agentKeyOf(element);
+}
+
+/** The SSH Agents section (#468): its root, and a window by its process, so a window is remembered until it closes. */
+function agentKeyOf(element: TreeElement): string | undefined {
+  if (element.kind === 'agentsRoot') {
+    return 'agentsRoot';
+  }
+  return element.kind === 'agentWindow' ? `agentWindow:${element.window.pid}` : undefined;
 }
 
 function sharingKey(element: TreeElement): string | undefined {

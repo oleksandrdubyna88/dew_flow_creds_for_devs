@@ -839,6 +839,21 @@
         "category": "CredsForDevs"
       },
       {
+        "command": "credSshManager.agentKeyAskAgain",
+        "title": "Ask for Every Use Again",
+        "category": "CredsForDevs"
+      },
+      {
+        "command": "credSshManager.agentKeyResume",
+        "title": "Resume Prompts",
+        "category": "CredsForDevs"
+      },
+      {
+        "command": "credSshManager.agentKeyUnload",
+        "title": "Unload from This Agent",
+        "category": "CredsForDevs"
+      },
+      {
         "command": "credSshManager.copyGitSigningConfig",
         "title": "Copy Git Signing Config",
         "category": "CredsForDevs"
@@ -1341,6 +1356,18 @@
           "when": "false"
         },
         {
+          "command": "credSshManager.agentKeyAskAgain",
+          "when": "false"
+        },
+        {
+          "command": "credSshManager.agentKeyResume",
+          "when": "false"
+        },
+        {
+          "command": "credSshManager.agentKeyUnload",
+          "when": "false"
+        },
+        {
           "command": "credSshManager.restoreRevision",
           "when": "false"
         },
@@ -1648,6 +1675,21 @@
           "command": "credSshManager.resumeAgentPrompts",
           "when": "view == credSshManagerView && viewItem =~ /:promptspaused/",
           "group": "2_actions@13"
+        },
+        {
+          "command": "credSshManager.agentKeyAskAgain",
+          "when": "view == credSshManagerView && viewItem =~ /^sshAgentKey:here/",
+          "group": "1_agent@1"
+        },
+        {
+          "command": "credSshManager.agentKeyResume",
+          "when": "view == credSshManagerView && viewItem =~ /^sshAgentKey:here:paused$/",
+          "group": "1_agent@2"
+        },
+        {
+          "command": "credSshManager.agentKeyUnload",
+          "when": "view == credSshManagerView && viewItem =~ /^sshAgentKey:here/",
+          "group": "1_agent@3"
         },
         {
           "command": "credSshManager.copyGitSigningConfig",
