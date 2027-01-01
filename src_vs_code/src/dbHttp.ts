@@ -49,9 +49,11 @@ function headerIn(line: string): readonly [string, string] {
 
 async function headersFrom(link: DbLink): Promise<Headers> {
   const headers = new Map<string, string>();
+  let left = MAX_HEADERS;
   for (let line = await text(link); line !== ''; line = await text(link)) {
     const [name, value] = headerIn(line);
-    insist(headers.size < MAX_HEADERS && !isDoubled(headers, name));
+    left -= 1; // a name that comes again and again does not make the map larger
+    insist(left >= 0 && !isDoubled(headers, name));
     headers.set(name, value);
   }
   return headers;
