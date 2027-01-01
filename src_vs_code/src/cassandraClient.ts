@@ -4,7 +4,7 @@ import { type CassandraText, cassandraFailure, cassandraText, faultOf } from './
 import { CASSANDRA_OP, CassandraLink, type CassandraReply, int, long, textMap } from './cassandraWire';
 import { DbLink, insist } from './dbLink';
 import type { DbOwnClient, DbOwnSession } from './dbOwnRoad';
-import { MISLEADING } from './elasticJson';
+import { MISLEADING } from './plainText';
 
 /** The extension's own Cassandra client for a bridged query (issue #519, step 3): a login, the keyspace of the entry and one CQL statement. Pure. */
 

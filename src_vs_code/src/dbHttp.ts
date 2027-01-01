@@ -31,6 +31,9 @@ export interface HttpAnswer {
 /** Visible ASCII, with spaces only inside: what a header carries without a change. */
 export const fitsHeader = (value: string): boolean => /^(?:[!-~](?:[ -~]*[!-~])?)?$/.test(value);
 
+/** HTTP Basic ends the user at the first ":", and has no place for a control character. */
+export const fitsBasicUser = (user: string): boolean => !/[:\p{Cc}]/u.test(user);
+
 const canBeSent = (target: string, lines: readonly (readonly [string, string])[]): boolean => /^\/[!-~]*$/.test(target) && lines.every(([, value]) => fitsHeader(value));
 
 function written({ method, target, headers = {}, body = Buffer.alloc(0) }: HttpRequest): Buffer {
