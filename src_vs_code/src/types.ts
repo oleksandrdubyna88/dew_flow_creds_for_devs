@@ -2,6 +2,7 @@ import type { BurnPolicy } from './entityExpiry';
 import type { ConfigFormat } from './configFormat';
 import type { PaymentForm } from './paymentForm';
 import { McpAccess } from './mcpAccess';
+import type { AgentKeyFacts, AgentWindow, LiveAgentWindow } from './agentBoard';
 export type AuthProvider = 'microsoft' | 'google';
 
 export type NodeType = 'folder' | 'entity';
@@ -546,6 +547,12 @@ export type TreeElement =
   | { kind: 'bridgesRoot' }
   /** One row of that section; `row: undefined` is its inert "No bridge is open" row. */
   | { kind: 'bridgeRow'; row: BridgeRowData | undefined }
+  /** The SSH Agents section below it (#468): one row for each VS Code window whose agent has started, its keys inside. */
+  | { kind: 'agentsRoot' }
+  | { kind: 'agentWindow'; window: AgentWindow }
+  | { kind: 'agentKey'; window: LiveAgentWindow; key: AgentKeyFacts }
+  /** An inert row of that section: nothing serves an agent, keys not listed, a marked key that is not loaded. */
+  | { kind: 'agentNote'; id: string; label: string; description?: string }
   /** The filter row, pinned above the first account. Carries no data — the term lives on
    *  the provider, so typing does not rebuild the element identity. */
   | { kind: 'search' }

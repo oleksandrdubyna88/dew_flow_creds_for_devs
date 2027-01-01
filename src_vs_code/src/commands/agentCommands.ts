@@ -15,7 +15,7 @@ import { CredsProduct, CREDS_MCP, CREDS_CLI } from '../credsInstall';
 import { startInstallUpkeep } from '../addToPath';
 import { CredTreeDataProvider } from '../treeDataProvider';
 import { SshAgentManager } from '../sshAgentManager';
-import { AGENT_SERVED_NOTE } from '../sshAgentTexts';
+import { AGENT_SERVED_NOTE, askedAgainMessage } from '../sshAgentTexts';
 import { StorageManager } from '../storageManager';
 import { VaultKeys } from '../vaultKeys';
 import * as vscode from 'vscode';
@@ -731,13 +731,6 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     host.onDidUnlock?.(() => void restoreScopedBridges(scopedHost, optIns));
   }
   return { closeAnywhere, closedByRequest: closedByRequestOf(removeOptIn) };
-}
-
-/** What *Ask for Every Use Again* tells the person: which of the two things is true of this key. */
-function askedAgainMessage(name: string, hadWindow: boolean): string {
-  return hadWindow
-    ? `"${name}" asks for every use again — the key stays loaded.`
-    : `"${name}" had no open window — every use already asks.`;
 }
 
 /**

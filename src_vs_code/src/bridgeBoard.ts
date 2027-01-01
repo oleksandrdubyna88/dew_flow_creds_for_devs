@@ -68,7 +68,7 @@ export function ownerFolderOf(ownersDir: string, key: string): string {
 }
 
 /** Writes `text` as `file` so that no reader sees it half-written: a draft named for `id`, then a rename. */
-async function writeAtomic(io: BoardFs, file: string, id: string, text: string): Promise<void> {
+export async function writeAtomic(io: BoardFs, file: string, id: string, text: string): Promise<void> {
   const draft = `${file}.${id}.draft`;
   await io.writeFile(draft, text);
   await io.rename(draft, file);
@@ -89,13 +89,13 @@ function parsed(raw: string): unknown {
 }
 
 /** A JSON object of `raw`, or `undefined` for anything else (an empty or broken file is no record, never a throw). */
-function objectOf(raw: string | undefined): Record<string, unknown> | undefined {
+export function objectOf(raw: string | undefined): Record<string, unknown> | undefined {
   const value = raw === undefined ? undefined : parsed(raw);
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
 }
 
 /** The lock's holder, with its process where one is written; `undefined` when the file is absent, empty or not that shape. */
-interface HolderRecord {
+export interface HolderRecord {
   readonly id: string;
   readonly at: number;
   readonly pid?: unknown;
@@ -113,17 +113,28 @@ function holderOf(raw: string | undefined): HolderRecord | undefined {
  * the person is then told that the close is not confirmed, which is the safe answer.
  */
 function mayStillServe(io: BoardFs, holder: HolderRecord): boolean {
-  return io.now() - holder.at < LOCK_TTL_MS || runs(io, holder.pid);
+  return isFresh(io, holder) || runs(io, holder.pid);
 }
 
-function runs(io: BoardFs, pid: unknown): boolean {
+/** Whether `pid` is a process id, and that process runs. */
+export function runs(io: BoardFs, pid: unknown): boolean {
   return Number.isInteger(pid) && (pid as number) > 0 && io.alive?.(pid as number) === true;
 }
 
 /** The holder of `folder` while it is fresh (it beat within {@link LOCK_TTL_MS}), else `undefined`. */
 export async function freshHolder(io: BoardFs, folder: string): Promise<{ readonly id: string } | undefined> {
-  const holder = holderOf(await io.readFile(nodePath.join(folder, HOLDER_FILE)));
-  return holder !== undefined && io.now() - holder.at < LOCK_TTL_MS ? holder : undefined;
+  const holder = await holderIn(io, folder);
+  return holder !== undefined && isFresh(io, holder) ? holder : undefined;
+}
+
+/** The holder of `folder`, fresh or not; `undefined` when none can be read there. */
+export async function holderIn(io: BoardFs, folder: string): Promise<HolderRecord | undefined> {
+  return holderOf(await io.readFile(nodePath.join(folder, HOLDER_FILE)));
+}
+
+/** Whether the holder beat within {@link LOCK_TTL_MS}. */
+export function isFresh(io: BoardFs, holder: HolderRecord): boolean {
+  return io.now() - holder.at < LOCK_TTL_MS;
 }
 
 interface StateRecord {
@@ -304,16 +315,16 @@ function processRuns(pid: number): boolean {
   }
 }
 
-/** The board as this window last read it: read every {@link BOARD_POLL_MS}, and `onChange` (a repaint) only when it changed. */
-export class BoardWatch {
-  private entries: readonly BoardEntry[] = [];
+/** A board as this window last read it: `read` every {@link BOARD_POLL_MS}, and `onChange` (a repaint) only when its `signature` changed. */
+export class PolledBoard<T> {
+  protected entries: readonly T[] = [];
   private timer: ReturnType<typeof setInterval> | undefined;
   /** The number of the newest read started: an older read that ends later must not put back what a newer one saw gone. */
   private started = 0;
 
   constructor(
-    private readonly io: BoardFs,
-    private readonly ownersDir: string,
+    private readonly read: () => Promise<readonly T[]>,
+    private readonly signature: (entries: readonly T[]) => string,
     private readonly onChange: () => void,
   ) {}
 
@@ -326,21 +337,38 @@ export class BoardWatch {
   /** Reads the board once; answers whether it changed. Also called after this window's own change, so a repaint needs no wait. */
   async poll(): Promise<boolean> {
     const mine = ++this.started;
-    const next = await readBoard(this.io, this.ownersDir);
+    const next = await this.read();
     if (mine !== this.started) {
       return false;
     }
-    const signature = (list: readonly BoardEntry[]): string => list.map((entry) => `${entry.key}|${entry.state}|${entry.id}`).join('\n');
-    if (signature(next) === signature(this.entries)) {
+    const before = this.signature(this.entries);
+    this.entries = next;
+    if (this.signature(next) === before) {
       return false;
     }
-    this.entries = next;
     this.onChange();
     return true;
   }
 
-  all(): readonly BoardEntry[] {
+  all(): readonly T[] {
     return this.entries;
+  }
+
+  dispose(): void {
+    if (this.timer !== undefined) {
+      clearInterval(this.timer);
+    }
+  }
+}
+
+/** The bridge board, polled. */
+export class BoardWatch extends PolledBoard<BoardEntry> {
+  constructor(
+    io: BoardFs,
+    private readonly ownersDir: string,
+    onChange: () => void,
+  ) {
+    super(() => readBoard(io, ownersDir), (list) => list.map((entry) => `${entry.key}|${entry.state}|${entry.id}`).join('\n'), onChange);
   }
 
   /** The owner folder of `key` on this board. */
@@ -350,11 +378,5 @@ export class BoardWatch {
 
   entryFor(key: string): BoardEntry | undefined {
     return this.entries.find((entry) => entry.key === key);
-  }
-
-  dispose(): void {
-    if (this.timer !== undefined) {
-      clearInterval(this.timer);
-    }
   }
 }

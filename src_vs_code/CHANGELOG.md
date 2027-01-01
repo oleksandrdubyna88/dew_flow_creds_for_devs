@@ -4,6 +4,25 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added — the SSH agents of every VS Code window, in one section of the tree (#468)
+
+Each VS Code window runs its own SSH agent, and until now a window showed only its own. The new section **SSH Agents**, below *Bridges*, has
+one row for each window of this profile on this computer whose agent has started. The line of a window already says how many keys it holds
+and whether one signs without asking (`3 keys · 1 signs without asking until 12:10`); open it to see the keys.
+
+- A key shows until when it signs or logs in without asking, whether its prompts are paused, when a request marked as forwarded was last
+  seen, and its fingerprint. An entry marked for the agent that a window does not serve is shown as *marked, not loaded there*.
+- The keys of this window have three actions: **Ask for Every Use Again**, **Resume Prompts** and **Unload from This Agent**. Unload does not
+  clear the mark of the entry, so the key comes back when the window reloads, and the message says so. No action reaches another window;
+  locking the vaults still ends every signing window in all of them.
+- What another window holds is shown as that window reported it, up to about 8 seconds late. A window that stopped reporting while its process
+  runs, and one whose report cannot be read, say that; they never look like a window with no keys.
+- **Reload every VS Code window after the update.** A window with the older version is listed as *announces an agent, does not report*.
+- For this each window writes a small file in the extension's storage folder: its name, the address of its agent, and the ids, fingerprints and
+  times of its keys. It holds no key and no entry name, and no signature and no prompt depends on it.
+
 ## [1.37.0] — 2027-01-01 — tmux terminals come back after a restart
 
 ### Added — tmux terminals come back after a restart of VS Code (#470)

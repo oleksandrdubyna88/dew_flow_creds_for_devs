@@ -10,6 +10,8 @@ import { KEYS_SERVED_NOTICE, lockSignalUnreadableWarning } from './sshAgentTexts
 import { LockSignal, lockSignalIn } from './lockSignal';
 import { markWindowInTerminals } from './windowVariable';
 import { resumeAgentPrompts } from './sshPromptsCommand';
+import { type AgentTree, wireAgentView } from './agentBoardWiring';
+import type { AgentView } from './agentView';
 
 /**
  * The SSH agent's wiring, out of `extension.ts` (#197, E2.1): the manager, the notice about the keys it
@@ -29,7 +31,7 @@ export interface SshAgentWiringDeps {
   readonly envCollection: Pick<vscode.GlobalEnvironmentVariableCollection, 'replace' | 'delete' | 'description'>;
   readonly vaultKeys: Pick<VaultKeys, 'noteUserActivity' | 'onDidLock' | 'isLocked' | 'dueForAutoLock'>;
   /** The tree: told to repaint when a window opens or ends, and given the text a key's row shows (E2.2). */
-  readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'>;
+  readonly provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'> & AgentTree;
   /**
    * Called on both edges of the agent's life with its address, or `undefined` once it stops.
    *
@@ -141,12 +143,18 @@ export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
   const { context, storage, storageDir, envCollection, vaultKeys, provider, onAddress } = deps;
   // The same collection that carries `SSH_AUTH_SOCK`: this window's number, for the agent that starts in one of its terminals.
   markWindowInTerminals(envCollection, process.pid);
-  const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), onAddress);
+  let view: AgentView | undefined; // no address is published before the manager and the view are both built: see `onAddress`
+  const sshAgent = new SshAgentManager(storage, storageDir, envCollection, () => vaultKeys.noteUserActivity(), (address) => {
+    onAddress(address);
+    view?.addressChanged(address);
+  });
+  connectAgentToTree(provider, sshAgent);
+  const agents = wireAgentView({ storage, storageDir, vaultKeys, provider, sshAgent });
+  view = agents.view;
   // The storage link stays LAST and the lock link second: tests dispose them by position.
   const resume = vscode.commands.registerCommand('credSshManager.resumeAgentPrompts', (target: unknown) => resumeAgentPrompts(sshAgent, target)); // #260
   const lockLink = connectAgentToLock(vaultKeys, sshAgent, connectAgentToOtherWindows(storageDir, sshAgent)); // #270: heard first, then told
-  context.subscriptions.push(sshAgent, lockLink, connectAgentToSettings(vaultKeys, sshAgent), resume, connectAgentToStorage(storage, sshAgent));
-  connectAgentToTree(provider, sshAgent);
+  context.subscriptions.push(sshAgent, lockLink, connectAgentToSettings(vaultKeys, sshAgent), resume, ...agents.disposables, connectAgentToStorage(storage, sshAgent));
   void sshAgent.loadMarked().then(tellKeysServed);
   return sshAgent;
 }
