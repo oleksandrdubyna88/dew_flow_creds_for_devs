@@ -18,7 +18,6 @@ const isNameOrPattern = (name: string): boolean => /^[A-Za-z0-9][\w.*-]{0,254}$/
 /** What may be read: names and patterns such as `logs-*`, with a comma between them. */
 export const isIndexList = (list: string): boolean => list.split(',').every(isNameOrPattern);
 
-const ALIAS_NAME = 'The name of an alias starts with a letter or a digit, and has only letters, digits, ".", "_" and "-".';
 const badIndex = (name: string, said: string): string =>
   `${said} ${quoted(name)}: through a Remote Bridge the name of an index starts with a letter or a digit, and has only letters, digits, ".", "_" and "-" ("*" too where it is only read).`;
 
@@ -129,17 +128,12 @@ export const settingsBody: BodyRule = (text) => {
   insistSettings(settings);
 };
 
-function insistAliases(aliases: unknown): void {
-  insistThat(Object.keys(isObject(aliases) ? aliases : {}).every(isIndexName), ALIAS_NAME);
-  walk(aliases, insistSearchPart);
-}
-
+/** No `aliases`: a second index under a name that others write to takes their writes, or stops them. */
 export const indexBody: BodyRule = (text) => {
   const body = jsonIn(text, '{"mappings": {"properties": {"name": {"type": "keyword"}}}}');
-  insistFields(body, ['settings', 'mappings', 'aliases']);
+  insistFields(body, ['settings', 'mappings']);
   insistSettings(body.settings);
   walk(body.mappings, insistMappingPart);
-  insistAliases(body.aliases);
 };
 
 const ACTIONS: readonly string[] = ['index', 'create', 'update', 'delete'];

@@ -11,15 +11,23 @@ import { CassandraBody } from './cassandraWire';
  */
 
 const MAX_VALUES = 200_000;
+/** The names of an own type stand in the answer once and in our text once for every value. */
+const MAX_NAMES = 32 * 1024 * 1024;
 const MAX_DEPTH = 16;
 
 /** What one answer may still hold: a short value of a wide type would grow without this. */
 export class ValueBudget {
   private left = MAX_VALUES;
+  private names = MAX_NAMES;
 
   spend(count = 1): void {
     this.left -= count;
     insist(this.left >= 0, 'too-large');
+  }
+
+  spendNames(length: number): void {
+    this.names -= length;
+    insist(this.names >= 0, 'too-large');
   }
 }
 
@@ -240,10 +248,18 @@ const tupleOf = (types: readonly CassandraType[]): CassandraType => ({
 
 type Field = readonly [string, CassandraType];
 
-const ownType = (name: string, fields: readonly Field[]): CassandraType => ({
-  name,
-  write: (value, budget) => `{${partsOf(value, fields.map(([, type]) => type), budget).map((json, at) => `${quoted(fields[at][0])}:${json}`).join(',')}}`,
-});
+function ownType(name: string, fields: readonly Field[]): CassandraType {
+  const names = fields.map(([field]) => quoted(field));
+  const types = fields.map(([, type]) => type);
+  const length = names.join('').length;
+  return {
+    name,
+    write: (value, budget) => {
+      budget.spendNames(length);
+      return `{${partsOf(value, types, budget).map((json, at) => `${names[at]}:${json}`).join(',')}}`;
+    },
+  };
+}
 
 function vectorOf(element: CassandraType, count: number): CassandraType {
   const taken = (body: CassandraBody): Buffer => body.take(element.size ?? Number(vint(body)));
@@ -292,7 +308,7 @@ interface ClassName {
 const PACKAGE = 'org.apache.cassandra.db.marshal.';
 const CLASS_WORD = /\s*([\w.$:-]+|[(),])\s*/y;
 
-/** The names and signs of `text`, or `undefined` when something else stands in it. */
+/** The names and signs of `text`, the last one first, so that taking the next one off does not move all the others. `undefined` when something else stands in it. */
 function wordsIn(text: string): string[] | undefined {
   const words: string[] = [];
   const word = new RegExp(CLASS_WORD);
@@ -301,18 +317,18 @@ function wordsIn(text: string): string[] | undefined {
     words.push(found[1]);
     end = word.lastIndex;
   }
-  return end === text.length ? words : undefined;
+  return end === text.length ? words.reverse() : undefined;
 }
 
 const nextWord = (words: string[]): string => {
   insist(words.length > 0);
-  return words.shift() as string;
+  return words.pop() as string;
 };
 
-/** Takes one name with what stands in its brackets off the front of `words`. */
+/** Takes the next name off `words`, with what stands in its brackets. */
 function className(words: string[], depth = 0): ClassName {
   insist(depth <= MAX_DEPTH, 'too-large');
-  return { word: nextWord(words).replace(PACKAGE, ''), inside: words[0] === '(' ? inBrackets(words, depth + 1) : [] };
+  return { word: nextWord(words).replace(PACKAGE, ''), inside: words.at(-1) === '(' ? inBrackets(words, depth + 1) : [] };
 }
 
 function inBrackets(words: string[], depth: number): readonly ClassName[] {

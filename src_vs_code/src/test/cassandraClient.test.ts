@@ -161,6 +161,11 @@ test('the_keyspace_with_the_password_hashes_is_reached_neither_by_a_statement_no
   assert.deepEqual(['shop', 'Shop_2', 'a b', 'a/b', 'x'.repeat(49)].map(isCassandraKeyspace), [true, true, false, false, false]);
 });
 
+test('a_statement_that_reads_as_a_comment_is_refused', () => {
+  ['-- shows the orders\rDROP TABLE shop.orders', 'SELECT a /* \u202e */ FROM p.t'].forEach((cql) => assert.ok(CASSANDRA_CLIENT.refuseQuery(cql), JSON.stringify(cql)));
+  assert.equal(CASSANDRA_CLIENT.refuseQuery('-- shows the orders\r\nSELECT a FROM shop.orders'), undefined);
+});
+
 test('an_entry_names_one_cassandra_and_a_keyspace_without_logins', () => {
   const addressed = (stored: string) => bridgedDbConnection('cassandra', stored, 'shop', 'container');
   for (const [stored, why] of Object.entries({ 'cassandra://a:b@h/system%5Fauth': /keeps logins/, 'cassandra://a:b@h,h2/shop': /list of hosts/, 'cassandra://a:b@h?tls=false': /only be true/, 'http://a:b@h': /cassandra:\/\//, 'cassandra://h/shop': /no user/ })) {
@@ -209,6 +214,7 @@ test('an_answer_that_lies_about_its_size_or_shape_ends_at_a_limit', async () => 
     'a value behind the end': one(INT, all(int(2_000_000), Buffer.alloc(4))), 'a number of a wrong length': one(INT, value(Buffer.alloc(3))),
     'a huge list': one(all(short(0x20), INT), value(int(2_000_000_000))), 'a list with a rest': one(all(short(0x20), INT), value(all(int(0), int(1)))),
     'a deep type': one(all(...Array.from({ length: 5_000 }, () => short(0x20)), INT), int(-1)), 'short values of a wide type': rows([column('x', wide)], 9, Buffer.concat(Array.from({ length: 9 }, () => value(int(-1))))),
+    'long names of an own type in every row': rows([column('x', all(short(0x30), text('p'), text('t'), short(1), text('\u0001'.repeat(60_000)), INT))], 200, Buffer.concat(Array.from({ length: 200 }, () => value(int(-1))))),
     'a huge vector': one(inClass('VectorType(org.apache.cassandra.db.marshal.FloatType , 999999999)'), value(Buffer.alloc(4))), 'a vector of nothing': one(inClass('VectorType()'), value(Buffer.alloc(4))),
     'a type without a name': one(inClass('UserType(p)'), value(Buffer.alloc(4))), 'a deep class': one(inClass(`${'ListType('.repeat(5_000)}x`), int(-1)),
     'an unknown type': one(short(0x7f), int(-1)), 'a prepared statement': frame(8, all(int(4), text('id'))), 'compressed bytes': frame(8, int(1), 0x01), 'no answer to a statement': READY,

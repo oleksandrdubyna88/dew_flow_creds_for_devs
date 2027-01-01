@@ -93,6 +93,7 @@ function dataOf(body: CassandraBody, columns: readonly Column[]): readonly strin
   return Array.from({ length: count }, () => `[${columns.map(({ type }) => writtenValue(type, body.bytes(), budget)).join(',')}]`);
 }
 
+  // eslint-disable-next-line no-restricted-syntax -- the answer for an agent, never markup
 const done = (more: Readonly<Record<string, string>> = {}): CassandraText => ({ exitCode: 0, stdout: `${JSON.stringify({ ok: true, ...more })}\n`, stderr: '' });
 
 const ONLY_HERE = 'Each statement has a connection of its own, so USE has no effect on the next one. Write the keyspace before the name of the table.';

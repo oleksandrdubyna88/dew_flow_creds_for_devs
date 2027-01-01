@@ -213,7 +213,7 @@ function insistPlainText(query: string, value: unknown): void {
   const names = addNames(value, []);
   insistThat(written.length === names.length, 'A field stands twice in this command. Write each field once.');
   insistThat(written.every((name, at) => name === names[at]), 'JSON puts fields whose names are numbers (0, 1, 2…) first, in ascending order. Write them so.');
-  insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
+  insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u]|\\u(?!00[2-7]))*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
 }
 
 /** `relaxed: false`: the types stay as the agent wrote them, a 64-bit number with all its digits. */

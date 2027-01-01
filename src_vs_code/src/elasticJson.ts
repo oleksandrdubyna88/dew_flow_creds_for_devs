@@ -43,7 +43,7 @@ function countNames(value: unknown): number {
 const STRINGS = /"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?/g;
 const ESCAPES = /\\(?:u.{4}|.)/g;
 /** Signs that turn the order of what is shown around them, and half of a sign that no byte can carry. */
-const MISLEADING = /[\u202a-\u202e\u2066-\u2069]|\p{Surrogate}/u;
+export const MISLEADING = /[\u202a-\u202e\u2066-\u2069]|\p{Surrogate}/u;
 
 function parsed(text: string, example: string): unknown {
   try {

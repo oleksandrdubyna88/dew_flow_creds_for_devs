@@ -15,6 +15,10 @@ The new database type `cassandra` takes a `cassandra://` address (port 9042 unle
 - Only a login with user and password is used. A server that asks for another one is sent nothing of the entry.
 - Cassandra is sent its password as it is, so the rules of Redis, ClickHouse and Elasticsearch hold, with the checkbox *Require TLS* too.
 
+### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
+
+In a command of an agent, letters written as `\u0041` are refused, so that you read in the question what is sent. Behind an allowed one, such as `\u00fc`, they passed. No forbidden command got through that way.
+
 ### Added — a database entry can be an Elasticsearch, and an agent on a server can query it through a Remote Bridge (#519)
 
 The new database type `elasticsearch` takes an `http://` or `https://` address (port 9200 unless it names another). Measured with Elasticsearch 6.8, 7.17 and 9.6; OpenSearch is refused.

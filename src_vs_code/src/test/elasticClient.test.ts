@@ -108,6 +108,12 @@ test('a_bulk_that_failed_in_part_says_which_part_first_and_one_that_cannot_be_re
   assert.match(partly.stdout, /^1 of 2 actions failed.*\nAction 2 \(index, _id "2"\): mapper_parsing_exception: failed to parse\n/);
   assert.match(partly.stderr, /^1 of 2 actions failed/);
 
+  const nested = `{"errors":true,"items":[{"delete":{"_id":"1","error":{"type":${'['.repeat(100_000)}${']'.repeat(100_000)}}}}]}`;
+  assert.match((await asked(bulk, answer(200, nested))).stderr, /^1 of 1 actions failed/);
+  const proxy = await asked('PUT /orders/_doc/1\n{}', answer(200, '<html>Sign in</html>'));
+  assert.equal(proxy.exitCode, 1);
+  assert.match(proxy.stderr, /not known whether the request was carried out/);
+
   for (const said of ['{"took":1}', '{"errors":false', '']) {
     const { exitCode, stderr } = await asked(bulk, answer(200, said));
     assert.equal(exitCode, 1);

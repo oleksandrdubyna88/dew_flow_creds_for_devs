@@ -60,6 +60,20 @@ internal static class McpScript
         }
     }
 
+    /// <summary>The reply to <paramref name="id"/>. What comes before it is passed over: the server may acknowledge the captured listen after every reply of the handshake (#595).</summary>
+    internal static async Task<JsonNode> ReplyAsync(StreamReader output, string id, CancellationToken ct)
+    {
+        while (true)
+        {
+            var line = await output.ReadLineAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct)
+                ?? throw new InvalidOperationException($"stdout ended before {id} was answered");
+            if (IdOf(line) == id)
+            {
+                return JsonNode.Parse(line)!;
+            }
+        }
+    }
+
     /// <summary>The id of a reply, as text; empty for a notification or a line that is not JSON-RPC.</summary>
     internal static string IdOf(string line)
     {

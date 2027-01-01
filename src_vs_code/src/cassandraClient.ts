@@ -4,6 +4,7 @@ import { type CassandraText, cassandraFailure, cassandraText, faultOf } from './
 import { CASSANDRA_OP, CassandraLink, type CassandraReply, int, long, textMap } from './cassandraWire';
 import { DbLink, insist } from './dbLink';
 import type { DbOwnClient, DbOwnSession } from './dbOwnRoad';
+import { MISLEADING } from './elasticJson';
 
 /** The extension's own Cassandra client for a bridged query (issue #519, step 3): a login, the keyspace of the entry and one CQL statement. Pure. */
 
@@ -16,6 +17,11 @@ const noEntry = (name: string): string =>
   `${name} cannot be used through a Remote Bridge, because Cassandra keeps password hashes or the statements of others there. Its name may stand neither in the statement nor in the entry.`;
 const NO_QUERY = 'The statement is empty. Send one CQL statement.';
 
+/** Cassandra ends a `--` comment at a CR too, and a dialog need not show a new line there: what follows would read as a part of the comment (measured on 4.1 and 5.0). */
+const HIDES = /\r(?!\n)/;
+const HIDDEN = 'The statement holds a carriage return without a line feed, or a sign that changes how the text around it is shown. Leave it out.';
+const hides = (query: string): boolean => HIDES.test(query) || MISLEADING.test(query);
+
 const closedIn = (text: string): string | undefined => CLOSED.find((name) => text.toLowerCase().includes(name));
 
 /** A keyspace an entry may name: in `system_auth` a statement would not have to name it. */
@@ -25,6 +31,9 @@ export const isCassandraKeyspace = (keyspace: string): boolean => /^\w{1,48}$/.t
 function refusalOf(query: string): string | undefined {
   if (query.trim() === '') {
     return NO_QUERY;
+  }
+  if (hides(query)) {
+    return HIDDEN;
   }
   const closed = closedIn(query);
   return closed === undefined ? undefined : noEntry(closed);
@@ -47,6 +56,7 @@ type LoggedIn = Promise<string | undefined>;
 
 function unlessOurs(asked: string, { user, password }: BuiltDbConnection): string | undefined {
   if (!TAKES_PASSWORD.test(asked)) {
+    // eslint-disable-next-line no-restricted-syntax -- the text of a refusal, never markup
     return `Cassandra asks for a login of the kind ${JSON.stringify(asked.slice(0, 120))}. Only a login with user and password can be used. No password was sent.`;
   }
   return [user, password].some((word) => word === '' || word.includes('\0')) ? 'Cassandra asks for a login, and the entry has no user and password that it could take.' : undefined;
