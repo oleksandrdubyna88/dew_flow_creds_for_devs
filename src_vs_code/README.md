@@ -792,9 +792,14 @@ aggregating, collections and indexes. JavaScript, other databases and the stored
 list go out: those that read or change keys and values, and `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused.
 
 **ClickHouse is asked only through a Remote Bridge** too: one SQL statement over its HTTP port (usually 8123, or 8443 with TLS), and the rights of the entry's user
-decide what it may do. The answer is JSON unless the statement names a `FORMAT`. `getClientHTTPHeader` is refused.
+decide what it may do. The answer is JSON unless the statement names a `FORMAT`. A query with the word `getClientHTTPHeader` is refused; that is a hint
+and no wall, because ClickHouse has other spellings of a name, and what protects the password is that it goes in headers which that function does not give back.
 
-Off a Remote Bridge an agent's query of a Redis or a ClickHouse entry is refused.
+**Elasticsearch is asked only through a Remote Bridge** too: one request written as in the console of Kibana, `GET /orders/_search` on the first line and the body below it. Only
+requests of a fixed list go out: searching, counting, documents, `_bulk`, mappings, settings, and creating or deleting one index by its full name. SQL, several indices in a request that
+changes something, and every index whose name starts with a dot are refused. Give the entry a user with rights to the needed indices only: an administrator can read more than a list can stop.
+
+Off a Remote Bridge an agent's query of a Redis, ClickHouse or Elasticsearch entry is refused.
 
 **SSH keys are excluded** for a duller reason: a key means nothing except attached to a host, and the
 host entry already has `exec`.
@@ -1287,7 +1292,7 @@ Relay* already writes to User settings.
 | `wslAgentRelay` | `false` | Serve the SSH agent on a unix socket inside WSL distributions, so `ssh` and `git` there use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours). **From the UI:** *Set Up the WSL Agent Relay* |
 | `wslRelayCommand` | *(auto)* | What the relay runs inside the distribution — override only if `creds` is not on the default path there |
 | `wslRelayDistros` | `[]` | Which distributions get the relay; empty means the default distribution |
-| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB, Redis or ClickHouse with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. Redis and ClickHouse are sent the password as it is, so you are asked before the first query when the database has no TLS or a certificate that no public CA vouches for, for each entry, server and address; what you allowed without TLS can be taken back in *Settings*. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. A machine-wide setting: a workspace or folder value is not applied |
+| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse or Elasticsearch with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. Redis, ClickHouse and Elasticsearch are sent the password as it is, so you are asked before the first query when the database has no TLS or a certificate that no public CA vouches for, for each entry, server and address; what you allowed without TLS can be taken back in *Settings*. For the other types, and for an entry with no password, the first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. A machine-wide setting: a workspace or folder value is not applied |
 | `gitDeployKeys` | `{}` | Per-repository SSH key for the **git sync** transport: maps a repo URL to the entity whose key pushes it |
 
 ### Everything else

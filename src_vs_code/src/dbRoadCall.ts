@@ -27,7 +27,7 @@ import type { UseActionContext, UseActionResult } from './useActions';
 export interface DbRoad {
   readonly openTunnel: OpenTunnel;
   readonly person: DbRoadPerson;
-  readonly certs: Pick<DbCertStore, 'remembered' | 'personTrusts' | 'remember' | 'trust'>;
+  readonly certs: Pick<DbCertStore, 'remembered' | 'trustedByPerson' | 'remember' | 'trust'>;
   readonly plain: Pick<DbPlainStore, 'allowed' | 'allow'>;
 }
 
@@ -144,11 +144,11 @@ function notAccepted(call: RoadCall, verdict: Extract<DbTlsVerdict, { ok: false 
   return refuseCall(call, roadRefusal(verdict.why, call.place));
 }
 
-function permissionOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'withoutTls' | 'personTrusts'> {
+function permissionOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'withoutTls' | 'trustedByPerson'> {
   if (!sendsPasswordAsIs(asked.dbType) || connection.password === '') {
     return {};
   }
-  return { withoutTls: deps.road.plain.allowed(key) ? 'allowed' : 'asks', personTrusts: deps.road.certs.personTrusts(key) };
+  return { withoutTls: deps.road.plain.allowed(key) ? 'allowed' : 'asks', trustedByPerson: deps.road.certs.trustedByPerson(key) };
 }
 
 /** What the rule is asked about this server. */

@@ -1,7 +1,7 @@
 import { isIPv6 } from 'node:net';
 import type { DbEngine } from './dbEngine';
 import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Header, DR6Instance, DR6NativePort, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
-import { cleanHost } from './dbConnString';
+import { TLS_CHECKBOX, cleanHost } from './dbConnString';
 import { fitsHeader } from './dbHttp';
 import { fitsElasticUser } from './elasticClient';
 import type { DbVendor } from './bridgedDbClient';
@@ -566,8 +566,8 @@ const httpPort = (ctx: Ctx, port: string): string | Refusal => (ctx.dbType === '
 
 const portGiven = (ctx: Ctx, port: string | undefined, settings: Built['settings']): Pick<Built, 'port'> => optional('port', port ?? portWithTls(ctx, settings));
 
-/** With TLS and no port written, ClickHouse is asked at its port for TLS. */
-const portWithTls = (ctx: Ctx, settings: Built['settings']): string | undefined => (ctx.dbType === 'clickhouse' && saysTls(settings) ? '8443' : undefined);
+/** With TLS and no port written, a type is asked at its port for TLS, the one the form shows. */
+const portWithTls = (ctx: Ctx, settings: Built['settings']): string | undefined => (saysTls(settings) ? TLS_CHECKBOX[ctx.dbType]?.ports[1] : undefined);
 
 /** The user and the password (Q16): each stored and not empty, for every client, and holding no control character. */
 function secretOf(ctx: Ctx, field: 'user' | 'password', value: string | undefined): string | Refusal {

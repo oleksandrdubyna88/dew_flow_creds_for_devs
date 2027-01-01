@@ -64,7 +64,7 @@ async function wrongWord(kit) {
     const [name, given] = [`clickhouse wrong word ${server}`, { word: 'Another-519-word' }];
     await allowed(kit, server, name, given);
     const result = await ask(kit, server, name, given);
-    need(result.status === 200 && result.body.exitCode !== 0 && result.body.stderr.includes('AUTHENTICATION_FAILED'), `${server} did not refuse a wrong password by itself: ${told(result)}`);
+    need(result.status === 200 && result.body.exitCode !== 0 && result.body.stderr === 'ClickHouse refused the login of the entry, so the query did not run.', `${server} did not refuse a wrong password by itself: ${told(result)}`);
   });
   return `${SERVERS.join(' and ')} refused a wrong password`;
 }
@@ -145,7 +145,7 @@ async function answerTo(kit, server, request) {
 
 const isGood = (answer) => answer.startsWith('HTTP/1.1 200 ');
 
-/** 5. A query that fails after 23 MB of rows is an error with no row in it. The control: without the client's `wait_end_of_query` the same request is answered 200, with rows. */
+/** 5. A query that fails after 23 MB of rows is an error with no row in it. The control: with `wait_end_of_query=0` the same request is answered 200, with rows. */
 const LATE = 'SELECT number, throwIf(number=4000000) FROM numbers(5000000) SETTINGS max_block_size=65536 FORMAT CSV';
 async function lateError(kit) {
   const facts = await onBoth(async (server) => {

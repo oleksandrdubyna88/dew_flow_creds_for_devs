@@ -181,6 +181,8 @@ test('an_answer_that_lies_about_its_length_or_ends_early_is_no_success', async (
 
 test('an_error_of_clickhouse_is_an_error_and_a_failed_login_says_so', async () => {
   const w = await allowed();
+  w.server.raw = `${CHUNKED}1\r\n1\r\n0\r\nX-ClickHouse-Exception-Code: 241\r\n\r\n`;
+  assert.deepEqual(await w.ask().then(({ body }) => [body.exitCode, body.stdout]), [1, ''], 'said after the rows');
   for (const [status, headers] of [['500 Internal Server Error', ''], ['200 OK', 'X-ClickHouse-Exception-Code: 395\r\n']]) {
     w.server.raw = answerOf('Code: 395. DB::Exception', status, headers);
     assert.deepEqual(await w.ask().then(({ body }) => [body.exitCode, body.stdout, body.stderr]), [1, '', 'Code: 395. DB::Exception']);

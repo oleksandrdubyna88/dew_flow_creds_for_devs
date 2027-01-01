@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — a database entry can be an Elasticsearch, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `elasticsearch` takes an `http://` or `https://` address (port 9200 unless it names another). Measured with Elasticsearch 6.8, 7.17 and 9.6; OpenSearch is refused.
+
+- **One request, written as in the console of Kibana:** `GET /orders/_search` on the first line, the body below it. Only requests of a fixed list go out: searching and counting, documents, `_bulk`,
+  mappings and settings, and creating or deleting one index by its full name. SQL is not among them.
+- **An index whose name starts with a dot cannot be named**, neither in the path nor in a body, because Elasticsearch keeps the password hashes of its users in one. Even so, give the entry a user with
+  rights to the needed indices only: an administrator can read more than a list can stop, for example through an alias that already exists.
+- **A `_bulk` that failed in part is an error**, and the failed actions are named first.
+- Elasticsearch is sent its password as it is, so the rules of Redis and ClickHouse hold, with the checkbox *Require TLS* too.
+
 ### Added — a database entry can be a ClickHouse, and an agent on a server can query it through a Remote Bridge (#519)
 
 The new database type `clickhouse` takes an `http://`, `https://` or `clickhouse://` address of ClickHouse's HTTP port (usually 8123, or 8443 with TLS). Through a Remote Bridge

@@ -72,12 +72,13 @@ export class DbCertStore {
     return hashIn(text);
   }
 
-  /** Whether the person themselves accepted the certificate that is kept. False when there is none, or none that can be read. */
-  personTrusts(key: DbCertKey): boolean {
+  /** The certificate that the person themselves accepted. `undefined` when the kept one was only seen, when there is none, or none that can be read. */
+  trustedByPerson(key: DbCertKey): string | undefined {
     try {
-      return parsed(fs.readFileSync(this.fileOf(key), 'utf8')).asked === true;
+      const text = fs.readFileSync(this.fileOf(key), 'utf8');
+      return parsed(text).asked === true ? hashIn(text) : undefined;
     } catch {
-      return false;
+      return undefined;
     }
   }
 
