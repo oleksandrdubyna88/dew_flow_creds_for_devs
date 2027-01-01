@@ -214,6 +214,7 @@ function fingerprint(snapshot: ProfileSnapshot): string {
       Object.fromEntries(
         Object.entries(normalizeTombstones(snapshot.tombstones)).map(([id, t]) => [
           id,
+          // eslint-disable-next-line no-restricted-syntax -- a hash key for comparing tombstones, never markup
           `${t.deletedAt}|${JSON.stringify(sortRecord(t.v))}`,
         ]),
       ),
