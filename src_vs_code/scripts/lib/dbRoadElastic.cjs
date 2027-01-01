@@ -54,6 +54,9 @@ function doorOf(kit, server) {
 
 const contentType = (target) => (/\/_(?:bulk|msearch)$/.test(target) ? 'application/x-ndjson' : 'application/json');
 
+/** The rig asks `es` by its published port, and takes the two certificates made for it and no other. */
+const trustOf = ({ rig }, server) => (server === 'es' ? { ca: Object.values(rig.pairs), servername: 'creds-rig-server' } : {});
+
 /** `{ status, text }` of a request in the form of the console, sent as it stands as the administrator. */
 async function raw(kit, server, query) {
   const [line, ...rest] = query.split('\n');
@@ -62,7 +65,7 @@ async function raw(kit, server, query) {
   const port = await doorOf(kit, server);
   const headers = { ...(body.length === 0 ? {} : { 'Content-Type': contentType(target) }), 'Content-Length': body.length, Authorization: `Basic ${Buffer.from(`${ADMIN}:${kit.rig.word}`).toString('base64')}` };
   return new Promise((resolve, reject) => {
-    const sent = (server === 'es' ? https : http).request({ host: '127.0.0.1', port, method, path: target, headers, agent: false, timeout: 60_000, rejectUnauthorized: false }, (answer) => { // NOSONAR: the rig's own server
+    const sent = (server === 'es' ? https : http).request({ host: '127.0.0.1', port, method, path: target, headers, agent: false, timeout: 60_000, ...trustOf(kit, server) }, (answer) => {
       const parts = [];
       answer.on('data', (part) => parts.push(part));
       answer.on('error', reject);

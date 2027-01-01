@@ -274,7 +274,8 @@ async function startServers({ tool, scope, dir, ports, images = IMAGES, group = 
   const pairs = () => (made ??= certificatePairs(rig));
   await Promise.all([built, ...Object.entries(given).map(async ([name, one]) => {
     await (one.beside === undefined && !one.certified ? network : built);
-    await startDatabase(rig, name, one.certified ? { ...one, env: { ...one.env, ...(await pairs()) } } : one);
+    rig.pairs = one.certified ? await pairs() : rig.pairs;
+    await startDatabase(rig, name, one.certified ? { ...one, env: { ...one.env, ...rig.pairs } } : one);
   })]);
   await finish(rig);
   return rig;
