@@ -169,7 +169,7 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     }
     try {
       const refreshed = await refreshIdToken(clientId, clientSecret, session.refreshToken);
-      await this.changeSessions((now) =>
+      const before = await this.changeSessions((now) =>
         now.map((s) =>
           s.id === session.id
             ? {
@@ -181,7 +181,7 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
             : s,
         ),
       );
-      return refreshed.idToken;
+      return before.some((s) => s.id === session.id) ? refreshed.idToken : undefined; // signed out meanwhile
     } catch {
       return undefined;
     }
@@ -273,7 +273,7 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     }
   }
 
-  /** Answers the sessions as they were. Nothing is stored when `of` drops none and adds none. */
+  /** Answers the sessions as they were. Nothing is stored when `of` answers the same sessions. */
   private changeSessions(of: (now: StoredSession[]) => StoredSession[]): Promise<StoredSession[]> {
     return this.writes.run(async () => {
       const now = await this.readSessions();

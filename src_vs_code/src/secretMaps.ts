@@ -14,6 +14,11 @@ import {
   vpnConfigSecretKey,
 } from './secretKeys';
 
+interface KindOfSecret {
+  bundleKey: SecretMapKey;
+  key: (accountId: string, entityId: string) => string;
+}
+
 /**
  * Every per-entity secret kept as ONE string under ONE key, by the bundle field that carries it.
  *
@@ -45,10 +50,7 @@ export type SecretMapKey =
 
 export type SecretMaps = Record<SecretMapKey, Record<string, string>>;
 
-export const SECRET_KINDS: ReadonlyArray<{
-  bundleKey: SecretMapKey;
-  key: (accountId: string, entityId: string) => string;
-}> = [
+export const SECRET_KINDS: readonly KindOfSecret[] = [
   { bundleKey: 'passwords', key: (a, e) => secretKey(a, e) },
   { bundleKey: 'privateKeys', key: (a, e) => privateKeySecretKey(a, e) },
   { bundleKey: 'vpnConfigs', key: (a, e) => vpnConfigSecretKey(a, e) },
@@ -135,12 +137,12 @@ export async function storeSecretMaps(chest: SecretChest, accountId: string, map
 }
 
 interface Change {
-  readonly kind: (typeof SECRET_KINDS)[number];
+  readonly kind: KindOfSecret;
   readonly entityId: string;
   readonly value: string;
 }
 
-async function changesOf(chest: SecretChest, accountId: string, kind: Change['kind'], maps: SecretMaps): Promise<Change[]> {
+async function changesOf(chest: SecretChest, accountId: string, kind: KindOfSecret, maps: SecretMaps): Promise<Change[]> {
   const changes: Change[] = [];
   for (const [entityId, value] of Object.entries(maps[kind.bundleKey])) {
     if ((await chest.get(kind.key(accountId, entityId))) !== value) {

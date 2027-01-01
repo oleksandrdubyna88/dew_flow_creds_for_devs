@@ -7,7 +7,7 @@ import * as crypto from 'node:crypto';
 export interface SecretRecord {
   /** The digest of the value as it is now. "No value" has a digest too. */
   readonly now: string;
-  /** The digests of what it replaced, the last one last. A window that reads one of them has not heard yet. */
+  /** The digests of all it replaced while the record is there. A window that reads one of them has not heard yet. */
   readonly replaced: readonly string[];
   /** The number of the window that stored it (`WindowNumbers`). */
   readonly by: number;
@@ -21,9 +21,6 @@ export type SecretRecords = Readonly<Record<string, SecretRecord>>;
 /** All values of one entry share a file. A keychain key is the account and the entry, and a suffix after `:` (`secretKeys.ts`). */
 export const fileOfSecret = (key: string): string => key.split(':', 1)[0];
 
-/** Far more than the values one key can have on their way at once: a window would have to hear nothing for as many changes of one secret. */
-const KEPT = 200;
-
 /** Keyed, so a short password cannot be guessed from the file; over the key's name as well, so that equal values of two entries look different. */
 export function digestOfSecret(device: Buffer, key: string, value: string | undefined): string {
   return crypto.createHmac('sha256', device).update(JSON.stringify([key, value ?? null])).digest('base64');
@@ -33,12 +30,17 @@ export function digestOfSecret(device: Buffer, key: string, value: string | unde
 export function recordOf(was: SecretRecord | undefined, read: string, next: string, by: number, at: number): SecretRecord {
   const known = was === undefined ? [] : [...was.replaced, was.now];
   const replaced = [...new Set([...known, read])].filter((digest) => digest !== next);
-  return { now: next, replaced: replaced.slice(-KEPT), by, at };
+  return { now: next, replaced, by, at };
 }
 
 /** Whether what a window reads was replaced since. A digest no record names is a value that an older version stored: it is taken. */
 export function isReplaced(record: SecretRecord | undefined, read: string): boolean {
   return record?.replaced.includes(read) === true;
+}
+
+/** `read` is the value after all: its writer was gone before it stored another one. Who still reads an older one has not heard yet. */
+export function settledOn(record: SecretRecord, read: string, by: number, at: number): SecretRecord {
+  return { now: read, replaced: record.replaced.filter((digest) => digest !== read), by, at };
 }
 
 export const isSameRecord = (one: SecretRecord, other: SecretRecord | undefined): boolean => one.now === other?.now && one.by === other.by && one.at === other.at;

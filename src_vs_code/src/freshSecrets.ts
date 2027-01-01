@@ -3,7 +3,7 @@ import type * as vscode from 'vscode';
 import { RunAgain } from './leasedQueue';
 import { isLockShareKey } from './lockRecord';
 import { RecordFiles } from './recordFiles';
-import { SecretRecord, SecretRecords, digestOfSecret, fileOfSecret, isReplaced, isSameRecord, recordOf, secretRecordsIn } from './secretRecord';
+import { SecretRecord, SecretRecords, digestOfSecret, fileOfSecret, isReplaced, isSameRecord, recordOf, secretRecordsIn, settledOn } from './secretRecord';
 import { Here, heardByAll, openWindows, windowListIn, withHeard, withWindow } from './windowNumbers';
 
 /**
@@ -57,7 +57,6 @@ const DEVICE_KEY_BYTES = 32;
 
 interface Look {
   readonly value: string | undefined;
-  readonly digest: string;
   readonly record: SecretRecord | undefined;
   /** The record again, when it says that the value was replaced. */
   readonly old: SecretRecord | undefined;
@@ -68,6 +67,7 @@ export class FreshSecrets {
   private device: Buffer = Buffer.alloc(0);
   /** Where the device key is, once `start` was asked for. */
   private slot: string | undefined;
+  private starting: Promise<void> | undefined;
   private me = 0;
   /** The windows that were open when this one started. */
   private besides: ReadonlySet<number> = new Set();
@@ -91,8 +91,15 @@ export class FreshSecrets {
    * Before anything else: this window's number, and the device key under `slot`, which the digests are made with. The key is made once:
    * a file names it before it is stored, so a window that starts at the same moment waits for it and makes no second one.
    */
-  async start(slot: string): Promise<void> {
+  start(slot: string): Promise<void> {
     this.slot = slot;
+    this.starting ??= this.begin(slot).finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
+  }
+
+  private async begin(slot: string): Promise<void> {
     this.startedAt = this.now();
     await this.deps.writes.run(() => this.takeNumber());
     this.device = await this.agreedKey(slot);
@@ -118,33 +125,43 @@ export class FreshSecrets {
   }
 
   private async agreedKey(slot: string): Promise<Buffer> {
-    let key = await this.deps.writes.run(() => this.keyUnder(slot));
-    while (key === undefined) {
-      await this.pause(LOOK_MS);
-      key = await this.deps.writes.run(() => this.keyUnder(slot));
+    for (;;) {
+      const { key, isAwaited } = await this.keyUnder(slot);
+      if (key !== undefined) {
+        return key;
+      }
+      await (isAwaited ? this.pause(LOOK_MS) : this.deps.writes.run(() => this.nameKey(slot)));
     }
-    return key;
   }
 
-  /** The key the file names. When that one does not come for 10 s, the one that is there, else a new one: the keychain was lost. */
-  private async keyUnder(slot: string): Promise<Buffer | undefined> {
+  /** The key the file names, or whether it may still come. */
+  private async keyUnder(slot: string): Promise<{ readonly key?: Buffer; readonly isAwaited: boolean }> {
     const named = await this.deps.files.get(DEVICE);
     const there = deviceKeyIn(await this.deps.raw.get(slot));
-    if (there !== undefined && named === nameOfKey(there)) {
-      return there;
-    }
-    return this.mayStillCome(named) ? undefined : this.nameKey(slot, there);
+    return there !== undefined && named === nameOfKey(there) ? { key: there, isAwaited: false } : { isAwaited: this.mayStillCome(named) };
   }
 
   private mayStillCome(named: unknown): boolean {
     return named !== undefined && this.now() - this.startedAt < HEARD_BY_MS;
   }
 
-  private async nameKey(slot: string, there: Buffer | undefined): Promise<Buffer> {
-    const key = there ?? crypto.randomBytes(DEVICE_KEY_BYTES);
-    await this.deps.files.put(DEVICE, nameOfKey(key));
-    await (there === undefined ? this.deps.raw.store(slot, key.toString('base64')) : undefined);
-    return key;
+  /** Names the key that is there, else a new one: none was made yet, or the keychain was lost. Unless another window has just done it. */
+  private async nameKey(slot: string): Promise<void> {
+    if (!(await this.keyUnder(slot)).isAwaited) {
+      const there = deviceKeyIn(await this.deps.raw.get(slot));
+      const key = there ?? crypto.randomBytes(DEVICE_KEY_BYTES);
+      await this.deps.files.put(DEVICE, nameOfKey(key));
+      await (there === undefined ? this.storeKey(slot, key) : undefined);
+    }
+  }
+
+  private async storeKey(slot: string, key: Buffer): Promise<void> {
+    try {
+      await this.deps.raw.store(slot, key.toString('base64'));
+    } catch (error) {
+      await this.deps.files.remove(DEVICE).catch(() => undefined); // nobody waits for a key that was not stored
+      throw error;
+    }
   }
 
   async get(key: string): Promise<string | undefined> {
@@ -183,7 +200,8 @@ export class FreshSecrets {
 
   private async recorded(key: string, value: string | undefined, write: () => Thenable<void>): Promise<void> {
     const look = await this.look(key);
-    const { digest, record } = look;
+    const { record } = look;
+    const digest = digestOfSecret(this.device, key, look.value);
     const next = digestOfSecret(this.device, key, value);
     if (digest === next && look.old === undefined) {
       await write(); // as far as this window knows it changes nothing; a window of an older version may have stored something since
@@ -205,9 +223,13 @@ export class FreshSecrets {
   /** The value first: a record that is written meanwhile then speaks of it, and never the other way round. */
   private async look(key: string): Promise<Look> {
     const value = await this.deps.raw.get(key);
-    const digest = digestOfSecret(this.device, key, value);
     const record = (await this.records(fileOfSecret(key)))[key];
-    return { value, digest, record, old: isReplaced(record, digest) ? record : undefined };
+    return { value, record, old: this.isOld(record, key, value) ? record : undefined };
+  }
+
+  /** Most values have no record: their digest is not made. */
+  private isOld(record: SecretRecord | undefined, key: string, value: string | undefined): boolean {
+    return record !== undefined && isReplaced(record, digestOfSecret(this.device, key, value));
   }
 
   private async records(file: string): Promise<SecretRecords> {
@@ -246,13 +268,13 @@ export class FreshSecrets {
   }
 
   /** Nothing else can come when the writer was gone before this window started. Otherwise this window may simply be late, and refuses. */
-  private async takeAsItIs(key: string, { digest }: Look, record: SecretRecord): Promise<void> {
+  private async takeAsItIs(key: string, { value }: Look, record: SecretRecord): Promise<void> {
     if (!this.wasGoneBefore(record)) {
       throw new SecretNotYet(this.deps.nameOf(key), !(await this.isOpen(record.by)));
     }
     await this.deps.writes.run(async () => {
       const isSame = isSameRecord(record, (await this.records(fileOfSecret(key)))[key]);
-      await (isSame ? this.putRecord(key, { now: digest, replaced: [], by: this.me, at: this.now() }) : undefined);
+      await (isSame ? this.putRecord(key, settledOn(record, digestOfSecret(this.device, key, value), this.me, this.now())) : undefined);
     });
   }
 
@@ -261,20 +283,26 @@ export class FreshSecrets {
    * that has just started waits with its word: what it read at its start may itself be late.
    */
   async tidy(): Promise<void> {
+    const before = this.now() - 1; // a change of this very moment may not be in the list of files
     const isSettled = this.device.length > 0 && this.now() - this.startedAt >= HEARD_BY_MS;
     const files = isSettled ? (await this.deps.files.names()).filter((name) => name !== WINDOWS && name !== DEVICE) : [];
     if (files.length > 0) {
-      const heard = await this.heardUntil(files);
-      await this.noteHeard(heard);
+      await this.noteHeard(Math.min(before, await this.heardUntil(files)));
       await this.removeOld(files);
     }
   }
 
-  /** The last change, or the one before the first that has not arrived. */
+  /** The last change, or the one before the first that has not arrived. One value after the other: a sync may have changed thousands. */
   private async heardUntil(files: readonly string[]): Promise<number> {
-    const all = (await Promise.all(files.map((file) => this.records(file)))).flatMap((records) => Object.entries(records));
-    const missed = await Promise.all(all.map(async ([key, { at }]) => (this.isMissed((await this.look(key)).old) ? [at - 1] : [])));
-    return Math.min(Math.max(...all.map(([, { at }]) => at)), ...missed.flat());
+    let last = 0;
+    let missed = Infinity;
+    for (const file of files) {
+      for (const [key, { at }] of Object.entries(await this.records(file))) {
+        last = Math.max(last, at);
+        missed = this.isMissed((await this.look(key)).old) ? Math.min(missed, at) : missed;
+      }
+    }
+    return Math.min(last, missed - 1);
   }
 
   /** Nothing else comes from a writer that was gone when this window started. */
@@ -289,15 +317,26 @@ export class FreshSecrets {
     }
   }
 
+  /** What is old stays old, unless its entry is changed again: so each is looked at once more in the turn that removes it. */
   private async removeOld(files: readonly string[]): Promise<void> {
     const old = await this.oldOnes(files);
-    await (old.length === 0 ? undefined : this.deps.writes.run(async () => void (await Promise.all((await this.oldOnes(old)).map((file) => this.deps.files.remove(file))))));
+    if (old.length > 0) {
+      await this.deps.writes.run(async () => {
+        for (const file of await this.oldOnes(old)) {
+          await this.deps.files.remove(file);
+        }
+      });
+    }
   }
 
   private async oldOnes(files: readonly string[]): Promise<readonly string[]> {
     const heard = heardByAll(windowListIn(await this.deps.files.get(WINDOWS)), this.deps.here);
-    const isOld = async (file: string): Promise<readonly string[]> => (Object.values(await this.records(file)).every(({ at }) => at <= heard) ? [file] : []);
-    return (await Promise.all(files.map(isOld))).flat();
+    const old: string[] = [];
+    for (const file of files) {
+      const isOld = Object.values(await this.records(file)).every(({ at }) => at <= heard);
+      old.push(...(isOld ? [file] : []));
+    }
+    return old;
   }
 
   private wasGoneBefore(record: SecretRecord): boolean {
