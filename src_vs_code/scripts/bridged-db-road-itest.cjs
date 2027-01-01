@@ -3,9 +3,10 @@
 //
 //   npm run compile && node scripts/bridged-db-road-itest.cjs [group]        (Linux with Docker and OpenSSH's client)
 //
-// A group is the servers and the legs of one CI job (`GROUPS`): `clients`, which runs when none is named, or `clickhouse`.
+// A group is the servers and the legs of one CI job (`GROUPS`): `clients`, which runs when none is named, `clickhouse` or `elasticsearch`.
 //
-// MongoDB, Redis and ClickHouse have no client in the image: the extension asks them itself (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`, `lib/dbRoadClickhouse.cjs`).
+// MongoDB, Redis, ClickHouse and Elasticsearch have no client in the image: the extension asks them itself (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`, `lib/dbRoadClickhouse.cjs`,
+// `lib/dbRoadElastic.cjs`).
 //
 // The rig is `lib/dbRoadServers.cjs` (PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB, Redis and the bridge's server on a private network) and `lib/dbRoadFakes.cjs` (servers that lie). The legs are in
 // `lib/dbRoadLegs.cjs` and `lib/dbRoadLeftovers.cjs`: one line each, PASS or FAIL with its fact; a leg that was not measured, or whose control did not show the danger, is a FAIL.
@@ -25,6 +26,7 @@ const roadLegs = require('./lib/dbRoadLegs.cjs');
 const mongo = require('./lib/dbRoadMongo.cjs');
 const redis = require('./lib/dbRoadRedis.cjs');
 const clickhouse = require('./lib/dbRoadClickhouse.cjs');
+const elasticsearch = require('./lib/dbRoadElastic.cjs');
 const { leftovers, LEFTOVER_LEGS, watchArguments } = require('./lib/dbRoadLeftovers.cjs');
 
 const { TYPES, legsOf, noWay } = roadLegs;
@@ -38,6 +40,7 @@ const GROUPS = {
     first: [...TYPES.flatMap(legsOf), ...mongo.LEGS, ...redis.LEGS, { id: 'no-way', run: noWay }], last: [...roadLegs.LAST_LEGS, mongo.RENEWED, redis.RENEWED], end: [], inImage: true,
   },
   clickhouse: { first: clickhouse.LEGS, last: [clickhouse.RENEWED], end: [clickhouse.KEPT], road: clickhouse.ROAD },
+  elasticsearch: { first: elasticsearch.LEGS, last: [elasticsearch.RENEWED], end: [elasticsearch.KEPT], road: elasticsearch.ROAD },
 };
 const idsOf = ({ first, last, end, inImage }) => [...[...first, ...last, ...end].map(({ id }) => id), 'secrets', ...(inImage ? LEFTOVER_LEGS : [])];
 

@@ -1,13 +1,13 @@
 #!/bin/bash
 # The servers of `bridged-mongo-windows-itest.cjs`, inside the WSL distribution, as root and in the foreground: an OpenSSH server, two MongoDB, `mo` (TLS only, a self-signed
-# certificate) and `mo-plain` (no TLS), two Redis, `re` and `re-plain`, the same way, and one ClickHouse that is both `ch` (its port with TLS) and `ch-plain` (its port without). They end when standard input ends, and this script removes its folder.
+# certificate) and `mo-plain` (no TLS), two Redis, `re` and `re-plain`, the same way, one ClickHouse that is both `ch` (its port with TLS) and `ch-plain` (its port without), and a script in the place of an Elasticsearch, `es-plain` (`elasticScripted.cjs` beside <setup.cjs>). They end when standard input ends, and this script removes its folder.
 #
-#   mongoInWsl.sh <mongod> <setup.cjs> <clickhouse> <port of sshd> <port of mo> <port of mo-plain> <port of re> <port of re-plain> <port of ch> <port of ch-plain> <port for the rig's own ClickHouse client>
+#   mongoInWsl.sh <mongod> <setup.cjs> <clickhouse> <port of sshd> <port of mo> <port of mo-plain> <port of re> <port of re-plain> <port of ch> <port of ch-plain> <port for the rig's own ClickHouse client> <port of es-plain>
 #
 # Standard input, a line each: the database password; the public key that may sign in. Standard output: `HOSTKEY <key>`, then `READY`, or `FAILED <why>`.
 # After `READY` a line `log <server>` prints that server's log, or the `ACL LOG` of a Redis, and then `END`; `tables <server>` prints the log tables of a ClickHouse. The end of the input ends the servers.
 set -u
-mongod=$1 setup=$(realpath "$2") clickhouse=$3 ssh_port=$4 tls_port=$5 plain_port=$6 redis_tls_port=$7 redis_port=$8 house_tls_port=$9 house_port=${10} house_own_port=${11}
+mongod=$1 setup=$(realpath "$2") clickhouse=$3 ssh_port=$4 tls_port=$5 plain_port=$6 redis_tls_port=$7 redis_port=$8 house_tls_port=$9 house_port=${10} house_own_port=${11} elastic_port=${12}
 IFS= read -r word
 IFS= read -r authorized
 dir=$(mktemp -d /tmp/testsToDelete-creds-mongo-XXXXXX) || exit 1
@@ -124,6 +124,9 @@ house_tables() {
     ask_house "select * from system.$table format TSV"
   done
 }
+printf '%s\n' "$word" | node "$(dirname "$setup")/elasticScripted.cjs" "$elastic_port" > es-plain.log 2>&1 &
+started+=("$!")
+ready "$elastic_port" || fail 'the script of Elasticsearch did not start'
 ready "$ssh_port" || fail 'the OpenSSH server did not start'
 
 echo "HOSTKEY $(cut -d' ' -f1,2 host.pub)"
@@ -131,7 +134,7 @@ echo 'READY'
 # `log <name>` prints that server's log; the end of the input ends everything.
 while IFS= read -r order; do
   case $order in
-    'log mo' | 'log mo-plain') cat "$dir/${order#log }.log" ;;
+    'log mo' | 'log mo-plain' | 'log es-plain') cat "$dir/${order#log }.log" ;;
     'log re' | 'log re-plain') redis "${order#log }" --user road acl log ;;
     'log ch' | 'log ch-plain') cat "$dir/ch.log" ;;
     'tables ch' | 'tables ch-plain') house_tables ;;
