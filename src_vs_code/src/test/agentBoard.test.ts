@@ -13,8 +13,8 @@ import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /**
  * The board of the SSH agents (#468): what a window writes of itself, and what the others believe. Real views over one real folder; the
- * agent is a list the test changes, the clock and the running processes are the test's, and no test waits for a timer: a beat is
- * `publisher.run()` and a poll is `watch.poll()`.
+ * agent is a list the test changes, the clock and the running processes are the test's. A beat is `publisher.run()` and a poll is
+ * `watch.poll()`; only the last test waits for runs that timers start.
  */
 
 const scope = cleanupScope();
@@ -125,7 +125,7 @@ test('an older window is found by its announcement, once; a dead one, this windo
   assert.deepEqual(kindsOf(await b.others()), [[201, 'live'], [203, 'unreported']]);
 });
 
-test('a report that is broken, too large, foreign, newer or of wrong types is unreadable, never a throw and never followed through a link', async (t) => {
+test('a report that is broken, too large, foreign, newer or of wrong types is unreadable, never a throw; a link in its place is not followed', async (t) => {
   const p = profile('agent-board-broken');
   const [a, b] = [openWindow(t, p, 301), openWindow(t, p, 302)];
   await a.load(served('k1'));
@@ -198,18 +198,22 @@ test('with no notification the next beat repairs everything: a change, a deleted
   assert.deepEqual(await keysSeen(), [['k1']]);
 });
 
-test('130 keys: the report names 128, those that sign without asking or are paused among them, and counts the rest; one over 64 KiB is shortened and stays readable', async (t) => {
+test('130 keys: the report names 128, those that sign without asking first, and counts the rest; one over 64 KiB is shortened and stays readable', async (t) => {
   const p = profile('agent-board-many');
   const [a, b] = [openWindow(t, p, 501), openWindow(t, p, 502)];
-  const last = [served('open', { until: T0 + MINUTE }), served('paused', { paused: true })];
-  await a.load(...Array.from({ length: 128 }, (_, i) => served(`k${i}`)), ...last);
+  const last = [served('open', { until: T0 + MINUTE }), served('last')];
+  await a.load(...Array.from({ length: 128 }, (_, i) => served(`k${i}`, { paused: true })), ...last);
   const [many] = await b.others();
   assert.ok(many.kind === 'live');
   assert.deepEqual([many.keys.length, many.more], [128, 2]);
-  assert.ok(['open', 'paused'].every((id) => many.keys.some((key) => key.entityId === id)));
+  assert.equal(many.keys[0].entityId, 'open', 'also among 128 paused ones: "none signs without asking" is never said of a key that is only counted');
   const [own] = a.view.windows();
   assert.ok(own.kind === 'live');
   assert.deepEqual([own.keys.length, own.more], [130, 0], 'its own window lists them all');
+  const repaints = a.repaints;
+  a.keys[129] = served('last', { forwardedAt: T0 });
+  await a.view.publisher.run();
+  assert.equal(a.repaints, repaints + 1, 'and is drawn again for a key that the report only counts');
 
   a.keys.splice(0, a.keys.length, ...Array.from({ length: 100 }, (_, i) => served(`${i}-${'x'.repeat(2000)}`)));
   await a.view.publisher.run();
@@ -242,13 +246,27 @@ test('no agent: no folder and no beat; a collection that reports a change writes
   await new Promise((resolve) => setTimeout(resolve, 900));
   assert.equal(writes, 2, 'the first report, and one more for what the collection itself changed');
 
+  const closing = a.view.close();
+  assert.equal(existsSync(a.folder), false, 'at once: VS Code does not wait for the rest');
+  await closing;
   const b = openWindow(t, p, 602);
+  const mkdir = fsp.mkdir.bind(fsp);
+  let make = (): void => undefined;
+  const held = new Promise<void>((resolve) => (make = resolve));
+  const making = new Promise<void>((reached) => {
+    t.mock.method(fsp, 'mkdir', async (...args: Parameters<typeof fsp.mkdir>) => {
+      if (args[0] === b.folder) {
+        reached();
+        await held;
+      }
+      return mkdir(...args);
+    });
+  });
   b.view.addressChanged('up');
-  while (!existsSync(b.folder)) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  await b.view.close(); // the lock is being taken now: its folder is there, and the window does not know yet that it holds it
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await making;
+  const closed = b.view.close(); // the lock is being taken: its folder is not there yet, and appears after the removal at once
+  make();
+  await closed;
   await b.view.publisher.run();
   assert.equal(await exists(b.folder), false);
 });

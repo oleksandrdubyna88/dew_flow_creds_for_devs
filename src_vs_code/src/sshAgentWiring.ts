@@ -107,8 +107,13 @@ export function connectAgentToStorage(
 export function connectAgentToTree(
   provider: Pick<CredTreeDataProvider, 'refresh' | 'signWindowLabel' | 'promptsPaused'>,
   sshAgent: Pick<SshAgentManager, 'windowsFor' | 'onWindowsChanged' | 'promptsPaused'>,
+  /** Told after the repaint: the other windows hear of it soon (#468). */
+  andThen: () => void,
 ): void {
-  sshAgent.onWindowsChanged = () => provider.refresh();
+  sshAgent.onWindowsChanged = () => {
+    provider.refresh();
+    andThen();
+  };
   provider.signWindowLabel = (accountId, nodeId) =>
     signWindowLabel(sshAgent.windowsFor(accountId, nodeId), Date.now(), -new Date().getTimezoneOffset());
   provider.promptsPaused = (accountId, nodeId) => sshAgent.promptsPaused(accountId, nodeId); // #260: `:promptspaused`, *prompts paused*
@@ -148,9 +153,9 @@ export function wireSshAgent(deps: SshAgentWiringDeps): SshAgentManager {
     onAddress(address);
     view?.addressChanged(address);
   });
-  connectAgentToTree(provider, sshAgent);
   const agents = wireAgentView({ storage, storageDir, vaultKeys, provider, sshAgent });
   view = agents.view;
+  connectAgentToTree(provider, sshAgent, () => agents.view.publisher.request());
   // The storage link stays LAST and the lock link second: tests dispose them by position.
   const resume = vscode.commands.registerCommand('credSshManager.resumeAgentPrompts', (target: unknown) => resumeAgentPrompts(sshAgent, target)); // #260
   const lockLink = connectAgentToLock(vaultKeys, sshAgent, connectAgentToOtherWindows(storageDir, sshAgent)); // #270: heard first, then told

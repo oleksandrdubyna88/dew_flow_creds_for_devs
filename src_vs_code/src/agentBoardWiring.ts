@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import type { AgentKeyFacts } from './agentBoard';
 import { AgentView } from './agentView';
-import type { AgentSource } from './agentsSection';
+import type { AgentSource } from './agentRows';
 import { NO_PAUSED_PROMPTS, askedAgainMessage, keyChangedNotice, promptsResumedNotice, unloadedHereNotice, windowLabel } from './sshAgentTexts';
 import type { SshAgentManager } from './sshAgentManager';
 import { markedButUnloaded } from './sshAgentReconcile';
@@ -28,7 +28,6 @@ export interface AgentViewDeps {
   readonly sshAgent: SshAgentManager;
 }
 
-/** Call it after `connectAgentToTree`: every change of the signing windows then also reaches the board. */
 export function wireAgentView(deps: AgentViewDeps): { readonly view: AgentView; readonly disposables: readonly vscode.Disposable[] } {
   const { storage, storageDir, provider, sshAgent } = deps;
   const view = new AgentView({
@@ -45,13 +44,8 @@ export function wireAgentView(deps: AgentViewDeps): { readonly view: AgentView; 
     nameOf: (accountId, entityId) => storage.getNode(accountId, entityId)?.name,
     now: () => Date.now(),
   };
-  const repaint = sshAgent.onWindowsChanged;
-  sshAgent.onWindowsChanged = () => {
-    repaint();
-    view.publisher.request();
-  };
   view.watch.start();
-  return { view, disposables: [{ dispose: () => view.close() }, ...agentKeyCommands(deps, view)] };
+  return { view, disposables: [{ dispose: () => void view.close() }, ...agentKeyCommands(deps, view)] };
 }
 
 /** One action: does it, and answers what the person is told. */

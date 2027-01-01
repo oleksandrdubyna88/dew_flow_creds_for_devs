@@ -79,37 +79,40 @@ export function agentWindowFolder(storageDir: string, pid: number): string {
 
 /** The real filesystem for this board: every read is careful and bounded, and a rename waits for a reader that has the file open (Windows). */
 export function agentBoardFs(): BoardFs {
-  return { ...nodeBoardFs(), readFile: async (file) => readBounded(file, MAX_REPORT_BYTES), rename: nodeLockFs().rename };
+  return { ...nodeBoardFs(), readFile: (file) => readBounded(file, MAX_REPORT_BYTES), rename: nodeLockFs().rename };
 }
 
 // ---------- the report ----------
 
 /** The text of the report of acquisition `id`: at most {@link MAX_REPORT_KEYS} keys and {@link MAX_REPORT_BYTES} bytes. */
 export function reportText(id: string, state: AgentState): string {
-  let kept = listedKeys(state.keys);
-  let text = textOf(id, state, kept);
-  while (kept.length > 0 && Buffer.byteLength(text) > MAX_REPORT_BYTES) {
+  const whole = textOf(id, state, state.keys);
+  return fits(whole) && state.keys.length <= MAX_REPORT_KEYS ? whole : shortened(id, state);
+}
+
+const fits = (text: string): boolean => Buffer.byteLength(text) <= MAX_REPORT_BYTES;
+
+/** The keys that sign without asking first, then the paused ones: as long as a listed key asks, every key that is only counted asks too. */
+function shortened(id: string, state: AgentState): string {
+  let kept = [...state.keys].sort((a, b) => weightOf(b) - weightOf(a)).slice(0, MAX_REPORT_KEYS);
+  while (kept.length > 0 && !fits(textOf(id, state, kept))) {
     kept = kept.slice(0, -1);
-    text = textOf(id, state, kept);
   }
-  return text;
+  return textOf(id, state, kept);
+}
+
+function weightOf(key: AgentKeyFacts): number {
+  const open = key.all !== undefined || key.login !== undefined;
+  return (open ? 2 : 0) + (key.paused ? 1 : 0);
 }
 
 function textOf(id: string, { window, socket, keys, more }: AgentState, kept: readonly AgentKeyFacts[]): string {
   return JSON.stringify({ v: 1, id, window, socket, keys: kept, more: more + keys.length - kept.length } satisfies AgentReport);
 }
 
-function listedKeys(keys: readonly AgentKeyFacts[]): readonly AgentKeyFacts[] {
-  return keys.length > MAX_REPORT_KEYS ? [...keys].sort(tellingFirst).slice(0, MAX_REPORT_KEYS) : keys;
-}
-
-/** A key that signs without asking, or is paused, is not among those that are only counted. */
-function tellingFirst(a: AgentKeyFacts, b: AgentKeyFacts): number {
-  return Number(tells(b)) - Number(tells(a));
-}
-
-function tells(key: AgentKeyFacts): boolean {
-  return [key.all !== undefined, key.login !== undefined, key.paused].some(Boolean);
+/** One key of one window: an entry's id alone can stand in two accounts. */
+export function keyIdOf({ accountId, entityId }: Pick<AgentKeyFacts, 'accountId' | 'entityId'>): string {
+  return JSON.stringify([accountId, entityId]);
 }
 
 /** The report in `raw`, when acquisition `id` wrote it and every field is of its type; else `undefined`, never a throw. */
@@ -127,7 +130,7 @@ function areKeys(value: unknown): boolean {
   if (!Array.isArray(value) || value.length > MAX_REPORT_KEYS || !value.every(isKey)) {
     return false;
   }
-  return new Set(value.map((key) => JSON.stringify([key.accountId, key.entityId]))).size === value.length;
+  return new Set(value.map(keyIdOf)).size === value.length;
 }
 
 function isKey(value: unknown): value is AgentKeyFacts {

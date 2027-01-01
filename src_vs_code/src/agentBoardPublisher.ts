@@ -1,3 +1,4 @@
+import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { type AgentState, REPORT_FILE, agentWindowFolder, reportText } from './agentBoard';
 import { type BoardFs, writeAtomic } from './bridgeBoard';
@@ -22,12 +23,13 @@ export interface PublisherPorts {
   readonly lockOf: (folder: string) => WindowLock;
   /** What this window's agent holds now. It can end signing windows, and so ask for another run. */
   readonly state: () => AgentState;
-  /** Told when what is reported changed since the last beat, whoever noticed it. */
+  /** Told when what this window's agent holds changed since the last beat, whoever noticed it. */
   readonly onChange: () => void;
   readonly log: (line: string) => void;
 }
 
 export class AgentBoardPublisher {
+  private readonly folder: string;
   private readonly lock: WindowLock;
   private readonly file: string;
   private held: Holding | undefined;
@@ -42,9 +44,9 @@ export class AgentBoardPublisher {
   private last = '';
 
   constructor(private readonly ports: PublisherPorts) {
-    const folder = agentWindowFolder(ports.storageDir, ports.pid);
-    this.lock = ports.lockOf(folder);
-    this.file = nodePath.join(folder, REPORT_FILE);
+    this.folder = agentWindowFolder(ports.storageDir, ports.pid);
+    this.lock = ports.lockOf(this.folder);
+    this.file = nodePath.join(this.folder, REPORT_FILE);
   }
 
   /** At the first address of the agent; a window that never loaded a key never gets here, and writes nothing. */
@@ -82,12 +84,29 @@ export class AgentBoardPublisher {
     return this.running;
   }
 
-  /** The window closes: no beat starts, the one that runs ends first, and the release of the lock removes the folder. */
+  /**
+   * The window closes: no beat starts, the one that runs ends first, and the release of the lock removes the folder. VS Code waits for
+   * none of this, and a folder left behind would show a closed window as live for {@link LOCK_TTL_MS}: so the folder, which is this
+   * process's own by its name, is removed at once, and the rest is for a beat that was running. Never rejects.
+   */
   async close(): Promise<void> {
     this.closed = true;
     clearInterval(this.timer);
     clearTimeout(this.early);
+    this.removeNow();
     await this.running;
+    await this.letGo().catch(() => undefined); // what is left goes stale, and the next window that looks removes it
+  }
+
+  private removeNow(): void {
+    try {
+      fs.rmSync(this.folder, { recursive: true, force: true });
+    } catch {
+      // a file of a beat that is running is open: the release removes it
+    }
+  }
+
+  private async letGo(): Promise<void> {
     const held = this.held;
     this.held = undefined;
     if (held !== undefined) {
@@ -107,7 +126,7 @@ export class AgentBoardPublisher {
   }
 
   private failed(error: unknown): void {
-    if (!this.failing) {
+    if (!this.failing && !this.closed) {
       this.failing = true;
       this.ports.log(`the other VS Code windows cannot see this agent, its report could not be written: ${describeError(error)}`);
     }
@@ -149,8 +168,7 @@ export class AgentBoardPublisher {
     try {
       await this.reported(held);
     } catch (error) {
-      this.held = undefined;
-      await this.lock.release(held);
+      await this.letGo();
       throw error;
     }
   }
@@ -160,17 +178,19 @@ export class AgentBoardPublisher {
     if (this.closed) {
       return;
     }
-    const text = reportText(held.id, this.ports.state());
-    this.tell(text);
+    const state = this.ports.state();
+    this.tell(JSON.stringify(state));
+    const text = reportText(held.id, state);
     const onDisk = await this.ports.io.readFile(this.file).catch(() => undefined);
     if (onDisk !== text && !this.closed) {
       await writeAtomic(this.ports.io, this.file, held.id, text);
     }
   }
 
-  private tell(text: string): void {
-    if (text !== this.last) {
-      this.last = text;
+  /** By the whole state and not by the report: this window shows every key, and the report can only count some. */
+  private tell(state: string): void {
+    if (state !== this.last) {
+      this.last = state;
       this.ports.onChange();
     }
   }

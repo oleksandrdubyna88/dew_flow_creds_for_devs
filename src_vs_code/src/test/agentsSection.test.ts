@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import type { AgentKeyFacts, AgentWindow } from '../agentBoard';
 import { AgentView } from '../agentView';
-import type { AgentSource } from '../agentsSection';
+import type { AgentSource } from '../agentRows';
 import type { EntityMetadata, TreeElement, TreeNode } from '../types';
 import { World, agentEnv, agentStorage, keyEntity, realPrivateKey, storageDir, world } from './sshAgentWorld';
 
@@ -82,7 +82,7 @@ test('the section: one row for each window with what is known of it, its keys in
     live(1, 'mine', [key('deploy', 'A', { paused: true }), key('test', 'B', { forwardedAt: at(11, 52) })]),
   ];
   const names = new Map([['deploy', 'deploy key'], ['test', 'test server']]);
-  const source: AgentSource = { windows: () => windows, marked: () => [{ accountId: 'a1', entityId: 'test' }], nameOf: (_account, id) => names.get(id), now: () => now };
+  const source: AgentSource = { windows: () => windows, marked: () => ['a1', 'a2'].map((accountId) => ({ accountId, entityId: 'test' })), nameOf: (_account, id) => names.get(id), now: () => now };
 
   assert.deepEqual(drawn(tree), [], 'a tree nobody wired has no section');
   tree.agentSource = source;
@@ -93,7 +93,9 @@ test('the section: one row for each window with what is known of it, its keys in
     '  This window | 2 keys  ·  none signs without asking  ·  prompts paused for 1',
     '    deploy key | prompts paused  ·  SHA256:AAAA…',
     '    test server | forwarded request seen 11:52  ·  SHA256:BBBB…',
+    '    test server | marked, not loaded here', // the entry of the other account, with the same id
     '  infra | agent stopped  ·  no keys',
+    '    test server | marked, not loaded there',
     '    test server | marked, not loaded there',
     '  lab | 3 keys  ·  every use asks',
     '    deploy key | SHA256:AAAA…',
@@ -102,6 +104,7 @@ test('the section: one row for each window with what is known of it, its keys in
     '    deploy key | 🔓 signs without asking until 12:10  ·  SHA256:AAAA…',
     '    test server | 🔓 logins without asking until 18:40  ·  SHA256:BBBB…',
     `    ${print('C')}`,
+    '    test server | marked, not loaded there',
     '  VS Code window 51 | stopped reporting at 11:50, state unknown',
     '  VS Code window 52 | announces an agent, does not report; reload that window',
     '  VS Code window 53 | reports, but its details cannot be read',

@@ -36,7 +36,8 @@ import { buildJudge, searchRowFor } from './providerSearch';
 import { revisionRowItem } from './revisionRowItem';
 import { depUri } from './depDecorations';
 import { folderColorKeyOf } from './folderColors';
-import { type AgentSource, NO_AGENTS, agentSectionChildren, agentSectionItem, isAgentElement } from './agentsSection';
+import { type AgentSource, NO_AGENTS, agentSectionChildren, isAgentElement } from './agentRows';
+import { agentSectionItem } from './agentsSection';
 import { type BridgeSource, bridgeSectionChildren, bridgeSectionItem, withBridgeDot } from './bridgesSection';
 
 export const VIEW_ID = 'credSshManagerView';
