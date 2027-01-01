@@ -38,7 +38,7 @@ function form(type: string, stored = '') {
 
 test('a_redis_that_must_have_tls_still_must_after_a_field_of_it_was_edited', () => {
   const edited = (stored: string): string => form('redis', stored).write('dbPort', '6380');
-  for (const stored of ['rediss://:pw@h', 'redis://:pw@h?tls=true', 'redis://:pw@h?db=1&TLS=true', 'redis://:pw@h?%74ls=true', 'redis://:pw@h?tls=%74rue', 'redis://:pw@h?tls=true#a']) {
+  for (const stored of ['rediss://:pw@h', 'redis://:pw@h?tls=true', 'redis://:pw@h?db=1&TLS=true', 'redis://:pw@h?%74ls=true', 'redis://:pw@h?tls=%74rue', 'redis://:pw@h?tls=true#a', 'redis://:pw@h?secure=true']) {
     assert.equal(edited(stored), 'rediss://:pw@h:6380', stored);
   }
   assert.equal(edited('redis://:pw@h?tls=trueish'), 'redis://:pw@h:6380');
