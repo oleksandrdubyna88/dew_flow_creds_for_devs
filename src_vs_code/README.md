@@ -790,7 +790,11 @@ aggregating, collections and indexes. JavaScript, other databases and the stored
 
 **Redis is asked only through a Remote Bridge**, in the same way: one command, written as for `redis-cli`, such as `GET user:1`. Only commands of a fixed
 list go out: those that read or change keys and values, and `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused.
-Off a Remote Bridge an agent's query of a Redis entry is refused.
+
+**ClickHouse is asked only through a Remote Bridge** too: one SQL statement over its HTTP port (usually 8123, or 8443 with TLS), and the rights of the entry's user
+decide what it may do. The answer is JSON unless the statement names a `FORMAT`. `getClientHTTPHeader` is refused.
+
+Off a Remote Bridge an agent's query of a Redis or a ClickHouse entry is refused.
 
 **SSH keys are excluded** for a duller reason: a key means nothing except attached to a host, and the
 host entry already has `exec`.
