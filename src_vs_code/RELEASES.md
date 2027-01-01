@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.37.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.36.0...extension-v1.37.0) (2027-01-01)
+
+
+### Features
+
+* **extension:** Always Run These lets an entry's own command start by itself after a restart ([#470](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/470)) ([#594](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/594)) ([a2fb472](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/a2fb4728d7f33579b867727b4d27296e47048ab8))
+* **extension:** tmux terminals come back after a restart of VS Code ([#575](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/575)) ([769bb3c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/769bb3cfd6441d957f93778aeecfcbaf4c707ce7))
+* **sessions:** start.stayOpen continues a known Claude conversation and never replaces it ([#583](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/583)) ([85b00ae](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/85b00ae27fee88ee7cb9527f9a29f1a766c28186))
+
+
+### Bug Fixes
+
+* **extension:** a change saved while a sync is running is no longer undone by it ([#581](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/581)) ([873f2e5](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/873f2e5397736fe1d89aef3e3ce5c2332bdc00c3))
+* **extension:** Google sign-in goes on after an unexpected request, and Cancel always ends it ([#589](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/589)) ([8a6dd4d](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/8a6dd4d2405c2935998154bf1ce9e32fadabcd71))
+* **extension:** one damaged value no longer stops the sync of the whole account ([#580](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/580)) ([3e0c37b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/3e0c37b534d48ae9dfa5ec0b7eb9acf174507b34))
+* **extension:** the browser page for a security key refuses unexpected requests, and Cancel always ends it ([#585](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/585)) ([440b396](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/440b39606a9414694a0c6f24698aa4264152d686))
+
 ## [1.36.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.35.2...extension-v1.36.0) (2026-12-31)
 
 
