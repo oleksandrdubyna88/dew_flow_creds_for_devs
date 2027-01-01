@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
+
+In a command of an agent, letters written as `\u0041` are refused, so that you read in the question what is sent. Behind an allowed one, such as `\u00fc`, they passed. No forbidden command got through that way.
+
 ### Added — a database entry can be an Elasticsearch, and an agent on a server can query it through a Remote Bridge (#519)
 
 The new database type `elasticsearch` takes an `http://` or `https://` address (port 9200 unless it names another). Measured with Elasticsearch 6.8, 7.17 and 9.6; OpenSearch is refused.
