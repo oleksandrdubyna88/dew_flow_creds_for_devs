@@ -638,6 +638,10 @@ ${formHeaderHtml({
         <input id="dbPort" type="number" min="1" max="65535">
       </div>
     </div>
+    <div id="dbTlsRow" style="display: none">
+      <div class="check"><input id="dbTls" type="checkbox"><label for="dbTls">Require TLS</label></div>
+      <p class="hint"><span id="dbTlsName"></span> is sent the password as it is. Without TLS, a query through a Remote Bridge asks you first.</p>
+    </div>
     <label for="dbName" id="dbNameLabel">Database</label>
     <input id="dbName" type="text">
     <label for="dbUser">User</label>

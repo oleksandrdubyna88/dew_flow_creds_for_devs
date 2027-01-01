@@ -2,12 +2,22 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildDbConnectionString, parseDbConnectionString } from '../dbConnString';
 import { withoutPassword } from '../dbConnStringShown';
+import { dbDisplay } from '../viewerOptions';
 
 test('round-trips through build → parse for URI types', () => {
   const parts = { host: 'h', port: '3306', database: 'db', user: 'u u', password: 'p@ss' };
   const built = buildDbConnectionString('mysql', parts);
   assert.equal(built, 'mysql://u%20u:p%40ss@h:3306/db');
   assert.deepEqual(parseDbConnectionString(built), parts);
+});
+
+test('the port shown is the one that is asked: one written out, also where it is the own port of the scheme, or else the standard one', () => {
+  const shown = (stored: string): unknown[] => [dbDisplay(stored, 'clickhouse').dbParts?.port, dbDisplay(stored, 'clickhouse').dbPortIsDefault];
+  assert.deepEqual(shown('https://u:p@h:443/d'), ['443', false]);
+  assert.deepEqual(shown('http://u:p@h:80'), ['80', false]);
+  assert.deepEqual(shown('https://u:443@h/d'), ['8443', true]);
+  assert.deepEqual(shown('clickhouse://u:p@h?tls=true'), ['8443', true]);
+  assert.deepEqual(shown('clickhouse://u:p@h'), ['8123', true]);
 });
 
 /** A stored string and the exact text that is safe to show. `undefined`: where the password ends is a guess, so nothing is shown. */
