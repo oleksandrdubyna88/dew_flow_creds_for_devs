@@ -210,6 +210,7 @@ export async function place(source: string, folder: string, name: string, claim:
     await fs.promises.copyFile(source, await freed(staged), fs.constants.COPYFILE_EXCL);
     await fs.promises.chmod(staged, 0o755);
     const marker: Marker = { installedBy: INSTALLED_BY, ...claim, sha256: await sha256Of(staged), folderCreated: created || claim.folderCreated === true };
+    // eslint-disable-next-line no-restricted-syntax -- the text of a marker file, never markup
     const mark = (pathEntryAdded: boolean): Promise<void> => writeWhole(markerFile, `${JSON.stringify({ ...marker, pathEntryAdded })}\n`);
     kept.push(await copyAside(markerFile));
     kept.push(await moveAside(target));
