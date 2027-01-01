@@ -99,6 +99,9 @@ export class AgentBoardPublisher {
   }
 
   private removeNow(): void {
+    if (this.timer === undefined) {
+      return; // never started: there is nothing of this window on disk
+    }
     try {
       fs.rmSync(this.folder, { recursive: true, force: true });
     } catch {
