@@ -8,9 +8,6 @@ import { isObject } from './elasticJson';
 
 /** The extension's own Elasticsearch client for a bridged query (issue #519, step 3): one request over HTTP on the connection it is given. Pure. */
 
-/** HTTP Basic ends the user at the first ":", and has no place for a control character. */
-export const fitsElasticUser = (user: string): boolean => !/[:\p{Cc}]/u.test(user);
-
 const failure = (said: string, stdout = ''): OwnEnd => ({ text: { exitCode: 1, stdout, stderr: said } });
 
 function json(text: string): unknown {
@@ -79,17 +76,21 @@ const NOT_ELASTIC = 'The answer is not one of Elasticsearch, so it is not known 
 /** A change of an index that not every server of the cluster confirmed in time answers 200 as well. */
 const NOT_CONFIRMED = 'Elasticsearch has not confirmed the change in time. It may still be carried out: look at the index before you send it again.';
 
-/** Only `_cat` answers with something else than a JSON object. */
-const isAnswer = (target: string, said: string): boolean => target.startsWith('/_cat/') || isObject(json(said));
+/** Elasticsearch has no `error` in an answer with the status of a success; a proxy can. */
+function objectEnd(said: string): OwnEnd {
+  const answer = json(said);
+  if (!isObject(answer) || 'error' in answer) {
+    return failure(NOT_ELASTIC, said);
+  }
+  return answer.acknowledged === false ? failure(NOT_CONFIRMED, said) : success(said);
+}
 
+/** Only `_cat` answers with something else than a JSON object. */
 function goodEnd({ isBulk, target }: ElasticRequest, said: string): OwnEnd {
   if (isBulk) {
     return bulkEnd(said);
   }
-  if (!isAnswer(target, said)) {
-    return failure(NOT_ELASTIC, said);
-  }
-  return fieldOf(json(said), 'acknowledged') === false ? failure(NOT_CONFIRMED, said) : success(said);
+  return target.startsWith('/_cat/') ? success(said) : objectEnd(said);
 }
 
 function endOf({ status, body }: HttpAnswer, request: ElasticRequest): OwnEnd {

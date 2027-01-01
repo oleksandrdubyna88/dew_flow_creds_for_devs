@@ -1,4 +1,4 @@
-import { type JsonObject, insistThat, isObject, jsonIn, walk } from './elasticJson';
+import { type JsonObject, Refused, insistThat, isObject, jsonIn, walk } from './elasticJson';
 
 /**
  * What may stand in the body of a request to Elasticsearch (issue #519, step 3). Pure.
@@ -33,7 +33,7 @@ const isWrapper = (name: string, value: unknown): boolean => name === 'wrapper' 
 
 const holdsText = (name: string, value: unknown): boolean => isWrapper(name, value) || (name === 'collate' && isObject(value));
 
-/** Everything in a search, also in the filter of an alias. */
+/** Everything in the body of a search or a count. */
 function insistSearchPart(name: string, value: unknown): void {
   if (NAMES_AN_INDEX.includes(name)) {
     insistReadable(value);
@@ -145,6 +145,7 @@ const isAction = (entries: readonly (readonly [string, unknown])[]): boolean => 
 
 /** The action of a line, which may name the index of the path and no other. */
 function actionIn(line: string, index: string): string {
+  insistThat(line.trim() !== '', BULK_FORM);
   const entries = Object.entries(jsonIn(line, ACTION_EXAMPLE));
   insistThat(isAction(entries), BULK_FORM);
   const [action, target] = entries[0];
@@ -155,17 +156,26 @@ function actionIn(line: string, index: string): string {
 }
 
 function insistSource(action: string, line: string | undefined, index: string): void {
-  insistThat(line !== undefined, BULK_FORM);
+  insistThat(line !== undefined && line.trim() !== '', BULK_FORM);
   (action === 'update' ? updateBody : documentBody)(line, index);
+}
+
+/** A refusal of a long body says where. */
+function inLine<T>(at: number, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw error instanceof Refused ? new Refused(`Line ${at + 1} of the body: ${error.message}`) : error;
+  }
 }
 
 /** The lines are cut where Elasticsearch cuts them. */
 function insistActions(lines: readonly string[], index: string): void {
   for (let at = 0; at < lines.length; at++) {
-    const action = actionIn(lines[at], index);
+    const action = inLine(at, () => actionIn(lines[at], index));
     if (action !== 'delete') {
       at += 1;
-      insistSource(action, lines[at], index);
+      inLine(at, () => insistSource(action, lines[at], index));
     }
   }
 }

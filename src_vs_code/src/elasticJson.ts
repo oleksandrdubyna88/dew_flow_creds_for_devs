@@ -1,5 +1,7 @@
 /** JSON as strict as its checks need it: what the person reads, what the checks see and what Elasticsearch takes from it are the same (issue #519, step 3). Pure. */
 
+import { MISLEADING, hidesLetters } from './plainText';
+
 /** Ends a check with the sentence the agent reads. */
 export class Refused extends Error {}
 
@@ -41,9 +43,6 @@ function countNames(value: unknown): number {
 }
 
 const STRINGS = /"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?/g;
-const ESCAPES = /\\(?:u.{4}|.)/g;
-/** Signs that turn the order of what is shown around them, and half of a sign that no byte can carry. */
-const MISLEADING = /[\u202a-\u202e\u2066-\u2069]|\p{Surrogate}/u;
 
 function parsed(text: string, example: string): unknown {
   try {
@@ -59,6 +58,6 @@ export function jsonIn(text: string, example: string): JsonObject {
   insistThat(isObject(value), `The body must be one JSON object. For example: ${example}.`);
   insistThat(!MISLEADING.test(text), 'The body holds a sign that changes how the text around it is shown, or half a sign. Write it as \\u and its number.');
   insistThat([...text.matchAll(STRINGS)].filter(([, colon]) => colon !== undefined).length === countNames(value), 'A field stands twice in one object of this body. Write each field once.');
-  insistThat(!(text.match(ESCAPES) ?? []).some((escape) => /^\\u00[2-7]/.test(escape)), 'Write letters and signs as they are, not as \\u and a number.');
+  insistThat(!hidesLetters(text), 'Write letters and signs as they are, not as \\u and a number.');
   return value;
 }

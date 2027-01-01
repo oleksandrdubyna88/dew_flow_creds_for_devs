@@ -147,7 +147,7 @@ function present(value: string | undefined): string[] {
  */
 function loginFromConnection(connection: string): readonly string[] {
   const { user = '', password = '' } = parseDbConnectionString(connection);
-  // HTTP Basic is the base64 of both together, and that of the password alone does not stand in it.
+  // HTTP Basic is the base64 of both together, and that of the password alone stands in it only after a user of some lengths.
   return password === '' ? [] : [password, `${user}:${password}`];
 }
 

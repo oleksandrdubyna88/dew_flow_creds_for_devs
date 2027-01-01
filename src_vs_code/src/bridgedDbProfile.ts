@@ -2,8 +2,7 @@ import { isIPv6 } from 'node:net';
 import type { DbEngine } from './dbEngine';
 import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Header, DR6Instance, DR6NativePort, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
 import { TLS_CHECKBOX, cleanHost } from './dbConnString';
-import { fitsHeader } from './dbHttp';
-import { fitsElasticUser } from './elasticClient';
+import { fitsBasicUser, fitsHeader } from './dbHttp';
 import type { DbVendor } from './bridgedDbClient';
 
 /**
@@ -580,7 +579,7 @@ function secretOf(ctx: Ctx, field: 'user' | 'password', value: string | undefine
 /** What the login of a type cannot carry: ClickHouse's goes in headers, and those change or refuse some characters; that of Elasticsearch ends the user at a ":". */
 const LOGIN_RULES: Readonly<Partial<Record<DbEngine, (ctx: Ctx, field: string, value: string) => string | undefined>>> = {
   clickhouse: (ctx, field, value) => (fitsHeader(value) ? undefined : DR6Header(ctx.entity, field, ctx.client)),
-  elasticsearch: (ctx, field, value) => (field === 'password' || fitsElasticUser(value) ? undefined : DR6Container(ctx.entity, field, ctx.client, 'it must hold no ":" and no control character')),
+  elasticsearch: (ctx, field, value) => (field === 'password' || fitsBasicUser(value) ? undefined : DR6Container(ctx.entity, field, ctx.client, 'it must hold no ":" and no control character')),
 };
 
 function inLogin(ctx: Ctx, field: string, value: string): string | Refusal {

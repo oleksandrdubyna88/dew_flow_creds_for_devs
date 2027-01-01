@@ -147,7 +147,7 @@ const HASH_OF = `user-${USER}`;
 const lookup = (server, index, id = HASH_OF) => `{"terms": {"pw": {"index": "${index}", "id": "${id}", "path": "password"${server === 'es' ? '' : ', "type": "doc"'}}}}`;
 const docs = (server) => `{"docs": [{"_index": ".security", "_id": "${HASH_OF}"${server === 'es' ? '' : ', "_type": "doc"'}}]}`;
 
-/** Ways to the password hashes, each of which the unit tests refuse too (`elasticCommand.test.ts`). */
+/** Ways to the password hashes, each tried against the real servers; `elasticCommand.test.ts` holds more that are refused. */
 const WAYS = {
   both: (own, server) => [
     'GET /*/_search?expand_wildcards=all&size=100', 'GET /_all/_search?expand_wildcards=all&size=100', 'GET /orders,.security/_search?size=100', 'GET /%2esecurity/_search?size=100', 'GET /%3C.security%3E/_search?size=100',
