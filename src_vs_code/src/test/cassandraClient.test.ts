@@ -2,7 +2,8 @@ import * as assert from 'node:assert/strict';
 import { Duplex } from 'node:stream';
 import { test } from 'node:test';
 import { type BuiltDbConnection, bridgedDbConnection, entryTlsOf } from '../bridgedDbProfile';
-import { CASSANDRA_CLIENT, isCassandraKeyspace } from '../cassandraClient';
+import { CASSANDRA_CLIENT } from '../cassandraClient';
+import { isCassandraKeyspace } from '../cassandraClosed';
 import { DbLinkError } from '../dbLink';
 import { EVERY_TYPE, EVERY_TYPE_ROWS, VECTORS, VECTOR_ROWS } from './cassandraFrames';
 
@@ -140,8 +141,8 @@ test('a_login_or_a_keyspace_that_fails_ends_before_the_statement', async () => {
   assert.match((await asked(gone, 'SELECT 1', entry({ database: 'Shop' }))).stderr, /'Shop' does not exist.*letters/);
   assert.deepEqual(gone.statements, ['USE "Shop"'], 'a keyspace is not another one in small letters');
   const odd = server({});
-  await asked(odd, 'SELECT 1', entry({ database: 'a"; DROP' }));
-  assert.deepEqual(odd.statements, ['USE "a""; DROP"', 'SELECT 1']);
+  assert.equal((await asked(odd, 'SELECT 1', entry({ database: 'a"; DROP' }))).exitCode, 1);
+  assert.deepEqual([odd.statements, odd.sent().includes(PASSWORD)], [[], false], 'a name with a quote is not put into USE');
 });
 
 test('the_keyspace_with_the_password_hashes_is_reached_neither_by_a_statement_nor_by_the_entry', async () => {

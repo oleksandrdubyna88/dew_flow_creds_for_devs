@@ -1,6 +1,7 @@
 import type { Duplex } from 'node:stream';
 import type { BuiltDbConnection } from './bridgedDbProfile';
 import { type CassandraText, cassandraFailure, cassandraText, faultOf } from './cassandraAnswer';
+import { closedIn, isCassandraKeyspace } from './cassandraClosed';
 import { CASSANDRA_OP, CassandraLink, type CassandraReply, int, long, textMap } from './cassandraWire';
 import { DbLink, insist } from './dbLink';
 import type { DbOwnClient, DbOwnSession } from './dbOwnRoad';
@@ -8,11 +9,6 @@ import { MISLEADING } from './plainText';
 
 /** The extension's own Cassandra client for a bridged query (issue #519, step 3): a login, the keyspace of the entry and one CQL statement. Pure. */
 
-/**
- * Where Cassandra keeps the password hashes, and where it keeps or shows the statements of others: a `CREATE ROLE` that was prepared or traced stands there with its password
- * (measured on 4.1 and 5.0). `system_views` shows the running statements too.
- */
-const CLOSED = ['system_auth', 'system_traces', 'system_views', 'prepared_statements'] as const;
 const noEntry = (name: string): string =>
   `${name} cannot be used through a Remote Bridge, because Cassandra keeps password hashes or the statements of others there. Its name may stand neither in the statement nor in the entry.`;
 const NO_QUERY = 'The statement is empty. Send one CQL statement.';
@@ -21,11 +17,6 @@ const NO_QUERY = 'The statement is empty. Send one CQL statement.';
 const HIDES = /\r(?!\n)/;
 const HIDDEN = 'The statement holds a carriage return without a line feed, or a sign that changes how the text around it is shown. Leave it out.';
 const hides = (query: string): boolean => HIDES.test(query) || MISLEADING.test(query);
-
-const closedIn = (text: string): string | undefined => CLOSED.find((name) => text.toLowerCase().includes(name));
-
-/** A keyspace an entry may name: in `system_auth` a statement would not have to name it. */
-export const isCassandraKeyspace = (keyspace: string): boolean => /^\w{1,48}$/.test(keyspace) && closedIn(keyspace) === undefined;
 
 /** CQL has no escape for a letter, and a comment ends a name, so whoever wants one of these has to write its name (measured on 4.1 and 5.0). */
 function refusalOf(query: string): string | undefined {
@@ -92,14 +83,15 @@ async function enter(link: CassandraLink, { database: keyspace = '' }: BuiltDbCo
   if (keyspace === '') {
     return undefined;
   }
-  const { exitCode, stderr } = cassandraText(await link.ask(CASSANDRA_OP.query, queryBody(`USE "${keyspace.replaceAll('"', '""')}"`)));
+  const { exitCode, stderr } = cassandraText(await link.ask(CASSANDRA_OP.query, queryBody(`USE "${keyspace}"`)));
   return exitCode === 0 ? undefined : `The keyspace of the entry cannot be used (${stderr}). ${LETTERS}`;
 }
 
-/** The profile has refused such a keyspace already; this stands where it would be used. */
+const NO_KEYSPACE = 'The keyspace of the entry cannot be used through a Remote Bridge.';
+
+/** The profile has refused such a keyspace already; this stands where it would be used, and keeps a quote out of `USE`. */
 function refusedBefore({ database = '' }: BuiltDbConnection, query: string): string | undefined {
-  const closed = closedIn(database);
-  return closed === undefined ? refusalOf(query) : noEntry(closed);
+  return database === '' || isCassandraKeyspace(database) ? refusalOf(query) : NO_KEYSPACE;
 }
 
 async function run(link: CassandraLink, connection: BuiltDbConnection, query: string): Promise<CassandraText> {

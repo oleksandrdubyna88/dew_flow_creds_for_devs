@@ -8,7 +8,7 @@
 # After `READY` a line `log <server>` prints that server's log, or the `ACL LOG` of a Redis, and then `END`; `tables <server>` prints the log tables of a ClickHouse. The end of the input ends the servers.
 set -u
 mongod=$1 setup=$(realpath "$2") clickhouse=$3 ssh_port=$4 tls_port=$5 plain_port=$6 redis_tls_port=$7 redis_port=$8 house_tls_port=$9 house_port=${10} house_own_port=${11} elastic_port=${12}
-scripted=$(realpath dbRoadCassandraScripted.cjs) scripted_port=${13}
+cassandra_port=${13}
 IFS= read -r word
 IFS= read -r authorized
 dir=$(mktemp -d /tmp/testsToDelete-creds-mongo-XXXXXX) || exit 1
@@ -129,9 +129,9 @@ printf '%s\n' "$word" | node "$(dirname "$setup")/elasticScripted.cjs" "$elastic
 started+=("$!")
 ready "$elastic_port" || fail 'the script of Elasticsearch did not start'
 
-node "$scripted" "$scripted_port" <<< "$word" > ca-scripted.log 2>&1 &
+printf '%s\n' "$word" | node "$(dirname "$setup")/dbRoadCassandraScripted.cjs" "$cassandra_port" > ca-scripted.log 2>&1 &
 started+=("$!")
-ready "$scripted_port" || fail 'the scripted Cassandra did not start'
+ready "$cassandra_port" || fail 'the scripted Cassandra did not start'
 ready "$ssh_port" || fail 'the OpenSSH server did not start'
 
 echo "HOSTKEY $(cut -d' ' -f1,2 host.pub)"

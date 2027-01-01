@@ -1,7 +1,7 @@
 import { isIPv6 } from 'node:net';
 import type { DbEngine } from './dbEngine';
 import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Header, DR6Instance, DR6NativePort, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
-import { isCassandraKeyspace } from './cassandraClient';
+import { isCassandraKeyspace } from './cassandraClosed';
 import { TLS_CHECKBOX, cleanHost } from './dbConnString';
 import { fitsBasicUser, fitsHeader } from './dbHttp';
 import type { DbVendor } from './bridgedDbClient';

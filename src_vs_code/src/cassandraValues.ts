@@ -82,11 +82,11 @@ const pointed = (digits: string, scale: number): string => (scale === 0 ? digits
 const scientific = (digits: string, exponent: number): string => `${digits[0]}${digits.length > 1 ? `.${digits.slice(1)}` : ''}E${exponent < 0 ? '' : '+'}${exponent}`;
 
 /** JSON has no number for these, so they are texts. */
-function finite(value: number, digits: string): string {
+function finite(value: number, digits: (value: number) => string): string {
   if (!Number.isFinite(value)) {
     return quoted(String(value));
   }
-  return Object.is(value, -0) ? '-0.0' : digits;
+  return Object.is(value, -0) ? '-0.0' : digits(value);
 }
 
 /** The shortest digits that are this number of four bytes: 0.1, not 0.10000000149011612. */
@@ -182,8 +182,8 @@ const SIMPLE: readonly (readonly [number, string, CassandraType])[] = [
   [0x04, 'BooleanType', fixed('boolean', 1, (value) => String(value[0] !== 0))],
   [0x05, 'CounterColumnType', sized('counter', 8, whole)],
   [0x06, 'DecimalType', plain('decimal', unlessHuge(decimal))],
-  [0x07, 'DoubleType', fixed('double', 8, (value) => finite(value.readDoubleBE(), String(value.readDoubleBE())))],
-  [0x08, 'FloatType', fixed('float', 4, (value) => finite(value.readFloatBE(), shortFloat(value.readFloatBE())))],
+  [0x07, 'DoubleType', fixed('double', 8, (value) => finite(value.readDoubleBE(), String))],
+  [0x08, 'FloatType', fixed('float', 4, (value) => finite(value.readFloatBE(), shortFloat))],
   [0x09, 'Int32Type', fixed('int', 4, whole)],
   [0x0b, 'TimestampType', fixed('timestamp', 8, timestamp)],
   [0x0c, 'UUIDType', fixed('uuid', 16, uuid)],
