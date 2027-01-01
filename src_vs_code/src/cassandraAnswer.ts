@@ -45,7 +45,7 @@ const ROWS = { oneTable: 0x01, more: 0x02, noColumns: 0x04 } as const;
 const has = (flags: number, flag: number): boolean => (flags & flag) !== 0;
 
 /** The server says it of a page that is full, also when nothing follows. */
-const MORE = 'There can be more rows than these. To read on, ask for what comes after the last row: first in its partition by the clustering columns, then WHERE token(<partition key>) > token(<its value>).';
+const MORE = 'There can be more rows than these. To read on, select the key columns too and ask for what comes after the last row: first in its partition by the clustering columns, with < where the statement sorts DESC, then WHERE token(<partition key>) > token(<its value>).';
 
 function skipTable(body: CassandraBody): void {
   body.text();
