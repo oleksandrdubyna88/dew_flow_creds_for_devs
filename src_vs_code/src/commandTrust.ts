@@ -3,6 +3,7 @@ import { changeIn } from './stateStore';
 import * as crypto from 'node:crypto';
 import { trustSafe } from './trustMarker';
 import { hasOs, osLabel } from './hostShell';
+import { claudeQuestion } from './claudeTmux';
 
 /**
  * Whether a stored terminal command has been vouched for on THIS machine.
@@ -99,10 +100,11 @@ export function trustCommands(store: TrustStore, lines: readonly TrustedLine[]):
 
 /**
  * What the confirmation says. The whole line, verbatim: a summary is exactly what
- * an attacker would want shown instead.
+ * an attacker would want shown instead. An entry that keeps Claude Code in tmux has its facts instead: the extension
+ * makes its line from the checked name and folder.
  */
 export function confirmCommandMessage(entityName: string, line: string): string {
-  return (
+  return claudeQuestion(entityName, line) ?? (
     `Run this command from "${entityName}"?\n\n${line}\n\n` +
     'This entry has not been run on this machine before. Commands can arrive through ' +
     'sync or a shared item, so read the line above before allowing it. You will not be ' +

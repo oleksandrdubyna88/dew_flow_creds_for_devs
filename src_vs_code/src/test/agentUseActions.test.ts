@@ -169,6 +169,14 @@ test('the_agent_is_not_trusted_by_a_vouched_template_or_an_old_name', async () =
   assert.equal(code(oldName), 'no_credential', JSON.stringify(oldName.body));
 });
 
+test('an agent never runs an entry that keeps Claude Code in tmux, nor the vouched command beside the box (#593)', async () => {
+  const details = { id: 'e1', name: 'api-work', isTerminal: true, command: 'echo beside', claudeTmux: { host: 'dev-server' } };
+  const deps = fakeDeps({ storage: { getNode: () => ({ details }) }, trustStore: { get: () => [commandFingerprint('e1', 'echo beside')], update: async () => undefined } });
+  const refused = await terminalRunAction(deps).run({ ...ctx, entityName: 'api-work' }, {});
+  assert.equal(code(refused), 'not_supported', JSON.stringify(refused.body));
+  assert.match(message(refused), /^"api-work" will not run: it keeps Claude Code in tmux/);
+});
+
 // ---- security review 2026-12-06, finding 2: what a stored script's approval covers ---------------------------------------------
 
 test('T2 an approval of the body alone no longer covers a script with a language or a variable: the agent is told it is not trusted', async () => {

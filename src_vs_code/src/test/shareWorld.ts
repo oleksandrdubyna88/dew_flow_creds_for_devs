@@ -30,6 +30,7 @@ const ui = {
   inputs: [] as (string | undefined)[],
   warningAnswer: undefined as string | undefined,
   warningsAsked: 0,
+  warnings: [] as string[],
   infosAsked: 0,
   errors: [] as string[],
   infos: [] as string[],
@@ -162,6 +163,7 @@ function resetUi(): void {
   ui.inputs = [];
   ui.warningAnswer = undefined;
   ui.warningsAsked = 0;
+  ui.warnings = [];
   ui.infosAsked = 0;
   ui.errors = [];
   ui.infos = [];
@@ -217,6 +219,7 @@ const loaded = ((): {
             options?: { modal?: boolean },
           ): Promise<string | undefined> => {
             ui.warningsAsked += 1;
+            ui.warnings.push(message);
             // A modal is the ONE surface a live PIN may be shown on, so which messages were modal
             // is a fact the tests need rather than a detail.
             if (options?.modal === true) {

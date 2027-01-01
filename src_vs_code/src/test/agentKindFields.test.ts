@@ -124,6 +124,7 @@ const WINDOW_OWNED = [
   'sshKeyEntityId',
   'vpnLauncherEntityId',
   'sshEntityId',
+  'claudeTmux',
   'attachmentFileName',
   'imageFileName',
   'createdAt',

@@ -5,6 +5,7 @@ import { SshCommandOptions } from './sshCommand';
 import { resolveJumpChain } from './sshOptions';
 import { TrustOutcome, confirmHostKey, materializeKnownHosts, scanHostKey } from './hostKeyTrust';
 import { requestGone } from './requestLife';
+import { isTypedHost } from './claudeTmux';
 
 /**
  * Turning an entity's connection-manager fields into the two things a command builder needs: a
@@ -110,13 +111,18 @@ async function acceptedPin(
     : { entity: await persistPin(entity, pin, storage, accountId), stored: pin };
 }
 
+/** The host to ask for its key. A typed one (#593) may be a name of the person's ssh config, which a scan cannot resolve, and no entry could keep its pin: ssh itself asks. */
+function scannedHost(entity: EntityMetadata): string {
+  return isTypedHost(entity) ? '' : (entity.host ?? '');
+}
+
 async function settleHostKey(
   entity: EntityMetadata,
   storage: StorageManager,
   accountId: string,
   startGate: AbortSignal | undefined,
 ): Promise<{ entity: EntityMetadata; stored?: string } | undefined> {
-  const host = entity.host ?? '';
+  const host = scannedHost(entity);
   if (host.length === 0) {
     return { entity };
   }
