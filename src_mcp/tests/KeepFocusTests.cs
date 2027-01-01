@@ -76,7 +76,8 @@ public sealed class KeepFocusTests
             await host.StandardInput.FlushAsync(ct);
             var reply = await host.StandardOutput.ReadLineAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct);
 
-            posted.Select(body => (bool?)body["keepFocus"]).Should().Equal(true, true);
+            // The answer stands in the message: without it a window that was never asked leaves no trace of why (#595).
+            posted.Select(body => (bool?)body["keepFocus"]).Should().Equal([true, true], "the answer was {0}", reply);
             var answer = Json(Json(reply!)["result"]!["content"]![0]!["text"]!.GetValue<string>());
             answer.Select(p => p.Key).Should().Equal("opened", "session", "start", "greetSkipped", "keepFocusSkipped");
         }
