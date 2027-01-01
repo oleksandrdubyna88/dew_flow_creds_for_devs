@@ -2,7 +2,7 @@ import { X509Certificate, createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { canMean127 } from './containerDbLaunch';
 import { type DbTlsRefusal, type DbTlsSeen, type DbTlsVerdict, type JudgedTls, PUBLIC_MARK } from './bridgedDbRoad';
-import type { DbEngine } from './dbEngine';
+import { type DbEngine, sendsPasswordAsIs } from './dbEngine';
 
 /**
  * Whether the server a bridged query reached is accepted, and what its client is held to (issue #519, step 1). Pure: no `vscode`, no I/O.
@@ -23,16 +23,18 @@ export interface DbTlsInput {
   readonly remembered: string | undefined;
   /** For a login that sends the password as it is: whether the person allowed that without TLS for this database. With either, the first certificate is a question too. Absent when no password would be sent. */
   readonly withoutTls?: 'asks' | 'allowed';
+  /** The certificate that the person themselves accepted. An entry that was another type, or had no password, remembered one that nobody was asked about. */
+  readonly trustedByPerson?: string;
   /** What the entry's own connection setting asks for: `require`/`REQUIRED`, or `verify-ca`/`verify-full`. */
   readonly entryTls: 'any' | 'required' | 'ca';
 }
 
 type SeenTls = Extract<DbTlsSeen, { tls: true }>;
 
-/** The types whose login, as this road runs it, does not give the password away without TLS, and Redis, where that is a question of its own (`withoutTls`). */
-const MAY_LACK_TLS: readonly DbEngine[] = ['postgres', 'mysql', 'mongodb', 'redis'];
+/** The types whose login, as this road runs it, does not give the password away without TLS, and those where that is a question of its own (`withoutTls`). */
+const mayLackTls = (dbType: DbEngine): boolean => ['postgres', 'mysql', 'mongodb'].includes(dbType) || sendsPasswordAsIs(dbType);
 /** The types the extension asks itself, over the very connection that was judged (`dbOwnRoad.ts`): there is no second connection to hold to anything. */
-const ONE_CONNECTION: readonly DbEngine[] = ['mongodb', 'redis'];
+const onOneConnection = (dbType: DbEngine): boolean => dbType === 'mongodb' || sendsPasswordAsIs(dbType);
 /** No leading `-` and no leading `.`: the first reads as an option, the second matches every subdomain in OpenSSL. */
 const PLAIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$/;
 
@@ -48,7 +50,7 @@ export function judgeDbTls(input: DbTlsInput): DbTlsVerdict {
 
 /** Whether a server with no TLS is refused whatever the checkbox says. */
 export function needsTls(input: DbTlsInput): boolean {
-  return !MAY_LACK_TLS.includes(input.dbType) || input.entryTls !== 'any' || input.remembered !== undefined;
+  return !mayLackTls(input.dbType) || input.entryTls !== 'any' || input.remembered !== undefined;
 }
 
 function judgeNoTls(input: DbTlsInput): DbTlsVerdict {
@@ -83,8 +85,8 @@ function againstRemembered(input: DbTlsInput, own: Buffer, tls: JudgedTls): DbTl
 }
 
 /** A permission to go without TLS says nothing about a certificate: whoever takes it back must not find one trusted that nobody was asked about. */
-const firstOrKnown = ({ remembered, withoutTls }: DbTlsInput, shown: string, tls: JudgedTls): DbTlsVerdict =>
-  remembered === undefined && withoutTls !== undefined ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
+const firstOrKnown = ({ trustedByPerson, withoutTls }: DbTlsInput, shown: string, tls: JudgedTls): DbTlsVerdict =>
+  withoutTls !== undefined && trustedByPerson !== shown ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
 
 /** `mysql` checks a name only if it can be made to mean the tunnel. */
 function nameForClient(dbType: DbEngine, name: string | undefined): string | undefined {
@@ -94,7 +96,7 @@ function nameForClient(dbType: DbEngine, name: string | undefined): string | und
 /** `undefined`: a client's own connection could not be held to this server. */
 function heldTo({ host, dbType }: DbTlsInput, seen: SeenTls): JudgedTls | undefined {
   const certificates = seen.chain.map((der) => new X509Certificate(der));
-  return ONE_CONNECTION.includes(dbType) ? { kind: 'anchor', pem: certificates[0].toString() } : heldInClient(dbType, host, seen, certificates);
+  return onOneConnection(dbType) ? { kind: 'anchor', pem: certificates[0].toString() } : heldInClient(dbType, host, seen, certificates);
 }
 
 function heldInClient(dbType: DbEngine, host: string, seen: SeenTls, certificates: readonly X509Certificate[]): JudgedTls | undefined {

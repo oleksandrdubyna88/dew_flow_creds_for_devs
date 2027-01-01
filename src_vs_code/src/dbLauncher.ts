@@ -49,6 +49,7 @@ const DB_TARGETS: Record<DbEngine, DbTarget[]> = {
     { id: 'cweijan.vscode-mysql-client2', label: 'Database Client' },
   ],
   redis: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
+  clickhouse: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
 };
 
 /** Known "open the add-connection flow" command per extension. */

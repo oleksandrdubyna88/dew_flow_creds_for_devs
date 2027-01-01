@@ -1,0 +1,133 @@
+import { type DbLink, insist } from './dbLink';
+
+/** One connection to a database that speaks HTTP/1.1: a request out, its answer in (issue #519, step 3). Pure. It follows no redirect and asks for no compression. */
+
+/** All of one answer. An agent is shown 256 KB of it at most. */
+const MAX_BODY = 4 * 1024 * 1024;
+const MAX_LINE = 16 * 1024;
+const MAX_HEADERS = 200;
+/** What one chunk may cost beside its bytes: a server must not fill the memory with chunks of one byte, nor with words beside their lengths. */
+const CHUNK_COST = 64;
+
+export interface HttpRequest {
+  readonly method: string;
+  /** What stands in the first line: built from checked parts, never an agent's own text. */
+  readonly target: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: Buffer;
+  /** The most bytes its answer may have. */
+  readonly atMost?: number;
+}
+
+export interface HttpAnswer {
+  readonly status: number;
+  /** By the name in small letters. */
+  readonly headers: ReadonlyMap<string, string>;
+  readonly body: Buffer;
+  /** The server ends the connection after this answer. */
+  readonly last: boolean;
+}
+
+/** Visible ASCII, with spaces only inside: what a header carries without a change. */
+export const fitsHeader = (value: string): boolean => /^(?:[!-~](?:[ -~]*[!-~])?)?$/.test(value);
+
+const canBeSent = (target: string, lines: readonly (readonly [string, string])[]): boolean => /^\/[!-~]*$/.test(target) && lines.every(([, value]) => fitsHeader(value));
+
+function written({ method, target, headers = {}, body = Buffer.alloc(0) }: HttpRequest): Buffer {
+  const lines = Object.entries({ Host: 'localhost', ...headers, 'Content-Length': String(body.length) });
+  if (!canBeSent(target, lines)) {
+    throw new Error('a request holds a character that cannot be sent');
+  }
+  return Buffer.concat([Buffer.from([`${method} ${target} HTTP/1.1`, ...lines.map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'), 'latin1'), body]);
+}
+
+type Headers = Map<string, string>;
+
+const text = async (link: DbLink): Promise<string> => (await link.takeLine(MAX_LINE)).toString('latin1');
+
+function headerIn(line: string): readonly [string, string] {
+  const [, name, value] = /^([!#$%&'*+.^_`|~\w-]+):[ \t]*(.*)$/.exec(line) ?? [];
+  insist(name !== undefined);
+  return [name.toLowerCase(), value.trimEnd()];
+}
+
+/** Adds to `headers`: what stands after the last chunk belongs to the same answer. */
+async function headersFrom(link: DbLink, headers = new Map<string, string>()): Promise<Map<string, string>> {
+  let left = MAX_HEADERS;
+  for (let line = await text(link); line !== ''; line = await text(link)) {
+    const [name, value] = headerIn(line);
+    left -= 1; // a name that comes again and again does not make the map larger
+    insist(left >= 0 && !isDoubled(headers, name));
+    headers.set(name, value);
+  }
+  return headers;
+}
+
+const FRAMING: readonly string[] = ['content-length', 'transfer-encoding'];
+
+/** Two lengths of one body are the way to make two readers see two answers. */
+const isDoubled = (headers: Headers, name: string): boolean => FRAMING.includes(name) && headers.has(name);
+
+function lengthOf(digits: string, base: 10 | 16, atMost: number): number {
+  insist((base === 10 ? /^\d{1,15}$/ : /^[0-9a-f]{1,12}$/i).test(digits));
+  const length = Number.parseInt(digits, base);
+  insist(length <= atMost, 'too-large');
+  return length;
+}
+
+async function chunked(link: DbLink, headers: Headers, atMost: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let left = atMost;
+  for (let size = await chunkSize(link, left); size > 0; size = await chunkSize(link, left)) {
+    left -= size + CHUNK_COST;
+    insist(left >= 0, 'too-large');
+    chunks.push(await link.take(size));
+    insist((await text(link)) === '');
+  }
+  await headersFrom(link, headers); // a server that fails late can say so here
+  return Buffer.concat(chunks);
+}
+
+const chunkSize = async (link: DbLink, atMost: number): Promise<number> => lengthOf((await link.takeLine(CHUNK_COST)).toString('latin1').split(';')[0].trim(), 16, atMost);
+
+const NO_BODY: readonly number[] = [204, 304];
+
+async function bodyOf(link: DbLink, status: number, headers: Headers, atMost: number): Promise<Buffer> {
+  const encoding = headers.get('transfer-encoding');
+  if (encoding !== undefined) {
+    insist(encoding.toLowerCase() === 'chunked' && !headers.has('content-length'));
+    return chunked(link, headers, atMost);
+  }
+  const length = headers.get('content-length');
+  return length === undefined ? withoutLength(link, status, atMost) : link.take(lengthOf(length, 10, atMost));
+}
+
+/** Such an answer ends where the connection ends, and a cut one looks the same: good enough for the words of an error, never for a success. */
+async function withoutLength(link: DbLink, status: number, atMost: number): Promise<Buffer> {
+  if (NO_BODY.includes(status)) {
+    return Buffer.alloc(0);
+  }
+  insist(status >= 300, 'closed');
+  return link.takeRest(atMost);
+}
+
+const saysClose = (headers: Headers): boolean => /\bclose\b/i.test(headers.get('connection') ?? '');
+
+const isLast = (version: string, headers: Headers): boolean => version === '0' || saysClose(headers) || !FRAMING.some((name) => headers.has(name));
+
+export async function askHttp(link: DbLink, request: HttpRequest): Promise<HttpAnswer> {
+  link.send(written(request));
+  const [, version, code] = /^HTTP\/1\.([01]) ([2-5]\d\d)(?: .*)?$/.exec(await text(link)) ?? [];
+  insist(code !== undefined);
+  const headers = await headersFrom(link);
+  const status = Number(code);
+  const body = await bodyOf(link, status, headers, request.atMost ?? MAX_BODY);
+  return { status, headers, body, last: isLast(version, headers) };
+}
+
+/** The question that comes before the login. What follows its answer unasked would be read as the answer to the query, so nothing may. */
+export async function greetHttp(link: DbLink, target: string, atMost: number): Promise<HttpAnswer> {
+  const answer = await askHttp(link, { method: 'GET', target, atMost });
+  insist(link.isEmpty());
+  return answer;
+}

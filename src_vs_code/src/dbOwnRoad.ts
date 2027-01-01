@@ -14,10 +14,10 @@ import { withTimeout } from './withTimeout';
 
 /**
  * One bridged query from the bridge's server with the extension itself as the client (issue #519, step 2), for a database whose own program would hand an agent the
- * password (MongoDB), or that needs no program (Redis). Pure of `vscode`.
+ * password (MongoDB), or that needs no program (Redis, ClickHouse). Pure of `vscode`.
  *
  * <p>One connection carries the certificate, the login and the command, so a server cannot show one certificate to the judge and another to the login. No other
- * program gets the password. MongoDB is sent only a proof of it; Redis is sent the password itself, once the server is accepted. TLS is tried first. A new
+ * program gets the password. MongoDB is sent only a proof of it; the others are sent the password itself, once the server is accepted. TLS is tried first. A new
  * connection is asked in plain text when TLS failed, or beside it when the server is silent on TLS for a while (`tlsAloneMs`, Redis). That question has no name in it, and
  * only a proper answer of that database counts as "no TLS".</p>
  */
@@ -29,6 +29,8 @@ export type OwnEnd = { readonly text: Pick<SshExecOutcome, 'stdout' | 'stderr'> 
 export interface DbOwnSession {
   /** Asks who is there, with nothing of the entry in it; rejects unless this type of database answers. */
   greet(): Promise<void>;
+  /** The server said with its greeting that it ends the connection: a login on another one could reach another program. */
+  isOver?(): boolean;
   run(connection: BuiltDbConnection, query: string): Promise<OwnEnd>;
 }
 
@@ -37,6 +39,8 @@ export interface DbOwnClient {
   readonly tlsAloneMs?: number;
   /** The sentence for the agent when `query` is not on the client's list. */
   refuseQuery(query: string): string | undefined;
+  /** Over TLS too the server is asked who it is before the login. */
+  readonly greetsOverTls?: boolean;
   session(stream: Duplex): DbOwnSession;
 }
 
@@ -97,15 +101,33 @@ async function overTls(call: Call, client: DbOwnClient, tunnel: DbTunnel): Promi
   }
 }
 
-async function withoutTls(call: Call, client: DbOwnClient, ...giveUp: readonly AbortSignal[]): Promise<Reached> {
-  const tunnel = await opened(call);
-  const session = client.session(tunnel.stream);
+async function greeted(call: Call, { tunnel, session }: Omit<Reached, 'seen'>, giveUp: readonly AbortSignal[] = []): Promise<void> {
   const look = lookOptions(call);
   try {
     await limited(session.greet(), { ...look, signals: [...look.signals, ...giveUp] });
-    return { tunnel, session, seen: { tls: false } };
   } catch (error) {
     throw failed(call, await whyNot(call, tunnel, error));
+  }
+}
+
+async function withoutTls(call: Call, client: DbOwnClient, ...giveUp: readonly AbortSignal[]): Promise<Reached> {
+  const tunnel = await opened(call);
+  const session = client.session(tunnel.stream);
+  await greeted(call, { tunnel, session }, giveUp);
+  return { tunnel, session, seen: { tls: false } };
+}
+
+async function greetedOverTls(call: Call, client: DbOwnClient, way: Reached): Promise<void> {
+  if (way.seen.tls && client.greetsOverTls === true) {
+    await greeted(call, way);
+  }
+}
+
+/** The server answered as its type, on a connection that stays. */
+async function known(call: Call, client: DbOwnClient, way: Reached): Promise<void> {
+  await greetedOverTls(call, client, way);
+  if (way.session.isOver?.() === true) {
+    throw refuseCall(call, ownRefusal('hangs-up', call.place));
   }
 }
 
@@ -241,7 +263,9 @@ async function noteClosed(call: Call, tunnel: DbTunnel, error: unknown): Promise
 async function run(call: Call, client: DbOwnClient): Promise<UseActionResult> {
   const way = await reached(call, client);
   try {
-    remember(call, judged(call, way.seen).remember);
+    const { remember: shown } = judged(call, way.seen);
+    await known(call, client, way);
+    remember(call, shown);
     return await asked(call, way);
   } finally {
     await way.tunnel.close();
