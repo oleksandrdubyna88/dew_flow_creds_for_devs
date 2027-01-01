@@ -47,6 +47,7 @@ interface World {
   readonly notices: Parameters<DbRoadPerson['passwordInPlain']>[0][];
   readonly certificates: Parameters<DbRoadPerson['certificateChanged']>[0][];
   readonly journal: string[];
+  readonly certs: DbCertStore;
   ask(query?: string): Promise<Answer>;
 }
 
@@ -54,7 +55,7 @@ async function world(shows?: MadeCertificate): Promise<World> {
   const storageDir = ownedDir(scope, 'clickhouse-road');
   const server = await clickhouseServer(scope, shows);
   const self: World = {
-    server, accepts: true, stored: `http://app:${PASSWORD}@localhost/shop`, tunnels: 0, notices: [], certificates: [], journal: [],
+    server, accepts: true, stored: `http://app:${PASSWORD}@localhost/shop`, tunnels: 0, notices: [], certificates: [], journal: [], certs: new DbCertStore(path.join(storageDir, 'certs')),
     ask: async (query = 'SELECT 1') => {
       server.asked.length = 0;
       server.got.length = 0;
@@ -68,7 +69,7 @@ async function world(shows?: MadeCertificate): Promise<World> {
             acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined,
             certificateChanged: (notice: World['certificates'][number]) => self.certificates.push(notice), passwordInPlain: (notice: World['notices'][number]) => self.notices.push(notice),
           },
-          certs: new DbCertStore(path.join(storageDir, 'certs')), plain: new DbPlainStore(path.join(storageDir, 'plain')),
+          certs: self.certs, plain: new DbPlainStore(path.join(storageDir, 'plain')),
         },
       } as unknown as RoadCallDeps;
       const bridge = { accountId: 'b', serverEntityId: 's', serverName: 'web' };
@@ -121,10 +122,13 @@ test('a_clickhouse_without_tls_gets_its_password_only_after_the_person_allowed_i
 test('the_login_waits_for_an_accepted_certificate_and_for_a_clickhouse_behind_it', SKIP, async () => {
   const w = await world(FIRST);
   await refusedBeforeTheLogin(w);
-  assert.deepEqual([w.certificates.length, w.certificates[0].remembered], [1, '']);
-  w.certificates[0].trust();
+  const [{ key, shown }] = w.certificates;
+  w.certs.remember(key, shown); // as when the entry was a type whose login needs no question
+  await refusedBeforeTheLogin(w);
+  assert.deepEqual(w.certificates.map(({ remembered }) => remembered), ['', ''], 'seen before is not accepted by the person');
+  w.certificates[1].trust();
   const { greets } = w.server;
-  for (const other of [answerOf('hello'), 'HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/ping\r\nContent-Length: 0\r\n\r\n', answerOf('Ok.\n', '200 OK', 'Connection: close\r\n'), 'SSH-2.0-x\r\n']) {
+  for (const other of [answerOf('hello'), 'HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/ping\r\nContent-Length: 0\r\n\r\n', answerOf('Ok.\n', '200 OK', 'Connection: close\r\n'), 'SSH-2.0-x\r\n', answerOf('x'.repeat(300)), `${greets}${answerOf('forged')}`]) {
     w.server.greets = other;
     await refusedBeforeTheLogin(w);
     assert.equal(w.tunnels, 1, 'no second connection takes the login');
@@ -148,12 +152,15 @@ test('an_entry_that_asks_for_tls_gets_no_login_and_no_question_without_it', asyn
   }
 });
 
+const CHUNKED = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n';
+
 test('an_answer_that_lies_about_its_length_or_ends_early_is_no_success', async () => {
   const w = await allowed();
   const lies: Record<string, string> = {
     'a huge length': 'HTTP/1.1 200 OK\r\nContent-Length: 2000000000\r\n\r\nx', 'a huge chunk': 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n77359400\r\nx',
     'chunks without an end': `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${`10000\r\n${'x'.repeat(0x10000)}\r\n`.repeat(70)}`, 'a header without an end': `HTTP/1.1 200 OK\r\nA: ${'x'.repeat(20_000)}`,
     'headers without an end': `HTTP/1.1 200 OK\r\n${'A: b\r\n'.repeat(5_000)}`, 'two lengths': 'HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab',
+    'chunks of one byte': `${CHUNKED}${'1\r\nx\r\n'.repeat(70_000)}0\r\n\r\n`, 'long words beside a length': `${CHUNKED}1;${'x'.repeat(2_000)}\r\nx\r\n0\r\n\r\n`,
     'a length and chunks': 'HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n', 'no HTTP': '+OK\r\n',
   };
   for (const [what, raw] of Object.entries(lies)) {
@@ -166,6 +173,8 @@ test('an_answer_that_lies_about_its_length_or_ends_early_is_no_success', async (
   w.server.raw = 'HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n12345';
   const cut = (await w.ask()).body;
   assert.deepEqual([cut.exitCode, cut.stdout], [1, '']);
+  w.server.raw = 'HTTP/1.1 200 OK\r\n\r\n{"data":[[1],[2]';
+  assert.deepEqual(await w.ask().then(({ body }) => [body.exitCode, body.stdout]), [1, ''], 'nobody can tell that this one is whole');
   w.server.raw = 'HTTP/1.1 502 Bad Gateway\r\n\r\nno server behind the proxy';
   assert.deepEqual(await w.ask().then(({ body }) => [body.exitCode, body.stderr]), [1, 'no server behind the proxy']);
 });
@@ -179,7 +188,7 @@ test('an_error_of_clickhouse_is_an_error_and_a_failed_login_says_so', async () =
   w.stored = 'http://app:another-word@localhost';
   const { body } = await w.ask();
   assert.equal(body.exitCode, 1);
-  assert.match(body.stderr, /Authentication failed/);
+  assert.equal(body.stderr, 'ClickHouse refused the login of the entry, so the query did not run.', 'without the user of the entry');
 });
 
 test('the_port_and_the_login_of_a_clickhouse_are_read_as_they_are_written', () => {

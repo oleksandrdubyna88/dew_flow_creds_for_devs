@@ -23,6 +23,8 @@ export interface DbTlsInput {
   readonly remembered: string | undefined;
   /** For a login that sends the password as it is: whether the person allowed that without TLS for this database. With either, the first certificate is a question too. Absent when no password would be sent. */
   readonly withoutTls?: 'asks' | 'allowed';
+  /** Whether the person themselves accepted the remembered certificate. An entry that was another type, or had no password, remembered one that nobody was asked about. */
+  readonly personTrusts?: boolean;
   /** What the entry's own connection setting asks for: `require`/`REQUIRED`, or `verify-ca`/`verify-full`. */
   readonly entryTls: 'any' | 'required' | 'ca';
 }
@@ -83,8 +85,8 @@ function againstRemembered(input: DbTlsInput, own: Buffer, tls: JudgedTls): DbTl
 }
 
 /** A permission to go without TLS says nothing about a certificate: whoever takes it back must not find one trusted that nobody was asked about. */
-const firstOrKnown = ({ remembered, withoutTls }: DbTlsInput, shown: string, tls: JudgedTls): DbTlsVerdict =>
-  remembered === undefined && withoutTls !== undefined ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
+const firstOrKnown = ({ personTrusts, withoutTls }: DbTlsInput, shown: string, tls: JudgedTls): DbTlsVerdict =>
+  withoutTls !== undefined && personTrusts !== true ? refused('first-certificate', shown) : { ok: true, tls, remember: shown };
 
 /** `mysql` checks a name only if it can be made to mean the tunnel. */
 function nameForClient(dbType: DbEngine, name: string | undefined): string | undefined {

@@ -1,6 +1,6 @@
 import type { Duplex } from 'node:stream';
 import type { BuiltDbConnection } from './bridgedDbProfile';
-import { type HttpAnswer, askHttp } from './dbHttp';
+import { type HttpAnswer, askHttp, greetHttp } from './dbHttp';
 import { DbLink, insist } from './dbLink';
 import type { DbOwnClient, DbOwnSession, OwnEnd } from './dbOwnRoad';
 
@@ -8,7 +8,8 @@ import type { DbOwnClient, DbOwnSession, OwnEnd } from './dbOwnRoad';
  * The extension's own ClickHouse client for a bridged query (issue #519, step 3): one SQL statement over HTTP on the connection it is given. Pure.
  *
  * <p>The password goes in ClickHouse's own headers and never as HTTP Basic: `getClientHTTPHeader('Authorization')` of version 24.8 gives an agent the latter back (measured
- * 2027-01-01). The function is refused too.</p>
+ * 2027-01-01). The function is refused too, which is only a
+ * hint to the agent: a quoted name with an escape in it passes, and finds nothing.</p>
  */
 
 const HEADER_READER = /getClientHTTPHeader/i;
@@ -29,11 +30,18 @@ function targetOf(database: string | undefined): string {
   return `/?${parameters.toString()}`;
 }
 
+const LOGIN_REFUSED = 'ClickHouse refused the login of the entry, so the query did not run.';
+/** The codes of a failed login. Its words name the user of the entry, so they are not passed on. */
+const refusesLogin = (said: string): boolean => /^Code: (?:192|193|194|516)\./.test(said);
+
+/** The words of an error, without the user of the entry. */
+const wordsOf = (said: string, status: number): string => (refusesLogin(said) ? LOGIN_REFUSED : said || `ClickHouse answered with the status ${status}.`);
+
 const failure = (said: string): OwnEnd => ({ text: { exitCode: 1, stdout: '', stderr: said } });
 
 function endOf({ status, headers, body }: HttpAnswer): OwnEnd {
   const said = body.toString('utf8');
-  return status === 200 && !headers.has('x-clickhouse-exception-code') ? { text: { exitCode: 0, stdout: said, stderr: '' } } : failure(said === '' ? `ClickHouse answered with the status ${status}.` : said);
+  return status === 200 && !headers.has('x-clickhouse-exception-code') ? { text: { exitCode: 0, stdout: said, stderr: '' } } : failure(wordsOf(said, status));
 }
 
 const asked = (link: DbLink, { user, password, database }: BuiltDbConnection, query: string): Promise<HttpAnswer> =>
@@ -41,7 +49,7 @@ const asked = (link: DbLink, { user, password, database }: BuiltDbConnection, qu
 
 /** ClickHouse says `Ok.` to anybody. */
 async function greeting(link: DbLink): Promise<HttpAnswer> {
-  const answer = await askHttp(link, { method: 'GET', target: '/ping' });
+  const answer = await greetHttp(link, '/ping', 256);
   insist(answer.status === 200 && answer.body.toString('latin1') === 'Ok.\n');
   return answer;
 }
