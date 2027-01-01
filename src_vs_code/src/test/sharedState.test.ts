@@ -187,6 +187,27 @@ test('beside an older window: its saves are taken over, and the old state it put
   assert.deepEqual(names(await computer.openOlder()), ['added by the old', 'one by the new', 'the later edit', 'three by the old'], 'and the copy is right again');
 });
 
+test('a first start that was cut short keeps what was allowed for the next one', async (t) => {
+  const computer = new Computer();
+  const older = await signedIn(await computer.openOlder(), 'one');
+  await older.state.update(TRUSTED, ['x']);
+  const write = fs.promises.writeFile;
+  let full = true;
+  t.mock.method(fs.promises, 'writeFile', (...args: Parameters<typeof write>) => {
+    if (full && String(args[0]).startsWith(computer.file(TRUSTED))) {
+      full = false; // the disk has room again at once
+      return Promise.reject(new Error('the disk is full'));
+    }
+    return write(...args);
+  });
+  await (await computer.open()).close();
+  assert.equal(full, false);
+
+  const a = await computer.open();
+  assert.deepEqual([names(a), a.state.get(TRUSTED)], [['one'], ['x']]);
+  await a.close();
+});
+
 test('an older window that never heard of an account or a setting does not delete it', async () => {
   const computer = new Computer();
   const older = await computer.openOlder();

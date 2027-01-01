@@ -48,6 +48,7 @@ export class StateCopy {
   private readonly seen = new Map<string, unknown>();
   private due: NodeJS.Timeout | undefined;
   private looking: NodeJS.Timeout | undefined;
+  private unhear: () => void = () => undefined;
   /** The passes, one after another; never rejects. */
   private passes: Promise<void> = Promise.resolve();
 
@@ -62,17 +63,17 @@ export class StateCopy {
     const names = new Set(this.keysThere().filter((key) => first || !isGrant(key)).map(fileNameOf));
     await this.deps.writes.run(async () => {
       const missing = [...names].filter((one) => !this.deps.state.hasFile(one));
-      await this.remember(missing.flatMap(keysOfFile), (key) => [this.deps.memento.get(key)]);
       for (const name of missing) {
         await this.deps.state.changeFile(name, () => Object.fromEntries(keysOfFile(name).map((key) => [key, this.deps.memento.get(key)])));
       }
+      await this.remember(missing.flatMap(keysOfFile), (key) => [this.deps.memento.get(key)]); // last: until then the next start is a first one too
     });
     return first && names.size > 0;
   }
 
   /** Copies from now on: a moment after each write of this window, and when another window's state arrived. */
   start(): void {
-    this.deps.state.onDidWrite((name) => (keysOfFile(name).some(isCopied) ? this.copySoon() : undefined));
+    this.unhear = this.deps.state.onDidWrite((name) => (keysOfFile(name).some(isCopied) ? this.copySoon() : undefined));
     this.looking = setInterval(() => void (this.moved() ? this.now() : undefined), LOOK_EVERY_MS);
     this.looking.unref?.();
   }
@@ -80,6 +81,7 @@ export class StateCopy {
   /** The last copy of a closing window, when one is due; one that is being made is waited for. */
   stop(): Promise<void> {
     clearInterval(this.looking);
+    this.unhear();
     return this.due === undefined ? this.passes : this.now();
   }
 

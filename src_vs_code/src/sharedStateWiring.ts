@@ -56,15 +56,17 @@ export async function openStorage(real: vscode.ExtensionContext): Promise<Window
     unlist: (accountId) => storage.unlist(accountId),
     failed: (error) => warn(`the copy of the shared state was not made: ${describeError(error)}`),
   });
-  const firstTime = await copy.migrate().catch((error: unknown) => {
+  const moved = await copy.migrate().catch((error: unknown) => {
     warn(`the shared state was not moved into files: ${describeError(error)}`); // it is read from `globalState`, and moved at the next start
-    return false;
+    return undefined;
   });
   await storage.init();
-  await copy.now();
-  copy.start();
-  copyOfThisWindow = copy;
-  if (firstTime) {
+  if (moved !== undefined) {
+    await copy.now(); // never over what was not moved yet
+    copy.start();
+    copyOfThisWindow = copy;
+  }
+  if (moved === true) {
     void vscode.window.showInformationMessage(RELOAD_THE_OTHERS);
   }
   return {
