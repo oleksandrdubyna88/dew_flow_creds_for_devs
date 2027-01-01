@@ -1,7 +1,8 @@
 import { isIPv6 } from 'node:net';
 import type { DbEngine } from './dbEngine';
-import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Instance, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
-import { cleanHost } from './dbConnString';
+import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Header, DR6Instance, DR6NativePort, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
+import { TLS_CHECKBOX, cleanHost } from './dbConnString';
+import { fitsHeader } from './dbHttp';
 import type { DbVendor } from './bridgedDbClient';
 
 /**
@@ -109,8 +110,8 @@ const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, 
 export const BRIDGED_DB_PROFILES: readonly DbProfileRow[] = CLIENTS.flatMap((client) => SYSTEMS.map((platform) => SERVED.find((row) => row.client === client && row.platform === platform) ?? { client, platform, served: false }));
 
 /** The types the extension asks itself (`dbOwnRoad.ts`), with no program and no image, and the systems where that road was measured. */
-export type OwnClientType = 'mongodb' | 'redis';
-const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis'] satisfies readonly OwnClientType[];
+export type OwnClientType = 'mongodb' | 'redis' | 'clickhouse';
+const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis', 'clickhouse'] satisfies readonly OwnClientType[];
 const OWN_CLIENT_SYSTEMS: readonly DbPlatform[] = ['container', 'win32', 'linux'];
 
 export const hasOwnClient = (dbType: DbEngine): dbType is OwnClientType => OWN_CLIENT_TYPES.includes(dbType);
@@ -201,9 +202,10 @@ const DIALECTS: Readonly<Record<DbEngine, (text: string) => 'uri' | 'kv' | undef
   mssql: anyDialect,
   mongodb: (text) => (/^mongodb:\/\//i.test(text) ? 'uri' : undefined),
   redis: (text) => (/^rediss?:\/\//i.test(text) ? 'uri' : undefined),
+  clickhouse: (text) => (/^(?:https?|clickhouse):\/\//i.test(text) ? 'uri' : undefined),
 };
 
-const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis' };
+const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse' };
 
 const unknownSetting = (ctx: Ctx, key: string): string => DR2(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
 const doubledSetting = (ctx: Ctx, key: string): string => DR3(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
@@ -250,11 +252,15 @@ const URL_FIELDS: ReadonlyArray<readonly ['host' | 'user' | 'password' | 'databa
   ['database', (url) => url.pathname.replace(/^\//, '')],
 ];
 
+/** `new URL` leaves out a port that is the scheme's own. */
+const OWN_PORTS: Readonly<Record<string, string>> = { 'http:': '80', 'https:': '443' };
+const portIn = (url: URL, base: string): string | undefined => emptyAsAbsent(url.port) ?? (/:\d+$/.test(authorityHost(base)) ? OWN_PORTS[url.protocol] : undefined);
+
 /** The fields of a URI, each percent-decoded once; a decoding that fails refuses the first field it fails on. */
-function urlFields(ctx: Ctx, url: URL): Fields | Refusal {
+function urlFields(ctx: Ctx, url: URL, base: string): Fields | Refusal {
   const read = URL_FIELDS.map(([name, field]) => ({ name, value: decoded(field(url)) }));
   const failed = read.find(({ value }) => value === undefined);
-  return failed === undefined ? { ...optional('port', emptyAsAbsent(url.port)), ...Object.fromEntries(read.map(({ name, value }) => [name, value])) } : refused(shapeOf(ctx, failed.name));
+  return failed === undefined ? { ...optional('port', portIn(url, base)), ...Object.fromEntries(read.map(({ name, value }) => [name, value])) } : refused(shapeOf(ctx, failed.name));
 }
 
 /** A part of a URI's query, as `[key, value]`, both percent-decoded once; a part with no `=`, an empty key or a decoding that fails refuses the connection. */
@@ -268,8 +274,8 @@ function queryPair(ctx: Ctx, part: string): Pair | Refusal {
 /** The keys of SQL Server (`trustServerCertificate` in a URL) and of MongoDB (`authSource`) have no letter case of their own. */
 const spelled = (ctx: Ctx, key: string): string => (ctx.container && ['mssql', 'mongodb'].includes(ctx.dbType) ? key.toLowerCase() : key);
 
-/** `rediss://` says what `?tls=true` says. */
-const pairsOfScheme = (text: string): readonly Pair[] => (/^rediss:/i.test(text) ? [['tls', 'true']] : []);
+/** `rediss://` and `https://` say what `?tls=true` says. */
+const pairsOfScheme = (text: string): readonly Pair[] => (/^(?:rediss|https):/i.test(text) ? [['tls', 'true']] : []);
 
 /** The parts of a raw query read as pairs, or the refusal of the first that cannot be. */
 function readPairs(ctx: Ctx, query: string | undefined): readonly Pair[] | Refusal {
@@ -287,8 +293,8 @@ function queryPairs(ctx: Ctx, query: string | undefined): readonly Pair[] | Refu
   return doubled === undefined ? pairs : refused(doubledSetting(ctx, doubled[0]));
 }
 
-function draftOfUrl(ctx: Ctx, url: URL, query: string | undefined): Draft | Refusal {
-  const fields = urlFields(ctx, url);
+function draftOfUrl(ctx: Ctx, url: URL, { base, query }: ReturnType<typeof cutAtQuery>): Draft | Refusal {
+  const fields = urlFields(ctx, url, base);
   if (isRefusal(fields)) {
     return fields;
   }
@@ -300,10 +306,10 @@ function uriDraft(ctx: Ctx, text: string): Draft | Refusal {
   if (text.includes('#')) {
     return refused(shapeOf(ctx, 'connection'));
   }
-  const { base, query } = cutAtQuery(text);
-  const url = parseUrl(ctx, base);
-  const draft = isRefusal(url) ? url : draftOfUrl(ctx, url, query);
-  return isRefusal(draft) ? draft : { ...draft, pairs: [...pairsOfScheme(base), ...draft.pairs] };
+  const cut = cutAtQuery(text);
+  const url = parseUrl(ctx, cut.base);
+  const draft = isRefusal(url) ? url : draftOfUrl(ctx, url, cut);
+  return isRefusal(draft) ? draft : { ...draft, pairs: [...pairsOfScheme(cut.base), ...draft.pairs] };
 }
 
 /** The field each key of a key-value string names, in any letter case. */
@@ -437,9 +443,9 @@ const MONGODB_SETTINGS: ReadonlyMap<string, Setting> = new Map([
 ]);
 
 /** Only the one that asks for TLS: `tls=false` would say less than the road does by itself. */
-const REDIS_SETTINGS: ReadonlyMap<string, Setting> = new Map([['tls', { ...carried(/^true$/), words: 'it can only be true' }]]);
+const ONLY_TLS: ReadonlyMap<string, Setting> = new Map([['tls', { ...carried(/^true$/), words: 'it can only be true' }]]);
 
-const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: REDIS_SETTINGS };
+const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: ONLY_TLS, clickhouse: ONLY_TLS };
 
 /**
  * On the container road the entry's TLS setting is read for its shape, and for {@link entryTlsOf}; the client never gets it. SQL Server's two keys are dropped:
@@ -550,16 +556,27 @@ function portOf(ctx: Ctx, port: string | undefined): string | undefined | Refusa
   if (port === undefined || port === '') {
     return undefined;
   }
-  return portInRange(port) ? port : refused(shapeOf(ctx, 'port'));
+  return portInRange(port) ? httpPort(ctx, port) : refused(shapeOf(ctx, 'port'));
 }
+
+/** ClickHouse listens for its own protocol beside HTTP, and a person knows that port better. */
+const httpPort = (ctx: Ctx, port: string): string | Refusal => (ctx.dbType === 'clickhouse' && ['9000', '9440'].includes(port) ? refused(DR6NativePort(ctx.entity)) : port);
+
+const portGiven = (ctx: Ctx, port: string | undefined, settings: Built['settings']): Pick<Built, 'port'> => optional('port', port ?? portWithTls(ctx, settings));
+
+/** With TLS and no port written, a type is asked at its port for TLS, the one the form shows. */
+const portWithTls = (ctx: Ctx, settings: Built['settings']): string | undefined => (saysTls(settings) ? TLS_CHECKBOX[ctx.dbType]?.ports[1] : undefined);
 
 /** The user and the password (Q16): each stored and not empty, for every client, and holding no control character. */
 function secretOf(ctx: Ctx, field: 'user' | 'password', value: string | undefined): string | Refusal {
   if (value === undefined || value === '') {
     return refused(DR4(ctx.entity, field));
   }
-  return hasControl(value) ? refused(shapeOf(ctx, field)) : value;
+  return hasControl(value) ? refused(shapeOf(ctx, field)) : inHeader(ctx, field, value);
 }
+
+/** ClickHouse gets the login in headers, and those change or refuse some characters. */
+const inHeader = (ctx: Ctx, field: string, value: string): string | Refusal => (ctx.dbType !== 'clickhouse' || fitsHeader(value) ? value : refused(DR6Header(ctx.entity, field, ctx.client)));
 
 /** A name `psql` would read as a connection string: one that holds `=` or begins with a connection URI's scheme. */
 const LIBPQ_CONNECTION_STRING = /=|^\s*postgres(?:ql)?:\/\//i;
@@ -592,7 +609,7 @@ function endpointOf(ctx: Ctx, draft: Draft): Endpoint | Refusal {
     return host;
   }
   const port = portOf(ctx, draft.fields.port);
-  return isRefusal(port) ? port : { host, ...optional('port', port), settings };
+  return isRefusal(port) ? port : { host, ...portGiven(ctx, port, settings), settings };
 }
 
 /** A Redis may have no password, and a password with no user is that of its default user. A user with no password is refused as for every type. */

@@ -1,3 +1,4 @@
+import { clientNameOf } from './bridgedDbSentences';
 import { hostPort } from './bridgedDbAddress';
 import { type DbCertKey, type DbRoadPerson, PUBLIC_MARK, UNREADABLE_RECORD } from './bridgedDbRoad';
 import { bridgeQuotedName } from './bridgeConsentText';
@@ -70,23 +71,23 @@ export const plainPlaceText = (entryName: string | undefined, serverName: string
 
 export function plainPasswordNotice(notice: Omit<PlainPasswordNotice, 'allow'>): string {
   return (
-    `The query for "${noticeName(notice.entryName)}" was not run. Redis at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", has no TLS, ` +
-    'and Redis is sent its password as it is. A program that takes the place of this database on that server gets the password, and the agent runs on that server.'
+    `The query for "${noticeName(notice.entryName)}" was not run. ${clientNameOf(notice.dbType)} at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", has no TLS, ` +
+    `and ${clientNameOf(notice.dbType)} is sent its password as it is. A program that takes the place of this database on that server gets the password, and the agent runs on that server.`
   );
 }
 
-type Shown = Pick<CertificateNotice, 'key' | 'entryName' | 'serverName' | 'remembered' | 'shown'>;
+type Shown = Pick<CertificateNotice, 'dbType' | 'key' | 'entryName' | 'serverName' | 'remembered' | 'shown'>;
 
 export function certificateNotice(notice: Shown): string {
   const place = `The database of "${noticeName(notice.entryName)}" at ${hostPort(notice.key.address)}, as seen from "${noticeName(notice.serverName)}", `;
   return place + (WORDS_OF[notice.remembered] ?? changedWords)(notice);
 }
 
-/** A Redis alone gets here with nothing remembered: the rule asks about its first certificate. */
+/** Only a database that is sent its password as it is gets here with nothing remembered: the rule asks about its first certificate. */
 export const isFirst = ({ remembered }: Pick<Shown, 'remembered'>): boolean => remembered === '';
 
-const firstWords = ({ shown }: Shown): string =>
-  `shows the certificate ${short(shown)} No public CA vouches for it, and Redis is sent its password as it is, so the query was not run. ` +
+const firstWords = ({ dbType, shown }: Shown): string =>
+  `shows the certificate ${short(shown)} No public CA vouches for it, and ${clientNameOf(dbType)} is sent its password as it is, so the query was not run. ` +
   'Allow it only if you know that this is your database: a program that takes its place on that server can show a certificate of its own and get the password, and the agent runs on that server.';
 
 const unreadableWords = ({ shown }: Shown): string =>

@@ -497,23 +497,32 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run itest:wsl-setup
 
-      # MongoDB and Redis through a Remote Bridge on Windows (#519, step 2): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server, two real
-      # MongoDB and two real Redis inside WSL. MongoDB's archive is taken by an exact version and checked against a checksum written here.
-      - name: Integration test (a bridged query of MongoDB and Redis from Windows)
+      # MongoDB, Redis and ClickHouse through a Remote Bridge on Windows (#519, steps 2 and 3): the extension's own client in a Windows process, Windows' own `ssh.exe -W`, and an OpenSSH server,
+      # two real MongoDB, two real Redis and one real ClickHouse (with and without TLS) inside WSL. The archives of MongoDB and ClickHouse are taken by an exact version and checked against a
+      # checksum written here. ClickHouse is 24.8, the version that gives a password sent as HTTP Basic back: the leg about that has its control here too.
+      - name: Integration test (a bridged query of MongoDB, Redis and ClickHouse from Windows)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           MONGODB_URL: https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.26.tgz
           MONGODB_SHA256: e5be0cc89d7439cd3fd49d78030c590c7d6f0d1bfe615ac54a30751b5d4c63f4
           BRIDGED_MONGOD: /opt/mongodb/bin/mongod
+          CLICKHOUSE_URL: https://github.com/ClickHouse/ClickHouse/releases/download/v24.8.14.39-lts/clickhouse-common-static-24.8.14.39-amd64.tgz
+          CLICKHOUSE_SHA256: 78609e9a081a3be5e61a688785684554182c1d5c8915f415747d3371e26e58fd
+          BRIDGED_CLICKHOUSE: /opt/clickhouse/clickhouse
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $archive = Join-Path $env:RUNNER_TEMP 'mongodb.tgz'
-          Invoke-WebRequest -Uri $env:MONGODB_URL -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:MONGODB_SHA256) { throw "$env:MONGODB_URL is not the pinned archive" }
-          $inside = wsl -e wslpath -a $archive.Replace('\', '/')
-          wsl -u root -e bash -c "mkdir -p /opt/mongodb && tar -xzf '$inside' -C /opt/mongodb --strip-components=1"
+          function Get-Pinned($url, $sha256, $name) {
+            $archive = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha256) { throw "$url is not the pinned archive" }
+            wsl -e wslpath -a $archive.Replace('\', '/')
+          }
+          $mongodb = Get-Pinned $env:MONGODB_URL $env:MONGODB_SHA256 'mongodb.tgz'
+          $clickhouse = Get-Pinned $env:CLICKHOUSE_URL $env:CLICKHOUSE_SHA256 'clickhouse.tgz'
+          wsl -u root -e bash -c "mkdir -p /opt/mongodb /opt/clickhouse && tar -xzf '$mongodb' -C /opt/mongodb --strip-components=1"
+          wsl -u root -e bash -c "tar -xzf '$clickhouse' -C /opt/clickhouse --strip-components=3 --wildcards '*/usr/bin/clickhouse'"
           wsl -u root -e bash -c 'DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::Retries=3 install -y --no-install-recommends openssh-server openssl libcurl4t64 redis-server'
           npm run itest:bridged-mongo-windows
 
@@ -641,6 +650,37 @@ jobs:
       - name: Assert the road of a bridged database query, against real servers
         run: node scripts/bridged-db-road-itest.cjs
 
+  # The same road to ClickHouse (issue #519, step 3), which the extension asks itself: 26.12 with TLS and 24.8 without, pinned by digest in `scripts/lib/dbRoadClickhouseServers.cjs`. A job of its
+  # own, so that the databases do not share one runner's memory: the word after the script names the group of servers and legs that runs.
+  bridged-db-clickhouse:
+    name: bridged database queries through the server · ClickHouse · linux
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: src_vs_code/package-lock.json
+
+      - name: Install
+        run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Assert the road of a bridged query to ClickHouse, against real servers
+        run: node scripts/bridged-db-road-itest.cjs clickhouse
+
   # THE REQUIRED "typecheck · test · package" (#501): the verdict over every job of this file, so a job that runs only in a full
   # run (the release pull request, the tag, the nightly) blocks the release pull request without a branch-protection change.
   # Fail-closed: anything but success is red, except a SKIP of a FULL-only job in a fast run. `always()`, never `!cancelled()`:
@@ -650,14 +690,14 @@ jobs:
   verdict:
     name: typecheck · test · package
     if: always()
-    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container]
+    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container, bridged-db-clickhouse]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job that had to run passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container"]'
+          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container", "bridged-db-clickhouse"]'
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
