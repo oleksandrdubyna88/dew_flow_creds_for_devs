@@ -97,7 +97,6 @@ export interface Parts {
   pinFor?: (suffix: string | undefined) => Record<string, unknown>;
   /** What `openSshTerminal` hands back; undefined = it could not open one. */
   sshTerminal?: unknown;
-  existingNamed?: string;
   /** What the fake distribution answers when asked where a Windows path is. */
   translated?: string;
   /** What the distribution answers when asked whether an adopted socket is still there. */
@@ -160,9 +159,6 @@ export function world(parts: Parts, alsoLoad: readonly string[] = []): World {
     closeTerminal: (t: unknown): void => closed.fire(t),
     closeListenerCount: (): number => closed.listenerCount,
   };
-  if (parts.existingNamed !== undefined) {
-    w.existing.push(staleTerminal(parts.existingNamed));
-  }
   // The object `openSshTerminal` hands back. A test closes THIS one, because the wipe is
   // registered against it and must not fire for anybody else's terminal.
   const opened = parts.sshTerminal === undefined ? undefined : { name: 'ssh', dispose: (): void => undefined };
@@ -352,17 +348,6 @@ function throwsAt(parts: Parts, at: 'createTerminal' | 'sendText'): void {
   if (parts.realTerminal === true && parts.terminalFault?.at === at) {
     throw parts.terminalFault.error;
   }
-}
-
-/** A terminal already open under `name` — one a fresh session must dispose rather than reuse. */
-function staleTerminal(name: string): Terminal {
-  const stale: Terminal = { name, sent: [], disposed: false };
-  Object.assign(stale, {
-    dispose: (): void => {
-      stale.disposed = true;
-    },
-  });
-  return stale;
 }
 
 /** No ssh client on this machine: the offer is recorded, never shown, and nothing is installed. */

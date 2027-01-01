@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as childProcess from 'node:child_process';
 import { currentOwner, restrictToOwnerArgv } from './fileAcl';
@@ -34,6 +35,66 @@ export function lockToOwner(filePath: string): void {
     childProcess.execFileSync(argv[0], argv.slice(1), { stdio: 'ignore', timeout: 5_000 });
   } catch {
     // An unwritable ACL is a weaker file, not a broken feature.
+  }
+}
+
+/**
+ * Writes a file of the key directory that running calls share, whole: an `ssh` that reads it at this moment sees the old text or
+ * the new one, never an empty file (#241). The same text, which is the ordinary case, is not written again.
+ *
+ * <p>`secure` narrows who may read it. It gets the draft before that takes the file's place, or the file that stays.</p>
+ */
+export function writeWhole(file: string, content: string, mode: number, secure: (file: string) => void = () => undefined): void {
+  if (textOf(file) === content) {
+    fs.chmodSync(file, mode);
+    secure(file);
+    return;
+  }
+  const draft = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(draft, content, { flag: 'wx', mode });
+    fs.chmodSync(draft, mode);
+    secure(draft);
+    renameOverReaders(draft, file, TRIES);
+  } catch (error) {
+    removeQuietly(draft);
+    throw error;
+  }
+}
+
+/** A draft that cannot be removed goes with the purge of the folder: the caller hears the first error, not this one. */
+function removeQuietly(draft: string): void {
+  try {
+    fs.rmSync(draft, { force: true });
+  } catch {
+    // see above
+  }
+}
+
+function textOf(file: string): string | undefined {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined; // not there, or not readable: it is replaced
+  }
+}
+
+const HELD_BY_A_READER = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const TRIES = 6;
+const TRY_AGAIN_MS = 20;
+
+const isHeld = (error: unknown): boolean => HELD_BY_A_READER.has(String((error as NodeJS.ErrnoException).code));
+
+/** Windows refuses to replace a file while another process has it open. A reader of these small files is gone in a moment. */
+function renameOverReaders(from: string, to: string, tries: number): void {
+  try {
+    fs.renameSync(from, to);
+  } catch (error) {
+    if (tries === 1 || !isHeld(error)) {
+      throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, TRY_AGAIN_MS);
+    renameOverReaders(from, to, tries - 1);
   }
 }
 
