@@ -3,6 +3,7 @@ import type { DbEngine } from './dbEngine';
 import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Header, DR6Instance, DR6NativePort, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
 import { cleanHost } from './dbConnString';
 import { fitsHeader } from './dbHttp';
+import { fitsElasticUser } from './elasticClient';
 import type { DbVendor } from './bridgedDbClient';
 
 /**
@@ -110,8 +111,8 @@ const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, 
 export const BRIDGED_DB_PROFILES: readonly DbProfileRow[] = CLIENTS.flatMap((client) => SYSTEMS.map((platform) => SERVED.find((row) => row.client === client && row.platform === platform) ?? { client, platform, served: false }));
 
 /** The types the extension asks itself (`dbOwnRoad.ts`), with no program and no image, and the systems where that road was measured. */
-export type OwnClientType = 'mongodb' | 'redis' | 'clickhouse';
-const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis', 'clickhouse'] satisfies readonly OwnClientType[];
+export type OwnClientType = 'mongodb' | 'redis' | 'clickhouse' | 'elasticsearch';
+const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis', 'clickhouse', 'elasticsearch'] satisfies readonly OwnClientType[];
 const OWN_CLIENT_SYSTEMS: readonly DbPlatform[] = ['container', 'win32', 'linux'];
 
 export const hasOwnClient = (dbType: DbEngine): dbType is OwnClientType => OWN_CLIENT_TYPES.includes(dbType);
@@ -203,9 +204,10 @@ const DIALECTS: Readonly<Record<DbEngine, (text: string) => 'uri' | 'kv' | undef
   mongodb: (text) => (/^mongodb:\/\//i.test(text) ? 'uri' : undefined),
   redis: (text) => (/^rediss?:\/\//i.test(text) ? 'uri' : undefined),
   clickhouse: (text) => (/^(?:https?|clickhouse):\/\//i.test(text) ? 'uri' : undefined),
+  elasticsearch: (text) => (/^https?:\/\//i.test(text) ? 'uri' : undefined),
 };
 
-const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse' };
+const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse', elasticsearch: 'elasticsearch' };
 
 const unknownSetting = (ctx: Ctx, key: string): string => DR2(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
 const doubledSetting = (ctx: Ctx, key: string): string => DR3(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
@@ -445,7 +447,7 @@ const MONGODB_SETTINGS: ReadonlyMap<string, Setting> = new Map([
 /** Only the one that asks for TLS: `tls=false` would say less than the road does by itself. */
 const ONLY_TLS: ReadonlyMap<string, Setting> = new Map([['tls', { ...carried(/^true$/), words: 'it can only be true' }]]);
 
-const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: ONLY_TLS, clickhouse: ONLY_TLS };
+const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: ONLY_TLS, clickhouse: ONLY_TLS, elasticsearch: ONLY_TLS };
 
 /**
  * On the container road the entry's TLS setting is read for its shape, and for {@link entryTlsOf}; the client never gets it. SQL Server's two keys are dropped:
@@ -572,17 +574,27 @@ function secretOf(ctx: Ctx, field: 'user' | 'password', value: string | undefine
   if (value === undefined || value === '') {
     return refused(DR4(ctx.entity, field));
   }
-  return hasControl(value) ? refused(shapeOf(ctx, field)) : inHeader(ctx, field, value);
+  return hasControl(value) ? refused(shapeOf(ctx, field)) : inLogin(ctx, field, value);
 }
 
-/** ClickHouse gets the login in headers, and those change or refuse some characters. */
-const inHeader = (ctx: Ctx, field: string, value: string): string | Refusal => (ctx.dbType !== 'clickhouse' || fitsHeader(value) ? value : refused(DR6Header(ctx.entity, field, ctx.client)));
+/** What the login of a type cannot carry: ClickHouse's goes in headers, and those change or refuse some characters; that of Elasticsearch ends the user at a ":". */
+const LOGIN_RULES: Readonly<Partial<Record<DbEngine, (ctx: Ctx, field: string, value: string) => string | undefined>>> = {
+  clickhouse: (ctx, field, value) => (fitsHeader(value) ? undefined : DR6Header(ctx.entity, field, ctx.client)),
+  elasticsearch: (ctx, field, value) => (field === 'password' || fitsElasticUser(value) ? undefined : DR6Container(ctx.entity, field, ctx.client, 'it must hold no ":" and no control character')),
+};
+
+function inLogin(ctx: Ctx, field: string, value: string): string | Refusal {
+  const broken = LOGIN_RULES[ctx.dbType]?.(ctx, field, value);
+  return broken === undefined ? value : refused(broken);
+}
 
 /** A name `psql` would read as a connection string: one that holds `=` or begins with a connection URI's scheme. */
 const LIBPQ_CONNECTION_STRING = /=|^\s*postgres(?:ql)?:\/\//i;
 
-/** Redis numbers its databases. */
-const unfitFor = (ctx: Ctx, database: string): boolean => (ctx.dbType === 'redis' ? !/^\d{1,5}$/.test(database) : unfitDatabase(ctx, database));
+/** Redis numbers its databases, and Elasticsearch has none: what stands there is a path, as of a proxy. */
+const UNFIT_DATABASE: Readonly<Partial<Record<DbEngine, (database: string) => boolean>>> = { redis: (database) => !/^\d{1,5}$/.test(database), elasticsearch: () => true };
+
+const unfitFor = (ctx: Ctx, database: string): boolean => UNFIT_DATABASE[ctx.dbType]?.(database) === true || unfitDatabase(ctx, database);
 
 /** A name that holds a control character or begins with `-` (a client reads it as an option: `-d -E`, `-D --init-command=x`), for every client; for `psql` also one it would read as a connection string. */
 const unfitDatabase = (ctx: Ctx, database: string): boolean =>

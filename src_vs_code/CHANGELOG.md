@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — a database entry can be a ClickHouse, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `clickhouse` takes an `http://`, `https://` or `clickhouse://` address of ClickHouse's HTTP port (usually 8123, or 8443 with TLS). Through a Remote Bridge
+the extension asks ClickHouse itself, on **Windows** and **Linux**, with no container and no client program:
+
+- **One SQL statement.** The rights of the entry's user decide what it may do. The answer is JSON unless the statement names a `FORMAT`, and large numbers keep their digits. A statement
+  that fails after its first rows is an error, never half an answer.
+- **ClickHouse is sent its password as it is**, so the rules of Redis hold: with no TLS, or with a first certificate that no public CA vouches for, the query is refused and you are asked
+  once for each entry, server and address. *Settings* lists what you allowed without TLS.
+- The form has a new checkbox *Require TLS* for this type. An entry with it is never asked without TLS, and no permission changes that.
+- The password goes only to a server that answered as a ClickHouse on the same connection. Outside a Remote Bridge an agent's query of a ClickHouse entry is refused.
+- A version before this one keeps such an entry. If you edit it there, it is saved as PostgreSQL: choose `clickhouse` again in this version and check *Require TLS* and the port.
+
 ### Fixed — a save in one VS Code window is never undone by another window (#582)
 
 With two windows open, a save in one could be lost when the other window wrote anything in the next half second, even the opening of a

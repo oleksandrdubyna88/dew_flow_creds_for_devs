@@ -23,7 +23,14 @@ function fileNameOf(key: DbCertKey): string {
   return `${hash.digest('hex')}.json`;
 }
 
-function parsed(text: string): { readonly v?: unknown; readonly sha256?: unknown } {
+interface CertRecord {
+  readonly v?: unknown;
+  readonly sha256?: unknown;
+  /** True when the person was asked about this certificate; one that was only seen has no such mark. */
+  readonly asked?: unknown;
+}
+
+function parsed(text: string): CertRecord {
   try {
     return JSON.parse(text) ?? {};
   } catch {
@@ -39,11 +46,11 @@ function hashIn(text: string): string {
   return sha256;
 }
 
-function recordOf(sha256: string): string {
+function recordOf(sha256: string, asked?: true): string {
   if (!KEPT.test(sha256)) {
     throw new Error('Neither a SHA-256 in lower-case hex nor the mark of a public certificate.');
   }
-  return JSON.stringify({ v: 1, sha256, at: new Date().toISOString() });
+  return JSON.stringify({ v: 1, sha256, asked, at: new Date().toISOString() });
 }
 
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code;
@@ -65,6 +72,15 @@ export class DbCertStore {
     return hashIn(text);
   }
 
+  /** Whether the person themselves accepted the certificate that is kept. False when there is none, or none that can be read. */
+  personTrusts(key: DbCertKey): boolean {
+    try {
+      return parsed(fs.readFileSync(this.fileOf(key), 'utf8')).asked === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** The first one stays: `other` when another window, or an earlier call, kept another certificate. */
   remember(key: DbCertKey, sha256: string): 'kept' | 'other' {
     const file = this.fileOf(key);
@@ -76,7 +92,7 @@ export class DbCertStore {
 
   /** The person's word, or a public certificate in place of another: this from now on, whatever was there, a damaged record too. */
   trust(key: DbCertKey, sha256: string): void {
-    const text = recordOf(sha256);
+    const text = recordOf(sha256, true);
     this.makeDir();
     replaceFileSync(this.fileOf(key), text, () => undefined);
   }

@@ -9,7 +9,29 @@ export const DB_DEFAULT_PORTS: Record<DbEngine, string> = {
   mongodb: '27017',
   redis: '6379',
   clickhouse: '8123',
+  elasticsearch: '9200',
 };
+
+/** A scheme or a port without TLS, and the one with it. */
+type PlainAndTls = readonly [string, string];
+
+/** The types whose form has the checkbox "Require TLS", and what it writes. Where one scheme stands for both, it writes `?tls=true`. */
+export const TLS_CHECKBOX: Readonly<Partial<Record<DbEngine, { readonly schemes: PlainAndTls; readonly ports: PlainAndTls }>>> = {
+  clickhouse: { schemes: ['http', 'https'], ports: ['8123', '8443'] },
+  elasticsearch: { schemes: ['http', 'https'], ports: ['9200', '9200'] },
+};
+
+/** `https:`, or `tls=true` in the query, decoded. The form's own copy is in `dbFormScript.ts`. */
+function asksForTls(connection: string): boolean {
+  const query = connection.split('#')[0].split('?').slice(1).join('?');
+  return /^https:/i.test(connection) || query.split('&').some((part) => safeDecode(part).toLowerCase() === 'tls=true');
+}
+
+/** The port a connection string means when it names none. */
+export function defaultDbPort(engine: DbEngine, connection: string): string {
+  const ports = TLS_CHECKBOX[engine]?.ports;
+  return ports !== undefined && asksForTls(connection.trim()) ? ports[1] : DB_DEFAULT_PORTS[engine];
+}
 
 /**
  * Parsing/building of DB connection strings — pure and unit-testable.
@@ -37,6 +59,14 @@ function collapseDoubleScheme(value: string): string {
   return value.replace(/^([a-z][a-z0-9+.-]*:\/\/)[a-z][a-z0-9+.-]*:\/\//i, '$1');
 }
 
+/** `new URL` leaves out a port that is the scheme's own. */
+const OWN_PORTS: Readonly<Record<string, string>> = { 'http:': '80', 'https:': '443' };
+
+function portIn(url: URL, text: string): string | undefined {
+  const authority = text.slice(text.indexOf('://') + 3).split(/[/?#]/)[0];
+  return url.port === '' && /:\d+$/.test(authority) ? OWN_PORTS[url.protocol] : url.port;
+}
+
 // eslint-disable-next-line complexity
 export function parseDbConnectionString(value: string): DbConnParts {
   const trimmed = collapseDoubleScheme(value.trim());
@@ -48,7 +78,7 @@ export function parseDbConnectionString(value: string): DbConnParts {
       const url = new URL(trimmed);
       return clean({
         host: url.hostname,
-        port: url.port,
+        port: portIn(url, trimmed),
         database: url.pathname.replace(/^\//, '').split('?')[0],
         user: safeDecode(url.username),
         password: safeDecode(url.password),

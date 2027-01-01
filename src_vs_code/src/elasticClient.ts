@@ -1,6 +1,6 @@
 import type { Duplex } from 'node:stream';
 import type { BuiltDbConnection } from './bridgedDbProfile';
-import { type HttpAnswer, askHttp } from './dbHttp';
+import { type HttpAnswer, askHttp, greetHttp } from './dbHttp';
 import { DbLink, insist } from './dbLink';
 import type { DbOwnClient, DbOwnSession, OwnEnd } from './dbOwnRoad';
 import { type ElasticRequest, elasticRequestOf } from './elasticCommand';
@@ -94,7 +94,7 @@ function asked(link: DbLink, connection: BuiltDbConnection, { method, target, bo
 
 /** It says what it is to anybody, or asks for a login in its own words. */
 async function greeting(link: DbLink): Promise<HttpAnswer> {
-  const answer = await askHttp(link, { method: 'GET', target: '/' });
+  const answer = await greetHttp(link, '/', 16 * 1024);
   insist(isElastic(answer));
   return answer;
 }

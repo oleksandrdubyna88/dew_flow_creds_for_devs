@@ -60,6 +60,11 @@ export class DbLink {
     this.stream.write(bytes);
   }
 
+  /** Nothing came that was not asked for yet. */
+  isEmpty(): boolean {
+    return this.held + this.stream.readableLength === 0;
+  }
+
   /** Exactly `count` bytes; rejects when the connection ends before them. */
   async take(count: number): Promise<Buffer> {
     while (this.held < count) {

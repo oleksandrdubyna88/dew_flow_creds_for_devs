@@ -13,7 +13,7 @@ import type { TunnelFailure } from './dbTunnel';
  */
 
 /** The program each database type is launched as. The others have none here: the extension asks them itself, so a refusal names the database. */
-const CLIENT_NAMES: Readonly<Record<DbEngine, string>> = { postgres: 'psql', mysql: 'mysql', mssql: 'sqlcmd', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse' };
+const CLIENT_NAMES: Readonly<Record<DbEngine, string>> = { postgres: 'psql', mysql: 'mysql', mssql: 'sqlcmd', mongodb: 'MongoDB', redis: 'Redis', clickhouse: 'ClickHouse', elasticsearch: 'Elasticsearch' };
 
 /** The client's program name for a type; a type the code does not know is named by the words `a database client`. */
 export function clientNameOf(dbType: DbEngine): string {
@@ -71,8 +71,11 @@ const REDIS_KEYS = ['tls', 'ssl', 'db', 'protocol', 'client_name', 'ssl_cert_req
 /** What the clients of ClickHouse read from its URL, in the spelling of each. */
 const CLICKHOUSE_KEYS = ['tls', 'ssl', 'secure', 'skip_verify', 'sslmode', 'database', 'username', 'user', 'password', 'protocol', 'compress', 'session_id', 'client_name', 'dial_timeout', 'read_timeout', 'max_execution_time', 'default_format'];
 
+/** What a person may write into the address of an Elasticsearch, from its clients and from Kibana. */
+const ELASTICSEARCH_KEYS = ['tls', 'ssl', 'secure', 'verify_certs', 'ca_certs', 'api_key', 'cloud_id', 'timeout', 'pretty'];
+
 /** The list of names a dialect's keys are looked up in. */
-export type KeyDialect = 'libpq' | 'mysql' | 'ado' | 'mongodb' | 'redis' | 'clickhouse';
+export type KeyDialect = 'libpq' | 'mysql' | 'ado' | 'mongodb' | 'redis' | 'clickhouse' | 'elasticsearch';
 
 const KNOWN: Readonly<Record<KeyDialect, ReadonlySet<string>>> = {
   libpq: new Set(LIBPQ_KEYS),
@@ -81,6 +84,7 @@ const KNOWN: Readonly<Record<KeyDialect, ReadonlySet<string>>> = {
   mongodb: new Set(MONGODB_KEYS),
   redis: new Set(REDIS_KEYS),
   clickhouse: new Set(CLICKHOUSE_KEYS),
+  elasticsearch: new Set(ELASTICSEARCH_KEYS),
 };
 
 /** `<key>` of DR2 and DR3: the key in quotes when it is on the dialect's list, otherwise the words `an unknown setting`. */
@@ -118,11 +122,13 @@ const CONNECTION_WORDS: Readonly<Record<string, string>> = {
   MongoDB: 'it must be one mongodb:// URL (mongodb+srv:// is not carried) with no "#" and no control character',
   Redis: 'it must be one redis:// or rediss:// URL with no "#" and no control character',
   ClickHouse: 'it must be one http://, https:// or clickhouse:// URL with no "#" and no control character',
+  Elasticsearch: 'it must be one http:// or https:// URL with no "#" and no control character',
 };
 
 const DATABASE_OF: Readonly<Record<string, string>> = {
   psql: `${DATABASE_WORDS}, must hold no "=" and must not begin with a postgres URL scheme`,
   Redis: 'it must be the number of a database',
+  Elasticsearch: 'its address must end after the host and the port',
 };
 
 /** The constraint each field or profile setting must meet, in fixed words that hold no value of the connection. `sqlcmd` takes no IPv6 address yet (E1.7 measures how its `-S` reads one), and so no `host\\instance` either. Only `psql` reads a database name as a connection string. */

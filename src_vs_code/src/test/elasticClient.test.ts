@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
 import * as net from 'node:net';
 import { after, test } from 'node:test';
-import type { BuiltDbConnection } from '../bridgedDbProfile';
+import { bridgedDbAddress } from '../bridgedDbAddress';
+import { type BuiltDbConnection, bridgedDbConnection, entryTlsOf } from '../bridgedDbProfile';
 import { DbLinkError } from '../dbLink';
 import type { DbOwnSession, OwnEnd } from '../dbOwnRoad';
 import { ELASTIC_CLIENT } from '../elasticClient';
@@ -125,4 +126,17 @@ test('only_a_status_of_success_is_one_and_a_refused_login_is_not_repeated_to_the
   assert.equal(refused.exitCode, 1);
   assert.match(refused.stderr, /refused the login/);
   assert.ok(!refused.stderr.includes(LOGIN));
+});
+
+test('an entry whose login or address Elasticsearch would read as another is refused before anything is sent', () => {
+  const read = (stored: string) => bridgedDbConnection('elasticsearch', stored, 'logs', 'container');
+  const good = read('https://app:p%3Aw%C3%A4@h:443/');
+  assert.ok(good.ok);
+  assert.deepEqual([good.user, good.password, good.port, entryTlsOf('elasticsearch', good.settings)], ['app', 'p:wä', '443', 'required']);
+  const refusals = { 'http://a%3Ab:p@h': /":"/, 'http://a:p@h/_search': /must end after the host/, 'http://a:p@h?api_key=x': /"api_key"/, 'elasticsearch://a:p@h': /http:\/\//, 'http://h': /no user/ };
+  for (const [stored, why] of Object.entries(refusals)) {
+    const connection = read(stored);
+    assert.match(connection.ok ? 'it was accepted' : connection.sentence, why, stored);
+  }
+  assert.equal(bridgedDbAddress('elasticsearch', 'https://a:p@h', 'logs')?.port, 9200);
 });

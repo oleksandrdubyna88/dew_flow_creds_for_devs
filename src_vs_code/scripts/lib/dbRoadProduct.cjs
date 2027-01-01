@@ -62,7 +62,7 @@ function personOf(accepts) {
 
 /** The connection text an entry stores. */
 const storedOf = (dbType, { user, word, host, port, database = '', query = '' }) => {
-  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql', mongodb: 'mongodb', redis: 'redis' }[dbType];
+  const scheme = { postgres: 'postgresql', mysql: 'mysql', mssql: 'mssql', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse' }[dbType];
   return `${scheme}://${encodeURIComponent(user)}:${encodeURIComponent(word)}@${host}:${port}/${database}${query}`;
 };
 
@@ -129,4 +129,4 @@ async function openWindow(at) {
   };
 }
 
-module.exports = { product, openWindow, storedOf };
+module.exports = { load, product, openWindow, storedOf };
