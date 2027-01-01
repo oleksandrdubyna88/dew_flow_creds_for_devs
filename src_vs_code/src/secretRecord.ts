@@ -18,9 +18,6 @@ export interface SecretRecord {
 /** The file of one entry: a record for each of its values that was changed a moment ago, by its key. */
 export type SecretRecords = Readonly<Record<string, SecretRecord>>;
 
-/** All values of one entry share a file. A keychain key is the account and the entry, and a suffix after `:` (`secretKeys.ts`). */
-export const fileOfSecret = (key: string): string => key.split(':', 1)[0];
-
 /** Keyed, so a short password cannot be guessed from the file; over the key's name as well, so that equal values of two entries look different. */
 export function digestOfSecret(device: Buffer, key: string, value: string | undefined): string {
   return crypto.createHmac('sha256', device).update(JSON.stringify([key, value ?? null])).digest('base64');

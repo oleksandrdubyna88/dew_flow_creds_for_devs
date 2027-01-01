@@ -181,10 +181,12 @@ test('a window that settles a change which never came leaves the older values ol
   await old.store(KEY, 'secret-1'); // the editor was killed before it had stored secret-2
   computer.running.delete(a.pid);
   const c = await computer.open();
-  assert.equal(await c.secrets.get(KEY), 'secret-1');
+  await computer.pass(10_000);
+  await c.secrets.tidy(); // nobody has to read it there
   await assert.rejects(b.secrets.get(KEY), /value of "Mail"/, 'b still reads secret-0');
   b.late.hear();
   assert.equal(await b.secrets.get(KEY), 'secret-1');
+  assert.equal(await c.secrets.get(KEY), 'secret-1');
 });
 
 test('the values of one entry share a file, which goes once every open window has heard, and no sooner', async () => {

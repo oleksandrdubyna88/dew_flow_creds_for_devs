@@ -3,7 +3,8 @@ import type * as vscode from 'vscode';
 import { RunAgain } from './leasedQueue';
 import { isLockShareKey } from './lockRecord';
 import { RecordFiles } from './recordFiles';
-import { SecretRecord, SecretRecords, digestOfSecret, fileOfSecret, isReplaced, isSameRecord, recordOf, secretRecordsIn, settledOn } from './secretRecord';
+import { SecretRecord, SecretRecords, digestOfSecret, isReplaced, isSameRecord, recordOf, secretRecordsIn, settledOn } from './secretRecord';
+import { ownerPart } from './secretKeys';
 import { Here, heardByAll, openWindows, windowListIn, withHeard, withWindow } from './windowNumbers';
 
 /**
@@ -14,7 +15,8 @@ import { Here, heardByAll, openWindows, windowListIn, withHeard, withWindow } fr
  * that every window sees at once; a window that reads a value the record calls replaced waits until it has heard.</p>
  *
  * <p><b>Nobody waits while holding the lease.</b> A read in a turn of it that meets an old value ends the turn (`RunAgain`); the queue waits
- * outside and runs the turn again. Otherwise one late value would stop the saves of every window.</p>
+ * outside and runs the turn again. Otherwise one late value would stop the saves of every window. So no turn may catch the error of a
+ * keychain read and go on.</p>
  *
  * <p><b>A value that never comes</b> is never shown as the current one: after 10 s the read throws `SecretNotYet`. Only a window that
  * started after the writer was gone takes what it reads: nothing else can come any more.</p>
@@ -114,7 +116,8 @@ export class FreshSecrets {
   }
 
   private mayStartNow(): boolean {
-    return this.now() - this.startedAt >= AGAIN_MS && !this.deps.writes.inside();
+    const isDue = this.starting !== undefined || this.now() - this.startedAt >= AGAIN_MS;
+    return isDue && !this.deps.writes.inside();
   }
 
   private async takeNumber(): Promise<void> {
@@ -223,7 +226,7 @@ export class FreshSecrets {
   /** The value first: a record that is written meanwhile then speaks of it, and never the other way round. */
   private async look(key: string): Promise<Look> {
     const value = await this.deps.raw.get(key);
-    const record = (await this.records(fileOfSecret(key)))[key];
+    const record = (await this.records(ownerPart(key)))[key];
     return { value, record, old: this.isOld(record, key, value) ? record : undefined };
   }
 
@@ -237,7 +240,7 @@ export class FreshSecrets {
   }
 
   private async putRecord(key: string, record: SecretRecord | undefined): Promise<void> {
-    const file = fileOfSecret(key);
+    const file = ownerPart(key);
     const { [key]: _, ...others } = await this.records(file);
     const all = record === undefined ? others : { ...others, [key]: record };
     await (Object.keys(all).length === 0 ? this.deps.files.remove(file) : this.deps.files.put(file, all));
@@ -273,7 +276,7 @@ export class FreshSecrets {
       throw new SecretNotYet(this.deps.nameOf(key), !(await this.isOpen(record.by)));
     }
     await this.deps.writes.run(async () => {
-      const isSame = isSameRecord(record, (await this.records(fileOfSecret(key)))[key]);
+      const isSame = isSameRecord(record, (await this.records(ownerPart(key)))[key]);
       await (isSame ? this.putRecord(key, settledOn(record, digestOfSecret(this.device, key, value), this.me, this.now())) : undefined);
     });
   }
@@ -299,15 +302,19 @@ export class FreshSecrets {
     for (const file of files) {
       for (const [key, { at }] of Object.entries(await this.records(file))) {
         last = Math.max(last, at);
-        missed = this.isMissed((await this.look(key)).old) ? Math.min(missed, at) : missed;
+        missed = (await this.isMissed(key)) ? Math.min(missed, at) : missed;
       }
     }
     return Math.min(last, missed - 1);
   }
 
-  /** Nothing else comes from a writer that was gone when this window started. */
-  private isMissed(old: SecretRecord | undefined): boolean {
-    return old !== undefined && !this.wasGoneBefore(old);
+  /** A change that will not come, because its writer was gone when this window started, is settled here for the windows that wait for it. */
+  private async isMissed(key: string): Promise<boolean> {
+    const look = await this.look(key);
+    if (look.old !== undefined && this.wasGoneBefore(look.old)) {
+      await this.takeAsItIs(key, look, look.old);
+    }
+    return look.old !== undefined;
   }
 
   private async noteHeard(heard: number): Promise<void> {
