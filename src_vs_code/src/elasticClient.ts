@@ -36,13 +36,15 @@ function isElastic({ status, headers, body }: HttpAnswer): boolean {
 const MAX_FAILURES = 100;
 const MAX_REASON = 300;
 
-const shownError = (error: unknown): string => [fieldOf(error, 'type'), fieldOf(error, 'reason')].join(': ').slice(0, MAX_REASON);
+const shownError = (error: unknown): string => [fieldOf(error, 'type'), fieldOf(error, 'reason')].filter((part) => typeof part === 'string').join(': ').slice(0, MAX_REASON);
+
+const shownId = (id: unknown): string => (typeof id === 'string' ? JSON.stringify(id) : 'unknown');
 
 /** One action that failed: its place in the request, counted from 1, and what the server says about it. */
 function failedAction(item: unknown, at: number): readonly string[] {
   const [action, result] = Object.entries(isObject(item) ? item : {})[0] ?? [];
   const error = fieldOf(result, 'error');
-  return error === undefined ? [] : [`Action ${at + 1} (${action}, _id ${JSON.stringify(fieldOf(result, '_id'))}): ${shownError(error)}`];
+  return error === undefined ? [] : [`Action ${at + 1} (${action}, _id ${shownId(fieldOf(result, '_id'))}): ${shownError(error)}`];
 }
 
 const UNKNOWN = 'The answer of Elasticsearch to _bulk could not be read, so it is not known which actions were carried out.';
@@ -72,12 +74,21 @@ function refusedWords(status: number, said: string): string {
   return status === 401 ? 'Elasticsearch refused the login of this entry (401).' : said || `Elasticsearch answered with the status ${status}.`;
 }
 
-function endOf({ status, body }: HttpAnswer, isBulk: boolean): OwnEnd {
-  const said = body.toString('utf8');
-  if (!isGood(status)) {
-    return failure(refusedWords(status, said));
+const NOT_ELASTIC = 'The answer is not one of Elasticsearch, so it is not known whether the request was carried out.';
+
+/** Only `_cat` answers with something else than a JSON object. */
+const isAnswer = (target: string, said: string): boolean => target.startsWith('/_cat/') || isObject(json(said));
+
+function goodEnd({ isBulk, target }: ElasticRequest, said: string): OwnEnd {
+  if (isBulk) {
+    return bulkEnd(said);
   }
-  return isBulk ? bulkEnd(said) : success(said);
+  return isAnswer(target, said) ? success(said) : failure(NOT_ELASTIC, said);
+}
+
+function endOf({ status, body }: HttpAnswer, request: ElasticRequest): OwnEnd {
+  const said = body.toString('utf8');
+  return isGood(status) ? goodEnd(request, said) : failure(refusedWords(status, said));
 }
 
 /** A server without logins is sent none. */
@@ -109,7 +120,7 @@ function session(stream: Duplex): DbOwnSession {
     isOver: () => greeted?.last === true,
     run: async (connection, query) => {
       const ask = elasticRequestOf(query);
-      return 'refusal' in ask ? failure(ask.refusal) : endOf(await asked(link, connection, ask.request), ask.request.isBulk);
+      return 'refusal' in ask ? failure(ask.refusal) : endOf(await asked(link, connection, ask.request), ask.request);
     },
   };
 }

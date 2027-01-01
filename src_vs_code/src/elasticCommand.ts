@@ -121,6 +121,7 @@ function insistParameters(query: string, allowed: readonly string[]): void {
   const seen = new Set<string>();
   for (const pair of query.split('&')) {
     const [name, ...value] = pair.split('=');
+    // eslint-disable-next-line no-restricted-syntax -- the text of a refusal, never markup
     insistThat(allowed.includes(name), `The parameter ${JSON.stringify(name.slice(0, 60))} cannot be used with this request through a Remote Bridge. These can: ${allowed.join(', ')}.`);
     insistThat(!seen.has(name), `The parameter "${name}" stands twice.`);
     seen.add(name);

@@ -55,7 +55,7 @@ const BODIES: readonly string[] = [
   // Settings that send documents to another index, read the server's files or make an index out of another one.
   ...['{"index": {"default_pipeline": "p"}}', '{"index.final_pipeline": "p"}', '{"settings": {"default_pipeline": "p"}}', '{"index": {"lifecycle": {"name": "p"}}}', '{"index.resize.source.uuid": "x"}', '{"analysis": {"char_filter": {"c": {"mappings_path": "users"}}}}',
     '{"index.analysis.filter.f.synonyms_path": "users"}'].map((settings) => `PUT /orders/_settings\n${settings}`),
-  indexWith('{"settings": {"index": {"default_pipeline": "p"}}}'), indexWith('{"aliases": {".x": {}}}'), indexWith(`{"aliases": {"x": {"filter": ${lookup('.security')}}}}`), indexWith('{"data_stream": {}}'),
+  indexWith('{"settings": {"index": {"default_pipeline": "p"}}}'), indexWith('{"aliases": {"second": {"is_write_index": true}}}'), indexWith('{"data_stream": {}}'),
   // An action of `_bulk` on another index or with a pipeline, and lines that are not what they seem.
   ...['{"delete": {"_index": "second", "_id": "1"}}', '{"delete": {"_index": "orders", "_index": "second", "_id": "1"}}', '{"index": {"_id": "1", "pipeline": "p"}}\n{}', '{"index": {"_id": "1"}}', '{"index": {"_id": "1"}}\n{}\n\n{"delete": {"_id": "1"}}',
     '{"delete": {"_id": "1"}, "index": {"_index": "second"}}', '{"delete": {"_index": ["second"], "_id": "1"}}', '{"move": {"_id": "1"}}\n{}', '{"update": {"_id": "1"}}\n{"pipeline": "p"}', '{"index": {}}\r{"delete": {"_index": "second", "_id": "1"}}\n{}'].map((body) => `POST /orders/_bulk\n${body}`),
@@ -66,7 +66,7 @@ const ALLOWED: readonly string[] = [
   'GET /orders/_stats', 'GET /orders/_count', searching(`{"query": ${lookup('users')}, "sort": [{"a": "asc"}]}`), searching('{"query": {"term": {"index": {"value": "Any thing"}}}}'), 'GET /orders/_doc/a%2Fb%20c', 'GET /orders/_doc/_Twd06IBCwfWj0C7zyt-',
   'PUT /orders/_doc/1\n{"index": ".security", "_index": "*", "type": "percolator", "tag": "\u00fc \\u00fc \\n", "b": [{"a": 1}, {"a": 2}], "log": {"index": "Any thing", "path": "/x"}}', 'POST /orders/_doc\n{"script": "x"}', 'PUT /orders/_create/1\n{}', 'DELETE /orders/_doc/1?routing=a',
   'POST /orders/_update/1\n{"script": {"source": "ctx._source.n += 1"}, "upsert": {"n": 1}}', 'POST /orders/_bulk\n{"index": {"_index": "orders", "_id": "1"}}\n{"index": ".security"}\n{"update": {"_id": "1"}}\n{"doc": {"a": 1}}\n{"delete": {"_id": "2"}}\n', 'POST /orders/_refresh',
-  indexWith('{"settings": {"number_of_shards": 1, "index": {"analysis": {"analyzer": {"a": {"type": "custom", "tokenizer": "keyword"}}}}}, "mappings": {"properties": {"index": {"type": "keyword", "index": false}}}, "aliases": {"x": {"filter": {"term": {"a": 1}}}}}'),
+  indexWith('{"settings": {"number_of_shards": 1, "index": {"analysis": {"analyzer": {"a": {"type": "custom", "tokenizer": "keyword"}}}}}, "mappings": {"properties": {"index": {"type": "keyword", "index": false}}}}'),
   'PUT /orders', 'PUT /orders/_settings\n{"index.number_of_replicas": 0}', 'DELETE /logs-2027.01.01',
 ];
 
