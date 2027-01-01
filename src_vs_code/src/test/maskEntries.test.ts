@@ -62,6 +62,14 @@ test('the password inside a connection string is masked on its own too', async (
   assert.equal(maskText('DSN=postgres://u:p%40ssw0rd-long@host:5432/db', table).hits >= 1, true);
 });
 
+test('a_login_as_http_basic_sends_it_is_masked_whatever_the_length_of_the_user', async () => {
+  for (const user of ['a', 'ab', 'abc']) {
+    const table = buildMaskTable(await maskEntriesFor(source({ dbConnection: `https://${user}:s3cret-Pa55word@host:9200` }), 'a1', 'e1'));
+    const sent = Buffer.from(`${user}:s3cret-Pa55word`).toString('base64');
+    assert.equal(maskText(`403 for Authorization: Basic ${sent}`, table).text.includes(sent), false, user);
+  }
+});
+
 test('the MSSQL password is actually masked out of text that only contains the password', async () => {
   const stub = source({
     dbConnection: 'Server=sql.example.com,1433;Database=orders;User Id=svc_app;Password=S3cret-Pa55word',

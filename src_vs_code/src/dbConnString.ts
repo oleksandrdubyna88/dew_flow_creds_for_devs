@@ -9,6 +9,7 @@ export const DB_DEFAULT_PORTS: Record<DbEngine, string> = {
   mongodb: '27017',
   redis: '6379',
   clickhouse: '8123',
+  elasticsearch: '9200',
 };
 
 /** A scheme or a port without TLS, and the one with it. */
@@ -17,6 +18,7 @@ type PlainAndTls = readonly [string, string];
 /** The types whose form has the checkbox "Require TLS", and what it writes. Where one scheme stands for both, it writes `?tls=true`. */
 export const TLS_CHECKBOX: Readonly<Partial<Record<DbEngine, { readonly schemes: PlainAndTls; readonly ports: PlainAndTls }>>> = {
   clickhouse: { schemes: ['http', 'https'], ports: ['8123', '8443'] },
+  elasticsearch: { schemes: ['http', 'https'], ports: ['9200', '9200'] },
 };
 
 /** `https:`, or `tls=true` in the query, decoded. The form's own copy is in `dbFormScript.ts`. */

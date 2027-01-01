@@ -88,6 +88,14 @@ test('the box writes what the bridge reads, and changes only the standard port',
   assert.deepEqual([page.tick(false), page.el.dbTls.checked], ['https://u:p@h:99999/d', true], 'a string that cannot be read is not emptied');
 });
 
+test('an Elasticsearch keeps its demand for TLS, and is written without a database', () => {
+  const page = form('clickhouse', 'https://u:p@h:9200/shop');
+  assert.equal(page.turnInto('elasticsearch'), 'https://u:p@h:9200');
+  assert.equal(page.el.dbName.hidden, true);
+  assert.equal(page.tick(false), 'http://u:p@h:9200');
+  assert.ok(bridgedDbConnection('elasticsearch', page.tick(true), 'demo', 'container').ok);
+});
+
 test('what is pasted or cannot be read never turns into the address of another database', () => {
   const pasted = form('clickhouse', 'http://u:p@h:8123/d');
   pasted.write('dbHost', 'https://h2:9443');

@@ -15,7 +15,8 @@
 //   re-plain   Redis 7.2 with no TLS.
 //
 // That is the group `clients`, which runs when no group is named. Each other group (`GROUPS`) is a job of its own in CI, so that the servers of all do not share one runner:
-//   clickhouse   `dbRoadClickhouseServers.cjs`
+//   clickhouse      `dbRoadClickhouseServers.cjs`
+//   elasticsearch   `dbRoadElasticServers.cjs`
 //
 // Every password is made at run time. The liars of `dbRoadFakes.cjs` run in this process; `ssh -R` of the rig's own puts each at `127.0.0.1:<port>` of the bridge's server.
 const crypto = require('node:crypto');
@@ -25,6 +26,7 @@ const { spawn } = require('node:child_process');
 const { masked } = require('./dbRoadLeaks.cjs');
 const { until, finished } = require('./dbRoadTool.cjs');
 const { CLICKHOUSE_IMAGES, clickhouseServers } = require('./dbRoadClickhouseServers.cjs');
+const { ELASTIC_IMAGES, elasticServers } = require('./dbRoadElasticServers.cjs');
 
 const IMAGES = {
   postgres: 'postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57',
@@ -36,6 +38,7 @@ const IMAGES = {
   redis8: 'redis:8.12.2@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71',
   redis7: 'redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5',
   ...CLICKHOUSE_IMAGES,
+  ...ELASTIC_IMAGES,
 };
 
 /** The users of every database: `road` signs in by the server's usual method, `cold` signs in once and by one leg only. */
@@ -243,6 +246,7 @@ async function carry(rig, { backward = [], onward = [] }) {
 const GROUPS = {
   clients: { databases, finish: finishDatabases },
   clickhouse: { databases: clickhouseServers, finish: () => undefined },
+  elasticsearch: { databases: elasticServers, finish: () => undefined },
 };
 
 /**
@@ -270,7 +274,8 @@ async function startServers({ tool, scope, dir, ports, images = IMAGES, group = 
   const pairs = () => (made ??= certificatePairs(rig));
   await Promise.all([built, ...Object.entries(given).map(async ([name, one]) => {
     await (one.beside === undefined && !one.certified ? network : built);
-    await startDatabase(rig, name, one.certified ? { ...one, env: { ...one.env, ...(await pairs()) } } : one);
+    rig.pairs = one.certified ? await pairs() : rig.pairs;
+    await startDatabase(rig, name, one.certified ? { ...one, env: { ...one.env, ...rig.pairs } } : one);
   })]);
   await finish(rig);
   return rig;

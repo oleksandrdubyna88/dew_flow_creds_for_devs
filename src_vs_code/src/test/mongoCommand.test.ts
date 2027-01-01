@@ -26,7 +26,7 @@ const REFUSED: readonly string[] = [
   '{"find": "c", "filter": {"a": {"$ref": "c", "$id": 1, "b": {"$where": "1"}}}}', '{"find": "c", "filter": {"a": {"_bsontype": "Code", "code": "x"}}}',
   pipeline({ $project: { r: { $_internalJsEmit: { this: '$$ROOT', eval: 'function(){}' } } } }), '{"find": "c", "filter": {"$expr": {"$_internalJsReduce": {}}}}', '{"find": "c", "filter": {"$dbPointer": {"$ref": "a", "$id": 1, "$db": {"$where": "1"}}}}',
   // A text that does not say what runs.
-  '{"find": "c", "filter": {"_id": 1}, "find": "salaries"}', '{"find": "c", "filter": {"a": 1, "a": 2}}', '{"\\u0064rop": "c"}', '{"drop": "\\\\\\u0063"}',
+  '{"find": "c", "filter": {"_id": 1}, "find": "salaries"}', '{"find": "c", "filter": {"a": 1, "a": 2}}', '{"\\u0064rop": "c"}', '{"find": "\\u00fc\\u0041"}', '{"drop": "\\\\\\u0063"}',
   // Other users' logins, and the storage engine.
   '{"hello": 1, "saslSupportedMechs": "admin.root"}', '{"create": "c", "storageEngine": {}}', '{"createIndexes": "c", "indexes": [{"key": {"a": 1}, "name": "a", "storageEngine": {}}]}',
   // A number that would lose its last digits before it is sent.

@@ -1,5 +1,6 @@
 import { Code, DBRef, type Document, EJSON } from 'bson';
 import { inexact } from './mongoExact';
+import { hidesLetters } from './plainText';
 
 /**
  * What an agent may send to a MongoDB through a Remote Bridge (issue #519, step 2): one database command as JSON, and only a command of the list here. Pure.
@@ -213,7 +214,7 @@ function insistPlainText(query: string, value: unknown): void {
   const names = addNames(value, []);
   insistThat(written.length === names.length, 'A field stands twice in this command. Write each field once.');
   insistThat(written.every((name, at) => name === names[at]), 'JSON puts fields whose names are numbers (0, 1, 2…) first, in ascending order. Write them so.');
-  insistThat(!strings.some(([text]) => /^(?:[^\\]|\\[^u])*\\u00[2-7]/i.test(text)), 'Write letters and signs as they are, not as \\u and a number.');
+  insistThat(!hidesLetters(query), 'Write letters and signs as they are, not as \\u and a number.');
 }
 
 /** `relaxed: false`: the types stay as the agent wrote them, a 64-bit number with all its digits. */

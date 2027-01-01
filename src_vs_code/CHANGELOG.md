@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
+
+In a command of an agent, letters written as `\u0041` are refused, so that you read in the question what is sent. Behind an allowed one, such as `\u00fc`, they passed. No forbidden command got through that way.
+
+### Added — a database entry can be an Elasticsearch, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `elasticsearch` takes an `http://` or `https://` address (port 9200 unless it names another). Measured with Elasticsearch 6.8, 7.17 and 9.6; OpenSearch is refused.
+
+- **One request, written as in the console of Kibana:** `GET /orders/_search` on the first line, the body below it. Only requests of a fixed list go out: searching and counting, documents, `_bulk`,
+  mappings and settings, and creating or deleting one index by its full name. SQL is not among them.
+- **An index whose name starts with a dot cannot be named**, neither in the path nor in a body, because Elasticsearch keeps the password hashes of its users in one. Even so, give the entry a user with
+  rights to the needed indices only: an administrator can read more than a list can stop, for example through an alias that already exists.
+- **A `_bulk` that failed in part is an error**, and the failed actions are named first. Elasticsearch 6.8 wants `"_type": "_doc"` in every action, has no `_update/{id}` (use `_bulk` there),
+  and takes mappings with `?include_type_name=false`.
+- A new index takes no aliases, because under a name that others write to it would take their writes.
+- Elasticsearch is sent its password as it is, so the rules of Redis and ClickHouse hold, with the checkbox *Require TLS* too.
+
 ### Added — a database entry can be a ClickHouse, and an agent on a server can query it through a Remote Bridge (#519)
 
 The new database type `clickhouse` takes an `http://`, `https://` or `clickhouse://` address of ClickHouse's HTTP port (usually 8123, or 8443 with TLS). Through a Remote Bridge
