@@ -65,6 +65,7 @@ import { pickFields } from './entityFields';
 // learn a second place to import from.
 export type { KeyCandidate, EntityFormOptions, EntityFormValues } from './entityFormShape';
 import type { EntityFormOptions, EntityFormValues } from './entityFormShape';
+import { claudeTmuxRefusal, keepsClaudeInForm } from './claudeTmuxFormFields';
 import { execDetails } from './execFormFields';
 
 /**
@@ -261,6 +262,7 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
   const gates: readonly (() => boolean | Promise<boolean>)[] = [
     () => passwordPairAccepted(data),
     () => keyPathAccepted(data),
+    () => claudeTmuxAccepted(data, options),
     () => envBindingsAccepted(data, options),
     () => paymentGates(data, options),
     () => confirmInvalidSave(data, options),
@@ -302,6 +304,15 @@ function envBindingsAccepted(data: Record<string, unknown>, options: EntityFormO
 function bindingRefusal(field: BindableField, name: string, stored: Record<string, string> | undefined): string | undefined {
   const why = stored?.[field] === name ? undefined : nameRefusal(name, field);
   return why === undefined ? undefined : `The variable name for "${field}" cannot be saved. ${why.replace(/ Nothing was written\.?$/, '')} Nothing has been saved.`;
+}
+
+/** *Keep in tmux and start Claude Code* with a name, a folder or a server that cannot run is refused before it is saved (#593). */
+function claudeTmuxAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
+  const refusal = claudeTmuxRefusal(data, options);
+  if (refusal !== undefined) {
+    refuse(refusal);
+  }
+  return refusal === undefined;
 }
 
 /** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */
@@ -559,6 +570,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const isVpn = kind === 'vpn';
   const isDb = kind === 'db';
   const isTerminal = kind === 'terminal';
+  const ownCommand = isTerminal && !keepsClaudeInForm(data, kind);
   const isConfig = kind === 'config';
   const isPayment = kind === 'payment';
   const paymentForm = str(data, 'paymentForm');
@@ -586,7 +598,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const vpnFileName = str(data, 'vpnConfigFileName').trim();
   const dbType = str(data, 'dbType');
   const dbConnection = str(data, 'dbConnection');
-  const commandArgs = isTerminal ? normalizeArgs(readArgRows(data)) : undefined;
+  const commandArgs = ownCommand ? normalizeArgs(readArgRows(data)) : undefined;
   const jumpEntity = str(data, 'jumpHostEntityId');
   // Not scrubbed by kind, unlike every field around it: anything can depend on anything, so
   // switching an entity from `ssh` to `credential` must not silently drop what it needs.
@@ -687,8 +699,8 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
       configFormat: isConfig ? (isConfigFormat(configFormat) ? configFormat : 'json') : undefined,
       configFileName: isConfig ? str(data, 'configFileName').trim() || undefined : undefined,
       isTerminal: isTerminal || undefined,
-      command: isTerminal ? str(data, 'command').trim() || undefined : undefined,
-      commandArgs: isTerminal && commandArgs !== undefined && commandArgs.length > 0 ? commandArgs : undefined,
+      command: ownCommand ? str(data, 'command').trim() || undefined : undefined,
+      commandArgs: commandArgs !== undefined && commandArgs.length > 0 ? commandArgs : undefined,
       commandNote: isTerminal ? str(data, 'commandNote').trim() || undefined : undefined,
       notes: undefined, // notes now live in SecretStorage, never in metadata
       // Carried, not recomputed from a checkbox: typing nothing must keep a woven password woven,

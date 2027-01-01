@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import { trustTextShown } from './claudeTmux';
 import { trustTextOf } from './commandTrust';
 import { READ_EACH_LINE } from './dependencyRun';
 import { CLOSE_AND_RUN, RUN } from './folderRun';
@@ -92,7 +93,7 @@ export function rowView(scoped: ScopedRow, open: OpenRow, approved: boolean): Pi
   const base = { path: scoped.path, name: row.name, isNew: open.isNew };
   return row.kind === 'notRun'
     ? { ...base, text: row.reason, kind: 'notRun', ticked: false, approved: false, ssh: false }
-    : { ...base, text: trustTextOf({ line: row.line, terminalOs: row.details.terminalOs, remote: row.remote }), kind: row.kind, ticked: open.ticked && approved, approved, ssh: row.remote !== undefined };
+    : { ...base, text: trustTextShown(trustTextOf({ line: row.line, terminalOs: row.details.terminalOs, remote: row.remote })), kind: row.kind, ticked: open.ticked && approved, approved, ssh: row.remote !== undefined };
 }
 
 /**

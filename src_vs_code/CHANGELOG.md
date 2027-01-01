@@ -41,6 +41,23 @@ and sees the work of another window at once.
 - Two windows that edit at the same moment no longer give their edits the same version number.
 - Not in this version yet: a password changed in one window can still be read as the old one in another for about half a second.
 
+### Added — a Terminal entry can keep Claude Code in tmux on a server (#593)
+
+The form of a Terminal entry has a new box, **Keep in tmux and start Claude Code**. Ticked, the entry has no command to write: you pick one of
+your SSH entries, or type a host on the last line of the list, and give a folder on that host if you want one.
+
+- Running the entry attaches the tmux session that has the entry's name. If there is none, it is made, and Claude Code continues the newest
+  conversation of that name in that folder.
+- If no conversation is found, the tab asks: a new one, the list of Claude Code, or a shell. Nothing new starts by itself, and a conversation
+  that is open in another Claude Code there is not opened twice.
+- The approval shows the server, the session and the folder instead of a long line. A change of any of them asks again.
+- After a restart of VS Code an open tab comes back by itself, also over an SSH entry, and does not take the keyboard. If something has to be
+  asked first, it is offered instead.
+- Only its own arrow and *Run in Folder…* run it. A dependency chain, a VPN's *Started by*, *Run with Secrets* and an agent are refused.
+- An entry of this kind that somebody shares with you arrives without the sender's SSH entry, and a message asks you to choose a server.
+- The name of the entry is the name of the session, so it can have only letters, digits, `_` and `-`. tmux and Claude Code must be installed
+  on the server, which must be a Linux or macOS host.
+
 ### Added — the SSH agents of every VS Code window, in one section of the tree (#468)
 
 Each VS Code window runs its own SSH agent, and until now a window showed only its own. The new section **SSH Agents**, below *Bridges*, has

@@ -5,7 +5,11 @@ import { executableLine } from './dependencyRun';
 import { SelectedNode, describeSkips, resolveSelection } from './selectionResolver';
 import { inheritedFolderType } from './defaultFolders';
 import { StorageManager } from './storageManager';
-import { isLinkTarget } from './remoteLaunch';
+import { NodeLookup, isLinkTarget, sshLinkOf } from './remoteLaunch';
+import type { ClaudeTwin } from './claudeTmuxFormFields';
+import { ClaudeEntry, folderOf } from './claudeTmux';
+import { describeSshTarget } from './sshCommand';
+import { isInTrash } from './trash';
 
 /**
  * Turning what a command was INVOKED with into what it may act on.
@@ -116,9 +120,9 @@ function canLaunch(node: TreeNode, excludeEntityId: string): boolean {
   return node.type === 'entity' && node.id !== excludeEntityId && hasCommand(node.details);
 }
 
-/** A Terminal entry with something to run — the same test the dependency chain uses. */
+/** A Terminal entry with something to run — the same test the dependency chain uses. One that keeps Claude Code in tmux starts nothing for a VPN (#593). */
 function hasCommand(details: TreeNode['details']): boolean {
-  return details !== undefined && executableLine(details) !== undefined;
+  return details !== undefined && details.claudeTmux === undefined && executableLine(details) !== undefined;
 }
 
 /**
@@ -133,6 +137,35 @@ export function collectSshCandidates(storage: StorageManager, accountId: string,
     .getNodes(accountId)
     .filter((node) => node.id !== excludeEntityId && isLinkTarget(node, byId))
     .map((node) => ({ id: node.id, name: node.name }));
+}
+
+/**
+ * Who else of the account has the tmux session of `entry` in another folder (#593): tmux knows a session by its name only, so the two would
+ * share one. The same server is the same user, host and port, however it is given.
+ */
+export function claudeTwinIn(storage: StorageManager, accountId: string, excludeEntityId: string): ClaudeTwin {
+  const byId: NodeLookup = (id) => storage.getNode(accountId, id);
+  return (entry) => {
+    const others = storage.getNodes(accountId).filter((node) => node.id !== excludeEntityId && !isInTrash(node, byId));
+    const twin = others.find((node) => node.details !== undefined && isTwin(node.details, entry, byId));
+    return twin === undefined ? undefined : parentName(twin, byId);
+  };
+}
+
+function isTwin(other: EntityMetadata, entry: ClaudeEntry, byId: NodeLookup): boolean {
+  const sameSession = other.claudeTmux !== undefined && other.name === entry.name && folderOf(other) !== folderOf(entry);
+  return sameSession && placeOf(other, byId, 'other') === placeOf(entry, byId, 'this');
+}
+
+/** The target of a server that can be used; `unknown` of one that cannot, which is the same as no other. */
+function placeOf(entry: ClaudeEntry, byId: NodeLookup, unknown: string): string {
+  const link = sshLinkOf({ id: '', ...entry }, byId);
+  return link.kind === 'linked' ? `ssh ${describeSshTarget(link.ssh)}` : unknown;
+}
+
+function parentName(node: TreeNode, byId: NodeLookup): string {
+  const parent = node.parentId == null ? undefined : byId(node.parentId);
+  return parent === undefined ? 'in this profile' : `in the folder "${parent.name}"`;
 }
 
 /**

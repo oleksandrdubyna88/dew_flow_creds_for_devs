@@ -109,6 +109,7 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'webviewHtml.ts', line: '.replace(/"/g, \'&quot;\');', parser: 'html', vault: 'text', because: 'HTML' },
   ],
   templates: [
+    { file: 'claudeTmuxLine.ts', line: 'return `tmux new-session -A -s ${name} -- /bin/sh -c \'${scriptOf(name, folder)}\'`;', parser: 'posix', vault: 'guarded', because: 'the name and the folder come from the entry; both are checked against an alphabet with no quote and no dollar sign, a space is escaped, and an unchecked one composes nothing', proof: 'claudeTmuxLine.test.ts :: a name or a folder that was not checked composes nothing' },
     { file: 'configFormat.ts', line: '? `"${text.split(\'=\')[0].trim()}" is not a name a shell could export — use letters, digits and underscore, not starting with a digit.`', parser: 'none', vault: 'text', because: 'a message' },
     { file: 'envProbe.ts', line: 'return `if ($env:${name}) { "${name}: SET (len=$($env:${name}.Length))" } else { "${name}: NOT SET" }`;', parser: 'powershell', vault: 'none', because: 'the name passed isValidEnvName, [A-Za-z_][A-Za-z0-9_]*' },
     { file: 'envProbe.ts', line: 'return `if [ -n "$${name}" ]; then echo "${name}: SET (len=\\${#${name}})"; else echo "${name}: NOT SET"; fi`;', parser: 'posix', vault: 'none', because: 'the same validated name' },

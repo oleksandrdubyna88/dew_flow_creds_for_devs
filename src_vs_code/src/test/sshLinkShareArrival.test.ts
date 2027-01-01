@@ -29,6 +29,22 @@ test('R6_an_accepted_share_whose_payload_carries_an_ssh_link_lands_without_it', 
   assert.equal(nodes[0].details?.sshEntityId, undefined);
 });
 
+test('an entry that keeps Claude Code in tmux over an SSH entry says on arrival that it needs a server; one with a typed host says nothing (#593)', async () => {
+  const arrived: unknown[] = [];
+  for (const [name, claudeTmux] of [['web-work', { folder: '/srv/app' }], ['api-work', { host: 'dev-server' }]] as const) {
+    const w = world();
+    ui.inputs = [PIN];
+    const payload = linkedPayload(name);
+    const details = { ...payload.node.details!, command: undefined, claudeTmux };
+    await w.inbox.acceptOne(sealedShare({ ...payload, node: { ...payload.node, details } }, PIN));
+    const [node] = w.storage.getNodes(RECIPIENT.accountId);
+    arrived.push([node.details?.claudeTmux, node.details?.sshEntityId, ui.warnings]);
+  }
+
+  const needsOne = '"web-work" arrived without its server, which was an SSH entry of the sender. Edit it and choose one of yours, or type a host.';
+  assert.deepEqual(arrived, [[{ folder: '/srv/app' }, undefined, [needsOne]], [{ host: 'dev-server' }, undefined, []]]);
+});
+
 const OWN_LINK = 'my-own-ssh-entry';
 
 /** The details of an update `updateInPlace` built: it must have built one. */

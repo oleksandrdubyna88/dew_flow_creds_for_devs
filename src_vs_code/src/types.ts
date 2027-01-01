@@ -35,6 +35,12 @@ export interface CommandArg {
   disabled?: boolean;
 }
 
+/** Where a Terminal entry keeps Claude Code in tmux (#593): a typed host, not there when `sshEntityId` names the server, and a folder on it. */
+export interface ClaudeTmux {
+  host?: string;
+  folder?: string;
+}
+
 /**
  * One port-forwarding rule — a ROW, like a command argument, for the same reason: it can be
  * kept and switched off without being retyped from memory next week.
@@ -173,6 +179,8 @@ export interface EntityMetadata {
    * remapped on a backup import. Not set (or `''`) means the entry runs on this machine.
    */
   sshEntityId?: string;
+  /** *Keep in tmux and start Claude Code* (#593): its presence is the checkbox, and it decides over `command` (`claudeTmux.ts`). */
+  claudeTmux?: ClaudeTmux;
   /**
    * When this entry stops existing (ms epoch). Absent means it lives until deleted.
    *

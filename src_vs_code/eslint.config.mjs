@@ -252,7 +252,7 @@ const SYNTAX = [
   {
     selector: "MemberExpression[property.name='sshEntityId']",
     message: 'Ask sshLinkOf (remoteLaunch.ts) for the SSH link of an entry.',
-    except: ['remoteLaunch.ts', 'entityViewerCommands.ts', 'execFormFields.ts', 'idQuarantine.ts', 'typeGuards.ts'],
+    except: ['remoteLaunch.ts', 'claudeTmux.ts', 'claudeTmuxFormFields.ts', 'entityViewerCommands.ts', 'execFormFields.ts', 'idQuarantine.ts', 'typeGuards.ts'],
   },
   {
     selector: named('openExternal'),
