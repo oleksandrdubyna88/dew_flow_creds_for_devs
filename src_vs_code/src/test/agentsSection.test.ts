@@ -41,7 +41,7 @@ const LOGIN = { kind: 'ssh-login', user: 'me', service: 'ssh-connection' };
 const markedEntry = (id: string): TreeNode => ({ id, name: `${id} name`, type: 'entity', parentId: null, details: { ...keyEntity(id, `${id} name`), sshAgent: true } as EntityMetadata });
 
 /** One VS Code window as `activate` joins it: the real tree and the real manager, over the vault `nodes` and the folder `dir`. */
-function openWindow(t: { after(fn: () => void): void }, given: { dir: string; keys: Record<string, string>; nodes: TreeNode[]; answers?: string[] }) {
+function openWindow(t: { after(fn: () => Promise<void>): void }, given: { dir: string; keys: Record<string, string>; nodes: TreeNode[]; answers?: string[] }) {
   const w: World = world({ answers: given.answers, also: ['../sshAgentWiring', '../treeDataProvider'], vscode: VSCODE });
   const [wiring, trees] = w.modules as [Wiring, TreeModule];
   const storage = agentStorage(given) as never;
@@ -49,7 +49,7 @@ function openWindow(t: { after(fn: () => void): void }, given: { dir: string; ke
   const context = { subscriptions: [] as { dispose(): unknown }[] };
   const vaultKeys = { noteUserActivity: () => undefined, onDidLock: () => ({ dispose: () => undefined }), isLocked: () => false, dueForAutoLock: () => false };
   const agent = wiring.wireSshAgent({ context, storage, storageDir: given.dir, envCollection: agentEnv(w) as never, vaultKeys: vaultKeys as never, provider: tree, onAddress: () => undefined });
-  const close = (): void => context.subscriptions.splice(0).forEach((one) => void one.dispose());
+  const close = async (): Promise<void> => void (await Promise.all(context.subscriptions.splice(0).map((one) => one.dispose())));
   t.after(close);
   return { w, tree, agent, close };
 }
@@ -204,7 +204,7 @@ test('two windows with the same key: each action, through the row of A, changes 
   Object.assign(entry.details as EntityMetadata, { pinProtected: true });
   assert.match(press('agentKeyUnload', keyRow(a.tree)), /Add to SSH Agent serves it again/, 'a reload does not bring back a key with its own PIN');
 
-  a.close();
+  await a.close();
   await until('a closed window leaves the list', async () => (await viewOfB.watch.poll(), viewOfB.watch.all().length === 0));
 });
 

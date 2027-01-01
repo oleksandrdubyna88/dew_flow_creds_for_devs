@@ -250,9 +250,14 @@ async function copyLine(name: string, entry: CommandEntry, copy: CopiedLine): Pr
       return;
     case 'linked':
       await vscode.env.clipboard.writeText(copy.line);
-      void vscode.window.showInformationMessage(`Copied: ${copy.line} — ${copy.note}`);
+      void vscode.window.showInformationMessage(copiedLineMessage(name, copy));
       return;
   }
+}
+
+/** The line itself, but for an entry that keeps Claude Code in tmux, whose line is too long to read (#593). */
+function copiedLineMessage(name: string, { line, note, facts }: Extract<CopiedLine, { kind: 'linked' }>): string {
+  return facts === undefined ? `Copied: ${line} — ${note}` : `Copied the command of "${name}". ${note}`;
 }
 
 async function copyLocalLine(name: string, entry: CommandEntry): Promise<void> {

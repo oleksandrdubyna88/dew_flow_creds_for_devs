@@ -562,12 +562,12 @@ function typeLocal(row: LineRow, toClose: readonly vscode.Terminal[], typing: Ty
 
 function typeLinkedRow(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typing, prepared: Prepared): FolderOutcome {
   const state = prepared.rows.get(row.id) ?? NOT_PREPARED;
-  return state.kind === 'ready' ? typeLine(row, toClose, typing, () => typeLinked(typing.keyOfRow(row), state, prepared)) : failed(row, state.reason);
+  return state.kind === 'ready' ? typeLine(row, toClose, typing, () => typeLinked(typing, row, state, prepared)) : failed(row, state.reason);
 }
 
 /** A new terminal with the session's own environment (a password's, D10); the session leaves the run's list and goes to that terminal. */
-function typeLinked(key: EntryTerminalKey, state: Extract<LinkedState, { kind: 'ready' }>, prepared: Prepared): NewTerminalSend {
-  const sent = typeIntoNew(key, { kind: 'ssh', env: state.ready.env }, () => state.typed);
+function typeLinked(typing: Typing, row: LineRow, state: Extract<LinkedState, { kind: 'ready' }>, prepared: Prepared): NewTerminalSend {
+  const sent = typeIntoNew(typing.keyOfRow(row), { kind: 'ssh', env: state.ready.env, keepFocus: typing.keepFocus }, () => state.typed);
   if (sent.kind === 'typed') {
     prepared.sessions.handOver(state.ready, sent.terminal, sent.earlierEnded);
   }

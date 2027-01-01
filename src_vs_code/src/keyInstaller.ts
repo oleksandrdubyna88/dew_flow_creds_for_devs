@@ -12,6 +12,7 @@ import {
   materializedKeyPath,
   materializedKeysDir,
   safeFileComponent,
+  writeWhole,
 } from './materializedKeys';
 
 // lockToOwner and materializedKeysDir are vscode-free and live in materializedKeys.ts so the
@@ -231,7 +232,7 @@ export function writeAskpassScriptFile(storageDir: string, platform: NodeJS.Plat
   const keysDir = materializedKeysDir(storageDir);
   fs.mkdirSync(keysDir, { recursive: true, mode: 0o700 });
   const scriptPath = path.join(keysDir, script.name);
-  fs.writeFileSync(scriptPath, script.content, { mode: 0o700 });
+  writeWhole(scriptPath, script.content, 0o700);
   return scriptPath;
 }
 

@@ -1,3 +1,4 @@
+import { claudeTmuxFormScript } from './claudeTmuxFormFields';
 import { NAME_PATTERNS, NAME_REFUSAL } from './commandName';
 import { jsonForScript } from './webviewHtml';
 
@@ -46,6 +47,8 @@ export function commandPreviewScript(): string {
   function wirePreviewName() {
     var name = document.getElementById('name');
     if (name) { name.addEventListener('input', updatePreview); }
+    wireClaudeTmux();
   }
-`;
+
+  ${claudeTmuxFormScript()}`;
 }

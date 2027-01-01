@@ -19,6 +19,12 @@ the extension asks ClickHouse itself, on **Windows** and **Linux**, with no cont
 - The password goes only to a server that answered as a ClickHouse on the same connection. Outside a Remote Bridge an agent's query of a ClickHouse entry is refused.
 - A version before this one keeps such an entry. If you edit it there, it is saved as PostgreSQL: choose `clickhouse` again in this version and check *Require TLS* and the port.
 
+### Fixed — agents that use one SSH entry at the same time no longer end each other's connection (#241)
+
+- An SSH terminal of an entry with a password opens beside the earlier ones. Before, each new one closed the last, also when an agent was
+  working in it. Close the tabs you no longer need: each of them keeps its connection.
+- Calls that start together no longer catch a helper file half written, which could fail a login now and then.
+
 ### Fixed — a save in one VS Code window is never undone by another window (#582)
 
 With two windows open, a save in one could be lost when the other window wrote anything in the next half second, even the opening of a
@@ -36,6 +42,23 @@ and sees the work of another window at once.
 - A password, a key or any other secret changed in one window is never taken for the old one in another: for the moment until VS Code has
   told the other window (usually a fifth of a second) the reading waits. Until now a sync in that moment could send the old password as the
   newest. When the new value does not come within ten seconds, the old one is neither shown nor synced, and a message says so.
+
+### Added — a Terminal entry can keep Claude Code in tmux on a server (#593)
+
+The form of a Terminal entry has a new box, **Keep in tmux and start Claude Code**. Ticked, the entry has no command to write: you pick one of
+your SSH entries, or type a host on the last line of the list, and give a folder on that host if you want one.
+
+- Running the entry attaches the tmux session that has the entry's name. If there is none, it is made, and Claude Code continues the newest
+  conversation of that name in that folder.
+- If no conversation is found, the tab asks: a new one, the list of Claude Code, or a shell. Nothing new starts by itself, and a conversation
+  that is open in another Claude Code there is not opened twice.
+- The approval shows the server, the session and the folder instead of a long line. A change of any of them asks again.
+- After a restart of VS Code an open tab comes back by itself, also over an SSH entry, and does not take the keyboard. If something has to be
+  asked first, it is offered instead.
+- Only its own arrow and *Run in Folder…* run it. A dependency chain, a VPN's *Started by*, *Run with Secrets* and an agent are refused.
+- An entry of this kind that somebody shares with you arrives without the sender's SSH entry, and a message asks you to choose a server.
+- The name of the entry is the name of the session, so it can have only letters, digits, `_` and `-`. tmux and Claude Code must be installed
+  on the server, which must be a Linux or macOS host.
 
 ### Added — the SSH agents of every VS Code window, in one section of the tree (#468)
 

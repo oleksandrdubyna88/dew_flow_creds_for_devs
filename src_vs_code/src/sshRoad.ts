@@ -7,7 +7,7 @@ import { remedyRunner, remoteWindowDeps } from './remoteConnectHost';
 import { PinClientAsk, windowPinClient } from './pinClient';
 import { sshReaderShell } from './pinnedTerminal';
 import { AGENT_SOCKET_ENV, E3_INHERITED_DROP, type EnvDrop, NO_SSH_TO_SPAWN, spawnableSshProgram, sshSpawnLaunch } from './sshProgram';
-import { NodeLookup, RemotePlan, SshLink, TypedLine, sshLinkOf, trustLineFor, typedLine } from './remoteLaunch';
+import { NodeLookup, RemotePlan, SshLink, TypedLine, planTrustText, sshLinkOf, typedLine } from './remoteLaunch';
 import { sendGuarded } from './terminalGuard';
 import type { EntryTerminalKey } from './terminalTitles';
 import type { SshUseDeps } from './sshUseActions';
@@ -219,7 +219,7 @@ function hold(terminal: vscode.Terminal, ready: Pick<ReadySsh, 'cleanup'>): void
  * (PowerShell 5.1). Reads the snapshot only (one snapshot). The folder run and the chain both call it.
  */
 export function recheckedLine(remote: RemotePlan, ready: ReadySsh, shownLine: string, changedReason: string, passwordReason?: string): TypedLine {
-  if (trustLineFor(ready.entity, ready.jump, remote.line, remote.terminalOs) !== shownLine) {
+  if (planTrustText(remote, ready.entity, ready.jump) !== shownLine) {
     return { kind: 'refused', reason: changedReason };
   }
   if (passwordReason !== undefined && ready.env !== undefined) {
@@ -288,7 +288,7 @@ async function typedAfterGates(sessions: OwnedSessions, ready: ReadySsh, plan: R
   if (typed.kind === 'refused') {
     return said(typed.reason);
   }
-  const trustLine = trustLineFor(ready.entity, ready.jump, plan.line, plan.terminalOs);
+  const trustLine = planTrustText(plan, ready.entity, ready.jump);
   return (await gates(trustLine)) ? sentAndHandedOver(sessions, ready, typed.line, key, (terminal) => onTyped?.(terminal, trustLine)) : false;
 }
 

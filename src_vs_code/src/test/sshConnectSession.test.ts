@@ -188,5 +188,6 @@ test('a call with keepFocus brings no tab to the front: a new one is made in the
     assert.deepEqual(tabs(), reused ? [[PANEL, [[]]]] : [quiet, quiet, plain], `${road}: again, without the field`);
     await connect({}, 'e2');
     assert.deepEqual(tabs().at(-1), plain, `${road}: a new tab, without the field`);
+    assert.deepEqual(w.created.filter((t) => t.disposed), [], `${road}: no call closes the terminal of another one (#241)`);
   }
 });

@@ -2,6 +2,7 @@ import { EntityKind, EntityMetadata } from './types';
 import { SecondValues } from './secondValues';
 import { EntityFields } from './entityFields';
 import { PaymentFields } from './paymentFields';
+import type { ClaudeTwin } from './claudeTmuxFormFields';
 import { AgentDoors } from './agentDoors';
 import type { InheritedAsk } from './mcpSwitches';
 import { DependencyFolderCandidate } from './depGraph';
@@ -147,6 +148,8 @@ export interface EntityFormOptions {
    * `launcherCandidates`, so cast fixtures keep compiling; absent means none.
    */
   sshCandidates?: KeyCandidate[];
+  /** Finds the entry that already has the same tmux session in another folder (#593). OPTIONAL: an entry for somebody else has no neighbours. */
+  claudeTwin?: ClaudeTwin;
   /** *Run again by itself after a restart* as it stands on this computer (#470); absent where the form has no such box. */
   alwaysRun?: boolean;
   /** This machine's OS — what a NEW Terminal entry's OS dropdown starts on. The webview cannot know it. */
