@@ -172,6 +172,21 @@ test('without a usable record the keychain counts as it is, and a start that fai
   assert.equal(await b.secrets.get(KEY), 'secret-2');
 });
 
+test('a window that settles a change which never came leaves the older values old for the others', async () => {
+  const computer = new Computer();
+  const [a, b] = await computer.two('secret-0');
+  await write(a, 'secret-1');
+  const old = computer.keychain.open();
+  await write(a, 'secret-2');
+  await old.store(KEY, 'secret-1'); // the editor was killed before it had stored secret-2
+  computer.running.delete(a.pid);
+  const c = await computer.open();
+  assert.equal(await c.secrets.get(KEY), 'secret-1');
+  await assert.rejects(b.secrets.get(KEY), /value of "Mail"/, 'b still reads secret-0');
+  b.late.hear();
+  assert.equal(await b.secrets.get(KEY), 'secret-1');
+});
+
 test('the values of one entry share a file, which goes once every open window has heard, and no sooner', async () => {
   const computer = new Computer();
   const [a, b] = await computer.two('secret-0');
@@ -211,6 +226,19 @@ test('a value the keychain refused is not called new', async () => {
   computer.keychain.refuses = true;
   await assert.rejects(write(a, 'secret-1'), /locked/);
   assert.equal(await b.secrets.get(KEY), 'secret-0');
+
+  const other = new Computer();
+  other.keychain.refuses = true;
+  await assert.rejects(other.open(), /locked/);
+  const before = other.now;
+  await other.open();
+  assert.equal(other.now, before, 'nobody waits for a device key that was not stored');
+});
+
+test('a turn that is only taken when it is free may save too', async () => {
+  const [a] = await new Computer().two('secret-0');
+  await a.writes.runOrSkip(() => write(a, 'secret-1'), () => assert.fail('skipped'));
+  assert.equal(await a.secrets.get(KEY), 'secret-1');
 });
 
 test('two windows that start together make one device key, and a lost one is made again', async () => {

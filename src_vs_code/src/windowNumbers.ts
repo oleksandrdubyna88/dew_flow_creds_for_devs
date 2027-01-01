@@ -46,9 +46,10 @@ export function withHeard(list: WindowList, n: number, heard: number): WindowLis
   return { ...list, open: list.open.map((window) => (window.n === n ? { ...window, heard } : window)) };
 }
 
-/** Up to when every open window has heard. */
+/** Up to when every open window has heard; 0 when the list names none, as a damaged one does. */
 export function heardByAll(list: WindowList, here: Here): number {
-  return Math.min(...openWindows(list, here).map(({ heard }) => heard ?? 0));
+  const heard = openWindows(list, here).map((window) => window.heard ?? 0);
+  return heard.length === 0 ? 0 : Math.min(...heard);
 }
 
 export function windowListIn(value: unknown): WindowList {

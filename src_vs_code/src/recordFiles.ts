@@ -1,4 +1,4 @@
-import { StateFs, parseStateFile, stateFilePath } from './stateFile';
+import { StateFile, StateFs, parseStateFile, stateFilePath } from './stateFile';
 
 /** The pauses between the looks at a file that Windows refuses for a moment. */
 const PAUSES_MS = [10, 20, 40, 80, 160] as const;
@@ -11,8 +11,8 @@ const VALUE = 'value';
  * said may be that a value is old.</p>
  */
 export class RecordFiles {
-  /** What was read, while the file stays the one it was read from: the same object is handed out. */
-  private readonly known = new Map<string, { readonly stamp: string; readonly value: unknown }>();
+  /** What was read, by the file, while that stays the one it was read from. */
+  private readonly known = new Map<string, { readonly stamp: string; readonly content: StateFile | undefined }>();
 
   constructor(
     private readonly dir: string,
@@ -29,33 +29,39 @@ export class RecordFiles {
 
   async remove(name: string): Promise<void> {
     await triedAgain(() => this.io.remove(stateFilePath(this.dir, name)));
-    this.known.delete(name);
   }
 
-  /** The names of the files that are there. */
+  /** The names of the files that are there, without the damaged ones. Between two files the window gets on with its other work. */
   async names(): Promise<readonly string[]> {
-    const found = await Promise.all(this.io.list(this.dir).map((file) => triedAgain(() => this.nameOf(file))));
-    return found.filter((name) => name !== undefined);
-  }
-
-  /** Nothing for a damaged file, and for one that another window has removed since the folder was listed. */
-  private nameOf(file: string): string | undefined {
-    return this.io.stampOf(file) === undefined ? undefined : parseStateFile(this.io.read(file))?.name;
+    const found: string[] = [];
+    const files = this.io.list(this.dir);
+    [...this.known.keys()].filter((file) => !files.includes(file)).forEach((file) => this.known.delete(file));
+    for (const file of files) {
+      found.push(...[(await triedAgain(() => this.content(file)))?.name].filter((name) => name !== undefined));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return found;
   }
 
   private read(name: string): unknown {
-    const stamp = this.io.stampOf(stateFilePath(this.dir, name));
-    if (stamp === undefined) {
-      return undefined;
-    }
-    const known = this.known.get(name);
-    return known?.stamp === stamp ? known.value : this.load(name, stamp);
+    const content = this.content(stateFilePath(this.dir, name));
+    return content?.name === name ? content.values[VALUE] : undefined;
   }
 
-  private load(name: string, stamp: string): unknown {
-    const value = parseStateFile(this.io.read(stateFilePath(this.dir, name)), name)?.values[VALUE];
-    this.known.set(name, { stamp, value });
-    return value;
+  private content(file: string): StateFile | undefined {
+    const stamp = this.io.stampOf(file);
+    if (stamp === undefined) {
+      this.known.delete(file);
+      return undefined;
+    }
+    const known = this.known.get(file);
+    return known?.stamp === stamp ? known.content : this.load(file, stamp);
+  }
+
+  private load(file: string, stamp: string): StateFile | undefined {
+    const content = parseStateFile(this.io.read(file));
+    this.known.set(file, { stamp, content });
+    return content;
   }
 }
 

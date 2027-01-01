@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { StubEventEmitter, configStub, loadWithVscode } from './vscodeStub';
+import { LeasedQueue } from '../leasedQueue';
 
 /**
  * The Google session store (audit A3).
@@ -115,7 +116,7 @@ function world(options: { sessions?: unknown; clientId?: string; clientSecret?: 
       return Promise.resolve();
     },
   };
-  w.provider = new w.mod.GoogleAuthProvider(storage as never);
+  w.provider = new w.mod.GoogleAuthProvider(storage as never, new LeasedQueue(undefined));
   w.provider.onDidChangeSessions((e: SessionsChanged) => {
     w.events.push(e);
   });
@@ -150,6 +151,25 @@ test('signing out one account drops ONLY its sessions, and announces them', asyn
 
   assert.deepEqual(stored(w).map((s) => s.id), ['s2']);
   assert.deepEqual(removedBy(w, 0).map((s) => s.id), ['s1', 's3']);
+});
+
+test('a token refreshed for an account that was signed out meanwhile is not handed out, and nothing comes back', async (t) => {
+  const w = world({ sessions: [session({ idToken: 'old', idTokenExpiresAt: 0, refreshToken: 'r' })], clientId: 'c', clientSecret: 's' });
+  t.mock.method(globalThis, 'fetch', async () => {
+    await w.provider.removeSessionsForAccount('acct-1');
+    return new Response(JSON.stringify({ access_token: 'a', id_token: 'fresh' }));
+  });
+
+  assert.equal(await w.provider.getIdToken('acct-1'), undefined);
+  assert.deepEqual(stored(w), []);
+});
+
+test('two accounts signed out at the same moment are both gone', async () => {
+  const w = world({ sessions: [session(), session({ id: 's2', account: { id: 'acct-2', label: 'other@corp.com' } })] });
+
+  await Promise.all(['acct-1', 'acct-2'].map((id) => w.provider.removeSessionsForAccount(id)));
+
+  assert.deepEqual(stored(w), []);
 });
 
 test('reset forgets the sessions AND the client secret', async () => {

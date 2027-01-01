@@ -141,7 +141,7 @@ export class LeasedQueue {
   runOrSkip<T>(work: () => Promise<T>, skipped: () => T): Promise<T> {
     return this.untilReady(() =>
       this.inner.run(async () => {
-        const done = await this.holding(work, false);
+        const done = await this.enter(() => this.holding(work, false));
         return done === UNHELD ? skipped() : (done as T);
       }),
     );

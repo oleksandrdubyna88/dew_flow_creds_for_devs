@@ -94,7 +94,10 @@ export async function openStorage(real: vscode.ExtensionContext): Promise<Window
 
 function keepTidy(secrets: FreshSecrets, warn: (line: string) => void): void {
   const failed = (error: unknown): void => warn(`old records of changed values were not removed: ${describeError(error)}`);
-  tidying = setInterval(() => void secrets.tidy().catch(failed), TIDY_EVERY_MS);
+  let isAtIt = false; // after a large sync one look may take longer than the time to the next
+  tidying = setInterval(() => {
+    isAtIt = isAtIt || (void secrets.tidy().catch(failed).finally(() => (isAtIt = false)), true);
+  }, TIDY_EVERY_MS);
   tidying.unref();
 }
 
