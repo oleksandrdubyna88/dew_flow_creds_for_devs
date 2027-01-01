@@ -804,7 +804,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
 
-  registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
+  const alwaysRun = registerRunCommands({ context, log, onMutated: mutated, refSource, register, storage, storageDir, vaultKeys, sshRoad: sshRoadOf(sshDeps), shownTree: { query: () => provider.searchQuery, childrenOf: (accountId, parent) => provider.shownChildrenOf(accountId, parent) } });
 
   registerPinCommands({ register, storage, refresh: () => mutated() });
 
@@ -898,7 +898,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   registerEntityCommands({ doorsAt, log, mutated, register, storage, storageDir, vaultKeys, trust: context.globalState, sshRoad: sshRoadOf(sshDeps) });
-  registerTreeMutationCommands({ announceArrival, doorsFor, log, mutated, policyOf: corpPolicyOf, register, storage, transports, vaultKeys });
+  registerTreeMutationCommands({ alwaysRun, announceArrival, doorsFor, log, mutated, policyOf: corpPolicyOf, register, storage, transports, vaultKeys });
   registerExportCommand({ corpPolicyOf, log, register, storage, vaultKeys });
 
   registerShareCommands({ register, shareInbox, sharing, storage });

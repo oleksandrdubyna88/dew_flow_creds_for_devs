@@ -391,6 +391,8 @@ type KeyOfRow = (row: LineRow) => EntryTerminalKey;
 interface Typing {
   readonly keyOfRow: KeyOfRow;
   readonly keepFocus: boolean | undefined;
+  /** The row's terminal is opened again after a restart, so VS Code must not bring it back empty. */
+  readonly comesBack: (row: LineRow) => boolean;
   readonly typed: (row: LineRow, terminal: vscode.Terminal) => void;
 }
 
@@ -398,6 +400,7 @@ function typingOf(host: RunCommandsHost, { accountId }: RunGroup, chosen: Chosen
   return {
     keyOfRow: (row) => entryTerminalKeyOf(host.storage, accountId, row.id, row.name),
     keepFocus: chosen.background,
+    comesBack: (row) => comesBack(row.line, host.alwaysRun.has(approvalOf(row))),
     typed: (row, terminal) => host.openTerminals.typed({ account: accountId, entry: row.id, print: commandFingerprint(row.id, approvalOf(row).line) }, terminal),
   };
 }
@@ -554,7 +557,7 @@ function typeStep(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typ
 }
 
 function typeLocal(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typing): FolderOutcome {
-  const target = { kind: 'entry', terminalOs: row.details.terminalOs, transient: comesBack(row.line), keepFocus: typing.keepFocus } as const;
+  const target = { kind: 'entry', terminalOs: row.details.terminalOs, transient: typing.comesBack(row), keepFocus: typing.keepFocus } as const;
   return typeLine(row, toClose, typing, () => typeIntoNew(typing.keyOfRow(row), target, () => row.line));
 }
 

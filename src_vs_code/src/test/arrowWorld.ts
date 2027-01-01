@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AlwaysRun } from '../alwaysRun';
 import { FieldReading } from '../fieldReading';
 import type { EnvDrop } from '../sshProgram';
 import { EntityMetadata, TreeNode } from '../types';
@@ -156,6 +157,8 @@ const repaintOf = (host: RunWorldHost): (() => void) => host.onMutated ?? ((): v
 
 /** The diagnostic log of a world that was given none keeps nothing. */
 const logOf = (host: RunWorldHost): DiagnosticWriter => host.log ?? recordingLog().log;
+
+export const alwaysRunOver = (store: ReturnType<typeof memoryTrust>): AlwaysRun => new AlwaysRun(store as never, (error) => assert.fail(String(error)));
 
 const memoryOf = (host: RunWorldHost): WindowMemory => host.windowMemory ?? windowMemory();
 

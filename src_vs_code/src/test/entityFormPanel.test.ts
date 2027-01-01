@@ -49,6 +49,15 @@ const posted = (kind: EntityKind, extra: Record<string, unknown> = {}): Record<s
 /** A real base32 seed, so `parseTotpSecret` has something valid to accept. */
 const SEED = 'JBSWY3DPEHPK3PXP';
 
+test('*Run again by itself* is the form\'s own answer, never part of the entry, and only where the form had the box', () => {
+  const panel = world();
+  const saved = (kind: EntityKind, had?: boolean): unknown[] => {
+    const values = panel.toValues(posted(kind, { command: 'ls', alwaysRun: true }), { entityId: 'e1', alwaysRun: had } as never);
+    return [values.alwaysRun, JSON.stringify(values.details).includes('alwaysRun')];
+  };
+  assert.deepEqual([saved('terminal', false), saved('credential', false), saved('terminal')], [[true, false], [false, false], [undefined, false]]);
+});
+
 test('a one-time-code seed is accepted for EVERY kind of entry', () => {
   // The feature: a second factor is not the property of a login. A saved terminal command that
   // runs `aws sso login`, a script that deploys, an SSH key behind a hardware token — each can

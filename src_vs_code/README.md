@@ -320,7 +320,9 @@ offered, in one notice with **Run These**: another command whose tab VS Code bro
 to *Runs over SSH*, dependencies that need a question. An entry whose line changed or is not approved
 is only named there. A tab you closed stays closed, and nothing in the Trash or in a
 folder named `skip` comes back. The window remembers ids and a fingerprint of the approved line, never
-the line. `credSshManager.restoreTerminals` turns it off.
+the line. **Always Run These** in that notice, or *Run again by itself after a restart of VS Code* in the
+entry's form, lets an entry start by itself whatever its command does, unless it runs over SSH or a dependency needs a
+question; the choice stays on this computer and holds for exactly that command. `credSshManager.restoreTerminals` turns it all off.
 
 To run a line on a server, choose its **ssh** entry under *Runs over SSH* instead of writing `ssh`
 into the line. The arrow then connects with that entry — its key or password, its pinned host key,
