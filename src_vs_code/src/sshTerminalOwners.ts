@@ -4,17 +4,16 @@
  * <p>An SSH terminal's tab names its folder and entry (`Creds SSH: <folder> / <entry>`), but the tab is NOT how a
  * session is found again. Two entries may share a name in one folder, the same entry id may exist in two accounts, and
  * a move changes the folder half of the tab. A lookup by title would then bring another entry's session forward (a
- * shell on the wrong server), or on the password road close it, or miss this entry's own session after a move and
- * leave its tab, which holds the password in its environment, open. So reuse and disposal ask this map, keyed by the
+ * shell on the wrong server), or miss this entry's own session after a move. So reuse asks this map, keyed by the
  * terminal object (the extension host keeps one object per terminal for its whole life), and never the title.</p>
  *
  * <p>The identity of a terminal is (account, entry, session) (PLAN_open_terminal_attaches_a_session.md D4). A plain Connect
  * has no session, and its key can never equal the key of a session terminal: the third part of a session key is a text and
- * the third part of a plain key is `null`. So a plain Connect never finds a session terminal, a session call never finds a
- * plain terminal, and the password road, which closes only a plain terminal, never closes a session one.</p>
+ * the third part of a plain key is `null`. So a plain Connect never finds a session terminal, and a session call never finds a
+ * plain terminal. The password road reuses and closes none: each call gets a terminal of its own (#241).</p>
  *
- * <p>A terminal this window did not open (one restored after a reload) is nobody's, so it is neither reused nor
- * closed; Connect opens a new one beside it. No `vscode` import, and the keys are held weakly, so a closed terminal
+ * <p>A terminal this window did not open (one restored after a reload) is nobody's, so it is not reused;
+ * Connect opens a new one beside it. No `vscode` import, and the keys are held weakly, so a closed terminal
  * leaves nothing behind.</p>
  */
 const ownerOf = new WeakMap<object, string>();

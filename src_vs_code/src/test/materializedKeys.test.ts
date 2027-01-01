@@ -1,9 +1,9 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { after, test } from 'node:test';
-import { BRIDGED_CONFIG_FILE, bridgedCallFolder, callKeyName, materializedKeysDir, safeFileComponent } from '../materializedKeys';
-import { cleanupScope, tempRoot } from '../../scripts/lib/leftovers.cjs';
+import { after, mock, test } from 'node:test';
+import { BRIDGED_CONFIG_FILE, bridgedCallFolder, callKeyName, materializedKeysDir, safeFileComponent, writeWhole } from '../materializedKeys';
+import { cleanupScope, ownedDir, tempRoot } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
 const scope = cleanupScope();
@@ -89,4 +89,65 @@ test('P1: the folder of one bridged call is in keys/<pid>/, holds the file c.con
   assert.equal(path.dirname(hostile.dir), materializedKeysDir('/profile/storage'));
   assert.equal(path.basename(hostile.file), 'c.conf');
   assert.equal(fs.existsSync(folder.dir), false, 'it creates nothing');
+});
+
+// ---- writeWhole (#241): a file that running ssh calls share -----------------------------------------------------------------------------------
+
+/** `fs.renameSync` refuses the first `times` calls the way Windows does while a reader has the file open. */
+function readerHolds(times: number, code = 'EPERM'): { calls: () => number } {
+  const real = fs.renameSync;
+  let calls = 0;
+  mock.method(process.getBuiltinModule('node:fs'), 'renameSync', (from: string, to: string) => {
+    calls += 1;
+    if (calls <= times) {
+      throw Object.assign(new Error(code), { code });
+    }
+    real(from, to);
+  });
+  return { calls: () => calls };
+}
+
+test('a shared file is replaced whole, and the same text is not written again but made the owner\'s alone', () => {
+  const dir = ownedDir(scope, 'whole');
+  const file = path.join(dir, 'askpass.sh');
+  const secured: string[] = [];
+  const secure = (one: string): void => void secured.push(`${path.basename(one) === 'askpass.sh' ? 'file' : 'draft'}:${fs.readFileSync(one, 'utf8')}`);
+  writeWhole(file, 'one', 0o600, secure);
+  const first = fs.statSync(file, { bigint: true });
+  fs.chmodSync(file, 0o666);
+
+  writeWhole(file, 'one', 0o600, secure);
+  const again = fs.statSync(file, { bigint: true });
+  assert.deepEqual([again.ino, again.mtimeNs], [first.ino, first.mtimeNs]);
+  if (process.platform !== 'win32') {
+    assert.equal(Number(again.mode) & 0o777, 0o600);
+    const reader = fs.openSync(file, 'r');
+    writeWhole(file, 'two', 0o600, secure);
+    assert.equal(fs.readFileSync(reader, 'utf8'), 'one', 'who has the old file open reads it to its end');
+    fs.closeSync(reader);
+    assert.deepEqual(secured, ['draft:one', 'file:one', 'draft:two']);
+  }
+});
+
+test('a reader that holds the file is waited for; when it stays, the old file stays and no draft is left', () => {
+  const dir = ownedDir(scope, 'held');
+  const file = path.join(dir, 'known_hosts-e1');
+  writeWhole(file, 'one', 0o600);
+  try {
+    readerHolds(2);
+    writeWhole(file, 'two', 0o600);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'two');
+
+    mock.restoreAll();
+    readerHolds(99);
+    assert.throws(() => writeWhole(file, 'three', 0o600), /EPERM/);
+    mock.restoreAll();
+    const other = readerHolds(99, 'ENOSPC');
+    assert.throws(() => writeWhole(file, 'three', 0o600), /ENOSPC/);
+    assert.equal(other.calls(), 1, 'no other error is tried again');
+  } finally {
+    mock.restoreAll();
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two');
+  assert.deepEqual(fs.readdirSync(dir), ['known_hosts-e1']);
 });

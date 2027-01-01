@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — agents that use one SSH entry at the same time no longer end each other's connection (#241)
+
+- An SSH terminal of an entry with a password opens beside the earlier ones. Before, each new one closed the last, also when an agent was
+  working in it. Close the tabs you no longer need: each of them keeps its connection.
+- Calls that start together no longer catch a helper file half written, which could fail a login now and then.
+
 ### Fixed — a save in one VS Code window is never undone by another window (#582)
 
 With two windows open, a save in one could be lost when the other window wrote anything in the next half second, even the opening of a
