@@ -8,7 +8,7 @@ import { privateKeySecretKey } from '../secretKeys';
 import { parseSshPrivateKey } from '../sshKeyParse';
 import type { SshAgentWiringDeps } from '../sshAgentWiring';
 import type { StorageManager } from '../storageManager';
-import { FakeServer, SIGNED_BYTES, World, agentEnv, realPrivateKey, storageDir, watchSecret, world } from './sshAgentWorld';
+import { FakeServer, SIGNED_BYTES, World, agentEnv, realPrivateKey, storageDir, watchSecret, windowContext, world } from './sshAgentWorld';
 import { sharedMemento, storageManagerOver } from './twoWindowsWorld';
 
 /**
@@ -241,7 +241,7 @@ export async function rig(options: { beforeWiring?: (storage: RigStorage) => voi
   const storage: RigStorage = real;
   await storage.upsertAccount({ accountId: ACCOUNT, email: 'me@corp.com', provider: 'google' });
   options.beforeWiring?.(storage); // a subscriber that comes BEFORE the agent's
-  const context = { subscriptions: [] as { dispose(): unknown }[] };
+  const context = windowContext();
   const agent = wiring.wireSshAgent({
     context,
     storage: real,

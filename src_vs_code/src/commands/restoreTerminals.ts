@@ -19,7 +19,7 @@ import type { RunCommandsHost } from './runCommands';
  * Opening the terminals of entries again after a reload or a restart of VS Code (#470), with the folder run's launcher.
  *
  * <p>It runs once the vaults are open, whenever the extension starts. By itself it opens only an entry whose line does nothing but
- * re-attach to tmux, or one the person chose with *Always Run These* (`alwaysRun.ts`), and only when its dependencies, if it runs them
+ * re-attach to tmux, or keeps Claude Code in tmux (#593), or one the person chose with *Always Run These* (`alwaysRun.ts`), and only when its dependencies, if it runs them
  * first, are all approved. What else was open is offered in one notice. A line
  * that changed, or that is not approved on this computer, is named and not run.</p>
  *
@@ -338,10 +338,17 @@ function changedReason(host: RunCommandsHost, record: OpenRecord, row: LineRow):
 /** The tab of a transient terminal is not brought back, so an open one of its title is somebody's. */
 const isFree = (record: OpenRecord, row: LineRow): boolean => !record.transient || row.kind === 'run';
 
-/** The owner's rules: a re-attach or an entry they chose, not over SSH, and only a chain that asks nothing. */
+/** An entry that keeps Claude Code in tmux (#593): its checkbox is the wish to have it back, over SSH too. */
+const keepsClaude = (row: LineRow): boolean => row.remote?.claude !== undefined;
+
+/** The owner's rules: an entry that keeps Claude Code in tmux; a re-attach or an entry they chose, not over SSH. */
+function comesAlone(host: RunCommandsHost, record: OpenRecord, row: LineRow): boolean {
+  return row.remote === undefined ? (record.transient && isReattachLine(row.line)) || host.alwaysRun.has(approvalOf(row)) : keepsClaude(row);
+}
+
+/** And only into a free tab, and with a chain that asks nothing. */
 function runsAlone(host: RunCommandsHost, record: OpenRecord, row: LineRow, { ran }: Asked): boolean {
-  const attaches = record.transient && isReattachLine(row.line);
-  return [row.remote === undefined, isFree(record, row), attaches || host.alwaysRun.has(approvalOf(row))].every(Boolean) && quietChain(chainOf(host, record, row, ran)) !== undefined;
+  return comesAlone(host, record, row) && isFree(record, row) && quietChain(chainOf(host, record, row, ran)) !== undefined;
 }
 
 function chainOf(host: RunCommandsHost, { account }: OpenRecord, row: LineRow, ran: readonly EntryOf[]): DependencyRunRequest {
@@ -389,7 +396,7 @@ function restoreNotice(asked: readonly LineRow[], refused: readonly NotRunRow[])
   const why = reasonGroups(refused.slice(0, NAMES_SHOWN).map((row) => ({ name: rowLabel(row), reason: row.reason }))).join('; ');
   return [
     asked.length > 0 ? `Not started by itself: ${asked.slice(0, NAMES_SHOWN).map((row) => escapeControl(rowLabel(row))).join(', ')}${more(asked)}.` : '',
-    new Set(asked.map((row) => row.remote === undefined)).size > 1 ? SSH_ASKS : '',
+    new Set(asked.filter((row) => !keepsClaude(row)).map((row) => row.remote === undefined)).size > 1 ? SSH_ASKS : '',
     refused.length > 0 ? `Not opened again: ${why}${more(refused)}.` : '',
   ].filter((part) => part !== '').join(' ');
 }

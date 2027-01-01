@@ -15,21 +15,12 @@
  */
 
 import { loginShellUnderSh } from './remoteLaunch';
+import { SESSION_FOLDER_MAX, SESSION_NAME_MAX, isSessionFolder, isSessionName } from './sessionWords';
+
+export { SESSION_FOLDER_MAX, SESSION_NAME_MAX, isSessionName } from './sessionWords';
 
 /** The only program a new session may start. An allow-list of one. */
 export const SESSION_START_PROGRAM = 'claude';
-
-/** The longest folder, in characters. */
-export const SESSION_FOLDER_MAX = 1024;
-
-/** The longest name of a tmux session (and of `start.name`), and the one pattern: 1 to 64 characters, the first not a `-`. */
-export const SESSION_NAME_MAX = 64;
-const SESSION_NAME = /^\w[\w-]{0,63}$/;
-
-/** True for a text of the alphabet and the length: the one test of a name, used by the parse and again by the remote command. */
-export function isSessionName(value: unknown): value is string {
-  return typeof value === 'string' && SESSION_NAME.test(value);
-}
 
 /**
  * What a new session runs, checked: the program, and optionally the id to resume or the id to start with (both lower case), the folder to
@@ -82,7 +73,6 @@ export const SESSION_START_STAY_OPEN_NEEDS_RESUME_SENTENCE = 'start.stayOpen nee
 const FIELDS: ReadonlySet<string> = new Set(['program', 'resume', 'folder', 'name', 'sessionId', 'resumeIfSaved', 'greet', 'stayOpen']);
 const ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const LOWER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const FOLDER = /^\/[A-Za-z0-9 ._+@/-]{0,1023}$/;
 
 type Fields = Record<string, unknown>;
 
@@ -93,7 +83,6 @@ const isObject = (value: unknown): value is Fields => typeof value === 'object' 
 const has = (fields: Fields, key: string): boolean => Object.keys(fields).includes(key);
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
 const isLowerId = (value: unknown): value is string => typeof value === 'string' && LOWER_ID.test(value);
-const isFolder = (value: unknown): value is string => typeof value === 'string' && FOLDER.test(value);
 const isFlag = (value: unknown): value is boolean => typeof value === 'boolean';
 
 /** `start` with no session to start in, or with a mode that never starts anything. */
@@ -134,7 +123,7 @@ export function startRefusal(session: unknown, sessionMode: unknown, start: unkn
 function fieldsRefusal(fields: Fields, anId: (value: unknown) => boolean): string | undefined {
   const rules: readonly (readonly [string, (value: unknown) => boolean, string])[] = [
     ['resume', anId, SESSION_START_BAD_RESUME_SENTENCE],
-    ['folder', isFolder, SESSION_START_BAD_FOLDER_SENTENCE],
+    ['folder', isSessionFolder, SESSION_START_BAD_FOLDER_SENTENCE],
     ['name', isSessionName, SESSION_START_BAD_NAME_SENTENCE],
     ['sessionId', anId, SESSION_START_BAD_SESSION_ID_SENTENCE],
     ['resumeIfSaved', isFlag, SESSION_START_BAD_RESUME_IF_SAVED_SENTENCE],

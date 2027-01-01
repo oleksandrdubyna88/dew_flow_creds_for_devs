@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import { typedLineRefusal } from './controlCharacters';
 import { ShellFamily } from './hostShell';
 import { EntryLookup, EntryTerminalOptions, findEntryTerminal, findSshTerminal, openEntryTerminal, openSshEntryTerminal, sshReaderShell } from './pinnedTerminal';
-import { activityOf, noteSent } from './terminalActivityTracker';
+import { activityOf } from './terminalActivityTracker';
+import { sendNow, sendToNew } from './shellReadySend';
 import { EntryTerminalKey } from './terminalTitles';
 import { Activity, TYPE_ANYWAY, agentRefusal, busyQuestion, closedMeanwhile } from './terminalActivity';
 
@@ -30,7 +31,7 @@ export type GuardedSend =
  */
 export type SendTarget =
   | ({ readonly kind: 'entry'; readonly terminalOs: string | undefined } & EntryTerminalOptions)
-  | { readonly kind: 'ssh'; readonly env?: Record<string, string> };
+  | { readonly kind: 'ssh'; readonly env?: Record<string, string>; readonly keepFocus?: boolean };
 
 /** What opening a new terminal can answer: there is no question on this road. */
 export type NewTerminalSend = Extract<GuardedSend, { kind: 'typed' | 'refused' }>;
@@ -68,10 +69,10 @@ export async function sendGuarded(
  */
 export function typeIntoNew(key: EntryTerminalKey, target: SendTarget, lineFor: (family: ShellFamily) => string): NewTerminalSend {
   if (target.kind === 'ssh') {
-    return typed(openSshEntryTerminal(key, target.env), lineFor(sshReaderShell().family));
+    return typed(openSshEntryTerminal(key, target.env, target.keepFocus), lineFor(sshReaderShell().family), false, sendToNew);
   }
   const opened = openEntryTerminal(key, target.terminalOs, target);
-  return opened.ok ? typed(opened.terminal, lineFor(opened.family)) : { kind: 'refused', reason: opened.reason };
+  return opened.ok ? typed(opened.terminal, lineFor(opened.family), false, sendToNew) : { kind: 'refused', reason: opened.reason };
 }
 
 /**
@@ -96,15 +97,14 @@ function shownAndTyped(terminal: vscode.Terminal, line: string): GuardedSend {
   return typed(terminal, line, true);
 }
 
-/** `noteSent` BEFORE `sendText`: the evidence is void before the keystrokes leave, and a late end cannot restore it. */
-function typed(terminal: vscode.Terminal, line: string, earlierEnded = false): Extract<GuardedSend, { kind: 'typed' | 'refused' }> {
+/** `send` notes the line BEFORE it types it: the evidence is void before the keystrokes leave, and a late end cannot restore it. */
+function typed(terminal: vscode.Terminal, line: string, earlierEnded = false, send = sendNow): Extract<GuardedSend, { kind: 'typed' | 'refused' }> {
   // Before anything is noted or typed (finding H1): a control character is acted on by the line editor, not typed.
   const refusal = typedLineRefusal(line);
   if (refusal !== undefined) {
     return { kind: 'refused', reason: refusal };
   }
-  noteSent(terminal);
-  terminal.sendText(line, true);
+  send(terminal, line);
   return { kind: 'typed', terminal, earlierEnded };
 }
 

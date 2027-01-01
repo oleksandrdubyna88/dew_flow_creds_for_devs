@@ -2,6 +2,7 @@ import { DB_ENGINES, dbEngineOf } from './dbEngine';
 import * as crypto from 'node:crypto';
 import { normalizeTags } from './sshOptions';
 import { CONFIG_FORMATS, CONFIG_FORMAT_LABELS } from './configFormat';
+import { CLAUDE_NAME_ERROR_HTML, claudeTmuxFields } from './claudeTmuxFormFields';
 import { paymentMarkup } from './paymentFormMarkup';
 import { PASSPHRASE_WORD_CHOICES, PASSWORD_LENGTH_CHOICES, SSH_KEY_TYPES } from './secretGenerator';
 import { formHeaderHtml } from './pageChrome';
@@ -486,7 +487,7 @@ ${formHeaderHtml({
 
   ${openSection('generalSection')}
     <label for="name">Name *</label>
-    <input id="name" type="text" autofocus value="${escapeHtml(d?.name ?? '')}">
+    <input id="name" type="text" autofocus value="${escapeHtml(d?.name ?? '')}">${CLAUDE_NAME_ERROR_HTML}
     <label for="entityType">Type</label>
     <select id="entityType"${options.lockedKind !== undefined ? ' disabled' : ''}>${kindOptions}</select>
     ${
@@ -591,7 +592,8 @@ ${formHeaderHtml({
   </fieldset>
 
   ${openSection('terminalSection')}
-
+    ${claudeTmuxFields(d, options.sshCandidates ?? [])}
+    <div id="commandFields">
     <label for="command">Command</label>
     <input id="command" type="text" autocomplete="off" spellcheck="false"
            placeholder="aws sso login" value="${escapeHtml(d?.command ?? '')}">
@@ -599,11 +601,12 @@ ${formHeaderHtml({
     ${terminalOsField(d, options.mode, options.hostOs)}
     ${sshLinkField(d, options.sshCandidates ?? [])}
     ${alwaysRunField(options.alwaysRun)}
-
+    </div>
     <label for="commandNote">What this command is for</label>
     <textarea id="commandNote" rows="2" spellcheck="false"
               placeholder="Refresh the AWS session before running terraform.">${escapeHtml(d?.commandNote ?? '')}</textarea>
 
+    <div id="argumentFields">
     <label>Arguments</label>
     <p class="hint">One per row. The note is what you will actually have forgotten in a week — which value belongs to which environment, and why. Untick a row to keep an argument without using it.</p>
     <div id="argRows"></div>
@@ -617,6 +620,7 @@ ${formHeaderHtml({
     <input id="commandPreview" type="text" readonly tabindex="-1">
     <p class="hint">This is exactly what runs. <code>{name}</code> in the command or an argument is this entry's Name, so a rename follows it.</p>
     <p class="hint" id="commandPreviewRefusal" hidden></p>
+    </div>
   </fieldset>
 
   ${openSection('dbSection')}
