@@ -1,8 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { Duplex } from 'node:stream';
 import { test } from 'node:test';
-import type { BuiltDbConnection } from '../bridgedDbProfile';
-import { CASSANDRA_CLIENT, isCassandraLoginKeyspace } from '../cassandraClient';
+import { type BuiltDbConnection, bridgedDbConnection, entryTlsOf } from '../bridgedDbProfile';
+import { CASSANDRA_CLIENT, isCassandraKeyspace } from '../cassandraClient';
 import { DbLinkError } from '../dbLink';
 import { EVERY_TYPE, EVERY_TYPE_ROWS, VECTORS, VECTOR_ROWS } from './cassandraFrames';
 
@@ -145,20 +145,30 @@ test('a_login_or_a_keyspace_that_fails_ends_before_the_statement', async () => {
 });
 
 test('the_keyspace_with_the_password_hashes_is_reached_neither_by_a_statement_nor_by_the_entry', async () => {
-  for (const query of ['SELECT * FROM system_auth.roles', 'select * from SYSTEM_AUTH . roles', 'SELECT * FROM "system_auth"./* */roles', 'USE System_Auth', 'DESCRIBE KEYSPACE system_auth', '  ']) {
+  for (const query of ['SELECT * FROM system_auth.roles', 'select * from SYSTEM_AUTH . roles', 'SELECT * FROM "system_auth"./* */roles', 'USE System_Auth', 'DESCRIBE KEYSPACE system_auth', 'SELECT * FROM system."prepared_statements"', 'SELECT * FROM System_Traces.events', 'SELECT * FROM system_views.queries', '  ']) {
     const of = server({});
     assert.notEqual(CASSANDRA_CLIENT.refuseQuery(query), undefined, query);
     assert.equal((await asked(of, query)).exitCode, 1, query);
     assert.deepEqual(of.ops, [OPTIONS], query);
   }
-  for (const database of ['system_auth', 'SYSTEM_auth']) {
+  for (const database of ['system_auth', 'SYSTEM_auth', 'system_traces', 'system_views']) {
     const of = server({});
-    assert.ok(isCassandraLoginKeyspace(database));
+    assert.ok(!isCassandraKeyspace(database));
     assert.equal((await asked(of, 'SELECT * FROM roles', entry({ database }))).exitCode, 1);
     assert.deepEqual(of.ops, [OPTIONS]);
   }
   assert.equal(CASSANDRA_CLIENT.refuseQuery('SELECT * FROM system.local'), undefined);
-  assert.ok(!isCassandraLoginKeyspace('shop'));
+  assert.deepEqual(['shop', 'Shop_2', 'a b', 'a/b', 'x'.repeat(49)].map(isCassandraKeyspace), [true, true, false, false, false]);
+});
+
+test('an_entry_names_one_cassandra_and_a_keyspace_without_logins', () => {
+  const addressed = (stored: string) => bridgedDbConnection('cassandra', stored, 'shop', 'container');
+  for (const [stored, why] of Object.entries({ 'cassandra://a:b@h/system%5Fauth': /keeps logins/, 'cassandra://a:b@h,h2/shop': /list of hosts/, 'cassandra://a:b@h?tls=false': /only be true/, 'http://a:b@h': /cassandra:\/\//, 'cassandra://h/shop': /no user/ })) {
+    const connection = addressed(stored);
+    assert.match(connection.ok ? 'it was accepted' : connection.sentence, why, stored);
+  }
+  const good = addressed('cassandra://a:b@h/shop?tls=true');
+  assert.ok(good.ok && entryTlsOf('cassandra', good.settings) === 'required');
 });
 
 test('every_type_is_read_as_the_server_wrote_it', async () => {

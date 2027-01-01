@@ -96,6 +96,15 @@ test('an Elasticsearch keeps its demand for TLS, and is written without a databa
   assert.ok(bridgedDbConnection('elasticsearch', page.tick(true), 'demo', 'container').ok);
 });
 
+test('a Cassandra says its demand for TLS in the query, where the bridge reads it', () => {
+  const page = form('elasticsearch', 'https://u:p@h');
+  assert.equal(page.turnInto('cassandra'), 'cassandra://u:p@h?tls=true');
+  assert.equal(page.write('dbName', 'shop'), 'cassandra://u:p@h/shop?tls=true');
+  const read = bridgedDbConnection('cassandra', page.el.dbConnection.value, 'demo', 'container');
+  assert.deepEqual(read.ok && read.settings, { tls: 'true' });
+  assert.equal(page.tick(false), 'cassandra://u:p@h/shop');
+});
+
 test('what is pasted or cannot be read never turns into the address of another database', () => {
   const pasted = form('clickhouse', 'http://u:p@h:8123/d');
   pasted.write('dbHost', 'https://h2:9443');
