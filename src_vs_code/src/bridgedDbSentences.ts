@@ -264,7 +264,7 @@ export type OwnRefusal = 'weak-login' | 'not-proved' | 'hangs-up';
 const OWN_REFUSALS: Readonly<Record<OwnRefusal, string>> = {
   'weak-login': 'asked for a login with fewer than 4096 rounds, or with far too many. Fewer rounds make a password easy to guess, so the login was not finished.',
   'not-proved': 'took the login but did not prove that it knows the password itself. Something else may be answering in its place. No command was sent.',
-  'hangs-up': `ends the connection after its first answer. A login on another connection could reach another program, so the query was not run. ${NOTHING_SENT}`,
+  'hangs-up': `ends the connection after its first answer. A login on another connection could reach another program, so the query was not run. ${NOTHING_SENT} If this is the right server, let it, or the proxy in front of it, keep an HTTP/1.1 connection open (keep-alive).`,
 };
 
 export function ownRefusal(why: OwnRefusal, place: RoadPlace): string {

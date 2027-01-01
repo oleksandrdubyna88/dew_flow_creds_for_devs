@@ -71,7 +71,7 @@ export function dbFormScript(): string {
         const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
         let db = u.pathname;
         if (db.startsWith('/')) { db = db.slice(1); }
-        return { host: u.hostname, port: portIn(u, str), database: db.split('?')[0],
+        return { host: u.hostname, port: portIn(u, str), database: DB_TLS[val('dbType')] ? dec(db) : db.split('?')[0],
                  user: dec(u.username), password: dec(u.password) };
       } catch { return null; }
     }
@@ -119,7 +119,7 @@ export function dbFormScript(): string {
     }
     s += p.host || '';
     if (p.port) { s += ':' + p.port; }
-    if (p.database) { s += '/' + p.database; }
+    if (p.database) { s += '/' + (tls ? encodeURIComponent(p.database) : p.database); }
     if (tls && tls.schemes[0] === tls.schemes[1] && tlsBox.checked) { s += '?tls=true'; }
     return s;
   }
@@ -129,6 +129,11 @@ export function dbFormScript(): string {
     for (const [part, id] of Object.entries(dbPartIds)) { out[part] = val(id).trim(); }
     if (val('dbType') === 'redis' || DB_TLS[val('dbType')]) { out.password = val(dbPartIds.password); } // a space at its end is part of it
     return out;
+  }
+  // Only a standard port follows the box: one that a person chose stays.
+  function portWithBox() {
+    const [plain, secure] = DB_TLS[val('dbType')].ports;
+    if (val('dbPort').trim() === (tlsBox.checked ? plain : secure)) { document.getElementById('dbPort').value = sideOf([plain, secure]); }
   }
   function syncTlsFromString() {
     const conn = val('dbConnection').trim();
@@ -155,7 +160,8 @@ export function dbFormScript(): string {
     let cleaned = cleanHostValue(raw);
     const colon = cleaned.lastIndexOf(':');
     if (colon > 0 && new RegExp('^[0-9]+$').test(cleaned.slice(colon + 1))) {
-      if (val('dbPort').trim() === '') {
+      // A whole address pasted over another one brings its own port.
+      if (val('dbPort').trim() === '' || (DB_TLS[val('dbType')] && raw.includes('://'))) {
         document.getElementById('dbPort').value = cleaned.slice(colon + 1);
       }
       cleaned = cleaned.slice(0, colon);
@@ -171,22 +177,20 @@ export function dbFormScript(): string {
     document.getElementById(id).addEventListener('input', () => {
       if (dbSyncing) { return; }
       // An address pasted into Host loses its scheme there, but not what the scheme asks for.
-      if (part === 'host' && DB_TLS[val('dbType')] && demandsTls(val(id).trim())) { tlsBox.checked = true; updateDbTypeTexts(); }
+      if (part === 'host' && DB_TLS[val('dbType')] && demandsTls(val(id).trim())) { tlsBox.checked = true; portWithBox(); updateDbTypeTexts(); }
       dbSyncing = true;
       document.getElementById('dbConnection').value = buildConn(val('dbType'), dbPartValues());
       dbSyncing = false;
     });
   }
   tlsBox.addEventListener('change', () => {
-    const port = document.getElementById('dbPort');
     const parts = dbPartValues();
     const conn = val('dbConnection').trim();
-    if (conn !== '' && buildConn(val('dbType'), parts) === '') {
+    if (conn !== '' && (!parseConn(conn) || buildConn(val('dbType'), parts) === '')) {
       tlsBox.checked = demandsTls(conn); // a string that no field could be read from stays as it is, and so does the box
       return;
     }
-    const [plain, secure] = DB_TLS[val('dbType')].ports;
-    if (parts.port === (tlsBox.checked ? plain : secure)) { port.value = sideOf([plain, secure]); }
+    portWithBox();
     updateDbTypeTexts();
     document.getElementById('dbConnection').value = buildConn(val('dbType'), dbPartValues());
   });

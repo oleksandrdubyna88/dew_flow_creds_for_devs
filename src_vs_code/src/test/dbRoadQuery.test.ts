@@ -145,7 +145,7 @@ test('an_entry_edited_while_its_question_was_open_opens_no_tunnel_to_the_address
 
 test('a_server_that_showed_a_public_certificate_before_is_not_met_anew_with_a_self_signed_one', SKIP, async () => {
   const w = world();
-  await refusedWithNothingSent(w, { remembered: () => 'public', remember: () => 'kept', trust: () => undefined, personTrusts: () => false });
+  await refusedWithNothingSent(w, { remembered: () => 'public', remember: () => 'kept', trust: () => undefined, trustedByPerson: () => undefined });
   assert.equal(w.changed.length, 1, 'the person is asked');
   assert.equal(w.changed[0].remembered, 'public');
 });
@@ -157,5 +157,5 @@ test('a_damaged_record_and_a_record_another_window_made_meanwhile_refuse_the_ser
   fs.writeFileSync(path.join(damaged.certsDir, record), '{');
   await refusedWithNothingSent(damaged);
 
-  await refusedWithNothingSent(world(), { remembered: () => undefined, remember: () => 'other', trust: () => undefined, personTrusts: () => false });
+  await refusedWithNothingSent(world(), { remembered: () => undefined, remember: () => 'other', trust: () => undefined, trustedByPerson: () => undefined });
 });

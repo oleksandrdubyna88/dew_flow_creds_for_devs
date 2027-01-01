@@ -41,7 +41,7 @@ function written({ method, target, headers = {}, body = Buffer.alloc(0) }: HttpR
   return Buffer.concat([Buffer.from([`${method} ${target} HTTP/1.1`, ...lines.map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'), 'latin1'), body]);
 }
 
-type Headers = ReadonlyMap<string, string>;
+type Headers = Map<string, string>;
 
 const text = async (link: DbLink): Promise<string> => (await link.takeLine(MAX_LINE)).toString('latin1');
 
@@ -51,8 +51,8 @@ function headerIn(line: string): readonly [string, string] {
   return [name.toLowerCase(), value.trimEnd()];
 }
 
-async function headersFrom(link: DbLink): Promise<Headers> {
-  const headers = new Map<string, string>();
+/** Adds to `headers`: what stands after the last chunk belongs to the same answer. */
+async function headersFrom(link: DbLink, headers = new Map<string, string>()): Promise<Map<string, string>> {
   let left = MAX_HEADERS;
   for (let line = await text(link); line !== ''; line = await text(link)) {
     const [name, value] = headerIn(line);
@@ -75,7 +75,7 @@ function lengthOf(digits: string, base: 10 | 16, atMost: number): number {
   return length;
 }
 
-async function chunked(link: DbLink, atMost: number): Promise<Buffer> {
+async function chunked(link: DbLink, headers: Headers, atMost: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let left = atMost;
   for (let size = await chunkSize(link, left); size > 0; size = await chunkSize(link, left)) {
@@ -84,7 +84,7 @@ async function chunked(link: DbLink, atMost: number): Promise<Buffer> {
     chunks.push(await link.take(size));
     insist((await text(link)) === '');
   }
-  await headersFrom(link); // the trailer
+  await headersFrom(link, headers); // a server that fails late can say so here
   return Buffer.concat(chunks);
 }
 
@@ -96,7 +96,7 @@ async function bodyOf(link: DbLink, status: number, headers: Headers, atMost: nu
   const encoding = headers.get('transfer-encoding');
   if (encoding !== undefined) {
     insist(encoding.toLowerCase() === 'chunked' && !headers.has('content-length'));
-    return chunked(link, atMost);
+    return chunked(link, headers, atMost);
   }
   const length = headers.get('content-length');
   return length === undefined ? withoutLength(link, status, atMost) : link.take(lengthOf(length, 10, atMost));
@@ -121,7 +121,8 @@ export async function askHttp(link: DbLink, request: HttpRequest): Promise<HttpA
   insist(code !== undefined);
   const headers = await headersFrom(link);
   const status = Number(code);
-  return { status, headers, body: await bodyOf(link, status, headers, request.atMost ?? MAX_BODY), last: isLast(version, headers) };
+  const body = await bodyOf(link, status, headers, request.atMost ?? MAX_BODY);
+  return { status, headers, body, last: isLast(version, headers) };
 }
 
 /** The question that comes before the login. What follows its answer unasked would be read as the answer to the query, so nothing may. */

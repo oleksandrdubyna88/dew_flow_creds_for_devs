@@ -88,6 +88,21 @@ test('the box writes what the bridge reads, and changes only the standard port',
   assert.deepEqual([page.tick(false), page.el.dbTls.checked], ['https://u:p@h:99999/d', true], 'a string that cannot be read is not emptied');
 });
 
+test('what is pasted or cannot be read never turns into the address of another database', () => {
+  const pasted = form('clickhouse', 'http://u:p@h:8123/d');
+  pasted.write('dbHost', 'https://h2:9443');
+  assert.equal(pasted.write('dbHost', pasted.el.dbHost.value, 'change'), 'https://u:p@h2:9443/d');
+  assert.equal(form('clickhouse', 'http://u:p@h:8123/d').write('dbHost', 'https://h2'), 'https://u:p@h2:8443/d');
+
+  const broken = form('clickhouse', 'http://u:p@h/d');
+  broken.write('dbConnection', 'https://u:p@h2:8443x/d2');
+  assert.deepEqual([broken.tick(false), broken.el.dbTls.checked], ['https://u:p@h2:8443x/d2', true]);
+
+  const named = form('clickhouse', 'https://u:p@h/sales%20west%23');
+  assert.equal(named.el.dbName.value, 'sales west#');
+  assert.equal(named.write('dbUser', 'u2'), 'https://u2:p@h/sales%20west%23');
+});
+
 test('the types without the box write what they always wrote, and show nothing new', () => {
   const ALWAYS = [
     ['postgres', 'postgresql://u:p%40@h:5432/d?sslmode=require', 'postgresql://u2:p%40@h:5432/d'],
