@@ -54,8 +54,9 @@ function isStateFile(value: unknown): value is StateFile {
   return isRecord(value) && value.v === 1 && typeof value.name === 'string' && isRecord(value.values);
 }
 
-export function nodeStateFs(): StateFs {
-  return { stampOf, read: (file) => fs.readFileSync(file, 'utf8'), write: replaceFlushed, list: stateFilesIn };
+/** Without `flush` a write is quicker, and may be lost when the computer loses its power. */
+export function nodeStateFs(flush = true): StateFs {
+  return { stampOf, read: (file) => fs.readFileSync(file, 'utf8'), write: (file, text) => replace(file, text, flush), list: stateFilesIn };
 }
 
 /** 64-bit numbers: the inode of a Windows file does not fit a double, and a time in whole milliseconds misses a second write. */
@@ -64,11 +65,11 @@ function stampOf(file: string): string | undefined {
   return stat === undefined ? undefined : `${stat.ino}.${stat.size}.${stat.mtimeNs}.${stat.ctimeNs}`;
 }
 
-async function replaceFlushed(file: string, text: string): Promise<void> {
+async function replace(file: string, text: string, flush: boolean): Promise<void> {
   await fs.promises.mkdir(nodePath.dirname(file), { recursive: true });
   const draft = `${file}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
   try {
-    await fs.promises.writeFile(draft, text, { flag: 'wx', mode: 0o600, flush: true });
+    await fs.promises.writeFile(draft, text, { flag: 'wx', mode: 0o600, flush });
     await renameWhenFree(draft, file);
   } catch (error) {
     await fs.promises.rm(draft, { force: true }).catch(() => undefined);

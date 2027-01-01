@@ -1,3 +1,4 @@
+import { SecretNotYet } from './freshSecrets';
 import type { StorageManager } from './storageManager';
 import { MergeResult, ProfileSnapshot, mergeProfiles } from './syncMerge';
 import { ProtectionConflict, keepProtectionLosers } from './syncProtection';
@@ -8,8 +9,8 @@ import { ProtectionConflict, keepProtectionLosers } from './syncProtection';
  * <p>The apply writes the whole tree and every value, so a result computed from an older state undoes whatever was saved
  * meanwhile. So the change token is read before the snapshot and again under the storage's lease, and only an account
  * that did not move is replaced, in the same turn of the lease. This holds because every write of an account takes the lease
- * and moves the token after its last change, before it lets go. A window learns of another window's write by an event, so one
- * that is still on its way is not seen here.</p>
+ * and moves the token after its last change, before it lets go. A value that another window stored and this one has not heard of
+ * is not read as the old one: the read waits for it (`freshSecrets.ts`).</p>
  *
  * <p>The snapshot and the merge stay outside: they read up to ten keychain values per entry, and every window would wait.</p>
  *
@@ -23,8 +24,8 @@ export type Settled =
   | { readonly kind: 'unreadable' }
   /** The account is not listed any more: there is nothing to sync. */
   | { readonly kind: 'removed' }
-  /** The account moved on every attempt. Nothing was applied and nothing may be pushed. */
-  | { readonly kind: 'busy' };
+  /** The account moved on every attempt, or (`why`) another window is still storing a value of it. Nothing was applied and nothing may be pushed. */
+  | { readonly kind: 'busy'; readonly why?: string };
 
 type CycleStore = Pick<StorageManager, 'applySnapshot' | 'changeToken' | 'getAccounts' | 'getHistory' | 'getSnapshot' | 'metadataFault' | 'recordRevision' | 'writes'>;
 
@@ -35,12 +36,20 @@ const PAUSE_MS = 200;
 export async function settleAccount(storage: CycleStore, accountId: string, remote: ProfileSnapshot): Promise<Settled> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 0 : PAUSE_MS));
-    const settled = await settleOnce(storage, accountId, remote);
+    const settled = await settleOnce(storage, accountId, remote).catch(leftForLater);
     if (settled !== undefined) {
       return settled;
     }
   }
   return { kind: 'busy' };
+}
+
+/** A value that is still on its way is news for the next cycle; one whose writer is gone is told like any failure. */
+function leftForLater(error: unknown): Settled {
+  if (error instanceof SecretNotYet && !error.writerGone) {
+    return { kind: 'busy', why: error.message };
+  }
+  throw error;
 }
 
 /** One attempt; `undefined` when the account moved under it. */

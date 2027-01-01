@@ -225,7 +225,7 @@ export async function activate(real: vscode.ExtensionContext): Promise<void> {
 
   // VS Code ships no built-in "google" auth provider — register our own so
   // getSession('google', …) opens the browser instead of timing out.
-  const googleAuth = new GoogleAuthProvider(context.secrets);
+  const googleAuth = new GoogleAuthProvider(context.secrets, storage.writes);
   context.subscriptions.push(googleAuth);
 
   const treeView = vscode.window.createTreeView(VIEW_ID, {

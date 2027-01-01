@@ -143,6 +143,12 @@ async function saves(editor) {
   assert.deepEqual([(await A('names')).value, (await B('names')).value], [both, both], 'a save was undone by another window');
   say('a save in one window outlives a write of another');
 
+  for (const [from, to] of [[A, B], [B, A], [A, B]]) {
+    const { value } = await from('newPassword');
+    assert.equal((await to('password')).value, value, 'a window took an old password for the new one'); // at once, too
+  }
+  say('a password changed in one window is never read as the old one in another');
+
   await restart(editor, A);
   assert.deepEqual((await (await open(editor, 'A'))('names')).value, both, 'a save did not outlive a restart');
   await restart(editor, await open(editor, 'B'));

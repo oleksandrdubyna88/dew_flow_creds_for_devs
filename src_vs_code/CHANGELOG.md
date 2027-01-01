@@ -20,7 +20,9 @@ and sees the work of another window at once.
   copy after a reinstall; you are asked again.
 - When a file cannot be read, its last copy is used and a message says that the latest changes may be missing.
 - Two windows that edit at the same moment no longer give their edits the same version number.
-- Not in this version yet: a password changed in one window can still be read as the old one in another for about half a second.
+- A password, a key or any other secret changed in one window is never taken for the old one in another: for the moment until VS Code has
+  told the other window (usually a fifth of a second) the reading waits. Until now a sync in that moment could send the old password as the
+  newest. When the new value does not come within ten seconds, the old one is neither shown nor synced, and a message says so.
 
 ### Added — the SSH agents of every VS Code window, in one section of the tree (#468)
 

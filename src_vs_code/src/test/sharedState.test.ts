@@ -3,13 +3,17 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { after, test } from 'node:test';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
+import { SecretNotYet } from '../freshSecrets';
 import { PinStore, pinSenderKey, pinnedKey } from '../senderPinning';
 import type { WindowStorage } from '../sharedStateWiring';
+import { stored } from '../storedSecret';
+import { settleAccount } from '../syncSettle';
 import { stateFilePath } from '../stateFile';
 import type { StorageManager } from '../storageManager';
 import type { StoredAccount, TreeNode } from '../types';
 import { LateGlobalState, LateWindow } from './lateGlobalState';
-import { sharedSecrets, storageManagerOver } from './twoWindowsWorld';
+import { LateKeychain, LateSecrets } from './lateKeychain';
+import { storageManagerOver } from './twoWindowsWorld';
 import { loadWithVscode } from './vscodeStub';
 
 /**
@@ -28,6 +32,7 @@ interface Window {
   readonly storage: StorageManager;
   readonly state: PinStore & { get<T>(key: string): T | undefined; update(key: string, value: unknown): PromiseLike<void> };
   readonly late: LateWindow;
+  readonly keychain: LateSecrets;
   /** The window closes; what an older window wrote is taken over and the copy is made, when one of them is due. */
   close(): Promise<void>;
 }
@@ -37,10 +42,11 @@ class Computer {
   readonly told: string[] = [];
   readonly folder = ownedDir(scope, 'shared-state');
   private readonly globalState = new LateGlobalState();
-  private readonly secrets = sharedSecrets().api;
+  private readonly keychain = new LateKeychain();
 
   async open(): Promise<Window> {
     const late = this.globalState.open();
+    const keychain = this.keychain.open();
     const say = (text: string): Promise<undefined> => Promise.resolve(void this.told.push(text));
     const { openStorage, closeStorage } = loadWithVscode<typeof import('../sharedStateWiring')>('../sharedStateWiring', {
       EventEmitter: class {
@@ -50,16 +56,17 @@ class Computer {
       window: { showInformationMessage: say, showWarningMessage: say, setStatusBarMessage: () => ({ dispose: (): void => undefined }) },
       workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
     });
-    const { storage, context }: WindowStorage = await openStorage({ globalState: late, secrets: this.secrets, globalStorageUri: { fsPath: this.folder } } as never);
-    return { storage, state: context.globalState, late, close: closeStorage };
+    const { storage, context }: WindowStorage = await openStorage({ globalState: late, secrets: keychain, globalStorageUri: { fsPath: this.folder } } as never);
+    return { storage, state: context.globalState, late, keychain, close: closeStorage };
   }
 
   /** A window of a version from before the files. */
   async openOlder(): Promise<Window> {
     const late = this.globalState.open();
-    const storage = storageManagerOver<StorageManager>(late, this.secrets, this.folder);
+    const keychain = this.keychain.open();
+    const storage = storageManagerOver<StorageManager>(late, keychain, this.folder);
     await storage.init();
-    return { storage, state: late, late, close: () => Promise.resolve() };
+    return { storage, state: late, late, keychain, close: () => Promise.resolve() };
   }
 
   /** What VS Code does at an uninstall: the folder goes, `globalState` stays. */
@@ -142,6 +149,26 @@ test('after a reinstall and after a downgrade every save is there, a deleted ent
   assert.deepEqual(names(again), ['by b', 'kept']);
   assert.equal(again.state.get(TRUSTED), undefined, 'the person is asked again');
   await again.close();
+});
+
+test('a sync in a window that has not heard of a new password takes that one, and pushes nothing when it does not come', async () => {
+  const computer = new Computer();
+  const a = await signedIn(await computer.open(), 'mail');
+  await a.storage.setPassword(ACCOUNT.accountId, 'mail', stored('old'));
+  const remote = await a.storage.getSnapshot(ACCOUNT.accountId);
+  const b = await computer.open();
+
+  await later();
+  await a.storage.setPassword(ACCOUNT.accountId, 'mail', stored('new'));
+  await rename(a, 'mail', 'mail 2');
+  setTimeout(() => b.keychain.hear(), 50);
+  const settled = await settleAccount(b.storage, ACCOUNT.accountId, remote);
+  assert.equal(settled.kind, 'settled');
+  assert.deepEqual(settled.kind === 'settled' && [settled.merged.passwords, settled.remoteChanged], [{ mail: 'new' }, true]);
+
+  const without = (writerGone: boolean): StorageManager => Object.create(b.storage, { getSnapshot: { value: () => Promise.reject(new SecretNotYet('"mail"', writerGone)) } }) as StorageManager;
+  assert.equal((await settleAccount(without(false), ACCOUNT.accountId, remote)).kind, 'busy');
+  await assert.rejects(settleAccount(without(true), ACCOUNT.accountId, remote), /Reload this window/);
 });
 
 test('beside an older window: its saves are taken over, and the old state it puts back changes nothing', async () => {

@@ -29,6 +29,17 @@ export interface LeaseDeps {
 
 const POLL_MS = 250;
 
+/**
+ * Thrown by work that cannot go on before something arrives from another window (#582). The queue lets the lease go, waits for `ready`
+ * outside it, and runs the work again from its start: nobody waits while holding the lease.
+ */
+export class RunAgain extends Error {
+  constructor(readonly ready: () => Promise<void>) {
+    super('Another window is still storing a value. Try again in a moment.');
+    this.name = 'RunAgain';
+  }
+}
+
 export class LeasedQueue {
   private readonly inner = new SerialQueue();
 
@@ -74,7 +85,20 @@ export class LeasedQueue {
     if (level?.open === true) {
       return level.queue.run(() => this.enter(work));
     }
-    return (await this.inner.run(() => this.enter(() => this.holding(work, true)))) as T;
+    return this.untilReady(() => this.inner.run(() => this.enter(() => this.holding(work, true)))) as Promise<T>;
+  }
+
+  private async untilReady<T>(turn: () => Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        return await turn();
+      } catch (error) {
+        if (!(error instanceof RunAgain)) {
+          throw error;
+        }
+        await error.ready();
+      }
+    }
   }
 
   /** Whether the caller runs inside a turn of this lease: what it reads may be what it writes back. */
@@ -115,10 +139,12 @@ export class LeasedQueue {
    * done nothing is the failure the reproduction already named.</p>
    */
   runOrSkip<T>(work: () => Promise<T>, skipped: () => T): Promise<T> {
-    return this.inner.run(async () => {
-      const done = await this.holding(work, false);
-      return done === UNHELD ? skipped() : (done as T);
-    });
+    return this.untilReady(() =>
+      this.inner.run(async () => {
+        const done = await this.holding(work, false);
+        return done === UNHELD ? skipped() : (done as T);
+      }),
+    );
   }
 
   /** Take the lock (or not), keep it alive while the work runs, and let it go on every path out. */

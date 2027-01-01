@@ -67,7 +67,11 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
 
   private readonly registration: vscode.Disposable;
 
-  constructor(private readonly secrets: vscode.SecretStorage) {
+  constructor(
+    private readonly secrets: vscode.SecretStorage,
+    /** The lease every window of the profile writes under: the sessions are one list, read, changed and stored in one turn of it (#582). */
+    private readonly writes: { run<T>(work: () => Promise<T>): Promise<T> } = { run: (work) => work() },
+  ) {
     this.registration = vscode.authentication.registerAuthenticationProvider(
       PROVIDER_ID,
       'Google',
@@ -124,27 +128,15 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
 
     // One session per (account, scope-set): replace instead of accumulating.
     const wanted = normalizeScopes(scopes);
-    const existing = await this.readSessions();
-    const removed = existing.filter(
-      (s) => s.account.id === session.account.id && normalizeScopes(s.scopes) === wanted,
-    );
-    const next = [
-      ...existing.filter((s) => !removed.some((r) => r.id === s.id)),
-      session,
-    ];
-    await this.writeSessions(next);
+    const isReplaced = (s: StoredSession): boolean => s.account.id === session.account.id && normalizeScopes(s.scopes) === wanted;
+    const existing = await this.changeSessions((now) => [...now.filter((s) => !isReplaced(s)), session]);
+    const removed = existing.filter(isReplaced);
     this.emitter.fire({ added: [session], removed, changed: [] });
     return session;
   }
 
   async removeSession(sessionId: string): Promise<void> {
-    const sessions = await this.readSessions();
-    const removed = sessions.filter((s) => s.id === sessionId);
-    if (removed.length === 0) {
-      return;
-    }
-    await this.writeSessions(sessions.filter((s) => s.id !== sessionId));
-    this.emitter.fire({ added: [], removed, changed: [] });
+    await this.dropSessions((s) => s.id === sessionId);
   }
 
   /**
@@ -177,17 +169,18 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     }
     try {
       const refreshed = await refreshIdToken(clientId, clientSecret, session.refreshToken);
-      const next = sessions.map((s) =>
-        s.id === session.id
-          ? {
-              ...s,
-              idToken: refreshed.idToken,
-              accessToken: refreshed.accessToken ?? s.accessToken,
-              idTokenExpiresAt: Date.now() + 55 * 60_000,
-            }
-          : s,
+      await this.changeSessions((now) =>
+        now.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                idToken: refreshed.idToken,
+                accessToken: refreshed.accessToken ?? s.accessToken,
+                idTokenExpiresAt: Date.now() + 55 * 60_000,
+              }
+            : s,
+        ),
       );
-      await this.writeSessions(next);
       return refreshed.idToken;
     } catch {
       return undefined;
@@ -196,13 +189,14 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
 
   /** Sign out one Google account: drop every session it owns. */
   async removeSessionsForAccount(accountId: string): Promise<void> {
-    const sessions = await this.readSessions();
-    const removed = sessions.filter((s) => s.account.id === accountId);
-    if (removed.length === 0) {
-      return;
+    await this.dropSessions((s) => s.account.id === accountId);
+  }
+
+  private async dropSessions(isDropped: (session: StoredSession) => boolean): Promise<void> {
+    const removed = (await this.changeSessions((now) => now.filter((s) => !isDropped(s)))).filter(isDropped);
+    if (removed.length > 0) {
+      this.emitter.fire({ added: [], removed, changed: [] });
     }
-    await this.writeSessions(sessions.filter((s) => s.account.id !== accountId));
-    this.emitter.fire({ added: [], removed, changed: [] });
   }
 
   /** Forget the stored client secret and all Google sessions. */
@@ -279,8 +273,14 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     }
   }
 
-  private writeSessions(sessions: StoredSession[]): Thenable<void> {
-    return this.secrets.store(SESSIONS_KEY, JSON.stringify(sessions));
+  /** Answers the sessions as they were. Nothing is stored when `of` drops none and adds none. */
+  private changeSessions(of: (now: StoredSession[]) => StoredSession[]): Promise<StoredSession[]> {
+    return this.writes.run(async () => {
+      const now = await this.readSessions();
+      const next = of(now);
+      await (next.length === now.length && next.every((s, i) => s === now[i]) ? undefined : this.secrets.store(SESSIONS_KEY, JSON.stringify(next)));
+      return now;
+    });
   }
 }
 
