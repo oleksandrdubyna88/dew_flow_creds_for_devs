@@ -1,4 +1,6 @@
 import * as crypto from 'node:crypto';
+import { clientNameOf } from './bridgedDbSentences';
+import { DB_ENGINES, sendsPasswordAsIs } from './dbEngine';
 import { pageChromeCss } from './pageChrome';
 import { zoomControlHtml, zoomScript } from './zoomControl';
 
@@ -14,6 +16,11 @@ export interface PlainRow {
   readonly id: string;
   readonly text: string;
 }
+
+/** The databases that are sent the password as it is, by name. */
+const SENT_AS_IS = DB_ENGINES.filter(sendsPasswordAsIs).map(clientNameOf);
+
+const listed = (names: readonly string[], last: 'and' | 'or'): string => `${names.slice(0, -1).join(', ')} ${last} ${names.at(-1)}`;
 
 /**
  * The page never decides what the box shows: a click is a request, and the host answers with the value that is really stored. The box takes no
@@ -74,16 +81,16 @@ export function renderSettingsHtml(state: SettingsPageState): string {
     <label for="acceptSelfSigned">Accept Self Signed Database Certificates</label>
   </div>
   <p class="hint">On: an agent on a server can query a database that has a self-signed certificate, one of a private CA or one for another name,
-    and a PostgreSQL, MySQL, MariaDB, MongoDB or Redis with no TLS. It applies to all your database entries, but an entry that itself asks for a checked
+    and a ${listed(['PostgreSQL', 'MySQL', 'MariaDB', 'MongoDB', ...SENT_AS_IS], 'or')} with no TLS. It applies to all your database entries, but an entry that itself asks for a checked
     certificate still needs one. A certificate of a public CA for the right name is accepted without it.</p>
   <p class="hint">The first certificate of a database is remembered. If the database shows another one later, or no TLS, the query is refused.</p>
   <p class="hint"><strong>The risk:</strong> the first certificate is taken without a question. Somebody who controls the database's address at that
     moment, an agent on the server included, can show their own and get the password. With no TLS, somebody in the database's place can use the login of a query to work there as the
     user of the entry.</p>
-  <h3>Redis passwords sent without TLS</h3>
+  <h3>Passwords sent without TLS</h3>
   <div id="plainPasswords"></div>
   <p class="hint" id="noPlain">None.</p>
-  <p class="hint">Redis is sent its password as it is. When a query would send one without TLS, or to a server whose first certificate no public CA vouches for, it is refused and a message asks you. The databases you allowed
+  <p class="hint">${listed(SENT_AS_IS, 'and')} are sent the password as it is. When a query would send one without TLS, or to a server whose first certificate no public CA vouches for, it is refused and a message asks you. The databases you allowed
     without TLS are listed here, each as seen from one server. A permission also holds for
     a later password of that entry. Clear a box to take it back.</p>
 </fieldset>

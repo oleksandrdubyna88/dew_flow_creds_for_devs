@@ -1,4 +1,5 @@
-import { dbEngineOf } from './dbEngine';
+import { clientNameOf } from './bridgedDbSentences';
+import { dbEngineOf, sendsPasswordAsIs } from './dbEngine';
 import * as fs from 'node:fs';
 import {
   EXPORT_REFUSED,
@@ -657,8 +658,8 @@ export function dbQueryAction(
       if (ctx.bridge !== undefined) {
         return runBridgedDbQuery({ ...deps, dbClient }, ctx, entity, dbType, body);
       }
-      if (dbType === 'redis') {
-        return fail('not_supported', 'A Redis can be queried only through a Remote Bridge, from an agent on a server.');
+      if (sendsPasswordAsIs(dbType)) {
+        return fail('not_supported', `${clientNameOf(dbType)} can be queried only through a Remote Bridge, from an agent on a server.`);
       }
       // Rule R2 of the entry-PIN plan: nothing automatic gets a sealed value, and the refusal is SAID (`storedConnectionOf`).
       const connection = await storedConnectionOf(deps, ctx, entity);

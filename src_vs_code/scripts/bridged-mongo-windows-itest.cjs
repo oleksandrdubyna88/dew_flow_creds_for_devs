@@ -1,7 +1,7 @@
-// A bridged query of MongoDB and of Redis on Windows (issue #519, step 2): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
-// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`); a leg that was not measured is a FAIL.
+// A bridged query of MongoDB, of Redis and of ClickHouse on Windows (issue #519, steps 2 and 3): the product's own `runBridgedDbQuery` from `out/` in a Windows process, Windows' own `ssh.exe -W`, and real servers inside WSL
+// (`lib/mongoInWsl.sh`). The legs are the ones of the road rig on Linux (`lib/dbRoadMongo.cjs`, `lib/dbRoadRedis.cjs`, `lib/dbRoadClickhouse.cjs`); a leg that was not measured is a FAIL.
 //
-//   npm run compile && node scripts/bridged-mongo-windows-itest.cjs        (Windows with WSL 2; in the default distribution OpenSSH's server, openssl, node, redis-server, and the mongod that BRIDGED_MONGOD names)
+//   npm run compile && node scripts/bridged-mongo-windows-itest.cjs        (Windows with WSL 2; in the default distribution OpenSSH's server, openssl, node, redis-server, the mongod that BRIDGED_MONGOD names and the clickhouse that BRIDGED_CLICKHOUSE names)
 const path = require('node:path');
 const fs = require('node:fs');
 const readline = require('node:readline');
@@ -12,20 +12,22 @@ const { openWindow } = require('./lib/dbRoadProduct.cjs');
 const { kitOf, ledgerOf, freePort } = require('./lib/dbRoadKit.cjs');
 const { newWord } = require('./lib/dbRoadServers.cjs');
 const { finished, until } = require('./lib/dbRoadTool.cjs');
-const LEGS = ['Mongo', 'Redis'].flatMap((type) => require(`./lib/dbRoad${type}.cjs`).LEGS);
+const clickhouse = require('./lib/dbRoadClickhouse.cjs');
+const LEGS = [...['Mongo', 'Redis'].flatMap((type) => require(`./lib/dbRoad${type}.cjs`).LEGS), ...clickhouse.LEGS];
 
 /** Why this computer does not run it, or `undefined`. In CI a missing piece is a failure. */
 function whyNotHere() {
   if (process.platform !== 'win32') {
     return `it needs Windows, and this is ${process.platform}`;
   }
-  return process.env.BRIDGED_MONGOD === undefined ? 'BRIDGED_MONGOD names no mongod inside WSL' : undefined;
+  const missing = ['BRIDGED_MONGOD', 'BRIDGED_CLICKHOUSE'].filter((name) => process.env[name] === undefined);
+  return missing.length === 0 ? undefined : `${missing.join(' and ')}: no server inside WSL is named`;
 }
 
-/** The servers inside WSL: `{ hostPin, log(name) }`. The scope ends them. */
+/** The servers inside WSL: `{ hostPin, log(name), tables(name) }`. The scope ends them. */
 async function startInWsl(scope, { word, publicKey, ports }) {
   // WSL starts in the same folder, so the scripts go by their names.
-  const child = spawn('wsl.exe', ['-u', 'root', '-e', 'bash', 'mongoInWsl.sh', process.env.BRIDGED_MONGOD, 'mongoSetup.cjs', ...ports.map(String)], { cwd: path.join(__dirname, 'lib'), windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); // NOSONAR: the rig's own tool
+  const child = spawn('wsl.exe', ['-u', 'root', '-e', 'bash', 'mongoInWsl.sh', process.env.BRIDGED_MONGOD, 'mongoSetup.cjs', process.env.BRIDGED_CLICKHOUSE, ...ports.map(String)], { cwd: path.join(__dirname, 'lib'), windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); // NOSONAR: the rig's own tool
   const over = new Promise((resolve) => {
     child.once('close', resolve);
     child.once('error', resolve);
@@ -44,17 +46,17 @@ async function startInWsl(scope, { word, publicKey, ports }) {
   }
   const hostPin = lines.find((line) => line.startsWith('HOSTKEY ')).slice('HOSTKEY '.length);
   let turn = Promise.resolve();
-  const read = async (name) => {
+  const read = async (order) => {
     lines.length = 0;
-    child.stdin.write(`log ${name}\n`);
-    await until(() => lines.includes('END'), 20_000, 50);
+    child.stdin.write(`${order}\n`);
+    await until(() => lines.at(-1) === 'END', 20_000, 50);
     return lines.join('\n');
   };
-  const log = (name) => {
-    turn = turn.then(() => read(name));
+  const inTurn = (order) => {
+    turn = turn.then(() => read(order));
     return turn;
   };
-  return { hostPin, log };
+  return { hostPin, log: (name) => inTurn(`log ${name}`), tables: (name) => inTurn(`tables ${name}`) };
 }
 
 async function measured(scope) {
@@ -65,7 +67,7 @@ async function measured(scope) {
     throw new Error(`rig: the key was not made: ${made.err}`);
   }
   const ports = [];
-  while (ports.length < 5) {
+  while (ports.length < 8) {
     ports.push(await freePort());
   }
   const word = newWord();
@@ -73,14 +75,16 @@ async function measured(scope) {
   const storageDir = path.join(dir, 'storage dir');
   fs.mkdirSync(storageDir);
   const window = await openWindow({ storageDir, ports: { road: ports[0], closed: ports[0] }, user: 'root', keyText: fs.readFileSync(keyFile, 'utf8'), hostPin: wsl.hostPin });
-  const rig = { scope, word, containers: { mo: 'mo', 'mo-plain': 'mo-plain' }, tool: { logs: wsl.log } };
-  const kit = Object.assign(kitOf({ rig, window, at: {} }), {
+  const rig = { scope, word, containers: { mo: 'mo', 'mo-plain': 'mo-plain', ch: 'ch', 'ch-plain': 'ch-plain' }, tool: { logs: wsl.log } };
+  const kit = Object.assign(kitOf({ rig, window, at: { storageDir } }), {
     mongo: { mo: { host: '127.0.0.1', port: ports[1] }, 'mo-plain': { host: '127.0.0.1', port: ports[2] } },
     redis: { re: { host: '127.0.0.1', port: ports[3] }, 're-plain': { host: '127.0.0.1', port: ports[4] } }, redisLog: wsl.log,
+    clickhouse: { ch: { host: '127.0.0.1', port: ports[5] }, 'ch-plain': { host: '127.0.0.1', port: ports[6] } }, clickhouseTables: wsl.tables, reach: ({ port }) => port,
   });
   const { leg, results } = ledgerOf(word);
   console.log(`rig: everything is up ${Math.round(process.uptime())} s after the start`);
   await Promise.all(LEGS.map(({ id, run }) => leg(id, () => run(kit))));
+  await leg(clickhouse.KEPT.id, () => clickhouse.KEPT.run(kit));
   await leg('password-kept', async () => {
     const said = JSON.stringify([kit.calls, window.journal]);
     if (kit.calls.length === 0 || said.includes(word.slice(-18))) {
@@ -99,7 +103,7 @@ if (require.main === module) {
     if (why === undefined) {
       return measured(scope);
     }
-    console.log(`SKIP: MongoDB and Redis through a bridge on Windows: ${why}`);
+    console.log(`SKIP: MongoDB, Redis and ClickHouse through a bridge on Windows: ${why}`);
     return process.env.CI === 'true' ? 1 : 0;
   });
 }

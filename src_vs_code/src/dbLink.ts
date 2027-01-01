@@ -29,6 +29,12 @@ export function insist(holds: boolean, reason: DbLinkFailure = 'not-the-protocol
   }
 }
 
+function unlessClosed(error: unknown): void {
+  if (!(error instanceof DbLinkError) || error.reason !== 'closed') {
+    throw error;
+  }
+}
+
 const LINE_END = Buffer.from('\r\n');
 const nothing = (): void => undefined;
 
@@ -54,6 +60,11 @@ export class DbLink {
     this.stream.write(bytes);
   }
 
+  /** Nothing came that was not asked for yet. */
+  isEmpty(): boolean {
+    return this.held + this.stream.readableLength === 0;
+  }
+
   /** Exactly `count` bytes; rejects when the connection ends before them. */
   async take(count: number): Promise<Buffer> {
     while (this.held < count) {
@@ -72,6 +83,16 @@ export class DbLink {
       insist(this.held < limit + LINE_END.length);
       await this.more();
     }
+  }
+
+  /** Everything up to the end of the connection; rejects when that is more than `limit` bytes. */
+  async takeRest(limit: number): Promise<Buffer> {
+    while (!this.over || this.stream.readableLength > 0) {
+      insist(this.held <= limit, 'too-large');
+      await this.more().catch(unlessClosed);
+    }
+    insist(this.held <= limit, 'too-large');
+    return this.cut(this.held, 0);
   }
 
   private joined(): Buffer {

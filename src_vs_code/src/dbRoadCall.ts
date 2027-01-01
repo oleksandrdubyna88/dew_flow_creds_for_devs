@@ -1,3 +1,4 @@
+import { sendsPasswordAsIs } from './dbEngine';
 import { type ErrorCode, errorBody, statusForErrorCode } from './brokerProtocol';
 import type { BridgeContext } from './bridgeContext';
 import { bridgedDbAddress, hostPort } from './bridgedDbAddress';
@@ -26,7 +27,7 @@ import type { UseActionContext, UseActionResult } from './useActions';
 export interface DbRoad {
   readonly openTunnel: OpenTunnel;
   readonly person: DbRoadPerson;
-  readonly certs: Pick<DbCertStore, 'remembered' | 'remember' | 'trust'>;
+  readonly certs: Pick<DbCertStore, 'remembered' | 'trustedByPerson' | 'remember' | 'trust'>;
   readonly plain: Pick<DbPlainStore, 'allowed' | 'allow'>;
 }
 
@@ -94,7 +95,7 @@ export function callOf<D extends RoadCallDeps, A extends RoadAsked>(deps: D, ctx
     throw refuse(deps, ctx, DR9, 'internal');
   }
   const key = { accountId: ctx.accountId, entityId: ctx.entityId, serverAccountId: bridge.accountId, serverEntityId: bridge.serverEntityId, address };
-  const call = { deps, ctx, asked, bridge, server, connection, key, place: { entry: ctx.entityName, address, server: bridge.serverName } };
+  const call = { deps, ctx, asked, bridge, server, connection, key, place: { dbType: asked.dbType, entry: ctx.entityName, address, server: bridge.serverName } };
   refuseElsewhere(call);
   return call;
 }
@@ -117,12 +118,12 @@ function rememberedOf({ deps, ctx, key }: RoadCall): string | undefined {
   }
 }
 
-function tellHowToAllow({ deps, ctx, bridge, key }: RoadCall, why: DbTlsRefusal): void {
+function tellHowToAllow({ deps, ctx, bridge, key, asked: { dbType } }: RoadCall, why: DbTlsRefusal): void {
   const { person, plain } = deps.road;
   if (why === 'not-accepted-by-setting') {
     person.settingWouldHelp(ctx.entityName);
   } else if (why === 'password-in-plain') {
-    const place = { key, entryName: ctx.entityName, serverName: bridge.serverName };
+    const place = { dbType, key, entryName: ctx.entityName, serverName: bridge.serverName };
     person.passwordInPlain({ ...place, allow: () => plain.allow(place.key) });
   }
 }
@@ -133,7 +134,7 @@ function tellPerson(call: RoadCall, verdict: Extract<DbTlsVerdict, { ok: false }
   const { shown } = verdict;
   if (shown !== undefined) {
     deps.road.person.certificateChanged({
-      key, entryName: ctx.entityName, serverName: bridge.serverName, remembered: remembered ?? '', shown, trust: () => deps.road.certs.trust(key, shown),
+      dbType: call.asked.dbType, key, entryName: ctx.entityName, serverName: bridge.serverName, remembered: (verdict.why === 'changed' && remembered) || '', shown, trust: () => deps.road.certs.trust(key, shown),
     });
   }
 }
@@ -143,12 +144,11 @@ function notAccepted(call: RoadCall, verdict: Extract<DbTlsVerdict, { ok: false 
   return refuseCall(call, roadRefusal(verdict.why, call.place));
 }
 
-/** Redis has no login that hides the password. */
-function permissionOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'withoutTls'> {
-  if (asked.dbType !== 'redis' || connection.password === '') {
+function permissionOf({ deps, asked, connection, key }: RoadCall): Pick<DbTlsInput, 'withoutTls' | 'trustedByPerson'> {
+  if (!sendsPasswordAsIs(asked.dbType) || connection.password === '') {
     return {};
   }
-  return { withoutTls: deps.road.plain.allowed(key) ? 'allowed' : 'asks' };
+  return { withoutTls: deps.road.plain.allowed(key) ? 'allowed' : 'asks', trustedByPerson: deps.road.certs.trustedByPerson(key) };
 }
 
 /** What the rule is asked about this server. */

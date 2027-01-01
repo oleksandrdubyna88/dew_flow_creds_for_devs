@@ -168,8 +168,14 @@ async function leftovers(kit, leg) {
 }
 const LEFTOVER_LEGS = ['leftovers-cancel', 'leftovers-window-closed', 'leftovers-timeout', 'leftovers-killed', 'isolation'];
 
-/** 8. The arguments of every process, read over and over while the legs run. `stop` answers what they held, and what else was kept: the journal and the answers. */
-function watchArguments(kit) {
+/** The start of a client, by its arguments. */
+const CLIENT_START = { pattern: /--env-file/, words: "a client's start" };
+
+/**
+ * 8. The arguments of every process, read over and over while the legs run. `stop` answers what they held, and what else was kept: the journal and the answers. `road` is the process that
+ * must be among them, or nothing was measured.
+ */
+function watchArguments(kit, road = CLIENT_START) {
   const seen = new Set();
   const controlWord = `control-${crypto.randomBytes(8).toString('hex')}`;
   // It lives until its input ends, with this process at the latest: a slow list of processes must still find it.
@@ -195,15 +201,15 @@ function watchArguments(kit) {
     need(problem === undefined, problem);
     const lines = [...seen];
     need(lines.some((line) => line.includes(controlWord)), 'no control: a word in the arguments of a process was not seen');
-    const clients = lines.filter((line) => /--env-file/.test(line)).length;
-    need(clients > 0, 'not measured: no start of a client was seen among the arguments');
+    const ofRoad = lines.filter((line) => road.pattern.test(line)).length;
+    need(ofRoad > 0, `not measured: ${road.words} was not seen among the arguments`);
     const secret = kit.secret('road');
     const inArguments = lines.filter((line) => holdsWord(line, secret));
     need(inArguments.length === 0, `the password is in the arguments of ${inArguments.length} process(es): ${[...new Set(inArguments.map((line) => line.split(' ')[0]))].join(', ')}`);
     const kept = [...kit.window.journal, ...kit.calls.map((call) => JSON.stringify([call.notes, call.body, call.threw]))];
     const inJournal = kept.filter((line) => holdsWord(line, secret));
     need(kept.length > 0 && inJournal.length === 0, `the password is in ${inJournal.length} line(s) of the journal and the answers`);
-    return `in none of ${lines.length} argument lists (${looks} looks, ${clients} of them a client's start) and in none of ${kept.length} journal lines and answers`;
+    return `in none of ${lines.length} argument lists (${looks} looks, ${ofRoad} of them ${road.words}) and in none of ${kept.length} journal lines and answers`;
   };
 }
 

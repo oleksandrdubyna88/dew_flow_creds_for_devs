@@ -7,7 +7,7 @@
  */
 
 import { dbEngineOf } from './dbEngine';
-import { DB_DEFAULT_PORTS, parseDbConnectionString } from './dbConnString';
+import { defaultDbPort, parseDbConnectionString } from './dbConnString';
 import { sshLineFor } from './sshCommand';
 import { CopiedLine, commandBlockOf } from './entityCommandRows';
 import { resolveScriptEnv } from './scriptRender';
@@ -64,7 +64,7 @@ export function formatEntityBlock(
       lines.push(`Connection string: ${dbConnection}`);
       const p = parseDbConnectionString(dbConnection);
       const port =
-        p.port ?? (engine !== undefined ? DB_DEFAULT_PORTS[engine] : undefined);
+        p.port ?? (engine !== undefined ? defaultDbPort(engine, dbConnection) : undefined);
       if (p.host) {
         lines.push(`Host: ${p.host}`);
       }
