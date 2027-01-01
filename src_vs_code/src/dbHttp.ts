@@ -17,7 +17,7 @@ export interface HttpRequest {
 
 export interface HttpAnswer {
   readonly status: number;
-  /** By the name in small letters. */
+  /** By the name in small letters; the values of a name that came more than once, with a comma between them. */
   readonly headers: ReadonlyMap<string, string>;
   readonly body: Buffer;
   /** The server ends the connection after this answer. */
@@ -49,10 +49,12 @@ function headerIn(line: string): readonly [string, string] {
 
 async function headersFrom(link: DbLink): Promise<Headers> {
   const headers = new Map<string, string>();
+  let left = MAX_HEADERS;
   for (let line = await text(link); line !== ''; line = await text(link)) {
     const [name, value] = headerIn(line);
-    insist(headers.size < MAX_HEADERS && !isDoubled(headers, name));
-    headers.set(name, value);
+    left -= 1;
+    insist(left >= 0 && !isDoubled(headers, name));
+    headers.set(name, headers.has(name) ? `${headers.get(name)}, ${value}` : value);
   }
   return headers;
 }
