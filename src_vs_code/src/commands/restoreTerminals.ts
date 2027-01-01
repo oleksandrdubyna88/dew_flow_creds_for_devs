@@ -208,7 +208,8 @@ class Restore {
     const oldTabs = oldTabsOf(asked);
     const records = asked.map(({ record }) => record);
     records.forEach((record) => this.offered.add(keyOf(record)));
-    const choice = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...buttonsOf(asked));
+    const pressed = await vscode.window.showInformationMessage(restoreNotice(asked.map((one) => one.verdict.row), refused.map((one) => one.verdict.row)), ...buttonsOf(asked));
+    const choice = await knowingly(pressed, asked);
     if (choice !== undefined) {
       await this.inTurn(() => this.runThese(records, oldTabs, choice === ALWAYS_RUN_THESE).finally(() => this.release(records)));
     } else {
@@ -242,6 +243,16 @@ const idsIn = (account: string, entries: Iterable<EntryOf>): readonly string[] =
 const isOwn = ({ verdict }: Runnable): boolean => verdict.row.remote === undefined;
 
 const buttonsOf = (asked: readonly Runnable[]): readonly string[] => [...(asked.length > 0 ? [RUN_THESE] : []), ...(asked.some(isOwn) ? [ALWAYS_RUN_THESE] : [])];
+
+/** The notice names only the first ones, and what runs by itself from now on is not chosen unseen: then every name is shown first. */
+async function knowingly(pressed: string | undefined, asked: readonly Runnable[]): Promise<string | undefined> {
+  if (pressed !== ALWAYS_RUN_THESE || asked.length <= NAMES_SHOWN) {
+    return pressed;
+  }
+  const own = asked.filter(isOwn);
+  const detail = own.map(({ verdict }) => escapeControl(rowLabel(verdict.row))).join('\n');
+  return vscode.window.showInformationMessage(`Run these ${own.length} entries by themselves after every restart of VS Code?`, { modal: true, detail }, ALWAYS_RUN_THESE, RUN_THESE);
+}
 
 /** What a verdict means for the window's record, whoever asked. */
 function settle(host: RunCommandsHost, record: OpenRecord, verdict: Verdict): void {

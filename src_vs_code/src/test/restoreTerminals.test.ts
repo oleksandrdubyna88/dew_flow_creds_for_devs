@@ -198,6 +198,23 @@ test('Always Run These pressed while the vaults are locked, or for a line that c
   assert.deepEqual([typed(w), always.isTicked(entries[0]), always.isTicked(plain('c', { command: 'other' }))], [[], false, false]);
 });
 
+test('Always Run These shows every name first when the notice could not', async (t) => {
+  const pass = clock(t);
+  const pc = computer();
+  const entries = Array.from({ length: 11 }, (_, i) => plain(`c${i}`));
+  shutDown(await opened(pc, entries, entries.map((entry) => entry.id)));
+
+  const w = await restarted(pc, entries, { revived: entries.map((entry) => T(entry.id)), holdDialogs: /^(Not started|Run these 11)/ });
+  await pass(5_000);
+  w.held[0].answer('Always Run These');
+  await settled();
+  assert.deepEqual([typed(w), w.held[1].modal, w.held[1].buttons], [[], true, ['Always Run These', 'Run These']]);
+  w.held[1].answer('Run These');
+  await settled();
+  const always = alwaysRunOver(pc.store);
+  assert.deepEqual([typed(w).length, entries.some((entry) => always.isTicked(entry))], [11, false]);
+});
+
 test('an entry ticked in its form while its terminal was open runs by itself, in place of its empty tab', async (t) => {
   const pass = clock(t);
   const pc = computer();

@@ -20,7 +20,7 @@ export interface AlwaysMemory {
 const KEY = 'credSshManager.alwaysRunAfterRestart';
 
 /** What the person is told when the memory was not written: the entry itself, or the run, is not affected. */
-export const CHOICE_NOT_SAVED = 'CredsForDevs could not save which entries run again by themselves. Everything else was done; set it again with the box in the entry\'s form.';
+export const CHOICE_NOT_SAVED = 'CredsForDevs could not save which entries run again by themselves. Set it again with the box in the entry\'s form.';
 
 type Prints = Readonly<Record<string, string>>;
 
