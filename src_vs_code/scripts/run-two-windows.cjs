@@ -2,6 +2,8 @@
 //
 //   npm run compile && xvfb-run -a node scripts/run-two-windows.cjs        (Linux only)
 //
+// And one storage for every window (#582): what one window saved outlives a write of another, a restart and a reinstall.
+//
 // The windows run src/test/host/twoWindows.ts, bundled into an extension of its own: the product's lock and wiring, a vault made here,
 // a PIN "typed" by the scenario. NEVER A REAL VAULT: the editor's folders and HOME belong to this run, as in run-host.cjs. Nothing is
 // retried. The exit code is the answer: a window that does not start, a wrong state and a missing answer are all non-zero.
@@ -129,6 +131,26 @@ async function scenario(editor, master) {
   say('open and locked both outlive a restart of the editor');
 }
 
+/** One storage for every window (#582), over the editor's own `globalState`. */
+async function saves(editor) {
+  const both = ['A', 'B'];
+  const A = await open(editor, 'A');
+  const B = await open(editor, 'B');
+  await A('saveEntry');
+  await B('openRow'); // at once: the editor has not told B of A's save
+  await B('saveEntry');
+  await A('openRow');
+  assert.deepEqual([(await A('names')).value, (await B('names')).value], [both, both], 'a save was undone by another window');
+  say('a save in one window outlives a write of another');
+
+  await restart(editor, A);
+  assert.deepEqual((await (await open(editor, 'A'))('names')).value, both, 'a save did not outlive a restart');
+  await restart(editor, await open(editor, 'B'));
+  fs.rmSync(join(editor.userData, 'User', 'globalStorage', 'test.two-windows'), { recursive: true });
+  assert.deepEqual((await (await open(editor, 'A'))('names')).value, both, 'the copy for a reinstall is not complete');
+  say('the saves outlive a restart, and the loss of the folder that a reinstall deletes');
+}
+
 /** Quit the whole editor the way a person does, so that it writes its storage. */
 async function restart(editor, window) {
   await window('quit');
@@ -144,6 +166,8 @@ async function main(scope) {
   scope.after(() => stopEditor(editor.userData)); // on every way out, a signal too, and before the folders go
   try {
     await scenario(editor, writeVault(editor.orders));
+    await restart(editor, (op) => order(editor, 'A', op)); // the scenario leaves it open
+    await saves(editor);
     console.log('two real windows: passed');
     return 0;
   } catch (reason) {
