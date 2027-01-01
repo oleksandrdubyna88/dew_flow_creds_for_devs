@@ -57,7 +57,7 @@ public sealed class TooLongRequestTests : IDisposable
         {
             await host.StandardInput.WriteLineAsync(McpScript.ToolCall(tool, tool, arguments).AsMemory(), ct);
             await host.StandardInput.FlushAsync(ct);
-            var reply = await ReplyAsync(host.StandardOutput, tool, ct);
+            var reply = await McpScript.ReplyAsync(host.StandardOutput, tool, ct);
 
             var text = reply["result"]!["content"]![0]!["text"]!.GetValue<string>();
             var answer = JsonNode.Parse(text)!.AsObject();
@@ -67,18 +67,5 @@ public sealed class TooLongRequestTests : IDisposable
         }
 
         sent.Should().BeEmpty("a window is never sent more than it reads");
-    }
-
-    private static async Task<JsonNode> ReplyAsync(StreamReader output, string id, CancellationToken ct)
-    {
-        while (true)
-        {
-            var line = await output.ReadLineAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct)
-                ?? throw new InvalidOperationException($"stdout ended before {id} was answered");
-            if (McpScript.IdOf(line) == id)
-            {
-                return JsonNode.Parse(line)!;
-            }
-        }
     }
 }
