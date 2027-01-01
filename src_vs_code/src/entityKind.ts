@@ -224,5 +224,6 @@ export function keepsPassword(kind: EntityKind): boolean {
  * becomes a type error at the call site.
  */
 export function assertNever(value: never, what: string): never {
+  // eslint-disable-next-line no-restricted-syntax -- an exception message, never markup
   throw new Error(`${what}: unhandled kind ${JSON.stringify(value)}`);
 }
