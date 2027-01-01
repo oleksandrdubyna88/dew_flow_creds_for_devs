@@ -36,6 +36,12 @@ the extension asks ClickHouse itself, on **Windows** and **Linux**, with no cont
 - The password goes only to a server that answered as a ClickHouse on the same connection. Outside a Remote Bridge an agent's query of a ClickHouse entry is refused.
 - A version before this one keeps such an entry. If you edit it there, it is saved as PostgreSQL: choose `clickhouse` again in this version and check *Require TLS* and the port.
 
+### Fixed — agents that use one SSH entry at the same time no longer end each other's connection (#241)
+
+- An SSH terminal of an entry with a password opens beside the earlier ones. Before, each new one closed the last, also when an agent was
+  working in it. Close the tabs you no longer need: each of them keeps its connection.
+- Calls that start together no longer catch a helper file half written, which could fail a login now and then.
+
 ### Fixed — a save in one VS Code window is never undone by another window (#582)
 
 With two windows open, a save in one could be lost when the other window wrote anything in the next half second, even the opening of a
