@@ -336,10 +336,10 @@ test('a restore RECORDS the entries it is dropping before it replaces the tree',
   assert.ok(recorded < treeReplaced, 'before the tree that named it was replaced');
   assert.ok(treeReplaced < firstDelete, 'and the secret went after the node stopped claiming it');
   assert.deepEqual([...chain.keys()], [], 'the vanished entry keeps nothing in the keychain');
-  // The bundle's OWN tombstones are restored at the end, as the final state — that write is fine.
-  // What must not exist is a MINTED one, before the tree goes: a published record of this removal
+  // The bundle's OWN tombstones are restored with the tree — that write is fine.
+  // What must not exist is a MINTED one: a published record of this removal
   // either loses the merge to a live remote node, or publishes a deletion meant only locally.
-  const mintedEarly = order.slice(0, treeReplaced).some((c) => c.startsWith('tombstones:'));
+  const mintedEarly = order.some((c) => c.startsWith('tombstones:') && c.includes('vanishes'));
   assert.equal(mintedEarly, false, `no tombstone was minted for the vanishing id (${order.join(' → ')})`);
 });
 

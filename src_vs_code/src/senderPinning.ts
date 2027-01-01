@@ -1,3 +1,5 @@
+import { PINNED_SENDERS_KEY as KEY } from './sharedStateKeys';
+import { changeIn } from './stateStore';
 import { ShareTranscript, keyFingerprint, verifyShare } from './shareSignature';
 
 /**
@@ -19,8 +21,6 @@ export interface PinStore {
   update(key: string, value: Record<string, string>): Thenable<void>;
 }
 
-const KEY = 'credSshManager.pinnedSenderKeys';
-
 function pinKeyFor(accountId: string): string {
   return `${KEY}.${accountId}`;
 }
@@ -35,9 +35,7 @@ export function pinSenderKey(
   email: string,
   publicKey: string,
 ): Thenable<void> {
-  const pins = { ...(store.get(pinKeyFor(accountId)) ?? {}) };
-  pins[email.toLowerCase()] = publicKey;
-  return store.update(pinKeyFor(accountId), pins);
+  return changeIn<Record<string, string>>(store, pinKeyFor(accountId), (pins) => ({ ...pins, [email.toLowerCase()]: publicKey }));
 }
 
 /**

@@ -99,29 +99,12 @@ export async function sweepOrphanSecrets(
   return { deleted, checked: candidates.length };
 }
 
-/** Just the tombstone verbs, so this needs no `StorageManager` and no `vscode`. */
-export interface TombstoneStore {
-  getTombstones(accountId: string): Record<string, { deletedAt: number; v: Record<string, number> }>;
-  setTombstones(accountId: string, tombstones: Record<string, { deletedAt: number; v: Record<string, number> }>): Promise<void>;
-}
-
 /**
- * An id that exists again is not deleted, so its tombstone goes.
+ * The records without the one of an id that exists again: what exists is not deleted.
  *
- * <p>Defence in depth rather than a fix: `orphanCandidates` already refuses an id that is both
- * tombstoned and live, because that pair is exactly what an interrupted deletion leaves. Raised by
- * the review anyway, and worth taking — it removes a whole class of reasoning ("what if the live
- * check is stale?") instead of answering it, and it stops the tombstone list growing a permanent
- * entry for every id that ever came back.</p>
- *
- * <p>Here rather than on `StorageManager` because that file is at its size-ratchet baseline and this
- * is tombstone-and-sweep logic, which is what this module is.</p>
+ * <p>Defence in depth: `orphanCandidates` already refuses an id that is both tombstoned and live. It also stops the list growing a
+ * permanent entry for every id that ever came back.</p>
  */
-export async function forgetTombstone(store: TombstoneStore, accountId: string, entityId: string): Promise<void> {
-  const tombstones = store.getTombstones(accountId);
-  if (tombstones[entityId] === undefined) {
-    return;
-  }
-  const { [entityId]: _revived, ...rest } = tombstones;
-  await store.setTombstones(accountId, rest);
+export function withoutTombstone<T>(tombstones: Readonly<Record<string, T>>, entityId: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(tombstones).filter(([id]) => id !== entityId));
 }

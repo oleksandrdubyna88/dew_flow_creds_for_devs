@@ -1,3 +1,5 @@
+import { ALWAYS_RUN_KEY as KEY } from './sharedStateKeys';
+import { changeIn } from './stateStore';
 import { resolveCommand } from './commandLine';
 import { TrustedLine, commandFingerprint, commandTrustText } from './commandTrust';
 import type { EntityMetadata } from './types';
@@ -17,8 +19,6 @@ export interface AlwaysMemory {
   update(key: string, value: unknown): Thenable<void>;
 }
 
-const KEY = 'credSshManager.alwaysRunAfterRestart';
-
 /** What the person is told when the memory was not written: the entry itself, or the run, is not affected. */
 export const CHOICE_NOT_SAVED = 'CredsForDevs could not save which entries run again by themselves. Set it again with the box in the entry\'s form.';
 
@@ -37,7 +37,7 @@ export class AlwaysRun {
 
   async remember(lines: readonly TrustedLine[]): Promise<void> {
     if (lines.length > 0) {
-      await this.save({ ...this.prints(), ...Object.fromEntries(lines.map(({ id, line }) => [id, commandFingerprint(id, line)])) });
+      await this.save((prints) => ({ ...prints, ...Object.fromEntries(lines.map(({ id, line }) => [id, commandFingerprint(id, line)])) }));
     }
   }
 
@@ -51,7 +51,7 @@ export class AlwaysRun {
     if (ticked === true) {
       await this.remember(linesOf(entry));
     } else if (ticked === false && this.printOf(entry.id) !== undefined) {
-      await this.save(Object.fromEntries(Object.entries(this.prints()).filter(([id]) => id !== entry.id)));
+      await this.save((prints) => Object.fromEntries(Object.entries(prints).filter(([id]) => id !== entry.id)));
     }
   }
 
@@ -64,9 +64,9 @@ export class AlwaysRun {
     return Object.hasOwn(prints, id) ? prints[id] : undefined;
   }
 
-  private async save(prints: Prints): Promise<void> {
+  private async save(of: (prints: Prints) => Prints): Promise<void> {
     try {
-      await this.memory.update(KEY, prints);
+      await changeIn<Prints>(this.memory, KEY, (prints = {}) => of(prints));
     } catch (error) {
       this.failed(error);
     }

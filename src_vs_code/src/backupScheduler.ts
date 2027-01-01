@@ -1,3 +1,4 @@
+import { changeIn } from './stateStore';
 import { CorpPolicyState } from './corpPolicy';
 import { refuseExit } from './corpExits';
 import { describeError } from './describeError';
@@ -202,9 +203,7 @@ export class BackupScheduler implements vscode.Disposable {
   }
 
   private async remember(account: StoredAccount, state: BackupState): Promise<void> {
-    const all = { ...this.memento.get<Record<string, BackupState>>(STATE_KEY, {}) };
-    all[account.accountId] = state;
-    await this.memento.update(STATE_KEY, all);
+    await changeIn<Record<string, BackupState>>(this.memento, STATE_KEY, (all) => ({ ...all, [account.accountId]: state }));
   }
 
   /** One warning per account until it succeeds — a broken folder must not nag every tick. */

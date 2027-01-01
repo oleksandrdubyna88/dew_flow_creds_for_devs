@@ -352,7 +352,7 @@ const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
  * of it open: `EPERM`, measured in VS Code's own Node 24. Without it, two windows that look at one stale lock could each stop the other
  * from breaking it, and neither would hold it.
  */
-async function renameWhenFree(from: string, to: string): Promise<void> {
+export async function renameWhenFree(from: string, to: string): Promise<void> {
   for (const pause of RENAME_PAUSES_MS) {
     const refused = await fsp.rename(from, to).then(() => undefined, (error: unknown) => error);
     if (refused === undefined) {

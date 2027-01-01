@@ -1,3 +1,4 @@
+import { changeIn } from './stateStore';
 import * as vscode from 'vscode';
 import { StorageManager } from './storageManager';
 import type { ShareInboxDeps } from './shareInbox';
@@ -86,7 +87,7 @@ export async function landShare(deps: ShareInboxDeps, share: OwnedShare, receive
     return 'left';
   }
   const unreadablePayment = await writeArrival(deps, share, arrival);
-  await deps.state.update(ORIGINS_KEY, recordOrigin(origins, share.item.fromEmail, payload.node.id, arrival.node.id));
+  await changeIn<Record<string, string>>(deps.state, ORIGINS_KEY, (now = {}) => recordOrigin(now, share.item.fromEmail, payload.node.id, arrival.node.id));
   await settleShare(deps, share, arrival.payload, arrival.node, unreadablePayment);
   return 'landed';
 }

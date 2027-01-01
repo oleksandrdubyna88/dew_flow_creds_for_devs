@@ -1,3 +1,4 @@
+import { changeIn } from './stateStore';
 import * as vscode from 'vscode';
 import {
   CliInstalls,
@@ -89,7 +90,8 @@ async function setUpEach(distros: readonly string[], windowsBinary: WindowsBinar
 async function setUpOne(distro: string, windowsBinary: string, state: vscode.Memento): ReturnType<typeof setUpCliInDistro> {
   const result = await setUpCliInDistro(runStep, distro, windowsBinary);
   if (result.record !== undefined) {
-    await state.update(WSL_DISTROS_KEY, withDistro(recorded(state), distro, result.record));
+    const { record } = result;
+    await changeIn<CliInstalls>(state, WSL_DISTROS_KEY, (all = {}) => withDistro(all, distro, record));
   }
   return result;
 }
@@ -108,9 +110,9 @@ export async function repointWsl(state: vscode.Memento, windowsBinary: string): 
 
 async function noteRepoint(state: vscode.Memento, distro: string, install: RecordedCliInstall, outcome: Repoint): Promise<void> {
   if (outcome.kind === 'written') {
-    await state.update(WSL_DISTROS_KEY, withDistro(recorded(state), distro, outcome.record));
+    await changeIn<CliInstalls>(state, WSL_DISTROS_KEY, (all = {}) => withDistro(all, distro, outcome.record));
   } else if (outcome.kind === 'elsewhere') {
-    await state.update(WSL_DISTROS_KEY, withoutCleaned(recorded(state), { [distro]: install }));
+    await changeIn<CliInstalls>(state, WSL_DISTROS_KEY, (all = {}) => withoutCleaned(all, { [distro]: install }));
   }
 }
 
@@ -147,7 +149,7 @@ export async function offerWslCleanup(state: vscode.Memento): Promise<void> {
   );
   // Only what was cleaned, by value: a Set Up in WSL… that recorded a distribution meanwhile keeps its record.
   const cleaned = Object.fromEntries(finished(outcomes).map((distro) => [distro, installs[distro]]));
-  await state.update(WSL_DISTROS_KEY, withoutCleaned(recorded(state), cleaned));
+  await changeIn<CliInstalls>(state, WSL_DISTROS_KEY, (all = {}) => withoutCleaned(all, cleaned));
   void vscode.window.showInformationMessage(outcomes.map(([distro, outcome]) => removedLine(distro, outcome)).join(' '));
 }
 

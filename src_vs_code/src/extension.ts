@@ -116,6 +116,9 @@ import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges }
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
 import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { vaultRefSource } from './vaultRefSource';
+import { closeStorage, openStorage } from './sharedStateWiring';
+import { changeIn } from './stateStore';
+import { PinStore } from './senderPinning';
 
 /** Set in activate(); the module-level slot keeps editNode's signature unchanged. */
 
@@ -125,12 +128,14 @@ import { vaultRefSource } from './vaultRefSource';
  */
 const SECRETS_SETTLE_MS = 400;
 
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export async function activate(real: vscode.ExtensionContext): Promise<void> {
   // Started before anything else happens, so the first phase is honest. What it is for is in
   // startupTiming.ts: five candidates for the slow start were read and eliminated, and a guess at
   // the sixth would be a change nobody could confirm.
   const timing = new PhaseTimer();
-  setEnvCollection(context.environmentVariableCollection, vscode.env.remoteName);
+  setEnvCollection(real.environmentVariableCollection, vscode.env.remoteName);
+  // The state every window shares is in files; `context.globalState` is that from here on (#582). The tree is sealed at rest before anything renders it (audit B8).
+  const { context, storage, logTo } = await openStorage(real);
 
   // One place decides how long a copied secret lingers; see secretClipboard.ts for why
   // it is a settable default rather than an argument at every copy site.
@@ -146,14 +151,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
   );
-  const storage = new StorageManager(context.globalState, context.secrets, context.globalStorageUri.fsPath);
   context.subscriptions.push(storage); // it listens to SecretStorage changes
   announceReleasesWith(storage, sayReleasedValues); // an agent's use that stores a waiting rotated value is said (rotationWaiting.ts)
-  // Seal-at-rest for the local metadata cache (audit B8): load or mint the device key and
-  // seal any plaintext node slots BEFORE anything renders a tree. globalState is a plain
-  // SQLite file in the profile; the topology it held (hosts, users, CLI args, env-var names)
-  // is exactly what a stolen profile folder should not contain in the clear.
-  await storage.init(); sweepAgainstStoredBindings(storage); // the sweep reads sealed bindings: before init the tree reads empty and the fault is cached
+  sweepAgainstStoredBindings(storage); // the sweep reads sealed bindings: after the storage is open
   timing.mark('storage.init');
   if (storage.metadataFault !== undefined) {
     void vscode.window.showWarningMessage(`CredsForDevs: ${storage.metadataFault}`);
@@ -172,8 +172,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       .filter(([, alias]) => alias.accountId === accountId && alias.entityId === entityId)
       .map(([name]) => name)
       .sort();
-  const setAliasMap = (next: AliasMap): Thenable<void> =>
-    context.globalState.update(ALIAS_KEY, next);
+  const changeAliases = (of: (now: AliasMap) => AliasMap): Promise<void> => changeIn<AliasMap>(context.globalState, ALIAS_KEY, (now = {}) => of(now));
   const storageDir = context.globalStorageUri.fsPath;
 
   // One diagnostic channel for everything that is not the agent broker, plus a file per run
@@ -182,6 +181,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // diagnosticLog.ts on why "no secret reaches the log" is a property and not a filter.
   const log = createDiagnosticLog({ storageDir });
   context.subscriptions.push(log);
+  logTo((line) => log.warn('storage', line));
   timing.mark('services');
   log.info('extension', `activated; diagnostics for this run are in ${log.file}`);
 
@@ -835,14 +835,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const breakGlassSessions = new Map<string, RecoverySessionKeys>();
 
   /** The `Memento` the TOFU pins live in — the same store shape share signing uses. */
-  function pinStore(ctx: vscode.ExtensionContext): {
-    get(key: string): Record<string, string> | undefined;
-    update(key: string, value: Record<string, string>): Thenable<void>;
-  } {
-    return {
-      get: (key) => ctx.globalState.get<Record<string, string>>(key),
-      update: (key, value) => ctx.globalState.update(key, value),
-    };
+  function pinStore(ctx: vscode.ExtensionContext): PinStore {
+    return ctx.globalState;
   }
 
   // ---------- the printed recovery code (roadmap D9) ----------
@@ -874,7 +868,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   registerViewCommands({ announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, storageDir, treeView, vaultKeys });
 
-  const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), standingOf: bridgeStanding(storage, loginKeys, vaultKeys), provider, register, setAliasMap, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
+  const agentApi = registerAgentCommands({ bridgeBoard, MACHINES, agentServer, aliasMap, bridgeScopes: bridgeWall.scopes, listBridgeable: (accountId) => bridgeWall.listEntriesOf(accountId), bridges, bridgeSessions, log, mutated, offerInstall, onDidUnlock: (listener) => void context.subscriptions.push(vaultKeys.onDidUnlock(listener)), standingOf: bridgeStanding(storage, loginKeys, vaultKeys), provider, register, changeAliases, sshAgent, state: context.globalState, storage, storageDir, vaultKeys, wslRelay });
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
   context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
   registerDbContainerCommand(register, db.container, context.extensionPath, (message) => log.info('db-container', message));
@@ -919,8 +913,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   log.info('timing', `activation ${timing.summary()}`);
 }
 
-export function deactivate(): void {
-  // Nothing to clean up — everything lives in context.subscriptions.
+export function deactivate(): Promise<void> {
+  return closeStorage(); // everything else lives in context.subscriptions
 }
 
 // ---------- command bodies ----------

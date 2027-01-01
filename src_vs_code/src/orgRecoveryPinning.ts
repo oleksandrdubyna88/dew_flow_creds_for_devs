@@ -1,3 +1,4 @@
+import { PINNED_RECOVERY_KEY as KEY } from './sharedStateKeys';
 import { PinStore } from './senderPinning';
 
 /**
@@ -16,8 +17,6 @@ import { PinStore } from './senderPinning';
  *
  * <p>Pure: the store is passed in, so the verdicts are unit tests.</p>
  */
-
-const KEY = 'credSshManager.pinnedOrgRecovery';
 
 function pinKeyFor(accountId: string): string {
   return `${KEY}.${accountId}`;
