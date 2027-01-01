@@ -131,7 +131,7 @@ export function execDetails(
     sshEntityId: kind === 'terminal' ? otherEntityId(text(data.sshEntityId), selfId) : undefined,
     vpnLauncherEntityId: kind === 'vpn' ? otherEntityId(text(data.vpnLauncherEntityId), selfId) : undefined,
     runDependencies: runMark(dependsOnCount, data.runDependencies),
-    ...claudeDetails(claudeTmuxDetails(data), selfId),
+    ...claudeDetails(claudeTmuxDetails(data, kind), selfId),
   };
 }
 

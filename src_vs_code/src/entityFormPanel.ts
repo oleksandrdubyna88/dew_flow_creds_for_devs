@@ -570,7 +570,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const isVpn = kind === 'vpn';
   const isDb = kind === 'db';
   const isTerminal = kind === 'terminal';
-  const ownCommand = isTerminal && !keepsClaudeInForm(data);
+  const ownCommand = isTerminal && !keepsClaudeInForm(data, kind);
   const isConfig = kind === 'config';
   const isPayment = kind === 'payment';
   const paymentForm = str(data, 'paymentForm');

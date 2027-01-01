@@ -114,21 +114,21 @@ interface Posted {
   readonly folder: string;
 }
 
-/** The fields of a ticked Terminal form, or `undefined`: another kind never keeps them. */
-function postedOf(data: Record<string, unknown>): Posted | undefined {
+/** The fields of a ticked form of `kind`, or `undefined`: only a Terminal entry keeps them. */
+function postedOf(data: Record<string, unknown>, kind: unknown): Posted | undefined {
   const sent = { ...(data.claudeTmux as object | undefined) } as Record<string, unknown>;
-  return sent.on === true && data.entityType === 'terminal' ? { server: trimmed(sent.server), host: trimmed(sent.host), folder: trimmed(sent.folder) } : undefined;
+  return sent.on === true && kind === 'terminal' ? { server: trimmed(sent.server), host: trimmed(sent.host), folder: trimmed(sent.folder) } : undefined;
 }
 
 const textOrNone = (text: string): string | undefined => (text === '' ? undefined : text);
 
 const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-export const keepsClaudeInForm = (data: Record<string, unknown>): boolean => postedOf(data) !== undefined;
+export const keepsClaudeInForm = (data: Record<string, unknown>, kind: string): boolean => postedOf(data, kind) !== undefined;
 
 /** What the entry keeps of it: a chosen SSH entry, or the typed host, never both. */
-export function claudeTmuxDetails(data: Record<string, unknown>): Pick<EntityMetadata, 'claudeTmux' | 'sshEntityId'> | undefined {
-  const posted = postedOf(data);
+export function claudeTmuxDetails(data: Record<string, unknown>, kind: unknown): Pick<EntityMetadata, 'claudeTmux' | 'sshEntityId'> | undefined {
+  const posted = postedOf(data, kind);
   return posted === undefined ? undefined : serverDetails(posted);
 }
 
@@ -141,8 +141,8 @@ function serverDetails({ server, host, folder }: Posted): Pick<EntityMetadata, '
 export type ClaudeTwin = (entry: ClaudeEntry) => string | undefined;
 
 /** Why the form does not save, or `undefined`. The same rules as `claudeTmux.claudeProblem`, in the words of the form. */
-export function claudeTmuxRefusal(data: Record<string, unknown>, { claudeTwin, sshCandidates }: Pick<EntityFormOptions, 'claudeTwin' | 'sshCandidates'>): string | undefined {
-  const details = claudeTmuxDetails(data);
+export function claudeTmuxRefusal(data: Record<string, unknown>, { lockedKind, claudeTwin, sshCandidates }: Pick<EntityFormOptions, 'lockedKind' | 'claudeTwin' | 'sshCandidates'>): string | undefined {
+  const details = claudeTmuxDetails(data, lockedKind ?? data.entityType);
   if (details === undefined) {
     return undefined;
   }

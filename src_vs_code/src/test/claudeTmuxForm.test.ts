@@ -57,6 +57,8 @@ test('the ticked box saves the server and the folder and no command; a chosen SS
   const own = { command: 'echo old', commandArgs: [{ value: 'one' }], terminalOs: 'linux', sshEntityId: 'of-the-command' };
   assert.deepEqual(saved({ ...TYPED_HOST, on: false }), own, 'unticked, the entry is an ordinary command again');
   assert.equal(saved(TYPED_HOST, { entityType: 'ssh' }).claudeTmux, undefined, 'another kind drops it');
+  const inTypedFolder = panel.toValues(posted(TYPED_HOST), { entityId: 'e1', lockedKind: 'ssh' } as EntityFormOptions);
+  assert.equal(inTypedFolder.details.claudeTmux, undefined, 'the kind of a typed folder decides over the posted one');
 });
 
 test('a name, a folder or a server that cannot run keeps the form open and says what to change', async () => {
