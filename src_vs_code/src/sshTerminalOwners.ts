@@ -10,7 +10,7 @@
  * <p>The identity of a terminal is (account, entry, session) (PLAN_open_terminal_attaches_a_session.md D4). A plain Connect
  * has no session, and its key can never equal the key of a session terminal: the third part of a session key is a text and
  * the third part of a plain key is `null`. So a plain Connect never finds a session terminal, and a session call never finds a
- * plain terminal. The password road reuses and closes none: each call gets a terminal of its own (#241).</p>
+ * plain terminal. The password road reuses and closes none: what it opens is always a new terminal (#241).</p>
  *
  * <p>A terminal this window did not open (one restored after a reload) is nobody's, so it is not reused;
  * Connect opens a new one beside it. No `vscode` import, and the keys are held weakly, so a closed terminal

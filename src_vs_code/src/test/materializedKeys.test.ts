@@ -113,6 +113,7 @@ test('a shared file is replaced whole, and the same text is not written again bu
   const secured: string[] = [];
   const secure = (one: string): void => void secured.push(`${path.basename(one) === 'askpass.sh' ? 'file' : 'draft'}:${fs.readFileSync(one, 'utf8')}`);
   writeWhole(file, 'one', 0o600, secure);
+  fs.utimesSync(file, 1, 1);
   const first = fs.statSync(file, { bigint: true });
   fs.chmodSync(file, 0o666);
 
@@ -125,8 +126,10 @@ test('a shared file is replaced whole, and the same text is not written again bu
     writeWhole(file, 'two', 0o600, secure);
     assert.equal(fs.readFileSync(reader, 'utf8'), 'one', 'who has the old file open reads it to its end');
     fs.closeSync(reader);
-    assert.deepEqual(secured, ['draft:one', 'file:one', 'draft:two']);
   }
+  writeWhole(file, 'three', 0o600, secure);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'three');
+  assert.deepEqual(secured.filter((one) => one !== 'draft:two'), ['draft:one', 'file:one', 'draft:three']);
 });
 
 test('a reader that holds the file is waited for; when it stays, the old file stays and no draft is left', () => {

@@ -57,8 +57,17 @@ export function writeWhole(file: string, content: string, mode: number, secure: 
     secure(draft);
     renameOverReaders(draft, file, TRIES);
   } catch (error) {
-    fs.rmSync(draft, { force: true });
+    removeQuietly(draft);
     throw error;
+  }
+}
+
+/** A draft that cannot be removed goes with the purge of the folder: the caller hears the first error, not this one. */
+function removeQuietly(draft: string): void {
+  try {
+    fs.rmSync(draft, { force: true });
+  } catch {
+    // see above
   }
 }
 
