@@ -13,7 +13,7 @@ import { ADD_BIN, Remote, dirOf, shellPath, skipUnless, sshdEnv, sshdRun } from 
  */
 
 const TMUX = '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n';
-const CLAUDE = '#!/bin/sh\necho "CLAUDE [$*] in $(pwd -P)"\ncase "$*" in --resume*) exit "${FAKE_EXIT:-0}";; esac\n';
+const CLAUDE = '#!/bin/sh\necho "CLAUDE [$*] in $(pwd -P)"\nexit "${FAKE_EXIT:-0}"\n';
 /** A shell that stays open is one that reads its input: it says where it is. */
 const SHELL_ASKS = 'echo SHELL in $(pwd -P)\n';
 
@@ -62,7 +62,7 @@ function server(t: TestContext, shell: string, profile = ''): Server {
 }
 
 const NEW = 'CLAUDE [--name api-work Hello]';
-const RESUMES = (id: string): string => `CLAUDE [--resume ${id} --name api-work]`;
+const RESUMES = (id: string): string => `CLAUDE [--name api-work --resume ${id}]`;
 const ASKS = 'creds: no conversation api-work in this folder. n = new, r = list of Claude Code, s = shell';
 const OPEN = 'creds: api-work is open in another Claude Code here. Close it there, then press Enter. s = shell';
 
@@ -75,20 +75,25 @@ function eachShell(title: string, body: (shell: string, t: TestContext) => void 
   }
 }
 
-/** What the tab shows, a line each, without what a login profile of the machine may print. */
-const shown = ({ stdout }: Remote): string[] => stdout.split('\n').filter((line) => /^(CLAUDE|creds:|SHELL)/.test(line));
+/** What the tab shows after its first line, a line each, without what a login profile of the machine may print. */
+function shown({ stdout }: Remote): string[] {
+  const [first, ...lines] = stdout.split('\n').filter((line) => /^(CLAUDE|creds:|SHELL)/.test(line));
+  return first === 'creds: looking for the conversation api-work in this folder' ? lines : ['the tab did not say that it looks', first, ...lines];
+}
 
 eachShell('the newest conversation whose last name is the entry\'s goes on, in its folder only', (shell, t) => {
   const s = server(t, shell);
   const folders = ['my app', 'my_app'].map((name) => path.join(s.home, name));
   folders.forEach((folder) => fs.mkdirSync(folder));
   const [folder, other] = folders;
-  s.conversation('zz-old', ['api-work'], { folder, seconds: 1 });
+  s.conversation('aa-old', ['api-work'], { folder, seconds: 1 });
   s.conversation('bb-newest', ['first', 'api-work'], { folder, seconds: 2 });
   s.conversation('cc-renamed', ['api-work', 'other'], { folder, seconds: 3 });
   s.conversation('dd-quotes-it', ['other'], { folder, seconds: 4, says: '{"type":"custom-title","customTitle":"api-work"}' });
   assert.equal(encoded(folder), encoded(other), 'both folders have one directory');
   s.conversation('ee-other-folder', ['api-work'], { folder: other, seconds: 5 });
+  s.conversation('ff;echo CLAUDE was told', ['api-work'], { folder, seconds: 6 });
+  s.conversation('-gg', ['api-work'], { folder, seconds: 7 });
 
   assert.deepEqual(shown(s.run({ folder: `${folder}/` })), [`${RESUMES('bb-newest')} in ${folder}`]);
 });
@@ -101,12 +106,13 @@ eachShell('with no such conversation the tab asks, and only n starts a new one',
   assert.deepEqual(shown(s.run({}, 'r\n')), [ASKS, `${RESUMES('api-work')} in ${s.home}`]);
 });
 
-eachShell('a resume that fails and a folder that is not there leave a shell, and nothing new is started', (shell, t) => {
+eachShell('a Claude Code that fails and a folder that is not there leave a shell, and nothing else is started', (shell, t) => {
   const s = server(t, shell);
+  const left = ['creds: Claude Code ended with an error. No other conversation was started.', `SHELL in ${s.home}`];
+  assert.deepEqual(shown(s.run({}, `n\n${SHELL_ASKS}`, { FAKE_EXIT: '1' })), [ASKS, `${NEW} in ${s.home}`, ...left]);
   s.conversation('aa', ['api-work']);
-
-  assert.deepEqual(shown(s.run({}, SHELL_ASKS, { FAKE_EXIT: '1' })), [`${RESUMES('aa')} in ${s.home}`, 'creds: Claude Code ended with an error, nothing new was started.', `SHELL in ${s.home}`]);
-  assert.deepEqual(shown(s.run({ folder: '/not/there' }, SHELL_ASKS)), [`SHELL in ${s.home}`]);
+  assert.deepEqual(shown(s.run({}, SHELL_ASKS, { FAKE_EXIT: '1' })), [`${RESUMES('aa')} in ${s.home}`, ...left]);
+  assert.deepEqual(s.run({ folder: '/not/there' }, SHELL_ASKS).stdout.split('\n').filter((line) => /^(CLAUDE|creds:|SHELL)/.test(line)), [`SHELL in ${s.home}`]);
 });
 
 eachShell('a conversation that a running Claude Code has open is not opened twice; the record of a dead one does not count', async (shell, t) => {

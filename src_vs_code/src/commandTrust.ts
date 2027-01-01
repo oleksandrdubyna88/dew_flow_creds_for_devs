@@ -100,7 +100,8 @@ export function trustCommands(store: TrustStore, lines: readonly TrustedLine[]):
 
 /**
  * What the confirmation says. The whole line, verbatim: a summary is exactly what
- * an attacker would want shown instead. An entry that keeps Claude Code in tmux has its facts instead: its line is the same for everybody.
+ * an attacker would want shown instead. An entry that keeps Claude Code in tmux has its facts instead: the extension
+ * makes its line from the checked name and folder.
  */
 export function confirmCommandMessage(entityName: string, line: string): string {
   return claudeQuestion(entityName, line) ?? (

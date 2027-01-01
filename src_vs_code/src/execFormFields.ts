@@ -109,11 +109,11 @@ export function runDependenciesField(d: EntityMetadata | undefined): string {
       <p class="hint">Before Run in Terminal, Run Script, Run with Secrets or Start VPN, this entry's Terminal dependencies run in order, each waiting for the one before — and theirs too, where they ask for the same. Other dependencies stay notes; SSH connect does not run them.</p>`;
 }
 
-/** The four fields as the save writes them — the host half of the controls above. */
+/** The fields as the save writes them — the host half of the controls above. */
 type ExecDetails = Pick<EntityMetadata, 'terminalOs' | 'sshEntityId' | 'vpnLauncherEntityId' | 'runDependencies' | 'claudeTmux'>;
 
 /**
- * Read the four fields from a posted form, scrubbed by kind the way every field around them in
+ * Read the fields from a posted form, scrubbed by kind the way every field around them in
  * `toValues` is: an OS only on a Terminal entry, a launcher only on a VPN (and never itself), the
  * execute mark only while there is something to execute. An entry that keeps Claude Code in tmux (#593) has its server and no system.
  *

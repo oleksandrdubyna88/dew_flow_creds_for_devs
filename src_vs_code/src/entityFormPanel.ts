@@ -308,7 +308,7 @@ function bindingRefusal(field: BindableField, name: string, stored: Record<strin
 
 /** *Keep in tmux and start Claude Code* with a name, a folder or a server that cannot run is refused before it is saved (#593). */
 function claudeTmuxAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
-  const refusal = claudeTmuxRefusal(data, options.claudeTwin);
+  const refusal = claudeTmuxRefusal(data, options);
   if (refusal !== undefined) {
     refuse(refusal);
   }

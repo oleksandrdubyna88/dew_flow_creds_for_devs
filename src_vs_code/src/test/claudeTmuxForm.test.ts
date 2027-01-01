@@ -66,14 +66,16 @@ test('a name, a folder or a server that cannot run keeps the form open and says 
     [{ ...TYPED_HOST, server: '' }, {}, /server/i],
     [{ ...TYPED_HOST, host: '' }, {}, /server/i],
     [{ ...TYPED_HOST, host: '-oProxyCommand=x' }, {}, /host/],
+    [{ ...TYPED_HOST, server: 'gone' }, {}, /server/i],
   ];
-  const options = { entityId: 'e1' } as EntityFormOptions;
+  const options = { entityId: 'e1', sshCandidates: [{ id: 's1', name: 'prod box' }] } as EntityFormOptions;
   for (const [form, extra, says] of cases) {
     said.length = 0;
     assert.equal(await panel.agreed(posted(form, extra), options), false, JSON.stringify([form, extra]));
     assert.match(said.join('\n'), says);
   }
   assert.equal(await panel.agreed(posted(TYPED_HOST), options), true);
+  assert.equal(await panel.agreed(posted({ ...TYPED_HOST, server: 's1' }), options), true);
 });
 
 test('a second entry with the same session on the same server in another folder is refused; in the same folder, on another server or in the Trash it is not', () => {
@@ -82,7 +84,7 @@ test('a second entry with the same session on the same server in another folder 
   const refusal = (other: TreeNode, form: Typed = { ...TYPED_HOST, host: 'deploy@prod.example' }): string | undefined => {
     const nodes = [...folders, sshNode('s1'), other];
     const storage = { getNodes: () => nodes, getNode: (_account: string, id: string) => nodes.find((node) => node.id === id) } as unknown as StorageManager;
-    return claudeTmuxRefusal(posted(form), claudeTwinIn(storage, 'a1', 'e1'));
+    return claudeTmuxRefusal(posted(form), { claudeTwin: claudeTwinIn(storage, 'a1', 'e1') });
   };
   const overEntry = { sshEntityId: 's1', claudeTmux: { folder: '/srv/other' } };
 
@@ -118,8 +120,10 @@ test('the page shows the fields of the box in place of the command, the host onl
 });
 
 test('the form opens on the stored server: the SSH entry, the typed host, or an entry that is gone', () => {
-  const chosen = (details: Partial<EntityMetadata>): string[] => [...claudeTmuxFields({ name: 'x', ...details }, [{ id: 's1', name: '<b>' }]).matchAll(/<option value="([^"]*)" selected>([^<]*)</g)].map(([, value, label]) => `${value} ${label}`);
+  const page = (details: Partial<EntityMetadata>): string => claudeTmuxFields({ name: 'x', ...details }, [{ id: 's1', name: '<b>' }]);
+  const chosen = (details: Partial<EntityMetadata>): string[] => [...page(details).matchAll(/<option value="([^"]*)" selected>([^<]*)</g)].map(([, value, label]) => `${value} ${label}`);
   assert.deepEqual(chosen({ claudeTmux: {}, sshEntityId: 's1' }), ['s1 &lt;b&gt; · SSH entry']);
   assert.deepEqual(chosen({ claudeTmux: { host: 'dev-server' } }), ['@typed Another host from my ssh config…']);
   assert.deepEqual(chosen({ claudeTmux: {}, sshEntityId: 'gone' }), ['gone (missing entry)']);
+  assert.match(page({ claudeTmux: {}, sshEntityId: 'gone' }), /\(missing entry\)<\/option><option value="@typed">[^<]*<\/option><\/select>/, 'the typed host stays the last line');
 });

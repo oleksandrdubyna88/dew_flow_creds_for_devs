@@ -1,6 +1,6 @@
 import { FOLDER_RULE, HOST_RULE, NAME_RULE, SERVER_RULE, folderOf, hostOf, typedHost } from './claudeTmux';
 import type { ClaudeEntry } from './claudeTmux';
-import type { KeyCandidate } from './entityFormShape';
+import type { EntityFormOptions, KeyCandidate } from './entityFormShape';
 import { SESSION_PATTERNS, isSessionFolder, isSessionName } from './sessionWords';
 import type { EntityMetadata } from './types';
 import { escapeHtml, jsonForScript } from './webviewHtml';
@@ -48,10 +48,11 @@ export const CLAUDE_NAME_ERROR_HTML = `<p class="hint bad" id="claudeNameError" 
 
 function serverOptions(kept: ClaudeEntry, servers: readonly KeyCandidate[]): string {
   const selected = kept.sshEntityId || (hostOf(kept) === '' ? '' : TYPED);
-  const options = [['', '— Choose a server —'], ...servers.map((server) => [server.id, `${server.name} · SSH entry`]), [TYPED, 'Another host from my ssh config…']];
-  // A stored entry that is no longer offered stays selectable, so that a save does not drop it silently.
-  const missing = options.some(([value]) => value === selected) ? [] : [[selected, '(missing entry)']];
-  return [...options, ...missing].map(([value, label]) => `<option value="${escapeHtml(value)}"${value === selected ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
+  const offered = servers.map((server) => [server.id, `${server.name} · SSH entry`]);
+  // A stored entry that is gone is shown as what was chosen. The form does not save until another server is.
+  const missing = ['', TYPED, ...servers.map(({ id }) => id)].includes(selected) ? [] : [[selected, '(missing entry)']];
+  const options = [['', '— Choose a server —'], ...offered, ...missing, [TYPED, 'Another host from my ssh config…']];
+  return options.map(([value, label]) => `<option value="${escapeHtml(value)}"${value === selected ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
 }
 
 /**
@@ -140,13 +141,13 @@ function serverDetails({ server, host, folder }: Posted): Pick<EntityMetadata, '
 export type ClaudeTwin = (entry: ClaudeEntry) => string | undefined;
 
 /** Why the form does not save, or `undefined`. The same rules as `claudeTmux.claudeProblem`, in the words of the form. */
-export function claudeTmuxRefusal(data: Record<string, unknown>, twin: ClaudeTwin | undefined): string | undefined {
+export function claudeTmuxRefusal(data: Record<string, unknown>, { claudeTwin, sshCandidates }: Pick<EntityFormOptions, 'claudeTwin' | 'sshCandidates'>): string | undefined {
   const details = claudeTmuxDetails(data);
   if (details === undefined) {
     return undefined;
   }
   const entry = { name: trimmed(data.name), ...details };
-  const rules = [nameRefusal, folderRefusal, serverRefusal, (one: ClaudeEntry) => twinRefusal(one, twin)];
+  const rules = [nameRefusal, folderRefusal, (one: ClaudeEntry) => serverRefusal(one, sshCandidates), (one: ClaudeEntry) => twinRefusal(one, claudeTwin)];
   return rules.map((rule) => rule(entry)).find((said) => said !== undefined);
 }
 
@@ -157,11 +158,16 @@ function folderRefusal({ claudeTmux }: ClaudeEntry): string | undefined {
   return folder === undefined || isSessionFolder(folder) ? undefined : FOLDER_RULE;
 }
 
-function serverRefusal({ claudeTmux, sshEntityId }: ClaudeEntry): string | undefined {
-  if (sshEntityId !== undefined) {
-    return undefined;
-  }
-  const host = claudeTmux?.host;
+function serverRefusal({ claudeTmux, sshEntityId }: ClaudeEntry, servers: readonly KeyCandidate[] | undefined): string | undefined {
+  return sshEntityId === undefined ? typedRefusal(claudeTmux?.host) : goneRefusal(sshEntityId, servers);
+}
+
+/** An SSH entry that is not offered any more is no server. */
+function goneRefusal(chosen: string, servers: readonly KeyCandidate[] = []): string | undefined {
+  return servers.some(({ id }) => id === chosen) ? undefined : SERVER_RULE;
+}
+
+function typedRefusal(host: string | undefined): string | undefined {
   return host === undefined ? SERVER_RULE : hostRefusal(host);
 }
 

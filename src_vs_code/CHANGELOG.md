@@ -32,7 +32,8 @@ your SSH entries, or type a host on the last line of the list, and give a folder
 - If no conversation is found, the tab asks: a new one, the list of Claude Code, or a shell. Nothing new starts by itself, and a conversation
   that is open in another Claude Code there is not opened twice.
 - The approval shows the server, the session and the folder instead of a long line. A change of any of them asks again.
-- After a restart of VS Code the tab comes back by itself, also over an SSH entry, and does not take the keyboard.
+- After a restart of VS Code an open tab comes back by itself, also over an SSH entry, and does not take the keyboard. If something has to be
+  asked first, it is offered instead.
 - Only its own arrow and *Run in Folder…* run it. A dependency chain, a VPN's *Started by*, *Run with Secrets* and an agent are refused.
 - An entry of this kind that somebody shares with you arrives without the sender's SSH entry, and a message asks you to choose a server.
 - The name of the entry is the name of the session, so it can have only letters, digits, `_` and `-`. tmux and Claude Code must be installed
