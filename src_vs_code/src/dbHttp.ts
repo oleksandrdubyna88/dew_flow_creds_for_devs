@@ -51,6 +51,8 @@ function headerIn(line: string): readonly [string, string] {
   return [name.toLowerCase(), value.trimEnd()];
 }
 
+const joined = (held: string | undefined, value: string): string => (held === undefined ? value : `${held}, ${value}`);
+
 /** Adds to `headers`: what stands after the last chunk belongs to the same answer. */
 async function headersFrom(link: DbLink, headers = new Map<string, string>()): Promise<Map<string, string>> {
   let left = MAX_HEADERS;
@@ -58,7 +60,7 @@ async function headersFrom(link: DbLink, headers = new Map<string, string>()): P
     const [name, value] = headerIn(line);
     left -= 1; // a name that comes again and again does not make the map larger
     insist(left >= 0 && !isDoubled(headers, name));
-    headers.set(name, headers.has(name) ? `${headers.get(name)}, ${value}` : value);
+    headers.set(name, joined(headers.get(name), value));
   }
   return headers;
 }
