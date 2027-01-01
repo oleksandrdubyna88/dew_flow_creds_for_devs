@@ -7,7 +7,7 @@ import { DB_TYPES, type DbType, type EntityMetadata } from './types';
  * version keeps and does not read. If the entry was edited there, it has a `dbType` again, and that is the later word.</p>
  */
 
-const LATER = ['redis', 'clickhouse'] as const;
+const LATER = ['redis', 'clickhouse', 'elasticsearch'] as const;
 type LaterEngine = (typeof LATER)[number];
 
 export type DbEngine = DbType | LaterEngine;
