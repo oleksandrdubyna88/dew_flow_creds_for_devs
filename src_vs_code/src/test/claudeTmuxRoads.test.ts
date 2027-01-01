@@ -228,15 +228,17 @@ const lookup = (id: string): TreeNode | undefined => SERVERS.find((node) => node
 test('the line is one word for ssh in PowerShell 5.1 and in bash, the viewer shows its facts, and Copy Command copies it whole', () => {
   const plan = planLaunch(TYPED, sshLinkOf(TYPED, lookup), { stayOpen: true }) as RemotePlan;
   const script = /-c '(.*)'$/.exec(plan.remoteCommand)?.[1] as string;
-  const prepared = { entity: plan.ssh, options: {}, prefix: undefined, acceptNew: false };
+  const prepared = { entity: plan.ssh, options: { program: 'ssh' }, prefix: undefined, acceptNew: false };
   const windows = lineOf(plan, { ...prepared, platform: 'win32' }, { shellPath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', family: 'powershell' });
   const linux = lineOf(plan, { ...prepared, platform: 'linux' }, { shellPath: '/bin/bash', family: 'posix' });
 
   assert.ok(windows.endsWith(` 'tmux new-session -A -s api-work -- /bin/sh -c ''${script}'''`), windows);
   const inBash = ` -t -- root@dev-server 'tmux new-session -A -s api-work -- /bin/sh -c '"'"'${script}'"'"''`;
   assert.ok(linux.endsWith(inBash), linux);
-  const copy = copiedLineOf(TYPED, lookup) as Extract<CopiedLine, { kind: 'linked' }>;
-  assert.equal(copy.line, `ssh${inBash}`);
+  const copied = (platform: NodeJS.Platform, entry = TYPED) => copiedLineOf(entry, lookup, platform) as Extract<CopiedLine, { kind: 'linked' }>;
+  const copy = copied('linux');
+  assert.deepEqual([copy.line, copied('win32').line], [`ssh${inBash}`, windows], 'the copy is for the shell of this system');
+  assert.ok(copied('linux', keeps('api-work', { host: 'a$HOME@dev-server' })).line.includes(" -- 'a$HOME@dev-server' "), 'a login with a dollar sign stays whole');
   const viewed = claudeRowsHtml(TYPED, copy);
   assert.deepEqual([...viewed.matchAll(/<label>([^<]*)<.*?value="([^"]*)"/g)].map(([, label, value]) => `${label}: ${value}`), ['Server: root@dev-server', 'Session: api-work', 'Folder: /srv/app']);
   assert.ok(!viewed.includes('new-session') && viewed.includes('Copy Command'), 'the viewer shows the facts and a button, not the line');

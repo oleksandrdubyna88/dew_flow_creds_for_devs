@@ -324,8 +324,8 @@ export function trustLineFor(ssh: EntityMetadata, jump: string | undefined, line
 }
 
 /** The ssh line itself, posix-quoted: what a person may copy and paste. The approval text is this plus the facts of `commandTrustText`, which a paste must never carry. */
-function sshLineOf(ssh: EntityMetadata, jump: string | undefined, line: string, tty: readonly string[] = []): string {
-  return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), ...tty, '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
+function sshLineOf(ssh: EntityMetadata, jump: string | undefined, line: string): string {
+  return ['ssh', ...portArgv(ssh.port, 'linux'), ...sshOptionArgv(ssh, jump), '--', sshDestination(ssh), quoteFor('posix', line)].join(' ');
 }
 
 /**
@@ -523,15 +523,15 @@ export type CopiedLine =
   | { readonly kind: 'refused'; readonly reason: string };
 
 /** The ONE reader of "what do the copies of this entry show": Copy Command, the viewer's row and copy, and Copy All. */
-export function copiedLineOf(entry: LaunchEntry, lookup: NodeLookup): CopiedLine {
+export function copiedLineOf(entry: LaunchEntry, lookup: NodeLookup, platform: NodeJS.Platform = process.platform): CopiedLine {
   const link = sshLinkOf(entry, lookup);
-  return link.kind === 'none' ? { kind: 'local' } : copyOfPlan(entry, planLaunch(entry, link, { stayOpen: entry.claudeTmux !== undefined }), lookup);
+  return link.kind === 'none' ? { kind: 'local' } : copyOfPlan(entry, planLaunch(entry, link, { stayOpen: entry.claudeTmux !== undefined }), lookup, platform);
 }
 
-function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): CopiedLine {
+function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup, platform: NodeJS.Platform): CopiedLine {
   switch (plan.kind) {
     case 'remote':
-      return copyOfSshLine(plan, lookup);
+      return copyOfSshLine(plan, lookup, platform);
     case 'refused':
       return { kind: 'refused', reason: refusalSaid(entry, plan.reason) };
     default:
@@ -540,15 +540,25 @@ function copyOfPlan(entry: LaunchEntry, plan: LaunchPlan, lookup: NodeLookup): C
 }
 
 /** The copy of a linked line: the ssh line ALONE (a pasted approval suffix is a line a shell rejects, and a recorded system is data that was never checked to be one line). */
-function copyOfSshLine(plan: RemotePlan, lookup: NodeLookup): CopiedLine {
+function copyOfSshLine(plan: RemotePlan, lookup: NodeLookup, platform: NodeJS.Platform): CopiedLine {
   const chain = resolveJumpChain(plan.ssh, (id) => lookup(id)?.details);
-  return chain.ok ? copyWithJump(plan, chain.value) : { kind: 'refused', reason: chain.reason };
+  return chain.ok ? copyWithJump(plan, chain.value, platform) : { kind: 'refused', reason: chain.reason };
 }
 
-function copyWithJump(plan: RemotePlan, jump: string | undefined): CopiedLine {
+function copyWithJump(plan: RemotePlan, jump: string | undefined, platform: NodeJS.Platform): CopiedLine {
   return plan.claude === undefined
     ? { kind: 'linked', line: sshLineOf(plan.ssh, jump, plan.line), note: COPY_NOTE }
-    : { kind: 'linked', line: sshLineOf(plan.ssh, jump, plan.line, ['-t']), note: CLAUDE_COPY_NOTE, facts: claudeFacts(plan.claude, plan.ssh, jump) };
+    : copyOfClaude(plan, plan.claude, jump, platform);
+}
+
+/** The line as it is typed on this system, without the vault's key: it has quotes inside, and a POSIX word of it is no word for PowerShell. */
+function copyOfClaude(plan: RemotePlan, session: ClaudeSession, jump: string | undefined, platform: NodeJS.Platform): CopiedLine {
+  const options = { program: 'ssh', jump, remote: { command: plan.line, tty: true } };
+  const ssh = { ...plan.ssh, sshKeyPath: undefined };
+  const line = buildSshCommand(ssh, platform, options);
+  return line === undefined
+    ? { kind: 'refused', reason: whyNoLine(ssh, platform, options) }
+    : { kind: 'linked', line, note: CLAUDE_COPY_NOTE, facts: claudeFacts(session, plan.ssh, jump) };
 }
 
 /**

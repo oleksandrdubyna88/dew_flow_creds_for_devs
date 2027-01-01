@@ -31,7 +31,7 @@ function scriptOf(name: string, folder: string | undefined): string {
     `IFS=; n=${name}; s=\${SHELL:-sh}; case $s in *csh) s=sh;; esac`,
     // Start Claude Code, and when it ends with an error, leave its message and a shell.
     'r() { $s -l -c claude\\ --name\\ $n\\ $1 && exit; echo creds: Claude Code ended with an error. No other conversation was started.; exec $s; }',
-    `cd${folder === undefined ? '' : ` ${folder.replace(/ /g, '\\ ')}`} || exec $s`,
+    `cd${folder === undefined ? '' : ` ${folder.split(' ').join('\\ ')}`} || exec $s`,
     'echo creds: looking for the conversation $n in this folder; w=$(pwd -P); d=$($s -l -c env | sed -n s/^CLAUDE_CONFIG_DIR=//p); d=${d:-$HOME/.claude}',
     // i: the newest conversation of this name and folder. The files are read from the newest on, and no more after the first that fits.
     'while :; do o=; i=$(ls -td $d/projects/$(echo $w | sed s/[^A-Za-z0-9]/-/g)/*.jsonl 2>&- | while read -r f; do q=$(head -c2 $f | tail -c1); ' +
