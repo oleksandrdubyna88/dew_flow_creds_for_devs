@@ -110,6 +110,9 @@ test('a_bulk_that_failed_in_part_says_which_part_first_and_one_that_cannot_be_re
 
   const nested = `{"errors":true,"items":[{"delete":{"_id":"1","error":{"type":${'['.repeat(100_000)}${']'.repeat(100_000)}}}}]}`;
   assert.match((await asked(bulk, answer(200, nested))).stderr, /^1 of 1 actions failed/);
+  const late = await asked('DELETE /orders', answer(200, '{"acknowledged":false}'));
+  assert.equal(late.exitCode, 1);
+  assert.match(late.stderr, /not confirmed the change in time/);
   const proxy = await asked('PUT /orders/_doc/1\n{}', answer(200, '<html>Sign in</html>'));
   assert.equal(proxy.exitCode, 1);
   assert.match(proxy.stderr, /not known whether the request was carried out/);
