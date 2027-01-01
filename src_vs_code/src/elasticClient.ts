@@ -76,6 +76,9 @@ function refusedWords(status: number, said: string): string {
 
 const NOT_ELASTIC = 'The answer is not one of Elasticsearch, so it is not known whether the request was carried out.';
 
+/** A change of an index that not every server of the cluster confirmed in time answers 200 as well. */
+const NOT_CONFIRMED = 'Elasticsearch has not confirmed the change in time. It may still be carried out: look at the index before you send it again.';
+
 /** Only `_cat` answers with something else than a JSON object. */
 const isAnswer = (target: string, said: string): boolean => target.startsWith('/_cat/') || isObject(json(said));
 
@@ -83,7 +86,10 @@ function goodEnd({ isBulk, target }: ElasticRequest, said: string): OwnEnd {
   if (isBulk) {
     return bulkEnd(said);
   }
-  return isAnswer(target, said) ? success(said) : failure(NOT_ELASTIC, said);
+  if (!isAnswer(target, said)) {
+    return failure(NOT_ELASTIC, said);
+  }
+  return fieldOf(json(said), 'acknowledged') === false ? failure(NOT_CONFIRMED, said) : success(said);
 }
 
 function endOf({ status, body }: HttpAnswer, request: ElasticRequest): OwnEnd {
