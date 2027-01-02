@@ -315,6 +315,7 @@ function hasValidKindDiscriminants(v: Record<string, unknown>): boolean {
     (v.dbType === undefined ||
       (typeof v.dbType === 'string' && (DB_TYPES as readonly string[]).includes(v.dbType))) &&
     (v.dbEngine === undefined || typeof v.dbEngine === 'string') && // any word: a later version may know more of them
+    [v.cloudScope, v.cloudSite].every((one) => one === undefined || typeof one === 'string') &&
     (v.vpnType === undefined ||
       (typeof v.vpnType === 'string' && (VPN_TYPES as readonly string[]).includes(v.vpnType))) &&
     (v.vpnConfigFileName === undefined || typeof v.vpnConfigFileName === 'string') &&

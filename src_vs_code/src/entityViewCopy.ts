@@ -1,4 +1,4 @@
-import { dbEngineOf } from './dbEngine';
+import { engineWordOf } from './dbEngine';
 import { isSecondKey } from './secondValues';
 import { EntityViewOptions, portableSshCommand } from './entityViewPage';
 import { cliCommandFor } from './cliCommandText';
@@ -133,7 +133,7 @@ export async function copyValueFor(
     case 'url': value = options.fields?.url; break;
     case 'config': value = options.config; break;
     case 'vpnType': value = d.vpnType; break;
-    case 'dbType': value = dbEngineOf(d); break;
+    case 'dbType': value = engineWordOf(d); break;
     case 'dbHost': value = options.dbParts?.host; break;
     case 'dbPort': value = options.dbParts?.port; break;
     case 'dbName': value = options.dbParts?.database; break;

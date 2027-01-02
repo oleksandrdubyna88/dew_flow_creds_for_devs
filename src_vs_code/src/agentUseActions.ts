@@ -1,5 +1,7 @@
 import { clientNameOf } from './bridgedDbSentences';
-import { dbEngineOf, sendsPasswordAsIs } from './dbEngine';
+import { cloudEngineOf } from './cloudStore';
+import { type CloudServices, PLACE_CHANGED, cloudPlace, cloudRefusal, runCloudQuery } from './cloudUse';
+import { type DbEngine, dbEngineOf, sendsPasswordAsIs } from './dbEngine';
 import * as fs from 'node:fs';
 import {
   EXPORT_REFUSED,
@@ -601,11 +603,12 @@ async function tunnelledAddress(deps: AgentUseDeps, { accountId, entityId, entit
   return typeof stored === 'string' ? addressText(entity, stored) : undefined;
 }
 
-/** With the container every connection goes through the bridge's server; without it, only that of a type the extension asks itself. */
+const isOwn = (dbType: DbEngine | undefined): boolean => dbType !== undefined && hasOwnClient(dbType);
+
+/** With the container every connection goes through the bridge's server; without it, only that of a type the extension asks itself. That to a cloud storage never does. */
 function beginsAtServer(deps: AgentUseDeps & { readonly container?: ContainerDeps }, target: CallTarget): boolean {
-  const entity = entityFor(deps, target);
-  const dbType = entity && dbEngineOf(entity);
-  return deps.container !== undefined || (dbType !== undefined && hasOwnClient(dbType));
+  const fields = entityFor(deps, target) ?? {};
+  return cloudEngineOf(fields) === undefined && (deps.container !== undefined || isOwn(dbEngineOf(fields)));
 }
 
 function addressText(entity: EntityMetadata, stored: string): string | undefined {
@@ -613,6 +616,9 @@ function addressText(entity: EntityMetadata, stored: string): string | undefined
   const address = dbType === undefined ? undefined : bridgedDbAddress(dbType, stored, entity.name);
   return address === undefined ? undefined : hostPort(address);
 }
+
+/** Why this is no query that a person can be shown. */
+const queryFault = (query: unknown): string | undefined => (typeof query !== 'string' || query.trim().length === 0 ? 'A non-empty "query" string is required.' : unreadable(query, 'query'));
 
 /**
  * Query a DATABASE.
@@ -625,7 +631,7 @@ function addressText(entity: EntityMetadata, stored: string): string | undefined
  */
 // eslint-disable-next-line max-lines-per-function
 export function dbQueryAction(
-  deps: AgentUseDeps & { onPath: (exe: string) => boolean; profiles?: readonly DbProfileRow[]; dbClient?: DbClientCheck; container?: ContainerDeps; road?: DbRoad },
+  deps: AgentUseDeps & { onPath: (exe: string) => boolean; profiles?: readonly DbProfileRow[]; dbClient?: DbClientCheck; container?: ContainerDeps; road?: DbRoad; cloud?: CloudServices },
 ): UseAction {
   // The client check of this window (E1.7 spec §S7.6): one per action, built here with the action's own table, so a window cannot be wired without it and a good verdict is asked once for the window's life.
   const dbClient = deps.dbClient ?? bridgedDbClientCheck({ storageDir: deps.storageDir, note: deps.note, ...(deps.profiles === undefined ? {} : { rows: deps.profiles }) });
@@ -637,12 +643,9 @@ export function dbQueryAction(
     describeOutcome: execOutcome,
     bridgedTarget: (target) => tunnelledAddress(deps, target),
     namesTarget: (target) => beginsAtServer(deps, target),
-    validate(body) {
-      const query = (body as { query?: unknown }).query;
-      if (typeof query !== 'string' || query.trim().length === 0) {
-        return { ok: false, message: 'A non-empty "query" string is required.' };
-      }
-      const why = unreadable(query, 'query');
+    place: (body, target) => cloudPlace(deps, body, target),
+    validate(body, target) {
+      const why = queryFault((body as { query?: unknown }).query) ?? cloudRefusal(deps, body, target);
       return why === undefined ? { ok: true } : { ok: false, message: why };
     },
     summarize(body) {
@@ -653,6 +656,13 @@ export function dbQueryAction(
       const entity = entityFor(deps, ctx);
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
+      }
+      if (ctx.place !== cloudPlace(deps, body, ctx)?.says) {
+        return fail('denied', PLACE_CHANGED);
+      }
+      const cloud = cloudEngineOf(entity);
+      if (cloud !== undefined) {
+        return runCloudQuery(deps, ctx, entity, cloud, body);
       }
       const dbType = dbEngineOf(entity);
       if (dbType === undefined) {

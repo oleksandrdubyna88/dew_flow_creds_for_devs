@@ -1,4 +1,5 @@
-import { DB_ENGINES, dbEngineOf } from './dbEngine';
+import { cloudFieldsHtml, cloudTypeOptions, databaseString } from './cloudForm';
+import { DB_ENGINES, engineWordOf } from './dbEngine';
 import * as crypto from 'node:crypto';
 import { normalizeTags } from './sshOptions';
 import { CONFIG_FORMATS, CONFIG_FORMAT_LABELS } from './configFormat';
@@ -304,11 +305,9 @@ export function renderHtml(options: EntityFormOptions): string {
     ? `A config is stored${d?.vpnConfigFileName ? ` (${escapeHtml(d.vpnConfigFileName)})` : ''}. Pick a file to replace it.`
     : 'No config stored yet. The file is read locally and kept encrypted in SecretStorage.';
 
-  const engine = dbEngineOf(d ?? {}) ?? 'postgres';
-  const dbTypeOptions = DB_ENGINES.map(
-    (t) =>
-      `<option value="${t}"${engine === t ? ' selected' : ''}>${t}</option>`,
-  ).join('');
+  const engine = engineWordOf(d ?? {}) ?? 'postgres';
+  const stored = { details: d, connection: options.initialDbConnection };
+  const dbTypeOptions = DB_ENGINES.map((t) => `<option value="${t}"${engine === t ? ' selected' : ''}>${t}</option>`).join('') + cloudTypeOptions(d);
   const dbConnHint = options.hasStoredDbConnection
     ? 'The stored value is shown — edit freely; emptying it clears it.'
     : 'e.g. postgresql://user:pass@host:5432/db — kept encrypted in SecretStorage.';
@@ -626,10 +625,12 @@ ${formHeaderHtml({
   ${openSection('dbSection')}
     <label for="dbType">Database type</label>
     <select id="dbType">${dbTypeOptions}</select>
+    ${cloudFieldsHtml(stored)}
+    <div id="dbFields">
     <label for="dbConnection">Connection string</label>
     <input id="dbConnection" type="text" autocomplete="off" spellcheck="false"
            placeholder="postgresql://user:pass@host:5432/db"
-           value="${escapeHtml(options.initialDbConnection ?? '')}">
+           value="${escapeHtml(databaseString(stored))}">
     <p class="hint">${dbConnHint}</p>
     ${envRow('dbConnection', d)}
     <div class="row">
@@ -653,7 +654,7 @@ ${formHeaderHtml({
     <label for="dbPassword">Password</label>
     <input id="dbPassword" type="password" autocomplete="off">
     <p class="hint">The string and the fields are two-way linked — fill either.</p>
-    ${envRow('dbPassword', d)}
+    ${envRow('dbPassword', d)}</div>
   </fieldset>
 
   ${openSection('accountSection')}

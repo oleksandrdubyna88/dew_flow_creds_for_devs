@@ -9,7 +9,7 @@ test('the parts of a URL are read decoded', () => {
 });
 
 test('the port shown is the one that is asked: one written out, also where it is the own port of the scheme, or else the standard one', () => {
-  const shown = (stored: string): unknown[] => [dbDisplay(stored, 'clickhouse').dbParts?.port, dbDisplay(stored, 'clickhouse').dbPortIsDefault];
+  const shown = (stored: string): unknown[] => [dbDisplay(stored, { dbEngine: 'clickhouse' }).dbParts?.port, dbDisplay(stored, { dbEngine: 'clickhouse' }).dbPortIsDefault];
   assert.deepEqual(shown('https://u:p@h:443/d'), ['443', false]);
   assert.deepEqual(shown('http://u:p@h:80'), ['80', false]);
   assert.deepEqual(shown('https://u:443@h/d'), ['8443', true]);

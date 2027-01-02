@@ -1,3 +1,4 @@
+import { CLOUD_NAMES, cloudEngineOf } from './cloudStore';
 import { UseAction, UseActionContext, UseActionResult } from './useActions';
 import {
   NEW_SECRET_PLACEHOLDER,
@@ -286,14 +287,20 @@ async function prepare(
  * protection and nothing automatic is entitled to make it. Rotating the entry by hand still works:
  * the form is where a replacement chooses whether it stays woven.</p>
  */
-/** The two reasons a slot is not an agent's to rotate, asked in the cheap order. */
+/** A key of a cloud storage is made by the provider: no value drawn here could open it. */
+function cloudEntry(details: EntityMetadata): string {
+  const engine = cloudEngineOf(details);
+  return engine === undefined ? '' : `The key of ${CLOUD_NAMES[engine]} is made by the provider. Make a new one there and put it into the entry.`;
+}
+
+/** The reasons a slot is not an agent's to rotate, asked in the cheap order. */
 async function notRotatable(
   ctx: UseActionContext,
   details: EntityMetadata,
   slot: RotationSlot,
   deps: RotateDeps,
 ): Promise<string> {
-  const refused = oneUseEntry(details) || wovenSlot(details, slot);
+  const refused = cloudEntry(details) || oneUseEntry(details) || wovenSlot(details, slot);
   return refused === '' ? protectedSlot(ctx, slot, details, deps) : refused;
 }
 

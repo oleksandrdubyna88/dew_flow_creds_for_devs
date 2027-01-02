@@ -52,6 +52,20 @@ export function bridgedSiteFor(action: Pick<UseAction, 'bridgedSite'>, target: C
   return targetBridge(target) === undefined ? undefined : action.bridgedSite?.(target);
 }
 
+/** What the question to the person says of a call that no fixed sentence describes. */
+export interface CallPlace {
+  /** In the place of the action's own verb. */
+  readonly verb: string;
+  /** Where the call goes, and what comes back. */
+  readonly says: string;
+}
+
+/** The verb of one call, and its place when the action names one. */
+export function askedAs(action: Pick<UseAction, 'place' | 'verb'>, body: unknown, target: CallTarget): { readonly verb: string; readonly place?: string } {
+  const place = action.place?.(body, target);
+  return place === undefined ? { verb: action.verb } : { verb: place.verb, place: place.says };
+}
+
 /** The address a bridged dialog names: `read` for the dialog, which says with `named` what it showed, and `shown` for the run (`UseActionContext.address`). */
 export interface NamedTarget {
   /** Absent off a bridge and for an action that names no address: the dialog then waits for nothing. */
@@ -128,6 +142,8 @@ export interface UseActionContext {
    * when no dialog was shown or the address could not be read, which the dialog then said. INTERNAL: no contract names it.
    */
   readonly address?: string;
+  /** What `UseAction.place` answered for this call before consent. INTERNAL: no contract names it. */
+  readonly place?: string;
 }
 
 /**
@@ -262,6 +278,11 @@ export interface UseAction {
    * journal. Absent: the action's connection does not go through the server.
    */
   readonly bridgedTarget?: (target: CallTarget) => Promise<string | undefined>;
+  /**
+   * Where this call goes and what comes back, for a call that no fixed sentence describes (a cloud storage). It stands in the dialog, off a bridge too, in
+   * place of the site's sentence. The run gets what was shown as `UseActionContext.place`, and refuses when it would now say another one.
+   */
+  place?(body: unknown, target: CallTarget): CallPlace | undefined;
   /** False for a call that does not go through the server: its dialog names no address, and does not say that one could not be read. Absent: every call does. */
   readonly namesTarget?: (target: CallTarget) => boolean;
   /** Describe a finished call for the audit line (e.g. `exit 0`, `opened`). */

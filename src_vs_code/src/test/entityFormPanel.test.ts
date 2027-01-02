@@ -325,3 +325,14 @@ test('a port forward that cannot be read refuses the save and is named by its pl
   assert.equal(await agreed([good, { kind: 'local', rule: ' ' }]), true, 'a row nobody filled in is left out');
   assert.equal(await agreed([{ kind: 'local', rule: '5432:db' }], 'credential'), true, 'an entry of another type stores no forward');
 });
+
+test('the key of a cloud storage is bound to no variable, also when the entry was a database with one', () => {
+  const cloud = { region: 'eu-central-1', keyId: 'DEMOKEYID0000000', secret: 'demo/secret', bucket: 'demo-reports' };
+  const envBindings = { dbConnection: 'DATABASE_URL', dbPassword: 'DB_PASSWORD', password: 'OTHER' };
+  const panel = world();
+  const values = panel.toValues({ ...posted('db'), dbType: 's3', cloud, envBindings }, { entityId: 'e1', initial: { envBindings } } as never);
+  assert.deepEqual(values.details.envBindings, { password: 'OTHER' });
+  assert.deepEqual([values.details.cloudScope, values.details.cloudSite], ['demo-reports', 's3.eu-central-1.amazonaws.com, key DEMOKEYID0000000']);
+  const database = panel.toValues({ ...posted('db'), dbType: 'postgres', cloud, envBindings }, { entityId: 'e1' } as never);
+  assert.deepEqual([database.details.envBindings?.dbConnection, database.details.cloudScope], ['DATABASE_URL', undefined]);
+});

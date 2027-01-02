@@ -9,6 +9,7 @@ import { mcpSwitchScript } from './mcpSwitchScript';
 import { configTabsScript } from './configTabsScript';
 import { qrPasteScript } from './qrPasteScript';
 import { formWeaveScripts } from './formWeaveScripts';
+import { cloudFormScript } from './cloudForm';
 import { dbFormScript } from './dbFormScript';
 import { generateWiring, overlayEditorWiring } from './entityFormScriptGen';
 import { formVisibilityScript } from './formVisibilityScript';
@@ -341,6 +342,7 @@ export function formPageScript(
   updateVisibility();
 
   ${dbFormScript()}
+  ${cloudFormScript()}
 
   // ---- VPN config file: read locally, carried with the form ----
   let vpnConfigContent = '';
@@ -556,7 +558,7 @@ export function formPageScript(
       clearVpnKey: chk('clearVpnKey'),
       vpnType: val('vpnType'), vpnConfigContent, vpnConfigFileName: val('vpnConfigFileName'),
       clearVpnConfig: chk('clearVpnConfig'), vpnLauncherEntityId: val('vpnLauncherEntityId'),
-      dbType: val('dbType'), dbConnection: val('dbConnection'),
+      dbType: val('dbType'), dbConnection: val('dbConnection'), cloud: collectCloud(),
       command: val('command'), commandNote: val('commandNote'), commandArgs: argRows, terminalOs: val('terminalOs'), sshEntityId: val('sshEntityId'), alwaysRun: chk('alwaysRun'), claudeTmux: claudeTmuxData(),
       envBindings: collectEnvBindings(), lifetime: val('lifetime'),
       scriptLanguage: val('scriptLanguage'), scriptBody: val('scriptBody'), scriptVars: scriptVarRows,
