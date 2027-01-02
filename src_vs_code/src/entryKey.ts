@@ -85,11 +85,11 @@ type Unmarked = Omit<AuthenticatorItem, 'entry'>;
 
 /**
  * An item's mark under the entry's own key: only who has the key can make it. It covers the entry, the PIN wrap beside the
- * item and everything the item says, so one that came from another entry, and one that was changed, are both noticed.
+ * item and every field of the item, known to this version or not, so one that came from another entry, and one that was changed, are both noticed.
  */
 function itemMark(key: Buffer, pinWrap: KeyWrap, of: EntryOf, item: Unmarked): Buffer {
-  const { kind, id, label = null, rpId = null, createdAt, salt, iv, tag, data } = item;
-  return crypto.createHmac('sha256', key).update(boundTo(of, pinWrap)).update(JSON.stringify(['item', kind, id, label, rpId, createdAt, salt, iv, tag, data])).digest();
+  const said = Object.entries(item).filter(([name, value]) => name !== 'entry' && value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
+  return crypto.createHmac('sha256', key).update(boundTo(of, pinWrap)).update(JSON.stringify(said)).digest();
 }
 
 /** Whether this is the entry's own key: the header has an authenticator, and each one is as it was when it was added to this very entry. */

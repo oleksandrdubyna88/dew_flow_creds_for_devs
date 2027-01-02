@@ -508,7 +508,7 @@ test('an authenticator belongs to one entry: the whole values of another entry w
 });
 
 test('an authenticator whose stored item was changed or is damaged is not kept in silence: the next one gets a new key, and it is named to be added again', async () => {
-  const changes: Record<string, object> = { 'another label': { label: 'renamed' }, 'another ciphertext': { data: 'AAAA' }, 'no tag': { tag: undefined }, 'a kind of a later version': { kind: 'later', label: 'from later' } };
+  const changes: Record<string, object> = { 'another label': { label: 'renamed' }, 'another ciphertext': { data: 'AAAA' }, 'no tag': { tag: undefined }, 'one more field': { added: true }, 'a kind of a later version': { kind: 'later', label: 'from later' } };
   for (const [name, change] of Object.entries(changes)) {
     const w = windowOver(disk(await enrolledEntry()));
     const before = wrapOf(carried(await w.storage.getPassword(ACCOUNT, ENTRY)));
