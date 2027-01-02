@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The list of folder types names all nine folders of a **Project**.
 - The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
 - **Delete remote too** says that a computer which still has the account writes its copy there again.
-- **Read this from code**: the last line under the code changes with the language.
+- **Read this from code**: the last line under the code changes with the language. For a config in .env, YAML, XML, TOML or INI the text under the code says that the code reads JSON, and what to put in its place. An agent that asks for the code is told the same.
 - The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
 - The text field of a port forward has its full width again.
 
