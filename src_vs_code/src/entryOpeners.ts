@@ -286,9 +286,9 @@ interface OwnKey {
   readonly header: EntryHeader;
 }
 
-/** The key under the typed PIN, when every authenticator beside it was added to this very entry — nothing, and no copy left, otherwise. */
+/** The key under the typed PIN, when there are authenticators this version can read and each was added to this very entry — nothing, and no copy left, otherwise. */
 async function ownKey(header: EntryHeader | undefined, typed: TypedPin): Promise<OwnKey | undefined> {
-  if (header?.keyWraps === undefined) {
+  if (header === undefined || authenticatorsOf(header).length === 0) {
     return undefined;
   }
   const raw = await entryKeyByPin(header, typed.at.accountId, typed.pin);
