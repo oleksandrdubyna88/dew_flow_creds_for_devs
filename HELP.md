@@ -606,9 +606,10 @@ Connection strings with passwords often end up in files and chats. Here the stri
 
 Right-click a folder, choose **Add Entity**, type a **Name** and choose the type **Database**.
 
-- Choose the **Database type**: postgres, mysql, mssql, mongodb, redis, clickhouse or elasticsearch.
+- Choose the **Database type**: postgres, mysql, mssql, mongodb, redis, clickhouse, elasticsearch or cassandra.
 - Paste a **Connection string**, or fill in **Host**, **Port**, **Database**, **User** and **Password**. Each side fills in the other.
-- For ClickHouse and Elasticsearch tick **Require TLS** if the server uses HTTPS. Without it the password is sent as it is.
+- For Cassandra the field **Database** is called **Keyspace**.
+- For ClickHouse, Elasticsearch and Cassandra tick **Require TLS** if the server uses TLS (HTTPS). Then an agent's query never sends the password without TLS.
 - Press **Save**.
 
 To open it, you need a database extension in VS Code. If you have none, CredsForDevs offers to install one.
@@ -2373,7 +2374,7 @@ An agent cannot:
 
 ### What it is
 
-Lets an agent run a query on a stored database without seeing its password. PostgreSQL, MySQL, MariaDB and SQL Server work on this computer. Through a Remote Bridge, an agent on a server can also query MongoDB, Redis, ClickHouse and Elasticsearch.
+Lets an agent run a query on a stored database without seeing its password. PostgreSQL, MySQL, MariaDB and SQL Server work on this computer. Through a Remote Bridge, an agent on a server can also query MongoDB, Redis, ClickHouse, Elasticsearch and Cassandra.
 
 ### Why
 
@@ -2390,7 +2391,7 @@ An agent often has to look at real data. It sends the query, VS Code logs in, an
 
 - On Windows, for PostgreSQL, MySQL, MariaDB and SQL Server, run **CredsForDevs: Prepare Database Container** in the Command Palette once. It needs a current WSL with `wslc` and a network connection, and takes some minutes. Run it again when a message asks for it after an update.
 - On Linux, a bridge can query SQL Server with Microsoft's `sqlcmd`, in the versions that were tested. PostgreSQL, MySQL and MariaDB are refused there.
-- MongoDB, Redis, ClickHouse and Elasticsearch need no client, on Windows and Linux.
+- MongoDB, Redis, ClickHouse, Elasticsearch and Cassandra need no client, on Windows and Linux.
 - From macOS, no database can be queried through a bridge.
 
 ### How to use it
@@ -2401,22 +2402,23 @@ The agent calls `creds_query`. With a token, `creds db <token> -- "select 1"` do
 - MongoDB: one command as JSON, such as `{"find": "users"}`.
 - Redis: one command, such as `GET user:1`.
 - Elasticsearch: one request, such as `GET /orders/_search`, with the body below it.
+- Cassandra: one CQL statement, such as `SELECT * FROM orders LIMIT 10`. At most 1000 rows come back, and the answer says when there can be more.
 
 For MongoDB, Redis and Elasticsearch only commands of a fixed list are allowed.
 
 Through a bridge, the address in the entry is read from the server: `localhost` is that server. TLS with a valid certificate is expected. To accept others, open **Settings** in the **...** menu of the view and turn on **Accept Self Signed Database Certificates**.
 
-Redis, ClickHouse and Elasticsearch are sent the password itself, so the connection has to protect it. Without TLS, or with a certificate that no public authority signed, the first query is refused and a notice asks you. Press **Allow for this database** only if you know this database. Then the agent must send the query again.
+Redis, ClickHouse, Elasticsearch and Cassandra are sent the password itself, so the connection has to protect it. Without TLS, or with a certificate that no public authority signed, the first query is refused and a notice asks you. Press **Allow for this database** only if you know this database. Then the agent must send the query again. If **Accept Self Signed Database Certificates** is off, the notice leads you to **Settings** first: turn it on there.
 
 **Settings** lists under **Passwords sent without TLS** what you allowed. Clear a box to take it back. With **Require TLS** in the entry, the password is never sent without TLS.
 
 ### What can go wrong
 
-**Accept Self Signed Database Certificates** holds for all database entries. The first certificate is taken without a question and remembered. Somebody in the place of the database at that moment can get the password. For Redis, ClickHouse and Elasticsearch you are asked about it.
+**Accept Self Signed Database Certificates** holds for all database entries. The first certificate is taken without a question and remembered. Somebody in the place of the database at that moment can get the password. For Redis, ClickHouse, Elasticsearch and Cassandra you are asked about it.
 
 Agents may not send commands of the client program itself, such as `\copy` in `psql`, because they could read the password.
 
-If you edit a Redis, ClickHouse or Elasticsearch entry in an older version of the extension, it is saved as PostgreSQL. Choose the type again, and check **Require TLS** and the port.
+If you edit a Redis, ClickHouse, Elasticsearch or Cassandra entry in a version of the extension that does not know this type yet, it is saved as PostgreSQL. Choose the type again, and check **Require TLS** and the port.
 
 ### Messages
 
@@ -2424,7 +2426,7 @@ If you edit a Redis, ClickHouse or Elasticsearch entry in an older version of th
   - Why: A query on this computer needs the client program of the database: `psql`, `mysql` or `sqlcmd`.
   - What to do: Install the program, restart VS Code and try again.
 - **… can be queried only through a Remote Bridge, from an agent on a server.**
-  - Why: Redis, ClickHouse and Elasticsearch are not available to an agent on this computer. For MongoDB the message is “cannot be queried through the broker”.
+  - Why: Redis, ClickHouse, Elasticsearch and Cassandra are not available to an agent on this computer. For MongoDB the message is “cannot be queried through the broker”.
   - What to do: Use an agent on a server through a Remote Bridge (see *Use your vault on a remote host*), or query the database yourself.
 - **Refused: …**
   - Why: The query holds a command of the client program, for example a line that begins with a backslash in `psql`. Such commands could read the password.
@@ -2448,7 +2450,7 @@ If you edit a Redis, ClickHouse or Elasticsearch entry in an older version of th
   - Why: The certificate was replaced, a SQL Server without a certificate of its own was restarted, or another program answers in its place.
   - What to do: Press **Trust the new one** only if you know why it changed. Otherwise ask the administrator.
 - **… has no TLS, and … is sent its password as it is.**
-  - Why: Redis, ClickHouse and Elasticsearch get the password without protection when there is no TLS.
+  - Why: Redis, ClickHouse, Elasticsearch and Cassandra get the password without protection when there is no TLS.
   - What to do: Turn on TLS in the database. Or press **Allow for this database** in the notice, if you accept the risk, and let the agent ask again.
 - **The port of "…" is that of ClickHouse's native protocol.**
   - Why: The entry holds port 9000 or 9440. Agents ask ClickHouse over HTTP.
@@ -2462,6 +2464,9 @@ If you edit a Redis, ClickHouse or Elasticsearch entry in an older version of th
 - **… cannot be … through a Remote Bridge.**
   - Why: For MongoDB, Redis and Elasticsearch only commands of a fixed list are allowed.
   - What to do: Use one of the commands that the message names. For Redis, use `SCAN` and not `KEYS`.
+- **… cannot be used through a Remote Bridge, because Cassandra keeps password hashes or the statements of others there.**
+  - Why: Cassandra keeps password hashes or the statements of others there. The name may not stand in the statement at all, not even in a text or a comment, and not in the field **Keyspace** of the entry.
+  - What to do: Use another keyspace, and leave the name out of the statement. To see the users of Cassandra, sign in to it yourself.
 
 ## See what agents did
 

@@ -7,6 +7,7 @@ const { startFake, startRelay } = require('./dbRoadFakes.cjs');
 const { leaksIn, masked } = require('./dbRoadLeaks.cjs');
 const { carry, REDIS_LOG, USER } = require('./dbRoadServers.cjs');
 const { CLICKHOUSE_TABLES } = require('./dbRoadClickhouseServers.cjs');
+const { CASSANDRA_FILES_WITH } = require('./dbRoadCassandraServers.cjs');
 const { storedOf } = require('./dbRoadProduct.cjs');
 const { until } = require('./dbRoadTool.cjs');
 
@@ -82,8 +83,10 @@ function kitOf({ rig, window, at, processes = commandLines }) {
     clickhouse: { ch: { host: 'ch', port: 8443 }, 'ch-plain': { host: 'ch-plain', port: 8123 } },
     clickhouseTables: async (name) => (await rig.tool.exec(rig.containers[name], CLICKHOUSE_TABLES)).out,
     elasticsearch: { es: { host: 'es', port: 9200 }, 'es-plain': { host: 'es-plain', port: 9200 } },
+    cassandra: { ca: { host: 'ca', port: 9042 }, 'ca-plain': { host: 'ca-plain', port: 9042 } },
+    cassandraFilesWith: async (name, text) => (await rig.tool.exec(rig.containers[name], CASSANDRA_FILES_WITH, { input: text })).out,
     /** An entry's connection, by the rig's own user and password unless the leg says another. */
-    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig', redis: '0', clickhouse: 'rig', elasticsearch: '' }[dbType], ...given }),
+    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig', redis: '0', clickhouse: 'rig', elasticsearch: '', cassandra: 'rig' }[dbType], ...given }),
     /** One query; `call.onStart` runs when its turn comes. */
     async ask(call) {
       const result = await window.ask(call);

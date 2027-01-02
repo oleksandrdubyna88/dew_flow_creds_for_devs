@@ -9,6 +9,7 @@ export const DB_DEFAULT_PORTS: Record<DbEngine, string> = {
   redis: '6379',
   clickhouse: '8123',
   elasticsearch: '9200',
+  cassandra: '9042',
 };
 
 /** A scheme or a port without TLS, and the one with it. */
@@ -18,6 +19,7 @@ type PlainAndTls = readonly [string, string];
 export const TLS_CHECKBOX: Readonly<Partial<Record<DbEngine, { readonly schemes: PlainAndTls; readonly ports: PlainAndTls }>>> = {
   clickhouse: { schemes: ['http', 'https'], ports: ['8123', '8443'] },
   elasticsearch: { schemes: ['http', 'https'], ports: ['9200', '9200'] },
+  cassandra: { schemes: ['cassandra', 'cassandra'], ports: ['9042', '9042'] },
 };
 
 /** `https:`, or `tls=true` in the query, decoded. The form's own copy is in `dbFormScript.ts`. */

@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — a database entry can be a Cassandra, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `cassandra` takes a `cassandra://` address (port 9042 unless it names another), with a keyspace if you like. Measured with Cassandra 4.1 and 5.0:
+
+- **One CQL statement.** The rights of the entry's user decide what it may do. The first 1000 rows are returned as JSON, and the answer says when there can be more. Large numbers keep their digits.
+- **`system_auth`, `system_traces`, `system_views` and `system.prepared_statements` are refused**: password hashes stand there, or the statements of others, a `CREATE ROLE` with its password among them.
+- Only a login with user and password is used. A server that asks for another one is sent nothing of the entry.
+- Cassandra is sent its password as it is, so the rules of Redis, ClickHouse and Elasticsearch hold, with the checkbox *Require TLS* too.
+
 ### Fixed — the form keeps the options of a connection string (#608)
 
 - An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
