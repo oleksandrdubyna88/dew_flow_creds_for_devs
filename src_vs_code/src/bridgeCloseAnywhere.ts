@@ -12,8 +12,6 @@ import { entityKey } from './entityFlags';
 export type CloseOutcome = 'closed' | 'not-open' | 'no-answer';
 
 export interface CloseAnywhereDeps {
-  /** The new flow's switch (§4.5); off, only this window's old road is closed. */
-  readonly flowOn: boolean;
   /** Whether this window holds the bridge to `key`. */
   readonly holdsHere: (key: string) => boolean;
   /** This window's Close (`closeScoped` of `agentCommands.ts`): `true` when it had one. */
@@ -29,9 +27,9 @@ const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTim
 
 type Board = NonNullable<CloseAnywhereDeps['board']>;
 
-/** The board, when the bridge to `key` may be another window's: the new flow is on and this window does not hold it. */
+/** The board, when the bridge to `key` may be another window's: this window does not hold it. */
 function boardFor(deps: CloseAnywhereDeps, key: string): Board | undefined {
-  return deps.flowOn && !deps.holdsHere(key) ? deps.board : undefined;
+  return !deps.holdsHere(key) ? deps.board : undefined;
 }
 
 /** Where the bridge to a key is held, as far as this window can tell. */

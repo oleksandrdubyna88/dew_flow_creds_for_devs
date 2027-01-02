@@ -114,7 +114,6 @@ import { dbRoadOf } from './dbRoadWiring';
 import { aliasListingTrace, bridgeScopesOf, bridgeWallOf, dbContainerAtActivation } from './bridgeWiring';
 import { onBridgeCheckbox, reportCloseFailure, tellCloseOutcome, windowBridges } from './bridgeBoardWiring';
 import { registerDbContainerCommand } from './commands/dbContainerCommand';
-import { BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED } from './bridgeFlowSwitch';
 import { vaultRefSource } from './vaultRefSource';
 import { closeStorage, openStorage } from './sharedStateWiring';
 import { changeIn } from './stateStore';
@@ -203,7 +202,7 @@ export async function activate(real: vscode.ExtensionContext): Promise<void> {
     },
   );
   // S2 and F-M7-8: this window's bridge sessions, and the board of the bridges every window holds (`bridgeBoardWiring.ts`).
-  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), legacyOpen: (key) => bridges.isOpen(key), flowOn: BRIDGE_FLOW_ENABLED, tree: provider });
+  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), sshRuns: (key) => bridges.isOpen(key), tree: provider });
   // T24b: the doors the MCP switches do not show, read here where the sources live.
   const doorSources: DoorSources = {
     aliasesFor: cliAliasesFor,
@@ -504,7 +503,7 @@ export async function activate(real: vscode.ExtensionContext): Promise<void> {
   const useActions = new UseActionRegistry();
   // What the reference resolver reads, and a Remote Bridge's wall over this machine's scope store (change 11.1, S1).
   const refSource = vaultRefSource(storage);
-  const bridgeWall = { ...bridgeWallOf(storage, bridgeScopesOf(storageDir), refSource), traceAliases: aliasListingTrace(BRIDGE_FLOW_ENABLED, aliasMap, (line) => log.info('bridge', line)) };
+  const bridgeWall = { ...bridgeWallOf(storage, bridgeScopesOf(storageDir), refSource), traceAliases: aliasListingTrace(aliasMap, (line) => log.info('bridge', line)) };
   // Named rather than positional, and every one of them answered on the vault's side of the wall:
   // this class holds grants, not stored records, so it should no more read `burnPolicy` than it
   // reads a password. `brokerHooks.ts` carries the record of what the positional list cost.
@@ -872,8 +871,6 @@ export async function activate(real: vscode.ExtensionContext): Promise<void> {
   bridgeSessions.whenClosedByRequest = agentApi.closedByRequest;
   context.subscriptions.push(onBridgeCheckbox({ treeView, closing: bridgesClosing, closeAnywhere: agentApi.closeAnywhere, tell: tellCloseOutcome, failed: reportCloseFailure((line) => log.warn('bridge', line)), nameOf: (accountId, nodeId) => storage.getNode(accountId, nodeId)?.name, refresh: () => provider.refresh() }));
   registerDbContainerCommand(register, db.container, context.extensionPath, (message) => log.info('db-container', message));
-  // §4.5: the database container serves bridged queries only, so its Prepare command shows in the palette only where the new flow is on.
-  void vscode.commands.executeCommand('setContext', BRIDGE_FLOW_CONTEXT, BRIDGE_FLOW_ENABLED);
   registerWslRelayCommands({ register, relaySettings, sshAgent, startRelay: (command, distros) => relayStart.start(command, distros), windowsCredsForWsl, wslRelay });
 
   // ---------- sharing ----------

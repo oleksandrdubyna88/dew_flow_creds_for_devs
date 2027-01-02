@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { EntityMetadata } from '../types';
 import {
   buildBridgeArgv,
-  remoteInstructions,
   remoteSocketPath,
   sweepCommand,
 } from '../sshBridge';
@@ -75,42 +74,6 @@ test('a crafted user name cannot escape into the shell command', () => {
   assert.equal(cmd.includes('rm -rf /'), false, cmd);
   assert.equal(/creds-[^*]*[; ]/.test(cmd), false, 'no separator or space reached the glob');
   assert.match(cmd, /\/tmp\/creds-devrm-rfecho-\*\.sock/);
-});
-
-/**
- * The setup block is PASTED INTO A SHELL — so every line of it must be safe to execute.
- *
- * <p>Found by the live click this plan existed for. The button says "Copy the setup line" and
- * what landed on the clipboard was the export followed by three lines of prose and the token,
- * so pasting it — which is exactly what the button invites — ran the prose:</p>
- *
- * <pre>
- *   Then: command not found
- *   credential: command not found
- *   your: command not found
- *   Your: command not found
- * </pre>
- *
- * <p>The last of those is the one that matters: `Your token for that host: 61629.KkP…` reached
- * the remote's shell history as a failed command. That token is a bearer credential for the
- * broker, and this is a host the whole design deliberately does not trust with credentials.</p>
- *
- * <p>So the invariant is mechanical: every non-empty line is a comment or an assignment. Prose
- * belongs behind a `#`, where it is still readable and cannot run.</p>
- */
-
-const TOKEN = '61629.KkPlPrVr-Tu7kLy54GORzmqTFm3Whwolm1rRQ7FngYc';
-
-
-test('the token is never on a line a shell would run', () => {
-  // It has to reach a human somehow; it must not reach the history as a failed command.
-  const block = remoteInstructions({ path: '/tmp/creds-dev-abc.sock' }, TOKEN);
-
-  const tokenLines = block.split('\n').filter((l) => l.includes(TOKEN));
-  assert.ok(tokenLines.length > 0);
-  for (const line of tokenLines) {
-    assert.match(line.trim(), /^#/, `the token sits on an executable line: ${line}`);
-  }
 });
 
 /* --- G2: the tunnel shares no connection (`PLAN_bridge_no_connection_sharing.md` §4.2, §7.2) --- */

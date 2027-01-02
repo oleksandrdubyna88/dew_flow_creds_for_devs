@@ -35,7 +35,6 @@ function rig(what: string, over: Partial<CloseAnywhereDeps> = {}, held = true) {
     await over.sleep?.(ms);
   };
   const deps: CloseAnywhereDeps = {
-    flowOn: true,
     holdsHere: () => false,
     closeHere: (accountId, nodeId) => {
       log.closeHere.push(`${accountId}:${nodeId}`);
