@@ -53,6 +53,7 @@ done
 
 [[ -n "$ARCHIVE" ]] || die "which archive? Usage: ./restore-archive.sh <archive.cvbk> [--key-file F] [--verify-only]"
 [[ -f "$ARCHIVE" ]] || die "'${ARCHIVE}' does not exist"
+[[ -r "$ARCHIVE" ]] || die "'${ARCHIVE}' cannot be read by this user. Start the script as root, with sudo."
 ARCHIVE="$(realpath "$ARCHIVE")"
 
 # ---- the key, and never on a command line ------------------------------------------------------
@@ -81,9 +82,11 @@ else
 fi
 
 # The image is what holds the verbs, so the binary that reads the archive is the same build that
-# wrote it. Read-only mounts everywhere: verifying must not be able to change anything.
+# wrote it. The archive is mounted read-only: verifying must not be able to change it.
+# --user: the image runs as a user of its own, who can neither read the key in the scratch directory
+# nor write the tree into it. As the person who started this script it can do both, and nobody else can.
 cvbk() {
-  docker run --rm \
+  docker run --rm --user "$(id -u):$(id -g)" \
     -v "$(dirname "$ARCHIVE")":/archive:ro \
     -v "${SCRATCH}":/scratch \
     "$IMAGE" "$@"
@@ -221,9 +224,12 @@ rollback() {
     return "$rc"
   fi
   if [[ -n "$DISPLACED" && -d "$DISPLACED" ]]; then
-    rm -rf "$DATA_DIR"
+    # Moved, then deleted: its files belong to the server's user by now, and only root may delete those.
+    mv "$DATA_DIR" "${DATA_DIR}.failed-restore-${STAMP}"
     mv "$DISPLACED" "$DATA_DIR"
     warn "original data restored to ${DATA_DIR}"
+    rm -rf "${DATA_DIR}.failed-restore-${STAMP}" 2>/dev/null ||
+      warn "delete ${DATA_DIR}.failed-restore-${STAMP} as root: it holds the vaults of the failed restore"
   fi
   finish_marker
   # Reported rather than swallowed. A rollback that could not restart the stack leaves the operator

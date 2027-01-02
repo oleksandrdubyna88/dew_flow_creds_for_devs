@@ -113,6 +113,11 @@ if [[ "$1" == "run" ]]; then
   # write where the real binary would have written.
   scratch=""
   prev=""
+  # The image has a user of its own, and the scratch directory is closed to it: without --user the real
+  # binary finds no key there. Seen on a real stack, where no restore had ever worked.
+  case " $* " in
+    *"-archive "*) [[ " $* " == *" --user $(id -u):$(id -g) "* ]] || { echo "The key file '/scratch/key' does not exist." >&2; exit 1; } ;;
+  esac
   for arg in "$@"; do
     [[ "$prev" == "-v" && "$arg" == *":/scratch" ]] && scratch="${arg%:/scratch}"
     prev="$arg"

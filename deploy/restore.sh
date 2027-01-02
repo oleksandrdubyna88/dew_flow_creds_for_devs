@@ -46,6 +46,7 @@ if [[ -z "$ARCHIVE" ]]; then
   log "newest archive: ${ARCHIVE}"
 fi
 [[ -f "$ARCHIVE" ]] || die "'${ARCHIVE}' does not exist"
+[[ -r "$ARCHIVE" ]] || die "'${ARCHIVE}' cannot be read by this user. Start the script as root, with sudo."
 
 # Verify BEFORE touching anything that is currently working.
 tar -tzf "$ARCHIVE" >/dev/null 2>&1 || die "'${ARCHIVE}' is not a readable archive; nothing was changed"
@@ -92,9 +93,12 @@ rollback() {
     return "$rc"
   fi
   if [[ -n "$DISPLACED" && -d "$DISPLACED" ]]; then
-    rm -rf "$DATA_DIR"
+    # Moved, then deleted: its files belong to the server's user by now, and only root may delete those.
+    mv "$DATA_DIR" "${DATA_DIR}.failed-restore-${STAMP}"
     mv "$DISPLACED" "$DATA_DIR"
     warn "original data restored to ${DATA_DIR}"
+    rm -rf "${DATA_DIR}.failed-restore-${STAMP}" 2>/dev/null ||
+      warn "delete ${DATA_DIR}.failed-restore-${STAMP} as root: it holds the vaults of the failed restore"
   fi
   if ! docker compose up -d >/dev/null 2>&1; then
     warn "the stack did NOT start again. Run 'docker compose up -d' here and read its output."
