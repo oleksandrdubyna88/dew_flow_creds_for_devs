@@ -3,8 +3,8 @@
 // its files, calls do not disturb each other, nothing is left. Ten legs, each cold, each its own process, world and counterpart(s), each with the
 // real resolve over a vault of its own credential: a stored key, a key that the person named by its path, a password. Before the first click the leg
 // writes `keys/<pid>/known_hosts-e1` (the file of an entry that this window does not own) and reads the SHA-256 of the person's key file.
-//   (a) two installs that overlap, (b) a bridge with its check, (c) a bridge replaced by a second (the gate is on: a call is held at its first run, so
-//   the overlap is made and not hoped for); (d) the password entry against K2, the entry pinned to K1 (no gate).
+//   (a) two installs that overlap, (b) a bridge with its check, (c) two clicks that open one bridge (the gate is on: a call is held at its first run, so
+//   the overlap is made and not hoped for); (d) the password entry against K2, the entry pinned to K1, (e) the password entry's bridge (no gate).
 // Every leg ends with the checks of its calls' files (M6.3 for the overlapping installs; M6.4-M6.6, M6.8, the closed list and the clients, in `finish`).
 // Each check holds the words of M6's last column. A proving run of this file passes no row. `askpass.sh` is the window's helper, not a file of a
 // call (the lead's answer A2): it is listed by name and SHA-256, and not counted among the files of these calls.
@@ -72,73 +72,68 @@ async function bridge(ctx, setup) {
   const { info, product } = ctx;
   const leg = ctx.rig;
   const { roads } = setup;
-  const keyLeg = setup.credential !== 'password';
   await rig.press(leg, roads, 'openRemoteBridge', 30_000);
   await roads.gate.waitHeld(1, 40_000);
   roads.sampler.take('O1');
   const first = roads.bridges[0];
   const pins = roads.gate.held();
   const endedBeforeO1 = first?.exitedAt !== null && first?.exitedAt < sampleOf(roads, 'O1').t;
-  if (keyLeg && first?.remote !== undefined) {
+  if (first?.remote !== undefined) {
     await within(5_000, () => sec.isSocket(first.remote));
   }
   info(`${leg.label}: at O1 the bridge's ssh ${endedBeforeO1 ? 'had ended by itself (the two calls did not overlap)' : 'was alive'}`);
   roads.gate.release(pins[0]);
   await within(40_000, () => modeRuns(product, roads) >= 1);
-  // A password entry's bridge ends by itself (its login is refused): it is a call that ended, so O2 is taken after its end and the count of M6.6 is exact.
-  await within(5_000, () => keyLeg || first?.exitedAt !== null);
   roads.sampler.take('O2');
   await rig.press(leg, roads, 'closeRemoteBridge', 5_000);
   await within(5_000, () => first?.exitedAt !== null);
   roads.sampler.take('O3');
-  const alone = keyLeg ? 0 : 1; // the password entry's bridge, ended by itself before O2
-  return { expectedCalls: 2, points: [{ point: 'O2', ended: 1 + alone }, { point: 'O3', ended: 2 }] };
+  return { expectedCalls: 2, points: [{ point: 'O2', ended: 1 }, { point: 'O3', ended: 2 }] };
 }
 
-/** (c) A bridge replaced by a second: two clicks in the same tick; O1 both checks held, O2 the first released, O3 the second, O4 the second bridge closed. */
-async function replaced(ctx, setup) {
-  const { info, product } = ctx;
+/** (c) Two clicks in the same tick open ONE bridge: the second finds its owner lock taken and writes no file. O1 the check is held, O2 it is released, O3 the bridge closed. */
+async function twoClicks(ctx, setup) {
+  const { check, product } = ctx;
   const leg = ctx.rig;
   const { roads } = setup;
-  const keyLeg = setup.credential !== 'password';
   const clicks = [rig.pressNow(leg, roads, 'openRemoteBridge'), rig.pressNow(leg, roads, 'openRemoteBridge')];
   await within(30_000, () => clicks.every((click) => click.settled()));
-  const [first, second] = roads.bridges;
-  // The manager kills the first bridge's ssh at the second start: it can die before its shim wrote a record, so its end is the child's own `exited`, and the shim's record when there is one.
-  const firstStart = sec.recordedStarts(leg).find((one) => first?.remote !== undefined && sec.remoteOf(one.argv) === first.remote);
-  await within(5_000, () => first?.exitedAt !== null && (firstStart === undefined || !rig.alive(firstStart)));
-  await roads.gate.waitHeld(2, 40_000);
+  await roads.gate.waitHeld(1, 40_000);
   roads.sampler.take('O1');
-  const pins = roads.gate.held();
-  roads.gate.release(pins[0]);
+  roads.gate.release(roads.gate.held()[0]);
   await within(40_000, () => modeRuns(product, roads) >= 1);
-  // A password entry's bridges end by themselves (their login is refused): they are calls that ended, so O2 is taken after both ends and the count of M6.6 is exact.
-  await within(5_000, () => keyLeg || roads.bridges.every((one) => one.exitedAt !== null));
   roads.sampler.take('O2');
-  roads.gate.release(pins[1]);
-  await within(40_000, () => modeRuns(product, roads) >= 2);
-  roads.sampler.take('O3');
+  check(`${leg.label}: two clicks in the same tick start one bridge, and it is still up`, roads.bridges.length === 1 && roads.bridges[0].exitedAt === null, JSON.stringify(roads.bridges.map((one) => [one.remote, one.exitedAt])));
   await rig.press(leg, roads, 'closeRemoteBridge', 5_000);
-  await within(5_000, () => second?.exitedAt !== null);
-  roads.sampler.take('O4');
-  const firstMode = roads.outcomes.find((one) => first?.remote !== undefined && one.argv.at(-1) === product.modeCheckCommand({ path: first.remote }));
-  info(`${leg.label}: seen, not judged: the first spawned bridge is the one named ${first?.remote === undefined ? '?' : base(first.remote)} (exit ${first?.exitCode}), and its check's mode run answered ${JSON.stringify(firstMode?.outcome?.stdout ?? null)} with exit ${firstMode?.outcome?.exitCode ?? null}`);
-  const alone = keyLeg ? 0 : 1; // the password entry's second bridge, ended by itself before O2 (the first ended at the second start in both)
-  return { expectedCalls: 4, points: [{ point: 'O2', ended: 2 + alone }, { point: 'O3', ended: 3 + alone }, { point: 'O4', ended: 4 }] };
+  await within(5_000, () => roads.bridges[0]?.exitedAt !== null);
+  roads.sampler.take('O3');
+  return { expectedCalls: 2, points: [{ point: 'O2', ended: 1 }, { point: 'O3', ended: 2 }] };
 }
 
-/** (d) The password entry against K2: no gate; the three roads once. */
+/** (e) The password entry's bridge: its login is refused, so the open fails: one call, whose files go at its end, and no reconnect. */
+async function refusedBridge(ctx, setup) {
+  const { check } = ctx;
+  const leg = ctx.rig;
+  const { roads } = setup;
+  await rig.press(leg, roads, 'openRemoteBridge', 30_000);
+  await within(15_000, () => roads.bridges[0]?.exitedAt !== null);
+  // Longer than the first delay of a reconnect (1 s): a bridge that came back would show here.
+  await within(3_000, () => roads.bridges.length > 1);
+  roads.sampler.take('O1');
+  check(`${leg.label}: a refused bridge is started once and does not come back`, roads.bridges.length === 1, String(roads.bridges.length));
+  return { expectedCalls: 1, points: [{ point: 'O1', ended: 1 }] };
+}
+
+/** (d) The password entry against K2: no gate; the install and the bridge once. Its login is refused, so the open fails and no check runs. */
 async function againstK2(ctx, setup) {
-  const { product } = ctx;
   const leg = ctx.rig;
   const { roads } = setup;
   await rig.press(leg, roads, 'installRemoteCli', 30_000);
   await rig.press(leg, roads, 'openRemoteBridge', 30_000);
   if (roads.bridges[0]?.remote !== undefined) {
-    await within(40_000, () => modeRuns(product, roads) >= 1);
     await within(15_000, () => roads.bridges[0].exitedAt !== null);
   }
-  return { expectedCalls: 3, points: [] };
+  return { expectedCalls: 2, points: [] };
 }
 
 /** The checks every leg ends with: the calls' files, what is left, the person's key. */
@@ -152,10 +147,10 @@ async function finish(ctx, setup, scenario) {
   check(`${leg.label}: the person's own key file has the same bytes after (M6.8)`, setup.personKey !== 'absent' && sha256(leg.userKey) === setup.personKey, setup.personKey);
 }
 
-/** A leg of M6: `scenario` is one of the four above. */
-async function oneLeg(ctx, credential, scenario, { k2 = false } = {}) {
+/** A leg of M6: `scenario` is one of the five above. */
+async function oneLeg(ctx, credential, scenario, { k2 = false, gate = true } = {}) {
   const stand = scenario === installs ? standIn.installStandIn(ctx.rig, crypto.randomUUID()) : undefined;
-  const setup = await begin(ctx, credential, { stand, k2, gate: !k2 });
+  const setup = await begin(ctx, credential, { stand, k2, gate });
   if (setup === undefined) {
     return;
   }
@@ -171,11 +166,10 @@ const legs = {
   'm6-password-installs': (ctx) => oneLeg(ctx, 'password', installs),
   'm6-stored-bridge': (ctx) => oneLeg(ctx, 'stored', bridge),
   'm6-named-bridge': (ctx) => oneLeg(ctx, 'named', bridge),
-  'm6-password-bridge': (ctx) => oneLeg(ctx, 'password', bridge),
-  'm6-stored-replaced': (ctx) => oneLeg(ctx, 'stored', replaced),
-  'm6-named-replaced': (ctx) => oneLeg(ctx, 'named', replaced),
-  'm6-password-replaced': (ctx) => oneLeg(ctx, 'password', replaced),
-  'm6-password-k2': (ctx) => oneLeg(ctx, 'password', againstK2, { k2: true }),
+  'm6-password-bridge': (ctx) => oneLeg(ctx, 'password', refusedBridge, { gate: false }),
+  'm6-stored-clicks': (ctx) => oneLeg(ctx, 'stored', twoClicks),
+  'm6-named-clicks': (ctx) => oneLeg(ctx, 'named', twoClicks),
+  'm6-password-k2': (ctx) => oneLeg(ctx, 'password', againstK2, { k2: true, gate: false }),
 };
 
 /** Section 10 runs every leg of M6, one leg process after another. */

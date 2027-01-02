@@ -52,10 +52,8 @@ interface WiringModule {
     storageDir: string;
     unlocked: () => boolean;
     log: (line: string) => void;
-    legacyOpen: (key: string) => boolean;
-    flowOn: boolean;
     tree: Tree;
-  }): { sessions: { dispose(): void }; board: { watch: BoardWatch } | undefined; closing: Set<string> };
+  }): { sessions: { dispose(): void }; board: { watch: BoardWatch }; closing: Set<string> };
 }
 
 /** What the tree takes from the window's bridges (`BridgeTree`). */
@@ -78,7 +76,6 @@ interface Checkbox {
 
 interface Views {
   sessions: { has(key: string): boolean; stateOf(key: string): string | undefined };
-  legacyOpen: (key: string) => boolean;
   watch: Pick<BoardWatch, 'all' | 'entryFor'>;
   closing: ReadonlySet<string>;
 }
@@ -194,7 +191,7 @@ test('reportCloseFailure logs a line naming the entry and the error text, and wa
 });
 
 /** A tree stand-in for `windowBridges`, and the owners folder of a storage folder with one bridge another window holds. */
-async function windowRig(what: string, flowOn: boolean) {
+async function windowRig(what: string) {
   const storageDir = ownedDir(scope, what);
   const owners = path.join(storageDir, BRIDGE_OWNERS_DIR);
   const folder = ownerFolderOf(owners, 'acct:node-1');
@@ -202,16 +199,16 @@ async function windowRig(what: string, flowOn: boolean) {
   await fsp.writeFile(path.join(folder, HOLDER_FILE), JSON.stringify({ id: 'lock-other', at: Date.now() }));
   await writeState(nodeBoardFs(), folder, { id: 'lock-other', accountId: 'acct', nodeId: 'node-1', state: 'open' });
   const tree: Tree = { isBridged: undefined, bridgeSource: undefined, refresh: () => undefined };
-  const made = wiring.windowBridges({ storageDir, unlocked: () => true, log: () => undefined, legacyOpen: () => false, flowOn, tree });
+  const made = wiring.windowBridges({ storageDir, unlocked: () => true, log: () => undefined, tree });
   return { made, tree, owners };
 }
 
-test('windowBridges with the flow on reads the board: a bridge another window wrote there is bridged here, its state is known, and its row is listed', async () => {
-  const w = await windowRig('window-bridges-on', true);
+test('windowBridges reads the board: a bridge another window wrote there is bridged here, its state is known, and its row is listed', async () => {
+  const w = await windowRig('window-bridges');
   try {
     const { board } = w.made;
     const { isBridged, bridgeSource } = w.tree;
-    assert.ok(board !== undefined && isBridged !== undefined && bridgeSource !== undefined, 'a board is started, and the tree is given its two sources');
+    assert.ok(isBridged !== undefined && bridgeSource !== undefined, 'the tree is given its two sources');
     await board.watch.poll();
     assert.equal(isBridged('acct', 'node-1'), true);
     assert.equal(bridgeSource.stateOf('acct', 'node-1'), 'open');
@@ -219,7 +216,7 @@ test('windowBridges with the flow on reads the board: a bridge another window wr
     w.made.closing.add('acct:node-1');
     assert.deepEqual(bridgeSource.rows().map((one) => one.closing), [true], 'the set windowBridges returns is the one the rows read');
   } finally {
-    w.made.board?.watch.dispose();
+    w.made.board.watch.dispose();
     w.made.sessions.dispose();
   }
 });

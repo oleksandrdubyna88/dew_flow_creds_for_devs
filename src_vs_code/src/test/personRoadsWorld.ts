@@ -1,5 +1,5 @@
 import * as fs from 'node:fs';
-import { BridgeSessions } from '../bridgeSessions';
+import { BridgeSessions, type TakeOwnership } from '../bridgeSessions';
 import { formatToken } from '../grantToken';
 import { materializedKeysDir } from '../materializedKeys';
 import { BridgeProcess, BridgeSpawner, SshBridgeManager } from '../sshBridgeManager';
@@ -130,8 +130,6 @@ export interface Parts {
   vault?: Vault;
   /** More stand-ins, by request string. */
   mocks?: Record<string, unknown>;
-  /** The switch of the new flow (§4.5), as the host hands it. Default: on, as CI runs the new flow; `false` is the released road. */
-  bridgeFlow?: boolean;
   /** Why the account of a bridge may not be used now (#464). Default: it may. */
   standing?: string;
 }
@@ -402,6 +400,18 @@ function agentServerOf(w: World): Record<string, unknown> {
   };
 }
 
+/** The owner locks without a disk: one holder per bridge until it lets go, as the lock folder of production has it. */
+function oneOwner(): TakeOwnership {
+  const held = new Set<string>();
+  return (key) => {
+    if (held.has(key)) {
+      return Promise.resolve(undefined);
+    }
+    held.add(key);
+    return Promise.resolve({ owns: () => held.has(key), release: () => Promise.resolve(void held.delete(key)) });
+  };
+}
+
 /** Register the real agent commands over the stand-ins, and hand back what they registered and what they did. */
 export function world(parts: Parts = {}): World {
   const w = emptyWorld(parts);
@@ -427,10 +437,9 @@ export function world(parts: Parts = {}): World {
     listBridgeable: (): Promise<unknown[]> => Promise.resolve([{ id: 'db-1', name: 'db', kind: 'db', folder: '' }]),
     aliasMap: () => ({}),
     bridges: w.bridges,
-    bridgeFlow: parts.bridgeFlow ?? true,
     standingOf: () => Promise.resolve(parts.standing ?? ''),
-    // S2: a session keeps each bridge; this window always owns it here and the vault is unlocked.
-    bridgeSessions: new BridgeSessions({ takeOwnership: () => Promise.resolve({ owns: () => true, release: () => Promise.resolve() }), unlocked: () => true, onState: () => undefined }),
+    // S2: a session keeps each bridge; no other window is here, and the vault is unlocked.
+    bridgeSessions: new BridgeSessions({ takeOwnership: oneOwner(), unlocked: () => true, onState: () => undefined }),
     log: { info: say, warn: say },
     mutated: (): void => undefined,
     offerInstall: (): Promise<void> => Promise.resolve(),

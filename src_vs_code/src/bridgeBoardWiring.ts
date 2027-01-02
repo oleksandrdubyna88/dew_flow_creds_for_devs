@@ -14,23 +14,13 @@ import { describeError } from './describeError';
  * of it, and the Bridges section's checkbox.
  */
 
-/** What a row needs to know of the bridges: this window's sessions, the old road's bridges, and the board. */
+/** What a row needs to know of the bridges: this window's sessions, and the board. */
 export interface BridgeViews {
   readonly sessions: Pick<BridgeSessions, 'has' | 'stateOf'>;
-  /** The old road (§4.5 off): this window's only. */
-  readonly legacyOpen: (key: string) => boolean;
   readonly watch: Pick<BoardWatch, 'all' | 'entryFor'>;
   /** The keys whose Close from the Bridges section is still running: their rows say "closing…". */
   readonly closing: ReadonlySet<string>;
 }
-
-/** The watch of `board`, or the empty one when the flow is off. */
-function watchOf(board: { readonly watch: BoardWatch } | undefined): Pick<BoardWatch, 'all' | 'entryFor'> {
-  return board === undefined ? NO_BOARD : board.watch;
-}
-
-/** The board of a window whose new flow is off: nothing is on it, so nothing of another window is drawn or offered (§4.5). */
-const NO_BOARD: Pick<BoardWatch, 'all' | 'entryFor'> = { all: () => [], entryFor: () => undefined };
 
 /** The board of this PC's bridges, read every few seconds; `onChange` repaints the tree. */
 export function startBridgeBoard(storageDir: string, onChange: () => void): { readonly io: BoardFs; readonly watch: BoardWatch } {
@@ -49,17 +39,14 @@ export interface BridgeTree {
 
 /**
  * This window's bridges (S2: a session keeps each bridge; reconnect, Lock, Close) and the board of every window's (F-M7-8), wired into
- * the tree. Rows are answered per call, never cached: a bridge that is reconnecting or waiting for the unlock is still held. The section
- * and the dot exist only with the new flow (§4.5): off, no window writes the board, and "none" beside an old-road bridge would be false.
+ * the tree. Rows are answered per call, never cached: a bridge that is reconnecting or waiting for the unlock is still held.
  */
 export function windowBridges(given: {
   readonly storageDir: string;
   readonly unlocked: () => boolean;
   readonly log: (line: string) => void;
-  readonly legacyOpen: (key: string) => boolean;
-  readonly flowOn: boolean;
   readonly tree: BridgeTree;
-}): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch } | undefined; readonly closing: Set<string> } {
+}): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch }; readonly closing: Set<string> } {
   const { tree } = given;
   const closing = new Set<string>();
   const sessions = bridgeSessionsOf(given.storageDir, given.unlocked, (key, state) => {
@@ -68,29 +55,23 @@ export function windowBridges(given: {
     // This window's own change reaches its Bridges section without waiting for the next read of the board.
     setTimeout(() => void board?.watch.poll().catch(() => undefined), 250);
   });
-  // Off, no board is read at all: a row is offered Close only for what this window can close (`closeAnywhere` skips the board too).
-  const board = given.flowOn ? startBridgeBoard(given.storageDir, () => tree.refresh()) : undefined;
-  const views: BridgeViews = { sessions, legacyOpen: given.legacyOpen, watch: watchOf(board), closing };
+  const board = startBridgeBoard(given.storageDir, () => tree.refresh());
+  const views: BridgeViews = { sessions, watch: board.watch, closing };
   tree.isBridged = (accountId, nodeId) => isBridgedAnywhere(views, accountId, nodeId);
-  tree.bridgeSource = given.flowOn ? { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) } : undefined;
+  tree.bridgeSource = { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) };
   return { sessions, board, closing };
 }
 
 /** Whether a bridge to the entry is held by ANY window of this PC: the row then offers Close, wherever it is looked at. */
 export function isBridgedAnywhere(views: BridgeViews, accountId: string, nodeId: string): boolean {
   const key = entityKey(accountId, nodeId);
-  return views.sessions.has(key) || views.legacyOpen(key) || views.watch.entryFor(key) !== undefined;
+  return views.sessions.has(key) || views.watch.entryFor(key) !== undefined;
 }
 
 /** The state of that bridge: this window's own first (it is current), then the board's. `undefined` when none is held. */
 export function bridgeStateAnywhere(views: BridgeViews, accountId: string, nodeId: string): string | undefined {
   const key = entityKey(accountId, nodeId);
-  return views.sessions.stateOf(key) ?? legacyState(views, key) ?? views.watch.entryFor(key)?.state;
-}
-
-/** The old road's bridge has no states: running is up. */
-function legacyState(views: BridgeViews, key: string): string | undefined {
-  return views.legacyOpen(key) ? 'open' : undefined;
+  return views.sessions.stateOf(key) ?? views.watch.entryFor(key)?.state;
 }
 
 /** The bridge of a row whose checkbox was just cleared; `undefined` for any other change. */

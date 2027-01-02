@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed — the first way of opening a Remote Bridge (#590)
+
+- Since 1.36.0 *Open Remote Bridge…* opens the bridge with a scope that you pick and a connection of its own. The way before it, which gave the server the whole agent access of the window, was still in the code, switched off. It is gone now. Nothing changes in what you see.
+
 ### Fixed — a false warning at the start about terminal variables (#629)
 
 - The warning *CredsForDevs cleared $CREDS_WINDOW, $SSH_AUTH_SOCK from the terminal variables…* is gone. The extension sets both itself. If you once bound a field to `SSH_AUTH_SOCK`, choose another name in *Edit*: that name is refused.
