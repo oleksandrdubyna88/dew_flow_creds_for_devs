@@ -57,33 +57,38 @@ test('the end of a filter goes once to the row clicked last under it', () => {
   }
 });
 
-const COUNT = 400;
-const ROWS = Array.from({ length: COUNT }, (_, at) => ({ kind: 'node', accountId: 'one', node: { id: `${at}`, name: `${at}` } }) as unknown as TreeElement & { node: TreeNode });
+type Row = TreeElement & { node: TreeNode };
+const nodeRow = (id: string): Row => ({ kind: 'node', accountId: 'one', node: { id, name: id } }) as unknown as Row;
+const [SEARCH, ACCOUNT] = [{ kind: 'search' }, { kind: 'account' }] as unknown as TreeElement[];
+const [CLOSED, OPEN] = [nodeRow('closed'), nodeRow('open')];
+/** What the tree has open, from the top: two rows that cannot be revealed, a closed folder, an open one and the entries in it. */
+const ROWS = [SEARCH, ACCOUNT, CLOSED, OPEN, ...Array.from({ length: 396 }, (_, at) => nodeRow(`${at + 4}`))];
+const COUNT = ROWS.length;
+const UNDER = new Map<TreeElement | undefined, TreeElement[]>([[undefined, [SEARCH, ACCOUNT]], [ACCOUNT, [CLOSED, OPEN]], [CLOSED, [nodeRow('hidden')]], [OPEN, ROWS.slice(4)]]);
+const nodeOf = (id: string): TreeNode | undefined => (ROWS.find((row) => row.kind === 'node' && row.node.id === id) as Row | undefined)?.node;
 
-/** A list that scrolls as little as it can, as the editor's tree does. Answers the first row on the screen after the reveal of one. */
 interface Meanwhile {
   readonly view: { selection: TreeElement[] };
   readonly tree: { searchQuery: string };
   readonly reveal: (accountId: string, id: string) => Promise<void>;
 }
 
-async function topAfter(target: number, height: number, from: number, onStep: (now: Meanwhile) => void = () => {}): Promise<number> {
+/** A list that scrolls as little as it can, as the editor's tree does. Answers the first row on the screen after the reveal of one. */
+async function topAfter(target: number, height: number, from: number, onStep: (now: Meanwhile) => void = () => {}, onFirst: (now: Meanwhile) => void = () => {}): Promise<number> {
   let top = from;
   const view = {
     selection: [] as TreeElement[],
     reveal: async (element: TreeElement, options: { select: boolean }): Promise<void> => {
-      const at = ROWS.indexOf(ROWS.find((row) => row.node.id === (element as { node: TreeNode }).node.id) as never);
+      const at = ROWS.findIndex((row) => row.kind === 'node' && row.node.id === (element as Row).node.id);
+      assert.ok(at >= 0, 'only a folder or an entry that the tree has open can be revealed');
+      (options.select ? onFirst : onStep)({ view, tree, reveal });
       top = Math.min(at, Math.max(top, at - height + 1));
-      if (options.select) {
-        view.selection = [element];
-      } else {
-        onStep({ view, tree, reveal });
-      }
+      view.selection = options.select ? [element] : view.selection;
     },
   };
-  const tree = { searchQuery: '', getChildren: (under?: TreeElement) => (under === undefined ? ROWS : []), getTreeItem: () => ({ collapsibleState: 0 }) };
-  const reveal = rowReveals({ view, tree: tree as never, nodeOf: (_account, id) => ROWS[Number(id)]?.node, arrivals: new ArrivalHighlights(), repaintTints: () => {} });
-  await reveal('one', `${target}`);
+  const tree = { searchQuery: '', getChildren: (under?: TreeElement) => UNDER.get(under) ?? [], getTreeItem: (row: TreeElement) => ({ collapsibleState: row === CLOSED ? 1 : UNDER.has(row) ? 2 : 0 }) };
+  const reveal = rowReveals({ view, tree: tree as never, nodeOf: (_account, id) => nodeOf(id), arrivals: new ArrivalHighlights(), repaintTints: () => {} });
+  await reveal('one', (ROWS[target] as Row).node.id);
   await new Promise((done) => setImmediate(done));
   return top;
 }
@@ -97,27 +102,32 @@ test('a row from far away ends near the middle of the view, whatever the height'
   }
 });
 
-test('a row near an end of the tree stays in sight, and the tree is then at that end', async () => {
+test('a row near an end of the tree stays in sight, with no jump past it', async () => {
   for (let height = 9; height <= 100; height += 1) {
-    assert.equal(await topAfter(2, height, COUNT - height), 0);
+    assert.ok((await topAfter(5, height, COUNT - height)) <= 2); // the two rows above cannot be revealed
     assert.equal(await topAfter(COUNT - 3, height, 0), COUNT - height);
   }
 });
 
-test('a click on another row, a new search and a later arrival each end the move to the middle', async () => {
-  const enders: ((now: Meanwhile) => void)[] = [
-    ({ view }) => { view.selection = [ROWS[7]]; },
-    ({ tree }) => { tree.searchQuery = 'mail'; },
-    ({ reveal }) => { void reveal('one', '399'); }, // the last row: it has no move of its own
-  ];
-  for (const end of enders) {
+test('a click on another row, a new search, a later arrival and a row that cannot be shown each end the move to the middle', async () => {
+  const lastRow = (ROWS[COUNT - 1] as Row).node.id;
+  const count = async (end: (now: Meanwhile) => void, when: 'first' | 'step'): Promise<number> => {
     let steps = 0;
-    await topAfter(200, 30, 0, (now) => {
+    const step = (now: Meanwhile): void => {
       steps += 1;
-      if (steps === 1) {
+      if (when === 'step' && steps === 1) {
         end(now);
       }
-    });
-    assert.ok(steps <= 2, `${steps} steps`); // the second one is the last row itself
-  }
+    };
+    await topAfter(200, 30, 0, step, when === 'first' ? end : undefined);
+    return steps;
+  };
+  assert.equal(await count(({ view }) => { view.selection = [ROWS[7]]; }, 'step'), 1);
+  assert.equal(await count(({ tree }) => { tree.searchQuery = 'mail'; }, 'step'), 1);
+  assert.equal(await count(({ tree }) => { tree.searchQuery = 'mail'; }, 'first'), 0);
+  assert.equal(await count(() => { throw new Error('not shown'); }, 'first'), 0);
+  assert.equal(await count(({ view, reveal }) => {
+    void reveal('one', lastRow);
+    view.selection = [ROWS[200]]; // the view does not know of the later row yet
+  }, 'step'), 1);
 });
