@@ -6,7 +6,9 @@ import { vaultRefLocator, viewableLocatorForOneListing } from './vaultRefLocator
 import { ConsentStamps, consentDue, remembersConsent, stampKey } from './mcpConsentPolicy';
 import { EntityMetadata, TreeNode } from './types';
 import { resolveKind } from './entityKind';
-import { dbEngineOf } from './dbEngine';
+import { type CloudFields, cloudEngineOf } from './cloudStore';
+import { cloudShown } from './cloudView';
+import { engineWordOf } from './dbEngine';
 import { withoutPassword } from './dbConnStringShown';
 import { plainText } from './secretOpener';
 import type { StoredSecret } from './storedSecret';
@@ -137,9 +139,16 @@ export function hiddenFromAgents(node: TreeNode | undefined): boolean {
  */
 const NOT_SHOWN = '(a connection string that is not shown: its password could not be told apart from the rest)';
 
-function shownConnection(stored: StoredSecret | undefined): string | undefined {
+function shownConnection(stored: StoredSecret | undefined, details: TypedDetails): string | undefined {
   const text = plainText(stored);
-  return text === undefined ? undefined : (withoutPassword(text) ?? NOT_SHOWN);
+  return text === undefined ? undefined : (shownText(text, details) ?? NOT_SHOWN);
+}
+
+type TypedDetails = CloudFields & { readonly cloudScope?: string };
+
+function shownText(text: string, details: TypedDetails): string | undefined {
+  const engine = cloudEngineOf(details);
+  return engine === undefined ? withoutPassword(text) : cloudShown(engine, text, details.cloudScope);
 }
 
 export function capabilitiesOf(access: McpAccess): McpCapabilities {
@@ -165,7 +174,7 @@ export function mcpEntryFor(node: TreeNode, context: McpEntryContext): McpEntry 
     kind: resolveKind(details),
     folder: context.folderName,
     ...visibleFields(details, context.keepsReference),
-    connectionString: shownConnection(context.dbConnection),
+    connectionString: shownConnection(context.dbConnection, details),
     hasPassword: context.hasPassword,
     hasPrivateKey: context.hasPrivateKey,
     hasNotes: context.hasNotes,
@@ -193,7 +202,7 @@ function visibleFields(details: EntityMetadata, keepsReference: (token: string) 
     host: blankToUndefined(details.host),
     port: details.port,
     user: blankToUndefined(details.user),
-    dbType: blankToUndefined(dbEngineOf(details)),
+    dbType: blankToUndefined(engineWordOf(details)),
     vpnType: blankToUndefined(details.vpnType),
     command: shownCommand(blankToUndefined(details.command), keepsReference),
     scriptLanguage: blankToUndefined(details.scriptLanguage),

@@ -1,4 +1,5 @@
-import { dbEngineOf } from './dbEngine';
+import { DB_LABELS, type PartLabels } from './cloudView';
+import { engineWordOf } from './dbEngine';
 import { zoomControlHtml, zoomScript } from './zoomControl';
 import { COPY_ICON as SHARED_COPY_ICON, escapeHtml, jsonForScript } from './webviewHtml';
 import { cliCommandFor } from './cliCommandText';
@@ -91,6 +92,8 @@ export interface EntityViewOptions {
   config?: string;
   /** Parsed parts of the stored connection string (password not included). */
   dbParts?: DbConnParts;
+  /** What the rows of {@link dbParts} are called; those of a database when absent. */
+  dbLabels?: PartLabels;
   /** The shown port is the type's default, not explicit in the string. */
   dbPortIsDefault: boolean;
   dbHasPassword: boolean;
@@ -299,6 +302,7 @@ const CHECK_ICON =
 export function renderEntityViewHtml(options: EntityViewOptions): string {
   const nonce = crypto.randomBytes(16).toString('base64url');
   const d = options.details;
+  const labels = options.dbLabels ?? DB_LABELS;
 
   // Render ONLY fields that actually hold a value — the viewer must never
   // show empty rows or capabilities the entity does not have.
@@ -517,17 +521,17 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
       true,
       'download',
     ),
-    row('DB type', 'dbType', d.isDb ? (dbEngineOf(d) ?? 'other') : undefined),
+    row('DB type', 'dbType', d.isDb ? (engineWordOf(d) ?? 'other') : undefined),
     row('Connection string', 'dbConnection', options.hasDbConnection ? '•' : undefined, true),
-    row('DB host', 'dbHost', options.dbParts?.host),
+    row(labels.host, 'dbHost', options.dbParts?.host),
     row(
       options.dbPortIsDefault ? 'DB port (default)' : 'DB port',
       'dbPort',
       options.dbParts?.port,
     ),
-    row('DB name', 'dbName', options.dbParts?.database),
-    row('DB user', 'dbUser', options.dbParts?.user),
-    row('DB password', 'dbPassword', options.dbHasPassword ? '•' : undefined, true),
+    row(labels.database, 'dbName', options.dbParts?.database),
+    row(labels.user, 'dbUser', options.dbParts?.user),
+    row(labels.password, 'dbPassword', options.dbHasPassword ? '•' : undefined, true),
     row('Script language', 'scriptLanguage', d.isScript ? (d.scriptLanguage ?? 'bash') : undefined),
     codeRow('Script', 'script', d.isScript ? d.script : undefined, d.scriptLanguage ?? 'other'),
     ...(d.isScript ? normalizeArgs(d.scriptVars).map((v, i) => argRow(v, i, true)) : []),

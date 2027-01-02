@@ -113,6 +113,8 @@ export interface EntityMetadata {
   dbType?: DbType;
   /** A database that is no {@link DbType}; read it through `dbEngine.ts`, which says why. */
   dbEngine?: string;
+  /** The container or the table that an entry of Azure is bound to, or `*` (`cloudStore.ts`); that of Amazon S3 stands in its secret. */
+  cloudScope?: string;
   /** Original filename of the uploaded VPN config (content is a secret). */
   vpnConfigFileName?: string;
   /**

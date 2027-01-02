@@ -7,6 +7,7 @@ import {
 } from '../viewerOptions';
 import { snapshotForRevision } from '../revisionSnapshot';
 import { EntityMetadata } from '../types';
+import { DB_LABELS } from '../cloudView';
 
 /**
  * The shared half of the two entity viewers, and the shared before-overwrite snapshot
@@ -58,12 +59,12 @@ test('the resolver maps every viewer field, including the parsed db password', a
 });
 
 test('dbDisplay never carries the password inline, but says one exists', () => {
-  const withPw = dbDisplay('mysql://u:hunter2@h:3306/db', 'mysql');
+  const withPw = dbDisplay('mysql://u:hunter2@h:3306/db', { dbType: 'mysql' });
   assert.equal(withPw.dbParts?.password, undefined);
   assert.equal(withPw.dbHasPassword, true);
 
-  const none = dbDisplay(undefined, 'mysql');
-  assert.deepEqual(none, { dbParts: undefined, dbPortIsDefault: false, dbHasPassword: false });
+  const none = dbDisplay(undefined, { dbType: 'mysql' });
+  assert.deepEqual(none, { dbParts: undefined, dbPortIsDefault: false, dbHasPassword: false, dbLabels: DB_LABELS });
 });
 
 test('snapshotForRevision captures all TEN secrets of the given entity, as it is now', async () => {

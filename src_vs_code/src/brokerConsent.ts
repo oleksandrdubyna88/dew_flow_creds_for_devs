@@ -111,6 +111,8 @@ export interface ConsentQuestion {
   readonly coverage: ConsentCoverage;
   /** Where a bridged call runs when its action decides it per entry (`UseAction.bridgedSite`: a stored command or script, S4); else the action's fixed site. */
   readonly site?: RunSite;
+  /** Where this call goes, in the action's own sentence (`UseAction.place`), off a bridge too. */
+  readonly place?: string;
   /** Reads the address a bridged call connects to through the server (`UseAction.bridgedTarget`). Asked only when a dialog is about to be shown; absent, the dialog is shown at once. */
   readonly target?: NamedTarget;
   /** What `target` answered. Set by the gate alone. */
@@ -425,6 +427,9 @@ function shownName(grant: Grant): string {
 }
 
 /** Through a Remote Bridge, the line after the request time says which server, where THIS action runs and what goes back; the context's words and the call's own action, never the caller's. */
-function bridgeLine({ grant, action, site, tunnelled }: ConsentQuestion): string {
-  return grant.bridge === undefined ? '' : `\n${bridgeModalLine(grant.bridge.context, action, site ?? bridgeRunSite(action), grant.entityName, tunnelled)}`;
+function bridgeLine({ grant, action, site, tunnelled, place }: ConsentQuestion): string {
+  if (grant.bridge === undefined) {
+    return place === undefined ? '' : `\n${place}`;
+  }
+  return `\n${bridgeModalLine(grant.bridge.context, action, site ?? bridgeRunSite(action), grant.entityName, tunnelled, place)}`;
 }

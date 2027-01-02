@@ -2,7 +2,9 @@ import { DbConnParts, defaultDbPort, parseDbConnectionString } from './dbConnStr
 import { Revision } from './revisionHistory';
 import type { StorageManager } from './storageManager';
 import type { StoredSecret } from './storedSecret';
-import type { DbEngine } from './dbEngine';
+import { type CloudEngine, type CloudFields, cloudEngineOf, s3Parts } from './cloudStore';
+import { type PartLabels, cloudParts, partLabelsOf } from './cloudView';
+import { dbEngineOf } from './dbEngine';
 import { TreeNode } from './types';
 import { TotpSnapshot, totpSnapshot } from './totp';
 import { PaymentFields, parsePaymentFields } from './paymentFields';
@@ -90,6 +92,9 @@ export type StoredReader = ViewerValues<StoredSecret>;
 /** What a viewer's page reads — every value opened. Built only by `gatedSecretReader`. */
 export type SecretReader = ViewerValues<string>;
 
+/** No database has an address that begins with `s3://`. */
+const passwordIn = (connection: string): string | undefined => (connection.startsWith('s3://') ? s3Parts(connection)?.secret : parseDbConnectionString(connection).password);
+
 /** The one field-to-secret ladder both viewers share. */
 export function secretResolver(read: SecretReader): (field: ViewerSecretField) => Thenable<string | undefined> {
   // eslint-disable-next-line complexity -- one branch per field is the whole job
@@ -106,7 +111,7 @@ export function secretResolver(read: SecretReader): (field: ViewerSecretField) =
               Promise.resolve(read.totpSeed()).then((uri) => totpSnapshot(uri, Date.now())?.code)
             : field === 'dbPassword'
               ? Promise.resolve(read.dbConnection()).then((v) =>
-                  v === undefined ? undefined : parseDbConnectionString(v).password,
+                  v === undefined ? undefined : passwordIn(v),
                 )
               : read.dbConnection();
 }
@@ -231,6 +236,16 @@ export interface DbDisplay {
   /** True when the shown port is the type's default rather than the string's. */
   dbPortIsDefault: boolean;
   dbHasPassword: boolean;
+  dbLabels: PartLabels;
+}
+
+/** What the viewer reads of the entry to tell its type. */
+type TypedEntry = CloudFields & Parameters<typeof dbEngineOf>[0] & { readonly cloudScope?: string };
+
+/** The same for an entry of a cloud storage, which has no port. */
+function cloudDisplay(engine: CloudEngine, stored: string | undefined, details: TypedEntry): DbDisplay {
+  const dbParts = stored === undefined ? undefined : cloudParts(engine, stored, details.cloudScope);
+  return { dbParts, dbPortIsDefault: false, dbHasPassword: engine === 's3' && stored !== undefined, dbLabels: partLabelsOf(details) };
 }
 
 /**
@@ -239,7 +254,12 @@ export interface DbDisplay {
  */
 // Moved as written from the two viewers (A1); the pre-existing complexity is marked, not hidden.
 // eslint-disable-next-line complexity
-export function dbDisplay(dbConnection: string | undefined, dbType: DbEngine | undefined): DbDisplay {
+export function dbDisplay(dbConnection: string | undefined, details: TypedEntry): DbDisplay {
+  const cloud = cloudEngineOf(details);
+  if (cloud !== undefined) {
+    return cloudDisplay(cloud, dbConnection, details);
+  }
+  const dbType = dbEngineOf(details);
   const parsed = dbConnection !== undefined ? parseDbConnectionString(dbConnection) : undefined;
   let dbPortIsDefault = false;
   if (dbConnection !== undefined && parsed !== undefined && parsed.port === undefined && dbType !== undefined) {
@@ -250,6 +270,7 @@ export function dbDisplay(dbConnection: string | undefined, dbType: DbEngine | u
     dbParts: parsed !== undefined ? { ...parsed, password: undefined } : undefined,
     dbPortIsDefault,
     dbHasPassword: parsed?.password !== undefined,
+    dbLabels: partLabelsOf(details),
   };
 }
 

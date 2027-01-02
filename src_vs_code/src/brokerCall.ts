@@ -73,6 +73,8 @@ export interface CallSubject {
   readonly site?: RunSite;
   /** The address the dialog named (`UseAction.bridgedTarget`), when one was read. */
   readonly address?: string;
+  /** The sentence of `UseAction.place` that the dialog showed. */
+  readonly place?: string;
   readonly table: MaskTable;
   /** The request's life: fires when its client hung up (`requestLife.ts`). Handed to the action it starts. */
   readonly signal: AbortSignal;
@@ -266,7 +268,7 @@ function spentToken(deps: CallDeps, call: CallSubject, now: number, limits: Gran
 function startNow(deps: CallDeps, call: CallSubject): Promise<UseActionResult> {
   const { grant, useAction, body, signal } = call;
   return new Promise<UseActionResult>((resolve) => {
-    resolve(useAction.run({ accountId: grant.accountId, entityId: grant.entityId, entityName: grant.entityName, signal, bridge: grant.bridge?.context, lateAnswer: lateAnswerOf(deps, call), standingPrompt: deps.standing, summary: call.summary, uses: call.uses, site: call.site, address: call.address }, body));
+    resolve(useAction.run({ accountId: grant.accountId, entityId: grant.entityId, entityName: grant.entityName, signal, bridge: grant.bridge?.context, lateAnswer: lateAnswerOf(deps, call), standingPrompt: deps.standing, summary: call.summary, uses: call.uses, site: call.site, address: call.address, place: call.place }, body));
   });
 }
 

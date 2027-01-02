@@ -5,10 +5,11 @@ import { rotateAction } from '../rotateAction';
 import type { UseActionContext } from '../useActions';
 
 type Deps = Parameters<typeof dbQueryAction>[0];
+const DEPS = { onPath: () => true, dbClient: {}, storage: { getNode: () => undefined } } as unknown as Deps;
 
 /** What the door asks before the person is asked: the action's own check, which no type of database gets around. */
 function refusalOf(query: string): string {
-  const action = dbQueryAction({ onPath: () => true, dbClient: {} } as unknown as Deps);
+  const action = dbQueryAction(DEPS);
   const checked = action.validate({ query }, {} as UseActionContext);
   return checked.ok ? 'allowed' : checked.message;
 }
@@ -57,7 +58,7 @@ test('a gap that moves the rest out of sight is refused, whatever the blanks are
 });
 
 test('the statement that changes a stored password is checked in the same way', () => {
-  const query = dbQueryAction({ onPath: () => true, dbClient: {} } as unknown as Deps);
+  const query = dbQueryAction(DEPS);
   const action = rotateAction(query, 'query', {} as Parameters<typeof rotateAction>[2]);
   const check = (statement: string): unknown => action.validate({ statement }, {} as UseActionContext);
   assert.deepEqual(check("alter user a password '{{creds:new}}'"), { ok: true });

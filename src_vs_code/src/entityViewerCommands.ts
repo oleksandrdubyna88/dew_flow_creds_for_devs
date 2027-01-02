@@ -2,7 +2,6 @@ import { TreeNode } from './types';
 import { StorageManager } from './storageManager';
 import { AgentDoors } from './agentDoors';
 import { ViewerTab } from './viewerClicks';
-import { dbEngineOf } from './dbEngine';
 import { dbDisplay } from './viewerOptions';
 import { parseHostKey } from './hostKeyPin';
 import { imageMime } from './attachment';
@@ -169,7 +168,7 @@ function viewOptions(ctx: ViewerContext, loaded: LoadedEntry): EntityViewOptions
     fields: loaded.fields,
     config: loaded.config,
     // Always show a port for DB entities — the type's default when not explicit.
-    ...dbDisplay(loaded.dbConnection, dbEngineOf(details)),
+    ...dbDisplay(loaded.dbConnection, details),
     sshCommand: sshLineFor(details),
     resolveSecret: secretResolver(loaded.reader),
     copyAllText: async () =>
@@ -373,7 +372,7 @@ async function revisionViewOptions(accountId: string, node: TreeNode, revision: 
     notes: text.notes,
     fields: parseFields(text.fields),
     config: text.config,
-    ...dbDisplay(text.dbConnection, dbEngineOf(details)),
+    ...dbDisplay(text.dbConnection, details),
     sshCopy,
     sshCommand: sshLineFor(details),
     resolveSecret: secretResolver(kept.reader),

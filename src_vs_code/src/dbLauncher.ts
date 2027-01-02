@@ -1,3 +1,4 @@
+import { CLOUD_NAMES, cloudEngineOf } from './cloudStore';
 import { type DbEngine, dbEngineOf } from './dbEngine';
 import { describeError } from './describeError';
 import * as vscode from 'vscode';
@@ -121,8 +122,17 @@ function discoverConnectCommand(extension: vscode.Extension<unknown>): string | 
   );
 }
 
+export async function openInDbExtension(entity: EntityMetadata, connectionString: string | undefined): Promise<void> {
+  const cloud = cloudEngineOf(entity);
+  if (cloud === undefined) {
+    await openDatabase(entity, connectionString);
+    return;
+  }
+  void vscode.window.showInformationMessage(`No database extension opens ${CLOUD_NAMES[cloud]}. This entry is for an agent's requests; open the storage itself on the provider's page.`);
+}
+
 // eslint-disable-next-line complexity
-export async function openInDbExtension(
+async function openDatabase(
   entity: EntityMetadata,
   connectionString: string | undefined,
 ): Promise<void> {
