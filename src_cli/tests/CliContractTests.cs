@@ -41,7 +41,7 @@ public sealed class CliContractTests
     [InlineData("env", "exportEnv")]
     [InlineData("vpn-up", "up")]
     [InlineData("vpn-down", "down")]
-    public void A_call_by_name_posts_the_action_the_window_knows(string spoken, string action) =>
+    public void Each_spoken_verb_has_the_alias_route_of_the_action_the_window_knows(string spoken, string action) =>
         BrokerContract.Current.AliasRoute(CommandLine.WireVerb(spoken)).Should().Be("/v1/alias/" + action);
 
     [Fact]

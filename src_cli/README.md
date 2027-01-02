@@ -24,7 +24,8 @@ Linux binary answers for itself; for the Windows half, run `creds.exe --version`
 
 The token comes from **Share with Claude Code…** in VS Code. It stops working when that window
 closes, and the first call asks the human to allow it. A name comes from **Enable CLI Access…**,
-and every call by name asks.
+and every call by name asks. `creds` 0.7.1 and older take a name for `ssh`, `terminal` and `run` only;
+the others answer there that the name is not enabled.
 
 ## Why a separate binary rather than a script
 
