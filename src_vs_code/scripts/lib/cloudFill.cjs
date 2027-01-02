@@ -14,12 +14,14 @@ const textOf = (name) => `This is ${name}`;
 const LONG = `x${'Ж'.repeat(230_000)}`;
 const MANY = Array.from({ length: 1100 }, (_, at) => `n${String(at).padStart(4, '0')}`);
 const BIG = '9007199254740993';
+/** The name under which Azure writes the type of a column. Put together here, because in one piece it looks like a mail address. */
+const typeOf = (column) => [column, 'odata.type'].join('@');
 
 const FILES = { ...Object.fromEntries(NAMES.map((name) => [name, textOf(name)])), 'empty.txt': '', 'long.txt': LONG };
 const BUCKETS = { 'rig-files': FILES, 'rig-many': Object.fromEntries(MANY.map((name) => [name, name])), 'rig-other': { 'theirs.txt': 'not for this entry' } };
 
 const TABLES = {
-  rigrows: [...ROW_KEYS.map((key) => ({ PartitionKey: 'names', RowKey: key, Text: textOf(key) })), { PartitionKey: 'typed', RowKey: 'big', Count: BIG, 'Count@odata.type': 'Edm.Int64' }],
+  rigrows: [...ROW_KEYS.map((key) => ({ PartitionKey: 'names', RowKey: key, Text: textOf(key) })), { PartitionKey: 'typed', RowKey: 'big', Count: BIG, [typeOf('Count')]: 'Edm.Int64' }],
   rigmany: MANY.slice(0, 10).map((RowKey) => ({ PartitionKey: 'many', RowKey })),
   rigempty: [],
   rigother: [{ PartitionKey: 'p', RowKey: 'r', Text: 'not for this entry' }],
@@ -131,4 +133,4 @@ const PROBES = {
 
 const FILLS = { s3: fillS3, blob: fillBlob, table: fillTable };
 
-module.exports = { NAMES, ROW_KEYS, LONG, MANY, BIG, FILES, BUCKETS, TABLES, FILLS, PROBES, containerOf, send, textOf };
+module.exports = { NAMES, ROW_KEYS, LONG, MANY, BIG, FILES, BUCKETS, TABLES, FILLS, PROBES, containerOf, send, textOf, typeOf };

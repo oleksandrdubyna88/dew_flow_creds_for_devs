@@ -18,7 +18,7 @@ export interface CloudRoadOptions {
   readonly timeoutMs: number;
   /** VS Code's `http.proxy` or `HTTPS_PROXY` is set: a failed connection then says that it is not used. */
   readonly proxyIsSet: boolean;
-  /** For the tests only: it leads to a server of their own. */
+  /** The TLS connection, that of Node unless a server on this computer stands in for the provider. */
   readonly connect?: (options: tls.ConnectionOptions) => tls.TLSSocket;
 }
 
@@ -79,10 +79,12 @@ function accepted(socket: tls.TLSSocket, proxyIsSet: boolean): Promise<void> {
   });
 }
 
-/** The host is the one the connection was made to, whatever the request says. */
+const OURS: readonly string[] = ['host', 'connection'];
+
+/** The host is the one the connection was made to, whatever the request says and however it spells it. */
 const closing = (host: string, request: HttpRequest): HttpRequest => ({
   ...request,
-  headers: { ...request.headers, Host: host, Connection: 'close' },
+  headers: { ...Object.fromEntries(Object.entries(request.headers ?? {}).filter(([name]) => !OURS.includes(name.toLowerCase()))), Host: host, Connection: 'close' },
   atMost: Math.min(request.atMost ?? MAX_BODY, MAX_BODY),
 });
 
@@ -97,13 +99,14 @@ export function cloudAsk({ signals, timeoutMs, proxyIsSet, connect = tls.connect
     if (signals.some((signal) => signal.aborted)) {
       throw new CloudRoadError('aborted');
     }
-    const socket = connect(tlsOptions(host));
+    let socket: tls.TLSSocket | undefined;
     try {
+      socket = connect(tlsOptions(host));
       return await limited(asked(socket, host, request, proxyIsSet), { signals, timeoutMs });
     } catch (error) {
       throw asRoadError(error);
     } finally {
-      socket.destroy();
+      socket?.destroy();
     }
   };
 }

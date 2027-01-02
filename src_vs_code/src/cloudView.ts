@@ -1,10 +1,17 @@
-import { type CloudEngine, type CloudFields, type CloudStore, SCOPE_WORDS, cloudEngineOf, cloudHost, readCloudStore, s3Parts } from './cloudStore';
+import { engineWordOf } from './dbEngine';
+import { CLOUD_NAMES, type CloudEngine, type CloudFields, type CloudStore, SCOPE_WORDS, cloudEngineOf, cloudHost, readCloudStore, s3Parts } from './cloudStore';
 import type { DbConnParts } from './dbConnString';
 
 /** What is shown of an entry of a cloud storage, to the person and to an agent (issue #519, step 4). Pure. No secret of the entry is in it. */
 
 /** The names of the viewer's rows for the parts of a connection. */
 export type PartLabels = Readonly<Record<'host' | 'database' | 'user' | 'password', string>>;
+
+/** What the type is called where a person reads it. */
+export const typeRow = (details: Parameters<typeof engineWordOf>[0]): readonly [label: string, value: string] => {
+  const engine = cloudEngineOf(details);
+  return engine === undefined ? ['DB type', engineWordOf(details) ?? 'other'] : ['Type', CLOUD_NAMES[engine]];
+};
 
 export const DB_LABELS: PartLabels = { host: 'DB host', database: 'DB name', user: 'DB user', password: 'DB password' };
 

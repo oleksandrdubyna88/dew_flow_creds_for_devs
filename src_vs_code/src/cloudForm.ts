@@ -1,4 +1,4 @@
-import { CLOUD_ENGINES, CLOUD_NAMES, type CloudEngine, type CloudFields, type CloudRead, type S3Store, SCOPE_WORDS, checkedS3, cloudEngineOf, readCloudStore, s3Parts, writeS3 } from './cloudStore';
+import { CLOUD_ENGINES, CLOUD_NAMES, type CloudEngine, type CloudFields, type CloudRead, type S3Store, SCOPE_WORDS, checkedS3, cloudEngineOf, cloudSite, readCloudStore, s3Parts, writeS3 } from './cloudStore';
 import { CLOUD_CLIENTS } from './cloudClients';
 import { escapeHtml, jsonForScript } from './webviewHtml';
 
@@ -113,7 +113,8 @@ export function cloudFormScript(): string {
     }
   }
   document.getElementById('dbType').addEventListener('change', updateCloud);
-  for (const id of ['s3Region', 's3Bucket', 'azureScope']) { document.getElementById(id).addEventListener('input', updateCloud); }
+  // Once a name is written, not at every letter: the sentence is read aloud each time.
+  for (const id of ['s3Region', 's3Bucket', 'azureScope']) { document.getElementById(id).addEventListener('change', updateCloud); }
   updateCloud();
   const collectCloud = () => ({
     region: val('s3Region'), keyId: val('s3KeyId'), secret: val('s3Secret'), bucket: val('s3Bucket'), token: val('s3Token'), owner: val('s3Owner'),
@@ -127,8 +128,8 @@ export function cloudSaveRefusal(type: string, posted: unknown): string | undefi
   return saved?.ok === false ? `${saved.sentence} Nothing has been saved.` : undefined;
 }
 
-/** What a save takes from the fields: the text for the secret slot and the name beside it, or why the save is refused. */
-export type CloudSaved = { readonly ok: true; readonly connection: string; readonly cloudScope: string | undefined } | { readonly ok: false; readonly sentence: string };
+/** What a save takes from the fields: the text for the secret slot with the name and the address beside it, or why the save is refused. */
+export type CloudSaved = { readonly ok: true; readonly connection: string; readonly cloudScope: string; readonly cloudSite: string } | { readonly ok: false; readonly sentence: string };
 
 const textIn = (posted: unknown, name: string): string => {
   const value = (posted as Readonly<Record<string, unknown>> | undefined)?.[name];
@@ -141,13 +142,13 @@ function s3Saved(posted: unknown): CloudSaved {
   const at = (name: string): string => textIn(posted, name);
   const store: S3Store = { engine: 's3', region: at('region'), keyId: at('keyId'), secret: at('secret'), scope: at('bucket'), token: orNothing(at('token')), owner: orNothing(at('owner').replace(/[\s-]/g, '')) };
   const read = checkedS3(store);
-  return read.ok ? { ok: true, connection: writeS3(store), cloudScope: undefined } : read;
+  return read.ok ? { ok: true, connection: writeS3(store), cloudScope: store.scope, cloudSite: cloudSite(store) } : read;
 }
 
 function azureSaved(engine: CloudEngine, posted: unknown): CloudSaved {
   const [connection, cloudScope] = [textIn(posted, 'text'), textIn(posted, 'scope')];
   const read: CloudRead = readCloudStore(engine, connection, cloudScope);
-  return read.ok ? { ok: true, connection, cloudScope } : read;
+  return read.ok ? { ok: true, connection, cloudScope, cloudSite: cloudSite(read.store) } : read;
 }
 
 /** `undefined` for an entry that is no cloud storage by the type that was chosen. */
@@ -155,3 +156,13 @@ export function cloudSaved(type: string, posted: unknown): CloudSaved | undefine
   const engine = cloudEngineOf({ dbEngine: type });
   return engine && (engine === 's3' ? s3Saved(posted) : azureSaved(engine, posted));
 }
+
+/** The key of a cloud storage goes into no variable. A name from when the entry was a database is dropped with it: an older version would still write it. */
+export function withoutCloudNames(bindings: Record<string, string> | undefined, cloud: CloudSaved | undefined): Record<string, string> | undefined {
+  const kept = Object.entries(bindings ?? {}).filter(([field]) => cloud === undefined || !['dbConnection', 'dbPassword'].includes(field));
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+/** What stands beside the secret of a cloud storage; nothing for another entry, so that a changed type leaves nothing behind. */
+export const cloudBeside = (cloud: CloudSaved | undefined): { cloudScope?: string; cloudSite?: string } =>
+  cloud?.ok === true ? { cloudScope: cloud.cloudScope, cloudSite: cloud.cloudSite } : { cloudScope: undefined, cloudSite: undefined };

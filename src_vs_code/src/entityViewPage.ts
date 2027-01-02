@@ -1,5 +1,4 @@
-import { DB_LABELS, type PartLabels } from './cloudView';
-import { engineWordOf } from './dbEngine';
+import { DB_LABELS, type PartLabels, typeRow } from './cloudView';
 import { zoomControlHtml, zoomScript } from './zoomControl';
 import { COPY_ICON as SHARED_COPY_ICON, escapeHtml, jsonForScript } from './webviewHtml';
 import { cliCommandFor } from './cliCommandText';
@@ -521,7 +520,7 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
       true,
       'download',
     ),
-    row('DB type', 'dbType', d.isDb ? (engineWordOf(d) ?? 'other') : undefined),
+    row(typeRow(d)[0], 'dbType', d.isDb ? typeRow(d)[1] : undefined),
     row('Connection string', 'dbConnection', options.hasDbConnection ? '•' : undefined, true),
     row(labels.host, 'dbHost', options.dbParts?.host),
     row(

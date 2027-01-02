@@ -1,4 +1,4 @@
-import { cloudSaveRefusal, cloudSaved } from './cloudForm';
+import { cloudBeside, cloudSaveRefusal, cloudSaved, withoutCloudNames } from './cloudForm';
 import { engineFields } from './dbEngine';
 import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavingNow, switchNoticeFor } from './paymentSaveGate';
 import { firstControlCharacter } from './controlCharacters';
@@ -569,7 +569,8 @@ function readEnvBindings(data: Record<string, unknown>, stored: Record<string, s
 // eslint-disable-next-line complexity, max-lines-per-function
 export function toValues(data: Record<string, unknown>, options: EntityFormOptions): EntityFormValues {
   const kind = (options.lockedKind ?? str(data, 'entityType')) as EntityKind;
-  const envBindings = readEnvBindings(data, options.initial?.envBindings);
+  const cloud = cloudSaved(kind === 'db' ? str(data, 'dbType') : '', data.cloud);
+  const envBindings = withoutCloudNames(readEnvBindings(data, options.initial?.envBindings), cloud);
   // `keep` and anything unrecognised leave the existing lifetime exactly as it was: renaming
   // an entry must never move the moment it dies.
   const lifetime = applyLifetime(str(data, 'lifetime'), Date.now(), options.initial ?? {});
@@ -606,7 +607,6 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const clearVpnConfig = isVpn && bool(data, 'clearVpnConfig');
   const vpnFileName = str(data, 'vpnConfigFileName').trim();
   const dbType = str(data, 'dbType');
-  const cloud = isDb ? cloudSaved(dbType, data.cloud) : undefined;
   const dbConnection = cloud === undefined ? str(data, 'dbConnection') : cloud.ok ? cloud.connection : '';
   const commandArgs = ownCommand ? normalizeArgs(readArgRows(data)) : undefined;
   const jumpEntity = str(data, 'jumpHostEntityId');
@@ -694,7 +694,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
         isVpn && !clearVpnConfig && vpnFileName.length > 0 ? vpnFileName : undefined,
       isDb: isDb || undefined,
       ...engineFields(isDb ? dbType : ''),
-      cloudScope: cloud?.ok === true ? cloud.cloudScope : undefined,
+      ...cloudBeside(cloud),
       isPayment: isPayment || undefined,
       // Defaulted rather than left absent, for `configFormat`'s reason: a payment whose form is
       // unknown cannot be rendered, validated, or cleared on a switch, and every one of those would

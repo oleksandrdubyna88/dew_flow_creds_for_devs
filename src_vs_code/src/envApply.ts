@@ -75,7 +75,7 @@ export async function bindableFieldReading(
 ): Promise<FieldReading> {
   // No tool reads the stored form of a cloud storage, so it is exported under no name.
   if (cloudEngineOf(details) !== undefined) {
-    return readingOf(undefined);
+    return withheld('A cloud storage is exported under no name.');
   }
   const woven = automaticRefusal(details, field);
   if (woven !== '') {
