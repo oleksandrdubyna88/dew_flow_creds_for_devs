@@ -13,13 +13,16 @@ import type { HttpAnswer } from './dbHttp';
 /** The most bytes of one answer: an agent is shown 256 KB at most, and the rest would be cut without a word. */
 export const MAX_TEXT = 200 * 1024;
 
+/** An empty part is no step down: whoever tidies a path takes `//` for one slash. */
+const STEPS: ReadonlyMap<string, number> = new Map([['..', -1], ['.', 0], ['', 0]]);
+
 /**
  * Whether a name stays below its bucket or container for a reader that tidies paths too. The providers do not, and `a/../b` is a name like any other there; but
  * `<bucket>/../<other>/x` would be another bucket to a server or a program on the way that does.
  */
 export function staysInside(key: string): boolean {
   let depth = 0;
-  return key.split('/').every((part) => (depth += part === '..' ? -1 : Number(part !== '.')) >= 0);
+  return key.split(/[/\\]/).every((part) => (depth += STEPS.get(part) ?? 1) >= 0);
 }
 
 export const LEADS_OUT = 'A name whose ".." leads out of where it begins is not asked for.';
@@ -107,9 +110,10 @@ function nextWords({ from, total, bytes }: Part): string {
   return next === total ? '' : ` To read on, send the command with bytes=${next}-`;
 }
 
-const TYPE = /^[\w.+-]{1,64}\/[\w.+-]{1,64}(?=;|$)/;
+/** Any text can stand there, and half of a signature with its "/" looks like a type: so the first word is one that types begin with. */
+const TYPE = /^(?:application|audio|binary|font|image|message|model|multipart|text|video)\/[\w.+-]{1,64}(?=;|$)/;
 
-/** The type that somebody gave the object, without its parameters; any text can stand there. */
+/** The type that somebody gave the object, without its parameters. */
 export const shownType = (headers: HttpAnswer['headers']): string => TYPE.exec(headers.get('content-type') ?? '')?.[0] ?? 'unknown';
 
 const EMPTY: CloudEnd = { exitCode: 0, stdout: '', stderr: 'The object is empty: 0 bytes.' };
@@ -145,8 +149,13 @@ function shownPart(part: Part, type: string): CloudEnd {
 
 const escaped = (sign: string): string => Array.from({ length: sign.length }, (_, at) => `\\u${sign.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
 
+/** What a person would not see as what it is: a query with one of these is refused (`unreadable`), so a name is written with their numbers. */
+const UNSEEN = String.raw`\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u20e3`;
+const BARE = new RegExp(String.raw`^(?![a-z]+=)[^\s"\\\p{Z}${UNSEEN}]+$`, 'u');
+const TO_ESCAPE = new RegExp(String.raw`(?! )[\p{Z}${UNSEEN}]`, 'gu');
+
 /**
  * A name or a value as an agent can send it back: as it is, or in quotes as in JSON when it has a blank, a quote or a sign that cannot be seen, or looks like an
  * option. It stays on its line, whatever somebody has called an object.
  */
-export const asWord = (value: string): string => (/^(?![a-z]+=)[^\s"\\\p{C}]+$/u.test(value) ? value : JSON.stringify(value).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, escaped));
+export const asWord = (value: string): string => (BARE.test(value) ? value : JSON.stringify(value).replace(TO_ESCAPE, escaped));

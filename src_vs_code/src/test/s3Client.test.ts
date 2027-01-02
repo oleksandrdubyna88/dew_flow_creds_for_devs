@@ -70,7 +70,8 @@ function listed(names: readonly string[], query: URLSearchParams, pageSize: numb
   return answer(200, `<?xml version="1.0"?>\n<ListBucketResult xmlns="x"><Name>shop-files</Name><EncodingType>url</EncodingType>${more}${items.join('')}</ListBucketResult>`);
 }
 
-const ABOUT = { 'content-type': 'text/plain; charset=utf-8', etag: '"0a1b"', 'last-modified': 'Wed, 30 Dec 2026 10:00:00 GMT', 'x-amz-meta-note': 'not-for-agents' };
+const ETAG = '"0a1b2c3d4e5f60718293a4b5c6d7e8f9"';
+const ABOUT = { 'content-type': 'text/plain; charset=utf-8', etag: ETAG, 'last-modified': 'Wed, 30 Dec 2026 10:00:00 GMT', 'x-amz-meta-note': 'not-for-agents' };
 
 function object(bytes: Buffer, { method, headers }: HttpRequest): HttpAnswer {
   return method === 'HEAD' ? answer(200, '', { ...ABOUT, 'content-length': String(bytes.length) }) : partOf(bytes, String(headers?.range));
@@ -118,7 +119,7 @@ function world(objects: Readonly<Record<string, Buffer | string>>, pageSize = 10
 
 // ---- Names ----
 
-const NAMES = ['a//b', '...', 'x/../y', './z', '%2F', 'a+b', 'a b', 'what?x=1&y', 'имя/файл.txt', "it's(1)!*", 'quote"back\\slash', 'line\nbreak', '/first', '#1', '\u202Egnp.txt'];
+const NAMES = ['a//b', '...', 'x/../y', './z', '%2F', 'a+b', 'a b', 'what?x=1&y', 'имя/файл.txt', "it's(1)!*", 'quote"back\\slash', 'line\nbreak', '/first', '#1', '\u202Egnp.txt', '\u3164', 'a\u00a0b', '\u007f'];
 
 test('a key reaches the server byte for byte, signed, and the name that a list shows can be sent back', async () => {
   const w = world(Object.fromEntries(NAMES.map((name) => [`shop-files/${name}`, `text of ${name}`])));
@@ -190,11 +191,24 @@ test('a list that cannot be read, or hides that it goes on, is not shown', async
   }
 });
 
+test('a list with more names than were asked for, a longer one than an agent is shown, or one that leads to itself is refused, and fast', async () => {
+  const list = (inside: string): string => `<ListBucketResult><EncodingType>url</EncodingType>${inside}</ListBucketResult>`;
+  const folders = (many: number, name = 'a'): string => `<CommonPrefixes><Prefix>${name}</Prefix></CommonPrefixes>`.repeat(many);
+  const end = '<IsTruncated>false</IsTruncated>';
+  const hostile = [list(`${end}${'<a/>'.repeat(100_000)}${folders(40_000)}`), list(`${end}${folders(1, 'a'.repeat(MAX_TEXT))}`), list('<IsTruncated>true</IsTruncated><NextContinuationToken>again</NextContinuationToken>')];
+  for (const body of hostile) {
+    const started = Date.now();
+    const got = await world({}, 1000, () => answer(200, body)).ask('LIST shop-files after=again');
+    assert.deepEqual([got.exitCode, got.stdout], [1, '']);
+    assert.ok(Date.now() - started < 5000, 'it was 5 minutes before');
+  }
+});
+
 // ---- HEAD and GET ----
 
 test('HEAD shows the size, the type, the ETag and the date, and no other header', async () => {
   const { stdout } = await world({ 'shop-files/a': 'four' }).ask('HEAD shop-files/a');
-  assert.equal(stdout, 'size: 4\netag: "0a1b"\nchanged: Wed, 30 Dec 2026 10:00:00 GMT\ntype: text/plain\n');
+  assert.equal(stdout, `size: 4\netag: ${ETAG}\nchanged: Wed, 30 Dec 2026 10:00:00 GMT\ntype: text/plain\n`);
 });
 
 const nextOf = (end: CloudEnd): string | undefined => / (bytes=\d+-)$/.exec(end.stderr)?.[1];
@@ -279,8 +293,11 @@ test('the account of the owner goes with every request about a bucket', async ()
 
 test('what is not on the list is refused with the right form', () => {
   const refusals: readonly (readonly [string, RegExp])[] = [
+    ['GET "demo-reports/\\u0070ay"', /as they are/],
     ['GET demo-reports/../other/a', /leads out/],
     ['HEAD demo-reports/a/../../other/a', /leads out/],
+    ['GET demo-reports//../other/a', /leads out/],
+    ['GET demo-reports/..\\other\\a', /leads out/],
     ['DELETE shop-files/a version=any', /only reads/],
     ['PUT shop-files/a\ntext', /only reads/],
     ['COPY shop-files/a', /Write one of: LIST/],

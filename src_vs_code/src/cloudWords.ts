@@ -1,3 +1,5 @@
+import { hidesLetters } from './plainText';
+
 /** The words of an agent's command for a cloud storage (issue #519, step 4). Pure. */
 
 const OPTIONS = ['after', 'bytes', 'version', 'filter', 'select', 'top'] as const;
@@ -16,7 +18,7 @@ export interface CloudRefusal {
   readonly refusal: string;
 }
 
-const QUOTING = 'Write a name or a value with a space or a quote in double quotes, as in JSON: "my file.txt", filter="Age gt 3".';
+const QUOTING = 'Write a name or a value with a space or a quote in double quotes, as in JSON: "my file.txt", filter="Age gt 3". Write letters and signs as they are, not as \\u and a number.';
 
 /** An option with its value, or a name; each in quotes, or without a quote and a blank. */
 const WORD = new RegExp(String.raw`^ *(?:(${OPTIONS.join('|')})=)?(?:("(?:[^"\\]|\\.)*")|([^\s"]+))(?= |$)`);
@@ -28,10 +30,13 @@ interface Word {
   readonly text: string;
 }
 
+/** It is no letter, and can be written in no other way. */
+const DEL = /\\u007f/gi;
+
 function unquoted(text: string): string | undefined {
   try {
     const value = JSON.parse(text) as string;
-    return /\p{Cs}/u.test(value) ? undefined : value;
+    return /\p{Cs}/u.test(value) || hidesLetters(text.replace(DEL, '')) ? undefined : value;
   } catch {
     return undefined;
   }

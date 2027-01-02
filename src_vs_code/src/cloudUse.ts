@@ -56,11 +56,11 @@ export function cloudRefusal(deps: CloudUseDeps, body: unknown, target: CallTarg
 }
 
 const GIVES: Readonly<Record<CloudCommand['gives'], string>> = {
-  names: 'The agent gets the names of what is there.',
-  details: 'The agent gets the size, type and time of the file.',
+  names: 'The agent gets the names, sizes and times of what is there.',
+  details: 'The agent gets the size, type, time and fingerprint (ETag) of the file.',
   content: 'The agent gets the content of the file, with every secret that stands in it.',
 };
-const IN_TABLES: typeof GIVES = { ...GIVES, content: 'The agent gets the rows, with every secret that stands in them.' };
+const IN_TABLES: typeof GIVES = { ...GIVES, names: 'The agent gets the names of the tables.', content: 'The agent gets the rows, with every secret that stands in them.' };
 
 /** The place of a call in the question to the person: where the request goes and what comes back. `undefined` for an entry that is no cloud storage. */
 export function cloudPlace(deps: CloudUseDeps, body: unknown, target: Pick<CallTarget, 'accountId' | 'entityId'>): CallPlace | undefined {

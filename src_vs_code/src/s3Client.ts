@@ -41,7 +41,8 @@ const SENTENCES: Readonly<Record<number, string>> = {
 };
 
 const CODE = /^[A-Za-z]{1,64}$/;
-const REQUEST_ID = /^[\w/+=-]{1,128}$/;
+/** No wider shape: a key, a token or a signature that a server repeats would fit. */
+const REQUEST_ID = /^[A-Z0-9]{16}$/;
 
 /** An error that is no XML has no code: that of a HEAD has no body at all. */
 function errorIn(body: Buffer): XmlElement | undefined {
@@ -79,6 +80,10 @@ interface Listing {
   readonly of: string;
   readonly path: string;
   query(most: number): Readonly<Record<string, string>>;
+  /** The word that led to this page. */
+  readonly after: string | undefined;
+  /** The elements that are names, before anything of them is read. */
+  namesIn(root: XmlElement): readonly XmlElement[];
   read(root: XmlElement): Page;
 }
 
@@ -107,11 +112,6 @@ function plainName(text: string): string {
   }
 }
 
-const nameIn = (root: XmlElement, element: XmlElement, tag: string): string => {
-  const text = must(element, tag, NAME);
-  return textOf(root, 'EncodingType') === 'url' ? plainName(text) : text;
-};
-
 /** S3 gives a word that is not encoded. A list with more names and no word would look like a whole one. */
 function tokenIn(root: XmlElement): string | undefined {
   return must(root, 'IsTruncated', /^(?:true|false)$/) === 'true' ? must(root, 'NextContinuationToken', /^[^\p{C}]{1,2048}$/u) : undefined;
@@ -119,17 +119,19 @@ function tokenIn(root: XmlElement): string | undefined {
 
 function objectsIn(root: XmlElement, bucket: string): Page {
   insist(root.name === 'ListBucketResult');
-  const shown = (element: XmlElement, tag: string): string => asWord(`${bucket}/${nameIn(root, element, tag)}`);
+  const written = textOf(root, 'EncodingType') === 'url' ? plainName : String;
+  const shown = (element: XmlElement, tag: string): string => asWord(`${bucket}/${written(must(element, tag, NAME))}`);
   const folders = childrenOf(root, 'CommonPrefixes').map((folder) => `folder\t\t${shown(folder, 'Prefix')}`);
   const objects = childrenOf(root, 'Contents').map((object) => [must(object, 'Size', /^\d{1,15}$/), must(object, 'LastModified', TIME), shown(object, 'Key')].join('\t'));
   return { lines: [...folders, ...objects], after: tokenIn(root) };
 }
 
+const bucketsOf = (root: XmlElement): readonly XmlElement[] => childrenOf(childrenOf(root, 'Buckets')[0], 'Bucket');
+
 function bucketsIn(root: XmlElement): Page {
   insist(root.name === 'ListAllMyBucketsResult');
-  const buckets = childrenOf(childrenOf(root, 'Buckets')[0], 'Bucket');
   const after = textOf(root, 'ContinuationToken') ? must(root, 'ContinuationToken', /^[^\p{C}]{1,2048}$/u) : undefined;
-  return { lines: buckets.map((bucket) => `bucket\t${must(bucket, 'CreationDate', TIME)}\t${asWord(must(bucket, 'Name', NAME))}`), after };
+  return { lines: bucketsOf(root).map((bucket) => `bucket\t${must(bucket, 'CreationDate', TIME)}\t${asWord(must(bucket, 'Name', NAME))}`), after };
 }
 
 const going = (after: string | undefined): Readonly<Record<string, string>> => (after === undefined ? {} : { 'continuation-token': after });
@@ -142,6 +144,8 @@ const listingOf = (bucket: string, prefix: string, after: string | undefined): L
   of: asWord(`${bucket}/${prefix}`),
   path: `/${bucket}`,
   query: (most) => ({ 'list-type': '2', delimiter: '/', 'encoding-type': 'url', 'max-keys': String(most), prefix, ...going(after) }),
+  after,
+  namesIn: (root) => [...childrenOf(root, 'CommonPrefixes'), ...childrenOf(root, 'Contents')],
   read: (root) => objectsIn(root, bucket),
 });
 
@@ -149,6 +153,8 @@ const listingOfBuckets = (after: string | undefined): Listing => ({
   of: 'the buckets',
   path: '/',
   query: (most) => ({ 'max-buckets': String(most), ...going(after) }),
+  after,
+  namesIn: bucketsOf,
   read: bucketsIn,
 });
 
@@ -158,9 +164,17 @@ const FEW_NAMES = 15;
 
 const UNREADABLE = 'The answer is not a list of Amazon S3 that can be read, so it is not shown.';
 
-function pageIn(listing: Listing, body: Buffer): Page | undefined {
+/** No more names than were asked for, and not the same page for ever. */
+function pageOf(listing: Listing, root: XmlElement, most: number): Page {
+  insist(listing.namesIn(root).length <= most);
+  const page = listing.read(root);
+  insist(page.after === undefined || page.after !== listing.after);
+  return page;
+}
+
+function pageIn(listing: Listing, body: Buffer, most: number): Page | undefined {
   try {
-    return listing.read(readXml(body.toString('utf8')));
+    return pageOf(listing, readXml(body.toString('utf8')), most);
   } catch (error) {
     if (error instanceof DbLinkError) {
       return undefined;
@@ -178,7 +192,7 @@ function listEnd({ of }: Listing, page: Page | undefined): CloudEnd {
   return success(lines.map((line) => `${line}\n`).join(''), `${lines.length} names of ${of}. ${more}`);
 }
 
-const isTooLong = ({ stdout }: CloudEnd, most: number): boolean => Buffer.byteLength(stdout) > MAX_TEXT && most > FEW_NAMES;
+const isTooLong = ({ stdout }: CloudEnd): boolean => Buffer.byteLength(stdout) > MAX_TEXT;
 
 /** An answer that is longer than an agent is shown would lose names, and the next page would not bring them: it is asked for again with fewer names. */
 async function list(call: Call, listing: Listing, most = MOST_NAMES): Promise<CloudEnd> {
@@ -186,16 +200,18 @@ async function list(call: Call, listing: Listing, most = MOST_NAMES): Promise<Cl
   if (answer.status !== 200) {
     return failed(call.store, answer);
   }
-  const end = listEnd(listing, pageIn(listing, answer.body));
-  return isTooLong(end, most) ? list(call, listing, Math.floor(most / 4)) : end;
+  const end = listEnd(listing, pageIn(listing, answer.body, most));
+  return isTooLong(end) ? shorter(call, listing, most) : end;
 }
+
+const shorter = (call: Call, listing: Listing, most: number): CloudEnd | Promise<CloudEnd> => (most > FEW_NAMES ? list(call, listing, Math.floor(most / 4)) : failure(UNREADABLE));
 
 // ---- HEAD and GET ----
 
 /** The headers that are passed on, and the shape of each: what somebody wrote beside an object is not ours. */
 const SHOWN: readonly (readonly [string, string, RegExp])[] = [
   ['size', 'content-length', /^\d{1,15}$/],
-  ['etag', 'etag', /^"[\w+/=-]{1,128}"$/],
+  ['etag', 'etag', /^"[0-9a-f]{32}(?:-\d{1,5})?"$/],
   ['changed', 'last-modified', /^[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/],
 ];
 
