@@ -6,9 +6,10 @@ import { plainName } from './entryTouches';
 import { SiblingTry, attemptEach, coolingAmong, coolingReason } from './pinAttempts';
 import type { PinCommandDeps } from './pinCommands';
 import { entriesUnder } from './pinFolderPlan';
-import { interruptedReason } from './pinGate';
 import { pinValidator } from './pinInput';
+import { lockedSince, working } from './pinProgress';
 import { pinEpoch } from './pinSession';
+import { someAtATime } from './someAtATime';
 import type { TreeNode } from './types';
 
 /**
@@ -37,12 +38,19 @@ interface Found {
 }
 
 export async function addToFolder(folder: TreeNode, deps: PinCommandDeps): Promise<void> {
-  const entries = await protectedUnder(folder, deps);
+  const since = pinEpoch(); // once, before the first look: a lock at any later moment ends the command (#446)
+  const entries = await working(`Looking for the protected entries in "${folder.name}"…`, () => protectedUnder(folder, deps));
+  if (lockedSince(since, folder.name)) {
+    return;
+  }
+  await addToThese(folder, entries, since, deps);
+}
+
+async function addToThese(folder: TreeNode, entries: readonly Protected[], since: number, deps: PinCommandDeps): Promise<void> {
   if (entries.length === 0) {
     void vscode.window.showInformationMessage(`No entry in "${folder.name}" is protected with a PIN.`);
     return;
   }
-  const since = pinEpoch(); // once, before the first box: a lock at any later moment ends the command (#446)
   const found = await foundPins(folder.name, entries, since, deps);
   if (found === undefined) {
     return;
@@ -61,13 +69,12 @@ function entriesOf(count: number): string {
 }
 
 async function protectedUnder(folder: TreeNode, deps: PinCommandDeps): Promise<readonly Protected[]> {
-  const found = await Promise.all(
-    entriesUnder(deps.storage.getNodes(deps.accountId), folder.id).map(async ({ id, name }) => {
-      const live = await liveValues(deps.storage, deps.accountId, id);
-      const [envelope] = live.flatMap(({ read }) => (read.kind === 'locked' ? [read.envelope] : []));
-      return envelope === undefined ? [] : [{ id, name, first: { entityId: id, envelope } }];
-    }),
-  );
+  // Every entry, also one without the mark: that is a mirror and can be lost, and the sealed values are what counts.
+  const found = await someAtATime(entriesUnder(deps.storage.getNodes(deps.accountId), folder.id), async ({ id, name }) => {
+    const live = await liveValues(deps.storage, deps.accountId, id);
+    const [envelope] = live.flatMap(({ read }) => (read.kind === 'locked' ? [read.envelope] : []));
+    return envelope === undefined ? [] : [{ id, name, first: { entityId: id, envelope } }];
+  });
   return found.flat();
 }
 
@@ -101,26 +108,18 @@ async function askedOnce(folderName: string, prompt: string, left: readonly Prot
   return pin === '' ? 'enough' : triedOn(folderName, left, pin, found, since, deps);
 }
 
-/** Said, and true, when the vault was locked or signed out since the command began. */
-function lockedSince(since: number, folderName: string): boolean {
-  const locked = pinEpoch() !== since;
-  if (locked) {
-    void vscode.window.showWarningMessage(interruptedReason(folderName));
-  }
-  return locked;
-}
-
 /** The PIN, tried on each entry and then on all of every entry it opened: about a second per value, so it can be cancelled. */
 async function triedOn(folderName: string, left: readonly Protected[], pin: string, found: Found, since: number, deps: PinCommandDeps): Promise<readonly Protected[] | 'stopped'> {
   const outcome = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Checking the PIN in "${folderName}"…`, cancellable: true },
     async (progress, cancel): Promise<ReadonlySet<string> | 'cancelled'> => {
-      const goOn = (at: number, of: number): boolean => {
-        progress.report({ message: `${at + 1} of ${of}` });
-        return !cancel.isCancellationRequested && pinEpoch() === since;
+      const locked = (): boolean => pinEpoch() !== since;
+      const goOn = (step: string, at: number, of: number): boolean => {
+        progress.report({ message: `${step} ${at + 1} of ${of}` });
+        return !cancel.isCancellationRequested && !locked();
       };
-      const opened = new Set(await attemptEach(left.map(({ first }) => first), deps.accountId, pin, Date.now(), (at) => goOn(at, left.length)));
-      await takeOver(left.filter(({ id }) => opened.has(id)), pin, since, found, deps, goOn);
+      const opened = new Set(await attemptEach(left.map(({ first }) => first), deps.accountId, pin, Date.now(), { goOn: (at) => goOn('trying entry', at, left.length), locked }));
+      await takeOver(left.filter(({ id }) => opened.has(id)), pin, since, found, deps, (at, of) => goOn('opening all of entry', at, of));
       return cancel.isCancellationRequested ? 'cancelled' : opened;
     },
   );

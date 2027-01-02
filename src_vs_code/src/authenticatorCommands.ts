@@ -8,7 +8,7 @@ import { THIS_COMPUTER, plainName } from './entryTouches';
 import { helloCredentialsHere } from './helloCredentials';
 import { cooldownMs, coolingReason } from './pinAttempts';
 import type { PinCommandDeps } from './pinCommands';
-import { working } from './pinProgress';
+import { lockedSince, working } from './pinProgress';
 import { askEntryPin } from './pinPrompt';
 import { pinEpoch } from './pinSession';
 import type { TreeNode } from './types';
@@ -65,12 +65,20 @@ function droppedNote(dropped: readonly string[]): string {
 const REMOVE = 'Remove';
 
 export async function removeFromEntry(node: TreeNode, deps: PinCommandDeps): Promise<void> {
+  const since = pinEpoch(); // before the first look: a lock at any later moment ends the command (#446)
   const names = await namesOn(node, deps);
+  if (lockedSince(since, node.name)) {
+    return;
+  }
+  await removeThese(node, names, since, deps);
+}
+
+async function removeThese(node: TreeNode, names: readonly string[], since: number, deps: PinCommandDeps): Promise<void> {
   if (names.length === 0) {
     void vscode.window.showInformationMessage(`"${node.name}" has no fingerprint and no security key.`);
     return;
   }
-  const typed = await typedFor(node, deps, PIN_TO_REMOVE, pinEpoch());
+  const typed = await typedFor(node, deps, PIN_TO_REMOVE, since);
   if (typed !== undefined && (await agreed(node.name, names))) {
     await removeAll(node, typed, deps);
   }

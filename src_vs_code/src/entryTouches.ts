@@ -41,6 +41,22 @@ const LONGEST_NAME = 60;
 
 /** A name out of a stored header, as text: one line, short, and no `$(icon)` for the list to draw. */
 export function plainName(label: string | undefined): string {
-  const text = (label ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\$\(/g, '(').trim();
+  const text = (label ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\$+\(/g, '(').trim();
   return text === '' ? 'without a name' : text.slice(0, LONGEST_NAME);
+}
+
+/** What is wrong with a name for a new key, or nothing. Two that look the same in the list could not be told apart there. */
+export function nameProblem(value: string, known: readonly (string | undefined)[]): string | undefined {
+  const name = value.trim();
+  if (name === '') {
+    return 'Type a name.';
+  }
+  if (name.length > LONGEST_NAME) {
+    return `Use up to ${LONGEST_NAME} characters.`;
+  }
+  return known.some((other) => inList(other) === inList(name)) ? 'You use a key with this name already. Type another name.' : undefined;
+}
+
+function inList(name: string | undefined): string {
+  return plainName(name).toLowerCase();
 }

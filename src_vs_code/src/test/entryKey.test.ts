@@ -409,8 +409,27 @@ test('a removal of the protection that a lock overtook opens nothing: no wrong P
   const since = w.session.pinEpoch();
   w.session.forgetAllPins();
   const writes = on.copies.length;
+  for (let i = 1; i < w.attempts.FREE_TRIES; i += 1) {
+    w.attempts.noteWrong(ACCOUNT, ENTRY, Date.now());
+  }
   await assert.rejects(w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, 'not the pin', { since }), /locked/);
   assert.equal(on.copies.length, writes);
+  assert.equal(w.attempts.cooldownMs(ACCOUNT, ENTRY, Date.now()), 0, 'a wrong PIN was counted');
+
+  // By a touch, and a key this window does not remember, so the lock does not reach the key itself.
+  const key = must(await w.openers.releasedKey(w.storage, ACCOUNT, ENTRY, LAPTOP.credentialId, LAPTOP.prfSecret));
+  const getPassword = w.storage.getPassword.bind(w.storage);
+  for (const lockAt of [1, 2, 3, 4]) {
+    let reads = 0;
+    w.storage.getPassword = async (...given) => {
+      reads += 1;
+      const value = await getPassword(...given);
+      (reads === lockAt ? w.session.forgetAllPins : (): void => undefined)();
+      return value;
+    };
+    await assert.rejects(w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, key, { since: w.session.pinEpoch() }), /locked/, `a lock during reading ${lockAt}`);
+    assert.equal(on.copies.length, writes, `written although the lock came during reading ${lockAt}`);
+  }
 });
 
 test('a lock after a save, a restore or a removal was prepared with the key stops it; one in the middle of the writing leaves one header', async () => {
@@ -630,14 +649,16 @@ test('a side that lost with its authenticator is kept once, however often the ap
 test('where a fingerprint was removed and another computer\'s later edit brings it back, that computer is told so by name, whichever syncs first', async () => {
   const removed = disk(await enrolledEntry());
   await removeAll(windowOver(removed));
+  const another = disk(removed.now());
+  await add(windowOver(another), STICK);
   const edited = disk(onAnotherComputer(await enrolledEntry()));
   const w = windowOver(edited);
   await openByPin(w);
   await (await savingWriter(w)).setNotes(ACCOUNT, ENTRY, 'edited there');
   await w.storage.updateNodeFields(ACCOUNT, ENTRY, (node) => ({ ...node, updatedAt: Date.now() + 60_000 }));
 
-  for (const editedFirst of [false, true]) {
-    const [here, there] = [disk(removed.now()), disk(edited.now())];
+  for (const [computer, editedFirst] of [[removed, false], [removed, true], [another, false]] as const) { // `another`: the person added a different key after the removal
+    const [here, there] = [disk(computer.now()), disk(edited.now())];
     if (editedFirst) {
       await synced(there, here);
     }

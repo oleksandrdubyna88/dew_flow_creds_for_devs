@@ -215,14 +215,14 @@ export async function unprotectEntity(
 ): Promise<UnprotectResult> {
   const stillOpen = (): void => refuseAfterLock(options.since, () => storage.getNode(accountId, entityId)?.name ?? entityId);
   for (let turn = 0; turn < TURNS; turn += 1) {
-    stillOpen(); // before the PIN is tried, so it is no wrong guess, and before damaged values are named
     const before = await entryAsRead(storage, accountId, entityId);
     await keyStillGood(storage, accountId, entityId, by); // here, so an old key is called that and not a wrong PIN
+    stillOpen(); // before the PIN is tried, so it is no wrong guess, and before damaged values are named
     const { live, kept } = await openedEntry(before, accountId, entityId, by, turn > 0);
     refuseDamaged(live.damaged, options.keepDamaged === true);
     const wrote = await ifUnchanged(storage, accountId, entityId, before, async () => {
-      stillOpen();
       await keyStillGood(storage, accountId, entityId, by); // and again: the opening took a while
+      stillOpen(); // last: a lock does not reach a key that this window was not given to remember
       for (const [slot, value] of live.opened) {
         await slot.store(storage, accountId, entityId, value);
       }

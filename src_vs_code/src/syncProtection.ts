@@ -112,20 +112,19 @@ interface Sides {
 }
 
 /**
- * The other machine's edit won over this one's. When this machine had taken the entry's authenticators away — it has
- * none, and it decided about the protection once more than the other — and the merged entry has one again, the person
- * must hear of THAT: they believe a lost key opens nothing here any more.
+ * The other machine's edit won over this one's. When this machine had taken the entry's authenticators away — it
+ * decided about the protection once more than the other — and the merged entry has one again that it does not have, the
+ * person must hear of THAT: they believe a lost key opens nothing here any more. Also when they have added another since.
  */
 function sealedWinner({ local, remote, merged }: Sides, id: string): ConflictWinner {
-  const cameBack = enrolledIn(merged, id) && !enrolledIn(local, id);
+  const here = authenticatorIdsIn(local, id);
+  const cameBack = [...authenticatorIdsIn(merged, id)].some((one) => !here.has(one));
   return cameBack && decisionsIn(local, id) > decisionsIn(remote, id) ? 'authenticator-back' : 'other-sealed-edit';
 }
 
-function enrolledIn(snapshot: ProfileSnapshot, id: string): boolean {
-  return SEALABLE_MAPS.some((key) => {
-    const lock = lockOf(readSecret(stored(valueIn(snapshot, key, id))));
-    return lock !== undefined && authenticatorsOf(headerOf(lock)).length > 0;
-  });
+function authenticatorIdsIn(snapshot: ProfileSnapshot, id: string): ReadonlySet<string> {
+  const locks = SEALABLE_MAPS.flatMap((key) => lockOf(readSecret(stored(valueIn(snapshot, key, id)))) ?? []);
+  return new Set(locks.flatMap((lock) => authenticatorsOf(headerOf(lock))).map((item) => item.id));
 }
 
 function decisionsIn(snapshot: ProfileSnapshot, id: string): number {

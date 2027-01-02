@@ -3,8 +3,11 @@ import * as crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, test } from 'node:test';
+import { KeyWrap } from '../keyWrap';
+import { entryKeyByPin, wrapEntryKey } from '../entryKey';
 import { withKeyWraps } from '../secretEnvelope';
 import { carried, stored } from '../storedSecret';
+import { nameProblem, plainName } from '../entryTouches';
 import type { TreeNode } from '../types';
 import { CURRENT_RP_ID } from '../webauthnRp';
 import { ACCOUNT, Sinks, clickVscode, sinks } from './pinWorld';
@@ -87,7 +90,7 @@ interface Person {
   /** The start of the row pressed in each list, in order; a list with nothing queued is dismissed. */
   readonly picks: string[];
   /** Runs while a list is open. */
-  readonly during: { list: () => void };
+  readonly during: { list: () => void; progress: () => void };
 }
 
 const PLATFORM = process.platform;
@@ -99,7 +102,7 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
   const types: (string | undefined)[] = [];
   const picks: string[] = [];
   const lists: Shown[] = [];
-  const during = { list: (): void => undefined };
+  const during = { list: (): void => undefined, progress: (): void => undefined };
   const vscode = clickVscode(types, s);
   Object.assign(vscode.window as object, {
     showQuickPick: (rows: { label: string }[], options: { title: string; placeHolder?: string }) => {
@@ -108,7 +111,7 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
       const wanted = picks.shift();
       return Promise.resolve(wanted === undefined ? undefined : (rows.find(({ label }) => label.startsWith(wanted)) ?? assert.fail(`no row ${wanted} in ${JSON.stringify(rows)}`)));
     },
-    withProgress: (_o: unknown, task: (p: unknown, t: unknown) => unknown) => task({ report: () => undefined }, { isCancellationRequested: false, onCancellationRequested: () => undefined }),
+    withProgress: (_o: unknown, task: (p: unknown, t: unknown) => unknown) => task({ report: () => during.progress() }, { isCancellationRequested: false, onCancellationRequested: () => undefined }),
   });
   Object.assign(vscode, { Uri: { parse: (url: string) => url } });
   Object.assign(vscode.env as object, {
@@ -272,6 +275,37 @@ test('a vault locked while a list is open starts no browser step, at the door an
   assert.match(p.s.warnings.join(), /locked/);
 });
 
+test('a vault locked while a command still looks at the entry asks for nothing', async () => {
+  const commands: Record<string, (p: Person) => Promise<unknown>> = {
+    'the door': (p) => open(p),
+    'remove the keys': (p) => p.w.authenticators.removeFromEntry(nodeOf(p), depsOf(p)),
+    'remove the protection': (p) => p.w.commands.unprotectEntry(nodeOf(p), depsOf(p)),
+    'add to the folder': (p) => p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p)),
+  };
+  for (const [name, command] of Object.entries(commands)) {
+    const on = disk(await folderOf());
+    await add(windowOver(on), BLUE);
+    const p = personAt(on);
+    const read = p.w.storage.getPassword.bind(p.w.storage);
+    p.w.storage.getPassword = async (...given) => {
+      const value = await read(...given);
+      p.w.session.forgetAllPins();
+      return value;
+    };
+    const outcome = await command(p);
+    assert.deepEqual([p.s.boxes, p.lists.length, p.s.modals.length], [0, 0, 0], name);
+    assert.match(JSON.stringify([outcome, p.s.warnings]), /locked/, name);
+  }
+});
+
+test('a name out of a stored header draws no icon, and a new key gets a name that can be told from the others', () => {
+  assert.deepEqual(['$(check) Key', '$$(check) Key', '$$$$(check)'].map(plainName), ['(check) Key', '(check) Key', '(check)']);
+  const known = ['Blue key'];
+  assert.deepEqual([nameProblem(' ', known), nameProblem('Green key', known)], ['Type a name.', undefined]);
+  assert.match(nameProblem('blue key ', known) ?? '', /already/);
+  assert.match(nameProblem('x'.repeat(61), known) ?? '', /60/);
+});
+
 test('a known key that does not answer is never registered again by itself', async () => {
   const on = disk(await entryWith([BLUE]));
   const browser = new Browser();
@@ -282,16 +316,25 @@ test('a known key that does not answer is never registered again by itself', asy
   await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
   assert.deepEqual(browser.pages.map(({ op }) => op), ['authenticate', 'authenticate', 'register']);
   assert.deepEqual(await idsIn(on), ['blue', 'new-key3']);
+
+  p.s.warnings.length = 0;
+  p.types.push(PIN);
+  p.picks.push('Security key'); // and the question whether to try again is dismissed
+  await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
+  assert.equal(p.s.warnings.length, 1, 'what the question said was said again');
+  assert.match(p.lists.at(-1)?.said ?? '', /cancelled, ran out of time/);
 });
 
 test('an entry with as many authenticators as are read refuses one more; ids that are none are never offered, the PIN box says why, and Remove takes them away', async () => {
   const on = disk(await entryWith([BLUE]));
   const w = windowOver(on);
   const password = (await w.storage.getPassword(ACCOUNT, ENTRY)) ?? assert.fail();
-  const [item] = (JSON.parse(carried(password) ?? '') as { lock: { keyWraps: { id: string }[] } }).lock.keyWraps;
+  const { wrap } = (JSON.parse(carried(password) ?? '') as { lock: { wrap: KeyWrap } }).lock;
+  const key = await entryKeyByPin({ wrap }, ACCOUNT, PIN);
   const holding = async (ids: string[]): Promise<void> => {
+    const items = ids.map((id) => wrapEntryKey(key, wrap, { accountId: ACCOUNT, entityId: ENTRY }, { ...BLUE, credentialId: id }, BLUE.prfSecret, 1));
     for (const [slot, value] of [['setPassword', password], ['setNotes', await w.storage.getNotes(ACCOUNT, ENTRY)]] as const) {
-      await w.storage[slot](ACCOUNT, ENTRY, withKeyWraps(value ?? assert.fail(), ids.map((id) => ({ ...item, id })) as never));
+      await w.storage[slot](ACCOUNT, ENTRY, withKeyWraps(value ?? assert.fail(), items));
     }
   };
   const full = Array.from({ length: 32 }, (_one, i) => `key-${1000 + i}`);
@@ -460,6 +503,20 @@ test('a vault locked while a folder asks for its PINs ends the command: no list,
     assert.match(p.s.warnings.join(), /locked/);
     assert.equal(wrongOn(p, 'odd'), 0);
   }
+});
+
+test('a vault locked while a folder\'s PIN is being checked counts no wrong PIN', async () => {
+  const p = personAt(disk(await folderOf()));
+  p.types.push('nobody has it');
+  let reports = 0;
+  p.during.progress = () => {
+    reports += 1;
+    (reports === 2 ? p.w.session.forgetAllPins : (): void => undefined)();
+  };
+  await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
+  assert.equal(reports, 2);
+  assert.match(p.s.warnings.join(), /locked/);
+  assert.deepEqual([ENTRY, 'e2', 'odd'].map((id) => wrongOn(p, id)), [0, 0, 0]);
 });
 
 test('a lock in the middle of a folder run stops it with the count, and running it again does the rest', async () => {

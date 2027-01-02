@@ -4,6 +4,7 @@ import { TreeNode } from './types';
 import type { Opener } from './entryKey';
 import { WRONG_KEY } from './pinGate';
 import { newPin, refusedWhileCooling } from './pinPrompt';
+import { lockedSince } from './pinProgress';
 import { forgetPin, pinEpoch } from './pinSession';
 import { askedForRemoval } from './removalWay';
 import { AUTHENTICATOR_COMMANDS } from './authenticatorCommands';
@@ -140,11 +141,15 @@ function isAre(count: number): string {
 
 /** Take the PIN off one entry, given it or a touch of an authenticator the entry has — while ANY of its values, live or kept, is sealed (§5.7). */
 export async function unprotectEntry(node: TreeNode, deps: PinCommandDeps): Promise<void> {
-  if (node.details === undefined || !(await anythingSealed(node, deps))) {
-    await nothingSealed(node, deps);
+  const since = pinEpoch(); // before the first look: a lock at any later moment ends the command (#446)
+  const sealed = node.details !== undefined && (await anythingSealed(node, deps));
+  if (lockedSince(since, node.name)) {
     return;
   }
-  const since = pinEpoch(); // before the question: a lock while it is open ends the command (#446)
+  await (sealed ? unprotectSealed(node, since, deps) : nothingSealed(node, deps));
+}
+
+async function unprotectSealed(node: TreeNode, since: number, deps: PinCommandDeps): Promise<void> {
   const by = await askedForRemoval({ storage: deps.storage, accountId: deps.accountId, entityId: node.id, entryName: node.name });
   if (by !== undefined) {
     await removeOne(node, { by, since }, deps).finally(() => (typeof by === 'object' ? by.forget() : undefined));

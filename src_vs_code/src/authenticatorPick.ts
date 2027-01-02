@@ -4,12 +4,13 @@ import { AuthenticatorKind, EntryCeremony, askForEntries, registerForEntries, wi
 import { headersOf, liveValues } from './entryHeader';
 import { AuthenticatorItem, PLATFORM, authenticatorsOf } from './entryKey';
 import type { Released } from './entryOpeners';
-import { THIS_COMPUTER, helloItems, keyItems, securityKeyName } from './entryTouches';
+import { THIS_COMPUTER, helloItems, keyItems, nameProblem, securityKeyName } from './entryTouches';
 import { emailOf } from './entryWays';
 import { helloAnswered, helloCredentialsHere, helloRegistered, helloWorksHere } from './helloCredentials';
 import { interruptedReason } from './pinGate';
 import { pinEpoch } from './pinSession';
 import { working } from './pinProgress';
+import { someAtATime } from './someAtATime';
 import type { StorageManager } from './storageManager';
 import { AlreadyRegistered, PrfResult } from './webauthnPrf';
 import { CURRENT_RP_ID } from './webauthnRp';
@@ -59,7 +60,9 @@ export async function withOneToAdd<T>(adding: AddingTo, use: (released: Released
 async function answeredOrStopped(adding: AddingTo): Promise<Answered | undefined> {
   let got = await picked(adding, undefined);
   while (got !== undefined && 'said' in got) {
-    void vscode.window.showWarningMessage(got.said); // whole: the list's own line is short
+    if (got.seen !== true) {
+      void vscode.window.showWarningMessage(got.said); // whole: the list's own line is short
+    }
     got = await picked(adding, got.said);
   }
   return got;
@@ -87,7 +90,13 @@ interface Answered {
 }
 
 /** What a row came to: an authenticator that answered, the reason to show the list again, or a stop. */
-type Got = Answered | { readonly said: string } | undefined;
+type Got = Answered | Said | undefined;
+
+interface Said {
+  readonly said: string;
+  /** The person has read it in a question already. */
+  readonly seen?: boolean;
+}
 
 interface Row extends vscode.QuickPickItem {
   readonly run: () => Promise<Got>;
@@ -104,7 +113,7 @@ async function inUseNow(adding: AddingTo): Promise<readonly AuthenticatorItem[]>
 /** Every authenticator the account's protected entries carry, once each. */
 async function authenticatorsInUse(storage: StorageManager, accountId: string): Promise<readonly AuthenticatorItem[]> {
   const entries = storage.getNodes(accountId).filter(({ details }) => details?.pinProtected === true);
-  const items = await Promise.all(entries.map(async ({ id }) => headersOf(await liveValues(storage, accountId, id)).flatMap(authenticatorsOf)));
+  const items = await someAtATime(entries, async ({ id }) => headersOf(await liveValues(storage, accountId, id)).flatMap(authenticatorsOf));
   return [...new Map(items.flat().map((item) => [item.id, item] as const)).values()];
 }
 
@@ -113,9 +122,9 @@ function rowsFor(adding: AddingTo, known: readonly AuthenticatorItem[]): readonl
   const keys = keyItems(known).map((item): Row => ({
     label: securityKeyName(item.label),
     detail: 'You use it on other entries already.',
-    run: () => again(adding, 'cross-platform', [item.id], { label: item.label }, () => newKey(adding, item.label)),
+    run: () => again(adding, 'cross-platform', [item.id], { label: item.label }, () => (item.label === undefined ? newKey(adding, known) : registeredKey(adding, item.label))),
   }));
-  const another: Row = { label: 'Another security key…', detail: 'Registers a new one. Two touches the first time.', run: () => newKey(adding, undefined) };
+  const another: Row = { label: 'Another security key…', detail: 'Registers a new one. Two touches the first time.', run: () => newKey(adding, known) };
   return [...(helloWorksHere() ? [hello] : []), ...keys, another];
 }
 
@@ -138,7 +147,7 @@ async function again(adding: AddingTo, kind: AuthenticatorKind, ids: readonly st
   while ('failed' in got) {
     const answer = await vscode.window.showWarningMessage(describeError(got.failed), { modal: true }, TRY_AGAIN, REGISTER_AGAIN);
     if (answer !== TRY_AGAIN) {
-      return answer === REGISTER_AGAIN ? register() : { said: describeError(got.failed) }; // back to the list, where another one can be chosen
+      return answer === REGISTER_AGAIN ? register() : { said: describeError(got.failed), seen: true }; // back to the list, where another one can be chosen
     }
     got = await touch();
   }
@@ -156,7 +165,12 @@ const REGISTER_AGAIN = 'Register Again';
 async function answered(adding: AddingTo, ceremony: () => Promise<PrfResult>, as: Called): Promise<Answered | Failed> {
   refuseAfterLock(adding);
   try {
-    return { result: await ceremony(), as };
+    const result = await ceremony();
+    if (pinEpoch() !== adding.since) {
+      result.secret.fill(0); // nobody gets it, and nothing is remembered about it
+    }
+    refuseAfterLock(adding);
+    return { result, as };
   } catch (failed) {
     refuseAfterLock(adding);
     return { failed };
@@ -195,8 +209,8 @@ async function knownHello(adding: AddingTo): Promise<Got> {
   return 'failed' in got ? { said: describeError(got.failed) } : remembered(got, (id) => helloAnswered(adding.accountId, id));
 }
 
-async function newKey(adding: AddingTo, name: string | undefined): Promise<Got> {
-  const label = name ?? (await askedName());
+async function newKey(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Got> {
+  const label = await askedName(keyItems(known).map((item) => item.label));
   return label === undefined ? undefined : registeredKey(adding, label);
 }
 
@@ -213,12 +227,12 @@ async function registerNew(adding: AddingTo, kind: AuthenticatorKind): Promise<P
   return registerForEntries(ceremonyOf(adding, kind), [...new Set([...inUse, ...helloCredentialsHere(adding.accountId)])]);
 }
 
-async function askedName(): Promise<string | undefined> {
+async function askedName(known: readonly (string | undefined)[]): Promise<string | undefined> {
   const name = await vscode.window.showInputBox({
     title: 'A name for this security key',
     prompt: 'So that you know it in the list later, for example "Blue key".',
     ignoreFocusOut: true,
-    validateInput: (value) => (value.trim() === '' ? 'Type a name.' : undefined),
+    validateInput: (value) => nameProblem(value, known),
   });
   return name === undefined || name.trim() === '' ? undefined : name.trim();
 }

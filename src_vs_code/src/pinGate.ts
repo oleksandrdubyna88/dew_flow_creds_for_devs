@@ -149,6 +149,9 @@ function openWithGrant(envelope: SecretEnvelope, gate: PinGate): Promise<string 
 async function askOnce(envelope: SecretEnvelope, gate: PinGate): Promise<PinOpen> {
   const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
   const ways = await waysOf(gate);
+  if (pinEpoch() !== since) {
+    return { kind: 'interrupted', reason: interruptedReason(gate.entryName) }; // locked while the entry was looked at: nothing is asked
+  }
   const cooling = coolingNow(gate);
   if (cooling !== undefined && ways.choose === undefined) {
     return { kind: 'cooling', reason: cooling };
