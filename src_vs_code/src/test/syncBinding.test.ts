@@ -78,3 +78,20 @@ test('binding drops the printed code and an unbound security key, and SAYS so', 
   assert.match(w.said[0], /printed recovery code no longer opens it/);
   assert.match(w.said[0], /registered again/);
 });
+
+test('a security key of another seal goes with the seal, and the person is told (#611)', async () => {
+  const S2 = { key: Buffer.alloc(32, 8), fingerprint: 'eeeeffff00001111' };
+  const sealedKey = wrapWithPrf(master, 'cred-1', 'salt', Buffer.alloc(32, 5), 'YubiKey', 1, undefined, S);
+
+  const demoted = write([sealedKey, boundPin], { policy: { role: 'member', active: true }, pin: '1234' });
+  const plain = await bindingWrapsFor(demoted);
+  assert.deepEqual(plain?.map((w) => [w.kind, w.serverBound]), [['pin', undefined]], 'nothing still says the vault is sealed');
+  assert.match(demoted.said.join(), /no longer sealed .* security key must be registered again/);
+
+  const moved = write([sealedKey, boundPin], { policy: dev, loginKey: S2, pin: '1234' });
+  assert.deepEqual((await bindingWrapsFor(moved))?.map((w) => w.loginKeyFingerprint), [S2.fingerprint]);
+  assert.match(moved.said.join(), /registered again/);
+
+  const same = write([boundPin, sealedKey], { policy: dev, loginKey: S, pin: '1234' });
+  assert.equal(await bindingWrapsFor(same), undefined, 'a key sealed like the vault stays');
+});

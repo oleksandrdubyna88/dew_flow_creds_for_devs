@@ -1,4 +1,4 @@
-import { applyLoginKeyAction, loginKeyAction, wrapsToStripForDeveloper } from './devLoginKeyOps';
+import { applyLoginKeyAction, keysOfAnotherSeal, loginKeyAction, wrapsToStripForDeveloper } from './devLoginKeyOps';
 import { KeyWrap, LoginKeyBinding } from './keyWrap';
 import { StoredAccount } from './types';
 
@@ -104,17 +104,24 @@ async function rewrite(
   );
 }
 
-/** The log line every rewrite gets, and the person-facing sentence only a bind earns. */
+/** The log line every rewrite gets, and the sentence for the person when a way in closes. */
 function say(write: BindingWrite, binding: boolean): void {
   write.log(`${write.account.email}: ${binding ? 'binding' : 'unbinding'} the vault`);
-  if (binding) {
-    announceStrip(write, wrapsToStripForDeveloper(write.wraps));
-  }
+  announce(write, binding ? describeStrip(closedBySeal(write)) : closedByUnseal(write.wraps));
 }
 
-/** Say what a bind is about to take away, and say nothing when it takes nothing. */
-function announceStrip(write: BindingWrite, stripped: readonly KeyWrap[]): void {
-  const message = describeStrip(stripped);
+function closedBySeal(write: BindingWrite): KeyWrap[] {
+  return [...wrapsToStripForDeveloper(write.wraps), ...keysOfAnotherSeal(write.wraps, write.context?.loginKey?.fingerprint)];
+}
+
+function closedByUnseal(wraps: readonly KeyWrap[]): string {
+  return keysOfAnotherSeal(wraps, undefined).length > 0 ? UNSEALED_KEYS : '';
+}
+
+const UNSEALED_KEYS = 'This vault is no longer sealed to your organisation server, so any security key must be registered again.';
+
+/** Nothing is said when nothing is taken away. */
+function announce(write: BindingWrite, message: string): void {
   if (message.length > 0) {
     write.announce(`${write.account.email}: ${message}`);
   }

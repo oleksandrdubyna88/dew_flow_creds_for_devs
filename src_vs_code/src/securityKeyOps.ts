@@ -71,7 +71,7 @@ export interface NextEnvelope {
  * force every one of those callers to cast before asking the question this exists to answer.
  */
 export function isSecurityKeyRefusal(value: unknown): value is SecurityKeyRefusal {
-  return value === 'pin-required' || value === 'not-wrapped';
+  return value === 'pin-required' || value === 'not-wrapped' || value === 'server-bound';
 }
 
 export interface EnvelopeArgs {
@@ -210,9 +210,13 @@ export function envelopeWithMigratedKey(
   if (key.version !== 2) {
     return 'not-wrapped';
   }
+  const existing = vaultKeyWraps(raw);
+  if (isBoundVault(existing) && args.binding === undefined) {
+    return 'server-bound';
+  }
   const added = upsertWrap(
-    vaultKeyWraps(raw),
-    wrapWithPrf(key.masterKey, prf.credentialId, prf.prfSalt, prf.secret, label, now),
+    existing,
+    wrapWithPrf(key.masterKey, prf.credentialId, prf.prfSalt, prf.secret, label, now, undefined, args.binding),
   );
   const wraps = removeWrap(added, 'webauthn', legacyCredentialId);
   return { content: resignEnvelopeWraps(raw, wraps, key.masterKey), rekeyed: false, recoveryCodeRetired: false };
@@ -288,6 +292,7 @@ export async function envelopeWithRemovedKey(
       now,
       pendingShares: args.pendingShares,
       previousWraps: existing,
+      binding: args.binding,
     });
     return {
       content: rotated.content,
