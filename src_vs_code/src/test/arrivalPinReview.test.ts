@@ -160,6 +160,22 @@ test('Update it on a PROTECTED entry from a share its sender protected seals und
   assert.equal(entry.details?.pinProtected, true);
 });
 
+test('Update it on an UNPROTECTED entry from a share its sender protected lands whole under the PIN the person chose', async () => {
+  const w = await arrivals({}, []);
+  const id = await plainRootEntry(w);
+  w.boxRule(OWN_PIN_BOX, OWN_PIN);
+
+  w.inputs.push(TRANSIT);
+  w.s.modalAnswers.push('Update it');
+  await w.inbox.acceptOne(owned(folderShare('new-db', [], { pinAskOnImport: true }, SAME_ENTRY)));
+
+  const entry = w.storage.getNode(ACCOUNT, id) as TreeNode;
+  assert.equal(entry.name, 'new-db', `the update refused itself: ${w.s.errors.join(' | ')}`);
+  await sealedUnder(w, entry, OWN_PIN);
+  assert.equal(entry.details?.pinAskOnImport, undefined, 'the sender’s instruction is spent');
+  assert.deepEqual([...newValuesInTheClear(w), ...oldValuesInTheClear(w)], [], 'a value reached the keychain in the clear');
+});
+
 /** Any keychain write that carried `old-db`'s values — what its revision holds — in the clear. */
 function oldValuesInTheClear(w: Arrivals): string[] {
   return w.written.filter((v) => v.includes(`${SECRET}-old-db`) || v.includes(`${NOTE}-old-db`));

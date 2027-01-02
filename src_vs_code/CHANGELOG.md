@@ -26,6 +26,11 @@ from before the key was added open only with the PIN.
 Update the extension on every computer first. An older version still asks for the PIN, and after it saves such an entry you have to
 add the fingerprint again. If another computer's change brings back a fingerprint that you removed, the sync says so.
 
+### Fixed — *Update it* with a share whose sender had it protected (#290)
+
+When your copy of the entry had no PIN, *Update it* asked you to choose one and then stopped: the entry kept its old name and was
+left half updated. Now the update lands whole, under the PIN you chose, and the previous version is kept under it too.
+
 ### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
 
 *Remove PIN Protection…* and *Restore This Version…* prepare an entry's new values first and write them a moment later. A value

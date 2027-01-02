@@ -589,7 +589,7 @@ test('a folder\'s PIN check that the person cancels counts a wrong PIN on the en
   };
   await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
   const wrong = [ENTRY, 'e2', 'odd'].map((id) => wrongOn(p, id));
-  assert.equal(wrong.reduce((sum, one) => sum + one, 0), 1, JSON.stringify(wrong));
+  assert.deepEqual(wrong, [1, 0, 0], 'the first was tried, the others were not');
   assert.deepEqual([p.lists.length, browser.pages.length], [0, 0]);
 });
 
