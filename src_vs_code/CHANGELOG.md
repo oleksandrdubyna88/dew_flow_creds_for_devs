@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — a query that cannot be read as it is, is refused before you are asked (#519)
 
-- You allow an agent's query by reading it. For every type of database a query is now refused when it holds a sign that does not show or changes how its neighbours are shown, more than 5 blank lines in a row, or a gap wider than 100 blanks within a line. The same holds for the statement with which an agent changes a stored password. The agent is told which sign it is, where it stands and how to write it instead.
+- You allow an agent's query by reading it. For every type of database a query is now refused when it holds a control or formatting character or another one that is not seen, a blank other than the ordinary space, more than 5 blank lines in a row, or a gap wider than 100 blanks within a line. Ordinary emoji are allowed. The same holds for the statement with which an agent changes a stored password. The agent is told what it is and where it stands.
 
 ## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
 
