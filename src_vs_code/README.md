@@ -1376,7 +1376,7 @@ also on the right-click menu where it applies.
   `extension.exportSecrets` / `extension.importSecrets` — still work)
 - **Settings** (the `…` menu) — a page with the checkbox *Accept Self Signed Database Certificates*
 - **Find and filter** — Filter Credentials… (with the `has:` / `mcp:` capability filters) ·
-  Clear Filter (goes to the row you clicked last and marks it in green for five seconds) · Show Entry by id… · Go to the Original Folder
+  Clear Filter (goes to the row you selected last and marks it in green for five seconds) · Show Entry by id… · Go to the Original Folder
 - **Config entries** — Write Config File Here… · Show What Changed · Enable Code Access… ·
   Revoke Code Access…
 - **CLI, bridge and WSL** — Enable CLI Access… · Install `creds` (terminal CLI)… ·

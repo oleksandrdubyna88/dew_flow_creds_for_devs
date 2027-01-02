@@ -4,13 +4,15 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
+## [Unreleased]
 
 ### Fixed — a click on a found entry, and the way back to it (#640)
 
 - **A found entry with a PIN opens.** With the search box open, a click on it made the search vanish when the PIN was asked. The search now stays as it is, whether you give the PIN or not.
-- **When a search ends, the tree goes to the entry you clicked last.** It did not for Esc and for an emptied box, and after *Clear Filter* the entry was out of sight in a long tree.
+- **When a search ends, the tree goes to the entry you selected last.** It did not for Esc and for an emptied box, and after *Clear Filter* the entry was out of sight in a long tree.
 - The entry stands near the middle of the view, and has a green mark for five seconds. Until now the green could not be seen on a selected row. The same holds for an entry that has just arrived: a new one, an accepted share, one from the trash.
+
+## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a restore from a file (#632)
 

@@ -1,4 +1,3 @@
-import type { TreeItem } from 'vscode';
 import { ARRIVAL_WINDOW_MS, ArrivalHighlights } from './arrivalHighlight';
 import type { TreeElement, TreeNode } from './types';
 
@@ -23,13 +22,13 @@ interface RevealOptions {
 
 export interface RowRevealHost {
   readonly view: { readonly selection: readonly TreeElement[]; reveal(element: TreeElement, options: RevealOptions): PromiseLike<void> };
-  readonly tree: { readonly searchQuery: string; getChildren(element?: TreeElement): TreeElement[]; getTreeItem(element: TreeElement): Pick<TreeItem, 'collapsibleState'> };
+  readonly tree: { readonly searchQuery: string; getChildren(element?: TreeElement): TreeElement[]; getTreeItem(element: TreeElement): { readonly collapsibleState?: number } };
   readonly nodeOf: (accountId: string, id: string) => TreeNode | undefined;
   readonly arrivals: ArrivalHighlights;
   readonly repaintTints: () => void;
 }
 
-/** Answers once the row is on the screen; that it then moves to the middle is not waited for. A later row, a click on another one and a new search end that. */
+/** Answers after the first reveal, from which the tint counts; that the row then moves to the middle is not waited for. A later row, a click on another one and a new search end that. */
 export function rowReveals(host: RowRevealHost): (accountId: string, id: string) => Promise<void> {
   let latest: NodeRow | undefined;
   return async (accountId, id) => {
@@ -39,19 +38,20 @@ export function rowReveals(host: RowRevealHost): (accountId: string, id: string)
     }
     const row: NodeRow = { kind: 'node', accountId, node };
     latest = row;
-    // Best effort: a row that cannot be shown must not fail what put it there.
-    await quietly(() => host.view.reveal(row, { select: true, focus: true, expand: true }));
-    tint(host, row);
     const filter = host.tree.searchQuery;
-    void quietly(() => toTheMiddle(host, row, () => latest === row && host.tree.searchQuery === filter && !wentElsewhere(host, row)));
+    // Best effort: a row that cannot be shown must not fail what put it there.
+    const shown = await quietly(() => host.view.reveal(row, { select: true, focus: true, expand: true }));
+    tint(host, row);
+    void quietly(() => toTheMiddle(host, row, () => shown && latest === row && host.tree.searchQuery === filter && !wentElsewhere(host, row)));
   };
 }
 
-async function quietly(work: () => PromiseLike<void>): Promise<void> {
+async function quietly(work: () => PromiseLike<void>): Promise<boolean> {
   try {
     await work();
+    return true;
   } catch {
-    // said above
+    return false;
   }
 }
 
@@ -64,7 +64,7 @@ function isRow(one: TreeElement, { accountId, node }: NodeRow): boolean {
   return one.kind === 'node' && one.accountId === accountId && one.node.id === node.id;
 }
 
-/** From the moment the row can be seen; the second repaint takes the tint away again. */
+/** The second repaint takes the tint away again. */
 function tint({ arrivals, repaintTints }: RowRevealHost, { accountId, node }: NodeRow): void {
   arrivals.sweep(Date.now());
   arrivals.announce(accountId, node.id, Date.now());
@@ -73,7 +73,8 @@ function tint({ arrivals, repaintTints }: RowRevealHost, { accountId, node }: No
 }
 
 async function toTheMiddle({ view, tree }: RowRevealHost, row: NodeRow, stillWanted: () => boolean): Promise<void> {
-  for (const one of rowsAround(openRows(tree), row)) {
+  const around = stillWanted() ? rowsAround(rowsUntil(openRows(tree), row), row) : [];
+  for (const one of around) {
     if (!stillWanted()) {
       return;
     }
@@ -107,6 +108,25 @@ function nodeFrom(rows: readonly TreeElement[], from: number, step: 1 | -1): Nod
 const EXPANDED = 2; // vscode.TreeItemCollapsibleState.Expanded, in a module without vscode
 
 /** Every row that the tree has open, from the top to the bottom. */
-function openRows(tree: RowRevealHost['tree'], under?: TreeElement): TreeElement[] {
-  return tree.getChildren(under).flatMap((row) => [row, ...(tree.getTreeItem(row).collapsibleState === EXPANDED ? openRows(tree, row) : [])]);
+function* openRows(tree: RowRevealHost['tree'], under?: TreeElement): Generator<TreeElement> {
+  for (const row of tree.getChildren(under)) {
+    yield row;
+    if (tree.getTreeItem(row).collapsibleState === EXPANDED) {
+      yield* openRows(tree, row);
+    }
+  }
+}
+
+/** The rows down to the last one that can be needed: a large tree is not walked to its end. */
+function rowsUntil(all: Iterable<TreeElement>, row: NodeRow): TreeElement[] {
+  const rows: TreeElement[] = [];
+  let last = Infinity;
+  for (const one of all) {
+    last = isRow(one, row) ? rows.length + AROUND[0] : last;
+    rows.push(one);
+    if (rows.length > last) {
+      break;
+    }
+  }
+  return rows;
 }
