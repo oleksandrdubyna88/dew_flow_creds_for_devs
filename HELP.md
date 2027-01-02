@@ -3713,7 +3713,7 @@ Roles exist only on a server whose operator named recovery officers: see *Recove
 
 **A dev cannot** export, back up to disk, take snapshots, share outside a project, or move an entry out of a project. Each time a message says why.
 
-The vault of a dev is also sealed to the server. After that, the printed recovery code and the security keys no longer open it. In this version neither can be added again, so a dev unlocks with the PIN.
+The vault of a dev is also sealed to the server. After that, the printed recovery code and the security keys no longer open it. A dev can add security keys again with **Add Security Key (YubiKey)…**, while signed in and while the server answers. A printed code is not possible for a sealed vault.
 
 ### What can go wrong
 
@@ -3741,7 +3741,16 @@ A project on the server is not the same as a folder of the type Project: see *Gi
   - What to do: Ask the operator of the server. This version has no command that activates an account.
 - **This vault is now sealed to your organisation server, so …**
   - Why: You became a **dev**. The old printed code and the old security keys do not open the vault any more.
-  - What to do: Destroy the old paper, and unlock with your sync PIN. The message asks you to register security keys again, but in this version that fails for a sealed vault.
+  - What to do: Destroy the old paper. Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…** while you are signed in.
+- **This vault is sealed to your organisation server, and the key of the server could not be read now. Check that you are signed in and that the server answers, then try again.**
+  - Why: To write a key into a sealed vault, VS Code needs the key that the server holds. The server did not answer, or your sign-in has ended.
+  - What to do: Run **Sync Now** and sign in if it asks. Then add or remove the security key again. Nothing was changed.
+- **This vault is sealed to your organisation server, so it cannot have a printed recovery code: the paper would open it without the server.**
+  - Why: Your role is **dev**, and your vault opens only together with the server. A code on paper would open it without the server.
+  - What to do: Keep your sync PIN safe, and add a second security key as a reserve: see *Lock and unlock the vault*. If you lose both, ask your admin.
+- **This vault is no longer sealed to your organisation server, so any security key must be registered again.**
+  - Why: You are no longer a **dev**. Your vault opens without the server again, but the keys that were added while it was sealed do not fit any more.
+  - What to do: Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…**.
 - **Your role on this server allows sharing only from inside a project folder.**
   - Why: You are a **dev**, and the entry is not in a folder of a project.
   - What to do: Move the entry into the project folder, or ask an administrator to put you on the project.
