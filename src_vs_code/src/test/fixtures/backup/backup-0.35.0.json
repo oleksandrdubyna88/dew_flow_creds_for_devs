@@ -1,0 +1,17 @@
+{
+  "format": "cred-ssh-manager-backup",
+  "version": 1,
+  "kdf": "scrypt",
+  "account": {
+    "accountId": "acct-1",
+    "email": "me@example.com",
+    "provider": "microsoft"
+  },
+  "salt": "uSUYpmsYgtRHoMzqXNdlkA==",
+  "iv": "eJMSudDQsQ8Q6UFq",
+  "tag": "5Fcb+s5XPbtk7diP/OrbFA==",
+  "data": "AD1tTFxu2WZrEiTjRkzBJocLXGqX8w9+S3ANPnTbYYpgFwg12a2ZXn7SOnOuG8BY7ZKnyd6fb5fTLsyLjUCJ5NwLblMZnJND00bWJD3OmKdc5CAIULWnsPqRr9jQbqIxiBOBt23o9XMcodJPP9dmNfdB9QxMkznOhYxNJoubLz7cY0PYh82koVTupEo91xUQiV5wEgc6dHuVSrni4iWUsWEj7bBReYD9sLMr9tTJw7QtKjqEVdr3lZEouJagNMEMADRum3FNTwff4tUwnleBpOw7I1ipJQfMg0q5K4J0JHANx9UG9b1R0lIf1j8ZDOxg41b0DZ6w5G5rwDFLQyD1n9T4teJv5Cm6ZIt2jCd2D1bmkQTkx+8G16STyvxVBQhqo1VXbu7yHPcNXTInSrLtzdqObFsaGdVRNdkDiJ7SoGxIQLf03gctVnsUL4feS42gDiStLbEfWv5CscQfn9LRNnCegiu6qiL9PohltjSFs23qop3PRb22Aqnncibhcv+hGPcyKBg9CPF6VPIVaLZKk3G44rJHi03g2WsFL+EO4xCBxfqhcKmDI5uQ+O7hPUqHtHml3YWNw7QS++OYZ3vK6gUA1z6CpGtRkSFr/CxK2nqUlPU90TBCgscCKUuh1t82A83DjuDI78O34orwBiMn+98kCp9m7gvRu6kG40F3Cg4hStK+azA5h0KA75sVKyFHJiBm1tOYX/hv3qW8Yq1IME95EPsQxfMvkSbFnKw59rMnirrC9iS7ZECPyhZuRKoHqDX2QGluZTyRvuyysigzPYQxOFgu66129/XJdHfQLFL4wd7WlRKGJzkC2scc5nevUlo+vvyiSRoLhiimUmTqVyQjCsGWRRCV8ybqQAoME5npO53ovQguAwECezM2Rc2y841OlinrxV/X4flSl9Oh3EpI",
+  "kdfN": 131072,
+  "kdfR": 8,
+  "kdfP": 1
+}
