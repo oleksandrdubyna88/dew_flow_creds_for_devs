@@ -14,13 +14,12 @@ import { highlightScript, resolveScriptEnv } from './scriptRender';
 import { configCodePanel, depthNote, highlightSnippet } from './configCodePanel';
 import {
   DEFAULT_SNIPPET_LANGUAGE,
-  SnippetContext,
   SnippetVariant,
+  snippetContextOf,
   snippetFor,
   snippetLanguage,
 } from './configSnippet';
 import { CONFIG_KEY_ENV } from './configKey';
-import { configFileNameFor } from './configFile';
 import { FORM_SECTIONS } from './formSections';
 import { AgentDoors, agentDoorRows } from './agentDoors';
 import { WINDOWS_OPENSSH_DIR } from './sshProgram';
@@ -180,7 +179,7 @@ export interface CopyMessage {
  */
 export function snippetAnswer(options: EntityViewOptions, field: string): Record<string, unknown> {
   const parts = field.split('|');
-  const snippet = snippetFor(parts[0], parts[1], snippetContextFor(options.details));
+  const snippet = snippetFor(parts[0], parts[1], snippetContextOf(options.details));
   return {
     type: 'snippet',
     html: highlightSnippet(snippet),
@@ -188,14 +187,6 @@ export function snippetAnswer(options: EntityViewOptions, field: string): Record
     does: snippet.does,
     depth: depthNote(snippet),
     variants: variantsOf(parts[0]),
-  };
-}
-
-/** Shared by the first render and every later change, so the two cannot describe different files. */
-function snippetContextFor(details: EntityMetadata): SnippetContext {
-  return {
-    envVar: CONFIG_KEY_ENV,
-    fileName: configFileNameFor(details.configFileName, details.configFormat ?? 'json', details.name),
   };
 }
 
@@ -223,7 +214,7 @@ function codePanelFor(options: EntityViewOptions): string {
   const language = DEFAULT_SNIPPET_LANGUAGE;
   const variant = variantsOf(language)[0].id;
   return configCodePanel({
-    snippet: snippetFor(language, variant, snippetContextFor(details)),
+    snippet: snippetFor(language, variant, snippetContextOf(details)),
     languageId: language,
     variantId: variant,
     hasKey: details.configKeyHash !== undefined,
