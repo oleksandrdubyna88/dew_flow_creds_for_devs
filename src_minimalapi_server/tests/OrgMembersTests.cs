@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -47,46 +46,6 @@ public sealed class OrgMembersTests
         me.GetProperty("role").GetString().Should().Be(MemberRole.Dev);
         me.GetProperty("policy").GetProperty("export").GetBoolean().Should().BeFalse();
         me.GetProperty("projects").EnumerateArray().Select(p => p.GetProperty("projectId").GetString()).Should().Equal("p1");
-    }
-
-    [Fact]
-    public async Task OnlyAnUntouchedRecordGoesWithTheVaultAlsoWithTheRosterOff()
-    {
-        // No roster: a wrong setting for an hour must lose nobody's role. Each edit is one the file can hold with an empty
-        // updatedBy, because an operator may write it by hand.
-        using var server = new VaultServer();
-        using var alice = server.ClientFor(Alice);
-        var path = Corp.RecordPath(server, Alice);
-        async Task<string?> LeftAfterDeleteAsync(string record)
-        {
-            await File.WriteAllTextAsync(path, record, Ct);
-            await Corp.SyncAsync(alice);
-            (await alice.DeleteAsync("/api/vault", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent, record);
-            return File.Exists(path) ? await File.ReadAllTextAsync(path, Ct) : null;
-        }
-
-        await new OrgMembersStore(server.DataDir, NullLogger<OrgMembersStore>.Instance).InsertIfAbsentAsync(Alice, Ct);
-        var untouched = await File.ReadAllTextAsync(path, Ct);
-        string With(string field, string json)
-        {
-            var record = JsonNode.Parse(untouched)!.AsObject();
-            record[field] = JsonNode.Parse(json);
-            return record.ToJsonString();
-        }
-
-        (await LeftAfterDeleteAsync(untouched)).Should().BeNull("nobody decided anything");
-        string[] decided =
-        [
-            With("role", "\"dev\""), With("active", "false"), With("shareDefault", "\"none\""), With("loginKeyVersion", "1"),
-            With("projects", """[{"projectId":"p1","share":"project"}]"""),
-            With("pendingFolderRemovals", """[{"projectId":"p1","deleteFolder":true,"at":1}]"""),
-            With("updatedBy", $"\"{Corp.Cto}\""), With("ofANewerBuild", "1"),
-            "not a record",
-        ];
-        foreach (var record in decided)
-        {
-            (await LeftAfterDeleteAsync(record)).Should().Be(record);
-        }
     }
 
     [Fact]

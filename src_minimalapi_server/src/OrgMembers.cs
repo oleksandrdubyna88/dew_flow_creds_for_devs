@@ -179,16 +179,14 @@ public sealed record MemberRecord(
         UpdatedBy: string.Empty);
 
     /// <summary>
-    /// Whether this is still the record of the registration, with nobody's decision in it. Every field is asked, not only
-    /// <see cref="UpdatedBy"/>: an operator may edit the file by hand and leave that empty, and a newer build may say
-    /// something in <see cref="Unknown"/>.
+    /// Whether this is still the record of the registration, with nobody's decision in it. Everything that can hold one is
+    /// asked, not only <see cref="UpdatedBy"/>: an operator may edit the file by hand and leave that empty, and a newer build may
+    /// say something in <see cref="Unknown"/>. The time of the edit alone decides nothing. Positional on purpose: a new field
+    /// does not compile until somebody has said here what it means.
     /// </summary>
     public bool IsUntouched() =>
-        string.IsNullOrEmpty(UpdatedBy)
-        && Role == MemberRole.Default
-        && Active
-        && ShareDefault == ShareDefaults.Default
-        && Projects.Count + PendingFolderRemovals.Count + LoginKeyVersion + (Unknown?.Count ?? 0) == 0;
+        this is (_, _, MemberRole.Default, true, ShareDefaults.Default, { Count: 0 }, { Count: 0 }, 0, _, null or "")
+        && Unknown is null or { Count: 0 };
 
     /// <summary>One spelling of an email across the whole registry, and the one the key is cut from.</summary>
     public static string Normalize(string email) => email.Trim().ToLowerInvariant();

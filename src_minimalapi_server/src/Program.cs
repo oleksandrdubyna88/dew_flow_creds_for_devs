@@ -868,10 +868,10 @@ app.MapDelete("/api/vault", async (HttpContext ctx, CancellationToken ct) =>
     // SemaphoreSlim is not re-entrant.
     //
     // The registry record goes with the vault so the registry cannot outgrow the people it describes,
-    // unless an administrator decided something about the person: that is not the person's to delete.
+    // unless it holds a decision about the person, which is not the person's to delete, or cannot be read.
     // Not gated on corp mode: a record left behind by a roster since removed is still one to remove,
-    // and where no org/ exists this is one stat and nothing else. Its removal is best-effort and says
-    // so — a record with no vault stays listed until the next DELETE.
+    // and where no org/ exists this is one failed read and nothing else. Its removal is best-effort and
+    // says so — an untouched record that a lock kept stays listed until the next DELETE.
     var keys = app.Services.GetRequiredService<LoginKeyStore>();
     // CancellationToken.None for the continuation, on purpose and as before: once the vault is gone
     // the rest is owed whether or not the client is still listening. A disconnect that cancelled it
