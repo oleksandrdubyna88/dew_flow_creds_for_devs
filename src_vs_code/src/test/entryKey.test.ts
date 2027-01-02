@@ -445,9 +445,9 @@ test('an authenticator belongs to one entry: the whole values of another entry w
   const at = { accountId: ACCOUNT, entityId: 'e2', entryName: 'other-db' };
   const checked = await w.openers.checkTypedPin(w.storage, at, PIN, w.session.pinEpoch());
   const done = await w.openers.addAuthenticator(w.storage, checked.kind === 'checked' ? checked.typed : assert.fail(checked.reason), STICK);
-  assert.deepEqual(done, { kind: 'done', dropped: ['label of laptop'] }, 'the authenticator of the other entry is named, to be added again');
+  assert.deepEqual(done, { kind: 'done', dropped: [LAPTOP.label] }, 'the authenticator of the other entry is named, to be added again');
   const now = must(carried(await w.storage.getPassword(ACCOUNT, 'e2')));
-  assert.deepEqual([idsOf(now), wrapOf(now) === wrap, await withPin(now)], [['stick'], false, 'hunter2']);
+  assert.deepEqual([idsOf(now), wrapOf(now) === wrap, await withPin(now)], [[STICK.credentialId], false, 'hunter2']);
   w.session.forgetPin(ACCOUNT, 'e2');
   assert.equal((await w.admission.admit(w.storage, ACCOUNT, 'e2', touch(w, STICK, 'e2'))).kind, 'in');
   assert.equal((await openByTouch(w, LAPTOP)).kind, 'in', 'the entry it was added to still opens');
