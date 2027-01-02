@@ -3740,10 +3740,10 @@ A project on the server is not the same as a folder of the type Project: see *Gi
   - Why: The server says that the account is not active.
   - What to do: Ask the operator of the server. This version has no command that activates an account.
 - **This vault is now sealed to your organisation server, so …**
-  - Why: You became a **dev**. The old printed code and the old security keys do not open the vault any more.
-  - What to do: Destroy the old paper. Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…** while you are signed in.
-- **This vault is sealed to your organisation server, and the key of the server could not be read now. Check that you are signed in and that the server answers, then try again.**
-  - Why: To write a key into a sealed vault, VS Code needs the key that the server holds. The server did not answer, or your sign-in has ended.
+  - Why: You became a **dev**, or the key of the server was replaced. The security keys that you added before do not open the vault any more, and neither does a printed code from the time before you were a dev.
+  - What to do: Destroy a printed code if you have one. Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…** while you are signed in.
+- **This vault is sealed to your organisation server, and the key of the server could not be read, or it has changed. Sign in if needed, run Sync Now, then try again.**
+  - Why: To write a key into a sealed vault, VS Code needs the key that the server holds. The server did not answer, your sign-in has ended, or the key of the server was replaced and your vault has not been synced since.
   - What to do: Run **Sync Now** and sign in if it asks. Then add or remove the security key again. Nothing was changed.
 - **This vault is sealed to your organisation server, so it cannot have a printed recovery code: the paper would open it without the server.**
   - Why: Your role is **dev**, and your vault opens only together with the server. A code on paper would open it without the server.

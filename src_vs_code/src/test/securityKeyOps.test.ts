@@ -19,6 +19,7 @@ import {
   unwrapWithRecoveryCode,
   webauthnWraps,
   wrapWithPinAsync,
+  wrapWithPrf,
 } from '../keyWrap';
 import { generateRecoveryCode } from '../recoveryCode';
 import { decryptJsonWithMasterKey, encryptJsonWrapped, resignEnvelopeWraps } from '../cryptoUtils';
@@ -283,12 +284,13 @@ test('a second, not-yet-migrated key is left alone when the first one is re-regi
 test('a key of a sealed vault is registered again sealed, or refused without the key of the server (#611)', async () => {
   const seal = { key: Buffer.alloc(32, 9), fingerprint: 'aaaabbbbccccdddd' };
   const master = newMasterKey();
-  const raw = encryptJsonWrapped(PAYLOAD, master.toString('base64'), [await wrapWithPinAsync(master, ACCOUNT.accountId, PIN, NOW, seal)], ACCOUNT);
+  const old = wrapWithPrf(master, 'old', prf('old').prfSalt, prf('old').secret, 'YubiKey', NOW, undefined, seal);
+  const raw = encryptJsonWrapped(PAYLOAD, master.toString('base64'), [await wrapWithPinAsync(master, ACCOUNT.accountId, PIN, NOW, seal), old], ACCOUNT);
   const args = argsFor(raw, wrappedKey(raw, master));
   const again = prf('again');
 
   assert.ok(isSecurityKeyRefusal(envelopeWithMigratedKey(args, 'old', again, 'YubiKey')));
   const next = envelopeWithMigratedKey({ ...args, binding: seal }, 'old', again, 'YubiKey');
   assert.ok(!isSecurityKeyRefusal(next));
-  assert.equal(webauthnWraps(vaultKeyWraps(next.content))[0].loginKeyFingerprint, seal.fingerprint);
+  assert.deepEqual(webauthnWraps(vaultKeyWraps(next.content)).map((w) => [w.id, w.loginKeyFingerprint]), [['again', seal.fingerprint]]);
 });

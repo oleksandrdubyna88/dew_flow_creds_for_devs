@@ -11,7 +11,7 @@ import {
   isSecurityKeyRefusal,
   vaultKeyWraps,
 } from './securityKeyOps';
-import { isBoundVault } from './devLoginKeyOps';
+import { boundFingerprint } from './devLoginKeyOps';
 import type { VaultKey, VaultKeys } from './vaultKeys';
 import { StoredAccount } from './types';
 import { sharesFromEnvelope } from './shareFormat';
@@ -90,9 +90,12 @@ async function withLabel(
 }
 
 export const SEAL_UNREAD =
-  'This vault is sealed to your organisation server, and the key of the server could not be read now. Check that you are signed in and that the server answers, then try again.';
+  'This vault is sealed to your organisation server, and the key of the server could not be read, or it has changed. Sign in if needed, run Sync Now, then try again.';
 
-/** What a new wrap of this vault must be sealed with: nothing on an ordinary vault, `unread` when it is sealed and the key is not in hand. */
+/**
+ * What a new wrap of this vault must be sealed with: nothing on an ordinary vault, `unread` when it is sealed and the key is not in hand.
+ * A key the vault is NOT sealed with counts as not in hand: one vault must never hold two seals, and only a sync may change the seal.
+ */
 export async function sealOf(
   vaultKeys: Pick<VaultKeys, 'loginKeyFor'>,
   account: StoredAccount,
@@ -100,7 +103,7 @@ export async function sealOf(
 ): Promise<{ readonly binding: LoginKeyBinding | undefined } | 'unread'> {
   const wraps = vaultKeyWraps(raw);
   const binding = await vaultKeys.loginKeyFor(account, wraps);
-  return isBoundVault(wraps) && binding === undefined ? 'unread' : { binding };
+  return binding?.fingerprint === boundFingerprint(wraps) ? { binding } : 'unread';
 }
 
 /** A re-registration keeps the key's name; a new key asks for one. */

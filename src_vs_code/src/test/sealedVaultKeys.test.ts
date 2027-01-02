@@ -25,7 +25,7 @@ interface Ran {
   readonly written: KeyWrap[] | undefined;
 }
 
-async function run(command: string, wraps: KeyWrap[], serverAnswers: boolean): Promise<Ran> {
+async function run(command: string, wraps: KeyWrap[], served: typeof SEAL | undefined): Promise<Ran> {
   const errors: string[] = [];
   const asked: string[] = [];
   let written: KeyWrap[] | undefined;
@@ -48,7 +48,7 @@ async function run(command: string, wraps: KeyWrap[], serverAnswers: boolean): P
     '../accountPick': { accountFromTargetOrPick: () => Promise.resolve(ACCOUNT) },
   });
   const { keys } = await keysHolding(PIN);
-  keys.loginKeys = { resolve: () => Promise.resolve(serverAnswers ? SEAL : undefined) };
+  keys.loginKeys = { resolve: () => Promise.resolve(served) };
   const raw = encryptJsonWrapped({ nodes: [] }, master.toString('base64'), wraps, ACCOUNT);
   await opened(keys, raw);
   const transport = {
@@ -85,7 +85,7 @@ async function opened(keys: Awaited<ReturnType<typeof keysHolding>>['keys'], raw
 }
 
 test('a security key is added to a sealed vault, sealed like the rest of it', async () => {
-  const { errors, written } = await run('addSecurityKey', [pinWrap], true);
+  const { errors, written } = await run('addSecurityKey', [pinWrap], SEAL);
 
   assert.deepEqual(errors, []);
   const added = written?.find((w) => w.id === 'new-key');
@@ -94,15 +94,17 @@ test('a security key is added to a sealed vault, sealed like the rest of it', as
   assert.throws(() => unwrapWithPrf(added, SECRET), /server/i);
 });
 
-test('without the key of the server nobody is asked for a name or a touch, and nothing is written', async () => {
-  const { errors, asked, written } = await run('addSecurityKey', [pinWrap], false);
+test('without the key of the server, or with another one than the vault is sealed with, nobody is asked for a name or a touch, and nothing is written', async () => {
+  for (const served of [undefined, { ...SEAL, fingerprint: 'another-key' }]) {
+    const { errors, asked, written } = await run('addSecurityKey', [pinWrap], served);
 
-  assert.deepEqual([asked, written], [[], undefined]);
-  assert.match(errors.join(), /sealed to your organisation server, and the key of the server could not be read now/);
+    assert.deepEqual([asked, written], [[], undefined]);
+    assert.match(errors.join(), /sealed to your organisation server, and the key of the server could not be read, or it has changed/);
+  }
 });
 
 test('the last security key of a sealed vault can be removed, and the vault stays sealed', async () => {
-  const { errors, written } = await run('removeSecurityKey', [pinWrap, oldKey], true);
+  const { errors, written } = await run('removeSecurityKey', [pinWrap, oldKey], SEAL);
 
   assert.deepEqual(errors, []);
   assert.deepEqual(written?.map((w) => w.kind), ['pin']);
@@ -110,13 +112,13 @@ test('the last security key of a sealed vault can be removed, and the vault stay
   assert.notDeepEqual(fresh, master, 'the removed key opens no later version');
   assert.throws(() => unwrapWithPin(written![0], ACCOUNT.accountId, PIN), /server/i);
 
-  const offline = await run('removeSecurityKey', [pinWrap, oldKey], false);
+  const offline = await run('removeSecurityKey', [pinWrap, oldKey], undefined);
   assert.equal(offline.written, undefined);
-  assert.match(offline.errors.join(), /could not be read now.*Nothing was removed/);
+  assert.match(offline.errors.join(), /could not be read, or it has changed.*Nothing was removed/);
 });
 
 test('a recovery code is refused on a sealed vault before any question, with the reason', async () => {
-  const { errors, asked, written } = await run('setupRecoveryCode', [pinWrap], true);
+  const { errors, asked, written } = await run('setupRecoveryCode', [pinWrap], SEAL);
 
   assert.deepEqual([asked, written], [[], undefined]);
   assert.match(errors.join(), /sealed to your organisation server, so it cannot have a printed recovery code/);
