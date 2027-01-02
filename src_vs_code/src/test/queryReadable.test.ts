@@ -38,6 +38,8 @@ test('a query with a sign that the person would not see is refused, and the agen
     ['select 1\u3000', 'U+3000'],
     ['select 1 -\ufffc- 2', 'U+FFFC'],
     ['select 1\ue000', 'U+E000'],
+    ['select 1\u{13441}', 'U+13441'],
+    ['delete from t #\u20e3 where id = 1', 'U+20E3'],
     ['delete from t #\ufe0f\u20e3 where id = 1', 'U+FE0F'],
   ];
   for (const [query, code] of unseen) {

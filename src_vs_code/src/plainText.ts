@@ -15,7 +15,7 @@ const EMOJI = new RegExp('(?![#*])\\p{RGI_Emoji}', 'gv');
  * A sign that shows nothing, that changes how its neighbours are shown, or that looks like a space and is none: PostgreSQL and MySQL read a no-break
  * space as a letter of a name. A line end and a tab are none of these.
  */
-const UNSEEN = /\r(?!\n)|(?![\t\n\r ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc]/u;
+const UNSEEN = /\r(?!\n)|(?![\t\n\r ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{13441}\u{13442}]|(?<=[#*])\u20e3/u;
 
 /** Six lines in a row that hold nothing but blanks, from the start of a line. */
 const BLANK_LINES = /(?<![^\n])(?:[ \r]*\n){6}/;
