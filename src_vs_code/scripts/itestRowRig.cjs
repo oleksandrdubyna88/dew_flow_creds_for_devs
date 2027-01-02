@@ -292,8 +292,16 @@ function recordingSpawner(leg, spawner, bridges, sampler, notify = () => undefin
   };
 }
 
-/** The note of a password leg: its ssh gets the same refused login as the bridge's, so nothing is written. The world's own stand-in writes every note. */
-const REFUSED_NOTE = { writeBridgeNote: () => Promise.resolve({ ok: false, reason: 'Permission denied' }) };
+/**
+ * The note of a password leg: its ssh gets the same refusal as the bridge's, so nothing is written. It answers once the bridge's own ssh has ended by
+ * itself, or the product would kill that ssh before the server refused it. The world's own stand-in writes every note.
+ */
+const refusedNote = (bridges) => ({
+  writeBridgeNote: async () => {
+    await within(15_000, () => typeof bridges.at(-1)?.exitedAt === 'number');
+    return { ok: false, reason: 'Permission denied' };
+  },
+});
 
 /**
  * A NEW world of the three roads for the leg (so the asker is cold): the real resolve over the vault, the real asker, the observer of the `-V`
@@ -312,7 +320,7 @@ function openRoads(leg, port, { credential, answer, gate = false, onPin }) {
     realResolve: true,
     vault: vaultOf(leg, credential),
     realClient: true,
-    mocks: { './sshExecRunner': observedModule(product.runner, questions), ...(credential === 'password' ? { '../bridgeNoteWriter': REFUSED_NOTE } : {}) },
+    mocks: { './sshExecRunner': observedModule(product.runner, questions), ...(credential === 'password' ? { '../bridgeNoteWriter': refusedNote(bridges) } : {}) },
     runnerOf: gateOf.wrap,
     // The stand-ins of the resolve are never given a credential on a row's roads: a fall-back to them answers "no credential" and fails loudly (review of E3.S4).
     clicks: [],

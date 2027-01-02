@@ -202,11 +202,11 @@ export async function activate(real: vscode.ExtensionContext): Promise<void> {
     },
   );
   // S2 and F-M7-8: this window's bridge sessions, and the board of the bridges every window holds (`bridgeBoardWiring.ts`).
-  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), tree: provider });
+  const { sessions: bridgeSessions, board: bridgeBoard, closing: bridgesClosing } = windowBridges({ storageDir, unlocked: () => !vaultKeys.isLocked(), log: (line) => log.info('bridge', line), sshRuns: (key) => bridges.isOpen(key), tree: provider });
   // T24b: the doors the MCP switches do not show, read here where the sources live.
   const doorSources: DoorSources = {
     aliasesFor: cliAliasesFor,
-    bridgeOpen: (accountId, id) => bridgeSessions.has(entityKey(accountId, id)),
+    bridgeOpen: (accountId, id) => bridgeSessions.has(entityKey(accountId, id)) || bridges.isOpen(entityKey(accountId, id)),
     wslRelayOn: () => vscode.workspace.getConfiguration('credSshManager').get<boolean>('wslAgentRelay', false),
     isKeyEntity: (details) => resolveKind(details as never) === 'sshkey',
   };

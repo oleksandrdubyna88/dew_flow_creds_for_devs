@@ -120,11 +120,11 @@ async function refusedBridge(ctx, setup) {
   // Longer than the first delay of a reconnect (1 s): a bridge that came back would show here.
   await within(3_000, () => roads.bridges.length > 1);
   roads.sampler.take('O1');
-  check(`${leg.label}: a refused bridge is started once, ends, and does not come back`, ended && roads.bridges.length === 1, JSON.stringify({ ended, bridges: roads.bridges.length }));
+  check(`${leg.label}: a refused bridge is started once, ends by itself (ssh's own code 255), and does not come back`, ended && roads.bridges.length === 1 && roads.bridges[0].exitCode === 255, JSON.stringify({ ended, bridges: roads.bridges.length, exitCode: roads.bridges[0]?.exitCode }));
   return { expectedCalls: 1, points: [{ point: 'O1', ended: 1 }] };
 }
 
-/** (d) The password entry against K2: no gate; the install and the bridge once. The note writer of the rig stands in for the refused login, so the open fails and no check runs. */
+/** (d) The password entry against K2: no gate; the install and the bridge once. The host key is refused, so the open fails and no check runs. */
 async function againstK2(ctx, setup) {
   const leg = ctx.rig;
   const { roads } = setup;

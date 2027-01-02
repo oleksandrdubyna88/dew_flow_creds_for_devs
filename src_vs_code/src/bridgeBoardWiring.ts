@@ -14,9 +14,11 @@ import { describeError } from './describeError';
  * of it, and the Bridges section's checkbox.
  */
 
-/** What a row needs to know of the bridges: this window's sessions, and the board. */
+/** What a row needs to know of the bridges: this window's sessions, its bridge ssh, and the board. */
 export interface BridgeViews {
   readonly sessions: Pick<BridgeSessions, 'has' | 'stateOf'>;
+  /** Whether a bridge ssh of this window still runs: after a Close during the first connection it can outlive its session by some seconds, and the row must say so. */
+  readonly sshRuns: (key: string) => boolean;
   readonly watch: Pick<BoardWatch, 'all' | 'entryFor'>;
   /** The keys whose Close from the Bridges section is still running: their rows say "closing…". */
   readonly closing: ReadonlySet<string>;
@@ -45,6 +47,7 @@ export function windowBridges(given: {
   readonly storageDir: string;
   readonly unlocked: () => boolean;
   readonly log: (line: string) => void;
+  readonly sshRuns: (key: string) => boolean;
   readonly tree: BridgeTree;
 }): { readonly sessions: BridgeSessions; readonly board: { readonly io: BoardFs; readonly watch: BoardWatch }; readonly closing: Set<string> } {
   const { tree } = given;
@@ -56,7 +59,7 @@ export function windowBridges(given: {
     setTimeout(() => void board?.watch.poll().catch(() => undefined), 250);
   });
   const board = startBridgeBoard(given.storageDir, () => tree.refresh());
-  const views: BridgeViews = { sessions, watch: board.watch, closing };
+  const views: BridgeViews = { sessions, sshRuns: given.sshRuns, watch: board.watch, closing };
   tree.isBridged = (accountId, nodeId) => isBridgedAnywhere(views, accountId, nodeId);
   tree.bridgeSource = { stateOf: (accountId, nodeId) => bridgeStateAnywhere(views, accountId, nodeId), rows: () => bridgeRowsOf(views) };
   return { sessions, board, closing };
@@ -65,13 +68,18 @@ export function windowBridges(given: {
 /** Whether a bridge to the entry is held by ANY window of this PC: the row then offers Close, wherever it is looked at. */
 export function isBridgedAnywhere(views: BridgeViews, accountId: string, nodeId: string): boolean {
   const key = entityKey(accountId, nodeId);
-  return views.sessions.has(key) || views.watch.entryFor(key) !== undefined;
+  return views.sessions.has(key) || views.sshRuns(key) || views.watch.entryFor(key) !== undefined;
 }
 
 /** The state of that bridge: this window's own first (it is current), then the board's. `undefined` when none is held. */
 export function bridgeStateAnywhere(views: BridgeViews, accountId: string, nodeId: string): string | undefined {
   const key = entityKey(accountId, nodeId);
-  return views.sessions.stateOf(key) ?? views.watch.entryFor(key)?.state;
+  return views.sessions.stateOf(key) ?? runningState(views, key) ?? views.watch.entryFor(key)?.state;
+}
+
+/** An ssh without a session has no states: running is open. */
+function runningState(views: BridgeViews, key: string): string | undefined {
+  return views.sshRuns(key) ? 'open' : undefined;
 }
 
 /** The bridge of a row whose checkbox was just cleared; `undefined` for any other change. */
