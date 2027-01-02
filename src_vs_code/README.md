@@ -804,6 +804,9 @@ when there can be more. `system_auth`, `system_traces`, `system_views` and `syst
 
 Off a Remote Bridge an agent's query of a Redis, ClickHouse, Elasticsearch or Cassandra entry is refused.
 
+**Amazon S3 is read from this computer**, straight over HTTPS and without a proxy, for an agent here and for one behind a Remote Bridge: `LIST <bucket>/<prefix>`,
+`HEAD <bucket>/<key>` and `GET <bucket>/<key>`. The entry names the one bucket that can be read, or `*`. Nothing can be changed or deleted, and the rights of the key are the real limit.
+
 **SSH keys are excluded** for a duller reason: a key means nothing except attached to a host, and the
 host entry already has `exec`.
 

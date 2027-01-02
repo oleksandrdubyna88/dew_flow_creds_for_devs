@@ -220,6 +220,7 @@ export const TROUBLES: readonly HelpTrouble[] = [
   { id: 'db-command-not-listed', article: 'agent-databases', message: '… cannot be … through a Remote Bridge.' },
   { id: 'db-cassandra-closed', article: 'agent-databases', message: '… cannot be used through a Remote Bridge, because Cassandra keeps password hashes or the statements of others there.' },
   { id: 'cloud-only-this-scope', article: 'agent-cloud-storage', message: 'This entry is only for the … "…".' },
+  { id: 'cloud-only-one-scope', article: 'agent-cloud-storage', message: 'This entry is only for one …, and the command is not about that one.' },
   { id: 'cloud-not-allowed', article: 'agent-cloud-storage', message: '… did not allow it.' },
   { id: 'cloud-no-connection', article: 'agent-cloud-storage', message: 'No secure connection to the cloud storage could be made.' },
   { id: 'cloud-certificate', article: 'agent-cloud-storage', message: 'The certificate shown for the cloud storage is not a valid one of a public authority, so nothing was sent: …' },
