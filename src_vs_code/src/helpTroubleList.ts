@@ -265,6 +265,7 @@ export const TROUBLES: readonly HelpTrouble[] = [
   { id: 'other-windows-not-told', article: 'several-windows', message: 'The vaults are locked in this VS Code window, but the other VS Code windows could NOT be told (…' },
   { id: 'unlocked-this-window-only', article: 'several-windows', message: 'Unlocked in this VS Code window only.' },
   { id: 'last-copy-used', article: 'several-windows', message: 'CredsForDevs could not read a part of its data on this computer and uses its last copy.' },
+  { id: 'value-still-being-stored', article: 'several-windows', message: 'Another window is still storing a value of …. Try again in a moment. / Another window closed while it stored a value of ….' },
   { id: 'reload-other-windows', article: 'several-windows', message: 'CredsForDevs was updated. Reload your other VS Code windows, so that they save the new way too.' },
   { id: 'code-mistyped', article: 'recovery-code', message: 'That code has a mistyped character — the checksum does not match.' },
   { id: 'no-recovery-code', article: 'recovery-code', message: '… has no recovery code set up. It can only be created while the vault still opens.' },

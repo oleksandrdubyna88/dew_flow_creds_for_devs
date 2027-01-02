@@ -3066,6 +3066,9 @@ If a message says that a part of the data could not be read, look at the entries
 - **CredsForDevs could not read a part of its data on this computer and uses its last copy.**
   - Why: A file of the extension was damaged or could not be read. The newest changes on this computer may be missing.
   - What to do: Look at the entries that you changed last, and run **Sync Now (NAS)**. It brings back what was synced.
+- **Another window is still storing a value of …. Try again in a moment. / Another window closed while it stored a value of ….**
+  - Why: Another window saved a new value, and this window has not received it within ten seconds. The old value is neither shown nor synced, so that it cannot replace the new one. If that window was closed in the middle, only a reload shows which value was stored.
+  - What to do: Wait a moment and try again. If the message says that the window closed, run **Developer: Reload Window** here and look at the value. If it is still the old one, save the new one again.
 - **CredsForDevs was updated. Reload your other VS Code windows, so that they save the new way too.**
   - Why: Another window still runs the old version.
   - What to do: Run **Developer: Reload Window** in each other window.

@@ -45,7 +45,7 @@ import { horizonKey, lastPushKey, nodesKey, siblingOrder, tombstonesKey } from '
 const SEEDED_KEY = 'credSshManager.defaultsSeeded';
 
 /** SecretStorage slot of the device key that seals the local metadata cache (audit B8). */
-const METADATA_KEY_SLOT = 'credSshManager.metadataKey';
+export const METADATA_KEY_SLOT = 'credSshManager.metadataKey';
 
 
 /** Work started and not yet finished — LOCAL, never synced. See `pendingCleanup.ts`. */
@@ -703,7 +703,7 @@ export class StorageManager implements vscode.Disposable {
 
   /** Mint one if this account has none yet, and return whichever it now has. */
   ensureSigningKeypair(accountId: string): Promise<SigningKeypair> {
-    return ensureSigningKeypair(this.secrets, accountId);
+    return this.writes.run(() => ensureSigningKeypair(this.secrets, accountId));
   }
 
   // ---------- SSH private keys (SecretStorage, tenant-scoped) ----------
@@ -743,12 +743,12 @@ export class StorageManager implements vscode.Disposable {
 
   /** Record the CURRENT state as a revision, before it is overwritten. */
   recordRevision(accountId: string, entityId: string, revision: Revision): Promise<void> {
-    return writeRevision(this.secrets, accountId, entityId, revision);
+    return this.writes.run(() => writeRevision(this.secrets, accountId, entityId, revision));
   }
 
   /** Rewrite the kept versions in place; nothing when none are kept — `revisionStore.writeHistory`. */
   replaceHistory(accountId: string, entityId: string, revise: (kept: Revision[]) => Revision[]): Promise<void> {
-    return writeHistory(this.secrets, accountId, entityId, revise);
+    return this.writes.run(() => writeHistory(this.secrets, accountId, entityId, revise));
   }
 
   // ---------- attachments (SecretStorage, base64 content) ----------
@@ -777,7 +777,7 @@ export class StorageManager implements vscode.Disposable {
   }
 
   setOrgEscrowShare(accountId: string, wrap: EscrowShareWrap): Promise<void> {
-    return writeOrgEscrowShare(this.secrets, accountId, wrap);
+    return this.writes.run(() => writeOrgEscrowShare(this.secrets, accountId, wrap));
   }
 
   // ---------- notes (SecretStorage, tenant-scoped) ----------
