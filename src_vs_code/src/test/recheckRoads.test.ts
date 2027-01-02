@@ -92,7 +92,7 @@ test('M9 the sweep drops every name of the persisted collection that no field co
   assert.deepEqual(sweepEnvCollection({ forEach: () => undefined, delete: () => undefined }), [], 'nothing to say when nothing was dropped');
 });
 
-test('the variables of the extension itself are cleared at the start without a word: no entry binds them (#629)', () => {
+test('the variables of the extension itself are cleared at the start without a word (#629)', () => {
   const sweep = (...names: string[]): unknown => {
     const live = new Set(names);
     const said = sweepEnvCollection({ forEach: (callback) => [...live].forEach((name) => callback(name)), delete: (name) => void live.delete(name) });

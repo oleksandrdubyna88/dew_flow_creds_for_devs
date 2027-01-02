@@ -48,7 +48,10 @@ function ownPathEntry(variable: string, mutator: { readonly type: number } | und
   return variable === 'PATH' && mutator?.type === APPEND;
 }
 
-/** What the extension sets itself, anew at every start. The values the last run left are dropped like the others, but no entry binds them (#629). */
+/**
+ * What the extension sets itself, anew at every start. What the last run left is dropped like the others, but without
+ * a word: an old binding to one of these names cannot be told from it (#629).
+ */
 const OWN_NAMES: readonly string[] = [WINDOW_VARIABLE, AGENT_SOCKET_ENV];
 
 /** Drop every refused name from the collection, once, at activation; answer the names a person may have bound (the caller says them). */

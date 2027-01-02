@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — a false warning at the start about terminal variables (#629)
 
-- The warning *CredsForDevs cleared $CREDS_WINDOW, $SSH_AUTH_SOCK from the terminal variables…* is gone. Both are variables that the extension sets itself; there was nothing to rename.
+- The warning *CredsForDevs cleared $CREDS_WINDOW, $SSH_AUTH_SOCK from the terminal variables…* is gone. The extension sets both itself. If you once bound a field to `SSH_AUTH_SOCK`, choose another name in *Edit*: that name is refused.
 
 ### Fixed — the form keeps the options of a connection string (#608)
 
