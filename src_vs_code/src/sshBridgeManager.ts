@@ -55,10 +55,6 @@ export class SshBridgeManager {
     return this.open.has(key);
   }
 
-  remotePathFor(key: string): string | undefined {
-    return this.open.get(key)?.remotePath;
-  }
-
   keys(): string[] {
     return [...this.open.keys()];
   }

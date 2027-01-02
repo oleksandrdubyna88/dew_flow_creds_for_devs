@@ -148,7 +148,7 @@ with it.
 
 Inside **WSL** the Linux binary hands the call to the Windows one through interop: no networking
 to configure and nothing new listening anywhere. On a **Remote-SSH** host, *Open Remote Bridge*
-holds an `ssh -R` open and `CREDS_BROKER_SOCKET` points this binary at the forwarded socket —
+holds an `ssh -R` open and leaves a note there that names the forwarded socket; this binary (0.6.0 or later) finds it by itself —
 the credential stays on your laptop, the consent prompt appears there, and only output comes back.
 
 **Where the Windows `creds.exe` is, inside WSL.** The Linux binary looks in three places, in this order, at every
