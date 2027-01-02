@@ -1,6 +1,6 @@
 'use strict';
 // Row M6 of G1 (E3.S4): every call owns
-// its files, calls do not disturb each other, nothing is left. Ten legs, each cold, each its own process, world and counterpart(s), each with the
+// its files, calls do not disturb each other, nothing is left. Nine legs, each cold, each its own process, world and counterpart(s), each with the
 // real resolve over a vault of its own credential: a stored key, a key that the person named by its path, a password. Before the first click the leg
 // writes `keys/<pid>/known_hosts-e1` (the file of an entry that this window does not own) and reads the SHA-256 of the person's key file.
 //   (a) two installs that overlap, (b) a bridge with its check, (c) two clicks that open one bridge (the gate is on: a call is held at its first run, so
@@ -105,7 +105,7 @@ async function twoClicks(ctx, setup) {
   roads.sampler.take('O2');
   check(`${leg.label}: two clicks in the same tick start one bridge with one listener, and it is still up`, roads.bridges.length === 1 && roads.w.listeners.length === 1 && roads.bridges[0].exitedAt === null, JSON.stringify([roads.w.listeners.length, roads.bridges.map((one) => [one.remote, one.exitedAt])]));
   await rig.press(leg, roads, 'closeRemoteBridge', 5_000);
-  await within(5_000, () => roads.bridges[0]?.exitedAt !== null);
+  await within(5_000, () => typeof roads.bridges[0]?.exitedAt === 'number');
   roads.sampler.take('O3');
   return { expectedCalls: 2, points: [{ point: 'O2', ended: 1 }, { point: 'O3', ended: 2 }] };
 }
@@ -116,15 +116,15 @@ async function refusedBridge(ctx, setup) {
   const leg = ctx.rig;
   const { roads } = setup;
   await rig.press(leg, roads, 'openRemoteBridge', 30_000);
-  await within(15_000, () => roads.bridges[0]?.exitedAt !== null);
+  const ended = await within(15_000, () => typeof roads.bridges[0]?.exitedAt === 'number');
   // Longer than the first delay of a reconnect (1 s): a bridge that came back would show here.
   await within(3_000, () => roads.bridges.length > 1);
   roads.sampler.take('O1');
-  check(`${leg.label}: a refused bridge is started once and does not come back`, roads.bridges.length === 1, String(roads.bridges.length));
+  check(`${leg.label}: a refused bridge is started once, ends, and does not come back`, ended && roads.bridges.length === 1, JSON.stringify({ ended, bridges: roads.bridges.length }));
   return { expectedCalls: 1, points: [{ point: 'O1', ended: 1 }] };
 }
 
-/** (d) The password entry against K2: no gate; the install and the bridge once. Its login is refused, so the open fails and no check runs. */
+/** (d) The password entry against K2: no gate; the install and the bridge once. The note writer of the rig stands in for the refused login, so the open fails and no check runs. */
 async function againstK2(ctx, setup) {
   const leg = ctx.rig;
   const { roads } = setup;

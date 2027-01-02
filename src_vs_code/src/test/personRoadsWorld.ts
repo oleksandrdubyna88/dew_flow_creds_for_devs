@@ -402,13 +402,15 @@ function agentServerOf(w: World): Record<string, unknown> {
 
 /** The owner locks without a disk: one holder per bridge until it lets go, as the lock folder of production has it. */
 function oneOwner(): TakeOwnership {
-  const held = new Set<string>();
+  const held = new Map<string, symbol>();
   return (key) => {
     if (held.has(key)) {
       return Promise.resolve(undefined);
     }
-    held.add(key);
-    return Promise.resolve({ owns: () => held.has(key), release: () => Promise.resolve(void held.delete(key)) });
+    const lease = Symbol(key);
+    held.set(key, lease);
+    const owns = (): boolean => held.get(key) === lease;
+    return Promise.resolve({ owns, release: () => Promise.resolve(void (owns() && held.delete(key))) });
   };
 }
 
