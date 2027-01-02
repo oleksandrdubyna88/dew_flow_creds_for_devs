@@ -435,7 +435,7 @@ You can add special words:
 
 For example, `web mcp:usable` finds entries with `web` in them that agents may use.
 
-**Go back to the full tree.** Press **Clear Filter** in the title bar, or the × on the **Search** row. The row you had selected stays in sight.
+**Go back to the full tree.** Press **Clear Filter** in the title bar, or the × on the **Search** row. If no filter was on before, Esc in the search box does the same. The entry you selected last shows itself in the tree, near the middle, with a green mark for five seconds. If an entry asks for its PIN, the filter stays as it is.
 
 **Open an entry by name.** Press Ctrl+Alt+P (Cmd+Alt+P on a Mac), or run **CredsForDevs: Go to Credential…**. Type a part of the name and press Enter. The entry opens. The list holds the entries of all your accounts.
 

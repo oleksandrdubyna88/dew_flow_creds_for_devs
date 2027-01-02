@@ -47,7 +47,8 @@ import { LoginKeySession } from './devLoginKeySession';
 import { bridgeStanding, evictAndLock, wireCorpEscrow, wireDevBinding } from './corpBindingWiring';
 import { RecoverySessionKeys } from './breakGlass';
 import { CredTreeDataProvider, VIEW_ID } from './treeDataProvider';
-import { ARRIVAL_WINDOW_MS, ArrivalHighlights } from './arrivalHighlight';
+import { ArrivalHighlights } from './arrivalHighlight';
+import { rowReveals } from './rowReveal';
 import { ViewerClicks } from './viewerClicks';
 import { warnIfKeyringMissing } from './keyringWarningHost';
 import { AgentDoors, DoorSources, doorsOf } from './agentDoors';
@@ -732,35 +733,9 @@ export async function activate(real: vscode.ExtensionContext): Promise<void> {
 
   // ---------- folder / entity CRUD ----------
 
-  /**
-   * "It worked" and "here it is" as one event (T13): reveal the row and tint it for a few
-   * seconds. Every path that puts a NEW row into the tree calls this — an accepted share, an
-   * import, a fresh entity or folder, and the filter's parting reveal (T15). Not edit: a
-   * highlight that fires on everything highlights nothing.
-   *
-   * <p>The reveal must run AFTER any active filter is cleared and the tree refreshed — a
-   * filtered-out row cannot be revealed, and the failure is silent (see goToOriginalFolder's
-   * own note). Callers that clear the filter do so before calling this.</p>
-   */
-  const announceArrival = async (accountId: string, entityId: string): Promise<void> => {
-    arrivals.announce(accountId, entityId, Date.now());
-    arrivals.sweep(Date.now());
-    depDecorations.refresh();
-    // Repaint once more when the window lapses, so the tint actually goes away — the provider
-    // answers from the clock, but nothing else would ask it again.
-    setTimeout(() => depDecorations.refresh(), ARRIVAL_WINDOW_MS + 100);
-    const node = storage.getNode(accountId, entityId);
-    if (node !== undefined) {
-      try {
-        await treeView.reveal(
-          { kind: 'node', accountId, node },
-          { select: true, focus: true, expand: true },
-        );
-      } catch {
-        // Reveal is best-effort: a row inside a collapsed remote state must not fail the add.
-      }
-    }
-  };
+  // "It worked" and "here it is" as one event (T13): every path that puts a NEW row into the tree calls this, and the end of a search for
+  // the row that was found. Not edit: a highlight that fires on everything highlights nothing. A filter is ended before it, not after.
+  const announceArrival = rowReveals({ view: treeView, tree: provider, nodeOf: (accountId, id) => storage.getNode(accountId, id), arrivals, repaintTints: () => depDecorations.refresh() });
 
   // Manual folder ordering among siblings.
   const moveFolder = async (target: unknown, direction: -1 | 1) => {

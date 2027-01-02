@@ -55,6 +55,9 @@ export function parseDepUri(uri: vscode.Uri): DepRef | undefined {
   return { accountId: decodeURIComponent(parts[0]), entityId: decodeURIComponent(parts[1]) };
 }
 
+/** Green by itself: the editor draws the label of a selected row, and a badge's own colour, in the colour of the selection while the tree has the focus. */
+const ARRIVAL_MARK = '🟩';
+
 /** What the provider needs to answer — `DepIndexCache` satisfies it, and is the only instance. */
 export interface DepDecorationSource {
   tintColorKey(accountId: string, entityId: string): DepColorKey | undefined;
@@ -108,8 +111,8 @@ export class DepDecorationProvider implements vscode.FileDecorationProvider, vsc
       return undefined;
     }
     return new vscode.FileDecoration(
-      undefined,
-      'Just arrived',
+      ARRIVAL_MARK,
+      'Here it is',
       new vscode.ThemeColor('credSshManager.newArrival'),
     );
   }
