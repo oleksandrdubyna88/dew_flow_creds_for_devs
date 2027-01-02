@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.38.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.38.0...extension-v1.38.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **extension:** a query that cannot be read as it is, is refused before the question ([#519](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/519)) ([#633](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/633)) ([ad6c449](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/ad6c449976c9a4f4d2b9db38ac9aa9b6695a432e))
+* **extension:** a vault comes back from a file, shown in a second, empty VS Code before every release ([#632](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/632)) ([#634](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/634)) ([b92c316](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/b92c316407c3239283a13fb163dfd62644cb57dd))
+
 ## [1.38.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.37.0...extension-v1.38.0) (2027-01-02)
 
 
