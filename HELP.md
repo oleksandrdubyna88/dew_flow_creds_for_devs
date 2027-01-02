@@ -2649,7 +2649,7 @@ The extension works inside VS Code only. These programs let a terminal, a script
 
 ### How to set it up
 
-You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot read the checksum, nothing is installed either. Only a release that has no checksum at all is installed with a warning.
+You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot read the checksum, nothing is installed either.
 
 ### How to use it
 
