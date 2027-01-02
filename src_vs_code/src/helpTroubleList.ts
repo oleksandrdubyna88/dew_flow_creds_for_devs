@@ -229,6 +229,7 @@ export const TROUBLES: readonly HelpTrouble[] = [
   { id: 'wsl-mcp-none-running', article: 'mcp-in-wsl', message: 'No WSL distribution is running. Start the one your agent lives in, then check again…' },
   { id: 'wsl-mcp-install-failed', article: 'mcp-in-wsl', message: 'Could not install the MCP server in …. The distribution needs curl, tar and sha256sum, and a network path to GitHub.' },
   { id: 'install-checksum', article: 'install-menu', message: 'Could not install …: the download does not match the checksum this release publishes …' },
+  { id: 'install-checksum-unread', article: 'install-menu', message: 'Could not install …: the checksum of this release could not be read (…), so the download was not checked and nothing was installed. Try again' },
   { id: 'install-blocked-windows', article: 'install-menu' },
   { id: 'install-not-on-path', article: 'install-menu' },
   { id: 'install-no-release', article: 'install-menu', message: 'Cannot tell what is published (…). … is not installed.' },

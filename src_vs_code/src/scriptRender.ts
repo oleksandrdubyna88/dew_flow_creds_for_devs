@@ -241,9 +241,10 @@ export function resolveScriptEnv(
  * one to a tool (`curl -H "Auth: ${TOKEN}"`) is the normal, correct case, and warning
  * about it would teach people to dismiss the warning.</p>
  */
+/** `m`: a print stands at the start of ANY line. `[^\S\r\n]` is any space but a line break: `\s` would go on into the next line, and over every blank one. */
 const PRINTS: Record<string, RegExp> = {
-  bash: /(?:^|[;&|]|\bthen\b|\bdo\b)\s*(?:echo|printf)\s+[^\n]*/g,
-  powershell: /(?:^|[;|])\s*(?:Write-Host|Write-Output|echo)\s+[^\n]*/g,
+  bash: /(?:^|[;&|]|\bthen\b|\bdo\b)[^\S\r\n]*(?:echo|printf)[^\S\r\n]+[^\n]*/gm,
+  powershell: /(?:^|[;|])[^\S\r\n]*(?:Write-Host|Write-Output|echo)[^\S\r\n]+[^\n]*/gm,
   python: /\bprint\s*\([^\n]*/g,
   javascript: /\bconsole\.(?:log|info|warn|error)\s*\([^\n]*/g,
 };
