@@ -30,6 +30,8 @@ removal starts again with the new value, and a restore keeps it as a previous ve
 When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
 that the PIN does not open the entry.
 
+## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
+
 ### Fixed — a restore from a file (#632)
 
 - **A file from before the key of the vault was changed opens again.** In an open window it was called altered, and no PIN was asked. It is now opened by its own PIN or key, and today's key and saved PIN stay as they are.
