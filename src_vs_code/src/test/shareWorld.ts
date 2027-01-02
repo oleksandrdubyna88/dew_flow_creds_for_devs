@@ -209,6 +209,7 @@ const loaded = ((): {
   loader._load = function patched(request: string, ...rest: unknown[]): unknown {
     if (request === 'vscode') {
       return {
+        extensions: { getExtension: (): undefined => undefined },
         window: {
           // The share PIN's box is a createInputBox now, and the harness drives it the way a
           // person would: the next ui.inputs entry is TYPED into it, or, when it is the sentinel
