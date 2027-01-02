@@ -133,7 +133,7 @@ function present(value: string | undefined): string[] {
  *
  * <p>Both dialects, because both are stored: `postgresql://user:pw@host/db` for postgres,
  * MySQL and MongoDB, and `Server=host,1433;…;Password=pw` for MSSQL — which is what
- * `buildDbConnectionString` and the entity form's own builder produce, and what people paste
+ * the entity form's own builder produces, and what people paste
  * out of Azure and SSMS. An earlier version parsed only URLs, so for MSSQL the bare password
  * was never masked at all; the whole string still was, which hid it until the password
  * appeared on its own — a client error, or `SQLCMDPASSWORD`, which is precisely the value
