@@ -174,4 +174,8 @@ test('the options go with the type and the string they were written for', () => 
   page.write('dbConnection', 'postgres://h3/d?sslmode=require');
   page.write('dbConnection', '');
   assert.equal(page.write('dbHost', 'h4'), 'postgresql://h4', 'an emptied string has none');
+
+  const typing = form('mssql', 'Server=h;Encrypt=True');
+  typing.write('dbConnection', 'Ser');
+  assert.equal(typing.write('dbUser', 'u'), 'Server=h;User Id=u;Encrypt=True', 'half a word takes nothing away');
 });

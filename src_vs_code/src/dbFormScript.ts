@@ -65,7 +65,7 @@ export function dbFormScript(): string {
   const isUrl = (str) => /^[a-z][a-z0-9+.:-]*:[/][/]/i.test(str);
   // name=value;name=value: a value in quotes or braces may hold a ";", and a doubled quote stands for one.
   const PAIR = /(?:^|;)([^;=]+)=(\\s*(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|[{](?:[^}]|[}][}])*[}])?[^;]*)/g;
-  // The names of each field, the first one found wins. Every other pair is a part of the rest.
+  // The names of each field, asked in this order; of a name written twice the last one counts. A pair with any other name is a part of the rest.
   const PAIR_NAMES = {
     server: ['server', 'host', 'data source', 'address', 'addr', 'network address'], port: ['port'], database: ['database', 'initial catalog'],
     user: ['user id', 'uid', 'user', 'username'], password: ['password', 'pwd'],
@@ -100,6 +100,7 @@ export function dbFormScript(): string {
   }
   function parsePairs(str) {
     const pairs = [...str.matchAll(PAIR)].map(([, name, value]) => ({ key: name.trim().toLowerCase(), value: value.trim(), text: ';' + name.trim() + '=' + value.trim() }));
+    if (pairs.length === 0) { return null; } // half a word is no string yet
     const field = (name) => PAIR_NAMES[name].map((key) => pairs.filter((pair) => pair.key === key).map((pair) => pair.value).pop()).find((value) => value) || '';
     const known = Object.values(PAIR_NAMES).flat();
     let host = field('server'), port = field('port');
