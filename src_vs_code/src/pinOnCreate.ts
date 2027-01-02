@@ -132,8 +132,8 @@ export function folderQuestion(storage: StorageManager): FolderQuestion {
 
 /**
  * The PIN an entry with nothing sealed yet goes under, in a folder that may hold protected entries:
- * typed once and CHECKED against them when there are any, or `alone()` when there are none. `prompt` is the
- * box's text, and `ask.what` is how a question names what gets the PIN.
+ * typed and CHECKED against them when there are any — and typed again when it fits none and the person goes
+ * on with it — or `alone()` when there are none. `prompt` is the box's text, and `ask.what` is how a question names what gets the PIN.
  *
  * <p>One road for the two entries that have no PIN of their own to check a typed one against: a new
  * entry created here, and an entry protected while it was EMPTY receiving its first value

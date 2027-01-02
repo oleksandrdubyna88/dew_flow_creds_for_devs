@@ -223,6 +223,9 @@ test('the first value of an entry protected while it was empty: the box names th
 
   assert.match(w.s.boxPrompts.join('\n'), /^Needed to protect "mail"/);
   assert.deepEqual(saidAboutPins(w), []);
+  await w.storage.addNode(ACCOUNT, { id: 'mail', name: 'mail', type: 'entity', parentId: 'f1', details: { id: 'mail', name: 'mail', isSshEnabled: false, pinProtected: true } as EntityMetadata });
+  await w.storage.setPassword(ACCOUNT, 'mail', stored(await locked('the first value')));
   w.inputs.push(undefined);
+  assert.equal(await w.open('mail'), true, 'the entry asked again for the PIN its first value was just sealed with');
   assert.equal(await w.open('s1'), false, 'the PIN typed for one entry opened another');
 });
