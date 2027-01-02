@@ -4,6 +4,13 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — a folder that asks for a PIN has its whole menu (#649)
+
+- A folder marked with *Protect Every Entry with a PIN…* had no **Add Entity**, **Add Folder**, **Change Folder Type…**, **Move Up** and **Move Down** in its menu, and no plus sign on its row. They are back.
+- A company project folder that you may not rename, move or delete has **Add Entity**, **Move Up** and **Move Down** again. *Add Folder* and *Change Folder Type…* stay hidden there.
+
 ## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a restore from a file (#632)

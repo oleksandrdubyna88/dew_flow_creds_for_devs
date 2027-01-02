@@ -1481,17 +1481,17 @@
         },
         {
           "command": "credSshManager.addEntity",
-          "when": "view == credSshManagerView && viewItem =~ /^folder(:runall)?$/",
+          "when": "view == credSshManagerView && viewItem =~ /^folder/ && !(viewItem =~ /:trashed/)",
           "group": "inline@1"
         },
         {
           "command": "credSshManager.addFolder",
-          "when": "view == credSshManagerView && viewItem =~ /^(account(-corp(Dev|Admin|Officer)?)?|folder(:runall)?)$/",
+          "when": "view == credSshManagerView && viewItem =~ /^(account(-corp(Dev|Admin|Officer)?)?$|folder)/ && !(viewItem =~ /:trashed/) && !(viewItem =~ /:locked/)",
           "group": "1_create@1"
         },
         {
           "command": "credSshManager.addEntity",
-          "when": "view == credSshManagerView && viewItem =~ /^(account(-corp(Dev|Admin|Officer)?)?|folder(:runall)?)$/",
+          "when": "view == credSshManagerView && viewItem =~ /^(account(-corp(Dev|Admin|Officer)?)?$|folder)/ && !(viewItem =~ /:trashed/)",
           "group": "1_create@2"
         },
         {
@@ -1701,17 +1701,17 @@
         },
         {
           "command": "credSshManager.changeFolderType",
-          "when": "view == credSshManagerView && viewItem =~ /^folder(:runall)?$/",
+          "when": "view == credSshManagerView && viewItem =~ /^folder/ && !(viewItem =~ /:trashed/) && !(viewItem =~ /:locked/)",
           "group": "1_create@3"
         },
         {
           "command": "credSshManager.folderUp",
-          "when": "view == credSshManagerView && viewItem =~ /^folder(:runall)?$/",
+          "when": "view == credSshManagerView && viewItem =~ /^folder/ && !(viewItem =~ /:trashed/)",
           "group": "0_order@1"
         },
         {
           "command": "credSshManager.folderDown",
-          "when": "view == credSshManagerView && viewItem =~ /^folder(:runall)?$/",
+          "when": "view == credSshManagerView && viewItem =~ /^folder/ && !(viewItem =~ /:trashed/)",
           "group": "0_order@2"
         },
         {

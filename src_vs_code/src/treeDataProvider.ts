@@ -573,8 +573,8 @@ export class CredTreeDataProvider
       // The trash says what it is and when it empties, in the place a folder says its type —
       // "kept until emptied" beside a folder full of deleted secrets is the fact that matters.
       const trash = isTrashFolder(node);
-      // A folder INSIDE the trash says so, and by that loses the exact-match items (new entity,
-      // reorder, change type) while keeping the prefix-matched ones (delete, move, export) —
+      // A folder INSIDE the trash says so, and by that loses the items that name it (new entity,
+      // reorder, change type) while keeping the others (delete, move, export) —
       // and gains Restore, first (the owner, 2026-08-28).
       const inTrash = isInTrash(node, (id) => this.storage.getNode(accountId, id));
       const managed = refuseProjectFolderChange(node, this.orgPolicy.get(accountId)) !== '';
