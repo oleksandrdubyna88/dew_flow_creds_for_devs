@@ -4,7 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a click on a found entry, and the way back to it (#640)
 
