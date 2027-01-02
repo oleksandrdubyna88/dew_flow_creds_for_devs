@@ -318,6 +318,7 @@ check "a link in the place of the settings file is not followed" \
 
 # Another restore ends while this one waits for the answer: its file appears after this one looked, just before it writes.
 world; key
+# shellcheck disable=SC2016   # the shim expands them, not this line
 printf '#!/bin/sh\necho "Vault__LoginKey__Kek=AN-OLDER-ONE" > .env.snapshot.restored\nexec "$(PATH=/usr/bin:/bin command -v mktemp)" "$@"\n' > "${WORLD}/bin/mktemp"; chmod +x "${WORLD}/bin/mktemp"
 (cd "${WORLD}/deploy" && printf 'y\n' | TMPDIR="${WORLD}/tmp" ./restore-archive.sh "${WORLD}/archive.cvbk" --key-file "${WORLD}/key.txt" >/dev/null 2>&1)
 rm "${WORLD}/bin/mktemp"   # the worlds before stay on PATH
@@ -331,11 +332,12 @@ check "every setting the compose file takes from .env can be compared" \
     "$(grep -cE '^ +([A-Za-z]+(__[A-Za-z0-9]+)+): "?[$][{]([A-Z0-9_]+)(:[-?]([^}]*))?[}]"?$' "${WORLD}/deploy/docker-compose.yml")")"
 
 world; key
+# shellcheck disable=SC2016   # the shim expands them, not this line
 printf '#!/bin/sh\ncase "$2" in .env.snapshot.restored.*) printf half > "$2"; exit 1;; esac\nexec /bin/cp "$@"\n' > "${WORLD}/bin/cp"; chmod +x "${WORLD}/bin/cp"
 out="$(run_restore)"
 check "settings that cannot be written down stop the restore before the stack" \
   "$(yesno test -z "$(grep 'compose down' "$DOCKER_LOG")")" "$out"
-check "...and leave no half-written file" "$(yesno test -z "$(ls -A "${WORLD}/deploy" | grep snapshot)")"
+check "...and leave no half-written file" "$(yesno test -z "$(find "${WORLD}/deploy" -name '.env.snapshot*')")"
 rm "${WORLD}/bin/cp"
 out="$(run_restore)"
 check "...so the next try works" "$(yesno grep -q 'restored and healthy' <<<"$out")" "$out"
