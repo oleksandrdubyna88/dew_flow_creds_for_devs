@@ -1,11 +1,11 @@
 import {
   DEFAULT_SNIPPET_LANGUAGE,
   SNIPPET_LANGUAGES,
+  snippetContextOf,
   snippetFor,
   snippetLanguage,
 } from './configSnippet';
 import { CONFIG_KEY_ENV } from './configKey';
-import { configFileNameFor } from './configFile';
 import { EntityMetadata } from './types';
 
 /**
@@ -107,9 +107,6 @@ function snippetPart(
   variant: string,
 ): NonNullable<ConfigSnippetBody['snippet']> {
   const resolvedLanguage = snippetLanguage(language)?.id ?? DEFAULT_SNIPPET_LANGUAGE;
-  const snippet = snippetFor(resolvedLanguage, variant, {
-    envVar: CONFIG_KEY_ENV,
-    fileName: configFileNameFor(details.configFileName, details.configFormat ?? 'json', details.name),
-  });
+  const snippet = snippetFor(resolvedLanguage, variant, snippetContextOf(details));
   return { language: resolvedLanguage, variant, code: snippet.code, where: snippet.where, does: snippet.does };
 }

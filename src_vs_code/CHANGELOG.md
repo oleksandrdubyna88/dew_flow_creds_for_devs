@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — the form keeps the options of a connection string (#608)
+
+- An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
+- A `mongodb+srv` address allows no port. If you type one, the string becomes `mongodb`, with `tls=true` written out unless it already says `tls` or `ssl`.
+
+### Fixed — an agent that changes a database password changes nothing else (#622)
+
+- The stored connection string keeps its options, such as `sslmode=require` or `Encrypt=True`, and the scheme `mongodb+srv`. Until now a rotation dropped them without a word. If an agent has rotated the password of a database entry for you, check that its options are still there; the version before it is under the entry.
+- A string in which the password cannot be replaced safely is refused before anything is changed, for example a MongoDB string with several hosts.
+
 ### Fixed — three things a person could not do (#611)
 
 - **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the commands that change the sync location and the snapshots are refused, and removing the account leaves the vault on the company server. The VS Code settings for these places are not checked.
@@ -19,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The list of folder types names all nine folders of a **Project**.
 - The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
 - **Delete remote too** says that a computer which still has the account writes its copy there again.
-- **Read this from code**: the last line under the code changes with the language.
+- **Read this from code**: the last line under the code changes with the language. For a config in .env, YAML, XML, TOML or INI the text under the code says that the code reads JSON, and what to put in its place (not for Bash, which writes the text as it is). An agent that asks for the code is told the same.
 - The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
 - The text field of a port forward has its full width again.
 
