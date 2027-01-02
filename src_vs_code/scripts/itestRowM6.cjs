@@ -103,7 +103,7 @@ async function twoClicks(ctx, setup) {
   roads.gate.release(roads.gate.held()[0]);
   await within(40_000, () => modeRuns(product, roads) >= 1);
   roads.sampler.take('O2');
-  check(`${leg.label}: two clicks in the same tick start one bridge, and it is still up`, roads.bridges.length === 1 && roads.bridges[0].exitedAt === null, JSON.stringify(roads.bridges.map((one) => [one.remote, one.exitedAt])));
+  check(`${leg.label}: two clicks in the same tick start one bridge with one listener, and it is still up`, roads.bridges.length === 1 && roads.w.listeners.length === 1 && roads.bridges[0].exitedAt === null, JSON.stringify([roads.w.listeners.length, roads.bridges.map((one) => [one.remote, one.exitedAt])]));
   await rig.press(leg, roads, 'closeRemoteBridge', 5_000);
   await within(5_000, () => roads.bridges[0]?.exitedAt !== null);
   roads.sampler.take('O3');
