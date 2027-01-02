@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.3](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/server-v0.12.2...server-v0.12.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **server:** a .cvbk backup can be restored, and a restore never moves data under a running server ([#613](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/613)) ([c2bd11c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/c2bd11c2309d6a7e4aa7cc11e9795f6ea89d2d9d))
+* **server:** what an administrator decided about a person outlives their vault ([#621](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/621)) ([f01687b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/f01687b71ed013fa21a421849532d0c3469c2deb))
+
 ## [0.12.2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/server-v0.12.1...server-v0.12.2) (2026-12-31)
 
 
