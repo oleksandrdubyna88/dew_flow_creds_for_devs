@@ -110,9 +110,9 @@ async function inUseNow(adding: AddingTo): Promise<readonly AuthenticatorItem[]>
   return items;
 }
 
-/** Every authenticator the account's protected entries carry, once each. */
+/** Every authenticator the account's entries carry, once each. Every entry is looked at, also one without the mark: that can be lost, and a key that is missing here would be registered over. */
 async function authenticatorsInUse(storage: StorageManager, accountId: string): Promise<readonly AuthenticatorItem[]> {
-  const entries = storage.getNodes(accountId).filter(({ details }) => details?.pinProtected === true);
+  const entries = storage.getNodes(accountId).filter(({ details }) => details !== undefined);
   const items = await someAtATime(entries, async ({ id }) => headersOf(await liveValues(storage, accountId, id)).flatMap(authenticatorsOf));
   return [...new Map(items.flat().map((item) => [item.id, item] as const)).values()];
 }

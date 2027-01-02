@@ -6,7 +6,9 @@ import { Asked, waysInto } from './entryWays';
 import { keptUnderAnother } from './historyPin';
 import { cooldownMs } from './pinAttempts';
 import { NOT_ITS_KEY, WRONG_KEY, Ways } from './pinGate';
+import { lockedSince } from './pinProgress';
 import { askEntryPin } from './pinPrompt';
+import { pinEpoch } from './pinSession';
 
 /**
  * How *Remove PIN Protection…* is let in (#290): with the PIN, or — for an entry with a fingerprint or a security key —
@@ -32,8 +34,9 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
     what: `Touch the reader to remove the PIN protection from "${entryName}".`,
     beforeTouch: () => aboutKeptVersions(asked),
   };
+  const since = pinEpoch();
   const ways = await waysInto(asked, words, askEntryPin);
-  const given = await askedBy(ways, entryName);
+  const given = lockedSince(since, entryName) ? undefined : await askedBy(ways, entryName); // locked while the entry was looked at: nothing is asked
   if (given === NOT_ITS_KEY) {
     void vscode.window.showWarningMessage(WRONG_KEY);
     return undefined;

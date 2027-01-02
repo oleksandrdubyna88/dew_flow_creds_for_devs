@@ -237,6 +237,9 @@ test('a second entry gets the authenticator that is in use already; a new one is
   await w.storage.setPassword(ACCOUNT, 'e3', stored('third pw'));
   await w.pin.protectEntity(w.storage, ACCOUNT, 'e3', PIN);
   await w.storage.updateDetailsFields(ACCOUNT, 'e3', { pinProtected: true });
+  for (const id of [ENTRY, 'e2']) {
+    await w.storage.updateDetailsFields(ACCOUNT, id, { pinProtected: undefined }); // the mark can be lost; the sealed values still carry their keys
+  }
   const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }, { id: 'my-hello', attachment: 'platform' }]);
   const p = personAt(on, browser); // this computer has forgotten which Hello credential is its own
   const addTo = async (...picks: string[]): Promise<void> => {
@@ -276,10 +279,12 @@ test('a vault locked while a list is open starts no browser step, at the door an
 });
 
 test('a vault locked while a command still looks at the entry asks for nothing', async () => {
+  const unprotect = (p: Person): Promise<void> => p.w.commands.unprotectEntry(nodeOf(p), depsOf(p));
   const commands: Record<string, (p: Person) => Promise<unknown>> = {
     'the door': (p) => open(p),
     'remove the keys': (p) => p.w.authenticators.removeFromEntry(nodeOf(p), depsOf(p)),
-    'remove the protection': (p) => p.w.commands.unprotectEntry(nodeOf(p), depsOf(p)),
+    'remove the protection': unprotect,
+    'remove the protection, at its second look': unprotect,
     'add to the folder': (p) => p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p)),
   };
   for (const [name, command] of Object.entries(commands)) {
@@ -287,9 +292,11 @@ test('a vault locked while a command still looks at the entry asks for nothing',
     await add(windowOver(on), BLUE);
     const p = personAt(on);
     const read = p.w.storage.getPassword.bind(p.w.storage);
+    let quiet = name.endsWith('second look') ? 1 : 0;
     p.w.storage.getPassword = async (...given) => {
       const value = await read(...given);
-      p.w.session.forgetAllPins();
+      (quiet > 0 ? (): void => undefined : p.w.session.forgetAllPins)();
+      quiet -= 1;
       return value;
     };
     const outcome = await command(p);
