@@ -4,6 +4,12 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — a query that cannot be read as it is, is refused before you are asked (#519)
+
+- You allow an agent's query by reading it. For every type of database a query is now refused when it holds a sign that does not show or changes how its neighbours are shown, more than 5 blank lines in a row, or a gap wider than 100 blanks within a line. The same holds for the statement with which an agent changes a stored password. The agent is told which sign it is, where it stands and how to write it instead.
+
 ## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
 
 **Reload every VS Code window after this update** (#582).
