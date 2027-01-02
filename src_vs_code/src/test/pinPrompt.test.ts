@@ -15,11 +15,11 @@ import { loadWithVscode } from './vscodeStub';
 const ROOT = join(__dirname, '..', '..');
 const { publisher, name } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { publisher: string; name: string };
 
-/** A window whose boxes are answered one after another: `1234` after a PIN that is one character too short. */
+/** A window whose boxes are answered `1234`, after a PIN that is too short; the third box, which repeats the second, after another PIN. */
 function world(): { boxes: StubInputBox[]; prompts: typeof import('../pinPrompt') } {
   const boxes: StubInputBox[] = [];
   const typed = (box: StubInputBox): void => {
-    box.enter('123');
+    box.enter(boxes.length === 3 ? '5678' : '123');
     box.enter('1234');
   };
   const prompts = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', {
@@ -38,8 +38,9 @@ test('a box for an entry’s PIN takes 1234, refuses 123, and has the green lock
   assert.equal(await prompts.newEntryPin('new-db'), '1234');
 
   assert.deepEqual(boxes.map(({ title }) => title), ['PIN for "prod-db"', 'A PIN for "new-db"', 'A PIN for "new-db"']);
-  for (const { said, buttons } of boxes) {
-    assert.match(JSON.stringify(said), /at least 4|do not match/, 'a three-character PIN was not refused');
+  const refusals = [/at least 4/, /at least 4/, /do not match/];
+  for (const [at, { said, buttons }] of boxes.entries()) {
+    assert.match(JSON.stringify(said), refusals[at], `box ${at + 1} took the wrong PIN`);
     assert.deepEqual(buttons.map(({ tooltip }) => tooltip), ['The PIN of an entry']);
     const { light, dark } = buttons[0].iconPath as { light: string; dark: string };
     assert.notEqual(light, dark);

@@ -78,6 +78,8 @@ function released(id: string | undefined): object {
 interface Shown {
   readonly title: string;
   readonly rows: string[];
+  /** The rows with the lock of an entry's PIN (#639). */
+  readonly withLock: string[];
   readonly said?: string;
 }
 
@@ -105,15 +107,15 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
   const during = { list: (): void => undefined, progress: (): void => undefined, cancelled: false };
   const vscode = clickVscode(types, s);
   Object.assign(vscode.window as object, {
-    showQuickPick: (rows: { label: string }[], options: { title: string; placeHolder?: string }) => {
-      lists.push({ title: options.title, rows: rows.map(({ label }) => label), said: options.placeHolder });
+    showQuickPick: (rows: { label: string; iconPath?: unknown }[], options: { title: string; placeHolder?: string }) => {
+      lists.push({ title: options.title, rows: rows.map(({ label }) => label), withLock: rows.filter(({ iconPath }) => iconPath !== undefined).map(({ label }) => label), said: options.placeHolder });
       during.list();
       const wanted = picks.shift();
       return Promise.resolve(wanted === undefined ? undefined : (rows.find(({ label }) => label.startsWith(wanted)) ?? assert.fail(`no row ${wanted} in ${JSON.stringify(rows)}`)));
     },
     withProgress: (_o: unknown, task: (p: unknown, t: unknown) => unknown) => task({ report: () => during.progress() }, { get isCancellationRequested() { return during.cancelled; }, onCancellationRequested: () => undefined }),
   });
-  Object.assign(vscode, { Uri: { parse: (url: string) => url } });
+  Object.assign(vscode, { Uri: { parse: (url: string) => url, joinPath: (...parts: string[]) => parts.join('/') }, extensions: { getExtension: () => ({ extensionUri: '' }) } });
   Object.assign(vscode.env as object, {
     openExternal: (url: string) => {
       void browser.visit(url);
@@ -159,6 +161,7 @@ test('an entry with a fingerprint asks how; a touch opens that one entry and no 
   assert.equal((await open(p)).kind, 'declined', 'nothing within reach holds the credential, and the second list was dismissed');
   const rows = ['This computer (Windows Hello)', 'Security key "Blue key"', 'Enter the PIN'];
   assert.deepEqual(p.lists.map((list) => list.rows), [rows, rows]);
+  assert.deepEqual(p.lists[0].withLock, ['Enter the PIN']);
   assert.match(p.lists[1].said ?? '', /cancelled, ran out of time/);
   assert.equal(p.w.attempts.cooldownMs(ACCOUNT, ENTRY, Date.now()), 0);
 
