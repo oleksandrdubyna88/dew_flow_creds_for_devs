@@ -1,6 +1,6 @@
 import { unsealedText } from './secretOpener';
 import { SecondKey, parseSecondValues } from './secondValues';
-import { type CloudFields, cloudEngineOf, cloudSecrets } from './cloudStore';
+import { type CloudFields, cloudEngineOf, cloudSecrets, isLeftByCloud } from './cloudStore';
 import { parseDbConnectionString } from './dbConnString';
 import type { MaskEntry } from './secretMasker';
 import { EntityMetadata, TreeNode } from './types';
@@ -154,8 +154,8 @@ function loginFromConnection(connection: string): readonly string[] {
 
 /** The secrets inside a stored connection: the keys and signatures of a cloud storage, the login of a database. */
 function secretsIn(stored: string, details: CloudFields): readonly string[] {
-  const engine = cloudEngineOf(details);
-  return engine === undefined ? loginFromConnection(stored) : cloudSecrets(stored);
+  const login = cloudEngineOf(details) === undefined ? loginFromConnection(stored) : cloudSecrets(stored);
+  return isLeftByCloud(details, stored) ? [...login, ...cloudSecrets(stored)] : login;
 }
 
 /** What the linked table reads: a `SecretSource` whose node is a whole tree node, because `sshLinkOf` walks it. */

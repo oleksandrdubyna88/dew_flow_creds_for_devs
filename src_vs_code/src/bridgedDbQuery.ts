@@ -1,6 +1,7 @@
 import { BRIDGE_USE_REFUSED } from './bridgeScope';
 import { DbClientCheck, DbClientVerdict, goodVerdict, inEmptyFolder } from './bridgedDbClient';
 import { BRIDGED_DB_PROFILES, DbProfileRow, type OwnClientType, bridgedDbConnection, bridgedDbPair, hasOwnClient, profileClientOf } from './bridgedDbProfile';
+import { isLeftByCloud } from './cloudStore';
 import { DR9, clientNameOf } from './bridgedDbSentences';
 import { bridgedSshEnv } from './bridgedSshEnv';
 import { ErrorCode, clampExecTimeout, errorBody, statusForErrorCode } from './brokerProtocol';
@@ -62,7 +63,7 @@ function refused(deps: Pick<AgentUseDeps, 'note'>, ctx: UseActionContext, senten
 export async function storedConnectionOf(deps: Pick<AgentUseDeps, 'storage'>, ctx: UseActionContext, entity: EntityMetadata): Promise<string | UseActionResult> {
   const stored = fieldReadingOf(await automaticOpenerFor(deps.storage, ctx.accountId)(entity, await deps.storage.getDbConnection(ctx.accountId, ctx.entityId), 'dbConnection'));
   if (stored.kind === 'value') {
-    return stored.value;
+    return isLeftByCloud(entity, stored.value) ? fail('no_credential', `"${ctx.entityName}" is a database entry that holds the key of a cloud storage. Open it in the form and save it again.`) : stored.value;
   }
   return fail('no_credential', stored.kind === 'withheld' ? stored.reason : `"${ctx.entityName}" has no stored connection string.`);
 }

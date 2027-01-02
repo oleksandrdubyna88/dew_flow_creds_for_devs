@@ -46,6 +46,7 @@ function askOf({ port, ca }) {
 function kitOf(storage, { at, keys, client }) {
   const about = STORAGES[storage];
   const store = require(path.join(OUT, 'cloudStore.js'));
+  const { boundCommand } = require(path.join(OUT, 'cloudUse.js'));
   const wrong = wrongKeys(keys);
   const told = [];
   const signed = [];
@@ -61,7 +62,8 @@ function kitOf(storage, { at, keys, client }) {
     need(read.ok, `the entry cannot be read: ${read.sentence}`);
     const command = client.parse(query);
     need(!('refusal' in command), `${query}: refused: ${command.refusal}`);
-    return command.run({ store: read.store, ask, now: () => new Date() });
+    const bound = boundCommand(read.store, command);
+    return 'refusal' in bound ? { exitCode: 1, stdout: '', stderr: bound.refusal } : bound.send(ask);
   };
   return {
     ...about, storage, asked: () => asked, told: () => told,

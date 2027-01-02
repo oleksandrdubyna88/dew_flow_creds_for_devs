@@ -3,7 +3,7 @@
 // neighbours import `automaticRefusal` with no stub. The one `vscode.window` call that belongs to
 // this story is `envCollectionRef.showEnvNotice`, and it is there for exactly this reason.
 import * as vscode from 'vscode';
-import { cloudEngineOf } from './cloudStore';
+import { cloudEngineOf, isLeftByCloud } from './cloudStore';
 import { parseDbConnectionString } from './dbConnString';
 import { BINDABLE_FIELDS, BindableField, EnvBindings, EnvValues, nameRefusal, staleEnvNames } from './envBinding';
 import { EnvApplyResult, EnvWithheld } from './envApplyNotice';
@@ -75,15 +75,21 @@ export async function bindableFieldReading(
 ): Promise<FieldReading> {
   // No tool reads the stored form of a cloud storage, so it is exported under no name.
   if (cloudEngineOf(details) !== undefined) {
-    return withheld('A cloud storage is exported under no name.');
+    return withheld(NOT_EXPORTED);
   }
   const woven = automaticRefusal(details, field);
   if (woven !== '') {
     return withheld(woven);
   }
   const reading = fieldReadingOf(await openedField(storage, accountId, details, field), details);
-  return field === 'dbPassword' ? dbPasswordOf(reading) : reading;
+  return field === 'dbPassword' ? dbPasswordOf(withoutCloudKey(details, reading)) : withoutCloudKey(details, reading);
 }
+
+const NOT_EXPORTED = 'A cloud storage is exported under no name.';
+
+/** The same for a key that stands under the type of a database. */
+const withoutCloudKey = (details: EntityMetadata, reading: FieldReading): FieldReading =>
+  reading.kind === 'value' && details.isDb === true && isLeftByCloud(details, reading.value) ? withheld(NOT_EXPORTED) : reading;
 
 /**
  * The password inside an OPENED connection string. Opened first, so a sealed string is withheld rather
