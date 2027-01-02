@@ -2461,6 +2461,9 @@ If you edit a Redis, ClickHouse, Elasticsearch or Cassandra entry in a version o
 - **The database container could not be built (exit …). The output is in the CredsForDevs log.**
   - Why: Often the network connection is missing.
   - What to do: Run **CredsForDevs: Show Diagnostics**, read the last lines and check the network. Then run **CredsForDevs: Prepare Database Container** again.
+- **The text holds …**
+  - Why: A person allows each query by reading it. This one holds a sign that shows nothing, looks like a space and is none, or changes how the text around it looks, or a gap so long that the rest is out of sight.
+  - What to do: The agent can send the query again without that sign or with a shorter gap. Where the sign belongs to the data, it can be written with a function of the database, such as `CHR()`, or in JSON as `\u` and its number.
 - **… cannot be … through a Remote Bridge.**
   - Why: For MongoDB, Redis and Elasticsearch only commands of a fixed list are allowed.
   - What to do: Use one of the commands that the message names. For Redis, use `SCAN` and not `KEYS`.

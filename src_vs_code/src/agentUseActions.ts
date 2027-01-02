@@ -38,6 +38,7 @@ import { DbClientCheck, bridgedDbClientCheck } from './bridgedDbClient';
 import { runBridgedDbQuery, storedConnectionOf } from './bridgedDbQuery';
 import type { ContainerDeps } from './containerDbQuery';
 import type { DbRoad } from './dbRoadCall';
+import { unreadable } from './plainText';
 
 /**
  * The broker's non-SSH capabilities: a stored script, a stored terminal command, and a
@@ -641,10 +642,8 @@ export function dbQueryAction(
       if (typeof query !== 'string' || query.trim().length === 0) {
         return { ok: false, message: 'A non-empty "query" string is required.' };
       }
-      if (query.length > 8000) {
-        return { ok: false, message: 'That query is too long (8000 characters maximum).' };
-      }
-      return { ok: true };
+      const why = unreadable(query, 'query');
+      return why === undefined ? { ok: true } : { ok: false, message: why };
     },
     summarize(body) {
       return String((body as { query?: unknown }).query ?? '');
