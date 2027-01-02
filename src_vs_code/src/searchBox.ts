@@ -25,6 +25,21 @@ export interface SearchBoxLike {
   dispose(): void;
 }
 
+let questions = 0;
+
+/**
+ * A question that can come while the filter box is open: the PIN of a found entry. It takes the box's place, and the editor does
+ * not say why a box was hidden. So a box that goes while such a question is on the screen was not dismissed (#640).
+ */
+export async function askedOverSearch<T>(question: () => PromiseLike<T>): Promise<T> {
+  questions += 1;
+  try {
+    return await question();
+  } finally {
+    questions -= 1;
+  }
+}
+
 export interface SearchWiring {
   /** The filter as it stood when the box opened — what Escape puts back. */
   readonly before: string;
@@ -45,6 +60,17 @@ export interface SearchBoxHandle {
   reshow(current: string): void;
 }
 
+/** The editor says once more that a box is hidden when the box is disposed. */
+function once(handler: () => void): () => void {
+  let done = false;
+  return () => {
+    if (!done) {
+      done = true;
+      handler();
+    }
+  };
+}
+
 /**
  * Attach the filter behaviour to a box and show it.
  *
@@ -53,7 +79,8 @@ export interface SearchBoxHandle {
  * can be changed from outside (title-bar Clear Filter, goToOriginalFolder, revealById), and Escape
  * must not bring back the filter the person just cleared. Enter keeps what was typed, and applies
  * it if the tree no longer holds it: whatever led there, Enter leaves the tree's filter equal to
- * the box's text. Focus moving to the tree does NEITHER: the box stays open and the filter stays
+ * the box's text. A question (the PIN of a found entry, `askedOverSearch`) takes the box away and leaves the
+ * filter on, whatever the answer is. Focus moving to the tree does NEITHER: the box stays open and the filter stays
  * applied, which is what lets a person actually use what they found.</p>
  */
 export function wireSearchBox(box: SearchBoxLike, wiring: SearchWiring, onClosed: () => void = () => {}): SearchBoxHandle {
@@ -79,15 +106,15 @@ export function wireSearchBox(box: SearchBoxLike, wiring: SearchWiring, onClosed
     }
     box.hide();
   });
-  box.onDidHide(() => {
+  box.onDidHide(once(() => {
     // Escape puts `before` back only over the box's own term: a Clear Filter (or a jump that
     // clears it) done while the box was open is a newer decision, and restoring would undo it.
-    if (!accepted && wiring.current() === lastApplied) {
+    if (!accepted && questions === 0 && wiring.current() === lastApplied) {
       wiring.apply(before);
     }
     onClosed();
     box.dispose();
-  });
+  }));
   box.show();
   return {
     reshow(current) {
@@ -111,7 +138,7 @@ export function wireSearchBox(box: SearchBoxLike, wiring: SearchWiring, onClosed
  * from outside while the box was open, the box is resynced to it (see `SearchBoxHandle.reshow`),
  * so what it shows is what Enter confirms.</p>
  */
-export function searchBoxOpener(create: () => SearchBoxLike): (wiring: SearchWiring) => void {
+export function searchBoxOpener(create: () => SearchBoxLike, onClosed: () => void = () => {}): (wiring: SearchWiring) => void {
   let open: SearchBoxHandle | undefined;
   return (wiring) => {
     if (open !== undefined) {
@@ -120,6 +147,7 @@ export function searchBoxOpener(create: () => SearchBoxLike): (wiring: SearchWir
     }
     open = wireSearchBox(create(), wiring, () => {
       open = undefined;
+      onClosed();
     });
   };
 }

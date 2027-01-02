@@ -260,13 +260,18 @@ export class CredTreeDataProvider
    * the repaint is coalesced: a burst of keystrokes fires `onDidChangeTreeData` once, after the
    * last one, instead of making VS Code re-ask for the whole tree per character. Only the repaint
    * is deferred, never the value, which is what lets Escape put the previous term back without
-   * a late keystroke overtaking it.</p>
+   * a late keystroke overtaking it. An ended filter is no keystroke and repaints at once: a row revealed before
+   * the whole tree is drawn again is scrolled away by that repaint (#640).</p>
    */
   setSearchQuery(value: string): void {
     if (value === this.query) {
       return;
     }
     this.query = value;
+    if (value.trim() === '') {
+      this.refresh();
+      return;
+    }
     if (this.pendingRefresh !== undefined) {
       clearTimeout(this.pendingRefresh);
     }

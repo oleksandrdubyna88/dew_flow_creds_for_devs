@@ -5,6 +5,7 @@ import { pinValidator } from './pinInput';
 import { PinScope } from './pinPolicy';
 import { admit } from './pinAdmission';
 import { healKeptVersions } from './historyHeal';
+import { askedOverSearch } from './searchBox';
 import { settleRelease } from './rotationWaiting';
 import type { Release } from './rotationQuarantine';
 import { StorageManager } from './storageManager';
@@ -31,7 +32,7 @@ export function entryPinGate(accountId: string, entityId: string, entryName: str
     entryName,
     purpose,
     ask: (prompt, name) =>
-      vscode.window.showInputBox({
+      askedOverSearch(() => vscode.window.showInputBox({
         title: `PIN for "${name}"`,
         prompt,
         password: true,
@@ -40,7 +41,7 @@ export function entryPinGate(accountId: string, entityId: string, entryName: str
         // `entering`, not `choosing`: this box takes a PIN that already exists, so it must not
         // lecture somebody about the strength of a value they cannot change from here.
         validateInput: pinValidator('entering', 'entry'),
-      }),
+      })),
   };
 }
 

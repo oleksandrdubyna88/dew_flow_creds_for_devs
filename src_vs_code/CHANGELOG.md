@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a click on a found entry, and the way back to it (#640)
+
+- **A found entry with a PIN opens.** With the search box open, a click on it made the search vanish when the PIN was asked. The search now stays as it is, whether you give the PIN or not.
+- **When a search ends, the tree goes to the entry you clicked last.** It did not for Esc and for an emptied box, and after *Clear Filter* the entry was out of sight in a long tree.
+- The entry stands near the middle of the view, and has a green mark for five seconds. Until now the green could not be seen on a selected row. The same holds for an entry that has just arrived: a new one, an accepted share, one from the trash.
+
 ### Fixed — a restore from a file (#632)
 
 - **A file from before the key of the vault was changed opens again.** In an open window it was called altered, and no PIN was asked. It is now opened by its own PIN or key, and today's key and saved PIN stay as they are.

@@ -22,8 +22,10 @@ import { openEntityViewer } from '../entityViewerCommands';
 import { quickOpenItems } from '../quickOpen';
 import { ENTITY_KIND_LABELS } from '../types';
 import { askForEntryId } from '../mcpHooks';
+import { isInTrash } from '../trash';
 import { findById } from '../entityLookup';
 import { pinSearch } from '../searchPin';
+import { FoundRow, FoundRows } from '../foundRow';
 import { refreshView } from '../viewRefresh';
 export interface ViewCommandsHost {
   readonly announceArrival: (accountId: string, entityId: string) => Promise<void>;
@@ -39,6 +41,12 @@ export interface ViewCommandsHost {
   readonly storageDir: string;
   readonly treeView: vscode.TreeView<TreeElement>;
   readonly vaultKeys: VaultKeys;
+}
+
+/** The first folder or entry of a selection. */
+function selectedNode(selection: readonly TreeElement[]): FoundRow | undefined {
+  const row = selection.find((element) => element.kind === 'node');
+  return row === undefined ? undefined : { accountId: row.accountId, id: row.node.id };
 }
 
 export function registerViewCommands(host: ViewCommandsHost): void {
@@ -63,7 +71,30 @@ export function registerViewCommands(host: ViewCommandsHost): void {
   register('credSshManager.help', () => showHelp());
   register('credSshManager.openSettings', () => showSettings({ storageDir, nameOf: (accountId, entityId) => storage.getNode(accountId, entityId)?.name }));
 
-  const openSearch = searchBoxOpener(() => vscode.window.createInputBox()); // the one filter box that may be open
+  // The row that was found, for the moment the filter ends: by Clear Filter, or with the box (Esc, or Enter on an emptied one).
+  const found = new FoundRows();
+  const thrownAway = ({ accountId, id }: FoundRow): boolean => {
+    const nodeOf = (one: string): TreeNode | undefined => storage.getNode(accountId, one);
+    const node = nodeOf(id);
+    return node === undefined || isInTrash(node, nodeOf);
+  };
+  const goToFound = async (fallback?: FoundRow): Promise<void> => {
+    const row = found.takeAfter(provider.searchQuery) ?? fallback;
+    if (row !== undefined && !thrownAway(row)) {
+      await announceArrival(row.accountId, row.id);
+    }
+  };
+  treeView.onDidChangeSelection(({ selection }) => {
+    const row = selectedNode(selection);
+    if (row !== undefined) {
+      found.selected(row, provider.searchQuery);
+    }
+  });
+  const newBox = (): vscode.InputBox => {
+    found.takeAfter(provider.searchQuery); // a new search goes to no row of an earlier one; a box over a filter that is still on is no new search
+    return vscode.window.createInputBox();
+  };
+  const openSearch = searchBoxOpener(newBox, () => void goToFound()); // the one filter box that may be open
 
   /**
    * The filter row's field.
@@ -86,18 +117,13 @@ export function registerViewCommands(host: ViewCommandsHost): void {
   });
 
   register('credSshManager.clearSearch', async () => {
-    // Keep the reader's place (T15's second half): the row selected under the filter is
+    // Keep the reader's place (T15's second half): the row clicked under the filter, or else the selected one, is
     // revealed — and briefly tinted, the same "here it is" an accepted share gets — in the
     // now-unfiltered tree. Clear FIRST: a filtered-out row cannot be revealed, and that
     // failure is silent (the goToOriginalFolder note).
-    const selected = treeView.selection.find(
-      (element): element is Extract<typeof element, { kind: 'node' }> =>
-        (element as { kind?: string }).kind === 'node',
-    );
+    const selected = selectedNode(treeView.selection);
     provider.setSearchQuery('');
-    if (selected !== undefined) {
-      await announceArrival(selected.accountId, selected.node.id);
-    }
+    await goToFound(selected);
   });
 
   // The search, pinned (owner, 2026-11-18): the line above the tree and the title bar's Clear Filter
@@ -157,6 +183,7 @@ export function registerViewCommands(host: ViewCommandsHost): void {
     if (element?.kind !== 'node' || element.node.type !== 'entity' || !element.node.details) {
       return;
     }
+    found.clicked({ accountId: element.accountId, id: element.node.id }, provider.searchQuery); // a click on the row that is selected already changes no selection
     const key = entityKey(element.accountId, element.node.id);
     await clickToView(clicks, key, Date.now(), () => pinPreview(key), (tab) =>
       openEntityViewer(element.accountId, element.node, storage, doorsAt(element.accountId, element.node), tab),
