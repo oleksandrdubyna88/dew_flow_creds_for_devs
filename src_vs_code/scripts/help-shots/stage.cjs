@@ -20,6 +20,10 @@ function stage({ app, page, dirs, out, sharp, pin }) {
     fs.writeFileSync(`${dirs.base}/order.part`, JSON.stringify({ id, args }));
     fs.renameSync(`${dirs.base}/order.part`, file);
     for (let tries = 0; fs.existsSync(file) && tries < 100; tries += 1) await wait(50);
+    if (fs.existsSync(file)) {
+      fs.rmSync(file, { force: true });
+      throw new Error(`the editor did not take the order ${id}`);
+    }
     await wait();
   }
 

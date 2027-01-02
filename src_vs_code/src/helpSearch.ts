@@ -57,13 +57,16 @@ export function searchHelp(query: string, docs: readonly IndexedDoc[]): HelpHit[
     const exact = inOnePiece(doc) ? 1 + message.length / words.length : 0;
     const share = exact > 0 || inPieces(message) ? 1 : found.reduce((sum, { weight }) => sum + weight, 0) / total;
     const rarest = found.reduce((best, next) => (next.weight > best.weight ? next : best));
-    return { id: doc.id, word: rarest.word, share, score: share + places(doc) + often(doc) + exact };
+    return { id: doc.id, word: rarest.word, share, exact, score: share + places(doc) + often(doc) + exact };
   });
   // Of a pasted message: what is nearly as near as the best one, and has at least half of it.
   const best = scored.reduce((most, { share }) => Math.max(most, share), 0);
   const enough = pasted ? Math.max(0.5, best * 0.75) : 1;
+  // Of a few typed words each must be known, unless a whole message stands among them.
+  const known = pasted || !weights.includes(0);
   return scored
-    .filter(({ share }) => share >= enough - 1e-9 && (pasted || !weights.includes(0)))
+    .filter(({ share, exact }) => share >= enough - 1e-9 && (known || exact > 0))
     .sort((a, b) => b.score - a.score)
+    .filter(({ id }, at, all) => all.findIndex((other) => other.id === id) === at)
     .map(({ id, word }) => ({ id, word }));
 }

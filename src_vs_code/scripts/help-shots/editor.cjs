@@ -156,26 +156,41 @@ function personalWords() {
   return [...new Set(own.map((word) => word.toLowerCase()).filter((word) => word.length > 3)), '/home', '/mnt/', 'c:\\users', ...(process.env.HELP_SHOTS_FORBIDDEN ?? '').toLowerCase().split(',').filter(Boolean)];
 }
 
-/** Not anchored at the end: two rows of the tree read as one word when the page's text is joined. */
-const DEMO_HOST = /^([a-z0-9-]+\.)*(example\.(com|org|net)|example|test|invalid|localhost)/;
+const DEMO_HOST = /^([a-z0-9-]+\.)*(example\.(com|org|net)|example|test|invalid|localhost)$/;
+/** The same for text in which two neighbours of a row, a name and what stands behind it, read as one word. */
+const STARTS_AS_DEMO = new RegExp(DEMO_HOST.source.slice(0, -1));
 const DOCUMENTATION_IP = /^(192\.0\.2|198\.51\.100|203\.0\.113|127\.0\.0|0\.0\.0|10\.0\.0)\./;
 
-/** Every text on the screen, in every frame, and the values of the fields. */
-async function textOnScreen(page) {
-  const texts = await Promise.all(page.frames().map((frame) => frame.evaluate(() => {
-    const fields = [...document.querySelectorAll('input, textarea')].map((field) => field.value);
-    return [document.body?.innerText ?? '', ...fields].join('\n');
-  }).catch(() => '')));
-  return texts.join('\n');
+/** What a frame shows, with the values of its fields: `whole` as a person reads it, `pieces` with every bit of text on a line of its own. */
+const textOfFrame = () => {
+  const fields = [...document.querySelectorAll('input, textarea')].map((field) => field.value);
+  const walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+  const pieces = [];
+  while (walk.nextNode()) if (walk.currentNode.parentElement?.checkVisibility()) pieces.push(walk.currentNode.data);
+  return { whole: [document.body?.innerText ?? '', ...fields].join('\n'), pieces: [...pieces, ...fields].join('\n') };
+};
+
+/** Every text on the screen, in every frame. A frame that cannot be read is no clean frame: it is asked again, and then the picture is refused. */
+async function textOnScreen(page, tries = 4) {
+  const texts = await Promise.all(page.frames().map((frame) => frame.evaluate(textOfFrame))).catch(async (error) => {
+    if (tries <= 1) throw new Error(`a part of the screen could not be read: ${error.message.split('\n')[0]}`);
+    await page.waitForTimeout(300);
+  });
+  if (texts === undefined) return textOnScreen(page, tries - 1);
+  return { whole: texts.map(({ whole }) => whole).join('\n'), pieces: texts.map(({ pieces }) => pieces).join('\n') };
 }
 
-/** Throws with what it found. `allow`: exact words a scene needs, such as the address of the public release page. */
-function problemsIn(text, allow = []) {
-  const clean = allow.reduce((rest, word) => rest.split(word).join(''), text).toLowerCase();
-  const words = personalWords().filter((word) => clean.includes(word));
-  const ips = (clean.match(/\b\d{1,3}(\.\d{1,3}){3}\b/g) ?? []).filter((ip) => !DOCUMENTATION_IP.test(ip));
-  const mails = (clean.match(/[\w.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+/g) ?? []).map((mail) => [mail, mail.split('@')[1]]).filter(([, host]) => !DEMO_HOST.test(host) && !DOCUMENTATION_IP.test(host)).map(([mail]) => mail);
-  return [...words.map((word) => `personal: ${word}`), ...ips.map((ip) => `address: ${ip}`), ...mails.map((mail) => `mail: ${mail}`)];
+const mailsOutside = (text, demo) =>
+  (text.match(/[\w.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+/g) ?? []).filter((mail) => !demo.test(mail.split('@')[1]) && !DOCUMENTATION_IP.test(mail.split('@')[1]));
+
+/** What may not be on a picture. `allow`: exact words a scene needs, such as the address of the public release page. */
+function problemsIn(screen, allow = []) {
+  const clean = (text) => allow.reduce((rest, word) => rest.split(word).join(''), text).toLowerCase();
+  const [whole, pieces] = [clean(screen.whole), clean(screen.pieces)];
+  const words = personalWords().filter((word) => whole.includes(word) || pieces.includes(word));
+  const ips = (whole.match(/\b\d{1,3}(\.\d{1,3}){3}\b/g) ?? []).filter((ip) => !DOCUMENTATION_IP.test(ip));
+  const mails = new Set([...mailsOutside(pieces, DEMO_HOST), ...mailsOutside(whole, STARTS_AS_DEMO)]);
+  return [...words.map((word) => `personal: ${word}`), ...ips.map((ip) => `address: ${ip}`), ...[...mails].map((mail) => `mail: ${mail}`)];
 }
 
 async function assertNothingPersonal(page, allow) {
@@ -196,10 +211,6 @@ async function open({ playwright, settings = {}, size = SIZE, world = 'one', pic
     args: [dirs.project, `--user-data-dir=${dirs.userData}`, `--extensions-dir=${dirs.extensions}`,
       '--password-store=basic', '--no-sandbox', '--disable-gpu', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', '--ozone-platform=headless', `--force-device-scale-factor=${SCALE}`],
   }).catch((error) => { gone(); throw error; });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(8000);
-  await app.evaluate(({ BrowserWindow }, { width, height }) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), size).catch(() => undefined);
-  await page.waitForSelector('.monaco-workbench', { timeout: 60_000 });
   const close = async () => {
     const ended = app.close().catch(() => undefined);
     await Promise.race([ended, new Promise((done) => { setTimeout(done, 8000).unref(); })]);
@@ -207,6 +218,14 @@ async function open({ playwright, settings = {}, size = SIZE, world = 'one', pic
     await new Promise((done) => { setTimeout(done, 300); });
     gone();
   };
+  const ready = async () => {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(8000);
+    await app.evaluate(({ BrowserWindow }, { width, height }) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), size).catch(() => undefined);
+    await page.waitForSelector('.monaco-workbench', { timeout: 60_000 });
+    return page;
+  };
+  const page = await ready().catch(async (error) => { await close(); throw error; });
   return { app, page, dirs, close };
 }
 

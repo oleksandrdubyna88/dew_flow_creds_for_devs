@@ -95,8 +95,9 @@ test('every message of the product, with names in it, is found as itself', () =>
   // `Permission denied` alone is the message of two articles: both are shown.
   const shared = ['exec-permission-denied'];
   const index = indexOf('troubles', 'en');
-  const pasted = HELP_TROUBLES.filter(({ id, message }) => message !== undefined && !shared.includes(id));
-  none(pasted.filter(({ id, message }) => found(`${message?.replace(/…/g, ' my-box-7 ')} zzqx`, 'troubles', 'en', index)[0] !== id).map(({ id }) => id), 'messages that lead somewhere else');
+  const shown = HELP_TROUBLES.filter(({ id }) => !shared.includes(id)).flatMap(({ id, message }) => (message?.split(' / ') ?? []).map((words) => ({ id, words: words.replace(/…/g, ' my-box-7 ') })));
+  const astray = (pasted: string, id: string): boolean => found(pasted, 'troubles', 'en', index)[0] !== id;
+  none(shown.filter(({ id, words }) => astray(words, id) || astray(`${words} zzqx`, id)).map(({ id, words }) => `${id}: ${words}`), 'messages that lead somewhere else');
 });
 
 test('the page allows nothing from the network, and its script is valid in every language', () => {
@@ -119,9 +120,13 @@ test('the whole help for an AI has every article and every message once', () => 
   const times = (line: string): number => text.split('\n').filter((one) => one === line).length;
   none(HELP_ARTICLES.filter(({ en }) => times(`## ${en.title}`) !== 1).map(({ id }) => id), 'articles');
   none(HELP_TROUBLES.filter((trouble) => times(`- **${troubleText(trouble, 'en').shown}**`) < 1).map(({ id }) => id), 'messages');
-  assert.equal(text.match(/^- \*\*.*\*\*\n {2}- /gm)?.length, HELP_TROUBLES.length);
+  const messagesIn = (one: string): number => one.match(/^- \*\*.*\*\*\n {2}- /gm)?.length ?? 0;
+  assert.equal(messagesIn(text), HELP_TROUBLES.length);
+  assert.equal(messagesIn(helpForAi('messages-for-ai', 'en', '1.0.0')), HELP_TROUBLES.length, 'the article of the messages has them all');
+  const one = helpForAi('clipboard', 'en', '1.0.0');
+  assert.deepEqual([one.match(/^## /gm)?.length, messagesIn(one)], [1, HELP_TROUBLES.filter(({ article }) => article === 'clipboard').length], 'one article, and its own messages');
 });
 
 test('HELP.md in the repository is the English help of this build', () => {
-  assert.equal(fs.readFileSync(path.join(ROOT, '..', 'HELP.md'), 'utf8'), publicHelp(), 'run `npm run help:md`');
+  assert.equal(fs.readFileSync(path.join(ROOT, '..', 'HELP.md'), 'utf8').replace(/\r\n/g, '\n'), publicHelp(), 'run `npm run help:md`');
 });

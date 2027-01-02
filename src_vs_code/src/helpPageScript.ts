@@ -1,7 +1,7 @@
 import { HELP_ARTICLES, HelpLanguage } from './helpContent';
 import { PictureUrl, articleHtml, titleOf, troubleHtml } from './helpMarkup';
 import { HelpDoc, plainText, searchHelp } from './helpSearch';
-import { HELP_TROUBLES, troubleText } from './helpTrouble';
+import { HELP_TROUBLES, HelpTrouble, troubleText } from './helpTrouble';
 import { HELP_UI } from './helpWords';
 import { jsonForScript } from './webviewHtml';
 import { zoomScript } from './zoomControl';
@@ -16,14 +16,18 @@ export interface HelpPageData {
 const oneLine = (text: string, language: HelpLanguage): string =>
   text.replace(/\[\[([a-z0-9-]+)\]\]/g, (_, id: string) => titleOf(id, language)).replace(/^- /gm, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ');
 
+/** Each of the messages that share one answer: the product shows one of them, so each is searched by itself. */
+const wordings = ({ message }: HelpTrouble, shown: string): string[] => message?.split(' / ') ?? [shown];
+
 export function pageData(language: HelpLanguage): HelpPageData {
   const docs = HELP_ARTICLES.map((article) => {
     const body = article[language] ?? article.en;
     return { id: article.id, title: body.title, text: oneLine([body.whatItIs, body.why, body.setup, body.usage, body.whatCanGoWrong, ...body.pictures].join('\n'), language) };
   });
-  const troubles = HELP_TROUBLES.map((trouble) => {
+  const troubles = HELP_TROUBLES.flatMap((trouble) => {
     const { shown, cause, fix } = troubleText(trouble, language);
-    return { id: trouble.id, title: shown, text: oneLine(`${cause}\n${fix}`, language) };
+    const text = oneLine(`${cause}\n${fix}`, language);
+    return wordings(trouble, shown).map((title) => ({ id: trouble.id, title, text }));
   });
   return { docs, troubles };
 }

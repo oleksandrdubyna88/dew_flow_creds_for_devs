@@ -1,7 +1,7 @@
 // Takes the pictures of the help (#610) and writes them to media/help. Linux only; nothing of it ships.
 //
 //   npm run help:shots                     all of them
-//   npm run help:shots -- tree filter      these only (the file names of helpPictures.ts)
+//   npm run help:shots -- basics-view-entry these only (the file names of helpPictures.ts)
 //
 // It needs `playwright-core` and `sharp`, which are not dependencies of this package: install them in any folder and name its node_modules
 // in NODE_PATH. HELP_SHOTS_OUT writes the pictures somewhere else, HELP_SHOTS_FORBIDDEN adds words (a comma between them) that may never
@@ -78,6 +78,8 @@ async function scenesOf(world, scenes, tools) {
 async function main(asked) {
   const tools = { playwright: require('playwright-core'), sharp: require('sharp') };
   fs.mkdirSync(OUT, { recursive: true });
+  const unknown = asked.filter((name) => !(name in SCENES));
+  if (unknown.length > 0) throw new Error(`no such scene: ${unknown.join(', ')}. The names are the file names of helpPictures.ts.`);
   const chosen = Object.entries(SCENES).filter(([name]) => asked.length === 0 || asked.includes(name));
   const failed = [];
   for (const world of new Set(chosen.map(([, scene]) => scene.world))) {

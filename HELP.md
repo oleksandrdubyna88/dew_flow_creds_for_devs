@@ -4058,7 +4058,7 @@ First install the server, see *Install your own vault server*. In `.env`, set `B
 
 - `bash restore-archive.sh <file> --verify-only` checks the file and the key, and changes nothing.
 - `bash restore-archive.sh <file>` restores it. It asks for the words of the backup key.
-- **Then look for `config-snapshot.env` in `DATA_DIR`.** It holds the settings and secrets of the old server, and everybody who can read the folder can read them. On a new machine, copy what you need into `.env`: `LOGIN_KEY_KEK` is called `Vault__LoginKey__Kek` there. Then delete the file.
+- **Then look for `config-snapshot.env` in `DATA_DIR`.** It holds the settings and secrets of the old server, and everybody who can read the folder can read them. On a new machine, take the value of `Vault__LoginKey__Kek` from it and write it into `.env` under the name `LOGIN_KEY_KEK`. Run `docker compose up -d` and check that the vaults of developer accounts open. Only then delete the file.
 
 ### What can go wrong
 

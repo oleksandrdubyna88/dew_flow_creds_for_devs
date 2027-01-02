@@ -8,11 +8,12 @@ const { list, palette, question, shown } = require('./scenes-terminals.cjs');
 
 const SHOP = 'Online shop';
 
-/** Gives an entry its name in the terminal, as a person does. */
-const named = new Set();
+/** Gives an entry its name in the terminal, as a person does; once in each editor, because a new one begins without names. */
+const namedIn = new WeakMap();
 async function nameIt(s, entry, cliName, ...folders) {
+  const named = namedIn.get(s) ?? new Set();
   if (named.has(entry)) return;
-  named.add(entry);
+  namedIn.set(s, named.add(entry));
   await s.open(...folders);
   await s.menu(entry, 'Enable CLI Access');
   await s.quick.waitFor();
