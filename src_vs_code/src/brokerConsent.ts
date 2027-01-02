@@ -1,3 +1,4 @@
+import { changesTheTree } from './brokerProtocol';
 import * as vscode from 'vscode';
 import { CONSENT_TIMEOUT_MS } from './agentConsent';
 import type { AuditDoor, AuditEntry } from './agentAuditLog';
@@ -373,7 +374,7 @@ export class ConsentGate {
     return (
       `${callerLine(caller)} wants to ${verb} ` +
       // WHEN (#131): fixed as the dialog is raised, so one left waiting keeps the time it was asked.
-      `"${shownName(grant)}" using its stored credential.\n${localRequestTimeLine(new Date())}${bridgeLine(question)}\n\n${summary}\n\n` +
+      `"${shownName(grant)}"${changesTheTree(question.action) ? '' : ' using its stored credential'}.\n${localRequestTimeLine(new Date())}${bridgeLine(question)}\n\n${summary}\n\n` +
       `${CALLER_DISCLAIMER}\n\n` +
       this.coverageTail(question) +
       widerTail(question) +

@@ -517,7 +517,7 @@ export function unloadedHereNotice(name: string, entry: { sshAgent?: boolean; pi
 
 /** The agent never asks for a PIN by itself, so a reload does not bring a protected key back. */
 function wayBack(pinProtected: boolean): string {
-  return pinProtected ? ', but it has its own PIN: Add to SSH Agent serves it again.' : ', so it comes back when this window reloads.';
+  return pinProtected ? ', but it has its own PIN. To serve it again, choose Remove from SSH Agent and then Add to SSH Agent.' : ', so it comes back when this window reloads.';
 }
 
 /** An action of that section on a row whose key was unloaded or replaced before the click. */

@@ -181,7 +181,7 @@ export function registerWslRelayCommands(host: WslRelayCommandsHost): void {
     if (socketPath.length === 0) {
       void vscode.window.showErrorMessage(
         `CredsForDevs: the relay in ${distro || 'the default distribution'} reported no socket. ` +
-          'Check that `creds` is installed there, and see the "CredsForDevs: Diagnostics" channel.',
+          'Check that `creds` is installed there, and run "CredsForDevs: Show Diagnostics" to see why.',
       );
       return;
     }

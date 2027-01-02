@@ -15,8 +15,8 @@ namespace CredVaultServer;
 /// <para><b>It is written as <c>KEY=value</c> lines, not JSON</b>, for one reason: what an operator
 /// does with it is compare it to the <c>.env</c> they have. A diff of two env files is a thing anyone
 /// can read; a diff of two JSON documents with different key ordering is not. The restore script
-/// writes it beside <c>.env</c> as <c>.env.snapshot.restored</c> and prints the difference rather than
-/// applying it — the values came from a host that may not be this host.</para>
+/// writes it beside <c>.env</c> as <c>.env.snapshot.restored</c> and prints which settings differ rather than
+/// applying them — the values came from a host that may not be this host.</para>
 ///
 /// <para><b>A key with no value is written as an empty value rather than omitted.</b> "This deployment
 /// did not set it" and "this snapshot forgot it" are different facts, and only the first is useful.</para>

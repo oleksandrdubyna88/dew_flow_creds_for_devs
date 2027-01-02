@@ -6,11 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — texts that were not true (#611)
+
+- **My Role and Policy…** and the list of **Set Role…** no longer say that sharing and moving are "not yet applied". They are.
+- The list of folder types names all nine folders of a **Project**.
+- The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
+- **Delete remote too** says that a computer which still has the account writes its copy there again.
+- **Read this from code**: the last line under the code changes with the language.
+- The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
+- The text field of a port forward has its full width again.
+
+### Fixed — two things that went wrong without a word (#611)
+
+- **A port forward that cannot be read** is named when you save, and the form stays open. Until now the row was gone after the save.
+- **Snapshot Vault Now** says for which account no snapshot was taken, and why. Until now it always said that one was taken.
+
+### Fixed — security keys on a vault that is sealed to an organisation server (#611)
+
+- A **dev** can add a security key again, and remove the last one. Both failed, although the extension itself asks for the key to be registered again.
+- **Set Up Recovery Code** says at once that a sealed vault cannot have a printed code. Until now it went on and ended with an HTTP error.
+- When somebody is no longer a **dev**, the security keys that were sealed with the vault are taken out of it, and the person is told to register them again.
+
+### Fixed — a download is installed only when it was checked, and a print of a secret is noticed on every line of a script (#611)
+
+- **Install creds** and **Install the MCP Server…** stop when the checksum of the release cannot be read. Until now they installed the file with a warning.
+- The question before a script that prints a secret missed a print at the start of a later line, in Bash and PowerShell.
+
 ### Changed — the help covers everything the product does, with pictures, and finds an answer from a pasted error message (#610)
 
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
 - **Every article has at least one picture**, and three of them move. All of them show an invented vault.
-- **Something does not work?** Paste the message into the search: the help has 318 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Something does not work?** Paste the message into the search: the help has 324 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
 - **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
 
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)

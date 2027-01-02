@@ -11,7 +11,7 @@ import { CommandArg, EntityMetadata } from './types';
 import { commandRowLabel, normalizeArgs } from './commandLine';
 import { CopiedLine, claudeRowsHtml, commandRowsOf, noteRowOf } from './entityCommandRows';
 import { highlightScript, resolveScriptEnv } from './scriptRender';
-import { configCodePanel, highlightSnippet } from './configCodePanel';
+import { configCodePanel, depthNote, highlightSnippet } from './configCodePanel';
 import {
   DEFAULT_SNIPPET_LANGUAGE,
   SnippetContext,
@@ -186,6 +186,7 @@ export function snippetAnswer(options: EntityViewOptions, field: string): Record
     html: highlightSnippet(snippet),
     where: snippet.where,
     does: snippet.does,
+    depth: depthNote(snippet),
     variants: variantsOf(parts[0]),
   };
 }
@@ -661,8 +662,8 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
       var msg = event.data;
       if (!msg || msg.type !== 'snippet') { return; }
       document.getElementById('snippetCode').innerHTML = msg.html;
-      document.getElementById('snippetWhere').textContent = msg.where;
-      document.getElementById('snippetDoes').textContent = msg.does;
+      var lines = { snippetWhere: msg.where, snippetDoes: msg.does, snippetDepth: msg.depth };
+      Object.keys(lines).forEach(function (id) { document.getElementById(id).textContent = lines[id]; });
       renderVariants(msg.variants);
     });
   }

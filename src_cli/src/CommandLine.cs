@@ -188,22 +188,23 @@ internal static class CommandLine
         creds — use a credential from CredsForDevs without ever receiving it.
 
           creds ls                           the names enabled for the CLI here
-          creds ssh <token|name> -- <cmd>     run a command on the remote host
-          creds terminal <token>             open an interactive terminal in VS Code
-          creds run <token>                  run the saved command
-          creds script <token>               run the saved script
-          creds db <token> -- "select 1"     run a query
-          creds env <token>                  export the secret into new VS Code terminals
+          creds ssh <token|name> -- <cmd>    run a command on the remote host
+          creds terminal <token|name>        open an interactive terminal in VS Code
+          creds run <token|name>             run the saved command
+          creds script <token|name>          run the saved script
+          creds db <token|name> -- "select 1" run a query
+          creds env <token|name>             export the secret into new VS Code terminals
           creds config -                     print one config file; the key is read from stdin
           creds config                       the same, with the key from CREDSFORDEVS_KEY
-          creds vpn-up <token>               bring the tunnel up
-          creds vpn-down <token>             bring it down
+          creds vpn-up <token|name>          bring the tunnel up
+          creds vpn-down <token|name>        bring it down
           creds relay                        (WSL) serve the SSH agent on a unix socket
           creds --version                    which build this file is
 
         The token comes from "Share with Claude Code…" in VS Code. It reaches exactly one
         vault entry, stops working when that window closes, and the first call asks the
-        human to allow it. You never receive the credential itself.
+        human to allow it. You never receive the credential itself. A name comes from
+        "Enable CLI Access…", and every call by name asks.
 
         A config key is never accepted as an argument (config-key-stdin): a command line is
         readable by other processes. An app writes the key and a newline to the stdin of

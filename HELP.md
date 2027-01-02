@@ -398,7 +398,6 @@ To set agent access for the whole project, right-click the project folder and ch
 
 ### What can go wrong
 
-- The list of types says that **Project** makes six folders. It makes nine.
 - **Change Folder Type…** with **Project** changes only the type of the folder. It adds no folders. To get them, add a new folder with the type **Project** and move your entries there.
 - A project folder is not a company project. Company projects are made on a server by an administrator, and they decide who may see what. See *Roles and projects in a company*.
 
@@ -1285,9 +1284,12 @@ To run one saved command on the server, see *Save and run terminal commands*.
 - **"…" has a double quote in its key path, jump host, known-hosts file or remote command, and a Windows ssh client would split it**
   - Why: A double quote cannot be given to `ssh` on Windows.
   - What to do: Remove the quotes from **Key path (alternative to key content)**. A path with spaces needs no quotes there.
-- **A port forward does not work, or its row is gone after I saved.**
-  - Why: The row could not be read and was left out without a message.
-  - What to do: Open **Edit**, press **+ Add forward** and write it as `port:host:hostport`, such as `5432:db.example.com:5432`. Save and open the form again: the row must be there.
+- **A port forward does not work.**
+  - Why: The port on your computer is in use, the row is switched off, or the entry was not connected with **Connect SSH**. Versions up to 1.37.0 also left out a row that they could not read, without a message.
+  - What to do: Open **Edit** and look at the row: it must be there, have its tick, and read `port:host:hostport`, such as `5432:db.example.com:5432`. Then run **Connect SSH** again and read what ssh prints.
+- **Port forward … cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.**
+  - Why: The row is not a port forward: a part is missing, or the port is not a number from 1 to 65535.
+  - What to do: Write `port:host:hostport`, such as `5432:db.example.com:5432`: the port on this side, and then the host and the port on the other side. To leave the row out, remove it.
 - **The server says "Permission denied (publickey)".**
   - Why: The server does not know this key for this user.
   - What to do: Check **User**. Then add **Public key (content)** of the key entry to `~/.ssh/authorized_keys` of that user on the server.
@@ -2139,7 +2141,7 @@ What you set on a folder holds for everything inside it, unless an entry or fold
 
 **Switches for entries.** Each one also turns on the ones above it:
 
-- **Visible to agents**: the agent sees the name, host, user, port and other open fields. It also reads the text in **Command** of a saved command, so do not write a password there. It sees that there are notes, but not their text, although the hint under the switch names "notes".
+- **Visible to agents**: the agent sees the name, host, user, port and other open fields. It also reads the text in **Command** of a saved command, so do not write a password there. It sees that there are notes, but not their text.
 - **Usable by agents**: the agent can ask to run commands or queries with it.
 - **Agents may replace the secret**: the extension makes a new password, and the agent never sees it. Only for SSH entries and databases.
 - **Agents may create entries**: set it on a folder.
@@ -2649,7 +2651,7 @@ The extension works inside VS Code only. These programs let a terminal, a script
 
 ### How to set it up
 
-You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot get the checksum, it warns you that the download was not verified, but still installs it.
+You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot read the checksum, nothing is installed either.
 
 ### How to use it
 
@@ -2681,6 +2683,9 @@ Use **Remove creds** before you uninstall the extension. Uninstalling leaves the
 - **Could not install …: the download does not match the checksum this release publishes …**
   - Why: The download was damaged or changed on the way. Nothing was installed.
   - What to do: Try again later, if possible in another network. If it happens again, do not install the file, and report it.
+- **Could not install …: the checksum of this release could not be read (…), so the download was not checked and nothing was installed. Try again**
+  - Why: VS Code could not read a checksum for the file: it may be missing, the request failed, or a page of your network answered instead of GitHub. The file was not checked, so nothing was installed.
+  - What to do: Try again. If it stays, open github.com in a browser first: a hotel or company network may ask you to sign in.
 - **Windows blocks creds.exe or creds-mcp.exe, or the program does not start.**
   - Why: The programs are not signed yet, and Smart App Control blocks unsigned programs.
   - What to do: It is your decision whether unsigned programs may run on that computer. The extension cannot change it. Everything inside VS Code works without these programs.
@@ -2718,13 +2723,15 @@ Keep VS Code open with the vault unlocked. Then type in any terminal:
 
 VS Code asks for each call by name; only `creds ls` does not ask. Press **Allow**. See *Answer an agent's question*.
 
-**By name, only `ssh`, `terminal` and `run` work today.** The entry page and the message after **Enable CLI Access…** also show lines such as `creds db orders`, `creds script …`, `creds vpn-up …` and `creds env …`. These answer that the name is not enabled. Use them with a token instead: right-click the entry, choose **Share with Claude Code…** and take the token from the copied text. For a script, use `creds run` with the name.
+The other commands take a name too. The entry page shows the exact line for the entry:
 
-With a token, one **Allow** covers the later calls too:
+- `creds db orders -- "select 1"`: runs a query. See *Let an agent query a database*.
+- `creds env api-key`: puts the value into VS Code terminals opened later.
+- `creds vpn-up office` and `creds vpn-down office`: start and stop a VPN.
 
-- `creds db <token> -- "select 1"`: runs a query. See *Let an agent query a database*.
-- `creds env <token>`: puts the value into VS Code terminals opened later.
-- `creds vpn-up <token>` and `creds vpn-down <token>`: start and stop a VPN.
+Every command also takes a token in place of the name: right-click the entry, choose **Share with Claude Code…** and take the token from the copied text. With a token, one **Allow** covers the later calls too.
+
+**`creds` 0.7.1 and older** know only `ssh`, `terminal` and `run` by name. They answer to the other commands that the name is not enabled. `creds --version` shows yours; install it again to update it.
 
 The other commands, the exit codes and the variables are in *Commands, exit codes and variables of creds*.
 
@@ -2744,8 +2751,8 @@ A command stops after 30 seconds. For work that takes longer or needs typing, us
   - Why: No VS Code window with the extension is open on this computer. On a remote host, no bridge is open.
   - What to do: Open VS Code and unlock the vault. On a remote host, choose **Open Remote Bridge…** on your computer. Exit code 90.
 - **no running VS Code window has "…" enabled for the CLI. Enable it on the entry with "Enable CLI Access".**
-  - Why: The name does not exist, or the command does not work with names. `db`, `script`, `env`, `vpn-up` and `vpn-down` answer this even when the name is enabled.
-  - What to do: Check the name with `creds ls`. For those commands, take a token from **Share with Claude Code…**. For a script, use `creds run` with the name.
+  - Why: The name does not exist, or your `creds` is old: 0.7.1 and older answer this to `db`, `script`, `env`, `vpn-up` and `vpn-down` even when the name is enabled.
+  - What to do: Check the name with `creds ls`, and the version with `creds --version`. To update, install `creds` again. Until then, take a token from **Share with Claude Code…**.
 - **An agent cannot export a secret here: the value would land in the terminals of another computer …**
   - Why: The window is a Remote-SSH or container window, or the call came through a Remote Bridge.
   - What to do: Do it in a local window, or save a command that does the work and let the agent run that.
@@ -2771,7 +2778,7 @@ Nothing to set up. Install `creds` first: see *Use entries from a terminal*.
 
 **Other commands**
 
-- `creds --help`: shows all commands. It shows `<token>` for `terminal` and `run`, but a name works there too: see *Use entries from a terminal*.
+- `creds --help`: shows all commands. A name and a token both work: see *Use entries from a terminal*.
 - `creds --version`: shows the version of the program.
 - `creds config -`: prints one config file. The key is read from the input, never from the command line. `creds config` without an argument takes the key from `CREDSFORDEVS_KEY`. See *Keep config files with secrets*.
 - `creds relay`: only in WSL, gives `ssh` and `git` there the keys of the SSH agent. See *SSH keys from the vault in WSL*.
@@ -3416,7 +3423,7 @@ One folder for all accounts is `credSshManager.backupLocation`, and one schedule
 
 Nothing to do each day. While VS Code runs, the extension looks every 15 minutes whether a snapshot is due. If the vault did not change, it writes none.
 
-To take one now, open the **...** menu of the view -> **Snapshot Vault Now**. It always says **Vault snapshot taken.**, also when it wrote nothing. Look into the folder the first time. The file is called `vault_<account>_<provider>_<date>.enc`.
+To take one now, open the **...** menu of the view -> **Snapshot Vault Now**. It says **Vault snapshot taken.**, or for which account there is no snapshot, and why. The file is called `vault_<account>_<provider>_<date>.enc`.
 
 To get a vault back, see *Get a vault back from a snapshot*.
 
@@ -3434,12 +3441,15 @@ A company can forbid its developers to take snapshots: see *Roles and projects i
 
 ### Messages
 
-- **nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.**
+- **nothing has been synced yet, so there is nothing to snapshot. Run "Sync Now (NAS)" first.**
   - Why: A snapshot is a copy of the synced vault file, and there is no such file.
   - What to do: Set a sync location, run **Sync Now (NAS)**, and then **Snapshot Vault Now**.
-- **Vault snapshot taken.**
-  - Why: The message appears in every case. If the folder is empty, no backup location is set, the account has no sync location, or the vault could not be read.
-  - What to do: Set the folder with **Set Backup Location…**, sync once, run **Snapshot Vault Now** again, and look into the folder.
+- **No snapshot was taken. …**
+  - Why: No file was written. The message says why: for each account, or for the whole command.
+  - What to do: **No snapshot folder is set:** use **Set Backup Location…**. **No sync location is set** or **nothing has been synced yet:** set one and run **Sync Now (NAS)**. **No account is signed in:** add an account. **Another snapshot is still being written:** wait a minute and run the command again. If the folder cannot be reached or written to, check the folder.
+- **Vault snapshot taken for …. Not for …: …**
+  - Why: One account got its file, and another one did not. The message says why.
+  - What to do: Do what it says for the account it names, and run **Snapshot Vault Now** again.
 - **That is inside the sync location.**
   - Why: You chose a snapshot folder inside the sync folder. One broken disk would take both.
   - What to do: Choose a folder on another disk. **Use it anyway** keeps your choice.
@@ -3703,18 +3713,18 @@ Roles exist only on a server whose operator named recovery officers: see *Recove
 
 ### How to use it
 
-**To see your own role**, right-click your account -> **My Role and Policy…**. It shows your role, what is allowed, your projects and the offline time. The page says that the limits on sharing and moving are not applied yet. In fact they are applied.
+**To see your own role**, right-click your account -> **My Role and Policy…**. It shows your role, what is allowed, your projects and the offline time.
 
 **An administrator** opens **Team** and right-clicks a person:
 
-- **Set Role…**: choose the role. For **dev**, choose also whether the person may share inside projects or not at all. The list says that the limits of a **dev** are "applied by a later version". In fact they are applied.
+- **Set Role…**: choose the role. For **dev**, choose also whether the person may share inside projects or not at all.
 - **New Project…**: type a name. It is also on the **Team** row.
 - **Assign to Project…**: choose the project and what the person may share in it. A folder with the name of the project appears in their vault by itself.
 - **Remove from Project…**: choose what happens to their folder. You can leave it, or delete it from every computer of this person. A deleted folder cannot be restored.
 
 **A dev cannot** export, back up to disk, take snapshots, share outside a project, or move an entry out of a project. Each time a message says why.
 
-The vault of a dev is also sealed to the server. After that, the printed recovery code and the security keys no longer open it. In this version neither can be added again, so a dev unlocks with the PIN.
+The vault of a dev is also sealed to the server. After that, the printed recovery code and the security keys no longer open it. A dev can add security keys again with **Add Security Key (YubiKey)…**, while signed in and while the server answers. A printed code is not possible for a sealed vault.
 
 ### What can go wrong
 
@@ -3741,8 +3751,17 @@ A project on the server is not the same as a folder of the type Project: see *Gi
   - Why: The server says that the account is not active.
   - What to do: Ask the operator of the server. This version has no command that activates an account.
 - **This vault is now sealed to your organisation server, so …**
-  - Why: You became a **dev**. The old printed code and the old security keys do not open the vault any more.
-  - What to do: Destroy the old paper, and unlock with your sync PIN. The message asks you to register security keys again, but in this version that fails for a sealed vault.
+  - Why: You became a **dev**, or the key of the server was replaced. The security keys that you added before do not open the vault any more, and neither does a printed code from the time before you were a dev.
+  - What to do: Destroy a printed code if you have one. Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…** while you are signed in.
+- **This vault is sealed to your organisation server, and the key of the server could not be read, or it has changed. Sign in if needed, run Sync Now, then try again.**
+  - Why: To write a key into a sealed vault, VS Code needs the key that the server holds. The server did not answer, your sign-in has ended, or the key of the server was replaced and your vault has not been synced since.
+  - What to do: Run **Sync Now** and sign in if it asks. Then add or remove the security key again. Nothing was changed.
+- **This vault is sealed to your organisation server, so it cannot have a printed recovery code: the paper would open it without the server.**
+  - Why: Your role is **dev**, and your vault opens only together with the server. A code on paper would open it without the server.
+  - What to do: Keep your sync PIN safe, and add a second security key as a reserve: see *Lock and unlock the vault*. If you lose both, ask your admin.
+- **This vault is no longer sealed to your organisation server, so any security key must be registered again.**
+  - Why: You are no longer a **dev**. Your vault opens without the server again, but the keys that were added while it was sealed do not fit any more.
+  - What to do: Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…**.
 - **Your role on this server allows sharing only from inside a project folder.**
   - Why: You are a **dev**, and the entry is not in a folder of a project.
   - What to do: Move the entry into the project folder, or ask an administrator to put you on the project.
@@ -4061,7 +4080,7 @@ First install the server, see *Install your own vault server*. In `.env`, set `B
 
 - `bash restore-archive.sh <file> --verify-only` checks the file and the key, and changes nothing.
 - `bash restore-archive.sh <file>` restores it. It asks for the words of the backup key.
-- **Then look for `config-snapshot.env` in `DATA_DIR`.** It holds the settings and secrets of the old server, and everybody who can read the folder can read them. On a new machine, take the value of `Vault__LoginKey__Kek` from it and write it into `.env` under the name `LOGIN_KEY_KEK`. Run `docker compose up -d` and check that the vaults of developer accounts open. Only then delete the file.
+- **Then look for `.env.snapshot.restored` beside `.env`.** It holds the settings and secrets of the old server. An older script leaves them in `DATA_DIR` as `config-snapshot.env`, where everybody who can read the folder can read them. On a new machine, take the value of `Vault__LoginKey__Kek` from it and write it into `.env` under the name `LOGIN_KEY_KEK`. Run `docker compose up -d` and check that the vaults of developer accounts open. If the script put the old data back because the server did not start, write the key first and run the script again with the same archive. Delete the file only when the vaults open.
 
 ### What can go wrong
 

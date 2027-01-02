@@ -202,7 +202,7 @@ test('two windows with the same key: each action, through the row of A, changes 
   assert.equal(drawn(a.tree)[2], `    k1 name | ${short(a.agent.loadedKeys()[0].fingerprint)}`);
 
   Object.assign(entry.details as EntityMetadata, { pinProtected: true });
-  assert.match(press('agentKeyUnload', keyRow(a.tree)), /Add to SSH Agent serves it again/, 'a reload does not bring back a key with its own PIN');
+  assert.match(press('agentKeyUnload', keyRow(a.tree)), /To serve it again, choose Remove from SSH Agent and then Add to SSH Agent/, 'a reload does not bring back a key with its own PIN');
 
   await a.close();
   await until('a closed window leaves the list', async () => (await viewOfB.watch.poll(), viewOfB.watch.all().length === 0));
