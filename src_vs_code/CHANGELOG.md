@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — the form keeps the options of a connection string (#608)
+
+- An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
+- A `mongodb+srv` address allows no port. If you type one, the string becomes `mongodb` with `tls=true` written out.
+
 ### Fixed — three things a person could not do (#611)
 
 - **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the commands that change the sync location and the snapshots are refused, and removing the account leaves the vault on the company server. The VS Code settings for these places are not checked.

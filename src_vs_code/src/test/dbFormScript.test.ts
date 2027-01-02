@@ -111,9 +111,9 @@ test('what is pasted or cannot be read never turns into the address of another d
   assert.equal(named.write('dbUser', 'u2'), 'https://u2:p@h/sales%20west%23');
 });
 
-test('the types without the box write what they always wrote, and show nothing new', () => {
+test('the types without the box are written from their fields, and show nothing new', () => {
   const ALWAYS = [
-    ['postgres', 'postgresql://u:p%40@h:5432/d?sslmode=require', 'postgresql://u2:p%40@h:5432/d'],
+    ['postgres', 'postgresql://u:p%40@h:5432/d?sslmode=require', 'postgresql://u2:p%40@h:5432/d?sslmode=require'],
     ['mysql', 'mysql://http://u:p@h/d', 'mysql://u2:p@h/d'],
     ['mssql', 'Server=h,1433;Database=d;User Id=u;Password=p', 'Server=h,1433;Database=d;User Id=u2;Password=p'],
     ['mongodb', 'mongodb://u:p@h:27017/d', 'mongodb://u2:p@h:27017/d'],
@@ -123,4 +123,53 @@ test('the types without the box write what they always wrote, and show nothing n
     const page = form(type, stored);
     assert.deepEqual([page.el.dbTlsRow.hidden, page.write('dbUser', 'u2')], [true, written]);
   }
+});
+
+/** What a string says beside its fields. It was dropped by the first edit of a field, a demand for TLS too (#608). */
+test('an edit of any field keeps the options of the string', () => {
+  const URL_EDITS = [
+    ['dbHost', 'h2', 'postgresql://u:p@h2:5432/d'],
+    ['dbPort', '6000', 'postgresql://u:p@h:6000/d'],
+    ['dbName', '', 'postgresql://u:p@h:5432/'],
+    ['dbUser', 'u2', 'postgresql://u2:p@h:5432/d'],
+    ['dbPassword', 'p?2', 'postgresql://u:p%3F2@h:5432/d'],
+  ] as const;
+  for (const [id, value, written] of URL_EDITS) {
+    const options = '?sslmode=require&options=-c%20a%3Db#note';
+    assert.equal(form('postgres', `postgres://u:p@h:5432/d${options}`).write(id, value), written + options);
+  }
+  const KEPT = [
+    ['mysql', 'mysql://u:p@h:3306/d?ssl-mode=REQUIRED', 'mysql://u:p@h2:3306/d?ssl-mode=REQUIRED'],
+    ['mongodb', 'mongodb+srv://u:p@h?authSource=admin', 'mongodb+srv://u:p@h2/?authSource=admin'],
+    ['mssql', 'Data Source=h,1433;Initial Catalog=d;Encrypt=True;UID=u;PWD="p"";Encrypt=False";Driver={a;b};', 'Server=h2,1433;Database=d;User Id=u;Password="p"";Encrypt=False";Encrypt=True;Driver={a;b}'],
+    ['mssql', 'Address=h;Integrated Security=true', 'Server=h2;Integrated Security=true'],
+  ] as const;
+  for (const [type, stored, written] of KEPT) {
+    assert.equal(form(type, stored).write('dbHost', 'h2'), written);
+  }
+});
+
+test('a MongoDB address found by its name, with a port typed in, is a plain one that still demands TLS', () => {
+  const page = form('mongodb', 'mongodb+srv://h/d?a=b');
+  assert.equal(page.write('dbPort', '27017'), 'mongodb://h:27017/d?tls=true&a=b');
+  assert.equal(page.write('dbPort', ''), 'mongodb+srv://h/d?a=b');
+  assert.equal(form('mongodb', 'mongodb+srv://h/d?ssl=false').write('dbPort', '1'), 'mongodb://h:1/d?ssl=false');
+  assert.equal(form('mongodb', 'mongodb+srv://h/d').write('dbPort', '1'), 'mongodb://h:1/d?tls=true');
+});
+
+test('the options go with the type and the string they were written for', () => {
+  const page = form('mysql', 'postgres://u:p@h/d?sslmode=require');
+  assert.equal(page.turnInto('postgres'), 'postgresql://u:p@h/d?sslmode=require', 'pasted before the type was chosen');
+  assert.equal(page.turnInto('mssql'), 'Server=h;Database=d;User Id=u;Password=p');
+  assert.equal(page.turnInto('postgres'), 'postgresql://u:p@h/d?sslmode=require', 'the type changed back');
+
+  for (const id of ['dbName', 'dbUser', 'dbPassword', 'dbHost']) { page.write(id, ''); }
+  assert.equal(page.write('dbHost', 'h2'), 'postgresql://h2/?sslmode=require', 'a field emptied to be typed again');
+
+  page.write('dbConnection', 'postgres://h3/d');
+  assert.equal(page.write('dbUser', 'u'), 'postgresql://u@h3/d', 'another string brings its own options, or none');
+
+  page.write('dbConnection', 'postgres://h3/d?sslmode=require');
+  page.write('dbConnection', '');
+  assert.equal(page.write('dbHost', 'h4'), 'postgresql://h4', 'an emptied string has none');
 });

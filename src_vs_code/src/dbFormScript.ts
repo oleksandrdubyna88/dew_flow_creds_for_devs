@@ -62,6 +62,31 @@ export function dbFormScript(): string {
     const authority = str.slice(str.indexOf('://') + 3).split(/[/?#]/)[0];
     return u.port || (/:[0-9]+$/.test(authority) && OWN_PORTS[u.protocol]) || '';
   }
+  // name=value;name=value: a value in quotes or braces may hold a ";", and a doubled quote stands for one.
+  function pairsIn(str) {
+    return (str.match(/[^;=]*=[ ]*(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|[{](?:[^}]|[}][}])*[}])?[^;]*/g) || [])
+      .map((text) => ({ text, name: text.split('=')[0].trim().toLowerCase(), value: text.slice(text.indexOf('=') + 1).trim() })).filter((pair) => pair.name !== '');
+  }
+  const PAIRS_WITH_A_FIELD = ['server', 'host', 'data source', 'address', 'addr', 'network address', 'port', 'database', 'initial catalog', 'user id', 'uid', 'user', 'username', 'password', 'pwd'];
+  const TYPE_OF_SCHEME = { postgres: 'postgres', postgresql: 'postgres', mysql: 'mysql', mariadb: 'mysql', mongodb: 'mongodb', 'mongodb+srv': 'mongodb' };
+  // What the string says and no field shows, a demand for TLS above all, and the type it says it for: an edit of a field writes it again.
+  // Redis and the types with the box have their own way to keep the demand.
+  let dbRest = { type: '', text: '', srv: false };
+  function restOf(str) {
+    str = collapseDoubleScheme(str.trim());
+    if (str.indexOf('://') <= 0) {
+      return { type: 'mssql', text: pairsIn(str).filter((pair) => !PAIRS_WITH_A_FIELD.includes(pair.name)).map((pair) => ';' + pair.text).join(''), srv: false };
+    }
+    const u = new URL(str);
+    return { type: TYPE_OF_SCHEME[u.protocol.slice(0, -1)] || '', text: u.search + u.hash, srv: u.protocol === 'mongodb+srv:' };
+  }
+  function restFor(type, port) {
+    if (dbRest.type !== type) { return { text: '', srv: false }; }
+    if (!dbRest.srv || !port) { return dbRest; }
+    // mongodb+srv allows no port and means TLS: with a port it is mongodb, and the demand is written out.
+    const query = dbRest.text.replace(/^[?]/, '&');
+    return { text: /&(tls|ssl)=/i.test(query) ? dbRest.text : '?tls=true' + query, srv: false };
+  }
   function parseConn(str) {
     str = collapseDoubleScheme(str.trim());
     const empty = { host: '', port: '', database: '', user: '', password: '' };
@@ -77,11 +102,8 @@ export function dbFormScript(): string {
       } catch { return null; }
     }
     const kv = {};
-    for (const part of str.split(';')) {
-      const i = part.indexOf('=');
-      if (i > 0) { kv[part.slice(0, i).trim().toLowerCase()] = part.slice(i + 1).trim(); }
-    }
-    const server = kv['server'] || kv['host'] || kv['data source'] || '';
+    for (const pair of pairsIn(str)) { kv[pair.name] = pair.value; }
+    const server = kv['server'] || kv['host'] || kv['data source'] || kv['address'] || kv['addr'] || kv['network address'] || '';
     let host = server, port = kv['port'] || '';
     const m = server.match(new RegExp('^(.*?)[,:]([0-9]+)$'));
     if (m) { host = m[1]; port = port || m[2]; }
@@ -100,18 +122,19 @@ export function dbFormScript(): string {
   function buildConn(type, p) {
     p = { ...p, host: cleanHostValue(p.host || '') };
     if (!p.host && !p.database && !p.user && !p.password) { return ''; }
+    const rest = restFor(type, p.port);
     if (type === 'mssql') {
       const out = [];
       if (p.host) { out.push('Server=' + p.host + (p.port ? ',' + p.port : '')); }
       if (p.database) { out.push('Database=' + p.database); }
       if (p.user) { out.push('User Id=' + p.user); }
       if (p.password) { out.push('Password=' + p.password); }
-      return out.join(';');
+      return out.join(';') + rest.text;
     }
     // Redis: a demand for TLS stays, now in the scheme, and a password may stand with no user.
     const redis = demandsTls(val('dbConnection').trim()) ? 'rediss' : 'redis';
     const tls = DB_TLS[type];
-    const scheme = tls ? sideOf(tls.schemes) : { postgres: 'postgresql', mongodb: 'mongodb', redis }[type] || 'mysql';
+    const scheme = tls ? sideOf(tls.schemes) : { postgres: 'postgresql', mongodb: rest.srv ? 'mongodb+srv' : 'mongodb', redis }[type] || 'mysql';
     let s = scheme + '://';
     if (p.user || (type === 'redis' && p.password)) {
       s += encodeURIComponent(p.user);
@@ -122,7 +145,7 @@ export function dbFormScript(): string {
     if (p.port) { s += ':' + p.port; }
     if (p.database && type !== 'elasticsearch') { s += '/' + (tls ? encodeURIComponent(p.database) : p.database); }
     if (tls && tls.schemes[0] === tls.schemes[1] && tlsBox.checked) { s += '?tls=true'; }
-    return s;
+    return s + (rest.text && !p.database ? '/' : '') + rest.text;
   }
 
   function dbPartValues() {
@@ -145,6 +168,7 @@ export function dbFormScript(): string {
     syncTlsFromString();
     const parsed = parseConn(val('dbConnection'));
     if (!parsed) { return; }
+    dbRest = restOf(val('dbConnection'));
     dbSyncing = true;
     for (const [part, id] of Object.entries(dbPartIds)) {
       const el = document.getElementById(id);
