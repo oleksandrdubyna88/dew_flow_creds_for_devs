@@ -105,6 +105,16 @@ test('the row of a company account: a role that may not export gets no way out f
   await dev.run('credSshManager.removeAccount', row);
   assert.deepEqual([dev.done, dev.said.filter((text) => text.startsWith('Also delete'))], [['removed a1'], []], 'removed here, and the vault of the company is not offered for deletion');
 
+  const member = accountWorld({ accountNasPaths: {} });
+  member.openDialog.answer = (): string => '/elsewhere';
+  await member.run('credSshManager.setAccountNasPath', row);
+  assert.deepEqual(member.config.values.accountNasPaths, { 'me@example.com': '/elsewhere' });
+  await member.run('credSshManager.removeAccount', row);
+  assert.equal(member.said.filter((text) => text.startsWith('Also delete')).length, 1);
+});
+
+test('a role that loses the export while a question is open gets nothing saved and nothing deleted (#611)', async () => {
+  const row = { kind: 'account', account: ME };
   const changed = accountWorld({ accountNasPaths: {} });
   changed.openDialog.answer = (): string => (changed.forbid(), '/elsewhere');
   for (const command of ['setAccountNasPath', 'setBackupLocation']) {
@@ -117,13 +127,6 @@ test('the row of a company account: a role that may not export gets no way out f
   changed.openDialog.press = (buttons): string | undefined => (buttons.includes('Delete remote too') ? (changed.forbid(), 'Delete remote too') : buttons[0]);
   await changed.run('credSshManager.removeAccount', row);
   assert.deepEqual(changed.done, [], 'nothing is deleted, neither there nor here');
-
-  const member = accountWorld({ accountNasPaths: {} });
-  member.openDialog.answer = (): string => '/elsewhere';
-  await member.run('credSshManager.setAccountNasPath', row);
-  assert.deepEqual(member.config.values.accountNasPaths, { 'me@example.com': '/elsewhere' });
-  await member.run('credSshManager.removeAccount', row);
-  assert.equal(member.said.filter((text) => text.startsWith('Also delete')).length, 1);
 });
 
 test('Set Sync PIN on a row is about that account; from the Command Palette it asks (#611)', async () => {
