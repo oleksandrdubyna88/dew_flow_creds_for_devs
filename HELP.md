@@ -3477,6 +3477,8 @@ You need the `.enc` file, a sign-in with the same account, and the PIN or securi
 
 If you want to bring back entries that were **deleted and synced**, turn off `credSshManager.autoSync` before you start. Otherwise a sync follows after a few seconds and deletes them again.
 
+**On a new or reinstalled computer**, install the extension and restore from the file. With a Google account, first set `credSshManager.googleClientId`, and have the client secret ready: the sign-in asks for it. The file does not contain the previous versions of entries, the saved PIN, or the settings of VS Code, such as the folders for sync and snapshots. Set the folders again.
+
 ### How to use it
 
 - Open the **...** menu of the view -> **Import / Restore**, and choose the file. The Command Palette also has it as **Import Secrets (restore backup)**.
