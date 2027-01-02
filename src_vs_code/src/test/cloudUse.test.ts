@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { dbQueryAction } from '../agentUseActions';
 import { bridgeModalLine } from '../bridgeConsentText';
 import type { CloudClient } from '../cloudClient';
-import { type S3Store, cloudSite, writeS3 } from '../cloudStore';
+import { type S3Store, cloudHost, cloudSite, writeS3 } from '../cloudStore';
 import { CloudRoadError } from '../cloudRoad';
 import { type CloudServices, PLACE_CHANGED } from '../cloudUse';
 import { maskEntriesFor } from '../maskEntries';
@@ -24,7 +24,7 @@ const CLIENT: CloudClient = {
   parse(query) {
     const [, verb, scope] = /^(LIST|GET)(?: ([^/]+))?/.exec(query) ?? [];
     return verb
-      ? { gives: verb === 'GET' ? 'content' : 'names', scope, run: async ({ ask }) => ({ exitCode: 0, stdout: (await ask('host', { method: 'GET', path: '/' } as never)).body.toString(), stderr: '' }) }
+      ? { gives: verb === 'GET' ? 'content' : 'names', scope, run: async ({ ask, store }) => ({ exitCode: 0, stdout: (await ask(query.endsWith('/elsewhere') ? 'elsewhere.example.com' : cloudHost(store), { method: 'GET', path: '/' } as never)).body.toString(), stderr: '' }) }
       : { refusal: 'Write LIST or GET.' };
   },
 };
@@ -81,6 +81,30 @@ test('a call reaches the provider only inside the bucket of its entry, and the w
   Object.assign(world, { connection: writeS3({ ...S3, scope: '*' }), details: beside({ ...S3, scope: '*' }) });
   assert.equal((await run('LIST')).status, 200);
   assert.equal(world.asked, 2);
+});
+
+test('a client that asks another host than the one in the question sends nothing', async () => {
+  const { world, run } = worldOf();
+  await assert.rejects(run('GET demo-reports/elsewhere'), /another host/);
+  assert.equal(world.asked, 0);
+});
+
+test('a key that was left under the type of a database stays as closed as before', async () => {
+  const { collectPasswords } = loadWithVscode<typeof import('../hygieneScan')>('../hygieneScan', {});
+  const { bindableFieldReading } = loadWithVscode<typeof import('../envApply')>('../envApply', {});
+  const azure = `AccountName=demo;AccountKey=${KEY}`;
+  const left = [{ details: { dbType: 'postgres' }, connection: writeS3(S3) }, { details: { dbType: 'mssql', dbEngine: 'azureblob' }, connection: azure }] as const;
+  for (const { details, connection } of left) {
+    const { storage, run } = worldOf({ details, connection });
+    const entry = storage.getNode().details as never;
+    assert.match(textOf(await run('SELECT 1')), /holds the key of a cloud storage/);
+    assert.deepEqual([(await bindableFieldReading(storage as never, 'a1', entry, 'dbConnection')).kind, (await bindableFieldReading(storage as never, 'a1', entry, 'dbPassword')).kind], ['withheld', 'withheld']);
+    assert.deepEqual(await collectPasswords(storage as never), []);
+    const values = (await maskEntriesFor(storage as never, 'a1', 'e1')).map(({ value }) => value);
+    assert.ok(values.includes(connection === azure ? KEY : (S3.token as string)));
+  }
+  const own = worldOf({ details: { dbType: 'mssql' }, connection: azure }).storage;
+  assert.equal((await bindableFieldReading(own as never, 'a1', own.getNode().details as never, 'dbConnection')).kind, 'value', 'a text that a person keeps for a variable of their own');
 });
 
 test('an entry whose bound is lost is refused and never widened', async () => {

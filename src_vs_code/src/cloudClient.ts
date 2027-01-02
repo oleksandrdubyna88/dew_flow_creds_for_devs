@@ -4,7 +4,7 @@ import type { HttpAnswer, HttpRequest } from './dbHttp';
 
 /** What every client of a cloud storage is (issue #519, step 4). Pure: the sending is handed in. */
 
-/** Sends one signed request to the host it was signed for, over HTTPS, and answers what came. The one of production is in `cloudRoad.ts`. */
+/** Sends one signed request to the host it was signed for, over HTTPS, and answers what came. The one of production is in `cloudRoad.ts`, and `cloudUse.ts` lets it reach the host of the entry alone. */
 export type CloudAsk = (host: string, request: HttpRequest) => Promise<HttpAnswer>;
 
 export interface CloudCall<S extends CloudStore = CloudStore> {

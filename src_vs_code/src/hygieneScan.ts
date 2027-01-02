@@ -19,7 +19,7 @@ import {
 } from './hygiene';
 import type { StorageManager } from './storageManager';
 import type { TreeNode } from './types';
-import { cloudEngineOf } from './cloudStore';
+import { type CloudFields, cloudEngineOf, isLeftByCloud } from './cloudStore';
 import { parseDbConnectionString } from './dbConnString';
 
 /**
@@ -123,15 +123,16 @@ function present(
   return value === undefined || value.length === 0 ? [] : [{ entityName, accountEmail, field, value }];
 }
 
+/** The provider makes the keys of a cloud storage: there is no password in them to grade or to look up. */
+const databaseOnly = (fields: CloudFields, stored = ''): string | undefined => (cloudEngineOf(fields) !== undefined || isLeftByCloud(fields, stored) ? undefined : stored);
+
 async function entryFor(
   storage: ScanReads,
   accountId: string,
   accountEmail: string,
   { id: entityId, name: entityName, details }: TreeNode,
 ): Promise<PasswordEntry[]> {
-  // The provider makes the keys of a cloud storage: there is no password in them to grade or to look up.
-  const isCloud = cloudEngineOf(details ?? {}) !== undefined;
-  const connection = isCloud ? undefined : plainText(await storage.getDbConnection(accountId, entityId));
+  const connection = databaseOnly(details ?? {}, plainText(await storage.getDbConnection(accountId, entityId)));
   return [
     ...present(entityName, accountEmail, 'password', plainText(await storage.getPassword(accountId, entityId))),
     ...present(

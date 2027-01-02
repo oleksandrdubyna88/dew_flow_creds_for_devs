@@ -52,6 +52,17 @@ export function cloudEngineOf({ dbType, dbEngine }: CloudFields): CloudEngine | 
   return dbType === undefined ? CLOUD_ENGINES.find((engine) => engine === dbEngine) : undefined;
 }
 
+const AZURE_KEY = /AccountKey\s*=|SharedAccessSignature\s*=|[?&;]sig=/i;
+
+/**
+ * Whether a connection is that of a cloud storage while the type of its entry says a database: a save that ended between the secret and the rest, or an older
+ * version, can leave that. Azure's own text is that only in an entry that was for Azure once; people keep it under a database type too, for a variable of their own.
+ */
+export function isLeftByCloud(fields: CloudFields, stored: string): boolean {
+  const wasAzure = cloudEngineOf({ dbEngine: fields.dbEngine }) !== undefined && AZURE_KEY.test(stored);
+  return cloudEngineOf(fields) === undefined && (wasAzure || /^\s*s3:\/\//i.test(stored));
+}
+
 export const CLOUD_NAMES: Readonly<Record<CloudEngine, string>> = { s3: 'Amazon S3', azureblob: 'Azure Blob', azuretables: 'Azure Tables' };
 /** What one entry is bound to. */
 export const SCOPE_WORDS: Readonly<Record<CloudEngine, string>> = { s3: 'bucket', azureblob: 'container', azuretables: 'table' };

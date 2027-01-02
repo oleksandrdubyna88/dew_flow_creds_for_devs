@@ -4,7 +4,7 @@ import { storedConnectionOf } from './bridgedDbQuery';
 import { errorBody, statusForErrorCode } from './brokerProtocol';
 import type { CloudAsk, CloudClient, CloudCommand, CloudEnd } from './cloudClient';
 import { CloudRoadError } from './cloudRoad';
-import { ALL, CLOUD_NAMES, type CloudEngine, type CloudRead, type CloudStore, SCOPE_WORDS, cloudEngineOf, cloudSite, isSameScope, isScopeName, readCloudStore } from './cloudStore';
+import { ALL, CLOUD_NAMES, type CloudEngine, type CloudRead, type CloudStore, SCOPE_WORDS, cloudEngineOf, cloudHost, cloudSite, isSameScope, isScopeName, readCloudStore } from './cloudStore';
 import type { CloudRefusal } from './cloudWords';
 import { DbLinkError } from './dbLink';
 import { inOneSlot } from './dbRoadCall';
@@ -98,6 +98,15 @@ function outOfScope({ engine, scope }: CloudStore, command: CloudCommand): strin
   return isInside ? undefined : `This entry is only for the ${SCOPE_WORDS[engine]} "${scope}".`;
 }
 
+/** The host stands in the question, so a client that asks another one has a fault: nothing is sent. */
+const onlyTo = (own: string, ask: CloudAsk): CloudAsk => (host, request) => (host === own ? ask(host, request) : Promise.reject(new Error('A cloud storage client asked another host than that of its entry.')));
+
+/** A command held to its entry: to the one bucket, and to the one host. The check of CI against real servers asks through this too. */
+export function boundCommand(store: CloudStore, command: CloudCommand): CloudRefusal | { send(ask: CloudAsk): Promise<CloudEnd> } {
+  const refusal = outOfScope(store, command);
+  return refusal === undefined ? { send: (ask) => command.run({ store, ask: onlyTo(cloudHost(store), ask), now: () => new Date() }) } : { refusal };
+}
+
 /** `undefined` for an error of our own and for a call whose client or window has gone: the broker writes those down itself. */
 function sentenceOf(error: unknown): string | undefined {
   if (error instanceof CloudRoadError) {
@@ -120,11 +129,11 @@ async function ended(work: Promise<CloudEnd>): Promise<CloudEnd & { readonly tim
   }
 }
 
-async function run(deps: CloudUseDeps, ctx: UseActionContext, store: CloudStore, command: CloudCommand): Promise<UseActionResult> {
+async function run(deps: CloudUseDeps, ctx: UseActionContext, send: (ask: CloudAsk) => Promise<CloudEnd>): Promise<UseActionResult> {
   const started = Date.now();
   const { signal } = launchGuards(deps.signal, ctx);
   const ask = (deps.cloud ?? NOT_WIRED).ask(signal);
-  const end = await ended(command.run({ store, ask, now: () => new Date() }));
+  const end = await ended(send(ask));
   return { status: 200, body: { ...end, stdoutTruncated: false, stderrTruncated: false, durationMs: Date.now() - started } };
 }
 
@@ -156,6 +165,6 @@ function withStore(deps: CloudUseDeps, ctx: UseActionContext, read: CloudRead, c
   if (!read.ok) {
     return brokenEntry(deps, ctx, read.sentence);
   }
-  const refusal = outOfScope(read.store, command);
-  return refusal === undefined ? inOneSlot(deps, () => run(deps, ctx, read.store, command)) : refusedScope(deps, ctx, read.store, refusal);
+  const bound = boundCommand(read.store, command);
+  return 'refusal' in bound ? refusedScope(deps, ctx, read.store, bound.refusal) : inOneSlot(deps, () => run(deps, ctx, bound.send));
 }
