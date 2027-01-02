@@ -1288,7 +1288,7 @@ To run one saved command on the server, see *Save and run terminal commands*.
 - **A port forward does not work.**
   - Why: The port on your computer is in use, the row is switched off, or the entry was not connected with **Connect SSH**. Versions up to 1.37.0 also left out a row that they could not read, without a message.
   - What to do: Open **Edit** and look at the row: it must be there, have its tick, and read `port:host:hostport`, such as `5432:db.example.com:5432`. Then run **Connect SSH** again and read what ssh prints.
-- **The port forward "…" cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.**
+- **Port forward … cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.**
   - Why: The row is not a port forward: a part is missing, or the port is not a number from 1 to 65535.
   - What to do: Write `port:host:hostport`, such as `5432:db.example.com:5432`: the port on this side, and then the host and the port on the other side. To leave the row out, remove it.
 - **The server says "Permission denied (publickey)".**
@@ -3436,12 +3436,12 @@ A company can forbid its developers to take snapshots: see *Roles and projects i
 
 ### Messages
 
-- **nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.**
+- **nothing has been synced yet, so there is nothing to snapshot. Run "Sync Now (NAS)" first.**
   - Why: A snapshot is a copy of the synced vault file, and there is no such file.
   - What to do: Set a sync location, run **Sync Now (NAS)**, and then **Snapshot Vault Now**.
 - **No snapshot was taken. …**
-  - Why: No file was written. The message says the reason for each account.
-  - What to do: **No snapshot folder is set:** use **Set Backup Location…**. **Nothing has been synced yet:** set a sync location and run **Sync Now (NAS)** first. For any other reason, check that the folder can be reached and written to.
+  - Why: No file was written. The message says why: for each account, or for the whole command.
+  - What to do: **No snapshot folder is set:** use **Set Backup Location…**. **No sync location is set** or **nothing has been synced yet:** set one and run **Sync Now (NAS)**. **No account is signed in:** add an account. **Another snapshot is still being written:** wait a minute and run the command again. If the folder cannot be reached or written to, check the folder.
 - **Vault snapshot taken for …. Not for …: …**
   - Why: One account got its file, and another one did not. The message says why.
   - What to do: Do what it says for the account it names, and run **Snapshot Vault Now** again.

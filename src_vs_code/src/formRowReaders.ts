@@ -60,13 +60,10 @@ export function readForwardRows(data: Record<string, unknown>): PortForward[] {
     .filter((forward): forward is PortForward => forward !== undefined);
 }
 
-/** The text of the first row {@link readForwardRows} would drop, or nothing. A row nobody filled in is no text. */
-export function unreadableForward(data: Record<string, unknown>): string | undefined {
+/** The place (from 1) of the first row {@link readForwardRows} would drop, or 0. A row nobody filled in does not count. */
+export function unreadableForward(data: Record<string, unknown>): number {
   const rows = Array.isArray(data.portForwards) ? data.portForwards : [];
-  return rows
-    .filter((row) => forwardFromRow(row) === undefined)
-    .map((row) => stringOr(asRecord(row)?.rule, '').trim())
-    .find((rule) => rule !== '');
+  return rows.findIndex((row) => forwardFromRow(row) === undefined && stringOr(asRecord(row)?.rule, '').trim() !== '') + 1;
 }
 
 /** One posted row, validated by the same parser the command builders use. */

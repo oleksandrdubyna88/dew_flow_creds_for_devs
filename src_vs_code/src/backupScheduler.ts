@@ -11,6 +11,7 @@ import {
   backupRetainDays,
 } from './backupPaths';
 import { dueForSnapshot, isSnapshotOf, snapshotFileName, snapshotsToPrune } from './backupSchedule';
+import { SnapshotPass } from './snapshotSaid';
 import { StorageManager } from './storageManager';
 import { TransportFactory } from './transportFactory';
 import { StoredAccount } from './types';
@@ -37,24 +38,9 @@ interface Skipped {
 }
 
 const NOT_DUE: Skipped = { why: 'no snapshot is due', tell: false };
-const NOTHING_SYNCED = 'nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.';
+const NO_SYNC_LOCATION = 'no sync location is set, so there is no vault file to copy. Use "Set Sync Location…".';
+const NOTHING_SYNCED = 'nothing has been synced yet, so there is nothing to snapshot. Run "Sync Now (NAS)" first.';
 const ALREADY_RUNNING = 'Another snapshot is still being written. Try again in a minute.';
-
-/** The accounts that got a snapshot, and a line for each that did not. */
-export interface SnapshotPass {
-  readonly written: readonly string[];
-  readonly notFor: readonly string[];
-}
-
-/** What **Snapshot Vault Now** says. It used to say "taken" whatever had happened (#611). */
-export function snapshotSaid({ written, notFor }: SnapshotPass): { readonly done: boolean; readonly text: string } {
-  if (written.length === 0) {
-    return { done: false, text: `No snapshot was taken. ${notFor.join(' ') || 'No account is signed in.'}` };
-  }
-  return notFor.length === 0
-    ? { done: true, text: 'Vault snapshot taken.' }
-    : { done: false, text: `Vault snapshot taken for ${written.join(', ')}. Not for ${notFor.join(' ')}` };
-}
 
 /**
  * Dated, encrypted snapshots of each account's vault, on a timer, into a folder the
@@ -195,7 +181,7 @@ export class BackupScheduler implements vscode.Disposable {
 
     const transport = this.transports.forAccount(account);
     if (transport === undefined) {
-      return { why: NOTHING_SYNCED, tell: false };
+      return { why: NO_SYNC_LOCATION, tell: false };
     }
 
     const content = await transport.readVault(account);
@@ -228,7 +214,10 @@ export class BackupScheduler implements vscode.Disposable {
     await this.remember(account, { lastRunIso: new Date().toISOString(), lastHash: hash });
     this.warned.delete(account.accountId);
 
-    await this.prune(account, dir);
+    await this.prune(account, dir).catch((error: unknown) => {
+      // The new file is there: old ones that could not be removed must not turn it into "no snapshot".
+      this.warnOnce(account, `the snapshot was written, but old ones could not be removed: ${describeError(error)}`);
+    });
     return undefined;
   }
 
