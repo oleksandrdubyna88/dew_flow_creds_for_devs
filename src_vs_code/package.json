@@ -2,7 +2,7 @@
   "name": "creds-for-devs",
   "displayName": "CredsForDevs",
   "description": "Your coding agent can run the migration — and can never be handed the password. SSH hosts, keys, databases, VPNs, secrets and config files in VS Code, with optional end-to-end encrypted team sync.",
-  "version": "1.35.2",
+  "version": "1.37.0",
   "publisher": "remsoftdev",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -45,6 +45,9 @@
     "color": "#1F4E96",
     "theme": "dark"
   },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./dist/extension.js",
   "extensionKind": [
     "ui"
@@ -65,9 +68,12 @@
     "itest:bridge-note": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridge-note-itest.cjs",
     "itest:bridged-sqlcmd": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridged-sqlcmd-itest.cjs",
     "itest:bridged-db-road": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridged-db-road-itest.cjs",
+    "itest:bridged-mongo-windows": "npm run compile && node --import ./scripts/lower-priority.mjs scripts/bridged-mongo-windows-itest.cjs",
     "icon": "node scripts/generate-icon.mjs",
     "icons:mcp": "npm run compile && node scripts/generate-mcp-icons.mjs",
     "icons:brands": "npm run compile && node scripts/generate-brand-icons.mjs",
+    "help:md": "npm run compile && node scripts/write-help-md.cjs",
+    "help:shots": "npm run bundle && node scripts/help-shots/run.cjs",
     "bundle": "npm run compile && esbuild out/extension.js out/agentCli.js --bundle --platform=node --target=node18 --format=cjs --external:vscode --outdir=dist --sourcemap",
     "vscode:prepublish": "npm run bundle",
     "package": "vsce package",
@@ -88,16 +94,16 @@
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.93.0",
     "@vscode/test-electron": "^2.5.2",
-    "@vscode/vsce": "^4.1.0",
+    "@vscode/vsce": "^4.1.1",
     "c8": "^12.0.0",
     "esbuild": "^0.28.2",
-    "eslint": "^10.13.0",
+    "eslint": "^10.17.0",
     "typescript": "^5.4.0",
-    "typescript-eslint": "^8.72.1"
+    "typescript-eslint": "^8.77.0"
   },
   "overrides": {
-    "minimatch": "^11.0.10",
-    "glob": "^14.0.7"
+    "minimatch": "^11.0.31",
+    "glob": "^15.0.14"
   },
   "contributes": {
     "configuration": {
@@ -200,12 +206,18 @@
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "markdownDescription": "Accept databases that no public certificate authority vouches for, when an agent on a server queries them through a **Remote Bridge**. It covers all your database entries: a server with a self-signed certificate, with one of a private CA or with one for another name, and a PostgreSQL, MySQL or MariaDB with no TLS. Such databases usually run on the bridge's server or in its network. A certificate of a public CA for the right name is accepted without this setting.\n\nThe first certificate a database shows is remembered on this computer, for that entry, server and address. If the database shows another one later, or a self-signed one in place of a public one, the query is refused and you are asked whether to trust the new one. Only a certificate of a public CA for the right name takes the place of any other without a question.\n\n**The risk:** the first certificate is taken without a question. Somebody who controls the database's address at that moment, an agent on the server included, can show a certificate of their own and get the password. Without TLS nothing is remembered: somebody in the place of a PostgreSQL, MySQL or MariaDB never gets the password itself, but gets a login answer from which a weak password can be guessed.\n\nOther connections to databases (*Connect*, or a query that does not come through a Remote Bridge) do not use this setting. It has no effect while the new Remote Bridge flow is switched off, as it is in the released builds now. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
+          "markdownDescription": "Accept databases that no public certificate authority vouches for, when an agent on a server queries them through a **Remote Bridge**. It covers all your database entries: a server with a self-signed certificate, with one of a private CA or with one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse, Elasticsearch or Cassandra with no TLS (unless the entry itself asks for TLS, or a certificate of that database is remembered). Such databases usually run on the bridge's server or in its network. A certificate of a public CA for the right name is accepted without this setting.\n\nThe first certificate a database shows is remembered on this computer, for that entry, server and address. If the database shows another one later, or a self-signed one in place of a public one, the query is refused and you are asked whether to trust the new one. Only a certificate of a public CA for the right name takes the place of any other without a question.\n\n**The risk:** except for Redis, ClickHouse, Elasticsearch and Cassandra, the first certificate is taken without a question. Somebody who controls the database's address at that moment, an agent on the server included, can show a certificate of their own and get the password. Without TLS nothing is remembered: somebody in the place of a PostgreSQL, MySQL, MariaDB or MongoDB never gets the password itself, but gets a login answer from which a weak password can be guessed, and can pass that login on to the real database and work there as the user of the entry. An entry whose user may do only what is needed limits both. **Redis, ClickHouse, Elasticsearch and Cassandra are different:** they are sent the password itself. So the first query of one with no TLS, or with a certificate that no public authority vouches for, is refused and you are asked. The databases you allowed without TLS are listed in the CredsForDevs *Settings*, where you can take that back.\n\nOther connections to databases (*Connect*, or a query that does not come through a Remote Bridge) do not use this setting. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
         },
         "credSshManager.readCliHelp": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "When you paste a whole command into a terminal entry, read what each flag means by running `<tool> --help` and filling the empty notes.\n\nIt runs the tool **you just typed**, with no shell and no arguments of ours, and only when every word of the command is a plain tool name — anything containing a shell metacharacter is never run. Empty notes only: what you wrote is never overwritten.\n\nTurn it off if you would rather nothing was executed while you edit an entry; the command is still split into rows, and you write the notes yourself."
+        },
+        "credSshManager.restoreTerminals": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "After a reload or a restart of VS Code, open the terminals of your entries again.\n\nA Terminal entry whose line only attaches to tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) comes back by itself, once CredsForDevs has started in that window and the vaults are open. Its line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too. Every other entry that was open is only offered, in one notice: another command whose tab VS Code brought back, an entry set to *Runs over SSH*, dependencies that need a question. An entry whose line changed or is not approved is only named there. *Always Run These* in the notice, or the box in the entry's form, lets an entry start by itself whatever its command does, unless it runs over SSH or a dependency needs a question.\n\nTurned off, nothing is remembered and the saved list is cleared. **Machine-wide:** set in User settings only — a repository's workspace or folder settings are ignored."
         },
         "credSshManager.accountBackupIntervals": {
           "type": "object",
@@ -829,6 +841,21 @@
         "category": "CredsForDevs"
       },
       {
+        "command": "credSshManager.agentKeyAskAgain",
+        "title": "Ask for Every Use Again",
+        "category": "CredsForDevs"
+      },
+      {
+        "command": "credSshManager.agentKeyResume",
+        "title": "Resume Prompts",
+        "category": "CredsForDevs"
+      },
+      {
+        "command": "credSshManager.agentKeyUnload",
+        "title": "Unload from This Agent",
+        "category": "CredsForDevs"
+      },
+      {
         "command": "credSshManager.copyGitSigningConfig",
         "title": "Copy Git Signing Config",
         "category": "CredsForDevs"
@@ -1346,6 +1373,18 @@
           "when": "false"
         },
         {
+          "command": "credSshManager.agentKeyAskAgain",
+          "when": "false"
+        },
+        {
+          "command": "credSshManager.agentKeyResume",
+          "when": "false"
+        },
+        {
+          "command": "credSshManager.agentKeyUnload",
+          "when": "false"
+        },
+        {
           "command": "credSshManager.restoreRevision",
           "when": "false"
         },
@@ -1466,32 +1505,32 @@
         },
         {
           "command": "credSshManager.addFolder",
-          "when": "view == credSshManagerView && viewItem =~ /^(account|folder(:runall)?)$/",
+          "when": "view == credSshManagerView && viewItem =~ /^(account(-corp(Dev|Admin|Officer)?)?|folder(:runall)?)$/",
           "group": "1_create@1"
         },
         {
           "command": "credSshManager.addEntity",
-          "when": "view == credSshManagerView && viewItem =~ /^(account|folder(:runall)?)$/",
+          "when": "view == credSshManagerView && viewItem =~ /^(account(-corp(Dev|Admin|Officer)?)?|folder(:runall)?)$/",
           "group": "1_create@2"
         },
         {
           "command": "credSshManager.setAccountNasPath",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@1"
         },
         {
           "command": "credSshManager.setBackupLocation",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@2"
         },
         {
           "command": "credSshManager.setBackupSchedule",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@3"
         },
         {
           "command": "credSshManager.setSyncPin",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@4"
         },
         {
@@ -1501,47 +1540,47 @@
         },
         {
           "command": "credSshManager.addSecurityKey",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@1"
         },
         {
           "command": "credSshManager.removeSecurityKey",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@2"
         },
         {
           "command": "credSshManager.unlockWithSecurityKey",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@3"
         },
         {
           "command": "credSshManager.lockVaults",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@4"
         },
         {
           "command": "credSshManager.setAutoLock",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@5"
         },
         {
           "command": "credSshManager.setupRecoveryCode",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@6"
         },
         {
           "command": "credSshManager.unlockWithRecoveryCode",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@7"
         },
         {
           "command": "credSshManager.removeRecoveryCode",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "2_keys@8"
         },
         {
           "command": "credSshManager.removeAccount",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@5"
         },
         {
@@ -1653,6 +1692,21 @@
           "command": "credSshManager.resumeAgentPrompts",
           "when": "view == credSshManagerView && viewItem =~ /:promptspaused/",
           "group": "2_actions@13"
+        },
+        {
+          "command": "credSshManager.agentKeyAskAgain",
+          "when": "view == credSshManagerView && viewItem =~ /^sshAgentKey:here/",
+          "group": "1_agent@1"
+        },
+        {
+          "command": "credSshManager.agentKeyResume",
+          "when": "view == credSshManagerView && viewItem =~ /^sshAgentKey:here:paused$/",
+          "group": "1_agent@2"
+        },
+        {
+          "command": "credSshManager.agentKeyUnload",
+          "when": "view == credSshManagerView && viewItem =~ /^sshAgentKey:here/",
+          "group": "1_agent@3"
         },
         {
           "command": "credSshManager.copyGitSigningConfig",
@@ -1831,7 +1885,7 @@
         },
         {
           "command": "credSshManager.showShareFingerprint",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "9_account@5"
         },
         {
@@ -1851,12 +1905,12 @@
         },
         {
           "command": "credSshManager.importExternal",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@6"
         },
         {
           "command": "credSshManager.importFrom",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "3_manage@7"
         },
         {
@@ -1891,7 +1945,7 @@
         },
         {
           "command": "credSshManager.resetGoogleOAuth",
-          "when": "view == credSshManagerView && viewItem == account",
+          "when": "view == credSshManagerView && viewItem =~ /^account(-corp(Dev|Admin|Officer)?)?$/",
           "group": "9_account@6"
         },
         {
@@ -2017,5 +2071,8 @@
       ]
     }
   },
-  "qna": "https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues"
+  "qna": "https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues",
+  "dependencies": {
+    "bson": "6.10.4"
+  }
 }

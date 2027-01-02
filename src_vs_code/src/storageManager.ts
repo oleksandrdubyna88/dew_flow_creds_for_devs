@@ -23,7 +23,7 @@ import { stampKind } from './entityKind';
 import { TRASH_FOLDER_NAME, findTrash, restoreTarget } from './trash';
 import { ExportOpen, exportSecretsFor } from './exportSecrets';
 import { PaymentFields, serializePaymentFields } from './paymentFields';
-import { forgetTombstone, sweepOrphanSecrets } from './orphanSweep';
+import { sweepOrphanSecrets, withoutTombstone } from './orphanSweep';
 import { LeasedQueue, leasedWrites, sweepWithRetry } from './leasedWrites';
 import { EntityCreate, createEntityWithSecrets } from './entityWrite';
 import { CleanupPort, clearSecretsPending, isEmptyPending, markSecretsPending, parsePendingCleanup, finishBeforeReuse, removeWithIntent, resumePending } from './pendingCleanup';
@@ -36,17 +36,17 @@ import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys
 import { BackupBundle, EntityMetadata, StoredAccount, TreeNode, isStoredAccount, isTreeNode, withOwnId } from './types';
 import { EntityFields, serializeFields } from './entityFields';
 import { SecondValues, serializeSecondValues } from './secondValues';
+import { ACCOUNTS_KEY, DEVICE_ID_KEY, DEVICE_SEQ_KEY } from './sharedStateKeys';
+import { foldTree } from './treeFold';
+import { AccountTree, StateStore, TreeChange, changeIn, changeTreeIn } from './stateStore';
 import { horizonKey, lastPushKey, nodesKey, siblingOrder, tombstonesKey } from './stateKeys';
 
-const ACCOUNTS_KEY = 'credSshManager.accounts';
 /** Account ids that already received their one-time default folder set. */
 const SEEDED_KEY = 'credSshManager.defaultsSeeded';
 
 /** SecretStorage slot of the device key that seals the local metadata cache (audit B8). */
-const METADATA_KEY_SLOT = 'credSshManager.metadataKey';
+export const METADATA_KEY_SLOT = 'credSshManager.metadataKey';
 
-const DEVICE_ID_KEY = 'credSshManager.deviceId';
-const DEVICE_SEQ_KEY = 'credSshManager.deviceSeq';
 
 /** Work started and not yet finished — LOCAL, never synced. See `pendingCleanup.ts`. */
 const PENDING_KEY = 'credSshManager.pendingCleanup';
@@ -71,9 +71,14 @@ interface NodeCacheEntry {
   byId: Map<string, TreeNode>;
 }
 
+const nodesIn = (plain: unknown): TreeNode[] => (Array.isArray(plain) ? plain.filter(isTreeNode).map(withOwnId) : []);
+
+const horizonIn = (raw: unknown): VersionVector =>
+  Object.fromEntries(Object.entries((raw ?? {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number'));
+
 /**
  * Multi-tenant two-tier storage:
- *  - `globalState`  → account profiles + one flat node list per account
+ *  - `globalState`  → account profiles + one flat node list per account; in a window it is the shared state in files (`sharedState.ts`)
  *  - `SecretStorage` → `${accountId}_${entityId}` -> password
  *                      (passwords are never written to globalState)
  *
@@ -119,12 +124,12 @@ export class StorageManager implements vscode.Disposable {
   private readonly secretsListener: vscode.Disposable;
 
   constructor(
-    private readonly globalState: vscode.Memento,
+    private readonly globalState: StateStore,
     private readonly secrets: vscode.SecretStorage,
-    /** Where the cross-window lock lives. Absent in tests and without one this is a `SerialQueue`. */
-    lockDir?: string,
+    /** The cross-window lease the shared state writes under, or where its lock lives. Absent in tests: a `SerialQueue`. */
+    lease?: LeasedQueue | string,
   ) {
-    this.writes = leasedWrites(lockDir);
+    this.writes = lease instanceof LeasedQueue ? lease : leasedWrites(lease);
     this.heldRotations = quarantineStore(secrets, globalState, this.writes);
     // A password written by another window of this profile lands in the keychain without passing through this instance; the change event is the only way to learn of it.
     this.secretsListener = secrets.onDidChange(exceptLockShare((event) => {
@@ -280,7 +285,7 @@ export class StorageManager implements vscode.Disposable {
     const next = exists
       ? accounts.map((a) => (a.accountId === account.accountId ? account : a))
       : [...accounts, account];
-    await this.globalState.update(ACCOUNTS_KEY, next);
+    await this.globalState.update(ACCOUNTS_KEY, next); // in the lease: nothing came between
   }
 
   private seededAccountIds(): string[] {
@@ -301,15 +306,16 @@ export class StorageManager implements vscode.Disposable {
    * folders were created.
    */
   async seedDefaultFolders(accountId: string, remote: RemoteState): Promise<boolean> {
-    if (
-      !shouldSeedDefaults(this.getNodes(accountId).length, this.hasSeededDefaults(accountId), remote)
-    ) {
+    // Judged and claimed in one turn of the lease: two sign-in flows that both got past the guard, in one window or in two,
+    // would each write a full set.
+    const claimed = await this.writes.run(async () => {
+      const due = shouldSeedDefaults(this.getNodes(accountId).length, this.hasSeededDefaults(accountId), remote);
+      await (due ? this.globalState.update(SEEDED_KEY, [...this.seededAccountIds(), accountId]) : undefined);
+      return due;
+    });
+    if (!claimed) {
       return false;
     }
-    // Claim the flag BEFORE the first await. addNode yields, and two sign-in flows that
-    // both got past the guard would each write a full set — the same duplication by a
-    // different route.
-    await this.globalState.update(SEEDED_KEY, [...this.seededAccountIds(), accountId]);
     for (const node of buildDefaultFolders(() => StorageManager.newId())) {
       await this.addNode(accountId, node);
     }
@@ -358,23 +364,21 @@ export class StorageManager implements vscode.Disposable {
     this.touch(accountId, WHOLE_PROFILE); // a removal a killed window left half-done ends here too, and the agent hears it (#257)
   }
 
-  /** Delete one key and mark the profile changed — the three lines every `deleteX` was. */
-  private async dropSecret(key: string, accountId: string, scope?: ProfileScope): Promise<void> {
-    await this.secrets.delete(key);
-    this.touch(accountId, scope);
+  /** Delete one key and mark the profile changed. */
+  private dropSecret(key: string, accountId: string, scope?: ProfileScope): Promise<void> {
+    return this.putSecret(key, accountId, undefined, scope);
   }
 
   /**
    * Store a value, or DELETE when there is none — the shape six secret kinds share. `setPassword` is
    * the one that does NOT (nothing means KEEP); its own comment and `writeOrderPaths.test.ts` say so.
+   * Under the lease, told before it ends: a sync replaces the account only when none of this came between (`syncSettle.ts`).
    */
   private async putSecret(key: string, accountId: string, value: string | undefined, scope?: ProfileScope): Promise<void> {
-    if (value === undefined || value.length === 0) {
-      await this.secrets.delete(key);
-    } else {
-      await this.secrets.store(key, value);
-    }
-    this.touch(accountId, scope);
+    await this.writes.run(async () => {
+      await (value === undefined || value.length === 0 ? this.secrets.delete(key) : this.secrets.store(key, value));
+      this.touch(accountId, scope);
+    });
   }
 
   /** Every keychain key this entity owns (its held rotation too), gone — safe for a failed CREATE: the id is new. */
@@ -397,7 +401,7 @@ export class StorageManager implements vscode.Disposable {
       return cached;
     }
     const plain = this.openNodesSlot(accountId, raw);
-    const nodes = Object.freeze(Array.isArray(plain) ? plain.filter(isTreeNode).map(withOwnId) : []);
+    const nodes = Object.freeze(nodesIn(plain));
     const entry: NodeCacheEntry = {
       raw,
       nodes,
@@ -459,25 +463,30 @@ export class StorageManager implements vscode.Disposable {
   }
 
   /** Persistent per-install device id (created once). */
-  private deviceId(): string {
-    let id = this.globalState.get<string>(DEVICE_ID_KEY);
-    if (id === undefined || id.length === 0) {
-      id = crypto.randomUUID();
-      void this.globalState.update(DEVICE_ID_KEY, id);
-    }
-    return id;
+  private async deviceId(): Promise<string> {
+    await changeIn<string>(this.globalState, DEVICE_ID_KEY, (id) => (id === undefined || id.length === 0 ? crypto.randomUUID() : id));
+    return this.globalState.get<string>(DEVICE_ID_KEY) ?? '';
   }
 
-  /** Monotonic per-device sequence — the next write's version component. */
-  private nextSeq(): number {
-    const seq = (this.globalState.get<number>(DEVICE_SEQ_KEY) ?? 0) + 1;
-    void this.globalState.update(DEVICE_SEQ_KEY, seq);
-    return seq;
+  /**
+   * One change of an account's tree, its deletion records and its horizon: read, changed and written in one turn of the lease, in ONE
+   * write, so a killed window cannot leave a deletion without its tombstone. Every version it gives out is a new number of this
+   * device: the number is stored before the tree that carries it, and is above what the horizon, and `seen`, already saw (#582).
+   */
+  private changeTree(accountId: string, of: (now: AccountTree, next: (v: VersionVector | undefined) => VersionVector) => Partial<AccountTree>, seen: VersionVector = {}): Promise<void> {
+    return this.writes.run(async () => {
+      const now: AccountTree = { nodes: this.getNodes(accountId), tombstones: this.getTombstones(accountId), horizon: this.getHorizon(accountId) };
+      const device = await this.deviceId();
+      let seq = Math.max(this.globalState.get<number>(DEVICE_SEQ_KEY) ?? 0, mergeVectors(now.horizon, seen)[device] ?? 0);
+      const changed = of(now, (v) => bumpVector(v ?? {}, device, (seq += 1)));
+      await changeIn<number>(this.globalState, DEVICE_SEQ_KEY, () => seq);
+      await this.saveTree(accountId, { ...changed, horizon: mergeVectors(mergeVectors(now.horizon, seen), { [device]: seq }) });
+    });
   }
 
   /** Stamp a node with a fresh version-vector component + updatedAt. */
-  private stampVector(node: TreeNode): TreeNode {
-    const v = bumpVector(node.v ?? {}, this.deviceId(), this.nextSeq());
+  private stampVector(node: TreeNode, next: (v: VersionVector | undefined) => VersionVector): TreeNode {
+    const v = next(node.v);
     // The kind is stamped HERE, with the version, because this is the one line every local
     // write already passes through (audit A4) — a per-call-site stamp is a stamp the next
     // call site forgets. `stampKind` also keeps the legacy flags in step for older machines
@@ -491,19 +500,16 @@ export class StorageManager implements vscode.Disposable {
     // so "when was this made" survives every later edit. A node arriving with one
     // already set (an import, an accepted share) keeps the origin date it came with.
     const created = { ...node, createdAt: node.createdAt ?? Date.now() };
-    await this.saveNodes(accountId, [...this.getNodes(accountId), this.stampVector(created)]);
-    await forgetTombstone(this, accountId, created.id);
-    await this.bumpHorizonToSeq(accountId);
+    await this.changeTree(accountId, ({ nodes, tombstones }, next) => ({ nodes: [...nodes, this.stampVector(created, next)], tombstones: withoutTombstone(tombstones, created.id) }));
   }
 
   /** REPLACES the node — for a caller that genuinely has the whole new one, which since 2026-09-06
    *  is `shareInbox.ts` alone: an accepted share is the record now. Everyone else wants
    *  `updateNodeFields`, because a whole node read earlier erases whatever landed in between. */
   async updateNode(accountId: string, updated: TreeNode): Promise<void> {
-    await this.writes.run(async () => {
-      const stamped = this.stampVector(updated);
-      await this.saveNodes(accountId, this.getNodes(accountId).map((n) => (n.id === stamped.id ? stamped : n)));
-      await this.bumpHorizonToSeq(accountId);
+    await this.changeTree(accountId, ({ nodes }, next) => {
+      const stamped = this.stampVector(updated, next);
+      return { nodes: nodes.map((n) => (n.id === stamped.id ? stamped : n)) };
     });
   }
 
@@ -530,13 +536,9 @@ export class StorageManager implements vscode.Disposable {
     // Behind the lease, so the read and the write cannot be split by ANOTHER WINDOW either. Safe to
     // nest since `leasedQueue.ts` learned it is already held — without that this deadlocks, because
     // `createEntityWithSecrets` runs in here too.
-    await this.writes.run(async () => {
-      await this.saveNodes(
-        accountId,
-        this.getNodes(accountId).map((n) => (n.id === id ? this.stampVector({ ...n, ...(typeof patch === 'function' ? patch(n) : patch) }) : n)),
-      );
-      await this.bumpHorizonToSeq(accountId);
-    });
+    await this.changeTree(accountId, ({ nodes }, next) => ({
+      nodes: nodes.map((n) => (n.id === id ? this.stampVector({ ...n, ...(typeof patch === 'function' ? patch(n) : patch) }, next) : n)),
+    }));
   }
 
   /**
@@ -610,10 +612,20 @@ export class StorageManager implements vscode.Disposable {
     await this.updateNodeFields(accountId, trash.id, { trashRetentionDays: days });
   }
 
-  private async bumpHorizonToSeq(accountId: string): Promise<void> {
-    const seq = this.globalState.get<number>(DEVICE_SEQ_KEY) ?? 0;
-    const horizon = mergeVectors(this.getHorizon(accountId), { [this.deviceId()]: seq });
-    await this.setHorizon(accountId, horizon);
+  /** What a window of an older version left of this account in `globalState`, taken over (`treeFold.ts`, `sharedStateCopy.ts`). */
+  async foldOlderTree(accountId: string, old: Readonly<Record<string, unknown>>): Promise<void> {
+    const nodes = nodesIn(this.openNodesSlot(accountId, old[nodesKey(accountId)]));
+    if (this.metadataFault !== undefined) {
+      throw new Error(this.metadataFault); // not "empty": it is folded in when it can be read
+    }
+    const tree = { nodes, tombstones: parseTombstones(old[tombstonesKey(accountId)]), horizon: horizonIn(old[horizonKey(accountId)]) };
+    const device = await this.deviceId();
+    await this.changeTree(accountId, (now, next) => foldTree(now, tree, device, next), tree.horizon);
+  }
+
+  /** An account an older window removed: unlisted, its tree kept. */
+  unlist(accountId: string): Promise<void> {
+    return this.writes.run(() => this.unlistAccount(accountId));
   }
 
   /** True when `nodeId` is `ancestorId` itself or sits anywhere below it. */
@@ -628,32 +640,21 @@ export class StorageManager implements vscode.Disposable {
    * affected entity's secret. Returns the names of removed nodes.
    */
   async deleteNodeRecursive(accountId: string, id: string): Promise<string[]> {
-    const nodes = this.getNodes(accountId);
-    const removed = subtreeOf(nodes, id);
-    const toDelete = new Set(removed.map((n) => n.id));
     // THE ORDER IS THE GUARANTEE: tombstone, then node, then secrets — the tombstone is both the
     // sync record and the only durable list of ids that had secrets. See `orphanSweep.ts`.
-    await this.tombstone(accountId, removed);
-    await this.saveNodes(
-      accountId,
-      nodes.filter((n) => !toDelete.has(n.id)),
-    );
+    let removed: readonly TreeNode[] = [];
+    await this.changeTree(accountId, ({ nodes, tombstones }, next) => {
+      removed = subtreeOf(nodes, id);
+      const toDelete = new Set(removed.map((n) => n.id));
+      const deletedAt = Date.now(); // a VERSIONED event, so the deletion wins over the node it removes
+      const added = Object.fromEntries(removed.map((n) => [n.id, { deletedAt, v: next(n.v) }]));
+      return { nodes: nodes.filter((n) => !toDelete.has(n.id)), tombstones: { ...tombstones, ...added } };
+    });
+    // One turn of the lease per entry: a big folder is a thousand keychain calls, and an entry that came back meanwhile keeps its values.
     for (const n of removed.filter((one) => one.type === 'entity')) {
-      await this.forgetEntitySecrets(accountId, n.id);
+      await this.writes.run(() => this.forgetEntitySecrets(accountId, n.id, () => this.getNode(accountId, n.id) !== undefined));
     }
-    await this.bumpHorizonToSeq(accountId);
     return removed.map((n) => n.name);
-  }
-
-  /** Record these nodes as deleted — a VERSIONED event, so the deletion wins over the node it removes. */
-  private async tombstone(accountId: string, nodes: readonly TreeNode[]): Promise<void> {
-    const now = Date.now();
-    const deviceId = this.deviceId();
-    const tombstones = { ...this.getTombstones(accountId) };
-    for (const node of nodes) {
-      tombstones[node.id] = { deletedAt: now, v: bumpVector(node.v ?? {}, deviceId, this.nextSeq()) };
-    }
-    await this.setTombstones(accountId, tombstones);
   }
 
   /** Keychain keys a half-finished deletion left behind — reasoning in `orphanSweep.ts`. */
@@ -672,33 +673,8 @@ export class StorageManager implements vscode.Disposable {
     return parseTombstones(this.globalState.get<unknown>(tombstonesKey(accountId), {}));
   }
 
-  async setTombstones(
-    accountId: string,
-    tombstones: Record<string, Tombstone | number>,
-  ): Promise<void> {
-    const normalized: Record<string, Tombstone> = {};
-    for (const [id, value] of Object.entries(tombstones)) {
-      normalized[id] = normalizeTombstone(value);
-    }
-    await this.globalState.update(tombstonesKey(accountId), normalized);
-    this.touch(accountId);
-  }
-
   getHorizon(accountId: string): VersionVector {
-    const raw = this.globalState.get<unknown>(horizonKey(accountId), {});
-    if (typeof raw !== 'object' || raw === null) {
-      return {};
-    }
-    return Object.fromEntries(
-      Object.entries(raw as Record<string, unknown>).filter(
-        (e): e is [string, number] => typeof e[1] === 'number',
-      ),
-    );
-  }
-
-  async setHorizon(accountId: string, horizon: VersionVector): Promise<void> {
-    await this.globalState.update(horizonKey(accountId), horizon);
-    this.touch(accountId);
+    return horizonIn(this.globalState.get<unknown>(horizonKey(accountId)));
   }
 
   // ---------- secrets (SecretStorage, tenant-scoped) ----------
@@ -727,7 +703,7 @@ export class StorageManager implements vscode.Disposable {
 
   /** Mint one if this account has none yet, and return whichever it now has. */
   ensureSigningKeypair(accountId: string): Promise<SigningKeypair> {
-    return ensureSigningKeypair(this.secrets, accountId);
+    return this.writes.run(() => ensureSigningKeypair(this.secrets, accountId));
   }
 
   // ---------- SSH private keys (SecretStorage, tenant-scoped) ----------
@@ -801,7 +777,7 @@ export class StorageManager implements vscode.Disposable {
   }
 
   setOrgEscrowShare(accountId: string, wrap: EscrowShareWrap): Promise<void> {
-    return writeOrgEscrowShare(this.secrets, accountId, wrap);
+    return this.writes.run(() => writeOrgEscrowShare(this.secrets, accountId, wrap));
   }
 
   // ---------- notes (SecretStorage, tenant-scoped) ----------
@@ -892,11 +868,11 @@ export class StorageManager implements vscode.Disposable {
   }
 
   setTotp(accountId: string, entityId: string, uri: StoredSecret): Promise<void> {
-    return Promise.resolve(this.secrets.store(totpSecretKey(accountId, entityId), carried(uri)));
+    return this.putSecret(totpSecretKey(accountId, entityId), accountId, carried(uri));
   }
 
   deleteTotp(accountId: string, entityId: string): Promise<void> {
-    return Promise.resolve(this.secrets.delete(totpSecretKey(accountId, entityId)));
+    return this.dropSecret(totpSecretKey(accountId, entityId), accountId);
   }
 
   // ---------- backup ----------
@@ -952,7 +928,7 @@ export class StorageManager implements vscode.Disposable {
     const bundle = await rememberedQuarantine(this.globalState, accountId, incoming, () => StorageManager.newId());
     const maps = secretMapsOf(bundle);
     // Rule A applied to a restore (`orphanSweep.ts`); this path had it backwards in BOTH halves.
-    // Vanished ids come from the OLD tree, which after `saveNodes` is no longer there to iterate.
+    // Vanished ids come from the OLD tree, which after `saveTree` is no longer there to iterate.
     const before = this.getNodes(accountId).filter((n) => n.type === 'entity').map((n) => n.id);
     const keySlot = (entityId: string): void => this.touch(accountId, { entityId }); // each private-key slot, the moment it is written (#257)
     await storeSecretMaps(this.secrets, accountId, maps, keySlot);
@@ -964,17 +940,13 @@ export class StorageManager implements vscode.Disposable {
     const vanishing = before.filter((id) => !kept.has(id));
     const port = this.cleanupPort();
     await port.write(markSecretsPending(clearSecretsPending(port.read(), accountId), accountId, vanishing));
-    await this.saveNodes(accountId, bundle.nodes.map((n) => ({ ...n, children: undefined })));
+    // Stored notes are authoritative; a legacy plaintext copy is dropped.
+    const nodes = bundle.nodes.map((n) => ({ ...n, children: undefined, details: n.details?.notes === undefined ? n.details : { ...n.details, notes: undefined } }));
+    await this.saveTree(accountId, { nodes, tombstones: bundle.tombstones ?? {}, horizon: bundle.horizon ?? {} });
     await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
     await dropVanishedHistory(this.secrets, accountId, vanishing);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it
     await port.write(clearSecretsPending(port.read(), accountId));
-
-    // Stored notes are authoritative; drop any legacy plaintext copy.
-    const unnoted = this.getNodes(accountId).map((n) => (n.details?.notes !== undefined ? { ...n, details: { ...n.details, notes: undefined } } : n));
-    await this.saveNodes(accountId, unnoted);
-    await this.setTombstones(accountId, bundle.tombstones ?? {});
-    await this.setHorizon(accountId, bundle.horizon ?? {});
   }
 
   // ---------- helpers ----------
@@ -983,14 +955,18 @@ export class StorageManager implements vscode.Disposable {
     return crypto.randomUUID();
   }
 
-  private async saveNodes(accountId: string, nodes: readonly TreeNode[]): Promise<void> {
-    // Sealed when the device key is loaded (init ran — always, in the real extension). The
-    // plaintext branch keeps pure unit tests honest without making them mint keychains.
-    const value =
-      this.metadataKey === undefined
-        ? nodes
-        : sealMetadata(nodes, this.metadataKey, nodesKey(accountId));
-    await this.globalState.update(nodesKey(accountId), value);
+  /** The parts that changed, in one write; a part that is not named stays as it is. */
+  private async saveTree(accountId: string, { nodes, tombstones, horizon }: TreeChange): Promise<void> {
+    await changeTreeIn(this.globalState, accountId, {
+      tombstones: tombstones && Object.fromEntries(Object.entries(tombstones).map(([id, value]) => [id, normalizeTombstone(value)])),
+      nodes: nodes && this.sealed(accountId, nodes),
+      horizon,
+    });
     this.touch(accountId);
+  }
+
+  /** Sealed when the device key is loaded (init ran: always, in the real extension). The plain branch spares unit tests a keychain. */
+  private sealed(accountId: string, nodes: readonly TreeNode[]): unknown {
+    return this.metadataKey === undefined ? nodes : sealMetadata(nodes, this.metadataKey, nodesKey(accountId));
   }
 }

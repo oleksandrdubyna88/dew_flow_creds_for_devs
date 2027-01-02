@@ -38,7 +38,7 @@ export function configCodePanel(options: CodePanelOptions): string {
     <pre class="code" id="snippetCode">${highlightSnippet(options.snippet)}</pre>
     <button data-field="snippet" data-action="copy" class="icon" title="Copy snippet" aria-label="Copy snippet">${COPY}</button>
   </div>
-  <p class="hint">${depthNote(options.snippet)}</p>
+  <p class="hint" id="snippetDepth">${depthNote(options.snippet)}</p>
 </div>`;
 }
 
@@ -87,7 +87,7 @@ function languageOptions(selected: string): string {
  * version of this panel: three of them really do plug into the platform's configuration system,
  * and the rest hand you a parsed document, which is useful and is not the same thing.</p>
  */
-function depthNote(snippet: Snippet): string {
+export function depthNote(snippet: Snippet): string {
   return snippet.depth === 'framework'
     ? 'This one plugs into the platform’s own configuration system — everything that already reads configuration picks it up.'
     : 'This one hands you the parsed document. What you do with it is yours; there is no configuration system here to plug into.';

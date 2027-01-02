@@ -139,6 +139,16 @@ export function wrapsToStripForDeveloper(wraps: readonly KeyWrap[]): KeyWrap[] {
   return survivors.some(canStillOpen) ? doomed : [];
 }
 
+/**
+ * The security keys sealed with something else than the seal the vault is about to have (`undefined`: none).
+ *
+ * <p>They open nothing afterwards, and only a touch could rewrite them. Left in place they would keep the vault
+ * "sealed" for somebody who is no developer any more, whose server gives no key: every later PIN change refused.</p>
+ */
+export function keysOfAnotherSeal(wraps: readonly KeyWrap[], fingerprint: string | undefined): KeyWrap[] {
+  return wraps.filter((w) => w.kind === 'webauthn' && w.serverBound === true && w.loginKeyFingerprint !== fingerprint);
+}
+
 function isUnboundKeyWrap(wrap: KeyWrap): boolean {
   return wrap.kind === 'webauthn' && wrap.serverBound !== true;
 }
@@ -170,12 +180,15 @@ export async function applyLoginKeyAction(
   now: number,
 ): Promise<KeyWrap[]> {
   if (action.kind === 'unbind') {
-    return upsertWrap(wraps, await wrapWithPinAsync(masterKey, accountId, pin, now));
+    return without(upsertWrap(wraps, await wrapWithPinAsync(masterKey, accountId, pin, now)), keysOfAnotherSeal(wraps, undefined));
   }
   if (action.kind !== 'bind') {
     return [...wraps];
   }
   const rewritten = upsertWrap(wraps, await wrapWithPinAsync(masterKey, accountId, pin, now, binding));
-  const doomed = wrapsToStripForDeveloper(rewritten);
-  return rewritten.filter((w) => !doomed.includes(w));
+  return without(rewritten, [...wrapsToStripForDeveloper(rewritten), ...keysOfAnotherSeal(rewritten, binding?.fingerprint)]);
+}
+
+function without(wraps: readonly KeyWrap[], doomed: readonly KeyWrap[]): KeyWrap[] {
+  return wraps.filter((w) => !doomed.includes(w));
 }

@@ -1,8 +1,9 @@
-import { DB_DEFAULT_PORTS, DbConnParts, parseDbConnectionString } from './dbConnString';
+import { DbConnParts, defaultDbPort, parseDbConnectionString } from './dbConnString';
 import { Revision } from './revisionHistory';
 import type { StorageManager } from './storageManager';
 import type { StoredSecret } from './storedSecret';
-import { DbType, TreeNode } from './types';
+import type { DbEngine } from './dbEngine';
+import { TreeNode } from './types';
 import { TotpSnapshot, totpSnapshot } from './totp';
 import { PaymentFields, parsePaymentFields } from './paymentFields';
 import { SecondValues, parseSecondValues } from './secondValues';
@@ -238,11 +239,11 @@ export interface DbDisplay {
  */
 // Moved as written from the two viewers (A1); the pre-existing complexity is marked, not hidden.
 // eslint-disable-next-line complexity
-export function dbDisplay(dbConnection: string | undefined, dbType: DbType | undefined): DbDisplay {
+export function dbDisplay(dbConnection: string | undefined, dbType: DbEngine | undefined): DbDisplay {
   const parsed = dbConnection !== undefined ? parseDbConnectionString(dbConnection) : undefined;
   let dbPortIsDefault = false;
-  if (parsed !== undefined && parsed.port === undefined && dbType !== undefined) {
-    parsed.port = DB_DEFAULT_PORTS[dbType];
+  if (dbConnection !== undefined && parsed !== undefined && parsed.port === undefined && dbType !== undefined) {
+    parsed.port = defaultDbPort(dbType, dbConnection);
     dbPortIsDefault = true;
   }
   return {

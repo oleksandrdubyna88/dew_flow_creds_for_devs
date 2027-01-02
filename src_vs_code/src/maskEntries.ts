@@ -102,7 +102,7 @@ export async function maskEntriesFor(
   // A DB connection string carries the password inside it; the password on its own is what a
   // tool actually prints (PGPASSWORD, a client's own error message), so it is masked as its
   // own value rather than only as part of the connection string it came from.
-  const embedded = present(values[3]).flatMap((c) => present(passwordFromConnection(c)));
+  const embedded = present(values[3]).flatMap(loginFromConnection);
   return [
     ...entries,
     ...seconds,
@@ -133,7 +133,7 @@ function present(value: string | undefined): string[] {
  *
  * <p>Both dialects, because both are stored: `postgresql://user:pw@host/db` for postgres,
  * MySQL and MongoDB, and `Server=host,1433;…;Password=pw` for MSSQL — which is what
- * `buildDbConnectionString` and the entity form's own builder produce, and what people paste
+ * the entity form's own builder produces, and what people paste
  * out of Azure and SSMS. An earlier version parsed only URLs, so for MSSQL the bare password
  * was never masked at all; the whole string still was, which hid it until the password
  * appeared on its own — a client error, or `SQLCMDPASSWORD`, which is precisely the value
@@ -145,9 +145,10 @@ function present(value: string | undefined): string[] {
  * never throws, returning `{}` for anything it does not understand, which is the property
  * this path needs.</p>
  */
-function passwordFromConnection(connection: string): string | undefined {
-  const password = parseDbConnectionString(connection).password;
-  return password !== undefined && password.length > 0 ? password : undefined;
+function loginFromConnection(connection: string): readonly string[] {
+  const { user = '', password = '' } = parseDbConnectionString(connection);
+  // HTTP Basic is the base64 of both together, and that of the password alone stands in it only after a user of some lengths.
+  return password === '' ? [] : [password, `${user}:${password}`];
 }
 
 /** What the linked table reads: a `SecretSource` whose node is a whole tree node, because `sshLinkOf` walks it. */

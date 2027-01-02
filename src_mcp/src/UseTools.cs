@@ -118,19 +118,25 @@ internal static class UseTools
             (`--session-id`), not together with `resume`; `resumeIfSaved: true`, with `sessionId`, resumes that conversation
             when it was saved and otherwise starts a new one with that id; `greet: true`, with `sessionId`, gives only a NEW
             conversation the fixed first message `Hello` (the last word of the `--session-id` command), so Claude Code saves it
-            once it has read that message and a later `resume` finds it (the echo confirms the launch, not the message); `name` (the alphabet of `session`) is the name
+            once it has read that message and a later `resume` finds it (the echo confirms the launch, not the message);
+            `stayOpen: true`, with `resume` only, is for a conversation that must be continued and never replaced: when Claude Code
+            does not end normally (it did not find the conversation, or it failed), the terminal says so, a shell stays
+            open in the same folder, and no new conversation is started (while that shell runs, a later call with the same `session`
+            shows it; to try again, end the session first); `name` (the alphabet of `session`) is the name
             Claude Code shows for it (`--name`), with or without `resume`; `folder` is an absolute path on the host of at
             most 1024 letters, digits, spaces and the characters / . _ - + @. The terminal then runs
             `tmux new-session -A -s <session> [-c <folder>] --` followed by `claude` with those options, started through
             the account's login shell so that `~/.profile` sets PATH. So a new session starts Claude Code, and
             an existing session is only attached: `start` does nothing then, and an echoed `sessionId` or `name` is not
             proof that Claude got it. When Claude Code is not installed on the host, the new session ends at once and the
-            tab closes.
+            tab closes, except with `stayOpen`, which leaves a shell open.
             The answer echoes `start` as the window understood it. A window older than `start` opens the session without
             Claude Code; a window older than `name`, `sessionId` and `resumeIfSaved` opens nothing; the call says so. A
             window older than `greet` is asked once more without it (it refused before any dialog): its echo of `start` then
             has no `greet`, and the answer adds `greetSkipped`, a sentence saying Claude Code got no first message (a new, empty
-            conversation is then saved only once the person types in it; a resumed one needs nothing).
+            conversation is then saved only once the person types in it; a resumed one needs nothing). In the same way a window
+            older than `stayOpen` is asked once more without it: it still only resumes, and the answer adds `stayOpenSkipped`,
+            a sentence saying that the tab then closes when Claude Code cannot open the conversation.
             The person's approval shows what will start. To end a session, use creds_end_session.
 
             `keepFocus: true` (optional, with or without `session`) opens the terminal and leaves the keyboard focus where it is: use it
@@ -419,25 +425,23 @@ internal static class UseTools
         }
 
         var reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, start, keepFocus), ct, WindowFor(session, window));
-        if (StartWithoutGreet(reply, start) is not { } plain)
+        if (StartForOlderWindow(reply, start) is not { } older)
         {
             return reply is null ? NoWindowFailure() : KeepFocus.Said(TerminalAnswer(reply, session, start), keepFocus);
         }
 
-        // A 1.29.0 window refused `greet` before any dialog: ask it once more without the field; its echo then has no `greet`.
-        reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, plain, keepFocus), ct, WindowFor(session, window));
-        return reply is null ? NoWindowFailure() : KeepFocus.Said(SessionRule.WithGreetSkipped(TerminalAnswer(reply, session, plain)), keepFocus);
+        // An older window refused `greet` or `stayOpen` before any dialog: ask it once more without the flag; its echo then has none.
+        reply = await Windows.PostAsync(contract, RouteFor(contract, tool), TerminalBody(contract, caller, entryId, session, sessionMode, older.Start, keepFocus), ct, WindowFor(session, window));
+        return reply is null ? NoWindowFailure() : KeepFocus.Said(older.Say(TerminalAnswer(reply, session, older.Start)), keepFocus);
     }
 
     /// <summary>
-    /// The <c>start</c> to post once more, or null: only for the 400 <c>invalid_request</c> whose message is a 1.29.0 window's own shape
-    /// sentence, to a call that sent <c>greet: true</c> (that window refuses it in <c>validate</c>, before any dialog), and then the same start
-    /// without <c>greet</c>. Any other refusal, status or code is answered as it came.
+    /// The <c>start</c> to post once more, or null: only for the 400 <c>invalid_request</c> whose message is the shape sentence of a released
+    /// window that does not know a flag this call sent (it refuses it in <c>validate</c>, before any dialog), and then the same start without
+    /// that flag. Any other refusal, status or code is answered as it came.
     /// </summary>
-    internal static JsonObject? StartWithoutGreet(BrokerReply? reply, JsonNode? start) =>
-        reply is { Status: 400 } && ErrorOf(reply) is { Code: "invalid_request" } error && SessionRule.IsOlderThanGreet(error.Message, start)
-            ? SessionRule.WithoutGreet(start!.AsObject())
-            : null;
+    internal static StartWithoutFlag? StartForOlderWindow(BrokerReply? reply, JsonNode? start) =>
+        reply is { Status: 400 } && ErrorOf(reply) is { Code: "invalid_request" } error ? SessionRule.WithoutUnknownFlag(error.Message, start) : null;
 
     /// <summary>
     /// The refusal of an end call that also carries an argument of an opening call, by the names the client sent: the SDK drops an argument a

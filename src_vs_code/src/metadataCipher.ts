@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 
 /**
- * Sealing the local metadata cache — the node tree in `globalState`.
+ * Sealing the local metadata cache — the node tree in the shared state's files and in its copy in `globalState` (`sharedState.ts`).
  *
  * <p><b>Why.</b> `SecretStorage` is the OS keychain; `globalState` is a plain SQLite file in
  * the VS Code profile. Every secret value already lives in the first. But the tree — hosts,

@@ -2,8 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { runBounded } from './sshExecRunner';
-import { materializedKeyPath } from './materializedKeys';
-import { lockToOwner } from './materializedKeys';
+import { lockToOwner, materializedKeyPath, writeWhole } from './materializedKeys';
 import {
   HostKey,
   formatHostKey,
@@ -92,8 +91,7 @@ export function materializeKnownHosts(
   }
   const file = knownHostsPath(storageDir, entity.id, suffix);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, line, { mode: 0o600 });
-  lockToOwner(file);
+  writeWhole(file, line, 0o600, lockToOwner);
   return file;
 }
 

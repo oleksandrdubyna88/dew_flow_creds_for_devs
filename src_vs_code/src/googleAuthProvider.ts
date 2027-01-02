@@ -1,13 +1,15 @@
 import { describeError } from './describeError';
-import * as http from 'node:http';
+import type * as http from 'node:http';
 import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
+import { waitForCallback, type CallbackResult } from './googleCallback';
 import { startLoopbackServer } from './loopbackServer';
 import {
   GOOGLE_TOKEN_ENDPOINT,
   buildGoogleAuthUrl,
   createPkcePair,
   decodeIdToken,
+  type AuthUrlOptions,
 } from './googleOauth';
 
 /**
@@ -28,7 +30,6 @@ const CONFIG_SECTION = 'credSshManager';
 const CLIENT_ID_SETTING = 'googleClientId';
 const CLIENT_SECRET_KEY = 'credSshManager.googleClientSecret';
 const SESSIONS_KEY = 'credSshManager.googleSessions';
-const AUTH_TIMEOUT_MS = 5 * 60_000;
 
 interface StoredSession {
   id: string;
@@ -59,10 +60,6 @@ function isStoredSession(value: unknown): value is StoredSession {
   );
 }
 
-interface CallbackResult {
-  code: string;
-}
-
 export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode.Disposable {
   private readonly emitter =
     new vscode.EventEmitter<vscode.AuthenticationProviderAuthenticationSessionsChangeEvent>();
@@ -70,7 +67,11 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
 
   private readonly registration: vscode.Disposable;
 
-  constructor(private readonly secrets: vscode.SecretStorage) {
+  constructor(
+    private readonly secrets: vscode.SecretStorage,
+    /** The lease every window of the profile writes under: the sessions are one list, read, changed and stored in one turn of it (#582). */
+    private readonly writes: { run<T>(work: () => Promise<T>): Promise<T> } = { run: (work) => work() },
+  ) {
     this.registration = vscode.authentication.registerAuthenticationProvider(
       PROVIDER_ID,
       'Google',
@@ -95,7 +96,6 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     return sessions.filter((s) => normalizeScopes(s.scopes) === wanted);
   }
 
-  // eslint-disable-next-line max-lines-per-function
   async createSession(scopes: readonly string[]): Promise<vscode.AuthenticationSession> {
     const clientId = await this.resolveClientId();
     const clientSecret = await this.resolveClientSecret();
@@ -105,26 +105,7 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     const { server, port } = await startLoopbackServer();
     const redirectUri = `http://127.0.0.1:${port}/`;
 
-    let callback: CallbackResult;
-    try {
-      const authUrl = buildGoogleAuthUrl({
-        clientId,
-        redirectUri,
-        state,
-        codeChallenge: pkce.challenge,
-      });
-      await vscode.env.openExternal(vscode.Uri.parse(authUrl));
-      callback = await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: 'Waiting for Google sign-in in your browser…',
-          cancellable: true,
-        },
-        (_progress, cancel) => waitForCallback(server, state, cancel),
-      );
-    } finally {
-      server.close();
-    }
+    const callback = await askInBrowser(server, { clientId, redirectUri, state, codeChallenge: pkce.challenge });
 
     const token = await exchangeCode({
       code: callback.code,
@@ -147,27 +128,15 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
 
     // One session per (account, scope-set): replace instead of accumulating.
     const wanted = normalizeScopes(scopes);
-    const existing = await this.readSessions();
-    const removed = existing.filter(
-      (s) => s.account.id === session.account.id && normalizeScopes(s.scopes) === wanted,
-    );
-    const next = [
-      ...existing.filter((s) => !removed.some((r) => r.id === s.id)),
-      session,
-    ];
-    await this.writeSessions(next);
+    const isReplaced = (s: StoredSession): boolean => s.account.id === session.account.id && normalizeScopes(s.scopes) === wanted;
+    const existing = await this.changeSessions((now) => [...now.filter((s) => !isReplaced(s)), session]);
+    const removed = existing.filter(isReplaced);
     this.emitter.fire({ added: [session], removed, changed: [] });
     return session;
   }
 
   async removeSession(sessionId: string): Promise<void> {
-    const sessions = await this.readSessions();
-    const removed = sessions.filter((s) => s.id === sessionId);
-    if (removed.length === 0) {
-      return;
-    }
-    await this.writeSessions(sessions.filter((s) => s.id !== sessionId));
-    this.emitter.fire({ added: [], removed, changed: [] });
+    await this.dropSessions((s) => s.id === sessionId);
   }
 
   /**
@@ -200,18 +169,19 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     }
     try {
       const refreshed = await refreshIdToken(clientId, clientSecret, session.refreshToken);
-      const next = sessions.map((s) =>
-        s.id === session.id
-          ? {
-              ...s,
-              idToken: refreshed.idToken,
-              accessToken: refreshed.accessToken ?? s.accessToken,
-              idTokenExpiresAt: Date.now() + 55 * 60_000,
-            }
-          : s,
+      const before = await this.changeSessions((now) =>
+        now.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                idToken: refreshed.idToken,
+                accessToken: refreshed.accessToken ?? s.accessToken,
+                idTokenExpiresAt: Date.now() + 55 * 60_000,
+              }
+            : s,
+        ),
       );
-      await this.writeSessions(next);
-      return refreshed.idToken;
+      return before.some((s) => s.id === session.id) ? refreshed.idToken : undefined; // signed out meanwhile
     } catch {
       return undefined;
     }
@@ -219,13 +189,14 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
 
   /** Sign out one Google account: drop every session it owns. */
   async removeSessionsForAccount(accountId: string): Promise<void> {
-    const sessions = await this.readSessions();
-    const removed = sessions.filter((s) => s.account.id === accountId);
-    if (removed.length === 0) {
-      return;
+    await this.dropSessions((s) => s.account.id === accountId);
+  }
+
+  private async dropSessions(isDropped: (session: StoredSession) => boolean): Promise<void> {
+    const removed = (await this.changeSessions((now) => now.filter((s) => !isDropped(s)))).filter(isDropped);
+    if (removed.length > 0) {
+      this.emitter.fire({ added: [], removed, changed: [] });
     }
-    await this.writeSessions(sessions.filter((s) => s.account.id !== accountId));
-    this.emitter.fire({ added: [], removed, changed: [] });
   }
 
   /** Forget the stored client secret and all Google sessions. */
@@ -302,8 +273,14 @@ export class GoogleAuthProvider implements vscode.AuthenticationProvider, vscode
     }
   }
 
-  private writeSessions(sessions: StoredSession[]): Thenable<void> {
-    return this.secrets.store(SESSIONS_KEY, JSON.stringify(sessions));
+  /** Answers the sessions as they were. Nothing is stored when `of` answers the same sessions. */
+  private changeSessions(of: (now: StoredSession[]) => StoredSession[]): Promise<StoredSession[]> {
+    return this.writes.run(async () => {
+      const now = await this.readSessions();
+      const next = of(now);
+      await (next.length === now.length && next.every((s, i) => s === now[i]) ? undefined : this.secrets.store(SESSIONS_KEY, JSON.stringify(next)));
+      return now;
+    });
   }
 }
 
@@ -338,58 +315,30 @@ function normalizeScopes(scopes: readonly string[]): string {
   return [...scopes].sort().join(' ');
 }
 
-/** Resolve with the auth code from Google's loopback redirect. */
-function waitForCallback(
-  server: http.Server,
-  expectedState: string,
-  cancel: vscode.CancellationToken,
-): Promise<CallbackResult> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new Error('Timed out waiting for the Google sign-in redirect (5 minutes).'));
-    }, AUTH_TIMEOUT_MS);
-    const finish = (fn: () => void) => {
-      clearTimeout(timeout);
-      fn();
-    };
-    cancel.onCancellationRequested(() =>
-      finish(() => reject(new Error('Google sign-in cancelled.'))),
+/** Open Google's page and wait for its redirect. Whatever ends it, the listener and its connections are gone after. */
+async function askInBrowser(server: http.Server, request: AuthUrlOptions): Promise<CallbackResult> {
+  const pending = waitForCallback(server, request.state);
+  try {
+    const authUrl = vscode.Uri.parse(buildGoogleAuthUrl(request));
+    return await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Waiting for Google sign-in in your browser…',
+        cancellable: true,
+      },
+      (_progress, cancel) => {
+        cancel.onCancellationRequested(() => pending.end(new Error('Google sign-in cancelled.')));
+        // Not waited for: VS Code may ask first whether to open the link, and Cancel and the time limit hold then too.
+        // "No" is not the end either, because that question also offers to copy the link.
+        vscode.env.openExternal(authUrl).then(undefined, (error: Error) => pending.end(error));
+        return pending.answer;
+      },
     );
-
-    // eslint-disable-next-line complexity
-    server.on('request', (req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      const respond = (message: string) => {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(
-          `<html><body style="font-family:sans-serif"><h3>${message}</h3>` +
-            '<p>You can close this tab and return to VS Code.</p></body></html>',
-        );
-      };
-
-      const error = url.searchParams.get('error');
-      if (error !== null) {
-        respond('Sign-in failed.');
-        finish(() => reject(new Error(`Google reported an authorization error: ${error}.`)));
-        return;
-      }
-      const code = url.searchParams.get('code');
-      const state = url.searchParams.get('state');
-      if (code === null || state === null) {
-        respond('Unexpected request.');
-        return; // ignore favicon and stray requests, keep waiting
-      }
-      if (state !== expectedState) {
-        respond('Sign-in failed.');
-        finish(() =>
-          reject(new Error('State mismatch in the Google redirect — possible interception.')),
-        );
-        return;
-      }
-      respond('Signed in with Google.');
-      finish(() => resolve({ code }));
-    });
-  });
+  } finally {
+    pending.end(new Error('Google sign-in ended.')); // stops the time limit, whichever way it ended
+    server.close();
+    server.closeAllConnections();
+  }
 }
 
 interface ExchangeInput {

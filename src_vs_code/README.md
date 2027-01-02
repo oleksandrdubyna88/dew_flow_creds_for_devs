@@ -47,7 +47,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Health report** | Reused passwords, weak ones, unencrypted keys in `~/.ssh`, plaintext credentials in a workspace `.env` — all on this machine. An optional breach check sends five characters of a hash and nothing else |
 | **Keyboard and orientation** | `Ctrl+Alt+P` jumps to any credential by name, plus filter, copy, connect and lock bindings, a walkthrough, and a status-bar item that says whether the vault is open or locked |
 | **VPN** | OpenVPN / WireGuard / IKEv2 / L2TP / other, with host, login, port and a key or certificate. The config file is a secret like any other; *Start VPN* / *Stop VPN* bring the tunnel up and down through the OS's own elevation prompt |
-| **Databases** | postgres / mysql / mssql / mongodb, entered as a connection string **or** as fields that rebuild it in the right dialect. *Open in DB Extension* hands the connection to Database Client, MongoDB for VS Code or the SQL Server extension |
+| **Databases** | postgres / mysql / mssql / mongodb / redis, entered as a connection string **or** as fields that rebuild it in the right dialect. *Open in DB Extension* hands the connection to Database Client, MongoDB for VS Code or the SQL Server extension |
 | **Terminal commands** | `aws sso login --sso-session OD-org` is unfindable in shell history a week later, and the part you forgot is never the verb. So each argument is a **row** with its own note and a tick to keep a flag without using it. *Run in Terminal*, *Run in Folder…* to pick from a whole Terminal folder, *Copy Command*, *Show Command and Notes* |
 | **Plain credentials** | Anything that is just a login and a password — plus a **login** and a **URL** stored encrypted like the password and shown in clear on the card — with notes that live in the keychain rather than in plaintext metadata |
 | **Attachments** | Every entity can carry one encrypted **file** (PDF, Office, text, archives — the executable family is refused, double extensions included) and one encrypted **image**, 4 MB each, shown as a zoomable preview |
@@ -69,7 +69,7 @@ a folder to sync your own machines; add the optional self-hosted server when a t
 | **Agents over MCP** | `creds-mcp` — a separate binary an MCP client starts — shows an agent exactly what you opened to it: **two ladders, ten switches** — six over entries, four over folders — all off by default and inherited by everything below the folder you set them on. An agent can list, use, **rotate** (through a `{{creds:new}}` placeholder, so no value ever enters its context), create into open folders and **shape what gets generated** (length, character sets, word count), delete to the Trash only, make and rename folders — and ask *how code reads a config* (`creds_config_snippet`, the same twenty-language catalog the viewer renders). An action raises the consent modal as often as the entry says — every time, once every 12 hours, or never, with creating and deleting always asking; **MCP logs** is the journal either way |
 | **Capability filters** | The tree filter understands what an entry CAN DO, not just what is written on it: `has:totp`, `has:cli`, `has:env`, `has:code-access`, `has:deps`, `has:attachment`, `has:image`, `is:ephemeral`, and `mcp:visible` / `usable` / `rotate` / `create` / `delete-own` / `delete-any` — combinable with free text (`aws has:totp mcp:usable`). Predicates read metadata only; an unrecognised one is named on the search row rather than silently matched as text |
 | **A missing tool becomes an offer** | Connect over SSH on a machine with no ssh client, or start a VPN with no WireGuard, and instead of a dead terminal you get a modal naming what is missing and — on Yes — a visible terminal running the platform's own install recipe |
-| **Remote Bridge** | On a Remote-SSH host the local window is unreachable by definition; *Open Remote Bridge…* holds an `ssh -R` tunnel so `creds` on the host reaches the window that holds the vault. *Install `creds` on the Host…* puts the binary there from the entity's own context menu |
+| **Remote Bridge** | On a Remote-SSH host the local window is unreachable by definition; *Open Remote Bridge…* holds an `ssh -R` tunnel so `creds` on the host reaches the window that holds the vault. You pick the entries that the agent there may use, nothing is pasted, and the bridge comes back after a dropped connection or a restart. *Install `creds` on the Host…* puts the binary there from the entity's own context menu |
 | **Inside WSL** | `creds` hands calls to the Windows binary through interop — nothing new listens anywhere. *Set Up the WSL Agent Relay* serves the SSH agent on a unix socket inside the distribution, so `ssh` and `git` in WSL can use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours; locking the vault in any VS Code window of this profile ends every window) |
 | **Text zoom** | ± buttons on every CredsForDevs page scale the text up to five steps either way; the offset is shown (`+3`), stored in a synced setting, and every open page follows it at once |
 | **Diagnostics you can attach** | *Show Diagnostics* opens the one output channel and names the per-run log file on disk — sync, backup, transport and unlock failures land there, and no secret can, by construction |
@@ -310,6 +310,19 @@ For tmux sessions: `tmux new -A -s {name}` attaches to the session or creates it
 works after the machine has rebooted; `tmux attach -t '={name}'` matches the name exactly, because a
 bare `-t foo` also attaches `foobar`; and keep `.` and `:` out of a session's name, because tmux
 rewrites them (`a.b:c` becomes `a_b_c`). Checked on tmux 3.6.
+
+**After a reload or a restart of VS Code these terminals come back by themselves.** An entry whose line
+only attaches to tmux (the two forms above, also through plain `ssh`) is opened again in the window
+where it was open, in the same order, once CredsForDevs has started there and the vaults are open. The
+keyboard stays where you type. The line must be unchanged and approved on this computer, and if the
+entry runs its dependencies first, approved ones run again too. Everything else that was open is only
+offered, in one notice with **Run These**: another command whose tab VS Code brought back, an entry set
+to *Runs over SSH*, dependencies that need a question. An entry whose line changed or is not approved
+is only named there. A tab you closed stays closed, and nothing in the Trash or in a
+folder named `skip` comes back. The window remembers ids and a fingerprint of the approved line, never
+the line. **Always Run These** in that notice, or *Run again by itself after a restart of VS Code* in the
+entry's form, lets an entry start by itself whatever its command does, unless it runs over SSH or a dependency needs a
+question; the choice stays on this computer and holds for exactly that command. `credSshManager.restoreTerminals` turns it all off.
 
 To run a line on a server, choose its **ssh** entry under *Runs over SSH* instead of writing `ssh`
 into the line. The arrow then connects with that entry — its key or password, its pinned host key,
@@ -778,6 +791,26 @@ runs in the same JavaScript interpreter that can read `process.env` — so a "qu
 password straight back. No SQL client has that channel. A capability that leaks by design is worse
 than one that is absent, so this one says no.
 
+A **Remote Bridge** asks MongoDB another way: the extension speaks the protocol itself, and the
+agent sends one database command as JSON, such as `{"find": "users", "limit": 10}`. Only commands of a fixed list go out: reading, writing,
+aggregating, collections and indexes. JavaScript, other databases and the stored logins (`system.users`) are refused.
+
+**Redis is asked only through a Remote Bridge**, in the same way: one command, written as for `redis-cli`, such as `GET user:1`. Only commands of a fixed
+list go out: those that read or change keys and values, and `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused.
+
+**ClickHouse is asked only through a Remote Bridge** too: one SQL statement over its HTTP port (usually 8123, or 8443 with TLS), and the rights of the entry's user
+decide what it may do. The answer is JSON unless the statement names a `FORMAT`. A query with the word `getClientHTTPHeader` is refused; that is a hint
+and no wall, because ClickHouse has other spellings of a name, and what protects the password is that it goes in headers which that function does not give back.
+
+**Elasticsearch is asked only through a Remote Bridge** too: one request written as in the console of Kibana, `GET /orders/_search` on the first line and the body below it. Only
+requests of a fixed list go out: searching, counting, documents, `_bulk`, mappings, settings, and creating or deleting one index by its full name. SQL, several indices in a request that
+changes something, and every index whose name starts with a dot are refused. Give the entry a user with rights to the needed indices only: an administrator can read more than a list can stop.
+
+**Cassandra is asked only through a Remote Bridge** too: one CQL statement, and the rights of the entry's user decide what it may do. The first 1000 rows are returned, and the answer says
+when there can be more. `system_auth`, `system_traces`, `system_views` and `system.prepared_statements` are refused: password hashes and the statements of others stand there.
+
+Off a Remote Bridge an agent's query of a Redis, ClickHouse, Elasticsearch or Cassandra entry is refused.
+
 **SSH keys are excluded** for a duller reason: a key means nothing except attached to a host, and the
 host entry already has `exec`.
 
@@ -1180,7 +1213,9 @@ strings, tombstones) is ciphertext.
   `%LOCALAPPDATA%\Programs\creds` to your user PATH, and the same menu item copies the line that removes it); ***Install `creds` on the
   Host…*** installs it on a Remote-SSH host from the entity's own menu.
 - ***Open Remote Bridge…*** / ***Close Remote Bridge*** hold the `ssh -R` tunnel that lets the
-  host's `creds` reach this window; the menu item says which state it is in.
+  host's `creds` reach this window; the menu item says which state it is in. You pick what the agent on that
+  host may use; `creds` 0.6.0 and `creds-mcp` 0.12.0 or later find the bridge by themselves. It comes back after
+  a dropped connection, and after a restart of VS Code once the vault is open, until you close it.
 - ***Set Up the WSL Agent Relay*** turns on the agent relay inside your distributions
   (`wslAgentRelay`, `wslRelayCommand`, `wslRelayDistros` are its settings — which distros, and
   what the relay runs).
@@ -1267,7 +1302,7 @@ Relay* already writes to User settings.
 | `wslAgentRelay` | `false` | Serve the SSH agent on a unix socket inside WSL distributions, so `ssh` and `git` there use vault keys, asking on Windows first (once, for 10 minutes, or for SSH logins up to 12 hours). **From the UI:** *Set Up the WSL Agent Relay* |
 | `wslRelayCommand` | *(auto)* | What the relay runs inside the distribution — override only if `creds` is not on the default path there |
 | `wslRelayDistros` | `[]` | Which distributions get the relay; empty means the default distribution |
-| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL or MariaDB with no TLS, when an agent on a server queries them through a Remote Bridge. A SQL Server always needs TLS. The first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. **It has no effect yet:** the new Remote Bridge flow is switched off in released builds. A machine-wide setting: a workspace or folder value is not applied |
+| `acceptSelfSignedDatabaseCertificates` | `false` | Accept databases with a self-signed certificate, one of a private CA or one for another name, and a PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse, Elasticsearch or Cassandra with no TLS, when an agent on a server queries them through a Remote Bridge. An entry that asks for TLS itself, or whose certificate is remembered, always needs TLS. A SQL Server always needs TLS. Redis, ClickHouse, Elasticsearch and Cassandra are sent the password as it is, so you are asked before the first query when the database has no TLS or a certificate that no public CA vouches for, for each entry, server and address; what you allowed without TLS can be taken back in *Settings*. For the other types, and for an entry with no password, the first certificate is taken without a question and remembered; a changed one is asked about, unless it is one of a public CA for the right name. A machine-wide setting: a workspace or folder value is not applied |
 | `gitDeployKeys` | `{}` | Per-repository SSH key for the **git sync** transport: maps a repo URL to the entity whose key pushes it |
 
 ### Everything else
@@ -1298,6 +1333,7 @@ Relay* already writes to User settings.
 |---|---|---|
 | `dbExtensions` | `{}` | Which extension *Open in DB Extension* hands a connection to, per DB type: `{ "mysql": "cweijan.vscode-mysql-client2" }`. Empty = the first installed candidate wins |
 | `secretClipboardTtlSeconds` | `45` | How long a copied secret stays on the clipboard before it is cleared — and only if the clipboard still holds exactly what was copied, so a later copy of your own is never destroyed. **What no extension can control:** Windows Clipboard History (Win+V) and cross-device sync capture the value the moment it is copied, and clearing the clipboard afterwards does not reach them. Turn those off if you copy secrets on a machine you do not control |
+| `restoreTerminals` | `true` | After a reload or a restart, open the tmux terminals of your entries again and offer the other ones. Off, nothing is remembered. A machine-wide setting: a workspace or folder value is not applied |
 | `readCliHelp` | `true` | When you paste a whole command into a terminal entry, fill the **empty** notes by running `<tool> --help`. It runs the tool **you just typed**, with no shell and no arguments of ours, and only when every word of the command is a plain tool name — anything containing a shell metacharacter is never run. It never overwrites a note you wrote. Turn it off if you would rather nothing were executed while you edit |
 
 ### When the Team is empty

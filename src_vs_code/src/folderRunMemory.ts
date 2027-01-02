@@ -1,3 +1,5 @@
+import { PICKS_KEY } from './sharedStateKeys';
+import { changeIn } from './stateStore';
 import * as crypto from 'node:crypto';
 
 /**
@@ -16,7 +18,7 @@ import * as crypto from 'node:crypto';
  * never a run, because a remembered tick is restored only for a line approved on this machine ({@link openState}).</p>
  */
 
-export const PICKS_KEY = 'credSshManager.folderRunPicks';
+export { PICKS_KEY };
 
 /** The most (account, folder, search) pairs kept: chosen, not measured. */
 export const MAX_PAIRS = 200;
@@ -159,11 +161,10 @@ export function pruned(picks: Picks, key: PairKey, live: Live): Picks {
   return { v: 1, pairs: kept };
 }
 
-/** Writes `after` when it differs from `before`; answers whether it wrote. A failed write rejects, for the caller to say so. */
-export async function writePicks(store: PicksStore, before: Picks, after: Picks): Promise<boolean> {
-  if (JSON.stringify(before) === JSON.stringify(after)) {
-    return false;
+/** Writes the changed ticks, and nothing when `of` changes none. A failed write rejects, for the caller to say so. */
+export async function writePicks(store: PicksStore, of: (picks: Picks) => Picks): Promise<void> {
+  const before = parsePicks(store.get(PICKS_KEY));
+  if (JSON.stringify(before) !== JSON.stringify(of(before))) {
+    await changeIn<unknown>(store, PICKS_KEY, (raw) => of(parsePicks(raw)));
   }
-  await store.update(PICKS_KEY, after);
-  return true;
 }

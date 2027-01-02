@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.7.1...cli-v0.7.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **cli:** creds db, script, env and vpn work with the name of an entry, not only with a token ([#614](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/614)) ([fdb37e5](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/fdb37e5308b8262bbaeade1103fd99d5327a11bc))
+
 ## [0.7.1](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/cli-v0.7.0...cli-v0.7.1) (2026-12-30)
 
 

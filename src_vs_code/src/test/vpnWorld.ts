@@ -32,6 +32,10 @@ export interface FakeTerminal {
   env?: Record<string, string>;
   /** The `color` the terminal was created with; the property is ABSENT when the options carried none (E1.S3). */
   color?: { id: string };
+  /** Whether it was created so that VS Code does not bring it back after a restart (#470). */
+  transient?: boolean;
+  /** The `location` it was created with: the panel for a terminal that must not take the keyboard. */
+  location?: unknown;
   executed: string[];
   sent: string[];
   /** How many times the terminal was brought to the front. */
@@ -52,7 +56,8 @@ export interface HeldDialog {
 /** A terminal the world made — the object a flow holds, whose record is the `FakeTerminal` of the same name. */
 export interface LiveTerminal {
   readonly name: string;
-  exitStatus: { code: number | undefined } | undefined;
+  exitStatus: { code: number | undefined; reason?: number } | undefined;
+  processId?: Promise<number | undefined>;
   sendText(text: string, enter?: boolean): void;
   show(): void;
   dispose(): void;
@@ -78,7 +83,9 @@ export interface World {
   /** Add a terminal to `window.terminals`, as VS Code does for one the person opened; answers it. */
   list(terminal: LiveTerminal): LiveTerminal;
   /** The terminal really ends: `exitStatus` set, gone from `window.terminals`, the close event fired. */
-  exit(terminal: LiveTerminal, code?: number): void;
+  exit(terminal: LiveTerminal, code?: number, reason?: number): void;
+  /** Change a setting of `credSshManager` and tell every `onDidChangeConfiguration` listener, as VS Code does. */
+  changeSetting(key: string, value: unknown): void;
   /** How many times `window.terminals` was read after the first `dispose` of the world's terminals. */
   listReadsAfterDispose(): number;
   /** The `preopened` terminals and the ones a flow created, by name: the newest of each. */
@@ -109,6 +116,12 @@ export interface WorldOptions {
   holdDialogs?: RegExp;
   /** Names of terminals that are LIVE before the flow starts. A terminal a flow creates joins them in `window.terminals` at once. */
   preopened?: readonly string[];
+  /** Names of tabs that VS Code brought back after a restart: live, with no name in `creationOptions` (measured in #470). */
+  revived?: readonly string[];
+  /** A terminal's process id by its name: a promise may settle late. */
+  pids?: Record<string, Promise<number | undefined>>;
+  /** What `credSshManager` settings are set to; any other reads as its default. */
+  settings?: Record<string, unknown>;
   /** Called as each chain step is handed to the shell — before its end is reported. */
   onExecute?: (line: string) => void;
   /** `createTerminal` throws for a terminal whose name matches. */
@@ -119,9 +132,62 @@ export interface WorldOptions {
   onSend?: (name: string, line: string) => void;
 }
 
+/** The close reasons of VS Code, as numbers (`TerminalExitReason`). */
+export const EXIT_REASON = { Unknown: 0, Shutdown: 1, Process: 2, User: 3, Extension: 4 } as const;
+
+/** Every terminal of every world has its own process id. */
+let lastPid = 1000;
+
+interface TerminalMade {
+  readonly name: string;
+  readonly shellPath?: string;
+  readonly env?: Record<string, string>;
+  readonly color?: { id: string };
+  readonly isTransient?: boolean;
+  readonly location?: unknown;
+}
+
 /** `vscode.ThemeColor` as the world sees it: it keeps the id it was built with. */
 class ThemeColorStub {
   constructor(readonly id: string) {}
+}
+
+const EDITOR_NAMES = { ThemeColor: ThemeColorStub, TerminalLocation: { Panel: 1, Editor: 2 }, TerminalExitReason: EXIT_REASON };
+
+/** The record of a terminal; what its options did not carry is ABSENT. */
+function recordOf(o: TerminalMade): FakeTerminal {
+  const color = 'color' in o ? { color: o.color } : {};
+  const transient = 'isTransient' in o ? { transient: o.isTransient } : {};
+  const location = 'location' in o ? { location: o.location } : {};
+  return { name: o.name, shellPath: o.shellPath, env: o.env, executed: [], sent: [], shown: 0, disposed: 0, ...color, ...transient, ...location };
+}
+
+function pidOf(opts: WorldOptions, name: string): Promise<number | undefined> {
+  return opts.pids?.[name] ?? Promise.resolve((lastPid += 1));
+}
+
+function settingsOf(opts: WorldOptions): { workspace: object; changeSetting: World['changeSetting'] } {
+  const settings = { ...opts.settings };
+  const listeners: Listener[] = [];
+  return {
+    workspace: {
+      getConfiguration: () => ({ get: (key: string, whenUnset: unknown) => settings[key] ?? whenUnset }),
+      onDidChangeConfiguration: (listener: Listener) => {
+        listeners.push(listener);
+        return { dispose: () => listeners.splice(listeners.indexOf(listener), 1) };
+      },
+    },
+    changeSetting: (key, value) => {
+      settings[key] = value;
+      [...listeners].forEach((listener) => listener({ affectsConfiguration: () => true }));
+    },
+  };
+}
+
+/** The terminals that are live before the flow starts, each with the options VS Code tells of it. */
+function openAtStart(opts: WorldOptions): { name: string; options: object }[] {
+  const opened = (opts.preopened ?? []).map((name) => ({ name, options: { name } }));
+  return [...opened, ...(opts.revived ?? []).map((name) => ({ name, options: {} }))];
 }
 
 export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}): World {
@@ -130,18 +196,20 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
   const held: HeldDialog[] = [];
   const executions: { terminal: LiveTerminal; execution: object }[] = [];
   const [started, ended, closed]: [Listener[], Listener[], Listener[]] = [[], [], []];
+  const { workspace, changeSetting } = settingsOf(opts);
   const subscribe = (list: Listener[]) => (l: Listener) => {
     list.push(l);
     return { dispose: () => list.splice(list.indexOf(l), 1) };
   };
   let listed: LiveTerminal[] = [];
   const reads = { disposals: 0, afterDispose: 0 };
-  const makeTerminal = (o: { name: string; shellPath?: string; env?: Record<string, string>; color?: { id: string } }): LiveTerminal => {
-    const record: FakeTerminal = { name: o.name, shellPath: o.shellPath, env: o.env, executed: [], sent: [], shown: 0, disposed: 0, ...('color' in o ? { color: o.color } : {}) };
+  const makeTerminal = (o: TerminalMade, creationOptions: object): LiveTerminal => {
+    const record: FakeTerminal = recordOf(o);
     terminals.push(record);
     const terminal: LiveTerminal & { creationOptions: unknown } = {
       name: o.name,
-      creationOptions: o,
+      creationOptions,
+      processId: pidOf(opts, o.name),
       exitStatus: undefined,
       show: () => {
         record.shown += 1;
@@ -194,12 +262,13 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
     return Promise.resolve(reply(opts, buttons, isModal(rest[0])));
   };
   const live: Record<string, LiveTerminal> = {};
-  for (const name of opts.preopened ?? []) {
-    live[name] = makeTerminal({ name });
-    listed = [...listed, live[name]];
+  for (const { name, options } of openAtStart(opts)) {
+    live[name] = makeTerminal({ name }, options);
+    listed.push(live[name]);
   }
   const vscode = {
-    ThemeColor: ThemeColorStub,
+    ...EDITOR_NAMES,
+    workspace,
     env: { remoteName: undefined, shell: undefined },
     window: {
       get terminals(): LiveTerminal[] {
@@ -209,11 +278,11 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
       set terminals(list: LiveTerminal[]) {
         listed = list;
       },
-      createTerminal: (o: { name: string; shellPath?: string; env?: Record<string, string>; color?: { id: string } }): LiveTerminal => {
+      createTerminal: (o: TerminalMade): LiveTerminal => {
         if (opts.failCreate?.test(o.name) === true) {
           throw new Error(`no terminal for ${o.name}`);
         }
-        live[o.name] = makeTerminal(o);
+        live[o.name] = makeTerminal(o, o);
         listed = [...listed, live[o.name]];
         return live[o.name];
       },
@@ -235,17 +304,14 @@ export function world(exitCodes: Record<string, number>, opts: WorldOptions = {}
     },
     end: (terminal, execution, exitCode) => fire(ended, terminal, { execution, exitCode }),
   };
-  const list = (terminal: LiveTerminal): LiveTerminal => {
-    listed = [...listed, terminal];
-    return terminal;
-  };
-  const exit = (terminal: LiveTerminal, code = 0): void => {
-    terminal.exitStatus = { code };
+  const list = (terminal: LiveTerminal): LiveTerminal => ((listed = [...listed, terminal]), terminal);
+  const exit = (terminal: LiveTerminal, code = 0, reason: number = EXIT_REASON.Process): void => {
+    terminal.exitStatus = { code, reason };
     listed = listed.filter((t) => t !== terminal);
     [...closed].forEach((l) => l(terminal));
   };
-  const open = (name: string, shellPath?: string): LiveTerminal => makeTerminal({ name, shellPath });
-  return { vscode, terminals, warnings, infos, held, open, list, exit, listReadsAfterDispose: () => reads.afterDispose, live, shell, userActivity: 0, executions, listenerCounts: () => ({ ended: ended.length, closed: closed.length }) };
+  const open = (name: string, shellPath?: string): LiveTerminal => makeTerminal({ name, shellPath }, { name, shellPath });
+  return { vscode, terminals, warnings, infos, held, open, list, exit, changeSetting, listReadsAfterDispose: () => reads.afterDispose, live, shell, userActivity: 0, executions, listenerCounts: () => ({ ended: ended.length, closed: closed.length }) };
 }
 
 function reply(opts: WorldOptions, buttons: string[], modal: boolean): string | undefined {

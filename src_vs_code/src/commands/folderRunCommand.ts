@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { asElement } from '../commandTargets';
-import { isCommandTrusted, trustTextOf, trustedLineOf } from '../commandTrust';
+import { commandFingerprint, isCommandTrusted } from '../commandTrust';
 import { dependencyRequest, liveDetails, runDependenciesFirst, trustAll, withSshSteps } from '../dependencyRunHost';
 import { describeError } from '../describeError';
 import { ensureFolderColor, noteColourFailure } from '../folderColors';
@@ -16,6 +16,7 @@ import {
   PICKER_UNREADABLE,
   TICKS_NOT_SAVED,
   alreadyRunning,
+  approvalOf,
   chainStopped,
   failedAfterClosing,
   folderTarget,
@@ -35,6 +36,7 @@ import { ListedFact, PICKS_KEY, PairKey, Picks, afterRun, openState, pairOf, par
 import { PickerWindow, pickerWindow, showPicker } from '../folderRunPicker';
 import { PickerPageState, rowView } from '../folderRunPickerPage';
 import { closeFormsOnLock } from '../lockNow';
+import { comesBack } from '../openTerminals';
 import { entryOpenRefusal, liveTerminalsOfEntry } from '../pinnedTerminal';
 import type { RemotePlan } from '../remoteLaunch';
 import { OwnedSessions, linkedNow, ownedSessions, recheckedLine } from '../sshRoad';
@@ -80,10 +82,14 @@ import type { RunCommandsHost } from './runCommands';
  * cleans it.</p>
  */
 
-interface Folder {
+/** What a run is of: a folder, or the terminals that were open before a restart (#470). `name` is what the questions and the report say. */
+export interface RunGroup {
   readonly accountId: string;
-  readonly id: string;
   readonly name: string;
+}
+
+interface Folder extends RunGroup {
+  readonly id: string;
   /** The node as `folderAt` re-read it: the parent of every row. */
   readonly node: TreeNode;
 }
@@ -105,7 +111,7 @@ interface Prepared {
 type Authorised = ReadonlyMap<string, readonly vscode.Terminal[]>;
 
 /** A walked folder's facts: its rows' terminals are keyed under THAT folder, the row's own parent. */
-function factsOf(host: RunCommandsHost, accountId: string, parent: TreeNode): FolderFacts {
+export function factsOf(host: RunCommandsHost, accountId: string, parent: TreeNode | undefined): FolderFacts {
   return {
     shellRefusal: entryOpenRefusal,
     isOpen: (name) => liveTerminalsOfEntry(entryTerminalKey(name, parent)).length > 0,
@@ -227,7 +233,7 @@ function pickable(folderName: string, list: PickerList, inScope: number): { read
 
 /** A listed row as the memory judges it; `approved` is D10's: this exact line was approved for this entry on this machine. */
 function factOf(host: RunCommandsHost, row: FolderRow): ListedFact {
-  const approved = row.kind !== 'notRun' && isCommandTrusted(host.context.globalState, row.id, trustTextOf({ line: row.line, terminalOs: row.details.terminalOs, remote: row.remote }));
+  const approved = row.kind !== 'notRun' && isCommandTrusted(host.context.globalState, row.id, approvalOf(row).line);
   return { id: row.id, canRun: row.kind !== 'notRun', approved };
 }
 
@@ -265,12 +271,11 @@ function readPicks(host: RunCommandsHost): Picks {
 
 /** One memory write, pruned by the growth budget. A failed write is logged; the person is told once per picker; the run goes on. */
 async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Picks) => Picks, failed: { said: boolean }): Promise<void> {
-  const before = readPicks(host);
   const live = {
     accounts: new Set(host.storage.getAccounts().map((account) => account.accountId)),
     folderExists: (id: string) => host.storage.getNode(key.a, id)?.type === 'folder',
   };
-  await writePicks(host.context.globalState, before, pruned(change(before), key, live)).catch((error: unknown) => {
+  await writePicks(host.context.globalState, (picks) => pruned(change(picks), key, live)).catch((error: unknown) => {
     host.log.warn('folderRun', `the folder run picker's ticks were not saved: ${describeError(error)}`);
     if (!failed.said) {
       failed.said = true;
@@ -286,7 +291,7 @@ async function savePicks(host: RunCommandsHost, key: PairKey, change: (picks: Pi
  */
 async function runPicked(host: RunCommandsHost, made: Offer, chosen: readonly number[], closing: boolean, save: (change: (picks: Picks) => Picks) => Promise<void>): Promise<void> {
   // Watched from the press of Run, before the first await: a lock and an unlock while the run waits still ends it.
-  const gate = runGate(host, made.folder);
+  const gate = runGate(host, made.folder, () => goneReason(host, made.folder));
   try {
     await runWatched(host, made, { chosen, closing, save, gate });
   } finally {
@@ -327,12 +332,12 @@ async function runWatched(host: RunCommandsHost, made: Offer, input: RunInput): 
  * inside the chain (`personStop`: after its approval and before each step is handed to the shell), after it, and last right
  * before the first line is typed. A step already typed is the shell's and is not taken back.
  */
-interface RunGate {
+export interface RunGate {
   readonly locked: () => boolean;
   readonly stopReason: () => string | undefined;
 }
 
-function runGate(host: RunCommandsHost, folder: Folder): RunGate & { readonly dispose: () => void } {
+export function runGate(host: RunCommandsHost, group: RunGroup, goneNow: () => string | undefined): RunGate & { readonly dispose: () => void } {
   const lock = { seen: host.vaultKeys.isLocked() };
   const watch = host.vaultKeys.onDidLock(() => {
     lock.seen = true;
@@ -340,40 +345,75 @@ function runGate(host: RunCommandsHost, folder: Folder): RunGate & { readonly di
   const locked = (): boolean => lock.seen || host.vaultKeys.isLocked();
   return {
     locked,
-    stopReason: () => (locked() ? lockedBeforeTyping(folder.name) : goneReason(host, folder)),
+    stopReason: () => (locked() ? lockedBeforeTyping(group.name) : goneNow()),
     dispose: () => watch.dispose(),
   };
 }
 
-/** `goneBeforeTyping` when the account is no longer signed in or the folder is no longer one Run in Folder runs; else none. */
-function goneReason(host: RunCommandsHost, folder: Folder): string | undefined {
-  const signedIn = host.storage.getAccounts().some((account) => account.accountId === folder.accountId);
-  const byId = (id: string): TreeNode | undefined => host.storage.getNode(folder.accountId, id);
-  return signedIn && folderTarget(byId(folder.id), byId).ok ? undefined : goneBeforeTyping(folder.name);
+export function isSignedIn(host: RunCommandsHost, accountId: string): boolean {
+  return host.storage.getAccounts().some((account) => account.accountId === accountId);
 }
 
-/** Warns the gate's reason and answers `true` when the run must end here. */
-function stoppedAt(gate: RunGate): boolean {
+/** `goneBeforeTyping` when the account is no longer signed in or the folder is no longer one Run in Folder runs; else none. */
+function goneReason(host: RunCommandsHost, folder: Folder): string | undefined {
+  const byId = (id: string): TreeNode | undefined => host.storage.getNode(folder.accountId, id);
+  return isSignedIn(host, folder.accountId) && folderTarget(byId(folder.id), byId).ok ? undefined : goneBeforeTyping(folder.name);
+}
+
+/** Warns the gate's reason (a run in the background says nothing) and answers `true` when the run must end here. */
+function stoppedAt({ gate, background }: Chosen): boolean {
   const reason = gate.stopReason();
-  if (reason !== undefined) {
+  if (reason !== undefined && background !== true) {
     warned(reason);
   }
   return reason !== undefined;
 }
 
 /** What the modal listed, and whether the button chosen authorises closing it: the snapshot is read under both, acted on under one. */
-interface Chosen {
+export interface Chosen {
   readonly snapshot: Authorised;
   readonly closing: boolean;
   readonly gate: RunGate;
+  /** Live terminals of the rows that stay open beside the new ones (#470): they do not make a row "already open". */
+  readonly beside?: ReadonlySet<vscode.Terminal>;
+  /** Nobody asked for this run just now (#470): nothing takes the keyboard, and nothing is said when all went well. */
+  readonly background?: boolean;
+  readonly stepDone?: (id: string) => void;
+  /** Read again right before the first line is typed (#470): the rows as they are now, and which tabs they may close. */
+  readonly atTyping?: () => Pick<FolderPlan, 'rows'> & Pick<Chosen, 'snapshot' | 'beside'>;
 }
 
 /** A row's key as storage holds it NOW: read only after the last await. */
 type KeyOfRow = (row: LineRow) => EntryTerminalKey;
 
-async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
-  await trustAll(host.context.globalState, linesToType(plan, chosen.closing).map((row) => trustedLineOf({ id: row.id, line: row.line, terminalOs: row.details.terminalOs, remote: row.remote })));
-  if (stoppedAt(chosen.gate)) {
+/** What typing a row needs of the run: its key, whether the keyboard stays where it is, and the window's record of open terminals (#470). */
+interface Typing {
+  readonly keyOfRow: KeyOfRow;
+  readonly keepFocus: boolean | undefined;
+  /** The row's terminal is opened again after a restart, so VS Code must not bring it back empty. */
+  readonly comesBack: (row: LineRow) => boolean;
+  readonly typed: (row: LineRow, terminal: vscode.Terminal) => void;
+}
+
+function typingOf(host: RunCommandsHost, { accountId }: RunGroup, chosen: Chosen): Typing {
+  return {
+    keyOfRow: (row) => entryTerminalKeyOf(host.storage, accountId, row.id, row.name),
+    keepFocus: chosen.background,
+    comesBack: (row) => comesBack(row.line, host.alwaysRun.has(approvalOf(row))),
+    typed: (row, terminal) => host.openTerminals.typed({ account: accountId, entry: row.id, print: commandFingerprint(row.id, approvalOf(row).line) }, terminal),
+  };
+}
+
+/** The report of a run; one in the background has it only when something was not typed. */
+function report(group: RunGroup, outcomes: readonly FolderOutcome[], chosen: Chosen): void {
+  if (chosen.background !== true || outcomes.some((outcome) => 'reason' in outcome)) {
+    say(reportNotice(group.name, outcomes));
+  }
+}
+
+export async function runChosen(host: RunCommandsHost, folder: RunGroup, plan: FolderPlan, chosen: Chosen): Promise<void> {
+  await trustAll(host.context.globalState, linesToType(plan, chosen.closing).map(approvalOf));
+  if (stoppedAt(chosen)) {
     return;
   }
   // Read after the trust write's await: a dependency moved into `skip` or the Trash during it stops its row here.
@@ -382,24 +422,24 @@ async function runChosen(host: RunCommandsHost, folder: Folder, plan: FolderPlan
 }
 
 /** The chain of the lines still to type, gated by the run (a lock since Run stops it, as it stops the lines), then the lines. */
-async function chainThenType(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
+async function chainThenType(host: RunCommandsHost, folder: RunGroup, plan: FolderPlan, chosen: Chosen): Promise<void> {
   const lines = linesToType(plan, chosen.closing);
   const request = withSshSteps(dependencyRequest(host.storage, folder.accountId, lines.map((row) => row.details), folder.name, host.context.globalState, plan.directIds), host.sshRoad, folder.accountId, host.storage);
-  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, personStop: () => chosen.gate.stopReason() !== undefined });
+  const chain = await runDependenciesFirst({ ...request, ownerIsFolder: true, background: chosen.background, stepDone: chosen.stepDone, personStop: () => chosen.gate.stopReason() !== undefined });
   if (chain.ready) {
     await prepareAndType(host, folder, plan, chosen);
-  } else {
-    warned(chosen.gate.stopReason() ?? chainStopped(folder.name));
+  } else if (!stoppedAt(chosen)) {
+    warned(chainStopped(folder.name));
   }
 }
 
 /** The run's one owner of the prepared sessions: prepare inside the `try`, type, and clean whatever was not handed over. */
-async function prepareAndType(host: RunCommandsHost, folder: Folder, plan: FolderPlan, chosen: Chosen): Promise<void> {
-  if (stoppedAt(chosen.gate)) {
+async function prepareAndType(host: RunCommandsHost, folder: RunGroup, plan: FolderPlan, chosen: Chosen): Promise<void> {
+  if (stoppedAt(chosen)) {
     return;
   }
   await colourRows(host, folder, linesToType(plan, chosen.closing));
-  const keyOfRow: KeyOfRow = (row) => entryTerminalKeyOf(host.storage, folder.accountId, row.id, row.name);
+  const typing = typingOf(host, folder, chosen);
   const prepared: Prepared = { rows: new Map(), sessions: ownedSessions(), stopped: false };
   try {
     await prepareLinked(host, folder, linesToType(plan, chosen.closing), prepared);
@@ -409,10 +449,10 @@ async function prepareAndType(host: RunCommandsHost, folder: Folder, plan: Folde
     }
     // The last await is behind us: a lock since Run, or the account or folder gone (during the chain, the colour or a
     // preparation), types nothing; from here to the last line nothing is awaited.
-    if (stoppedAt(chosen.gate)) {
+    if (stoppedAt(chosen)) {
       return;
     }
-    say(reportNotice(folder.name, typeAll(plan, chosen, keyOfRow, prepared)));
+    report(folder, typeAll(plan, chosen, typing, prepared), chosen);
   } finally {
     prepared.sessions.cleanAll();
     prepared.rows.clear();
@@ -425,7 +465,7 @@ async function prepareAndType(host: RunCommandsHost, folder: Folder, plan: Folde
  * preparation. A failed write never stops the run. `keyOf` is not re-read: it only FINDS terminals by title, which a
  * colour does not change, and the keys that CREATE terminals come from `keyOfRow`, read fresh after this.
  */
-async function colourRows(host: RunCommandsHost, folder: Folder, rows: readonly LineRow[]): Promise<void> {
+async function colourRows(host: RunCommandsHost, folder: RunGroup, rows: readonly LineRow[]): Promise<void> {
   for (const row of rows) {
     await ensureFolderColor(host.storage, folder.accountId, row.id, host.onMutated).catch(noteColourFailure(host.log));
   }
@@ -435,7 +475,7 @@ async function colourRows(host: RunCommandsHost, folder: Folder, rows: readonly 
  * Every linked row of `rows`, IN ROW ORDER, one after another (each awaits the person's PIN or host-key question): its link
  * is read again, then the session prepared. A `stopped` answer ends the loop and the run: no further `prepare`.
  */
-async function prepareLinked(host: RunCommandsHost, folder: Folder, rows: readonly LineRow[], prepared: Prepared): Promise<void> {
+async function prepareLinked(host: RunCommandsHost, folder: RunGroup, rows: readonly LineRow[], prepared: Prepared): Promise<void> {
   for (const row of rows) {
     if (row.remote === undefined) {
       continue;
@@ -456,7 +496,7 @@ function failedState(reason: string): LinkedState {
   return { kind: 'failed', reason };
 }
 
-async function prepareRow(host: RunCommandsHost, folder: Folder, row: LineRow, remote: RemotePlan, prepared: Prepared): Promise<LinkedState | 'stopped'> {
+async function prepareRow(host: RunCommandsHost, folder: RunGroup, row: LineRow, remote: RemotePlan, prepared: Prepared): Promise<LinkedState | 'stopped'> {
   const link = linkedNow(liveDetails(host.storage, folder.accountId, row.id), (id) => host.storage.getNode(folder.accountId, id), CHANGED_ROW);
   if (typeof link === 'string') {
     return failedState(link);
@@ -484,12 +524,13 @@ function checkedRow(row: LineRow, remote: RemotePlan, ready: ReadySsh): LinkedSt
 }
 
 /** The re-check over every row first, then the closes and the sends: synchronous from here to the last send. */
-function typeAll(plan: FolderPlan, chosen: Chosen, keyOfRow: KeyOfRow, prepared: Prepared): readonly FolderOutcome[] {
+function typeAll(plan: FolderPlan, given: Chosen, typing: Typing, prepared: Prepared): readonly FolderOutcome[] {
   if (prepared.stopped) {
     return [];
   }
-  const settled = plan.rows.map((row) => settleRow(row, chosen.closing, (r) => appeared(r, chosen, keyOfRow)));
-  return settled.map((step) => (step.kind === 'type' ? typeStep(step.row, authorisedFor(step.row, chosen), keyOfRow, prepared) : step));
+  const chosen = { rows: plan.rows, ...given, ...given.atTyping?.() };
+  const settled = chosen.rows.map((row) => settleRow(row, chosen.closing, (r) => appeared(r, chosen, typing.keyOfRow)));
+  return settled.map((step) => (step.kind === 'type' ? typeStep(step.row, authorisedFor(step.row, chosen), typing, prepared) : step));
 }
 
 /** What the person authorised closing for this row: the snapshot's terminals under the closing button, nothing under `Run`. */
@@ -505,27 +546,28 @@ const stillLive = (terminals: readonly vscode.Terminal[]): boolean => terminals.
  */
 function appeared(row: LineRow, chosen: Chosen, keyOfRow: KeyOfRow): boolean {
   const listed = chosen.snapshot.get(row.id) ?? [];
-  const unlisted = liveTerminalsOfEntry(keyOfRow(row)).some((terminal) => !listed.includes(terminal));
+  const unlisted = liveTerminalsOfEntry(keyOfRow(row)).some((terminal) => !listed.includes(terminal) && chosen.beside?.has(terminal) !== true);
   return unlisted || (!chosen.closing && stillLive(listed));
 }
 
 /** A local row types its own line; a linked row types the line prepared for it, or is the failure its preparation said. */
-function typeStep(row: LineRow, toClose: readonly vscode.Terminal[], keyOfRow: KeyOfRow, prepared: Prepared): FolderOutcome {
-  return row.remote === undefined ? typeLocal(row, toClose, keyOfRow) : typeLinkedRow(row, toClose, keyOfRow, prepared);
+function typeStep(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typing, prepared: Prepared): FolderOutcome {
+  return row.remote === undefined ? typeLocal(row, toClose, typing) : typeLinkedRow(row, toClose, typing, prepared);
 }
 
-function typeLocal(row: LineRow, toClose: readonly vscode.Terminal[], keyOfRow: KeyOfRow): FolderOutcome {
-  return typeLine(row, toClose, () => typeIntoNew(keyOfRow(row), { kind: 'entry', terminalOs: row.details.terminalOs }, () => row.line));
+function typeLocal(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typing): FolderOutcome {
+  const target = { kind: 'entry', terminalOs: row.details.terminalOs, transient: typing.comesBack(row), keepFocus: typing.keepFocus } as const;
+  return typeLine(row, toClose, typing, () => typeIntoNew(typing.keyOfRow(row), target, () => row.line));
 }
 
-function typeLinkedRow(row: LineRow, toClose: readonly vscode.Terminal[], keyOfRow: KeyOfRow, prepared: Prepared): FolderOutcome {
+function typeLinkedRow(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typing, prepared: Prepared): FolderOutcome {
   const state = prepared.rows.get(row.id) ?? NOT_PREPARED;
-  return state.kind === 'ready' ? typeLine(row, toClose, () => typeLinked(keyOfRow(row), state, prepared)) : failed(row, state.reason);
+  return state.kind === 'ready' ? typeLine(row, toClose, typing, () => typeLinked(typing, row, state, prepared)) : failed(row, state.reason);
 }
 
 /** A new terminal with the session's own environment (a password's, D10); the session leaves the run's list and goes to that terminal. */
-function typeLinked(key: EntryTerminalKey, state: Extract<LinkedState, { kind: 'ready' }>, prepared: Prepared): NewTerminalSend {
-  const sent = typeIntoNew(key, { kind: 'ssh', env: state.ready.env }, () => state.typed);
+function typeLinked(typing: Typing, row: LineRow, state: Extract<LinkedState, { kind: 'ready' }>, prepared: Prepared): NewTerminalSend {
+  const sent = typeIntoNew(typing.keyOfRow(row), { kind: 'ssh', env: state.ready.env, keepFocus: typing.keepFocus }, () => state.typed);
   if (sent.kind === 'typed') {
     prepared.sessions.handOver(state.ready, sent.terminal, sent.earlierEnded);
   }
@@ -533,12 +575,16 @@ function typeLinked(key: EntryTerminalKey, state: Extract<LinkedState, { kind: '
 }
 
 /** Close what was authorised for this row, by object; then a NEW terminal, never found. A failure is this row's alone. No rollback. */
-function typeLine(row: LineRow, toClose: readonly vscode.Terminal[], send: () => NewTerminalSend): FolderOutcome {
+function typeLine(row: LineRow, toClose: readonly vscode.Terminal[], typing: Typing, send: () => NewTerminalSend): FolderOutcome {
   const live = toClose.filter((terminal) => terminal.exitStatus === undefined);
   try {
     live.forEach((terminal) => terminal.dispose());
     const sent = send();
-    return sent.kind === 'typed' ? { kind: 'typed', name: rowLabel(row) } : failed(row, failedAfterClosing(sent.reason, live.length));
+    if (sent.kind === 'refused') {
+      return failed(row, failedAfterClosing(sent.reason, live.length));
+    }
+    typing.typed(row, sent.terminal);
+    return { kind: 'typed', name: rowLabel(row) };
   } catch (error) {
     return failed(row, failedAfterClosing(describeError(error), live.length));
   }

@@ -275,6 +275,7 @@ function createWorld(
   // — rather than into a mock that records them, which would prove nothing about the wiring.
   envCollectionRefOf(mod).setEnvCollection(env as never, remoteName);
   mod.registerTreeMutationCommands({
+    alwaysRun: { tick: () => Promise.resolve() },
     announceArrival: () => Promise.resolve(),
     log: { write: (): void => undefined },
     doorsFor: () => ({}),

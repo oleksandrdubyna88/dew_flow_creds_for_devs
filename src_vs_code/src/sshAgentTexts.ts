@@ -501,3 +501,26 @@ export const PROMPTS_PAUSED_ROW = 'prompts paused';
 export function promptsResumedNotice(name: string): string {
   return `"${displayText(name, MAX_DISPLAY)}" asks again: its next signature request shows a prompt.`;
 }
+
+/** What *Ask for Every Use Again* tells the person: which of the two things is true of this key. */
+export function askedAgainMessage(name: string, hadWindow: boolean): string {
+  return hadWindow
+    ? `"${name}" asks for every use again — the key stays loaded.`
+    : `"${name}" had no open window — every use already asks.`;
+}
+
+/** What *Unload from This Agent* in the SSH Agents section says (#468): the entry keeps its mark, so the key is not gone for good. */
+export function unloadedHereNotice(name: string, entry: { sshAgent?: boolean; pinProtected?: boolean } | undefined): string {
+  const unloaded = `"${displayText(name, MAX_DISPLAY)}" was unloaded from the agent of this window.`;
+  return entry?.sshAgent === true ? `${unloaded} It is still marked for the agent${wayBack(entry.pinProtected === true)}` : unloaded;
+}
+
+/** The agent never asks for a PIN by itself, so a reload does not bring a protected key back. */
+function wayBack(pinProtected: boolean): string {
+  return pinProtected ? ', but it has its own PIN. To serve it again, choose Remove from SSH Agent and then Add to SSH Agent.' : ', so it comes back when this window reloads.';
+}
+
+/** An action of that section on a row whose key was unloaded or replaced before the click. */
+export function keyChangedNotice(name: string): string {
+  return `The key "${displayText(name, MAX_DISPLAY)}" has changed meanwhile. Nothing was done. The list is up to date now.`;
+}

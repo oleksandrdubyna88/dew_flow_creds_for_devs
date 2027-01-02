@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.17.0...mcp-v0.18.0) (2027-01-01)
+
+
+### Features
+
+* **sessions:** start.stayOpen continues a known Claude conversation and never replaces it ([#583](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/583)) ([85b00ae](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/85b00ae27fee88ee7cb9527f9a29f1a766c28186))
+
 ## [0.17.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/mcp-v0.16.1...mcp-v0.17.0) (2026-12-31)
 
 

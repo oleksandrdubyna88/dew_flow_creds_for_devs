@@ -205,7 +205,7 @@ public sealed partial class VaultStore
     /// and be orphaned by what follows: the same "a vault nobody can open" outcome by a different
     /// door, raised twice by the review gate. Whatever runs in there must not take this gate again,
     /// because a <see cref="SemaphoreSlim"/> is not re-entrant — which is why the registry record is
-    /// removed by `OrgMembersStore.RemoveWhileGateHeld`.</para>
+    /// removed by `OrgMembersStore.RemoveIfUntouchedWhileGateHeld`.</para>
     ///
     /// <para>The continuation answers whether it finished, and that answer is carried out with the
     /// rest: a login key the OS will not unlink is the leftover this design accepts (300 bytes of

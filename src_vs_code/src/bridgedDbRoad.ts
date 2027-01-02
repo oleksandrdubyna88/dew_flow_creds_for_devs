@@ -1,5 +1,5 @@
 import type { Duplex } from 'node:stream';
-import type { DbType } from './types';
+import type { DbEngine } from './dbEngine';
 
 /**
  * The shared words of the road a bridged database query takes on Windows (issue #519, step 1). Types and the default ports; no `vscode`.
@@ -57,6 +57,10 @@ export type DbTlsRefusal =
   | 'tls-missing'
   /** The entry's own setting asks for a CA check (`verify-ca`, `verify-full`) and no public CA signed it. */
   | 'entry-asks-for-ca'
+  /** No TLS, and the entry has a password that this database is sent as it is (`sendsPasswordAsIs`); the person did not allow that for this database. */
+  | 'password-in-plain'
+  /** The first certificate of such a database, and no public CA vouches for it: whoever holds it would be sent the password as it is. */
+  | 'first-certificate'
   /** The second connection could not be held to it: a private CA that the server did not send, or no name the client can ask for. */
   | 'cannot-be-held';
 
@@ -86,9 +90,11 @@ export interface DbRoadPerson {
   acceptsSelfSigned(): boolean;
   /** Tells the person about a refusal they can lift in Settings. At most one such notice of an entry is open at a time. */
   settingWouldHelp(entryName: string): void;
-  /** Tells the person the certificate is another one, with *Trust the new one*. At most one notice of a key is open at a time; `trust` runs on the click. */
-  certificateChanged(notice: { readonly key: DbCertKey; readonly entryName: string; readonly serverName: string; readonly remembered: string; readonly shown: string; readonly trust: () => void }): void;
+  /** Tells the person the certificate is another one, with *Trust the new one*, or, with `remembered` empty, asks about the first one of a database that is sent its password as it is. At most one notice of a key is open at a time; `trust` runs on the click. */
+  certificateChanged(notice: { readonly dbType: DbEngine; readonly key: DbCertKey; readonly entryName: string; readonly serverName: string; readonly remembered: string; readonly shown: string; readonly trust: () => void }): void;
+  /** Asks the person whether this database may get its password without TLS. At most one such notice of a key is open at a time; `allow` runs on the click. */
+  passwordInPlain(notice: { readonly dbType: DbEngine; readonly key: DbCertKey; readonly entryName: string; readonly serverName: string; readonly allow: () => void }): void;
 }
 
-/** The default port of each type the road serves; `mongodb` has no road. */
-export const DB_DEFAULT_PORTS: Readonly<Partial<Record<DbType, number>>> = { postgres: 5432, mysql: 3306, mssql: 1433 };
+/** The default port of each type the road serves. */
+export const DB_DEFAULT_PORTS: Readonly<Partial<Record<DbEngine, number>>> = { postgres: 5432, mysql: 3306, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, elasticsearch: 9200, cassandra: 9042 };

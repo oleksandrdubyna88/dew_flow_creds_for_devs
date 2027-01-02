@@ -1,3 +1,4 @@
+import { dbEngineOf } from './dbEngine';
 import { TreeNode } from './types';
 
 /**
@@ -39,7 +40,7 @@ export function nodeHaystack(node: TreeNode): string {
     d?.user,
     d?.host,
     d?.port,
-    d?.dbType,
+    d && dbEngineOf(d),
     d?.vpnType,
     d?.command,
     d?.commandNote,

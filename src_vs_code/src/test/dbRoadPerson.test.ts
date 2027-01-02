@@ -34,7 +34,7 @@ function personWith(inspected: Record<string, unknown> = {}): { person: ReturnTy
 }
 
 const KEY: DbCertKey = { accountId: 'a1', entityId: 'e1', serverAccountId: 'a1', serverEntityId: 's1', address: { host: 'localhost', port: 1433 } };
-const changed = (shown: string, trust: () => void) => ({ key: KEY, entryName: 'orders', serverName: 'build', remembered: 'a'.repeat(64), shown: shown.repeat(64), trust });
+const changed = (shown: string, trust: () => void) => ({ dbType: 'clickhouse' as const, key: KEY, entryName: 'orders', serverName: 'build', remembered: 'a'.repeat(64), shown: shown.repeat(64), trust });
 
 test('a repository cannot turn the checkbox on: a workspace or folder value is not read, only the User value is', () => {
   assert.equal(personWith({ defaultValue: false, workspaceValue: true, workspaceFolderValue: true }).person.acceptsSelfSigned(), false);
@@ -53,6 +53,23 @@ test('a click on an old notice trusts the certificate that notice showed, never 
   notices[0].answer('Trust the new one');
   await settle();
   assert.deepEqual(trusted, ['b']);
+
+  person.certificateChanged({ ...changed('d', () => trusted.push('d')), remembered: '' });
+  assert.match(notices[1].text, /ClickHouse is sent its password as it is/);
+  notices[1].answer('Allow for this database');
+  await settle();
+  assert.deepEqual(trusted, ['b', 'd'], 'the first certificate of a database that is sent its password as it is');
+});
+
+test('only a click on the button that says so allows a password without TLS', async () => {
+  for (const [answer, allowed] of [['Not now', 0], [undefined, 0], ['Allow for this database', 1]] as const) {
+    const { person, notices } = personWith();
+    let times = 0;
+    person.passwordInPlain({ dbType: 'redis', key: KEY, entryName: 'cache', serverName: 'build', allow: () => { times += 1; } });
+    notices[0].answer(answer);
+    await settle();
+    assert.equal(times, allowed, String(answer));
+  }
 });
 
 test('an agent that calls again and again cannot flood the person: one open notice, and after a close without a click a pause', async () => {

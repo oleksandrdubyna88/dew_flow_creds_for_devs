@@ -1,3 +1,5 @@
+import { clientNameOf } from './bridgedDbSentences';
+import { dbEngineOf, sendsPasswordAsIs } from './dbEngine';
 import * as fs from 'node:fs';
 import {
   EXPORT_REFUSED,
@@ -23,19 +25,19 @@ import { runBounded } from './sshExecRunner';
 import { notStarted } from './requestLife';
 import { resolveScriptEnv, scriptTrustText } from './scriptRender';
 import { scriptRunPlan } from './scriptRun';
-import { LaunchPlan, SshLink, planLaunch, refusalSaid, sshLinkOf, trustLineFor } from './remoteLaunch';
+import { LaunchPlan, SshLink, claudeRefusal, planLaunch, refusalSaid, sshLinkOf, trustLineFor } from './remoteLaunch';
 import { capturedRun, hostShell, osMismatch, windowKind } from './hostShell';
 import { commandTrustText, isCommandTrusted } from './commandTrust';
 import { type BridgedRunDeps, bridgedSiteOf, bridgedValidation, runBridged } from './bridgedRun';
 import { runScriptFile, untrusted } from './storedRun';
 import { buildDbQueryLaunch, isSafePostgresUri, refuseQuery, resolveDbCli } from './dbCliLauncher';
-import type { DbProfileRow } from './bridgedDbProfile';
+import { type DbProfileRow, hasOwnClient } from './bridgedDbProfile';
 import { bridgedDbAddress, hostPort } from './bridgedDbAddress';
 import { isWaiting } from './rotationQuarantine';
 import { DbClientCheck, bridgedDbClientCheck } from './bridgedDbClient';
 import { runBridgedDbQuery, storedConnectionOf } from './bridgedDbQuery';
 import type { ContainerDeps } from './containerDbQuery';
-import type { DbRoad } from './dbRoadQuery';
+import type { DbRoad } from './dbRoadCall';
 
 /**
  * The broker's non-SSH capabilities: a stored script, a stored terminal command, and a
@@ -263,6 +265,11 @@ function usableGate(deps: AgentUseDeps, target: CallTarget, link: LinkedLink): L
 
 /** Step 4: the link, through `sshLinkOf` (the one reader), with a lookup bound to the Terminal entry's account. */
 function linkGate(deps: AgentUseDeps, target: CallTarget, entity: EntityMetadata): LinkedCall {
+  // #593: it needs a person at a terminal, whatever its server is. Said before the server is looked up.
+  return entity.claudeTmux === undefined ? gateOfLink(deps, target, entity) : refusedCall('not_supported', claudeRefusal(target.entityName), 'the entry keeps Claude Code in tmux');
+}
+
+function gateOfLink(deps: AgentUseDeps, target: CallTarget, entity: EntityMetadata): LinkedCall {
   const link = sshLinkOf(entity, (id) => deps.storage.getNode(target.accountId, id));
   if (link.kind === 'refused') {
     return refusedCall('denied', linkedRunRefused(target.entityName), link.reason);
@@ -593,8 +600,16 @@ async function tunnelledAddress(deps: AgentUseDeps, { accountId, entityId, entit
   return typeof stored === 'string' ? addressText(entity, stored) : undefined;
 }
 
+/** With the container every connection goes through the bridge's server; without it, only that of a type the extension asks itself. */
+function beginsAtServer(deps: AgentUseDeps & { readonly container?: ContainerDeps }, target: CallTarget): boolean {
+  const entity = entityFor(deps, target);
+  const dbType = entity && dbEngineOf(entity);
+  return deps.container !== undefined || (dbType !== undefined && hasOwnClient(dbType));
+}
+
 function addressText(entity: EntityMetadata, stored: string): string | undefined {
-  const address = entity.dbType === undefined ? undefined : bridgedDbAddress(entity.dbType, stored, entity.name);
+  const dbType = dbEngineOf(entity);
+  const address = dbType === undefined ? undefined : bridgedDbAddress(dbType, stored, entity.name);
   return address === undefined ? undefined : hostPort(address);
 }
 
@@ -619,8 +634,8 @@ export function dbQueryAction(
     mutatesSecrets: false,
     verb: 'run a query against',
     describeOutcome: execOutcome,
-    // Only with the container does the connection go through the bridge's server; elsewhere the client connects from this computer.
-    ...(deps.container === undefined ? {} : { bridgedTarget: (target: CallTarget) => tunnelledAddress(deps, target) }),
+    bridgedTarget: (target) => tunnelledAddress(deps, target),
+    namesTarget: (target) => beginsAtServer(deps, target),
     validate(body) {
       const query = (body as { query?: unknown }).query;
       if (typeof query !== 'string' || query.trim().length === 0) {
@@ -640,13 +655,16 @@ export function dbQueryAction(
       if (entity === undefined) {
         return fail('not_found', `"${ctx.entityName}" no longer exists in the vault.`);
       }
-      const dbType = entity.dbType;
+      const dbType = dbEngineOf(entity);
       if (dbType === undefined) {
         return fail('no_credential', `"${ctx.entityName}" has no database type set.`);
       }
       // A call through a Remote Bridge takes its own road (E1.7 spec §S7.6): the gate, the checks, the client check and a spawn from a folder that holds nothing. Everything below is the main port's.
       if (ctx.bridge !== undefined) {
         return runBridgedDbQuery({ ...deps, dbClient }, ctx, entity, dbType, body);
+      }
+      if (sendsPasswordAsIs(dbType)) {
+        return fail('not_supported', `${clientNameOf(dbType)} can be queried only through a Remote Bridge, from an agent on a server.`);
       }
       // Rule R2 of the entry-PIN plan: nothing automatic gets a sealed value, and the refusal is SAID (`storedConnectionOf`).
       const connection = await storedConnectionOf(deps, ctx, entity);

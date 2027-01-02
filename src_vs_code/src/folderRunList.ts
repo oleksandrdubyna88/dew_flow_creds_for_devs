@@ -154,6 +154,11 @@ function stepReason(node: TreeNode | undefined, check: Check, path: readonly str
 
 const parentOf = (node: TreeNode, source: Pick<ScopeSource, 'nodeOf'>): TreeNode | undefined => (node.parentId == null ? undefined : source.nodeOf(node.parentId));
 
+/** The same question for any entry of the vault (#470): what lies there does not come back after a restart either. */
+export function inForbiddenPlace(node: TreeNode, nodeOf: ScopeSource['nodeOf']): boolean {
+  return forbiddenPlace(node, { nodeOf }, new Set()) !== undefined;
+}
+
 /** `in a skip folder` or `in the Trash` when a folder above `node` is one; `undefined` otherwise. A cycle of parents ends it. */
 function forbiddenPlace(node: TreeNode, source: Pick<ScopeSource, 'nodeOf'>, above: ReadonlySet<string>): string | undefined {
   const parent = parentOf(node, source);

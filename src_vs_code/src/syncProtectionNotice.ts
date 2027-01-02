@@ -3,8 +3,6 @@ import { healKeptVersions } from './historyHeal';
 import type { StorageManager } from './storageManager';
 import { ProtectionConflict, conflictNotice } from './syncProtection';
 
-export { keepProtectionLosers } from './syncProtection';
-
 /**
  * The sync's word about a protection conflict it settled (entry-PIN plan §5.9) — the `vscode` edge of
  * `syncProtection.ts`, so the cycle in `syncManager.ts` (at its 800-line ceiling) spends one line on it.

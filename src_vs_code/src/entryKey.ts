@@ -35,11 +35,6 @@ export interface Authenticator {
 
 export const PLATFORM = 'platform';
 
-/** One authenticator's item in a header. */
-export interface AuthenticatorItem extends KeyWrap {
-  readonly attachment?: typeof PLATFORM;
-}
-
 /** An entry has at most this many authenticators that count. A stored header is not trusted to be short. */
 export const MOST_AUTHENTICATORS = 32;
 
@@ -53,6 +48,19 @@ export function isCredentialId(value: unknown): value is string {
 /** The text of some bytes, and not one that only looks like it: the page cannot decode every such text, and would stop there. */
 function isWholeBase64url(text: string): boolean {
   return Buffer.from(text, 'base64url').toString('base64url') === text;
+}
+
+/** One authenticator's item in a header. */
+export interface AuthenticatorItem extends KeyWrap {
+  readonly attachment?: typeof PLATFORM;
+  /** The mark of the entry it was made for ({@link entryMark}), which whoever holds the entry key can check without a touch. */
+  readonly entry?: string;
+}
+
+/** The entry an item belongs to. */
+export interface EntryOf {
+  readonly accountId: string;
+  readonly entityId: string;
 }
 
 const CONTEXT = 'creds-for-devs/entry-key/v1';
@@ -77,26 +85,44 @@ function wrappingKey(prfSecret: Buffer, salt: Buffer, accountId: string): Buffer
 }
 
 /**
- * What an item is bound to beside the account: the PIN wrap it stands next to, by every field that wrap opens with. So
- * nobody can put an item of one entry beside the PIN wrap of another, or replace the PIN wrap under an item, and still
- * have the authenticator open it. A JSON array, so no two wraps have the same text.
+ * What an item is bound to: its entry, and the PIN wrap it stands next to, by every field that wrap opens with. So a
+ * touch for one entry opens nothing of another, whether only the item was put there or that entry's whole values, and
+ * nothing beside a PIN wrap that was replaced. A JSON array, so no two of them have the same text.
  */
-function besideWrap(pinWrap: KeyWrap): Buffer {
+function boundTo({ accountId, entityId }: EntryOf, pinWrap: KeyWrap): Buffer {
   const { salt, iv, tag, data, kdfN = null, kdfR = null, kdfP = null } = pinWrap;
-  return Buffer.from(JSON.stringify([CONTEXT, salt, iv, tag, data, kdfN, kdfR, kdfP]));
+  return Buffer.from(JSON.stringify([CONTEXT, accountId, entityId, salt, iv, tag, data, kdfN, kdfR, kdfP]));
+}
+
+/** The entry's mark under its own key: only who has the key can make it, so values that came from another entry are noticed. */
+function entryMark(key: Buffer, { accountId, entityId }: EntryOf): Buffer {
+  return crypto.createHmac('sha256', key).update(JSON.stringify([CONTEXT, 'entry', accountId, entityId])).digest();
+}
+
+/** Whether this is the entry's own key: the header has an authenticator, and each one this version can read was added to this very entry. */
+export function isOwnKey(key: Buffer, header: EntryHeader, of: EntryOf): boolean {
+  const mark = entryMark(key, of);
+  const items = authenticatorsOf(header);
+  return items.length > 0 && items.every((item) => isMark(item.entry, mark));
+}
+
+function isMark(given: unknown, mark: Buffer): boolean {
+  const bytes = Buffer.from(typeof given === 'string' ? given : '', 'base64');
+  return bytes.length === mark.length && crypto.timingSafeEqual(bytes, mark);
 }
 
 /**
- * The entry key wrapped for one authenticator, to stand beside `pinWrap`. Not bound to the entry's id: an import can
- * give the entry a new one, and the PIN wrap travels inside the same value.
+ * The entry key wrapped for one authenticator of this one entry, to stand beside `pinWrap`. Sync, backup, restore and the
+ * trash keep an entry's id, and no other road carries sealed values to a new one, except an id that is renamed because it
+ * could break a path (`idQuarantine`): such an entry opens with its PIN.
  */
-export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, authenticator: Authenticator, prfSecret: Buffer, now: number): AuthenticatorItem {
+export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, of: EntryOf, authenticator: Authenticator, prfSecret: Buffer, now: number): AuthenticatorItem {
   const salt = crypto.randomBytes(SALT_BYTES);
   const iv = crypto.randomBytes(IV_BYTES);
-  const wrapping = wrappingKey(prfSecret, salt, accountId);
+  const wrapping = wrappingKey(prfSecret, salt, of.accountId);
   const cipher = crypto.createCipheriv('aes-256-gcm', wrapping, iv, { authTagLength: TAG_BYTES });
   wrapping.fill(0); // the cipher has its own copy of it now
-  cipher.setAAD(besideWrap(pinWrap));
+  cipher.setAAD(boundTo(of, pinWrap));
   const data = Buffer.concat([cipher.update(key), cipher.final()]);
   return {
     kind: KIND,
@@ -105,6 +131,7 @@ export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, a
     rpId: authenticator.rpId,
     ...(authenticator.attachment === undefined ? {} : { attachment: authenticator.attachment }),
     createdAt: now,
+    entry: entryMark(key, of).toString('base64'),
     salt: salt.toString('base64'),
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
@@ -112,13 +139,13 @@ export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, accountId: string, a
   };
 }
 
-/** The entry key an authenticator's released secret opens, or nothing — another account's, a damaged item, another secret, another PIN wrap beside it. */
-export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, accountId: string, prfSecret: Buffer): Buffer | undefined {
-  const wrapping = wrappingKey(prfSecret, Buffer.from(item.salt, 'base64'), accountId);
+/** The entry key an authenticator's released secret opens, or nothing — another entry's, a damaged item, another secret, another PIN wrap beside it. */
+export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, of: EntryOf, prfSecret: Buffer): Buffer | undefined {
+  const wrapping = wrappingKey(prfSecret, Buffer.from(item.salt, 'base64'), of.accountId);
   let key: Buffer | undefined;
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', wrapping, Buffer.from(item.iv, 'base64'), { authTagLength: TAG_BYTES });
-    decipher.setAAD(besideWrap(pinWrap));
+    decipher.setAAD(boundTo(of, pinWrap));
     decipher.setAuthTag(Buffer.from(item.tag, 'base64')); // a tag of any other length throws
     key = decipher.update(Buffer.from(item.data, 'base64')); // GCM: all of it, and `final` only checks the tag — so no second copy
     decipher.final();

@@ -92,6 +92,16 @@ test('M9 the sweep drops every name of the persisted collection that no field co
   assert.deepEqual(sweepEnvCollection({ forEach: () => undefined, delete: () => undefined }), [], 'nothing to say when nothing was dropped');
 });
 
+test('the variables of the extension itself are cleared at the start without a word (#629)', () => {
+  const sweep = (...names: string[]): unknown => {
+    const live = new Set(names);
+    const said = sweepEnvCollection({ forEach: (callback) => [...live].forEach((name) => callback(name)), delete: (name) => void live.delete(name) });
+    return { said, left: [...live] };
+  };
+  assert.deepEqual(sweep('CREDS_WINDOW', 'SSH_AUTH_SOCK'), { said: [], left: [] });
+  assert.deepEqual(sweep('CREDS_WINDOW', 'BASH_ENV', 'SSH_AUTH_SOCK'), { said: ['BASH_ENV'], left: [] });
+});
+
 test('M9 the one list answers for scripts and bindings alike', () => {
   for (const name of ['GIT_EDITOR', 'TAR_OPTIONS', 'MAKEFLAGS', 'PYTHONWARNINGS', 'BROWSER', 'KUBECONFIG', 'HTTPS_PROXY', 'TMPDIR']) {
     assert.equal(isReservedEnvName(name), true, name);

@@ -7,7 +7,8 @@ import * as tls from 'node:tls';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 import type { DbRoadPerson } from '../bridgedDbRoad';
 import { DbCertStore } from '../dbCertStore';
-import { type DbRoad, type RoadDeps, queryFromServer } from '../dbRoadQuery';
+import type { DbRoad } from '../dbRoadCall';
+import { type RoadDeps, queryFromServer } from '../dbRoadQuery';
 import type { OpenTunnel } from '../sshTunnel';
 import type { UseActionContext, UseActionResult } from '../useActions';
 import { type MadeCertificate, NO_OPENSSL, SERVER, certificatesIn } from './dbCertWorld';
@@ -78,7 +79,8 @@ function world(): World {
       let tunnels = 0;
       const road: DbRoad = {
         openTunnel: () => { tunnels += 1; return Promise.resolve(tunnelTo(port)); },
-        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice) },
+        person: { acceptsSelfSigned: () => self.accepts, settingWouldHelp: () => undefined, certificateChanged: (notice) => self.changed.push(notice), passwordInPlain: () => undefined },
+        plain: { allowed: () => false, allow: () => undefined },
         certs,
       };
       const deps = {
@@ -143,7 +145,7 @@ test('an_entry_edited_while_its_question_was_open_opens_no_tunnel_to_the_address
 
 test('a_server_that_showed_a_public_certificate_before_is_not_met_anew_with_a_self_signed_one', SKIP, async () => {
   const w = world();
-  await refusedWithNothingSent(w, { remembered: () => 'public', remember: () => 'kept', trust: () => undefined });
+  await refusedWithNothingSent(w, { remembered: () => 'public', remember: () => 'kept', trust: () => undefined, trustedByPerson: () => undefined });
   assert.equal(w.changed.length, 1, 'the person is asked');
   assert.equal(w.changed[0].remembered, 'public');
 });
@@ -155,5 +157,5 @@ test('a_damaged_record_and_a_record_another_window_made_meanwhile_refuse_the_ser
   fs.writeFileSync(path.join(damaged.certsDir, record), '{');
   await refusedWithNothingSent(damaged);
 
-  await refusedWithNothingSent(world(), { remembered: () => undefined, remember: () => 'other', trust: () => undefined });
+  await refusedWithNothingSent(world(), { remembered: () => undefined, remember: () => 'other', trust: () => undefined, trustedByPerson: () => undefined });
 });

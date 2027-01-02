@@ -30,7 +30,8 @@ import { resolveExecAuth } from './sshExecAuth';
 import { describeSshTarget } from './terminalManager';
 import { ConnectOptions, RemoteWindowDeps, SessionLanded, connectEntity } from './sshConnect';
 import { KeepFocus, focusOf, keepFocusRefusal } from './keepFocus';
-import { SESSION_GREETING, SessionRequest, SessionStart, parseSessionRequest } from './sshSessionCommand';
+import { SessionRequest, parseSessionRequest } from './sshSessionCommand';
+import { startDetail } from './sshSessionStart';
 import { END_SESSION_TIMEOUT_MS, endSessionAnswer, endSessionCommand, endSessionNameOf, endSessionSummary } from './sshEndSession';
 import { remedyRunner, remoteWindowDeps, windowInfoOf } from './remoteConnectHost';
 import { WslRelayManager } from './wslRelayManager';
@@ -652,17 +653,6 @@ function sessionSummary(request: SessionRequest): string {
   const when = request.mode === 'attach-only' ? 'only if it exists' : 'created if it is not there';
   const head = `open an interactive SSH terminal in VS Code and attach the tmux session "${request.session}" (${when})`;
   return request.start === undefined ? head : `${head}; a new session starts Claude Code${startDetail(request.start)}; an existing session is only attached`;
-}
-
-/**
- * The id, the folder and the first message of a start, in the words of the consent text: ` resuming "<id>" in "<folder>" with the first message
- * "Hello" if the conversation is new`, each only when it was sent. The id and the folder are of the checked alphabet; the message is a constant.
- */
-function startDetail(start: SessionStart): string {
-  const resume = start.resume === undefined ? '' : ` resuming "${start.resume}"`;
-  const folder = start.folder === undefined ? '' : ` in "${start.folder}"`;
-  const greet = start.greet === true ? ` with the first message "${SESSION_GREETING}" if the conversation is new` : '';
-  return `${resume}${folder}${greet}`;
 }
 
 /**

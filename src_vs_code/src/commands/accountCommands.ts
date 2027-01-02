@@ -2,8 +2,10 @@
    (roadmap A1 stage 2, 2026-08-28): one function that registers a family of closures, each the size it
    was. The ceilings are a boundary for NEW code here; a handler meets them when it is next touched. */
 import { CorpPolicyState } from '../corpPolicy';
-import { refuseExit } from '../corpExits';
+import { type Exit, refuseExit } from '../corpExits';
+import type { StoredAccount } from '../types';
 import { BackupScheduler } from '../backupScheduler';
+import { snapshotSaid } from '../snapshotSaid';
 import { GoogleAuthProvider } from '../googleAuthProvider';
 import { SyncReadiness } from '../syncReadiness';
 import { SharingManager } from '../sharingManager';
@@ -52,6 +54,14 @@ export interface AccountCommandsHost {
 export function registerAccountCommands(host: AccountCommandsHost): void {
   const { backups, corpPolicyOf, googleAuth, mutated, refreshReadiness, register, reportTeamRefusals, runBackup, runRestore, sharing, storage, sync, transports, vaultKeys } = host;
   startSyncLocationNag(storage);
+  /** Says why the policy of this account forbids the exit; true when it does. Asked before a dialog opens and again before the act: the role may change meanwhile. */
+  const forbidden = (account: StoredAccount, exit: Exit): boolean => {
+    const refusal = refuseExit(corpPolicyOf?.(account.accountId), exit);
+    if (refusal !== '') {
+      void vscode.window.showWarningMessage(refusal);
+    }
+    return refusal !== '';
+  };
 
   register('credSshManager.syncNow', async () => {
     vaultKeys.noteUserActivity(); // the user is here: postpone auto-lock
@@ -113,7 +123,7 @@ ${detail}
     }
   });
 
-  register('credSshManager.setSyncPin', () => sync.setPin());
+  register('credSshManager.setSyncPin', (target) => sync.setPin(accountOf(target)));
 
   register('credSshManager.addAccount', async () => {
     const picked = await vscode.window.showQuickPick(
@@ -170,7 +180,7 @@ ${detail}
 
   register('credSshManager.setBackupLocation', async (target) => {
     const element = asElement(target);
-    if (element?.kind !== 'account') {
+    if (element?.kind !== 'account' || forbidden(element.account, 'backup')) {
       return;
     }
     const current = backupPathFor(element.account);
@@ -211,6 +221,9 @@ ${detail}
       }
     }
 
+    if (forbidden(element.account, 'backup')) {
+      return;
+    }
     await setAccountBackupPath(element.account.email, folder);
     void vscode.window.showInformationMessage(
       `${element.account.email}: snapshots will be written to ${folder}.`,
@@ -220,7 +233,7 @@ ${detail}
 
   register('credSshManager.setBackupSchedule', async (target) => {
     const element = asElement(target);
-    if (element?.kind !== 'account') {
+    if (element?.kind !== 'account' || forbidden(element.account, 'backup')) {
       return;
     }
     const current = backupIntervalHoursFor(element.account);
@@ -266,6 +279,9 @@ ${detail}
     }
 
     // No reschedule() call: the scheduler's own configuration listener restarts it.
+    if (forbidden(element.account, 'backup')) {
+      return;
+    }
     await setAccountBackupInterval(element.account.email, hours);
     const where = backupPathFor(element.account);
     void vscode.window.showInformationMessage(
@@ -278,13 +294,15 @@ ${detail}
   });
 
   register('credSshManager.backupNow', async () => {
-    await backups.runDue(true);
-    void vscode.window.showInformationMessage('Vault snapshot taken.');
+    const { done, text } = snapshotSaid(
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Taking vault snapshots…' }, () => backups.takeNow()),
+    );
+    void (done ? vscode.window.showInformationMessage(text) : vscode.window.showWarningMessage(text));
   });
 
   register('credSshManager.setAccountNasPath', async (target) => {
     const element = asElement(target);
-    if (element?.kind !== 'account') {
+    if (element?.kind !== 'account' || forbidden(element.account, 'move')) {
       return;
     }
     const current = nasPathFor(element.account);
@@ -346,6 +364,9 @@ ${detail}
     if (location === undefined || location.length === 0) {
       return;
     }
+    if (forbidden(element.account, 'move')) {
+      return;
+    }
     // A new place is another vault: its cached key is forgotten, or the next sync calls it tampered (2026-12-01).
     await changeSyncLocation(element.account, location, {
       current: () => nasPathFor(element.account),
@@ -366,8 +387,11 @@ ${detail}
     if (element?.kind !== 'account') {
       return;
     }
+    // Not to a role that may not take the vault away: that vault, and what the server knows of the person, stay for the company.
+    const stays = refuseExit(corpPolicyOf?.(element.account.accountId), 'move') !== '';
     const confirmed = await vscode.window.showWarningMessage(
-      `Remove profile ${element.account.email} and delete its stored tree and passwords? This cannot be undone.`,
+      `Remove profile ${element.account.email} and delete its stored tree and passwords? This cannot be undone.`
+        + (stays ? ' Its vault stays on the server of your company, as it was at the last sync: what was not synced since is lost.' : ''),
       { modal: true },
       'Remove',
     );
@@ -376,16 +400,16 @@ ${detail}
     }
     // Offer to also wipe the encrypted vault (and inbox) at the sync location,
     // not just the local copy.
-    const transport = transports.forAccount(element.account);
+    const transport = stays ? undefined : transports.forAccount(element.account);
     if (transport !== undefined) {
       const wipe = await vscode.window.showWarningMessage(
-        `Also delete ${element.account.email}'s encrypted vault from ${transport.location}? Other machines syncing this account will lose it too.`,
+        `Also delete ${element.account.email}'s encrypted vault from ${transport.location}? A computer that still has this account writes its own copy there again at its next sync, so remove the account there too.`,
         { modal: true },
         'Delete remote too',
         'Keep remote',
       );
-      if (wipe === undefined) {
-        return; // Esc — abort the whole removal
+      if (wipe === undefined || (wipe === 'Delete remote too' && forbidden(element.account, 'move'))) {
+        return; // Esc, or a role that changed while the question was open — abort the whole removal
       }
       if (wipe === 'Delete remote too') {
         try {
@@ -403,9 +427,9 @@ ${detail}
     }
     mutated();
     void vscode.window.showInformationMessage(
-      element.account.provider === 'microsoft'
+      (element.account.provider === 'microsoft'
         ? `Removed profile ${element.account.email}. To also sign out of the Microsoft session, use the Accounts menu in the Activity Bar.`
-        : `Signed out and removed profile ${element.account.email}.`,
+        : `Signed out and removed profile ${element.account.email}.`) + (stays ? ' Its vault stays on the server of your company.' : ''),
     );
   });
 
@@ -511,4 +535,10 @@ async function nagOnce(storage: StorageManager): Promise<void> {
   if (picked !== undefined) {
     await vscode.commands.executeCommand('credSshManager.setAccountNasPath', { kind: 'account', account: picked });
   }
+}
+
+/** The account of the row that was clicked; none from the Command Palette. */
+function accountOf(target: unknown): StoredAccount | undefined {
+  const element = asElement(target);
+  return element?.kind === 'account' ? element.account : undefined;
 }

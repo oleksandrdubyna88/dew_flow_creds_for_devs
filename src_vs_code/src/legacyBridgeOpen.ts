@@ -17,7 +17,7 @@ import { type CallAuth, withWrittenKeyUntilExit } from './writtenKey';
  * *Open Remote Bridge* while the switch of the new flow is off (`bridgeFlowSwitch.ts`; the plan's §4.5): the road of the released
  * extension, as it was on `main` before change 11.1. A token is minted (which also starts the broker), `ssh -R` forwards a fresh socket
  * path on the server to the MAIN broker port, and the person is offered the setup block to paste there. It hands the server's login the
- * whole broker (cause D5 of the plan), which is why the new flow replaces it; until E4.1 turns the switch on it stays what ships.
+ * whole broker (cause D5 of the plan), which is why the new flow replaced it. No build that ships takes this road: the switch is on.
  */
 export interface LegacyBridgeHost {
   readonly agentServer: Pick<CredsAgentServer, 'share'>;

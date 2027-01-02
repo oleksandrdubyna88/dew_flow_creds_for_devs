@@ -15,7 +15,7 @@ import { CredsProduct, CREDS_MCP, CREDS_CLI } from '../credsInstall';
 import { startInstallUpkeep } from '../addToPath';
 import { CredTreeDataProvider } from '../treeDataProvider';
 import { SshAgentManager } from '../sshAgentManager';
-import { AGENT_SERVED_NOTE } from '../sshAgentTexts';
+import { AGENT_SERVED_NOTE, askedAgainMessage } from '../sshAgentTexts';
 import { StorageManager } from '../storageManager';
 import { VaultKeys } from '../vaultKeys';
 import * as vscode from 'vscode';
@@ -67,7 +67,7 @@ export interface AgentCommandsHost {
   readonly offerInstall: (product: CredsProduct) => Promise<void>;
   readonly provider: CredTreeDataProvider;
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
-  readonly setAliasMap: (next: AliasMap) => Thenable<void>;
+  readonly changeAliases: (of: (now: AliasMap) => AliasMap) => Promise<void>;
   readonly sshAgent: SshAgentManager;
   readonly state: ConsentStampStore;
   /** The WSL relays this window runs, so Connect can tell which machine its terminal is on. */
@@ -97,12 +97,12 @@ export interface AgentCommandsApi {
 }
 
 export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi {
-  const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, setAliasMap, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
+  const { MACHINES, agentServer, aliasMap, bridgeScopes, bridgeSessions, bridges, listBridgeable, log, mutated, offerInstall, provider, register, changeAliases, sshAgent, state, storage, storageDir, vaultKeys, wslRelay } = host;
 
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
   const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, standingOf: host.standingOf, log: (message) => log.info('bridge', message) };
   const optIns = new BridgeOptIns(storageDir, (message) => log.warn('bridge', message));
-  // §4.5: off in every build that ships. Off, Open Remote Bridge is the released road (`legacyBridgeOpen.ts`) and nothing is restored.
+  // On in every build that ships. Off, Open Remote Bridge is the old road (`legacyBridgeOpen.ts`) and nothing is restored.
   const flowOn = host.bridgeFlow ?? BRIDGE_FLOW_ENABLED;
   const isOpen = (key: string): boolean => (flowOn ? bridgeSessions.has(key) : bridges.isOpen(key));
   /** The person's Close, or a check that found the bridge not up: no reconnect, and no restore after a reboot. With the switch off, the old road's stop. */
@@ -428,7 +428,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     }
 
     if (!flowOn) {
-      // §4.5: the released road (it forwards to the main broker port; cause D5) until E4.1 turns the switch on. The check closes nothing, as before.
+      // The old road (it forwards to the main broker port; cause D5). The check closes nothing, as before.
       await openLegacyBridge(scopedHost, accountId, node, details, (remote) => void verifyBridgeSocket(accountId, details, remote, () => Promise.resolve()));
       return;
     }
@@ -487,7 +487,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
         title: `"${node.name}" is available to the CLI as "${existing}"`,
       });
       if (answer?.startsWith('Remove') === true) {
-        await setAliasMap(withoutAlias(aliasMap(), existing));
+        await changeAliases((now) => withoutAlias(now, existing));
         void vscode.window.showInformationMessage(`"${existing}" is no longer available to the CLI.`);
       }
       return;
@@ -506,7 +506,7 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
       return;
     }
 
-    await setAliasMap(withAlias(aliasMap(), name.trim(), { accountId, entityId: node.id, kind: resolveKind(details) }));
+    await changeAliases((now) => withAlias(now, name.trim(), { accountId, entityId: node.id, kind: resolveKind(details) }));
     void vscode.window.showInformationMessage(`"${node.name}" is now available in the terminal${cliAliasNote(details)} as: ${cliCommandFor(details, name.trim())}`);
   });
 
@@ -731,13 +731,6 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     host.onDidUnlock?.(() => void restoreScopedBridges(scopedHost, optIns));
   }
   return { closeAnywhere, closedByRequest: closedByRequestOf(removeOptIn) };
-}
-
-/** What *Ask for Every Use Again* tells the person: which of the two things is true of this key. */
-function askedAgainMessage(name: string, hadWindow: boolean): string {
-  return hadWindow
-    ? `"${name}" asks for every use again — the key stays loaded.`
-    : `"${name}" had no open window — every use already asks.`;
 }
 
 /**

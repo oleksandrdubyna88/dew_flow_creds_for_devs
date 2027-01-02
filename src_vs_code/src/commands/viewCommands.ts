@@ -36,12 +36,13 @@ export interface ViewCommandsHost {
   readonly scanText: (text: string, what: string) => Promise<void>;
   readonly sharing: SharingManager;
   readonly storage: StorageManager;
+  readonly storageDir: string;
   readonly treeView: vscode.TreeView<TreeElement>;
   readonly vaultKeys: VaultKeys;
 }
 
 export function registerViewCommands(host: ViewCommandsHost): void {
-  const { announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, treeView, vaultKeys } = host;
+  const { announceArrival, clicks, doorsAt, log, moveFolder, provider, register, scanText, sharing, storage, storageDir, treeView, vaultKeys } = host;
 
   register('credSshManager.refresh', () => refreshView({ storage, provider, sharing })); // #439: other windows' writes are told first
 
@@ -60,7 +61,7 @@ export function registerViewCommands(host: ViewCommandsHost): void {
 
   // T21/T22: the help page — the yellow question mark in the view's title bar.
   register('credSshManager.help', () => showHelp());
-  register('credSshManager.openSettings', () => showSettings());
+  register('credSshManager.openSettings', () => showSettings({ storageDir, nameOf: (accountId, entityId) => storage.getNode(accountId, entityId)?.name }));
 
   const openSearch = searchBoxOpener(() => vscode.window.createInputBox()); // the one filter box that may be open
 

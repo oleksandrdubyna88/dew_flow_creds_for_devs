@@ -67,6 +67,15 @@ export function clockUntil(epochMs: number, nowMs: number, offsetMinutes: number
   return localDay(end, offsetMinutes) === localDay(nowMs, offsetMinutes) ? clock : `${clock} tomorrow`;
 }
 
+/**
+ * `11:52` — when something already happened; `2026-12-31 11:52` when that was not today (#468). `offsetAt` gives the zone's minutes east of
+ * UTC at an instant: the clock may have been changed between then and now.
+ */
+export function clockAt(epochMs: number, nowMs: number, offsetAt: (epochMs: number) => number): string {
+  const wall = wallTime(epochMs, offsetAt(epochMs));
+  return localDay(epochMs, offsetAt(epochMs)) === localDay(nowMs, offsetAt(nowMs)) ? wall.slice(11, 16) : wall.slice(0, 16);
+}
+
 /** The calendar day, as a day number, on the wall clock of a zone `offsetMinutes` east of UTC. */
 function localDay(epochMs: number, offsetMinutes: number): number {
   return Math.floor((epochMs + offsetMinutes * 60_000) / 86_400_000);

@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const net = require('node:net');
 const { startFake, startRelay } = require('./dbRoadFakes.cjs');
 const { leaksIn, masked } = require('./dbRoadLeaks.cjs');
-const { carry, USER } = require('./dbRoadServers.cjs');
+const { carry, REDIS_LOG, USER } = require('./dbRoadServers.cjs');
+const { CLICKHOUSE_TABLES } = require('./dbRoadClickhouseServers.cjs');
+const { CASSANDRA_FILES_WITH } = require('./dbRoadCassandraServers.cjs');
 const { storedOf } = require('./dbRoadProduct.cjs');
 const { until } = require('./dbRoadTool.cjs');
 
@@ -75,8 +77,16 @@ function kitOf({ rig, window, at, processes = commandLines }) {
   const secret = (user, nonces = []) => ({ user, word: rig.word, nonces });
   const kit = {
     rig, window, at, processes, calls: [],
+    mongo: { mo: { host: 'mo', port: 27017 }, 'mo-plain': { host: 'mo-plain', port: 27017 } },
+    redis: { re: { host: 're', port: 6379 }, 're-plain': { host: 're-plain', port: 6379 } },
+    redisLog: async (name) => (await rig.tool.exec(rig.containers[name], REDIS_LOG)).out,
+    clickhouse: { ch: { host: 'ch', port: 8443 }, 'ch-plain': { host: 'ch-plain', port: 8123 } },
+    clickhouseTables: async (name) => (await rig.tool.exec(rig.containers[name], CLICKHOUSE_TABLES)).out,
+    elasticsearch: { es: { host: 'es', port: 9200 }, 'es-plain': { host: 'es-plain', port: 9200 } },
+    cassandra: { ca: { host: 'ca', port: 9042 }, 'ca-plain': { host: 'ca-plain', port: 9042 } },
+    cassandraFilesWith: async (name, text) => (await rig.tool.exec(rig.containers[name], CASSANDRA_FILES_WITH, { input: text })).out,
     /** An entry's connection, by the rig's own user and password unless the leg says another. */
-    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master' }[dbType], ...given }),
+    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig', redis: '0', clickhouse: 'rig', elasticsearch: '', cassandra: 'rig' }[dbType], ...given }),
     /** One query; `call.onStart` runs when its turn comes. */
     async ask(call) {
       const result = await window.ask(call);
@@ -99,6 +109,12 @@ function kitOf({ rig, window, at, processes = commandLines }) {
       nextPort += 1;
       await carry(rig, { backward: [[relay.there, relay.port]], onward: [[here, host, port]] });
       return relay;
+    },
+    /** A port of this computer that leads to a server as the bridge's server sees it, for what the rig says to it by itself. */
+    async reach({ host, port }) {
+      const here = await freePort();
+      await carry(rig, { onward: [[here, host, port]] });
+      return here;
     },
     /** Asks the liar as its entry `name`. */
     askLiar: (liar, name, more = {}) => kit.ask({ name, dbType: liar.type, stored: kit.stored(liar.type, { host: '127.0.0.1', port: liar.there }), query: 'select 519', ...more }),

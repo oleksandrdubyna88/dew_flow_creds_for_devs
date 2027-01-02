@@ -21,6 +21,261 @@ from before the key was added open only with the PIN.
 Update the extension on every computer first. An older version still asks for the PIN, and after it saves such an entry you have to
 add the fingerprint again. If another computer's change brings back a fingerprint that you removed, the sync says so.
 
+### Fixed — a false warning at the start about terminal variables (#629)
+
+- The warning *CredsForDevs cleared $CREDS_WINDOW, $SSH_AUTH_SOCK from the terminal variables…* is gone. The extension sets both itself. If you once bound a field to `SSH_AUTH_SOCK`, choose another name in *Edit*: that name is refused.
+
+### Added — a database entry can be a Cassandra, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `cassandra` takes a `cassandra://` address (port 9042 unless it names another), with a keyspace if you like. Measured with Cassandra 4.1 and 5.0:
+
+- **One CQL statement.** The rights of the entry's user decide what it may do. The first 1000 rows are returned as JSON, and the answer says when there can be more. Large numbers keep their digits.
+- **`system_auth`, `system_traces`, `system_views` and `system.prepared_statements` are refused**: password hashes stand there, or the statements of others, a `CREATE ROLE` with its password among them.
+- Only a login with user and password is used. A server that asks for another one is sent nothing of the entry.
+- Cassandra is sent its password as it is, so the rules of Redis, ClickHouse and Elasticsearch hold, with the checkbox *Require TLS* too.
+
+### Fixed — the form keeps the options of a connection string (#608)
+
+- An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
+- A `mongodb+srv` address allows no port. If you type one, the string becomes `mongodb`, with `tls=true` written out unless it already says `tls` or `ssl`.
+
+### Fixed — an agent that changes a database password changes nothing else (#622)
+
+- The stored connection string keeps its options, such as `sslmode=require` or `Encrypt=True`, and the scheme `mongodb+srv`. Until now a rotation dropped them without a word. If an agent has rotated the password of a database entry for you, check that its options are still there; the version before it is under the entry.
+- A string in which the password cannot be replaced safely is refused before anything is changed, for example a MongoDB string with several hosts.
+
+### Fixed — three things a person could not do (#611)
+
+- **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the commands that change the sync location and the snapshots are refused, and removing the account leaves the vault on the company server. The VS Code settings for these places are not checked.
+- **Run with Secrets** keeps its terminal open after a command that ended well, until you press Enter. Until now the tab closed at once, with the output in it.
+- **The welcome text** of the empty view is shown. Three rows with nothing in them stood in its place.
+- **Set Sync PIN** on an account row is about that account, and no longer asks which one.
+
+### Fixed — texts that were not true (#611)
+
+- **My Role and Policy…** and the list of **Set Role…** no longer say that sharing and moving are "not yet applied". They are.
+- The list of folder types names all nine folders of a **Project**.
+- The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
+- **Delete remote too** says that a computer which still has the account writes its copy there again.
+- **Read this from code**: the last line under the code changes with the language. For a config in .env, YAML, XML, TOML or INI the text under the code says that the code reads JSON, and what to put in its place (not for Bash, which writes the text as it is). An agent that asks for the code is told the same.
+- The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
+- The text field of a port forward has its full width again.
+
+### Fixed — two things that went wrong without a word (#611)
+
+- **A port forward that cannot be read** is named when you save, and the form stays open. Until now the row was gone after the save.
+- **Snapshot Vault Now** says for which account no snapshot was taken, and why. Until now it always said that one was taken.
+
+### Fixed — security keys on a vault that is sealed to an organisation server (#611)
+
+- A **dev** can add a security key again, and remove the last one. Both failed, although the extension itself asks for the key to be registered again.
+- **Set Up Recovery Code** says at once that a sealed vault cannot have a printed code. Until now it went on and ended with an HTTP error.
+- When somebody is no longer a **dev**, the security keys that were sealed with the vault are taken out of it, and the person is told to register them again.
+
+### Fixed — a download is installed only when it was checked, and a print of a secret is noticed on every line of a script (#611)
+
+- **Install creds** and **Install the MCP Server…** stop when the checksum of the release cannot be read. Until now they installed the file with a warning.
+- The question before a script that prints a secret missed a print at the start of a later line, in Bash and PowerShell.
+
+### Changed — the help covers everything the product does, with pictures, and finds an answer from a pasted error message (#610)
+
+- **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
+- **Every article has at least one picture**, and three of them move. All of them show an invented vault.
+- **Something does not work?** Paste the message into the search: the help has 327 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
+
+### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
+
+In a command of an agent, letters written as `\u0041` are refused, so that you read in the question what is sent. Behind an allowed one, such as `\u00fc`, they passed. No forbidden command got through that way.
+
+### Added — a database entry can be an Elasticsearch, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `elasticsearch` takes an `http://` or `https://` address (port 9200 unless it names another). Measured with Elasticsearch 6.8, 7.17 and 9.6; OpenSearch is refused.
+
+- **One request, written as in the console of Kibana:** `GET /orders/_search` on the first line, the body below it. Only requests of a fixed list go out: searching and counting, documents, `_bulk`,
+  mappings and settings, and creating or deleting one index by its full name. SQL is not among them.
+- **An index whose name starts with a dot cannot be named**, neither in the path nor in a body, because Elasticsearch keeps the password hashes of its users in one. Even so, give the entry a user with
+  rights to the needed indices only: an administrator can read more than a list can stop, for example through an alias that already exists.
+- **A `_bulk` that failed in part is an error**, and the failed actions are named first. Elasticsearch 6.8 wants `"_type": "_doc"` in every action, has no `_update/{id}` (use `_bulk` there),
+  and takes mappings with `?include_type_name=false`.
+- A new index takes no aliases, because under a name that others write to it would take their writes.
+- Elasticsearch is sent its password as it is, so the rules of Redis and ClickHouse hold, with the checkbox *Require TLS* too.
+
+### Added — a database entry can be a ClickHouse, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `clickhouse` takes an `http://`, `https://` or `clickhouse://` address of ClickHouse's HTTP port (usually 8123, or 8443 with TLS). Through a Remote Bridge
+the extension asks ClickHouse itself, on **Windows** and **Linux**, with no container and no client program:
+
+- **One SQL statement.** The rights of the entry's user decide what it may do. The answer is JSON unless the statement names a `FORMAT`, and large numbers keep their digits. A statement
+  that fails after its first rows is an error, never half an answer.
+- **ClickHouse is sent its password as it is**, so the rules of Redis hold: with no TLS, or with a first certificate that no public CA vouches for, the query is refused and you are asked
+  once for each entry, server and address. *Settings* lists what you allowed without TLS.
+- The form has a new checkbox *Require TLS* for this type. An entry with it is never asked without TLS, and no permission changes that.
+- The password goes only to a server that answered as a ClickHouse on the same connection. Outside a Remote Bridge an agent's query of a ClickHouse entry is refused.
+- A version before this one keeps such an entry. If you edit it there, it is saved as PostgreSQL: choose `clickhouse` again in this version and check *Require TLS* and the port.
+
+### Fixed — agents that use one SSH entry at the same time no longer end each other's connection (#241)
+
+- An SSH terminal of an entry with a password opens beside the earlier ones. Before, each new one closed the last, also when an agent was
+  working in it. Close the tabs you no longer need: each of them keeps its connection.
+- Calls that start together no longer catch a helper file half written, which could fail a login now and then.
+
+### Fixed — a save in one VS Code window is never undone by another window (#582)
+
+With two windows open, a save in one could be lost when the other window wrote anything in the next half second, even the opening of a
+folder. VS Code keeps the whole local state of an extension as one value, and a window that has not heard of a change puts its old copy back.
+The state that all windows share is now in files of the extension's own storage folder, where a window changes only what it means to change
+and sees the work of another window at once.
+
+- **Reload every VS Code window after the update.** A window with the older version still saves the old way. Its saves are taken over, and
+  its old state undoes nothing in the new windows, but a save made in it can still be lost. One message reminds you at the first start.
+- A downgrade or a reinstall finds a copy where the older versions read it. It is made about three seconds after a change and when the
+  window closes, so only a crash in those seconds can leave the last change out of it. What you allowed on this computer (trusted commands, *Always Run These*, agent approvals) is not restored from that
+  copy after a reinstall; you are asked again.
+- When a file cannot be read, its last copy is used and a message says that the latest changes may be missing.
+- Two windows that edit at the same moment no longer give their edits the same version number.
+- A password, a key or any other secret changed in one window is never taken for the old one in another: for the moment until VS Code has
+  told the other window (usually a fifth of a second) the reading waits. Until now a sync in that moment could send the old password as the
+  newest. When the new value does not come within ten seconds, the old one is neither shown nor synced, and a message says so.
+
+### Added — a Terminal entry can keep Claude Code in tmux on a server (#593)
+
+The form of a Terminal entry has a new box, **Keep in tmux and start Claude Code**. Ticked, the entry has no command to write: you pick one of
+your SSH entries, or type a host on the last line of the list, and give a folder on that host if you want one.
+
+- Running the entry attaches the tmux session that has the entry's name. If there is none, it is made, and Claude Code continues the newest
+  conversation of that name in that folder.
+- If no conversation is found, the tab asks: a new one, the list of Claude Code, or a shell. Nothing new starts by itself, and a conversation
+  that is open in another Claude Code there is not opened twice.
+- The approval shows the server, the session and the folder instead of a long line. A change of any of them asks again.
+- After a restart of VS Code an open tab comes back by itself, also over an SSH entry, and does not take the keyboard. If something has to be
+  asked first, it is offered instead.
+- Only its own arrow and *Run in Folder…* run it. A dependency chain, a VPN's *Started by*, *Run with Secrets* and an agent are refused.
+- An entry of this kind that somebody shares with you arrives without the sender's SSH entry, and a message asks you to choose a server.
+- The name of the entry is the name of the session, so it can have only letters, digits, `_` and `-`. tmux and Claude Code must be installed
+  on the server, which must be a Linux or macOS host.
+
+### Added — the SSH agents of every VS Code window, in one section of the tree (#468)
+
+Each VS Code window runs its own SSH agent, and until now a window showed only its own. The new section **SSH Agents**, below *Bridges*, has
+one row for each window of this profile on this computer whose agent has started. The line of a window already says how many keys it holds
+and whether one signs without asking (`3 keys · 1 signs without asking until 12:10`); open it to see the keys.
+
+- A key shows until when it signs or logs in without asking, whether its prompts are paused, when a request marked as forwarded was last
+  seen, and its fingerprint. An entry marked for the agent that a window does not serve is shown as *marked, not loaded there*,
+  unless that window has more keys than its report lists (128).
+- The keys of this window have three actions: **Ask for Every Use Again**, **Resume Prompts** and **Unload from This Agent**. Unload does not
+  clear the mark of the entry, so the key comes back when the window reloads (one with its own PIN needs *Add to SSH Agent* again), and the message says so. No action reaches another window;
+  locking the vaults still ends every signing window in all of them.
+- What another window holds is shown as that window reported it, up to about 8 seconds late. A window that stopped reporting while its process
+  runs, and one whose report cannot be read, say that; they never look like a window with no keys.
+- **Reload every VS Code window after the update.** A window with the older version is listed as *announces an agent, does not report*.
+- For this each window writes a small file in the extension's storage folder: its name, the address of its agent, and the ids, fingerprints and
+  times of its keys. It holds no key and no entry name, and no signature and no prompt depends on it.
+
+## [1.37.0] — 2027-01-01 — tmux terminals come back after a restart
+
+### Added — tmux terminals come back after a restart of VS Code (#470)
+
+After a reload or a restart the terminals of your entries were empty shells with the old names. Now an entry whose line only attaches to
+tmux (`tmux attach …`, `tmux new -A -s …`, also through plain `ssh`) is **opened again by itself** and attached to its session: in the
+window where it was open, in the same order, without taking the keyboard.
+
+- It happens once CredsForDevs has started in that window and the vaults are open.
+- The line must be unchanged and approved on this computer. If the entry runs its dependencies first, approved ones run again too.
+- Everything else that was open is offered in one notice with **Run These**: another command whose tab VS Code brought back, an entry
+  set to *Runs over SSH*, and dependencies that need a question. An entry whose line changed or is not approved is only named there. The old
+  empty tab is closed only when CredsForDevs can see that no command was started in it; otherwise it stays beside the new one.
+- **Always Run These** in that notice runs them and lets them start by themselves from then on, unless a dependency needs a question. The whole command runs, so one that creates a
+  tmux session creates it again when it is gone. The choice is kept on this computer and holds for exactly that command; the entry's form
+  shows it as *Run again by itself after a restart of VS Code*. An entry set to *Runs over SSH* is still only offered.
+- A tab you closed stays closed. An entry in the Trash or in a folder named `skip` does not come back.
+- *Restore Terminals* in the settings turns it off. Terminals opened before this version are not remembered.
+
+### Added — an agent can continue a Claude Code conversation without the risk of a new, empty one (#568)
+
+`start` of `creds_open_terminal` takes `stayOpen: true` together with `resume`. When Claude Code does not end normally, for example because it
+does not find the conversation, the terminal now says so under Claude Code's own message, and a shell stays open in the same folder. No new
+conversation is started. A normal end closes the session as before, and calls without `stayOpen` work as before. The approval text names the
+shell that stays open. It needs this version of the extension and a `creds-mcp` that knows the field.
+
+### Fixed — a sync looks again before it replaces the vault, so it does not undo what you saved meanwhile (#578)
+
+A sync read your vault, combined it with the copy from the other computers, and then replaced everything with the result. If you saved,
+added or deleted something in between, in this window or another one, and the other copy brought a change too, your change was undone
+and nothing was said. Now the sync looks again right before it replaces anything, and starts again when something changed. If the vault
+keeps changing, it leaves the work to the next sync; *Sync Now* then says so. One short gap remains: VS Code tells a window about a
+save in another window with a small delay, and a sync that replaces the vault in that moment does not see the save yet.
+
+### Fixed — one damaged value no longer stops the sync of the whole account (#579)
+
+A stored value of one unusual damaged shape, for example a note with the text `{"v":1,"lock":null}`, made every sync of its account
+fail. It is now treated as damaged like any other: it is carried as it is, and all other entries sync.
+
+### Fixed — the browser page for a security key is stricter, and Cancel always ends it
+
+An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
+keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
+also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
+program opens the same page, the step ends and says so (also a reload, if your browser blocks cookies for the page). If you touch the key after the step has ended, the page tells you to start again from VS Code.
+
+### Fixed — Google sign-in goes on after an unexpected request, and Cancel always ends it (#587)
+
+While you signed in with Google, an unexpected request from another program on this computer could raise an error inside the
+extension. Such a request is now refused, and the sign-in goes on. *Cancel* and the time limit now also work while VS Code still asks whether to
+open the link.
+
+## [1.36.0] — 2026-12-31 — Remote Bridge for everybody, with MongoDB and Redis
+
+### Changed — *Open Remote Bridge…* works the new way for everybody (#519)
+
+The new flow of the Remote Bridge, built in 1.25.0 and kept off until now, is **on**:
+
+- **You pick what the agent on the server may use**, and it reaches only that. The old way gave the server every entry that is open to agents.
+- **Nothing to paste.** `creds` 0.6.0 and `creds-mcp` 0.12.0 or later on the server find the bridge by themselves. If yours are older, use
+  *Install creds on the Host…* first; an old one says that no window answers.
+- **It comes back** after a dropped connection, and after a restart of VS Code once the vault is open, until you close it. *Lock Vaults* closes
+  it too, until the next unlock.
+- **Every window shows every bridge** in the *Bridges* section, and can close it.
+- **An agent on the server can query databases near that server**: PostgreSQL, MySQL, MariaDB and SQL Server, and from this release MongoDB
+  and Redis. The agent does not get the password. On Windows a query of a SQL database runs in a container: *Prepare Database Container*
+  builds it once. *Settings* has *Accept Self Signed Database Certificates* for databases without a public certificate.
+  It had no effect until now: if you turned it on in an earlier version, it counts from this one.
+
+**The extension starts with every VS Code window now**, once the window is up, also when you do not open its view. Without that a bridge would
+not come back. If auto-sync is on, it runs then too, and so does the broker if an entry is open to agents.
+
+### Added — an agent on a server can query a MongoDB through a Remote Bridge (#519)
+
+For a VS Code on **Windows** or **Linux**:
+
+- **The extension asks MongoDB itself**, with no `mongosh` and no container. The password stays in the extension's process and is never sent to
+  the database: the login is SCRAM, and the server has to prove that it knows the password too.
+- **The agent sends one database command as JSON**, such as `{"find": "users", "limit": 10}`, not a line of `mongosh`. A fixed list of
+  commands goes through: reading, writing, aggregating, collections and indexes. JavaScript, other databases and the stored logins are refused.
+- **The certificate rules are those of the other databases.** With *Accept Self Signed Database Certificates* on, a MongoDB with no TLS is
+  accepted too, unless the entry says `tls=true` or `ssl=true`, or a certificate of this database is remembered.
+  Without TLS somebody in the database's place is not sent the password, but can guess a weak one from the login, and can use the login of
+  that query to work in the database.
+- An entry holds one `mongodb://` address. `mongodb+srv://`, several hosts and client certificates are refused.
+
+### Added — a database entry can be a Redis, and an agent on a server can query it through a Remote Bridge (#519)
+
+- **The type `redis` of a database entry**, with the address as `redis://` or `rediss://` and the number of the database. *Open in DB Extension*
+  hands it to Database Client.
+- **An older version of the extension** keeps such an entry as it is when it syncs. If you edit the entry there, it is saved as PostgreSQL: choose
+  `redis` again in this version.
+
+Through a Remote Bridge the extension asks Redis itself, on **Windows** and **Linux**:
+
+- **The agent sends one command**, written as for `redis-cli`. A fixed list goes through: commands that read or change keys and values, and
+  `DBSIZE`, `INFO`, `PING` and `TIME`. Scripts, `CONFIG`, `ACL` and `KEYS` are refused. Off a Remote Bridge the query is refused.
+- **Redis is sent its password as it is.** When the entry has a password and Redis has no TLS, or shows a first certificate that no public CA vouches for, the query is refused
+  and you are asked: *Allow for this database* counts for that entry, server and address, and for a certificate only for the one shown. *Settings* lists what you
+  allowed without TLS, to take it back. Both also need *Accept Self Signed Database
+  Certificates*. An entry with `rediss://`, or whose certificate is remembered, never goes without TLS.
+- Client certificates, clusters and Sentinel are not supported.
+
 ### Fixed — a sync no longer deletes the previous versions of your entries (#574)
 
 A sync that brought any change from another computer deleted the *previous versions* of every entry in that account, unless the

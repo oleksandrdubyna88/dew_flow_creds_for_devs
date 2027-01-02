@@ -32,9 +32,9 @@ export function browserErrorHint(error: string): string {
   if (/notallowed/i.test(error)) {
     return (
       `${error} — this vault asks the key to verify you, not just to be touched. ` +
-      'Either the prompt was cancelled or timed out, or the authenticator has no PIN ' +
-      'or biometric set up. Set a PIN on the key (ykman fido access change-pin) or ' +
-      'enable Windows Hello / Touch ID, then try again. The browser does not say ' +
+      'Either the prompt was cancelled or timed out, or the key has no PIN ' +
+      'or fingerprint set up. Set a PIN on the key (ykman fido access change-pin), ' +
+      'then try again. Windows Hello and Touch ID cannot be used here. The browser does not say ' +
       'which of these it was, on purpose.'
     );
   }

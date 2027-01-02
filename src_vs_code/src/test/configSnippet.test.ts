@@ -7,6 +7,9 @@ import {
   SNIPPET_LANGUAGES,
   snippetFor,
 } from '../configSnippet';
+import { snippetAnswer } from '../entityViewPage';
+import { configSnippetResult } from '../mcpSnippetRoute';
+import type { EntityMetadata } from '../types';
 import { cleanupScope, ownedDir } from '../../scripts/lib/leftovers.cjs';
 
 /** Every folder this file makes is owned and claimed, and removed when the file's tests end. */
@@ -22,7 +25,10 @@ after(() => scope.close());
  * starting an application against nothing.</p>
  */
 
-const CONTEXT = { envVar: 'CREDSFORDEVS_KEY', fileName: 'appsettings.Development.json' };
+/** A config entry as the page and the agent's route get it. */
+const entry = (configFormat?: EntityMetadata['configFormat']): EntityMetadata => ({ id: 'e1', name: 'orders', isSshEnabled: false, isConfig: true, configFormat }) as EntityMetadata;
+
+const CONTEXT = { envVar: 'CREDSFORDEVS_KEY', fileName: 'appsettings.Development.json', format: 'json' } as const;
 
 function everySnippet(): { id: string; code: string }[] {
   return SNIPPET_LANGUAGES.flatMap((language) =>
@@ -371,5 +377,22 @@ test('the old shapes are what the detector catches — a positive control', () =
   ];
   for (const line of old) {
     assert.ok(ARGUMENT_SHAPES.some((shape) => shape.test(line)), `the detector misses: ${line}`);
+  }
+});
+
+test('the page and an agent are told when the config is not the JSON that the code reads', () => {
+  // The code was offered for a YAML file without a word, and failed in the program that took it (#611).
+  const told = (language: string, format?: EntityMetadata['configFormat']): unknown[] => [
+    snippetAnswer({ details: entry(format) } as Parameters<typeof snippetAnswer>[0], `${language}|`).does,
+    configSnippetResult(entry(format), language, undefined).snippet?.does,
+  ];
+  for (const [language, format, label] of [['python', 'yaml', 'YAML'], ['csharp', 'env', '.env']] as const) {
+    for (const does of told(language, format)) {
+      assert.ok(String(does).endsWith(`The code reads JSON and this config is ${label}: put your reader for ${label} where the code reads JSON.`), String(does));
+    }
+  }
+  // The shell one writes the text to a file as it is.
+  for (const does of [...told('python', 'json'), ...told('python'), ...told('bash', 'yaml')]) {
+    assert.doesNotMatch(String(does), /JSON/);
   }
 });

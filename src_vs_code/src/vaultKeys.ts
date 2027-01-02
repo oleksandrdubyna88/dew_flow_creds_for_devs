@@ -160,7 +160,7 @@ export class VaultKeys extends VaultLock {
    * had, the unwrap itself refuses with `server-key-required` — the pre-decryption guard in
    * `keyWrap.ts` — so a missing server never reaches the person as a wrong PIN.</p>
    */
-  private async loginKeyFor(
+  async loginKeyFor(
     account: StoredAccount,
     wraps: readonly KeyWrap[],
   ): Promise<LoginKeyBinding | undefined> {

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { KeyWrap, newPrfSalt } from './keyWrap';
+import { KeyWrap, LoginKeyBinding, newPrfSalt } from './keyWrap';
 import { registerSecurityKey } from './webauthnPrf';
 import {
   EnvelopeArgs,
@@ -9,7 +9,9 @@ import {
   envelopeWithAddedKey,
   envelopeWithMigratedKey,
   isSecurityKeyRefusal,
+  vaultKeyWraps,
 } from './securityKeyOps';
+import { boundFingerprint } from './devLoginKeyOps';
 import type { VaultKey, VaultKeys } from './vaultKeys';
 import { StoredAccount } from './types';
 import { sharesFromEnvelope } from './shareFormat';
@@ -55,6 +57,7 @@ interface Prepared {
   readonly raw: string;
   readonly key: VaultKey;
   readonly label: string;
+  readonly binding: LoginKeyBinding | undefined;
 }
 
 async function prepare(host: KeyAddHost, account: StoredAccount, replacing: KeyWrap | undefined): Promise<Prepared | undefined> {
@@ -67,8 +70,40 @@ async function prepare(host: KeyAddHost, account: StoredAccount, replacing: KeyW
     void vscode.window.showErrorMessage('Could not unlock the vault — key not added.');
     return undefined;
   }
+  return withLabel(host, account, { ...ready, key }, replacing);
+}
+
+/** The seal comes before the name and the touch: a person must not do both for a key that cannot be written. */
+async function withLabel(
+  host: KeyAddHost,
+  account: StoredAccount,
+  opened: Omit<Prepared, 'label' | 'binding'>,
+  replacing: KeyWrap | undefined,
+): Promise<Prepared | undefined> {
+  const seal = await sealOf(host.vaultKeys, account, opened.raw);
+  if (seal === 'unread') {
+    void vscode.window.showErrorMessage(SEAL_UNREAD);
+    return undefined;
+  }
   const label = await labelFor(replacing);
-  return label === undefined ? undefined : { ...ready, key, label };
+  return label === undefined ? undefined : { ...opened, label, binding: seal.binding };
+}
+
+export const SEAL_UNREAD =
+  'This vault is sealed to your organisation server, and the key of the server could not be read, or it has changed. Sign in if needed, run Sync Now, then try again.';
+
+/**
+ * What a new wrap of this vault must be sealed with: nothing on an ordinary vault, `unread` when it is sealed and the key is not in hand.
+ * A key the vault is NOT sealed with counts as not in hand: one vault must never hold two seals, and only a sync may change the seal.
+ */
+export async function sealOf(
+  vaultKeys: Pick<VaultKeys, 'loginKeyFor'>,
+  account: StoredAccount,
+  raw: string,
+): Promise<{ readonly binding: LoginKeyBinding | undefined } | 'unread'> {
+  const wraps = vaultKeyWraps(raw);
+  const binding = await vaultKeys.loginKeyFor(account, wraps);
+  return binding?.fingerprint === boundFingerprint(wraps) ? { binding } : 'unread';
 }
 
 /** A re-registration keeps the key's name; a new key asks for one. */
@@ -77,7 +112,7 @@ function labelFor(replacing: KeyWrap | undefined): Thenable<string | undefined> 
 }
 
 async function registerAndWrite(host: KeyAddHost, account: StoredAccount, prepared: Prepared, replacing: KeyWrap | undefined): Promise<void> {
-  const { transport, raw, key, label } = prepared;
+  const { transport, raw, key, label, binding } = prepared;
   const prfSalt = newPrfSalt();
   const prf = await registerSecurityKey(account.email, prfSalt);
   const args: EnvelopeArgs = {
@@ -88,10 +123,11 @@ async function registerAndWrite(host: KeyAddHost, account: StoredAccount, prepar
     now: Date.now(),
     pendingShares: transport.embedsShares ? sharesFromEnvelope(raw) : undefined,
     decrypt: (r, k) => host.vaultKeys.decrypt(r, k),
+    binding,
   };
   const next = await nextEnvelope(args, { credentialId: prf.credentialId, prfSalt, secret: prf.secret }, label, replacing);
   if (isSecurityKeyRefusal(next)) {
-    void vscode.window.showErrorMessage('A vault PIN is required before adding a key.');
+    void vscode.window.showErrorMessage(next === 'server-bound' ? SEAL_UNREAD : 'A vault PIN is required before adding a key.');
     return;
   }
   await transport.writeVault(account, next.content, []);

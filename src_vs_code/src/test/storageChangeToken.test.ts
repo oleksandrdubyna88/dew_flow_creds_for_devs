@@ -27,8 +27,6 @@ interface Storage {
   setNotes(accountId: string, id: string, value: string | undefined): Promise<void>;
   setAttachment(accountId: string, id: string, value: string | undefined): Promise<void>;
   setImage(accountId: string, id: string, value: string | undefined): Promise<void>;
-  setTombstones(accountId: string, tombstones: Record<string, number>): Promise<void>;
-  setHorizon(accountId: string, horizon: Record<string, number>): Promise<void>;
   recordRevision(accountId: string, id: string, revision: unknown): Promise<void>;
   getNodes(accountId: string): readonly TreeNode[];
   dispose(): void;
@@ -146,10 +144,6 @@ test('every mutator moves the token', async () => {
   moved('setAttachment');
   await storage.setImage(A, 'e1', 'YQ==');
   moved('setImage');
-  await storage.setTombstones(A, { gone: 1 });
-  moved('setTombstones');
-  await storage.setHorizon(A, { dev: 9 });
-  moved('setHorizon');
   await storage.deleteNodeRecursive(A, 'f1');
   moved('deleteNodeRecursive');
 });

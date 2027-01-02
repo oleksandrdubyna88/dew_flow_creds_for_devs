@@ -84,6 +84,8 @@ for (const door of DOORS) {
       assert.equal(w.dialogs.length, 1, 'the human was asked');
       assert.ok(w.dialogs[0].includes(`${LABEL} wants to `), w.dialogs[0]);
       assert.ok(w.dialogs[0].includes(DISCLAIMER), w.dialogs[0]);
+      // A folder, a new entry and the Trash use no credential; the sentence used to say they do (#611).
+      assert.equal(w.dialogs[0].includes('using its stored credential'), !/delete|create/.test(door.path), w.dialogs[0]);
       // The journal is the other place the label goes: between the door and the outcome.
       assert.ok(
         w.audit.some((line) => line.includes(` by ${LABEL} → `)),

@@ -6,6 +6,7 @@ import { vaultRefLocator, viewableLocatorForOneListing } from './vaultRefLocator
 import { ConsentStamps, consentDue, remembersConsent, stampKey } from './mcpConsentPolicy';
 import { EntityMetadata, TreeNode } from './types';
 import { resolveKind } from './entityKind';
+import { dbEngineOf } from './dbEngine';
 import { withoutPassword } from './dbConnStringShown';
 import { plainText } from './secretOpener';
 import type { StoredSecret } from './storedSecret';
@@ -192,7 +193,7 @@ function visibleFields(details: EntityMetadata, keepsReference: (token: string) 
     host: blankToUndefined(details.host),
     port: details.port,
     user: blankToUndefined(details.user),
-    dbType: blankToUndefined(details.dbType),
+    dbType: blankToUndefined(dbEngineOf(details)),
     vpnType: blankToUndefined(details.vpnType),
     command: shownCommand(blankToUndefined(details.command), keepsReference),
     scriptLanguage: blankToUndefined(details.scriptLanguage),

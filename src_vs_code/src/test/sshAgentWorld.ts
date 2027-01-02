@@ -264,6 +264,8 @@ export function world(options: {
   nodes?: TreeNode[];
   answers?: (string | undefined | Promise<string>)[];
   also?: string[];
+  /** More of `vscode`, for a module of `also` that draws rows (#468). */
+  vscode?: Record<string, unknown>;
   /** What a person types when a vault loaded via `also` asks for the PIN (the interactive unlock). */
   typed?: string;
   /** Keep the REAL `SshAgentServer` (a real socket) instead of the stub — for the test that crosses the server's own lambda. */
@@ -337,6 +339,7 @@ export function world(options: {
     {
       // A working emitter: the real semantics, so `VaultKeys.onDidLock` delivers to its listeners as it does in VS Code.
       EventEmitter: StubEventEmitter,
+      ...options.vscode,
       // What a real `VaultKeys` reads when it is loaded beside the manager: its silent routes ask nobody anything.
       workspace: workspaceStub(w, configListeners),
       CancellationTokenSource: class extends StubCancellationTokenSource {
@@ -505,7 +508,18 @@ export function agentEnv(w: World): {
  * killed. It replaces a `process.on('exit')` list that named its folders in the legacy form.</p>
  */
 const scope = cleanupScope();
-after(() => scope.close());
+const windows: { readonly subscriptions: readonly { dispose(): unknown }[] }[] = [];
+after(async () => {
+  await Promise.all(windows.flatMap(({ subscriptions }) => subscriptions.map((one) => one.dispose())));
+  scope.close();
+});
+
+/** The context of a wired window, closed before the folders go: its report of the agent (#468) is written every few seconds, and would make a removed folder again. */
+export function windowContext(): { subscriptions: { dispose(): unknown }[] } {
+  const context = { subscriptions: [] };
+  windows.push(context);
+  return context;
+}
 
 export function storageDir(): string {
   return ownedDir(scope, 'agent', { parent: shortSocketRoot() });

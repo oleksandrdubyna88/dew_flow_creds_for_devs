@@ -5,9 +5,9 @@ import { privateKeySecretKey } from '../secretKeys';
 import { SlotStamps } from '../slotStamps';
 
 /**
- * #257: the apply of a bundle compares a value with the keychain only where it matters — a private-key slot it STORES, whose
- * change the SSH agent has to hear of. Every other kind is stored as it always was, with no read before the write; and every
- * private-key slot it DELETES is told after the delete has completed, with no read of it first.
+ * #257: the apply of a bundle stores only the values that differ, and tells the SSH agent of each private key it stored; every value is
+ * read before the first one is stored (#582). Every private-key slot it DELETES is told after the delete has completed, with no read of
+ * it first.
  */
 
 function chest(): SecretChest & { reads: string[]; stored: Map<string, string> } {
@@ -28,12 +28,16 @@ test('P2 a private-key slot is still compared: an unchanged one is not written a
   c.stored.set(privateKeySecretKey('a1', 'changed'), 'K1');
   const maps = emptySecretMaps();
   maps.privateKeys = { same: 'K1', changed: 'K2', fresh: 'K3' };
+  maps.passwords = { one: 'P' };
+  const readBefore: number[] = [];
+  const store = c.store;
+  c.store = (key, value) => (readBefore.push(c.reads.length), store(key, value));
   const told: string[] = [];
 
   await storeSecretMaps(c, 'a1', maps, (entityId) => void told.push(entityId));
 
   assert.deepEqual(told.sort(), ['changed', 'fresh']);
-  assert.deepEqual(c.reads.sort(), [privateKeySecretKey('a1', 'changed'), privateKeySecretKey('a1', 'fresh'), privateKeySecretKey('a1', 'same')].sort(), 'only the three key slots were read');
+  assert.deepEqual(readBefore, [4, 4, 4], 'nothing is read after the first store');
 });
 
 test('P3 an apply that drops private-key slots reads none of them: 25 entities, exact slot names, zero reads, every slot deleted and told', async () => {

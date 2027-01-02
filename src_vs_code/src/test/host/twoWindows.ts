@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { BlockedAccounts } from '../../blockedAccounts';
+import { closeStorage, openStorage } from '../../sharedStateWiring';
+import { stored } from '../../storedSecret';
 import type { StoredAccount } from '../../types';
 import { VaultKeys } from '../../vaultKeys';
 import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
@@ -15,12 +17,15 @@ import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
  */
 interface Order {
   readonly id: number;
-  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit';
+  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit' | 'saveEntry' | 'openRow' | 'names' | 'newPassword' | 'password';
 }
 
 const given = (name: string): string => process.env[name] ?? '';
 
-export function activate(context: vscode.ExtensionContext): void {
+/** The last copy of the shared state, as the product makes it when its window closes (#582). */
+export const deactivate = closeStorage;
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const orders = given('CREDS_TWO_WINDOWS');
   const window = path.basename(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '');
   const { account, pin, content } = JSON.parse(fs.readFileSync(path.join(orders, 'vault.json'), 'utf8')) as { account: StoredAccount; pin: string; content: string };
@@ -36,6 +41,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const link = wireSharedLock({ secrets: context.secrets, vaultKeys: keys, blocked: new BlockedAccounts(context.secrets), storage: { getAccounts: () => [account], onDidChangeProfile: () => () => undefined }, log: log as never });
   context.subscriptions.push(link);
 
+  const shared = await openStorage(context);
+  const entry = (): Parameters<typeof shared.storage.addNode>[1] => ({ id: window, name: window, type: 'entity', parentId: null, details: { id: window, name: window, isSshEnabled: false } });
+
   const unlock = async (interactive: boolean): Promise<string> => {
     const key = await keys.unlock(account, content, { interactive, ownVault: true });
     return key?.version === 2 ? crypto.createHash('sha256').update(key.masterKey).digest('hex') : 'none';
@@ -47,6 +55,15 @@ export function activate(context: vscode.ExtensionContext): void {
     state: () => Promise.resolve('told'),
     hasPin: async () => (await keys.storedPin(account)) !== undefined,
     forgetPin: () => Promise.resolve(context.secrets.delete(`credSshManager.syncPin.${account.accountId}`)),
+    saveEntry: () => shared.storage.addNode(account.accountId, entry()),
+    openRow: () => Promise.resolve(shared.context.globalState.update('credSshManager.expandedRows', { [window]: true })),
+    newPassword: async () => {
+      const value = crypto.randomUUID();
+      await shared.storage.setPassword(account.accountId, 'A', stored(value));
+      return value;
+    },
+    password: () => Promise.resolve(shared.storage.getPassword(account.accountId, 'A')),
+    names: () => Promise.resolve(shared.storage.getNodes(account.accountId).map((node) => node.name).sort()),
     quit: () => Promise.resolve(void setTimeout(() => void vscode.commands.executeCommand('workbench.action.quit'), 50)),
   };
   const answer = (id: number, said: { value: unknown } | { error: string }): void => {

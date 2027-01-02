@@ -1,3 +1,4 @@
+import { BACKUP_NOTICE_KEY } from './sharedStateKeys';
 import * as vscode from 'vscode';
 import { NoticeMemory } from './backupNotice';
 import { BackupWatchHost } from './backupWatch';
@@ -21,7 +22,7 @@ import { TransportFactory } from './transportFactory';
  */
 
 /** Where the backup nag's per-account windows are persisted. */
-export const BACKUP_NOTICE_KEY = 'credSshManager.backupNoticeShown';
+export { BACKUP_NOTICE_KEY };
 
 /** The caches the policy loop fills, as the tree provider happens to hold them. */
 export type PolicyCaches = Pick<

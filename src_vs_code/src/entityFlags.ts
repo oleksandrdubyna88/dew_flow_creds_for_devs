@@ -2,6 +2,7 @@ import { RevisionHead, revisionHead } from './revisionHistory';
 import { ConfigFormat, describeConfigProblem } from './configFormat';
 import { resolveKind } from './entityKind';
 import { parseFields } from './entityFields';
+import { SecretNotYet } from './freshSecrets';
 import { siteUrlToOpen } from './siteUrl';
 import { carriesAuthenticator } from './entryOpeners';
 import { unsealedText } from './secretOpener';
@@ -90,6 +91,13 @@ function replaceAll(target: Set<string>, source: Set<string>): void {
   }
 }
 
+/** A value that another window is still storing keeps its entry without these marks until the next walk, and stops no other entry's. */
+function unlessLate(error: unknown): void {
+  if (!(error instanceof SecretNotYet)) {
+    throw error;
+  }
+}
+
 /** One entity as the walk sees it — its id and whatever the tree stored about it. */
 type FlagNode = { id: string; type: 'folder' | 'entity'; details?: EntityMetadata };
 
@@ -142,8 +150,8 @@ export class EntityFlagsRefresher {
     const withLogin = new Set<string>();
     const withAuthenticator = new Set<string>();
     for (const [accountId, node] of this.entities()) {
-      await this.read(accountId, node, history, withPassword);
-      await this.readConfigVerdict(accountId, node, invalidConfigs);
+      await this.read(accountId, node, history, withPassword).catch(unlessLate);
+      await this.readConfigVerdict(accountId, node, invalidConfigs).catch(unlessLate);
       await this.readFieldHints(accountId, node, withUrl, withLogin);
       await this.readAuthenticator(accountId, node, withAuthenticator);
     }

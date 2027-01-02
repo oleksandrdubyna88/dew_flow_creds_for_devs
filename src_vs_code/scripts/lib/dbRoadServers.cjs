@@ -9,6 +9,15 @@
 //   my-plain   MySQL 8.4 with no TLS.
 //   maria      MariaDB 11 with the certificate it makes itself.
 //   ms         SQL Server 2022 with the certificate it makes itself.
+//   mo         MongoDB 8 that takes TLS only, with a self-signed certificate that each start makes anew; a user each for SCRAM-SHA-256 and SCRAM-SHA-1.
+//   mo-plain   MongoDB 7 with no TLS.
+//   re         Redis 8 that takes TLS only, with a self-signed certificate; its second start has another one.
+//   re-plain   Redis 7.2 with no TLS.
+//
+// That is the group `clients`, which runs when no group is named. Each other group (`GROUPS`) is a job of its own in CI, so that the servers of all do not share one runner:
+//   clickhouse      `dbRoadClickhouseServers.cjs`
+//   elasticsearch   `dbRoadElasticServers.cjs`
+//   cassandra       `dbRoadCassandraServers.cjs`
 //
 // Every password is made at run time. The liars of `dbRoadFakes.cjs` run in this process; `ssh -R` of the rig's own puts each at `127.0.0.1:<port>` of the bridge's server.
 const crypto = require('node:crypto');
@@ -17,12 +26,22 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { masked } = require('./dbRoadLeaks.cjs');
 const { until, finished } = require('./dbRoadTool.cjs');
+const { CLICKHOUSE_IMAGES, clickhouseServers } = require('./dbRoadClickhouseServers.cjs');
+const { ELASTIC_IMAGES, elasticServers } = require('./dbRoadElasticServers.cjs');
+const { CASSANDRA_IMAGES, cassandraServers } = require('./dbRoadCassandraServers.cjs');
 
 const IMAGES = {
   postgres: 'postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57',
   mysql: 'mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea',
   mariadb: 'mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8',
   mssql: 'mcr.microsoft.com/mssql/server:2022-CU24-ubuntu-22.04@sha256:49b45a911dc535e9345fbfd7101a1bd8a1e190a5f29b877ef75387a061e5fcf0',
+  mongo8: 'mongo:8.3.18@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236',
+  mongo7: 'mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208',
+  redis8: 'redis:8.12.2@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71',
+  redis7: 'redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5',
+  ...CLICKHOUSE_IMAGES,
+  ...ELASTIC_IMAGES,
+  ...CASSANDRA_IMAGES,
 };
 
 /** The users of every database: `road` signs in by the server's usual method, `cold` signs in once and by one leg only. */
@@ -74,6 +93,29 @@ const myStart = (program, options) => ['set -e', 'printf "%s\\n" "$RIG_SQL" > /d
 
 const shell = (script) => ['-c', script];
 
+/** The users of the database `rig`, and three documents. The password is in the environment of the container. */
+const MONGO_SETUP = [
+  "db.createUser({ user: '" + USER + "', pwd: process.env.RIG_WORD, roles: ['readWrite'] });", "db.createUser({ user: 'by_sha1', pwd: process.env.RIG_WORD, roles: ['read'], mechanisms: ['SCRAM-SHA-1'] });",
+  "db.c.insertMany([1, 2, 3].map((n) => ({ _id: n, big: Long('9007199254740993') })));",
+].join('\n');
+const MONGO_TLS = '--tlsMode requireTLS --tlsCertificateKeyFile /rig/server.pem --tlsCAFile /rig/server.crt --tlsAllowConnectionsWithoutCertificates';
+const mongoStart = (certificates, options) => [
+  'set -e', 'mkdir -p /rig && cd /rig', certificates, 'printf "%s\\n" "$RIG_SETUP" > /docker-entrypoint-initdb.d/rig.js', 'chown -R mongodb /rig', `exec docker-entrypoint.sh mongod --bind_ip_all ${options}`,
+].join('\n');
+/** The first start runs a server of its own for the setup, so the question goes to the process that stays. */
+const mongoUp = (options) => ['bash', '-c', `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet ${options} --eval 'db.hello().ok'`];
+
+/** Its image has no `openssl`, so both certificates come in the environment. The user is made once it listens; the password goes in by standard input, because arguments can be read from outside. */
+const REDIS_START = [
+  'mkdir -p /rig && cd /rig', 'if [ -e started ]; then printf "%s\n" "$RIG_SECOND" > server.pem; else printf "%s\n" "$RIG_FIRST" > server.pem; fi', 'touch started',
+  '(until [ "$(redis-cli $RIG_ASK ping 2> /dev/null)" = PONG ]; do sleep 0.1; done',
+  ` printf ">%s" "$RIG_WORD" | redis-cli $RIG_ASK -x acl setuser ${USER} on "~*" "&*" "+@all"; redis-cli $RIG_ASK set big 9007199254740993; redis-cli $RIG_ASK acl setuser default off) &`,
+  'exec redis-server --save "" --protected-mode no $RIG_OPTIONS',
+].join('\n');
+const REDIS_TLS = '--port 0 --tls-port 6379 --tls-cert-file /rig/server.pem --tls-key-file /rig/server.pem --tls-ca-cert-file /rig/server.pem --tls-auth-clients no';
+const redisAsk = (command) => ['bash', '-c', `REDISCLI_AUTH="$RIG_WORD" redis-cli $RIG_ASK --no-auth-warning --user ${USER} ${command}`];
+const REDIS_LOG = redisAsk('acl log');
+
 /** What each database is: its image, its environment, its start and the question that says it is up. */
 function databases(word, adminWord) {
   const pg = (certificates, options) => ({
@@ -84,7 +126,18 @@ function databases(word, adminWord) {
     image: 'mysql', entry: 'bash', env: { MYSQL_ROOT_PASSWORD: adminWord, RIG_SQL: `${myUsers(word)}\n${MY_MARK}` },
     command: shell(myStart('mysqld', `--log-error-verbosity=3 ${options}`)), up: ['mysqladmin', 'ping', '-h', '127.0.0.1', '--silent'],
   });
+  const mongo = (image, certificates, options, asked) => ({
+    image, entry: 'bash', env: { MONGO_INITDB_ROOT_USERNAME: 'rig_admin', MONGO_INITDB_ROOT_PASSWORD: adminWord, MONGO_INITDB_DATABASE: 'rig', RIG_WORD: word, RIG_SETUP: MONGO_SETUP },
+    command: shell(mongoStart(certificates, options)), up: mongoUp(asked),
+  });
+  const redis = (image, options, asked) => ({
+    image, entry: 'bash', certified: true, env: { RIG_WORD: word, RIG_OPTIONS: options, RIG_ASK: asked }, command: shell(REDIS_START), up: redisAsk('get big | grep -q 9007199254740993'),
+  });
   return {
+    re: redis('redis8', REDIS_TLS, '--tls --insecure'),
+    're-plain': redis('redis7', '', ''),
+    mo: mongo('mongo8', `${selfSigned('server', 'mo')}\ncat server.key server.crt > server.pem`, MONGO_TLS, '--tls --tlsAllowInvalidCertificates'),
+    'mo-plain': mongo('mongo7', 'true', '', ''),
     pg: { ...pg(`${selfSigned('server', 'creds-rig-pg')}\n${selfSigned('next', 'creds-rig-pg')}`, `${PG_TLS} -c listen_addresses=127.0.0.1`), beside: 'road' },
     'pg-leaf': pg(`${caSigned('server', 'pg-leaf')}\ncat ca.crt >> server.crt`, PG_TLS),
     'pg-plain': pg('true', ''),
@@ -126,7 +179,7 @@ async function startDatabase(rig, name, given) {
   const joined = given.beside === undefined ? ['--network', rig.network, '--network-alias', name] : ['--network', `container:${rig.sshd.container}`];
   const container = await rig.tool.start(rig.scope, name, { args: [...joined, ...(given.entry === undefined ? [] : ['--entrypoint', given.entry])], env: given.env }, rig.images[given.image], given.command);
   rig.containers[name] = container;
-  const up = await until(async () => (await rig.tool.exec(container, given.up, { ms: 15_000 })).code === 0, 150_000, 500);
+  const up = await until(async () => (await rig.tool.exec(container, given.up, { ms: 15_000 })).code === 0, given.upMs ?? 150_000, 500);
   if (up === undefined) {
     throw new Error(masked(rig.word, `rig: ${name} did not come up: ${(await rig.tool.logs(container)).slice(-800)}`));
   }
@@ -159,6 +212,14 @@ async function certificates(rig) {
   return { certs: [one, other], leaf };
 }
 
+/** Two pairs for a server whose image cannot make them, each in one text, by the names of their variables. */
+async function certificatePairs(rig) {
+  const names = ['RIG_FIRST', 'RIG_SECOND'];
+  const script = ['cd /tmp', ...names.map((name) => `${selfSigned(name, 'creds-rig-server')}\ncat ${name}.key ${name}.crt; echo @@`)].join('\n');
+  const made = (await rig.tool.exec(rig.sshd.container, ['sh', '-c', script])).out.split('@@\n');
+  return Object.fromEntries(names.map((name, at) => [name, made[at].trim()]));
+}
+
 /** One `ssh` of the rig's own that brings `backward` (`[port there, port here]`) to the server and takes `onward` (`[port here, host there, port there]`) from it. */
 async function carry(rig, { backward = [], onward = [] }) {
   const child = spawn('ssh', [
@@ -184,11 +245,19 @@ async function carry(rig, { backward = [], onward = [] }) {
   }
 }
 
+/** What a job can start: its databases, and what they need once they are up. */
+const GROUPS = {
+  clients: { databases, finish: finishDatabases },
+  clickhouse: { databases: clickhouseServers, finish: () => undefined },
+  elasticsearch: { databases: elasticServers, finish: () => undefined },
+  cassandra: { databases: cassandraServers, finish: () => undefined },
+};
+
 /**
- * Everything up: `{ tool, scope, dir }` in, the rig out: `word` (the entries' password), `userKey`, `hostKey`, `sshd` and `closed` (`{ container, port }`; the second forbids forwarding), `containers`, and
+ * Everything of one group up: `{ tool, scope, dir, group }` in, the rig out: `word` (the entries' password), `userKey`, `hostKey`, `sshd` and `closed` (`{ container, port }`; the second forbids forwarding), `containers`, and
  * `adminWord`. `ports` is two free loopback ports.
  */
-async function startServers({ tool, scope, dir, ports, images = IMAGES }) {
+async function startServers({ tool, scope, dir, ports, images = IMAGES, group = 'clients' }) {
   const rig = { tool, scope, dir, images, containers: {}, word: newWord(), network: tool.nameOf('dbroad-net') };
   const adminWord = `Aa1!${crypto.randomBytes(12).toString('hex')}`;
   [rig.hostKey, rig.userKey] = await Promise.all([keyPair(dir, 'host_key'), keyPair(dir, 'user_key')]);
@@ -198,18 +267,22 @@ async function startServers({ tool, scope, dir, ports, images = IMAGES }) {
   rig.sshdImage = `creds-dbroad-sshd:${crypto.randomBytes(6).toString('hex')}`;
   scope.after(() => tool.call(['rmi', '-f', rig.sshdImage]));
   scope.after(() => tool.call(['network', 'rm', rig.network]));
-  const given = databases(rig.word, adminWord);
+  const { databases: ofGroup, finish } = GROUPS[group];
+  const given = ofGroup(rig.word, adminWord);
   const built = (async () => {
     await Promise.all([tool.must(['build', ...tool.label, '-t', rig.sshdImage, '-f', path.join(folder, 'Containerfile'), folder], { ms: 300_000 }), tool.must(['network', 'create', rig.network])]);
     [rig.sshd, rig.closed] = await Promise.all([startSshd(rig, 'road', 'yes', ports[0]), startSshd(rig, 'closed', 'no', ports[1])]);
   })();
   const network = until(async () => (await tool.call(['network', 'inspect', rig.network])).code === 0, 60_000);
+  let made;
+  const pairs = () => (made ??= certificatePairs(rig));
   await Promise.all([built, ...Object.entries(given).map(async ([name, one]) => {
-    await (one.beside === undefined ? network : built);
-    await startDatabase(rig, name, one);
+    await (one.beside === undefined && !one.certified ? network : built);
+    rig.pairs = one.certified ? await pairs() : rig.pairs;
+    await startDatabase(rig, name, one.certified ? { ...one, env: { ...one.env, ...rig.pairs } } : one);
   })]);
-  await finishDatabases(rig);
+  await finish(rig);
   return rig;
 }
 
-module.exports = { startServers, certificates, carry, msAsk, IMAGES, USER, COLD, newWord };
+module.exports = { startServers, certificates, carry, msAsk, IMAGES, REDIS_LOG, USER, COLD, newWord };

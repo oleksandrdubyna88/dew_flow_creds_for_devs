@@ -31,7 +31,7 @@ import type { LockLook } from './lockSignal';
 import { Approval, Moment, SigningWindows, monotonicSource } from './sshAgentWindows';
 import { askSigning, pickLength } from './sshSignPrompt';
 import { signsWithSha1 } from './sshAgentSign';
-import { LoadedKey, keyFromOpened, removeSocketFile, signingFor } from './sshAgentKeys';
+import { ForwardedMarks, LoadedKey, ServedKey, keyFromOpened, removeSocketFile, signingFor } from './sshAgentKeys';
 import type { ProfileChange } from './profileChanges';
 import { SlotStamps } from './slotStamps';
 import { AgentSide, KeyReconciler, Served, loadMarkedKeys, markedButUnloaded, removedWhileStarting, servable } from './sshAgentReconcile';
@@ -75,6 +75,7 @@ interface Arrival {
 export class SshAgentManager implements vscode.Disposable {
   private server: SshAgentServer | undefined;
   private readonly keys = new Map<string, LoadedKey>();
+  private readonly forwarded = new ForwardedMarks();
   /**
    * The holder of the open "allow without asking" windows (`sshAgentWindows.ts`; `allowWindows.ts` holds the rules).
    * In memory only, by design. Built in the constructor body, after `monotonic` is set.
@@ -205,14 +206,9 @@ export class SshAgentManager implements vscode.Disposable {
     return this.server?.socketPath;
   }
 
-  /** The keys currently served, for a status line or a picker. */
-  loadedKeys(): Array<{ entityId: string; name: string; fingerprint: string; publicLine: string }> {
-    return [...this.keys.values()].map((k) => ({
-      entityId: k.entityId,
-      name: k.name,
-      fingerprint: k.fingerprint,
-      publicLine: k.publicLine,
-    }));
+  /** The keys currently served, for a picker and the SSH Agents section (#468), each with the last forwarded request it got. */
+  loadedKeys(): ServedKey[] {
+    return [...this.keys.values()].map((key) => this.forwarded.served(key));
   }
 
   isLoaded(entityId: string): boolean {
@@ -496,6 +492,7 @@ export class SshAgentManager implements vscode.Disposable {
     if (loaded === undefined) {
       return undefined;
     }
+    this.forwarded.note(loaded, origin, asked);
     const sha1 = signsWithSha1(keyTypeOf(loaded.identity.publicBlob), flags);
     const arrived = { entityId: key.entityId, generation: loaded.generation };
     return { key, purpose, asked, arrived, origin, claim: longWindowClaim(purpose, sha1, origin), approval: this.windows.arriving() };

@@ -1,3 +1,4 @@
+import { changeIn } from './stateStore';
 import {
   ProbeAnswer,
   RecordedWslInstall,
@@ -52,7 +53,7 @@ const DISMISSED = 'wslMcpCheck.dismissed';
 
 /** Remember the block just copied for `distro` — called by the install the moment it is on the clipboard. */
 export async function rememberInstall(state: CheckStore, distro: string, install: RecordedWslInstall): Promise<void> {
-  await state.update(INSTALLS, { ...installs(state), [distro]: install });
+  await changeIn<Record<string, unknown>>(state, INSTALLS, (all) => ({ ...all, [distro]: install }));
 }
 
 /** The block last copied for `distro`, or nothing when this extension never set one up there. */
@@ -68,7 +69,7 @@ function ownValue<T>(map: Readonly<Record<string, T>>, key: string): T | undefin
 
 /** *Not for this version*: stay quiet about `distro` at activation while `expected` is what this window ships. */
 export async function dismissForVersion(state: CheckStore, distro: string, expected: string): Promise<void> {
-  await state.update(DISMISSED, { ...mapAt<string>(state, DISMISSED), [distro]: expected });
+  await changeIn<Record<string, unknown>>(state, DISMISSED, (all) => ({ ...all, [distro]: expected }));
 }
 
 function installs(state: CheckStore): Readonly<Record<string, RecordedWslInstall>> {
@@ -158,7 +159,7 @@ export function isDue(lastMs: number | undefined, nowMs: number): boolean {
 }
 
 async function stamp(deps: WslCheckDeps, distro: string): Promise<void> {
-  await deps.state.update(LAST_CHECKED, { ...mapAt<number>(deps.state, LAST_CHECKED), [distro]: deps.now() });
+  await changeIn<Record<string, unknown>>(deps.state, LAST_CHECKED, (all) => ({ ...all, [distro]: deps.now() }));
 }
 
 /** What the person is shown for one result — decided here, so the dialog code only shows it. */

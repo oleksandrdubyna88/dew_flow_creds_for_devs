@@ -1,4 +1,4 @@
-import { FakeServer, KEY_ID, agentEnv, agentStorage, keyEntity, realPrivateKey, storageDir, world } from './sshAgentWorld';
+import { FakeServer, KEY_ID, agentEnv, agentStorage, keyEntity, realPrivateKey, storageDir, windowContext, world } from './sshAgentWorld';
 import { VaultKeysModule, secretStorage } from './vaultKeysWorld';
 
 /**
@@ -69,7 +69,7 @@ export async function lockRig(
   const vaultKeys = new keysModule.VaultKeys(secretStorage(new Map()), lockWiring.lockPlace(storageRoot, log));
   vaultKeys.unlockWithNothingToCheck(); // a window starts locked (#464); the vaults of these tests are open
   subscribeFirst(vaultKeys.onDidLock);
-  const context = { subscriptions: [] as { dispose(): unknown }[] };
+  const context = windowContext();
   const provider = {
     refreshes: 0,
     refresh(): void {

@@ -1,8 +1,7 @@
 import * as vscode from 'vscode';
-import { shareLabelTrusted } from './shareFormat';
 import { StorageManager } from './storageManager';
 import { ShareSources, sharedMatches, unverifiedSender } from './shareRows';
-import { sharedRootItem, sharedSenderItem, teamRowFor } from './teamItems';
+import { sharedItemRow, sharedRootItem, sharedSenderItem, teamRowFor } from './teamItems';
 import type { SharingManager } from './sharingManager';
 import { StoredAccount, TreeElement, TreeNode } from './types';
 import { ServerSection } from './orgPolicyRefresh';
@@ -27,7 +26,7 @@ import { CorpPolicyState } from './corpPolicy';
 import { matchingTeamMembers } from './teamSearch';
 import { MemberListEntry, ProjectRow } from './orgMembersClient';
 import { entityContextValue, entityDescription, markInvalid, folderContextValue } from './treeRowText';
-import { FOLDER_COLOR, buildTooltip, entityIcon, folderIcon, kindIcon } from './treeIcons';
+import { FOLDER_COLOR, buildTooltip, entityIcon, folderIcon } from './treeIcons';
 import { parentOf } from './treeParent';
 import { describeRetention, isInTrash, isTrashFolder } from './trash';
 import { ExpansionMemory, expansionKey } from './treeExpansion';
@@ -37,6 +36,8 @@ import { buildJudge, searchRowFor } from './providerSearch';
 import { revisionRowItem } from './revisionRowItem';
 import { depUri } from './depDecorations';
 import { folderColorKeyOf } from './folderColors';
+import { type AgentSource, NO_AGENTS, agentSectionChildren, isAgentElement, noKeyAnywhere } from './agentRows';
+import { agentSectionItem } from './agentsSection';
 import { type BridgeSource, bridgeSectionChildren, bridgeSectionItem, withBridgeDot } from './bridgesSection';
 
 export const VIEW_ID = 'credSshManagerView';
@@ -191,6 +192,8 @@ export class CredTreeDataProvider
   isBridged: ((accountId: string, nodeId: string) => boolean) | undefined;
   /** Set by the extension: the bridges of every window of this PC (F-M7-8); absent, no Bridges section and no dot. */
   bridgeSource: BridgeSource | undefined;
+  /** Set by `agentBoardWiring.ts` (#468): the SSH agents of every window; absent, no SSH Agents section. */
+  agentSource: AgentSource = NO_AGENTS;
   /** Whether a CLI alias points at this entry — filled by the extension (T23). */
   hasCliAlias: ((accountId: string, nodeId: string) => boolean) | undefined;
   signWindowLabel: (accountId: string, nodeId: string) => string = () => ''; // set by sshAgentWiring.ts (E2.2)
@@ -274,6 +277,12 @@ export class CredTreeDataProvider
     }, SEARCH_DEBOUNCE_MS);
   }
 
+  /** Nothing to list: no account, share, bridge, key or search. An agent window that does not say what it holds counts as something. */
+  private nothingYet(): boolean {
+    const listed = [this.storage.getAccounts(), this.sharing?.ownShares, this.bridgeSource?.rows(), this.terms()];
+    return listed.every((some) => (some?.length ?? 0) === 0) && noKeyAnywhere(this.agentSource.windows());
+  }
+
   private terms(): string[] {
     return searchTerms(this.query);
   }
@@ -344,11 +353,14 @@ export class CredTreeDataProvider
   // eslint-disable-next-line complexity, max-lines-per-function
   getChildren(element?: TreeElement): TreeElement[] {
     if (element === undefined) {
+      if (this.nothingYet()) {
+        return []; // VS Code then shows the welcome text of the view (`viewsWelcome`), which no row may stand beside
+      }
       const terms = this.terms();
       // The filter row is FIRST, above everything, because that is where a filter has to
       // be to be found — and it stays visible when the filter hides every account, which
       // is the one moment an invisible clear button would be unrecoverable.
-      const roots: TreeElement[] = [...(this.bridgeSource === undefined ? [] : [{ kind: 'bridgesRoot' } as const]), { kind: 'search' }];
+      const roots: TreeElement[] = [...(this.bridgeSource === undefined ? [] : [{ kind: 'bridgesRoot' } as const]), ...(this.agentSource === NO_AGENTS ? [] : [{ kind: 'agentsRoot' } as const]), { kind: 'search' }];
       // What somebody else put there comes FIRST (T35). It was built last, under every account,
       // which with three accounts and forty entries is a place nobody scrolls to — and it is the
       // one root whose contents another person decides, so an arrival has to be visible without
@@ -369,6 +381,9 @@ export class CredTreeDataProvider
     }
     if (element.kind === 'bridgesRoot') {
       return bridgeSectionChildren(this.bridgeSource?.rows() ?? []);
+    }
+    if (isAgentElement(element)) {
+      return agentSectionChildren(element, this.agentSource);
     }
     if (element.kind === 'search' || element.kind === 'separator' || element.kind === 'bridgeRow') {
       return [];
@@ -480,6 +495,9 @@ export class CredTreeDataProvider
     if (element.kind === 'bridgesRoot' || element.kind === 'bridgeRow') {
       return bridgeSectionItem(element, this.bridgeSource?.rows() ?? [], this.collapsible(element, false), (a, n) => this.storage.getNode(a, n)?.name);
     }
+    if (isAgentElement(element)) {
+      return agentSectionItem(element, this.agentSource, this.collapsible(element, false));
+    }
     if (element.kind === 'revision') {
       return revisionRowItem(element, this.historyOf(element.accountId, element.node.id)[element.index]);
     }
@@ -496,31 +514,7 @@ export class CredTreeDataProvider
       return sharedSenderItem(element.email, unverifiedSender(this.shareSources(), element.email));
     }
     if (element.kind === 'sharedItem') {
-      const { item: share } = element.share;
-      const item = new vscode.TreeItem(share.entityName, vscode.TreeItemCollapsibleState.None);
-      item.id = `share:${share.id}`;
-      item.contextValue = 'sharedItem';
-      item.iconPath = new vscode.ThemeIcon(kindIcon(share.entityKind));
-      // WHERE it arrived matters as much as who sent it: with several accounts, the
-      // sender alone leaves you guessing which vault (and which sync PIN) accepting
-      // will involve.
-      const account = this.storage.getAccount(element.share.accountId);
-      const toEmail = account?.email;
-      // A share from a build older than 0.82 carries no binding between its label and its
-      // ciphertext. A share from a vault server needs none — the label is stamped from a
-      // verified token — so the warning belongs only on the transport that can be written by
-      // hand. (Until 0.88 this was set two lines above and overwritten unread by the line
-      // below, so it had never appeared on any row.)
-      const unbound = shareLabelTrusted(share, this.sharing?.serverStamped(element.share) === true)
-        ? ''
-        : ' · label not bound';
-      item.description =
-        (toEmail !== undefined ? `${share.entityKind} → ${toEmail}` : share.entityKind) + unbound;
-      item.tooltip =
-        `Shared by ${share.fromEmail}` +
-        (toEmail !== undefined ? ` → to your account ${toEmail}` : '') +
-        ` · ${new Date(share.createdAt).toLocaleString()}`;
-      return item;
+      return sharedItemRow(element.share, this.storage.getAccount(element.share.accountId)?.email, this.sharing?.serverStamped(element.share) === true);
     }
     if (element.kind === 'separator') {
       return separatorItem(element.beforeRowId);
