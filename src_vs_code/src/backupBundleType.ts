@@ -107,5 +107,5 @@ export function isBackupBundle(value: unknown): value is BackupBundle {
 }
 
 function allStrings(record: unknown): boolean {
-  return typeof record === 'object' && record !== null && Object.values(record).every((value) => typeof value === 'string');
+  return typeof record === 'object' && record !== null && !Array.isArray(record) && Object.values(record).every((value) => typeof value === 'string');
 }

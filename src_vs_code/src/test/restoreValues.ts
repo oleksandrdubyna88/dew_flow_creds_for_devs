@@ -41,13 +41,21 @@ export function entry(id: string, more: object = {}, parentId: string | null = '
 
 const slotOf = (kind: SecretMapKey): (typeof SECRET_SLOTS)[number] | undefined => SECRET_SLOTS.find((slot) => slot.bundleKey === kind);
 
+/** The two kinds the table of slots leaves out. A third one must be given its own setter and getter here. */
+function besideSlots(kind: SecretMapKey): 'images' | 'attachments' {
+  if (kind === 'images' || kind === 'attachments') {
+    return kind;
+  }
+  throw new Error(`this test does not know how ${kind} are stored`);
+}
+
 /** Store one value through the setter the forms use. */
 export function write(storage: StorageManager, accountId: string, kind: SecretMapKey, id: string, value: string): Promise<void> {
   const slot = slotOf(kind);
   if (slot !== undefined) {
     return slot.write(storage as never, accountId, id, value);
   }
-  return kind === 'images' ? storage.setImage(accountId, id, value) : storage.setAttachment(accountId, id, value);
+  return besideSlots(kind) === 'images' ? storage.setImage(accountId, id, value) : storage.setAttachment(accountId, id, value);
 }
 
 export async function read(storage: StorageManager, accountId: string, kind: SecretMapKey, id: string): Promise<string | undefined> {
@@ -55,7 +63,7 @@ export async function read(storage: StorageManager, accountId: string, kind: Sec
   if (slot !== undefined) {
     return carried(await slot.read(storage, accountId, id));
   }
-  return kind === 'images' ? storage.getImage(accountId, id) : storage.getAttachment(accountId, id);
+  return besideSlots(kind) === 'images' ? storage.getImage(accountId, id) : storage.getAttachment(accountId, id);
 }
 
 export async function fill(storage: StorageManager, accountId: string): Promise<void> {

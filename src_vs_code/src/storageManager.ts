@@ -164,7 +164,11 @@ export class StorageManager implements vscode.Disposable {
    * activation path to surface. Reading a faulted slot yields an empty tree, never a throw:
    * an unreadable cache must not take the whole extension down.
    */
-  metadataFault: string | undefined;
+  get metadataFault(): string | undefined {
+    return [...this.faults.values()][0];
+  }
+  /** By account: only a whole new tree, which a restore brings, ends the fault of an account. A single write over an unreadable tree does not (#632). */
+  private readonly faults = new Map<string, string>();
 
   /**
    * Load or mint the device key, then seal any plaintext node slots left by earlier versions.
@@ -182,6 +186,7 @@ export class StorageManager implements vscode.Disposable {
     for (const account of this.getAccounts()) {
       const slot = nodesKey(account.accountId);
       const raw = this.globalState.get<unknown>(slot);
+      this.openNodesSlot(account.accountId, raw); // now, not on the first read: activation and sync must know of a fault before they read an empty tree
       if (Array.isArray(raw)) {
         // Legacy plaintext: seal in place. A sealed or absent slot is left exactly as it is —
         // migration must never be the thing that overwrites a slot it could not read.
@@ -189,13 +194,6 @@ export class StorageManager implements vscode.Disposable {
         this.touch(account.accountId);
       }
     }
-    this.probeSlots();
-  }
-
-  /** Open every sealed slot now, not on the first read: activation and sync must know of a fault before they read an empty tree. */
-  private probeSlots(): void {
-    this.metadataFault = undefined;
-    this.getAccounts().forEach(({ accountId }) => this.openNodesSlot(accountId, this.globalState.get<unknown>(nodesKey(accountId))));
   }
 
   /** The node array a slot holds — opening the seal when there is one. */
@@ -205,17 +203,15 @@ export class StorageManager implements vscode.Disposable {
       return raw; // legacy plaintext, or nothing stored yet
     }
     if (this.metadataKey === undefined) {
-      this.metadataFault =
-        'The credential tree is sealed and init() has not run — this is a wiring bug, not data loss.';
+      this.faults.set(accountId, 'The credential tree is sealed and init() has not run — this is a wiring bug, not data loss.');
       return [];
     }
     try {
       return openMetadata(raw, this.metadataKey, nodesKey(accountId));
     } catch (error) {
-      this.metadataFault =
-        error instanceof MetadataError && error.kind === 'wrong-key'
-          ? 'The local credential cache could not be opened with this machine’s device key (the OS keychain was reset or restored). The tree will repopulate from the next sync; secrets in the keychain are unaffected.'
-          : 'The local credential cache is corrupted and was ignored. The tree will repopulate from the next sync.';
+      this.faults.set(accountId, error instanceof MetadataError && error.kind === 'wrong-key'
+        ? 'The local credential cache could not be opened with this machine’s device key (the OS keychain was reset or restored). The tree will repopulate from the next sync; secrets in the keychain are unaffected.'
+        : 'The local credential cache is corrupted and was ignored. The tree will repopulate from the next sync.');
       return [];
     }
   }
@@ -942,7 +938,7 @@ export class StorageManager implements vscode.Disposable {
     // Stored notes are authoritative; a legacy plaintext copy is dropped.
     const nodes = bundle.nodes.map((n) => ({ ...n, children: undefined, details: n.details?.notes === undefined ? n.details : { ...n.details, notes: undefined } }));
     await this.saveTree(accountId, { nodes, tombstones: bundle.tombstones ?? {}, horizon: bundle.horizon ?? {} });
-    this.probeSlots(); // the whole tree is new: a fault that only this account had is over (#632). A single write never ends one.
+    this.faults.delete(accountId); // this whole tree is new (#632)
     await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
     await dropVanishedHistory(this.secrets, accountId, vanishing);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it

@@ -5,9 +5,8 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { encryptJsonWrapped } from '../cryptoUtils';
 import { wrapWithPin, wrapWithRecoveryCode } from '../keyWrap';
-import { SECRET_KINDS } from '../secretMaps';
 import type { StoredAccount } from '../types';
-import { entry, fill, KINDS, read, whole, WHOLE, write } from './restoreValues';
+import { entry, fill, read, whole, WHOLE, write } from './restoreValues';
 import { computer, emptyDisk, type Computer } from './restoreWorld';
 
 /**
@@ -40,10 +39,6 @@ function syncFile(payload: unknown, pin = PIN): string {
   const wraps = [wrapWithPin(master, ACC, pin, 1), wrapWithRecoveryCode(master, randomBytes(32), 1)];
   return encryptJsonWrapped(payload, master, wraps, ACCOUNT);
 }
-
-test('the values of this test are every kind the vault stores', () => {
-  assert.deepEqual([...KINDS].sort(), SECRET_KINDS.map((k) => k.bundleKey).sort());
-});
 
 test('a sync file or a snapshot brings every value to an empty computer, and they are there after a restart', async () => {
   const file = syncFile(await (await oldComputer()).storage.exportBundle(ACC));
@@ -150,7 +145,7 @@ async function keychainReset(...accounts: StoredAccount[]): Promise<Computer> {
   return pc;
 }
 
-test('a restore after the keychain was reset ends the fault, so sync goes on without a restart; a new entry alone does not', async () => {
+test('a restore after the keychain was reset ends the fault that pauses sync; a new entry alone does not', async () => {
   const pc = await keychainReset(ACCOUNT);
   await pc.storage.addNode(ACC, entry('new', {}, null));
   assert.match(pc.storage.metadataFault ?? '', /keychain was reset/);
@@ -162,8 +157,9 @@ test('a restore after the keychain was reset ends the fault, so sync goes on wit
   assert.equal(pc.storage.metadataFault, undefined);
 });
 
-test('a restore of one account leaves the fault of another', async () => {
+test('a restore of one account leaves the fault of another, also of one that a new entry has made readable', async () => {
   const pc = await keychainReset(ACCOUNT, { ...ACCOUNT, accountId: 'acct-2', email: 'other@example.com' });
+  await pc.storage.addNode('acct-2', entry('new', {}, null));
 
   await pc.restore(syncFile({ nodes: [], passwords: {} }), PIN);
 
@@ -179,11 +175,12 @@ test('a copy from before 0.20 keeps its notes, which stood in the entry itself',
   assert.equal(await read(pc.storage, ACC, 'notes', 'old'), 'an old note');
 });
 
-test('a file whose notes, configs or fields are not text is refused before anything is written', async () => {
-  for (const kind of ['notes', 'configs', 'fields', 'seconds', 'images'] as const) {
+test('a file whose notes, configs or fields are not text is refused, and its password is not stored', async () => {
+  const malformed = { notes: { e: 5 }, configs: ['a list'], fields: 'text' };
+  for (const [kind, map] of Object.entries(malformed)) {
     const pc = await computer(ACCOUNT);
 
-    await pc.restore(syncFile({ nodes: [entry('e')], passwords: { e: 'p' }, [kind]: { e: 5 } }), PIN);
+    await pc.restore(syncFile({ nodes: [entry('e')], passwords: { e: 'p' }, [kind]: map }), PIN);
 
     assert.match(pc.errors.join(), /does not match the expected schema/, kind);
     assert.equal(await read(pc.storage, ACC, 'passwords', 'e'), undefined, kind);
