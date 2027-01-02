@@ -29,6 +29,7 @@ test('a query with a sign that the person would not see is refused, and the agen
     ['select \ufe0f1', 'U+FE0F'],
     ['select \u00a9\u200d\u00ae', 'U+200D'],
     ['select \u{1f600}\u{1f600}\u202e', 'U+202E'],
+    ['select \u{1f600}\u200d', 'U+200D'],
     ['select 1\r\u{1f600}\n', 'U+000D'],
     ['select 1\u{e0041}', 'U+E0041'],
     ['select \ud83d', 'U+D83D'],
@@ -40,7 +41,7 @@ test('a query with a sign that the person would not see is refused, and the agen
 });
 
 test('a gap that moves the rest out of sight is refused, whatever the blanks are', () => {
-  for (const gap of ['\n'.repeat(7), '\r\n'.repeat(7), ' \t\n'.repeat(7), ' '.repeat(101), '\t'.repeat(26), '\u00a0'.repeat(101), '\u3000'.repeat(101)]) {
+  for (const gap of ['\n'.repeat(7), '\r\n'.repeat(7), ' \t\n'.repeat(7), ' '.repeat(101), '\t'.repeat(13), '\u00a0\n'.repeat(7), '\u00a0'.repeat(101), '\u3000'.repeat(101)]) {
     assert.match(refusalOf(`select 1;${gap}drop table t`) ?? 'allowed', /out of the sight/, JSON.stringify(gap.slice(0, 4)));
   }
 });
@@ -57,6 +58,7 @@ test('an ordinary query passes: several lines, tabs, other alphabets and emoji',
     'select a,\r\n\tb\r\n\r\nfrom t -- done',
     `select 1;${'\n'.repeat(6)}select 2`,
     `select${' '.repeat(100)}1`,
+    `select\n${'\t'.repeat(12)}1`,
     "insert into t values ('Привіт, 世界, café, नमस्ते')",
     "insert into t values ('❤️ 👍🏽 👩‍💻 👨‍👩‍👧 🏳️‍🌈 🇺🇦 1️⃣ ©')",
   ]) {

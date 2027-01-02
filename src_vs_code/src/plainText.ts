@@ -14,7 +14,7 @@ const EMOJI = new RegExp('\\p{RGI_Emoji}', 'gv');
 /** A sign that shows nothing, or that changes how its neighbours are shown. A line end and a tab are none. */
 const UNSEEN = /\r(?!\n)|(?![\t\n\r])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
-/** More than 5 blank lines in a row, or blanks wider than 100 within a line: what comes after them stands out of sight. */
+/** More than 5 blank lines in a row, or blanks wider than 100 within a line, with 8 for a tab: what comes after them stands out of sight. */
 const WIDE_GAP = /(?:[^\S\n]*\n){7}|[^\S\n]{101}/;
 
 const codeOf = (sign: string): string => `U+${(sign.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`;
@@ -28,10 +28,10 @@ export function unreadable(text: string, name: 'query' | 'statement'): string | 
   if (unseen !== null) {
     return (
       `The text holds the sign ${codeOf(unseen[0])} at position ${unseen.index + 1}, which the person who is asked would not see. ` +
-      'Leave it out, or write it in another way, such as with CHR() or CHAR() in SQL or with \\u in JSON.'
+      'Leave it out, or write it with a function or an escape of that database.'
     );
   }
-  return WIDE_GAP.test(text.replace(/\t/g, '    '))
+  return WIDE_GAP.test(text.replace(/\t/g, ' '.repeat(8)))
     ? 'The text holds more than 5 blank lines or a gap wider than 100 blanks, which would move the rest out of the sight of the person who is asked. Shorten it.'
     : undefined;
 }
