@@ -1,7 +1,7 @@
 import { type S3Ask, signedForS3 } from './awsSigV4';
 import type { CloudCall, CloudClient, CloudCommand, CloudEnd } from './cloudClient';
 import { ALL, type S3Store, cloudHost, isScopeName } from './cloudStore';
-import { type ByteRange, LEADS_OUT, MAX_TEXT, asWord, askedRange, shownType, staysInside, textEnd } from './cloudText';
+import { type ByteRange, LEADS_OUT, MAX_TEXT, asWord, askedRange, fewerNames, shownType, staysInside, textEnd } from './cloudText';
 import { type CloudOption, type CloudRefusal, type CloudWords, cloudWords, splitName } from './cloudWords';
 import { type XmlElement, childrenOf, readXml, textOf } from './cloudXml';
 import type { HttpAnswer } from './dbHttp';
@@ -154,7 +154,7 @@ const listingOfBuckets = (after: string | undefined): Listing => ({
 });
 
 const MOST_NAMES = 1000;
-/** So many names fit into one answer, however long they are. */
+/** The fewest that are asked for. So many keys of 1024 bytes fit, whatever signs they have; a page that is still too long is refused. */
 const FEW_NAMES = 15;
 
 const UNREADABLE = 'The answer is not a list of Amazon S3 that can be read, so it is not shown.';
@@ -196,10 +196,11 @@ async function list(call: Call, listing: Listing, most = MOST_NAMES): Promise<Cl
     return failed(answer);
   }
   const end = listEnd(listing, pageIn(listing, answer.body, most));
-  return isTooLong(end) ? shorter(call, listing, most) : end;
+  return isTooLong(end) ? shorter(call, listing, most, end.stdout) : end;
 }
 
-const shorter = (call: Call, listing: Listing, most: number): CloudEnd | Promise<CloudEnd> => (most > FEW_NAMES ? list(call, listing, Math.floor(most / 4)) : failure(UNREADABLE));
+const shorter = (call: Call, listing: Listing, most: number, page: string): CloudEnd | Promise<CloudEnd> =>
+  most > FEW_NAMES ? list(call, listing, Math.max(FEW_NAMES, fewerNames(page))) : failure(UNREADABLE);
 
 // ---- HEAD and GET ----
 

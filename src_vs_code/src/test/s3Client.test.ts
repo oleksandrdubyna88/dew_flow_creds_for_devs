@@ -166,7 +166,9 @@ test('following after= to the end gives each name and each folder once', async (
 test('a page that is longer than an agent is shown loses no name', async () => {
   const keys = Array.from({ length: 700 }, (_, at) => `${String(at).padStart(4, '0')}-${'n'.repeat(900)}`);
   const w = world(Object.fromEntries(keys.map((key) => [`shop-files/${key}`, 'x'])));
-  assert.ok(Buffer.byteLength((await w.ask('LIST shop-files')).stdout) <= MAX_TEXT);
+  const first = Buffer.byteLength((await w.ask('LIST shop-files')).stdout);
+  assert.ok(first <= MAX_TEXT && first > MAX_TEXT * 0.8, 'the page is as long as it can be');
+  assert.equal(w.requests.length, 2);
   assert.deepEqual(await followed(w, 'LIST shop-files'), keys.map((key) => `shop-files/${key}`));
 });
 

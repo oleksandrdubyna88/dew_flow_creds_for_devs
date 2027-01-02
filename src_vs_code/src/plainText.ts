@@ -15,7 +15,11 @@ const EMOJI = new RegExp('(?![#*])\\p{RGI_Emoji}', 'gv');
  * A sign that shows nothing, that changes how its neighbours are shown, or that looks like a space and is none: PostgreSQL and MySQL read a no-break
  * space as a letter of a name. A line end and a tab are none of these.
  */
-const UNSEEN = /\r(?!\n)|(?![\t\n\r ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{13441}\u{13442}]|(?<=[#*])\u20e3/u;
+const UNSEEN_SIGNS = String.raw`\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{13441}\u{13442}`;
+const UNSEEN = new RegExp(String.raw`\r(?!\n)|(?![\t\n\r ])[${UNSEEN_SIGNS}]|(?<=[#*])\u20e3`, 'u');
+
+/** One sign that a name has to be written without, and is written as its number instead: all that {@link unreadable} refuses, and what no font may know. A blank is none. */
+export const TO_NUMBER = String.raw`(?! )[${UNSEEN_SIGNS}\p{Cn}\u20e3]`;
 
 /** Six lines in a row that hold nothing but blanks, from the start of a line. */
 const BLANK_LINES = /(?<![^\n])(?:[ \r]*\n){6}/;

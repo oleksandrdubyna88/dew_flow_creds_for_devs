@@ -1,4 +1,4 @@
-import { isUnseen } from './cloudText';
+import { TO_NUMBER } from './plainText';
 
 /** The words of an agent's command for a cloud storage (issue #519, step 4). Pure. */
 
@@ -34,7 +34,8 @@ interface Word {
 const ESCAPES = /\\(?:u[dD][89abAB]..\\u[dD][c-fC-F]..|u.{4}|.)/g;
 
 /** The person who is asked reads the command as it was written, so a number stands there only for what could not be seen. */
-const hidesLetters = (text: string): boolean => (text.match(ESCAPES) ?? []).some((escape) => escape[1] === 'u' && !isUnseen(JSON.parse(`"${escape}"`) as string));
+const ONE_UNSEEN = new RegExp(`^${TO_NUMBER}$`, 'u');
+const hidesLetters = (text: string): boolean => (text.match(ESCAPES) ?? []).some((escape) => escape[1] === 'u' && !ONE_UNSEEN.test(JSON.parse(`"${escape}"`) as string));
 
 function unquoted(text: string): string | undefined {
   try {

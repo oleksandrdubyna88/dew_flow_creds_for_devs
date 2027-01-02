@@ -1,6 +1,7 @@
 import type { CloudEnd } from './cloudClient';
 import type { CloudRefusal } from './cloudWords';
 import type { HttpAnswer } from './dbHttp';
+import { TO_NUMBER } from './plainText';
 
 /**
  * Reading an object as text, one part at a time; the same for Amazon S3 and Azure Blob (issue #519, step 4). Pure.
@@ -26,6 +27,12 @@ export function staysInside(key: string): boolean {
 }
 
 export const LEADS_OUT = 'A name whose ".." leads out of where it begins, or back to that place, is not asked for.';
+
+/** How many names to ask for after this page, one on each line, was too long for an agent: about as many as fit, and no more than half. */
+export function fewerNames(page: string): number {
+  const names = page.split('\n').length - 1;
+  return Math.floor(names * Math.min(0.5, (MAX_TEXT * 0.9) / Buffer.byteLength(page)));
+}
 
 /** The first and the last byte, both counted from 0. */
 export interface ByteRange {
@@ -156,12 +163,8 @@ function escapedIn(text: string): string {
   return text.replace(TO_ESCAPE, (sign) => String(numbers.get(sign)));
 }
 
-/** What a person would not see as what it is: a query with one of these is refused (`unreadable`), so a name is written with their numbers. */
-const UNSEEN = String.raw`\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u20e3\u{13441}\u{13442}`;
-const ONE_UNSEEN = new RegExp(String.raw`^(?! )[\p{Z}${UNSEEN}]$`, 'u');
-export const isUnseen = (sign: string): boolean => ONE_UNSEEN.test(sign);
-const BARE = new RegExp(String.raw`^(?![a-z]+=)[^\s"\\\p{Z}${UNSEEN}]+$`, 'u');
-const TO_ESCAPE = new RegExp(String.raw`(?! )[\p{Z}${UNSEEN}]`, 'gu');
+const BARE = new RegExp(String.raw`^(?![a-z]+=)(?:(?!${TO_NUMBER})[^\s"\\])+$`, 'u');
+const TO_ESCAPE = new RegExp(TO_NUMBER, 'gu');
 
 /**
  * A name or a value as an agent can send it back: as it is, or in quotes as in JSON when it has a blank, a quote or a sign that cannot be seen, or looks like an
