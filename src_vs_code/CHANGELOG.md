@@ -4,9 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
-
-**Reload every VS Code window after this update** (#582).
+## [Unreleased]
 
 ### Added — open a PIN-protected entry with a fingerprint or a security key (#290)
 
@@ -22,6 +20,19 @@ from before the key was added open only with the PIN.
 
 Update the extension on every computer first. An older version still asks for the PIN, and after it saves such an entry you have to
 add the fingerprint again. If another computer's change brings back a fingerprint that you removed, the sync says so.
+
+### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
+
+*Remove PIN Protection…* and *Restore This Version…* prepare an entry's new values first and write them a moment later. A value
+that another VS Code window saved into the same entry in that moment was written over, with no previous version kept. Now the
+removal starts again with the new value, and a restore keeps it as a previous version.
+
+When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
+that the PIN does not open the entry.
+
+## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
+
+**Reload every VS Code window after this update** (#582).
 
 ### Fixed — a false warning at the start about terminal variables (#629)
 
@@ -291,23 +302,6 @@ wins and the change becomes a previous version. That did not happen when the com
 lost and nothing was said. Now one of the two computers always keeps it as the entry's newest previous version. It is the computer
 that shows the message about it, and opening that version asks for the PIN if the entry has one. Update the extension on every
 computer: one with an older version can still lose such a change.
-
-### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
-
-*Remove PIN Protection…* and *Restore This Version…* prepare an entry's new values first and write them a moment later. A value
-that another VS Code window saved into the same entry in that moment was written over, with no previous version kept. Now the
-removal starts again with the new value, and a restore keeps it as a previous version.
-
-When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
-that the PIN does not open the entry.
-
-### Fixed — the browser page for a security key is stricter, and Cancel always ends it
-
-An unexpected request to the page that asks for your security key could cause an error in the extension, and *Cancel* could then
-keep waiting. Now such a request is refused, and *Cancel* and the two-minute limit end the step at once. The page
-also answers only under its own address and only to the browser that opened it first: reloading it works as before, but when another browser or
-program opens the same page, the step ends and says so (also a reload, if your browser blocks cookies for the page). When the step ends in VS Code, the page says why
-and no longer asks for a touch.
 
 ## [1.35.2] — 2026-12-31 — Fixed — Set Up in WSL… no longer reports a problem after Add to PATH
 
