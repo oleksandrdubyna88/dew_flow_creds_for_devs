@@ -2,6 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { configStub, loadWithVscode } from './vscodeStub';
 import { StoredAccount } from '../types';
+import { snapshotSaid } from '../snapshotSaid';
 
 /**
  * When a dated snapshot is taken (audit A3).
@@ -39,7 +40,7 @@ interface World {
   ): InstanceType<Scheduler['BackupScheduler']>;
 }
 
-function world(settings: Record<string, unknown>): World {
+function world(settings: Record<string, unknown>, disk: Record<string, unknown> = {}): World {
   const written: { path: string; content: string }[] = [];
   const renamed: { from: string; to: string }[] = [];
   const logs: string[] = [];
@@ -62,6 +63,7 @@ function world(settings: Record<string, unknown>): World {
           return Promise.resolve();
         },
         delete: (): Promise<void> => Promise.resolve(),
+        ...disk,
       },
     },
     window: {
@@ -192,4 +194,56 @@ test('an account with its OWN schedule keeps it when the global one is off', asy
   }
 
   assert.equal(w.written.length, 1, 'its own schedule still runs');
+});
+
+test('Snapshot Vault Now says for which accounts a file was written, and why not for the others (#611)', async () => {
+  const w = world({ backupLocation: '/mnt/snap', backupIntervalHours: 0 });
+  const said = async (vaults: Record<string, string | undefined>, accounts = [A, B]): Promise<{ done: boolean; text: string }> => {
+    const scheduler = w.make(accounts, vaults);
+    await settle();
+    try {
+      return snapshotSaid(await scheduler.takeNow());
+    } finally {
+      scheduler.dispose();
+    }
+  };
+
+  assert.deepEqual(await said({ a1: 'ONE', a2: 'TWO' }), { done: true, text: 'Vault snapshot taken.' });
+  assert.deepEqual(w.written.map((one) => one.content), ['ONE', 'TWO']);
+  assert.deepEqual(await said({ a1: 'ONE', a2: '' }), {
+    done: false,
+    text: 'Vault snapshot taken for me@corp.com. Not for work@corp.com: nothing has been synced yet, so there is nothing to snapshot. Run "Sync Now (NAS)" first.',
+  });
+  assert.match((await said({})).text, /^No snapshot was taken\. me@corp\.com: no sync location is set.* work@corp\.com: no sync location /);
+  assert.equal((await said({}, [])).text, 'No snapshot was taken. No account is signed in.');
+  assert.equal(w.warnings.length, 0, 'the answer of the command is the one message');
+});
+
+test('a vault that cannot be read, a missing folder and a pass still running are all told to the person who asked (#611)', async () => {
+  const broken = world({ backupLocation: '/mnt/snap', backupIntervalHours: 0 });
+  const scheduler = broken.make([A, B], { a1: 'ONE', get a2(): string { throw new Error('folder unreachable'); } });
+  await settle();
+  const [first, second] = await Promise.all([scheduler.takeNow(), scheduler.takeNow()]);
+  scheduler.dispose();
+  assert.deepEqual(first, { written: ['me@corp.com'], notFor: ['work@corp.com: folder unreachable.'] });
+  assert.match(snapshotSaid(second).text, /^No snapshot was taken\. Another snapshot is still being written/);
+
+  const nowhere = world({ backupIntervalHours: 0 });
+  const idle = nowhere.make([A], { a1: 'ONE' });
+  assert.match(snapshotSaid(await idle.takeNow()).text, /^No snapshot was taken\. me@corp\.com: no snapshot folder is set/);
+  idle.dispose();
+});
+
+test('old snapshots that cannot be removed do not turn a written one into "no snapshot" (#611)', async () => {
+  const w = world({ backupLocation: '/mnt/snap', backupIntervalHours: 0 }, { readDirectory: () => Promise.reject(new Error('listing refused')) });
+  const scheduler = w.make([A], { a1: 'ONE' });
+  await settle();
+  assert.deepEqual(await scheduler.takeNow(), { written: ['me@corp.com'], notFor: [] });
+  assert.match(w.warnings.join(), /the snapshot was written, but old ones could not be removed: listing refused/);
+  scheduler.dispose();
+
+  const full = world({ backupLocation: '/mnt/snap', backupIntervalHours: 0 }, { writeFile: () => Promise.reject(new Error('no space left')) });
+  const other = full.make([A], { a1: 'ONE' });
+  assert.deepEqual(await other.takeNow(), { written: [], notFor: ['me@corp.com: no space left.'] });
+  other.dispose();
 });

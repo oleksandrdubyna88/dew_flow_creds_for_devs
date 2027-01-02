@@ -4,6 +4,7 @@
 import { CorpPolicyState } from '../corpPolicy';
 import { refuseExit } from '../corpExits';
 import { BackupScheduler } from '../backupScheduler';
+import { snapshotSaid } from '../snapshotSaid';
 import { GoogleAuthProvider } from '../googleAuthProvider';
 import { SyncReadiness } from '../syncReadiness';
 import { SharingManager } from '../sharingManager';
@@ -278,8 +279,10 @@ ${detail}
   });
 
   register('credSshManager.backupNow', async () => {
-    await backups.runDue(true);
-    void vscode.window.showInformationMessage('Vault snapshot taken.');
+    const { done, text } = snapshotSaid(
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Taking vault snapshots…' }, () => backups.takeNow()),
+    );
+    void (done ? vscode.window.showInformationMessage(text) : vscode.window.showWarningMessage(text));
   });
 
   register('credSshManager.setAccountNasPath', async (target) => {
