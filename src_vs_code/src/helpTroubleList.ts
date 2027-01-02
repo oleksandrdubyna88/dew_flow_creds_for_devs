@@ -216,6 +216,7 @@ export const TROUBLES: readonly HelpTrouble[] = [
   { id: 'db-clickhouse-port', article: 'agent-databases', message: 'The port of "…" is that of ClickHouse\'s native protocol.' },
   { id: 'db-container-needs-wslc', article: 'agent-databases', message: 'The database container needs wslc (Windows Subsystem for Linux with containers).' },
   { id: 'db-container-build-failed', article: 'agent-databases', message: 'The database container could not be built (exit …). The output is in the CredsForDevs log.' },
+  { id: 'db-query-not-readable', article: 'agent-databases', message: 'The text holds …' },
   { id: 'db-command-not-listed', article: 'agent-databases', message: '… cannot be … through a Remote Bridge.' },
   { id: 'db-cassandra-closed', article: 'agent-databases', message: '… cannot be used through a Remote Bridge, because Cassandra keeps password hashes or the statements of others there.' },
   { id: 'bridge-nothing-open', article: 'remote-bridge', message: 'No entry of the account … is opened to agents, so the bridge to "…" would serve nothing.' },

@@ -30,6 +30,10 @@ removal starts again with the new value, and a restore keeps it as a previous ve
 When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
 that the PIN does not open the entry.
 
+### Fixed — a query that cannot be read as it is, is refused before you are asked (#519)
+
+- You allow an agent's query by reading it. For every type of database a query is now refused when it holds a control or formatting character or another one that is not seen, a blank other than the ordinary space, more than 5 blank lines in a row, or a gap wider than 100 blanks within a line. Tabs, ordinary line ends and ordinary emoji are allowed. The same holds for the statement with which an agent changes a stored password. The agent is told what it is and where it stands.
+
 ### Removed — the first way of opening a Remote Bridge (#590)
 
 - Since 1.36.0 *Open Remote Bridge…* opens the bridge with a scope that you pick and a connection of its own. The way before it, which gave the server the whole agent access of the window, was still in the code, switched off. It is gone now. Nothing changes in what you see.

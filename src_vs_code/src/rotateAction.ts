@@ -25,6 +25,7 @@ import type { StoredSecret } from './storedSecret';
 import { MaskEntry, buildMaskTable, maskResponseBody, maskText } from './secretMasker';
 import { describeError } from './describeError';
 import { Fingerprint, fingerprintOf } from './rotationQuarantine';
+import { unreadable } from './plainText';
 
 /**
  * The `rotate` action: the window changes a secret on the far side and then stores it.
@@ -158,8 +159,9 @@ function statementOf(body: unknown): string {
 
 function validateBody(body: unknown, kind: string): { ok: true } | { ok: false; message: string } {
   const statement = statementOf(body);
-  if (statement.length > 8000) {
-    return { ok: false, message: 'That statement is too long (8000 characters maximum).' };
+  const why = unreadable(statement, 'statement');
+  if (why !== undefined) {
+    return { ok: false, message: why };
   }
   const checked = checkRotation(statement, kind);
   return checked.ok ? { ok: true } : { ok: false, message: checked.message };
