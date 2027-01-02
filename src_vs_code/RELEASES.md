@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.38.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.37.0...extension-v1.38.0) (2027-01-02)
+
+
+### Features
+
+* **extension:** a Terminal entry can keep Claude Code in tmux on a server ([#605](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/605)) ([cf2d148](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/cf2d1484ef6f8c00f736120c9dd4197650f5c4d7))
+* **extension:** a tree section shows the SSH agents of every VS Code window ([#468](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/468)) ([#596](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/596)) ([aeeea74](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/aeeea74d601f173646c733f9e7c17bc2b1a639a1))
+* **extension:** query a Cassandra through a Remote Bridge ([#607](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/607)) ([65538ae](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/65538aeacac989c1196848f5a3a3a61d86e6b60e))
+* **extension:** query a ClickHouse through a Remote Bridge ([#603](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/603)) ([b97af37](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/b97af37d8bd7edfb500b4e9be8680a849397eff5))
+* **extension:** query an Elasticsearch through a Remote Bridge ([#606](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/606)) ([42ddfda](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/42ddfda22e67557dd1feaff01711856f4d2dad25))
+* **extension:** the help covers every feature, with pictures, messages and an answer for an AI ([#612](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/612)) ([2cf949f](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/2cf949f183cb0ed345a6f060d5b0920d640c1440))
+
+
+### Bug Fixes
+
+* **cli:** creds db, script, env and vpn work with the name of an entry, not only with a token ([#614](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/614)) ([fdb37e5](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/fdb37e5308b8262bbaeade1103fd99d5327a11bc))
+* **extension:** a company account has its menu, a finished run keeps its output, the welcome text shows ([#619](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/619)) ([79d1a68](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/79d1a689a2c2d61a270253136789785b410d8ad5))
+* **extension:** a password rotation changes nothing else in a connection string ([#623](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/623)) ([8bc98f5](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/8bc98f542b5d940c06024427f9198083444fc57c))
+* **extension:** a port forward that cannot be read and a snapshot that was not taken are both said ([#617](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/617)) ([a70c083](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/a70c08302ab8676eee4d38d58e678c117efc0158))
+* **extension:** a save in one window is never undone by another window ([#582](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/582)) ([#597](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/597)) ([050aa44](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/050aa44abccd20c114e2d46384f2b5f8beed1db5))
+* **extension:** a secret another window has just changed is never read as the old one ([#582](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/582)) ([#599](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/599)) ([05bb00b](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/05bb00bc70c0fe67e7b836fedd04e98151665813))
+* **extension:** an edit of a field keeps the options of a connection string ([#627](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/627)) ([58e7a57](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/58e7a574ee15e9177871a177811dba311c3512cf))
+* **extension:** callers of one SSH entry do not end each other's connection ([#241](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/241)) ([#604](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/604)) ([0fd2d24](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/0fd2d2413b85f6b788652ac2f08d0a1660d7294b))
+* **extension:** correct the texts that said what is not so ([#618](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/618)) ([566e27a](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/566e27a26367c2c63d6cb153fdfa5eedb340ee9f))
+* **extension:** install only a download whose checksum was read, and notice a printed secret on every line ([#615](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/615)) ([77c63e3](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/77c63e367bc6827bdda28948ff0ef6a1c40d23b9))
+* **extension:** Read this from code says when the config is not JSON ([#628](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/628)) ([80c9899](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/80c9899e77f3ccd43cbcb6c5fdfe32da93a5b47d))
+* **extension:** security keys work on a vault sealed to an organisation server ([#616](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/616)) ([27ea39a](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/27ea39aa5e9cb68750e409d42ced1e398710fa0f))
+* **extension:** the extension's own terminal variables are not reported as old bindings ([#629](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/629)) ([#630](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/630)) ([e09b189](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/e09b1899511eb1711d8897340ec7cb35f37e7dad))
+* **server:** a .cvbk backup can be restored, and a restore never moves data under a running server ([#613](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/issues/613)) ([c2bd11c](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/commit/c2bd11c2309d6a7e4aa7cc11e9795f6ea89d2d9d))
+
 ## [1.37.0](https://github.com/oleksandrdubyna88/dew_flow_creds_for_devs/compare/extension-v1.36.0...extension-v1.37.0) (2027-01-01)
 
 
