@@ -27,8 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
 - **Every article has at least one picture**, and three of them move. All of them show an invented vault.
 - **Something does not work?** Paste the message into the search: the help has 323 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
-- **Something does not work?** Paste the message into the search: the help has 321 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
-- **Something does not work?** Paste the message into the search: the help has 318 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
 - **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
 
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
