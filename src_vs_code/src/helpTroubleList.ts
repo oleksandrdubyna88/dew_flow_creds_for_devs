@@ -63,6 +63,8 @@ export const TROUBLES: readonly HelpTrouble[] = [
   { id: 'import-nothing', article: 'import-existing', message: 'Nothing to import from … (read as …)' },
   { id: 'import-failed', article: 'import-existing', message: 'Import failed: …' },
   { id: 'export-not-allowed', article: 'external-export', message: 'Exporting is not allowed for your role on this server (…).' },
+  { id: 'place-not-allowed', article: 'corporate-roles', message: 'Keeping the vault of this account in another place is not allowed for your role on this server (…).' },
+  { id: 'disk-not-allowed', article: 'corporate-roles', message: 'Backing this account up to disk is not allowed for your role on this server (…).' },
   { id: 'export-needs-pin', article: 'external-export', message: '… is protected with its own PIN, so nothing was exported.' },
   { id: 'marked-not-for-export', article: 'external-export', message: 'Nothing to …: … marked Not for export.' },
   { id: 'ssh-no-host', article: 'ssh-connect', message: '"…" has no host configured — cannot start SSH.' },

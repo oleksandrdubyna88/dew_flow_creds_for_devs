@@ -2,7 +2,8 @@
    (roadmap A1 stage 2, 2026-08-28): one function that registers a family of closures, each the size it
    was. The ceilings are a boundary for NEW code here; a handler meets them when it is next touched. */
 import { CorpPolicyState } from '../corpPolicy';
-import { refuseExit } from '../corpExits';
+import { type Exit, refuseExit } from '../corpExits';
+import type { StoredAccount } from '../types';
 import { BackupScheduler } from '../backupScheduler';
 import { snapshotSaid } from '../snapshotSaid';
 import { GoogleAuthProvider } from '../googleAuthProvider';
@@ -53,6 +54,14 @@ export interface AccountCommandsHost {
 export function registerAccountCommands(host: AccountCommandsHost): void {
   const { backups, corpPolicyOf, googleAuth, mutated, refreshReadiness, register, reportTeamRefusals, runBackup, runRestore, sharing, storage, sync, transports, vaultKeys } = host;
   startSyncLocationNag(storage);
+  /** Says why the policy of this account forbids the exit; true when it does. Asked before any dialog opens. */
+  const forbidden = (account: StoredAccount, exit: Exit): boolean => {
+    const refusal = refuseExit(corpPolicyOf?.(account.accountId), exit);
+    if (refusal !== '') {
+      void vscode.window.showWarningMessage(refusal);
+    }
+    return refusal !== '';
+  };
 
   register('credSshManager.syncNow', async () => {
     vaultKeys.noteUserActivity(); // the user is here: postpone auto-lock
@@ -114,7 +123,7 @@ ${detail}
     }
   });
 
-  register('credSshManager.setSyncPin', () => sync.setPin());
+  register('credSshManager.setSyncPin', (target) => sync.setPin(accountOf(target)));
 
   register('credSshManager.addAccount', async () => {
     const picked = await vscode.window.showQuickPick(
@@ -171,7 +180,7 @@ ${detail}
 
   register('credSshManager.setBackupLocation', async (target) => {
     const element = asElement(target);
-    if (element?.kind !== 'account') {
+    if (element?.kind !== 'account' || forbidden(element.account, 'backup')) {
       return;
     }
     const current = backupPathFor(element.account);
@@ -221,7 +230,7 @@ ${detail}
 
   register('credSshManager.setBackupSchedule', async (target) => {
     const element = asElement(target);
-    if (element?.kind !== 'account') {
+    if (element?.kind !== 'account' || forbidden(element.account, 'backup')) {
       return;
     }
     const current = backupIntervalHoursFor(element.account);
@@ -287,7 +296,7 @@ ${detail}
 
   register('credSshManager.setAccountNasPath', async (target) => {
     const element = asElement(target);
-    if (element?.kind !== 'account') {
+    if (element?.kind !== 'account' || forbidden(element.account, 'move')) {
       return;
     }
     const current = nasPathFor(element.account);
@@ -379,7 +388,9 @@ ${detail}
     }
     // Offer to also wipe the encrypted vault (and inbox) at the sync location,
     // not just the local copy.
-    const transport = transports.forAccount(element.account);
+    // Not to a role that may not take the vault away: that vault, and what the server knows of the person, stay for the company.
+    const stays = refuseExit(corpPolicyOf?.(element.account.accountId), 'move') !== '';
+    const transport = stays ? undefined : transports.forAccount(element.account);
     if (transport !== undefined) {
       const wipe = await vscode.window.showWarningMessage(
         `Also delete ${element.account.email}'s encrypted vault from ${transport.location}? A computer that still has this account writes its own copy there again at its next sync, so remove the account there too.`,
@@ -406,9 +417,9 @@ ${detail}
     }
     mutated();
     void vscode.window.showInformationMessage(
-      element.account.provider === 'microsoft'
+      (element.account.provider === 'microsoft'
         ? `Removed profile ${element.account.email}. To also sign out of the Microsoft session, use the Accounts menu in the Activity Bar.`
-        : `Signed out and removed profile ${element.account.email}.`,
+        : `Signed out and removed profile ${element.account.email}.`) + (stays ? ' Its vault stays on the server of your company.' : ''),
     );
   });
 
@@ -514,4 +525,10 @@ async function nagOnce(storage: StorageManager): Promise<void> {
   if (picked !== undefined) {
     await vscode.commands.executeCommand('credSshManager.setAccountNasPath', { kind: 'account', account: picked });
   }
+}
+
+/** The account of the row that was clicked; none from the Command Palette. */
+function accountOf(target: unknown): StoredAccount | undefined {
+  const element = asElement(target);
+  return element?.kind === 'account' ? element.account : undefined;
 }

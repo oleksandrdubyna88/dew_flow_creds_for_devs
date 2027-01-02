@@ -36,7 +36,7 @@ import { buildJudge, searchRowFor } from './providerSearch';
 import { revisionRowItem } from './revisionRowItem';
 import { depUri } from './depDecorations';
 import { folderColorKeyOf } from './folderColors';
-import { type AgentSource, NO_AGENTS, agentSectionChildren, isAgentElement } from './agentRows';
+import { type AgentSource, NO_AGENTS, agentSectionChildren, isAgentElement, noKeyAnywhere } from './agentRows';
 import { agentSectionItem } from './agentsSection';
 import { type BridgeSource, bridgeSectionChildren, bridgeSectionItem, withBridgeDot } from './bridgesSection';
 
@@ -276,6 +276,12 @@ export class CredTreeDataProvider
     }, SEARCH_DEBOUNCE_MS);
   }
 
+  /** Nothing to list: no account, share, bridge, key or search. An agent window that does not say what it holds counts as something. */
+  private nothingYet(): boolean {
+    const listed = [this.storage.getAccounts(), this.sharing?.ownShares, this.bridgeSource?.rows(), this.terms()];
+    return listed.every((some) => (some?.length ?? 0) === 0) && noKeyAnywhere(this.agentSource.windows());
+  }
+
   private terms(): string[] {
     return searchTerms(this.query);
   }
@@ -346,6 +352,9 @@ export class CredTreeDataProvider
   // eslint-disable-next-line complexity, max-lines-per-function
   getChildren(element?: TreeElement): TreeElement[] {
     if (element === undefined) {
+      if (this.nothingYet()) {
+        return []; // VS Code then shows the welcome text of the view (`viewsWelcome`), which no row may stand beside
+      }
       const terms = this.terms();
       // The filter row is FIRST, above everything, because that is where a filter has to
       // be to be found — and it stays visible when the filter hides every account, which
