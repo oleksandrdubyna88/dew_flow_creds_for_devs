@@ -54,7 +54,7 @@ export interface AccountCommandsHost {
 export function registerAccountCommands(host: AccountCommandsHost): void {
   const { backups, corpPolicyOf, googleAuth, mutated, refreshReadiness, register, reportTeamRefusals, runBackup, runRestore, sharing, storage, sync, transports, vaultKeys } = host;
   startSyncLocationNag(storage);
-  /** Says why the policy of this account forbids the exit; true when it does. Asked before any dialog opens. */
+  /** Says why the policy of this account forbids the exit; true when it does. Asked before a dialog opens and again before the act: the role may change meanwhile. */
   const forbidden = (account: StoredAccount, exit: Exit): boolean => {
     const refusal = refuseExit(corpPolicyOf?.(account.accountId), exit);
     if (refusal !== '') {
@@ -221,6 +221,9 @@ ${detail}
       }
     }
 
+    if (forbidden(element.account, 'backup')) {
+      return;
+    }
     await setAccountBackupPath(element.account.email, folder);
     void vscode.window.showInformationMessage(
       `${element.account.email}: snapshots will be written to ${folder}.`,
@@ -276,6 +279,9 @@ ${detail}
     }
 
     // No reschedule() call: the scheduler's own configuration listener restarts it.
+    if (forbidden(element.account, 'backup')) {
+      return;
+    }
     await setAccountBackupInterval(element.account.email, hours);
     const where = backupPathFor(element.account);
     void vscode.window.showInformationMessage(
@@ -358,6 +364,9 @@ ${detail}
     if (location === undefined || location.length === 0) {
       return;
     }
+    if (forbidden(element.account, 'move')) {
+      return;
+    }
     // A new place is another vault: its cached key is forgotten, or the next sync calls it tampered (2026-12-01).
     await changeSyncLocation(element.account, location, {
       current: () => nasPathFor(element.account),
@@ -378,8 +387,11 @@ ${detail}
     if (element?.kind !== 'account') {
       return;
     }
+    // Not to a role that may not take the vault away: that vault, and what the server knows of the person, stay for the company.
+    const stays = refuseExit(corpPolicyOf?.(element.account.accountId), 'move') !== '';
     const confirmed = await vscode.window.showWarningMessage(
-      `Remove profile ${element.account.email} and delete its stored tree and passwords? This cannot be undone.`,
+      `Remove profile ${element.account.email} and delete its stored tree and passwords? This cannot be undone.`
+        + (stays ? ' Its vault stays on the server of your company, as it was at the last sync: what was not synced since is lost.' : ''),
       { modal: true },
       'Remove',
     );
@@ -388,8 +400,6 @@ ${detail}
     }
     // Offer to also wipe the encrypted vault (and inbox) at the sync location,
     // not just the local copy.
-    // Not to a role that may not take the vault away: that vault, and what the server knows of the person, stay for the company.
-    const stays = refuseExit(corpPolicyOf?.(element.account.accountId), 'move') !== '';
     const transport = stays ? undefined : transports.forAccount(element.account);
     if (transport !== undefined) {
       const wipe = await vscode.window.showWarningMessage(
@@ -398,8 +408,8 @@ ${detail}
         'Delete remote too',
         'Keep remote',
       );
-      if (wipe === undefined) {
-        return; // Esc — abort the whole removal
+      if (wipe === undefined || (wipe === 'Delete remote too' && forbidden(element.account, 'move'))) {
+        return; // Esc, or a role that changed while the question was open — abort the whole removal
       }
       if (wipe === 'Delete remote too') {
         try {

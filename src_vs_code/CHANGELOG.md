@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — three things a person could not do (#611)
 
-- **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the places cannot be changed, and removing the account leaves the vault on the company server.
+- **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the commands that change the sync location and the snapshots are refused, and removing the account leaves the vault on the company server. The VS Code settings for these places are not checked.
 - **Run with Secrets** keeps its terminal open after a command that ended well, until you press Enter. Until now the tab closed at once, with the output in it.
 - **The welcome text** of the empty view is shown. Three rows with nothing in them stood in its place.
 - **Set Sync PIN** on an account row is about that account, and no longer asks which one.

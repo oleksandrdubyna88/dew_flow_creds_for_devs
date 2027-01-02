@@ -37,12 +37,15 @@ function accountWorld(settings: { accountNasPaths: Record<string, string> }, may
   /** Every warning and message shown, and what was done by the managers. */
   said: string[];
   done: string[];
+  /** The role loses the right to export. */
+  forbid: () => void;
 } {
   const forgotten: string[] = [];
   const config = configStub(settings);
   const openDialog = { answer: (): string => '' };
   const said: string[] = [];
   const done: string[] = [];
+  const policy = { export: mayExport, share: 'project', moveOutOfProject: false };
   const { register, run } = registry();
   const mod = loadWithVscode<typeof import('../commands/accountCommands')>('../commands/accountCommands', {
     ...settingsVscode(config),
@@ -58,7 +61,7 @@ function accountWorld(settings: { accountNasPaths: Record<string, string> }, may
   });
   mod.registerAccountCommands({
     backups: {} as never,
-    corpPolicyOf: () => ({ corpMode: true, role: 'dev', policy: { export: mayExport, share: 'project', moveOutOfProject: false } }) as never,
+    corpPolicyOf: () => ({ corpMode: true, role: 'dev', policy }) as never,
     googleAuth: { removeSessionsForAccount: () => Promise.resolve() } as never,
     mutated: () => undefined,
     refreshReadiness: () => Promise.resolve(new Map()),
@@ -72,7 +75,7 @@ function accountWorld(settings: { accountNasPaths: Record<string, string> }, may
     transports: { forAccount: () => ({ location: 'https://vault.example.com' }) } as never,
     vaultKeys: { clearCache: (accountId: string) => void forgotten.push(accountId) } as never,
   });
-  return { run, forgotten, config, openDialog, said, done };
+  return { run, forgotten, config, openDialog, said, done, forbid: () => void (policy.export = false) };
 }
 
 test('W3 the location saved while the dialog was open counts, and every account with the email forgets its key', async () => {
@@ -100,6 +103,11 @@ test('the row of a company account: a role that may not export gets no way out f
   assert.deepEqual(dev.config.values, { accountNasPaths: {} }, 'nothing is saved');
   await dev.run('credSshManager.removeAccount', row);
   assert.deepEqual([dev.done, dev.said.filter((text) => text.startsWith('Also delete'))], [['removed a1'], []], 'removed here, and the vault of the company is not offered for deletion');
+
+  const changed = accountWorld({ accountNasPaths: {} });
+  changed.openDialog.answer = (): string => (changed.forbid(), '/elsewhere');
+  await changed.run('credSshManager.setAccountNasPath', row);
+  assert.deepEqual(changed.config.values, { accountNasPaths: {} }, 'the role that changed while the dialog was open counts');
 
   const member = accountWorld({ accountNasPaths: {} });
   member.openDialog.answer = (): string => '/elsewhere';

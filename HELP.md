@@ -128,6 +128,8 @@ What to do next is in *Start using CredsForDevs*.
 
 **If Google refuses the client:** run **CredsForDevs: Reset Google OAuth** from the Command Palette and press **Reset**. It forgets the client secret and all Google sign-ins of this computer. It does not forget the client id: if that is wrong, also empty the setting `credSshManager.googleClientId`.
 
+**On a company server, for a role that may not export,** there is no second question. The vault stays on the server as it was at the last sync, so press **Sync Now (NAS)** before you remove the account. See *Roles and projects in a company*.
+
 **To remove an account:** right-click it -> **Sign Out / Remove Account** -> **Remove**. If the account has a sync location, a second question follows:
 
 - **Keep remote** removes the account from this computer only. You can add it again later and get back everything that was synced. So press **Sync Now (NAS)** before you remove it.
@@ -141,8 +143,6 @@ What to do next is in *Start using CredsForDevs*.
 Without a sync location and without a snapshot, removing an account deletes the only copy of its entries. Check *Sync a vault between computers* or *Keep dated copies of a vault* first.
 
 Removing a Microsoft account does not end the Microsoft session of VS Code. End it in the **Accounts** menu of the Activity Bar.
-
-On a company server, an account whose role may not export is removed from this computer only. Its vault stays on the server, and the second question does not come. See *Roles and projects in a company*.
 
 ### Messages
 
@@ -1941,7 +1941,7 @@ See *Save and run terminal commands* and *Save and run scripts*. To give a secre
 
 ### What can go wrong
 
-- When the command has ended, the terminal stays open, so that you can read the output. After `[exit 0]`, press `Enter` in it to close it.
+- When the command ends with `[exit 0]`, the terminal stays open, so that you can read the output. Press `Enter` in it to close it.
 - Only the value itself and its usual encoded forms are hidden. A value shorter than 8 characters is not hidden, and a tool can print a value in another form.
 - While the command runs, programs of the same user on that computer can read its environment. This is so on a server too.
 - A woven password and a value with a PIN of its own cannot be used in this way. Nothing runs, and the message says why.
@@ -3742,7 +3742,7 @@ A project on the server is not the same as a folder of the type Project: see *Gi
   - What to do: Leave the vault where it is, or ask an administrator to change your role.
 - **Backing this account up to disk is not allowed for your role on this server (…).**
   - Why: Your company does not let developers write their vault to a disk.
-  - What to do: The vault is on the company server, which the operator backs up. If you need a copy of your own, ask an administrator to change your role.
+  - What to do: Ask the operator of the server whether the vaults are backed up there. If you need a copy of your own, ask an administrator to change your role.
 - **Set Sync Location…, Set Backup Location…, Set Backup Schedule… or Sign Out / Remove Account does nothing.**
   - Why: These commands need an account. From the Command Palette they do not know which one, and do nothing.
   - What to do: Right-click the row of the account and choose the command there.
