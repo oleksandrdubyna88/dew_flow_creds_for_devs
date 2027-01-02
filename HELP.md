@@ -95,7 +95,6 @@ Automatic sync is off at first. *Sync a vault between computers* shows how to tu
 - Nobody can reset a forgotten sync PIN. Set up a recovery code, see *Print a recovery code*.
 - When you change the sync location, nothing is copied from the old place. The next sync writes your vault to the new one.
 - A folder suits one person, or a few people who trust each other. A server also checks who sends a shared entry.
-- The row of an account on a company server does not have **Set Sync Location…** today. Use the setting `credSshManager.accountNasPaths` instead.
 
 ### Messages
 
@@ -129,6 +128,8 @@ What to do next is in *Start using CredsForDevs*.
 
 **If Google refuses the client:** run **CredsForDevs: Reset Google OAuth** from the Command Palette and press **Reset**. It forgets the client secret and all Google sign-ins of this computer. It does not forget the client id: if that is wrong, also empty the setting `credSshManager.googleClientId`.
 
+**On a company server, for a role that may not export,** there is no second question. The vault stays on the server as it was at the last sync, so press **Sync Now (NAS)** before you remove the account. See *Roles and projects in a company*.
+
 **To remove an account:** right-click it -> **Sign Out / Remove Account** -> **Remove**. If the account has a sync location, a second question follows:
 
 - **Keep remote** removes the account from this computer only. You can add it again later and get back everything that was synced. So press **Sync Now (NAS)** before you remove it.
@@ -142,8 +143,6 @@ What to do next is in *Start using CredsForDevs*.
 Without a sync location and without a snapshot, removing an account deletes the only copy of its entries. Check *Sync a vault between computers* or *Keep dated copies of a vault* first.
 
 Removing a Microsoft account does not end the Microsoft session of VS Code. End it in the **Accounts** menu of the Activity Bar.
-
-**Sign Out / Remove Account** is not on the row of an account on a company server, and it does nothing from the Command Palette. See *Roles and projects in a company*.
 
 ### Messages
 
@@ -215,7 +214,7 @@ If you change the PIN while the location cannot be reached, the vault there keep
 
 When you change the location, the vault in the old place stays there. Nothing deletes it.
 
-**Set Sync Location…** is not on the row of an account on a company server. Use the setting `credSshManager.accountNasPaths` there.
+On a company server, **Set Sync Location…** is refused for a role that may not export. See *Roles and projects in a company*.
 
 ### Messages
 
@@ -1942,7 +1941,7 @@ See *Save and run terminal commands* and *Save and run scripts*. To give a secre
 
 ### What can go wrong
 
-- The terminal closes as soon as the command ends without an error, and its output goes with it. To read a short answer, add a pause at the end of a script (`sleep 30`), or write the output to a file.
+- When the command ends with `[exit 0]`, the terminal stays open, so that you can read the output. Press `Enter` in it to close it.
 - Only the value itself and its usual encoded forms are hidden. A value shorter than 8 characters is not hidden, and a tool can print a value in another form.
 - While the command runs, programs of the same user on that computer can read its environment. This is so on a server too.
 - A woven password and a value with a PIN of its own cannot be used in this way. Nothing runs, and the message says why.
@@ -3414,7 +3413,7 @@ A snapshot is a copy of the synced vault file. So first set a sync location and 
 - Right-click the account -> **Set Backup Schedule…**, and choose **Hourly**, **Every 6 hours**, **Daily** (the default), **Weekly**, **Off** or **Custom…**.
 - Snapshots are kept for 30 days. Change this in `credSshManager.backupRetainDays`; `0` keeps them all. The newest one is never deleted.
 
-One folder for all accounts is `credSshManager.backupLocation`, and one schedule is `credSshManager.backupIntervalHours`. For single accounts there are `credSshManager.accountBackupPaths` and `credSshManager.accountBackupIntervals`. Use these settings for an account on a company server, because its row does not have the two commands.
+One folder for all accounts is `credSshManager.backupLocation`, and one schedule is `credSshManager.backupIntervalHours`. For single accounts there are `credSshManager.accountBackupPaths` and `credSshManager.accountBackupIntervals`. On a company server, the two commands are refused for a role that may not export.
 
 ### How to use it
 
@@ -3729,18 +3728,24 @@ The vault of a dev is also sealed to the server. After that, the printed recover
 
 **Deactivated.** Messages can speak of a deactivated account. This version has no command to deactivate or activate a person. Ask the operator of the server.
 
-**Shorter menu.** The row of a company account does not have the ordinary items. Most of them work from the Command Palette. Four do nothing there:
+**A role that may not export** keeps its vault on the company server:
 
-- for **Set Sync Location…**, **Set Backup Location…** and **Set Backup Schedule…**, use the VS Code settings: see *Sync a vault between computers* and *Keep dated copies of a vault*;
-- **Sign Out / Remove Account** cannot be started for a company account in this version.
+- **Set Sync Location…**, **Set Backup Location…** and **Set Backup Schedule…** are refused with a message;
+- **Sign Out / Remove Account** removes the account from this computer only, and does not offer to delete the vault on the server.
 
 A project on the server is not the same as a folder of the type Project: see *Give a project its own folders*.
 
 ### Messages
 
-- **Set Sync Location…, Set Backup Location…, Set Backup Schedule… or Sign Out / Remove Account does nothing, or is not in the menu.**
-  - Why: These commands work only from the row of an ordinary account. From the Command Palette they do nothing, and the row of a company account does not have them.
-  - What to do: For an ordinary account, right-click its row. For a company account, use the settings `credSshManager.accountNasPaths`, `credSshManager.accountBackupPaths` and `credSshManager.accountBackupIntervals`. Removing a company account is not possible in this version.
+- **Keeping the vault of this account in another place is not allowed for your role on this server (…).**
+  - Why: Your company keeps the vaults of developers on its own server.
+  - What to do: Leave the vault where it is, or ask an administrator to change your role.
+- **Backing this account up to disk is not allowed for your role on this server (…).**
+  - Why: Your company does not let developers write their vault to a disk.
+  - What to do: Ask the operator of the server whether the vaults are backed up there. If you need a copy of your own, ask an administrator to change your role.
+- **Set Sync Location…, Set Backup Location…, Set Backup Schedule… or Sign Out / Remove Account does nothing.**
+  - Why: These commands need an account. From the Command Palette they do not know which one, and do nothing.
+  - What to do: Right-click the row of the account and choose the command there.
 - **… has not reached its organisation server recently enough to keep working offline.**
   - Why: The account had no contact with the company server for longer than the offline time, which is 24 hours by default. Nothing was deleted.
   - What to do: Connect to the network or the VPN and run **Sync Now (NAS)**.
