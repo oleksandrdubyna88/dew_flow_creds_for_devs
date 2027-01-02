@@ -295,7 +295,7 @@ export class VaultKeys extends VaultLock {
     options: UnlockOptions,
   ): Promise<VaultKey | undefined> {
     const ticket = this.shared.ticket(options.interactive);
-    const attempt: Attempt = { ticket, opens: 'nothing', keeps: options.ownVault === true || !this.lockState.isLocked() };
+    const attempt: Attempt = { ticket, opens: 'nothing', keeps: options.ownVault === true };
     try {
       const key = await this.unlockInner(account, vaultContent, options, attempt);
       if (key !== undefined) {
@@ -431,7 +431,7 @@ export class VaultKeys extends VaultLock {
     const needsGesture = this.lockState.requiresPresence();
 
     const cached = this.cache.get(account.accountId);
-    if (cached?.version === 2 && !needsGesture) {
+    if (cached?.version === 2 && !needsGesture && (options.ownVault === true || isSealedUnder(cached.masterKey, vaultContent))) {
       // The cache is a key, not a verdict about the FILE — and the file can change under it. One
       // legitimate unlock, then a tamper at the sync location, and every later caller would have
       // been handed the cached key for a file nobody re-checked. `syncManager` re-checks on its own
@@ -753,6 +753,14 @@ export class VaultKeys extends VaultLock {
     await this.savePinUnder(account, entered, ticket);
     return entered;
   }
+}
+
+/**
+ * Whether this key is the one of a file that somebody chose (#632). Such a file may be from before the vault's key was changed: then it
+ * is opened by its own PIN or key and checked with its own master, and the key of today's vault says nothing about it.
+ */
+function isSealedUnder(masterKey: Buffer, vaultContent: string | undefined): boolean {
+  return vaultContent === undefined || verifyEnvelopeMac(vaultContent, masterKey) === 'ok';
 }
 
 /** The key of a vault that only a PIN opens. */

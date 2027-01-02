@@ -38,7 +38,7 @@ export interface UnlockOptions {
 export interface Attempt {
   readonly ticket: Ticket;
   opens: 'nothing' | 'here' | 'all';
-  /** Whether this window may keep the key and save the PIN: not those of a file somebody chose while the window was locked. */
+  /** Whether this window may keep the key and save the PIN: never those of a file somebody chose, which may be older than the vault of today (#632). */
   readonly keeps: boolean;
 }
 

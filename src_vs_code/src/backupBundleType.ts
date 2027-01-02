@@ -1,5 +1,6 @@
 import type { TreeNode } from './types';
 import { isTreeNode } from './types';
+import { SECRET_KINDS } from './secretMaps';
 
 /** The decrypted payload of a per-profile .enc backup file. */
 export interface BackupBundle {
@@ -62,11 +63,10 @@ export interface BackupBundle {
  * files. `isTreeNode` and `isEntityMetadata` still come from `types.ts`, and that import is safe in
  * one direction only — `types.ts` imports `BackupBundle` as a TYPE, which leaves no runtime cycle.</p>
  *
- * <p>The list is still NOT exhaustive: `notes`, `configs` and `fields` have no clause and are
- * admitted unvalidated. Pre-existing, recorded here rather than quietly widened, because fixing it
- * means deciding what a malformed one should do to a whole restore.</p>
+ * <p>Every kind of secret is asked about, by the one list of them (#632). Until then `notes`, `configs` and `fields`
+ * had no clause, and a malformed one failed in the middle of the writes of a restore.</p>
  */
-// eslint-disable-next-line complexity, max-lines-per-function
+// eslint-disable-next-line complexity
 export function isBackupBundle(value: unknown): value is BackupBundle {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -75,34 +75,9 @@ export function isBackupBundle(value: unknown): value is BackupBundle {
   if (!Array.isArray(v.nodes) || !v.nodes.every(isTreeNode)) {
     return false;
   }
-  const allStrings = (record: unknown): boolean =>
-    typeof record === 'object' &&
-    record !== null &&
-    Object.values(record as Record<string, unknown>).every((p) => typeof p === 'string');
-  if (!allStrings(v.passwords)) {
+  if (v.passwords === undefined || !SECRET_KINDS.every(({ bundleKey }) => v[bundleKey] === undefined || allStrings(v[bundleKey]))) {
     return false;
   }
-  if (v.privateKeys !== undefined && !allStrings(v.privateKeys)) {
-    return false;
-  }
-  if (v.vpnConfigs !== undefined && !allStrings(v.vpnConfigs)) {
-    return false;
-  }
-  if (v.dbConnections !== undefined && !allStrings(v.dbConnections)) {
-    return false;
-  }
-  if (v.attachments !== undefined && !allStrings(v.attachments)) {
-    return false;
-  }
-  if (v.images !== undefined && !allStrings(v.images)) {
-    return false;
-  }
-  if (v.totps !== undefined && !allStrings(v.totps)) {
-    return false;
-  }
-  // NOT exhaustive: `notes`, `configs` and `fields` have no clause and are admitted unvalidated.
-  if (v.payments !== undefined && !allStrings(v.payments)) { return false; }
-  if (v.seconds !== undefined && !allStrings(v.seconds)) { return false; }
   if (v.exportedAt !== undefined && typeof v.exportedAt !== 'number') {
     return false;
   }
@@ -129,4 +104,8 @@ export function isBackupBundle(value: unknown): value is BackupBundle {
     }
   }
   return true;
+}
+
+function allStrings(record: unknown): boolean {
+  return typeof record === 'object' && record !== null && Object.values(record).every((value) => typeof value === 'string');
 }
