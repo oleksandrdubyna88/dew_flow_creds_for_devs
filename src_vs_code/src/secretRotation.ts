@@ -1,5 +1,5 @@
 import { DbType } from './types';
-import { buildDbConnectionString, parseDbConnectionString } from './dbConnString';
+import { withNewPassword } from './dbConnStringPassword';
 
 /**
  * Level 3: replacing a secret without the agent ever seeing one — old or new.
@@ -86,17 +86,26 @@ export function storedValueFor(
   if (missing !== undefined) {
     return { ok: false, error: missing };
   }
-  const parts = parseDbConnectionString(current as string);
-  return { ok: true, value: buildDbConnectionString(dbType as DbType, { ...parts, password: newSecret }) };
+  const value = withNewPassword(current as string, newSecret);
+  return value === undefined ? { ok: false, error: whyNot(current as string) } : { ok: true, value };
 }
 
-/** What a database entry lacks for its connection string to be rebuilt, if anything. */
+const NOT_RUN = 'The statement was not run and nothing was changed.';
+
+/** The string holds another password well: then it is this one that does not fit. */
+function whyNot(current: string): string {
+  return withNewPassword(current, 'x') === undefined
+    ? `The password in this connection string cannot be replaced safely: it has no user, gives the password twice or in quotes, or names several hosts. ${NOT_RUN} Ask the person to open the entry with Edit and to write the connection string in a simpler form.`
+    : `The password that was made cannot stand in this connection string. ${NOT_RUN} Ask for the rotation again, with \`symbols\` off.`;
+}
+
+/** What a database entry lacks for the password in its connection string to be replaced, if anything. */
 function whatIsMissing(current: string | undefined, dbType: DbType | undefined): string | undefined {
   if (current === undefined || current.trim().length === 0) {
     return 'This entry has no connection string, so there is nothing to put the new password into.';
   }
   return dbType === undefined
-    ? 'This entry has no database type, so its connection string cannot be rebuilt.'
+    ? 'This entry has no database type that a rotation knows, so the password in its connection string cannot be replaced.'
     : undefined;
 }
 
