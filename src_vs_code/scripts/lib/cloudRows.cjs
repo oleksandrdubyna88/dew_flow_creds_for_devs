@@ -2,7 +2,7 @@
 // What each cloud storage must pass against a real server (`cloud-storage-itest.cjs`, issue #519, step 4): one table a storage. A row asks the product's client the way an agent does, in words,
 // and reads the answer as the agent gets it.
 const { ACCOUNT, REGION } = require('./cloudServers.cjs');
-const { BIG, BUCKETS, FILES, LONG, MANY, NAMES, ROW_KEYS, TABLES, containerOf, textOf } = require('./cloudFill.cjs');
+const { BIG, BUCKETS, FILES, LONG, MANY, NAMES, ROW_KEYS, TABLES, containerOf, textOf, typeOf } = require('./cloudFill.cjs');
 const { need } = require('./dbRoadKit.cjs');
 
 const word = (name) => JSON.stringify(name);
@@ -137,7 +137,7 @@ async function tablePages(kit) {
 
 async function typed(kit) {
   const { stdout } = await good(kit, 'GET rigrows typed big');
-  need(stdout.includes(`"Count":"${BIG}"`) && stdout.includes('"Count@odata.type":"Edm.Int64"'), stdout);
+  need(stdout.includes(`"Count":"${BIG}"`) && stdout.includes(`"${typeOf('Count')}":"Edm.Int64"`), stdout);
   return 'a 64-bit number with its type and every digit';
 }
 
