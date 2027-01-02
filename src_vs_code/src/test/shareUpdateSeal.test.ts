@@ -201,19 +201,32 @@ test('a share update that brings no password deletes none when the entry is prot
     assert.ok(checked.kind === 'checked');
     assert.equal((await addAuthenticator(w.storage, checked.typed, key)).kind, 'done');
   };
+  const plain = (): Promise<void> => Promise.resolve();
+  const onceKept = (w: World, other: () => Promise<void>): void => {
+    const record = w.storage.recordRevision.bind(w.storage);
+    w.storage.recordRevision = async (...given) => {
+      await record(...given);
+      await other();
+    };
+  };
+  const beforeItsFirstTurn = (w: World, other: () => Promise<void>): void => {
+    const run = w.storage.writes.run.bind(w.storage.writes);
+    w.storage.writes.run = async (work) => {
+      w.storage.writes.run = run;
+      await other();
+      return run(work);
+    };
+  };
   const cases = [
-    { before: (): Promise<void> => Promise.resolve(), after: protect, inputs: [PIN], says: /was protected with a PIN/ },
-    { before: withAuthenticator, after: () => Promise.resolve(forgetAllPins()), inputs: [PIN, ENTRY_PIN], says: /locked again/ },
+    { before: plain, at: beforeItsFirstTurn, after: protect, inputs: [PIN], says: /was protected with a PIN/, kept: 0 },
+    { before: plain, at: onceKept, after: protect, inputs: [PIN], says: /was protected with a PIN/, kept: 1 },
+    { before: withAuthenticator, at: onceKept, after: () => Promise.resolve(forgetAllPins()), inputs: [PIN, ENTRY_PIN], says: /locked again/, kept: 1 },
   ];
-  for (const { before, after, inputs, says } of cases) {
+  for (const { before, at, after, inputs, says, kept } of cases) {
     const { w, id } = await acceptedCopy();
     await before(w, id);
     const consumed = w.removed.length;
-    const record = w.storage.recordRevision.bind(w.storage);
-    w.storage.recordRevision = async (a, e, revision) => {
-      await record(a, e, revision);
-      await after(w, id);
-    };
+    at(w, () => after(w, id));
     const payload = payloadFor('prod api v2', 'sender-side-id');
 
     ui.inputs = inputs;
@@ -221,9 +234,10 @@ test('a share update that brings no password deletes none when the entry is prot
     await w.inbox.acceptOne(sealedShare({ ...payload, secrets: { ...payload.secrets, password: undefined } }, PIN));
 
     assert.equal(readSecret(await w.storage.getPassword(RECIPIENT.accountId, id)).kind, 'locked', 'the password was deleted');
-    const kept = w.storage.getNode(RECIPIENT.accountId, id);
-    assert.ok(kept !== undefined, "the entry vanished");
-    assert.deepEqual([kept.name, kept.details?.pinProtected], ['prod api', true], 'the node was rebuilt from the update anyway');
+    assert.equal((await w.storage.getHistory(RECIPIENT.accountId, id)).length, kept, 'a refused update kept a version');
+    const now = w.storage.getNode(RECIPIENT.accountId, id);
+    assert.ok(now !== undefined, 'the entry vanished');
+    assert.deepEqual([now.name, now.details?.pinProtected], ['prod api', true], 'the node was rebuilt from the update anyway');
     assert.equal(w.removed.length, consumed, 'the share was consumed though nothing was stored');
     assert.match(ui.errors.join(' '), says, 'the person was not told');
   }

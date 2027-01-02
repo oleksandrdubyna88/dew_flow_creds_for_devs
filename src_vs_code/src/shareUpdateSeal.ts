@@ -1,3 +1,4 @@
+import { whileAsDecided } from './entryWriter';
 import { keepingMark } from './exportScope';
 import { firstPinFor } from './pinOnCreate';
 import { admitEntry } from './pinPrompt';
@@ -70,7 +71,8 @@ export async function updateInPlace(
   }
   // Keep its place in the tree and its own id; record what it was first.
   const was = { id: previousId, name: current.name, details: current.details ?? payload.node.details! };
-  await storage.recordRevision(accountId, previousId, await keptVersion(storage, accountId, was, historyPin));
+  const kept = await keptVersion(storage, accountId, was, historyPin);
+  await whileAsDecided(storage, accountId, previousId, sealing, () => storage.recordRevision(accountId, previousId, kept)); // a refused update keeps no version
   return { node: rebuilt(payload, existing, previousId, parentId), sealing };
 }
 

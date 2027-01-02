@@ -51,8 +51,8 @@ export async function admit(
     await repairFalseMark(storage, accountId, entityId);
     return released(storage, accountId, entityId, gate);
   }
-  const since = pinEpoch();
   await dropStaleKey(storage, accountId, entityId);
+  const since = pinEpoch(); // after the look at other windows that reading a grant takes: what it forgot, the door asks for
   const admission = decided(await openStored(locked, gate));
   if (admission.kind !== 'in') {
     return admission;

@@ -3,7 +3,7 @@ import { protectEntity, sealValue } from './entityPin';
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
 import { stillOpenedBy, withLiveHeader } from './entryHeader';
 import type { EntryHeader, Opener } from './entryKey';
-import { writerFor } from './entryWriter';
+import { whileAsDecided, writerFor } from './entryWriter';
 import { Revision } from './revisionHistory';
 import { snapshotForRevision } from './revisionSnapshot';
 import type { Sealing } from './sealingAtWrite';
@@ -154,7 +154,7 @@ export async function restoreVersion(
 
 async function writeVersion(storage: StorageManager, accountId: string, entityId: string, version: Revision, wanted: Wanted, under: RestoreUnder): Promise<EntityMetadata> {
   const live = liveEntry(storage, accountId, entityId);
-  const header = await headerNow(storage, accountId, entityId, sealsUnder(under)); // before anything is recorded
+  const header = await headerNow(storage, accountId, entityId, under); // before anything is recorded
   const plan = await planned(storage, accountId, entityId, wanted);
   const today = await snapshotForRevision(storage, accountId, live);
   stillHeld(sealsUnder(under)); // the last moment a lock stops it: from here on it ends whole
@@ -178,8 +178,13 @@ function stillHeld(by: Opener | undefined): void {
 }
 
 /** The header every value of this restore takes. An entry protected otherwise meanwhile gets nothing restored, and nothing recorded. */
-function headerNow(storage: StorageManager, accountId: string, entityId: string, by: Opener | undefined): Promise<EntryHeader | undefined> {
-  return by === undefined ? Promise.resolve(undefined) : stillOpenedBy(storage, accountId, entityId, by);
+async function headerNow(storage: StorageManager, accountId: string, entityId: string, under: RestoreUnder): Promise<EntryHeader | undefined> {
+  if (!isPlainProof(under)) {
+    return stillOpenedBy(storage, accountId, entityId, under);
+  }
+  // A version that held nothing reaches no setter, which would ask this, and only takes values out. Same turn of the lease.
+  await whileAsDecided(storage, accountId, entityId, under, () => Promise.resolve());
+  return undefined;
 }
 
 /** A protected entry: every value was sealed in memory by `wantedValues`, before the first write (R3). */

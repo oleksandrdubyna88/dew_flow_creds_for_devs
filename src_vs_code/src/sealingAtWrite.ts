@@ -260,8 +260,8 @@ export async function pinAtWrite(
     report(unprotectedMeanwhile(gate.entryName, words));
     return undefined;
   }
-  const since = pinEpoch();
   await dropStaleKey(storage, gate.accountId, gate.entityId);
+  const since = pinEpoch(); // as `pinAdmission.admit` takes it
   const opened = await openStored(locked, { ...gate, purpose: words.purpose });
   if (opened.kind === 'value') {
     return openerSince(storage, gate, since, report);

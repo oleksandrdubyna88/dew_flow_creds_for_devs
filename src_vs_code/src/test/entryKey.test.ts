@@ -454,6 +454,12 @@ test('a lock while the authenticator is asked opens nothing and remembers nothin
   assert.equal(await w.sealing.pinAtWrite(w.storage, { ...AT, ask: () => Promise.resolve(PIN) }, words, (reason) => reported.push(reason)), undefined);
   assert.match(reported.join(), /vaults were locked/, 'a save was dropped after a lock and nothing was said');
   w.storage.getPassword = getPassword;
+  // The door itself sees that another window forgot everything, and then asks: that is no lock during the question.
+  let looks = 0;
+  const looking = w.session.lookBeforeGrants(() => ((looks += 1) === 1 ? w.session.forgetAllPins() : undefined));
+  assert.equal((await openByPin(w)).kind, 'in', 'the right PIN was refused for what came before it was asked');
+  looking.dispose();
+  w.session.forgetAllPins();
 
   await openByTouch(w, LAPTOP);
   const key = w.session.grantedOpener(ACCOUNT, ENTRY);
