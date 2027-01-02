@@ -172,6 +172,7 @@ test('Add asks for the PIN of the folder and opens nothing: every other entry st
   await w.add();
 
   assert.deepEqual(w.s.boxTitles, ['PIN of the folder "Production"']);
+  assert.match(w.s.boxPrompts[0], /^Needed to add to this folder: .*Typing it here unlocks none of them\./);
   assert.deepEqual(saidAboutPins(w), [], 'a PIN that fits every protected entry needs no question and no message');
   everySealed(w);
   const made = onlyMade(w);
@@ -190,23 +191,32 @@ test('Add asks for the PIN of the folder and opens nothing: every other entry st
   assert.equal(w.s.boxes, after);
 });
 
-test('a PIN that fits only some of the entries is a question about the PINs of the folder; declined, nothing is made', async () => {
+test('a PIN that fits only some of the entries is a question about the PINs of the folder: declined, nothing is made; agreed, it is typed once', async () => {
   const w = await world({ others: [PIN, OTHER_PIN] }, [PIN]);
 
   await w.add();
 
   assert.deepEqual(w.s.modals, ['This PIN fits 1 of the 2 protected entries in "Production", so the folder seems to use more than one PIN. It will be the PIN of the new entry.']);
   nothingMade(w);
+
+  w.inputs.push(PIN);
+  w.s.modalAnswers.push('Use this PIN');
+  await w.add();
+
+  assert.equal(w.s.boxes, 2, 'one box for each Add');
+  assert.equal(await opened(await w.storage.getPassword(ACCOUNT, onlyMade(w).id), PIN), SECRET);
 });
 
 test('a PIN that fits no entry is typed a second time before anything gets it', async () => {
-  const mistyped = await world({ others: [PIN] }, [OTHER_PIN, '9735']);
-  mistyped.s.modalAnswers.push('Use this PIN');
-  await mistyped.add();
+  for (const again of ['9735', undefined]) { // another PIN, and Escape
+    const stopped = await world({ others: [PIN] }, [OTHER_PIN, again]);
+    stopped.s.modalAnswers.push('Use this PIN');
+    await stopped.add();
 
-  assert.match(mistyped.s.modals.join('\n'), /^This PIN does not fit the protected entry in "Production"\. If it was a typing mistake, cancel and start again\./);
-  assert.deepEqual(mistyped.s.boxTitles, ['PIN of the folder "Production"', 'Confirm the new PIN for "Production"']);
-  nothingMade(mistyped);
+    assert.match(stopped.s.modals.join('\n'), /^This PIN does not fit the protected entry in "Production"\. If it was a typing mistake, cancel and start again\./);
+    assert.deepEqual(stopped.s.boxTitles, ['PIN of the folder "Production"', 'Confirm the new PIN for "Production"']);
+    nothingMade(stopped);
+  }
 
   const meant = await world({ others: [PIN] }, [OTHER_PIN, OTHER_PIN]);
   meant.s.modalAnswers.push('Use this PIN');
