@@ -4,7 +4,7 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
+## [Unreleased]
 
 ### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
 
@@ -14,6 +14,8 @@ removal starts again with the new value, and a restore keeps it as a previous ve
 
 When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
 that the PIN does not open the entry.
+
+## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a restore from a file (#632)
 
