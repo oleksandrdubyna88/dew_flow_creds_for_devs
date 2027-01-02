@@ -143,18 +143,20 @@ test('an edit of any field keeps the options of the string', () => {
     ['mongodb', 'mongodb+srv://u:p@h?authSource=admin', 'mongodb+srv://u:p@h2/?authSource=admin'],
     ['mssql', 'Data Source=h,1433;Initial Catalog=d;Encrypt=True;UID=u;PWD="p"";Encrypt=False";Driver={a;b};', 'Server=h2,1433;Database=d;User Id=u;Password="p"";Encrypt=False";Encrypt=True;Driver={a;b}'],
     ['mssql', 'Address=h;Integrated Security=true', 'Server=h2;Integrated Security=true'],
+    ['mssql', 'Server=h;Password=\t"a://b;x=y";Encrypt=True;Application Name=https://example.com', 'Server=h2;Password="a://b;x=y";Encrypt=True;Application Name=https://example.com'],
+    ['mongodb', 'mongodb://h#note', 'mongodb://h2#note'],
   ] as const;
   for (const [type, stored, written] of KEPT) {
     assert.equal(form(type, stored).write('dbHost', 'h2'), written);
   }
 });
 
-test('a MongoDB address found by its name, with a port typed in, is a plain one that still demands TLS', () => {
+test('a MongoDB address found by its name, with a port typed in, is a plain one that says about TLS what it said before', () => {
   const page = form('mongodb', 'mongodb+srv://h/d?a=b');
   assert.equal(page.write('dbPort', '27017'), 'mongodb://h:27017/d?tls=true&a=b');
   assert.equal(page.write('dbPort', ''), 'mongodb+srv://h/d?a=b');
   assert.equal(form('mongodb', 'mongodb+srv://h/d?ssl=false').write('dbPort', '1'), 'mongodb://h:1/d?ssl=false');
-  assert.equal(form('mongodb', 'mongodb+srv://h/d').write('dbPort', '1'), 'mongodb://h:1/d?tls=true');
+  assert.equal(form('mongodb', 'mongodb+srv://h/d#note&tls=false').write('dbPort', '1'), 'mongodb://h:1/d?tls=true#note&tls=false');
 });
 
 test('the options go with the type and the string they were written for', () => {

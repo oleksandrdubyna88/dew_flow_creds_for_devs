@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed — the form keeps the options of a connection string (#608)
 
 - An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
-- A `mongodb+srv` address allows no port. If you type one, the string becomes `mongodb` with `tls=true` written out.
+- A `mongodb+srv` address allows no port. If you type one, the string becomes `mongodb`, with `tls=true` written out unless it already says `tls` or `ssl`.
 
 ### Fixed — three things a person could not do (#611)
 
