@@ -93,6 +93,7 @@ const SITES: Record<'calls' | 'escapers' | 'templates' | 'batch', readonly Site[
     { file: 'vpnRun.ts', line: 'const line = `& ${quoteFor(\'powershell\', exe)} ${quoteFor(\'powershell\', `--import-profile=${configPath}`)}`;', parser: 'powershell', vault: 'none', because: 'a program path and the stored config file path' },
   ],
   escapers: [
+    { file: 'awsSigV4.ts', line: 'const encoded = (text: string): string => encodeURIComponent(text).replace(/[!\'()*]/g, asHex);', parser: 'none', vault: 'none', because: 'the name of an object in the address of a request to Amazon S3, percent-encoded as its signature wants it' },
     { file: 'bridgeConsentText.ts', line: 'return cleanCallerField(name).replaceAll(\'"\', "\'");', parser: 'none', vault: 'text', because: 'a name shown in a dialog' },
     { file: 'bridgedDbProfile.ts', line: 'const quoted = (value: string): string => `\'${value.replaceAll(/[\\\\\']/g, \'\\\\$&\')}\'`;', parser: 'none', vault: 'guarded', because: 'a libpq keyword value in the one string psql is given after `--` (an argument, never parsed by a shell): single quotes, a backslash before every backslash and quote; the entry data it holds is read back by libpq', proof: 'bridgedDbProfile.test.ts :: DP14' },
     { file: 'brokerCaller.ts', line: 'return tabTitle === \'\' ? sessionName : `"${tabTitle.replaceAll(\'"\', "\'").replaceAll(\'·\', \'-\')}"`;', parser: 'none', vault: 'text', because: 'a title shown in a dialog' },

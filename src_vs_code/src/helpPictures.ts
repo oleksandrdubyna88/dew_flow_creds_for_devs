@@ -59,6 +59,7 @@ export const HELP_PICTURES: Readonly<Record<string, readonly HelpPicture[]>> = {
   'agent-questions': [still('agent-questions-dialog', 'usage'), still('agent-questions-setting', 'setup')],
   'agent-surface': [still('agent-surface-create', 'usage')],
   'agent-databases': [still('agent-databases-settings', 'usage'), still('agent-databases-container', 'setup')],
+  'agent-cloud-storage': [still('agent-cloud-storage-form', 'setup')],
   'mcp-logs': [still('mcp-logs-page', 'usage')],
   'remote-bridge': [still('remote-bridge-pick', 'usage'), still('remote-bridge-section', 'usage')],
   'mcp-in-wsl': [still('mcp-in-wsl-choice', 'setup')],

@@ -125,6 +125,11 @@ const SCENES = {
     const f = await s.edit('orders', SHOP, 'Databases');
     return s.shot(name, { part: await between(s, f, '#dbType', '#dbPassword', { bottom: 20 }) });
   },
+  'agent-cloud-storage-form': async (s, name) => {
+    await s.tall(1100);
+    const f = await s.edit('shop reports', SHOP, 'Databases');
+    return s.shot(name, { part: await between(s, f, '#dbType', '#cloudReach', { bottom: 4 }) });
+  },
   'databases-menu': async (s, name) => { await s.open(SHOP, 'Databases'); return rowMenu(s, name, s.row('orders')); },
   'vpn-row': async (s, name) => { await s.open('Office'); return rowMenu(s, name, s.row('office VPN')); },
   'config-entities-fields': async (s, name) => {

@@ -4,6 +4,19 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added — an agent can read Amazon S3 with the key of an entry (#519)
+
+A database entry has a new group of types, *Cloud storage*, and its first type is **Amazon S3**. An agent lists, looks at and reads what is in a bucket, on this computer or on a server through a Remote Bridge, and never sees the key.
+
+- `LIST <bucket>/<prefix>`, `HEAD <bucket>/<key>` and `GET <bucket>/<key>`, sent with `creds_query`. Text in UTF-8 is given, 200 KiB at a time, and the answer says how to read on. Nothing can be changed or deleted.
+- **The entry names one bucket, and no other one can be read.** `*` opens all that the key can open, and the form warns about it. An entry without a name is refused.
+- **The question says where the request goes**: the host, the access key ID, the bucket and what the agent gets. If the entry is changed while the question is open, the request is refused.
+- The request goes from this computer straight to Amazon over HTTPS, also for an agent on a server. Only certificates of public authorities are accepted, a proxy is not used, and no redirect is followed.
+- The secret key and the session token are masked in every answer. They go into no terminal variable, and an agent cannot rotate them.
+- An older version of the extension shows such an entry as a database without a type. If you save it there, choose the type and fill in the fields again.
+
 ## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a restore from a file (#632)

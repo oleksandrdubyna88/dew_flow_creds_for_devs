@@ -16,7 +16,7 @@ export const HELP_GROUPS: readonly HelpGroup[] = [
   { id: 'entries', articles: ['databases', 'vpn', 'config-entities', 'payment-instruments', 'totp', 'files-and-notes', 'generator', 'ephemeral', 'versions', 'trash', 'import-existing', 'external-export'] },
   { id: 'servers', articles: ['ssh-connect', 'host-key', 'ssh-agent', 'git-signing', 'connect-in-a-remote-window'] },
   { id: 'terminals', articles: ['terminal-commands', 'folder-run', 'terminals-restart', 'claude-tmux', 'scripts', 'secret-references', 'env-variables'] },
-  { id: 'agents', articles: ['share-with-agent', 'agents-mcp', 'agent-questions', 'agent-surface', 'agent-databases', 'mcp-logs', 'remote-bridge', 'mcp-in-wsl'] },
+  { id: 'agents', articles: ['share-with-agent', 'agents-mcp', 'agent-questions', 'agent-surface', 'agent-databases', 'agent-cloud-storage', 'mcp-logs', 'remote-bridge', 'mcp-in-wsl'] },
   { id: 'cli', articles: ['install-menu', 'cli', 'cli-reference', 'cli-in-wsl', 'wsl-relay'] },
   { id: 'safety', articles: ['protection', 'several-windows', 'recovery-code', 'entity-pin', 'woven-password', 'clipboard', 'health', 'secret-scan', 'backup', 'restore', 'sync-vs-snapshots', 'git-storage'] },
   { id: 'people', articles: ['sharing'] },
