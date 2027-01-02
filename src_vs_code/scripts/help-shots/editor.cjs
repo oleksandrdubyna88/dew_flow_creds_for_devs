@@ -153,7 +153,7 @@ const onlyNeeded = (env) => Object.fromEntries(Object.entries(env).filter(([name
 function personalWords() {
   const git = (key) => { try { return execFileSync('git', ['config', '--global', key], { encoding: 'utf8' }).trim(); } catch { return ''; } };
   const own = [os.userInfo().username, os.hostname(), os.homedir(), git('user.name'), git('user.email'), ...git('user.name').split(/\s+/), git('user.email').split('@')[0]];
-  return [...new Set(own.map((word) => word.toLowerCase()).filter((word) => word.length > 3)), '/home/', '/mnt/', 'c:\\users', ...(process.env.HELP_SHOTS_FORBIDDEN ?? '').toLowerCase().split(',').filter(Boolean)];
+  return [...new Set(own.map((word) => word.toLowerCase()).filter((word) => word.length > 3)), '/home', '/mnt/', 'c:\\users', ...(process.env.HELP_SHOTS_FORBIDDEN ?? '').toLowerCase().split(',').filter(Boolean)];
 }
 
 /** Not anchored at the end: two rows of the tree read as one word when the page's text is joined. */
@@ -171,7 +171,7 @@ async function textOnScreen(page) {
 
 /** Throws with what it found. `allow`: exact words a scene needs, such as the address of the public release page. */
 function problemsIn(text, allow = []) {
-  const clean = [...allow, '/home/anna'].reduce((rest, word) => rest.split(word).join(''), text).toLowerCase();
+  const clean = allow.reduce((rest, word) => rest.split(word).join(''), text).toLowerCase();
   const words = personalWords().filter((word) => clean.includes(word));
   const ips = (clean.match(/\b\d{1,3}(\.\d{1,3}){3}\b/g) ?? []).filter((ip) => !DOCUMENTATION_IP.test(ip));
   const mails = (clean.match(/[\w.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+/g) ?? []).map((mail) => [mail, mail.split('@')[1]]).filter(([, host]) => !DEMO_HOST.test(host) && !DOCUMENTATION_IP.test(host)).map(([mail]) => mail);

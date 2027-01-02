@@ -1800,7 +1800,7 @@ Install tmux and Claude Code on the server, and sign in to Claude Code there onc
 - **Name** is also the name of the tmux session and of the conversation. Use 1 to 64 letters, digits, `_` and `-`. It cannot start with `-`.
 - Tick **Keep in tmux and start Claude Code**. The fields of an ordinary command are hidden.
 - **Server**: choose one of your SSH entries, or **Another host from my ssh config…** and type the **Host**.
-- **Folder on the host**: the full path of the project, such as `/home/anna/shop-api`. You cannot use `~`. Empty means your home folder.
+- **Folder on the host**: the full path of the project, such as `/srv/shop-api`. You cannot use `~`. Empty means your home folder.
 - **What runs** shows the result. Save.
 
 ### How to use it

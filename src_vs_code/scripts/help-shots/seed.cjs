@@ -42,7 +42,7 @@ const ENTRIES = [
   entry('e-t-api', 'api logs', 'f-term', 'terminal', { command: 'kubectl logs', commandArgs: [{ value: '--follow' }, { value: '--tail=100', note: 'the last 100 lines' }, { value: 'deploy/api' }], commandNote: 'The log of the shop API' }),
   entry('e-t-web', 'web dev server', 'f-term', 'terminal', { command: 'npm run dev', commandNote: 'The shop on this computer' }),
   entry('e-t-tests', 'tests', 'f-term', 'terminal', { command: 'npm test', commandArgs: [{ value: '-- --watch' }] }),
-  entry('e-t-claude', 'shop-api', 'f-term', 'terminal', { claudeTmux: { folder: '/home/anna/shop-api' }, sshEntityId: 'e-web1' }),
+  entry('e-t-claude', 'shop-api', 'f-term', 'terminal', { claudeTmux: { folder: '/srv/shop-api' }, sshEntityId: 'e-web1' }),
   entry('e-t-mask', 'show masking', 'f-term', 'terminal', { command: 'shop-login', commandArgs: [{ value: 'creds://anna@example.com/Databases/orders/dbPassword' }] }),
   entry('e-t-draft', 'draft', 'f-term', 'terminal', {}),
   entry('e-t-count', 'count orders', 'f-term', 'terminal', { command: 'shop-report', commandArgs: [{ value: '--password=creds://anna@example.com/Databases/orders/dbPassword', note: 'password of the orders database' }] }),
