@@ -242,7 +242,7 @@ export function choicesFor(product: CredsProduct, action: CredsAction): string[]
  * <p>Here rather than beside the download because it is a DECISION, and this is where the
  * decisions live: it says whether what came back is a checksum at all. Only the first field, and
  * only if it is 64 hex characters — anything else (an HTML error page a proxy substituted, a
- * truncated file) reads as "this release publishes no checksum", which proceeds with a warning.
+ * truncated file) reads as no checksum, and then nothing is installed.
  * Treating it as a checksum that does not match would refuse a real install with a baffling
  * message.</p>
  *

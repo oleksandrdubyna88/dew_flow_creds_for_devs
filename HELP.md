@@ -1284,9 +1284,12 @@ To run one saved command on the server, see *Save and run terminal commands*.
 - **"…" has a double quote in its key path, jump host, known-hosts file or remote command, and a Windows ssh client would split it**
   - Why: A double quote cannot be given to `ssh` on Windows.
   - What to do: Remove the quotes from **Key path (alternative to key content)**. A path with spaces needs no quotes there.
-- **A port forward does not work, or its row is gone after I saved.**
-  - Why: The row could not be read and was left out without a message.
-  - What to do: Open **Edit**, press **+ Add forward** and write it as `port:host:hostport`, such as `5432:db.example.com:5432`. Save and open the form again: the row must be there.
+- **A port forward does not work.**
+  - Why: The port on your computer is in use, the row is switched off, or the entry was not connected with **Connect SSH**. Versions up to 1.37.0 also left out a row that they could not read, without a message.
+  - What to do: Open **Edit** and look at the row: it must be there, have its tick, and read `port:host:hostport`, such as `5432:db.example.com:5432`. Then run **Connect SSH** again and read what ssh prints.
+- **Port forward … cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.**
+  - Why: The row is not a port forward: a part is missing, or the port is not a number from 1 to 65535.
+  - What to do: Write `port:host:hostport`, such as `5432:db.example.com:5432`: the port on this side, and then the host and the port on the other side. To leave the row out, remove it.
 - **The server says "Permission denied (publickey)".**
   - Why: The server does not know this key for this user.
   - What to do: Check **User**. Then add **Public key (content)** of the key entry to `~/.ssh/authorized_keys` of that user on the server.
@@ -2648,7 +2651,7 @@ The extension works inside VS Code only. These programs let a terminal, a script
 
 ### How to set it up
 
-You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot get the checksum, it warns you that the download was not verified, but still installs it.
+You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot read the checksum, nothing is installed either.
 
 ### How to use it
 
@@ -2680,6 +2683,9 @@ Use **Remove creds** before you uninstall the extension. Uninstalling leaves the
 - **Could not install …: the download does not match the checksum this release publishes …**
   - Why: The download was damaged or changed on the way. Nothing was installed.
   - What to do: Try again later, if possible in another network. If it happens again, do not install the file, and report it.
+- **Could not install …: the checksum of this release could not be read (…), so the download was not checked and nothing was installed. Try again**
+  - Why: VS Code could not read a checksum for the file: it may be missing, the request failed, or a page of your network answered instead of GitHub. The file was not checked, so nothing was installed.
+  - What to do: Try again. If it stays, open github.com in a browser first: a hotel or company network may ask you to sign in.
 - **Windows blocks creds.exe or creds-mcp.exe, or the program does not start.**
   - Why: The programs are not signed yet, and Smart App Control blocks unsigned programs.
   - What to do: It is your decision whether unsigned programs may run on that computer. The extension cannot change it. Everything inside VS Code works without these programs.
@@ -3414,7 +3420,7 @@ One folder for all accounts is `credSshManager.backupLocation`, and one schedule
 
 Nothing to do each day. While VS Code runs, the extension looks every 15 minutes whether a snapshot is due. If the vault did not change, it writes none.
 
-To take one now, open the **...** menu of the view -> **Snapshot Vault Now**. It always says **Vault snapshot taken.**, also when it wrote nothing. Look into the folder the first time. The file is called `vault_<account>_<provider>_<date>.enc`.
+To take one now, open the **...** menu of the view -> **Snapshot Vault Now**. It says **Vault snapshot taken.**, or for which account there is no snapshot, and why. The file is called `vault_<account>_<provider>_<date>.enc`.
 
 To get a vault back, see *Get a vault back from a snapshot*.
 
@@ -3432,12 +3438,15 @@ A company can forbid its developers to take snapshots: see *Roles and projects i
 
 ### Messages
 
-- **nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.**
+- **nothing has been synced yet, so there is nothing to snapshot. Run "Sync Now (NAS)" first.**
   - Why: A snapshot is a copy of the synced vault file, and there is no such file.
   - What to do: Set a sync location, run **Sync Now (NAS)**, and then **Snapshot Vault Now**.
-- **Vault snapshot taken.**
-  - Why: The message appears in every case. If the folder is empty, no backup location is set, the account has no sync location, or the vault could not be read.
-  - What to do: Set the folder with **Set Backup Location…**, sync once, run **Snapshot Vault Now** again, and look into the folder.
+- **No snapshot was taken. …**
+  - Why: No file was written. The message says why: for each account, or for the whole command.
+  - What to do: **No snapshot folder is set:** use **Set Backup Location…**. **No sync location is set** or **nothing has been synced yet:** set one and run **Sync Now (NAS)**. **No account is signed in:** add an account. **Another snapshot is still being written:** wait a minute and run the command again. If the folder cannot be reached or written to, check the folder.
+- **Vault snapshot taken for …. Not for …: …**
+  - Why: One account got its file, and another one did not. The message says why.
+  - What to do: Do what it says for the account it names, and run **Snapshot Vault Now** again.
 - **That is inside the sync location.**
   - Why: You chose a snapshot folder inside the sync folder. One broken disk would take both.
   - What to do: Choose a folder on another disk. **Use it anyway** keeps your choice.
@@ -3712,7 +3721,7 @@ Roles exist only on a server whose operator named recovery officers: see *Recove
 
 **A dev cannot** export, back up to disk, take snapshots, share outside a project, or move an entry out of a project. Each time a message says why.
 
-The vault of a dev is also sealed to the server. After that, the printed recovery code and the security keys no longer open it. In this version neither can be added again, so a dev unlocks with the PIN.
+The vault of a dev is also sealed to the server. After that, the printed recovery code and the security keys no longer open it. A dev can add security keys again with **Add Security Key (YubiKey)…**, while signed in and while the server answers. A printed code is not possible for a sealed vault.
 
 ### What can go wrong
 
@@ -3739,8 +3748,17 @@ A project on the server is not the same as a folder of the type Project: see *Gi
   - Why: The server says that the account is not active.
   - What to do: Ask the operator of the server. This version has no command that activates an account.
 - **This vault is now sealed to your organisation server, so …**
-  - Why: You became a **dev**. The old printed code and the old security keys do not open the vault any more.
-  - What to do: Destroy the old paper, and unlock with your sync PIN. The message asks you to register security keys again, but in this version that fails for a sealed vault.
+  - Why: You became a **dev**, or the key of the server was replaced. The security keys that you added before do not open the vault any more, and neither does a printed code from the time before you were a dev.
+  - What to do: Destroy a printed code if you have one. Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…** while you are signed in.
+- **This vault is sealed to your organisation server, and the key of the server could not be read, or it has changed. Sign in if needed, run Sync Now, then try again.**
+  - Why: To write a key into a sealed vault, VS Code needs the key that the server holds. The server did not answer, your sign-in has ended, or the key of the server was replaced and your vault has not been synced since.
+  - What to do: Run **Sync Now** and sign in if it asks. Then add or remove the security key again. Nothing was changed.
+- **This vault is sealed to your organisation server, so it cannot have a printed recovery code: the paper would open it without the server.**
+  - Why: Your role is **dev**, and your vault opens only together with the server. A code on paper would open it without the server.
+  - What to do: Keep your sync PIN safe, and add a second security key as a reserve: see *Lock and unlock the vault*. If you lose both, ask your admin.
+- **This vault is no longer sealed to your organisation server, so any security key must be registered again.**
+  - Why: You are no longer a **dev**. Your vault opens without the server again, but the keys that were added while it was sealed do not fit any more.
+  - What to do: Unlock with your sync PIN, and add your security keys again with **Add Security Key (YubiKey)…**.
 - **Your role on this server allows sharing only from inside a project folder.**
   - Why: You are a **dev**, and the entry is not in a folder of a project.
   - What to do: Move the entry into the project folder, or ask an administrator to put you on the project.
