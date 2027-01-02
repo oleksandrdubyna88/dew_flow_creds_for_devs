@@ -56,16 +56,23 @@ test('an entry without a name is refused and never widened, and a signature for 
   const table = `https://demo.table.core.windows.net/Orders?${SIG.replace('ss=b&srt=co', 'tn=orders')}`;
   assert.ok(azure(table, 'Orders', 'azuretables').ok);
   assert.ok(refused(azure(table, 'Customers', 'azuretables')));
+  assert.ok(refused(azure(key, 'Tables', 'azuretables')), 'the word for the list of all tables');
   assert.ok(refused(azure(`TableEndpoint=https://demo.table.core.windows.net/;SharedAccessSignature=${SIG}&tn=orders`, 'Customers', 'azuretables')));
+  const account = `https://demo.table.core.windows.net/?${SIG}`;
+  const widened = [`TableEndpoint=https://demo.table.core.windows.net/;SharedAccessSignature=?tn=orders&${SIG}`, `https://demo.table.core.windows.net/files%ZZ?${SIG}`, `${account}&comp=list`, `${account}&$filter=a`, `${account}&sp=rwdl`];
+  assert.deepEqual([account, ...widened].map((text) => refused(azure(text, '*', 'azuretables'))), [false, ...widened.map(() => true)]);
 });
 
 test('the mask gets each secret by itself, as it is and as it was written, of a broken entry too', () => {
-  const s3 = cloudSecrets('s3', writeS3(S3).replace('eu-central-1', 'nowhere'));
+  const s3 = cloudSecrets(writeS3(S3).replace('eu-central-1', 'nowhere'));
   assert.deepEqual([S3.secret, S3.token, encodeURIComponent(S3.secret)].filter((one) => !s3.includes(one as string)), []);
-  assert.ok(cloudSecrets('azureblob', `AccountName=demo;AccountKey=${KEY};BlobEndpoint=https://evil.example/`).includes(KEY));
-  const sas = cloudSecrets('azureblob', `https://demo.blob.core.windows.net/files?${SIG}`);
+  assert.ok(cloudSecrets(`AccountName=demo;AccountKey=${KEY};BlobEndpoint=https://evil.example/`).includes(KEY));
+  const sas = cloudSecrets(`https://demo.blob.core.windows.net/files?${SIG}`);
   assert.deepEqual([SIG, 'a%2Bb%2Fc%3D', 'a+b/c='].filter((one) => !sas.includes(one)), []);
-  assert.ok(cloudSecrets('azuretables', `TableEndpoint=https://demo.table.core.windows.net/;SharedAccessSignature=?${SIG}`).includes('a+b/c='));
+  assert.ok(cloudSecrets(`TableEndpoint=https://demo.table.core.windows.net/;SharedAccessSignature=?${SIG}`).includes('a+b/c='));
+  for (const [text, secret] of [[' S3://DEMO:sec/r@t+k@eu-central-1/b', 'sec/r@t+k'], [`AccountName=demo; AccountKey = ${KEY} \n`, KEY], [`https://demo.blob.core.windows.net/files?${SIG}\n`, 'a%2Bb%2Fc%3D']]) {
+    assert.ok(cloudSecrets(text).includes(secret), 'typed by hand');
+  }
 });
 
 test('an older version that saved the entry has the last word on its type', () => {
@@ -88,7 +95,7 @@ test('a name reaches the client byte for byte, and a command that can be read in
 
 test('an XML answer is read with its entities, and one with a document type or a broken shape is refused', () => {
   assert.equal(textOf(readXml('<?xml version="1.0"?><R a="1"><K>a&amp;b &#x43;&#1076;</K><E/></R>'), 'K'), 'a&b Cд');
-  for (const text of ['<!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>', '<a>&x;</a>', '<a><b></a></b>', '<a>', '<a/><b/>', 'text', '<a>&#x110000;</a>', '<a>'.repeat(30)]) {
+  for (const text of ['<!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>', '<a>&x;</a>', '<a><b></a></b>', '<a>', '<a/><b/>', 'text', '<a>&#x110000;</a>', '<a>&constructor;</a>', '<a>&#0;</a>', '<a>&#xD800;</a>', '<a>'.repeat(30)]) {
     assert.throws(() => readXml(text), text.slice(0, 30));
   }
 });

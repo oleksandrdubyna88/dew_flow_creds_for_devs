@@ -43,16 +43,16 @@ test('a look at a cloud storage and back changes nothing of a database, and only
 test('the sentence says how far the entry reaches, warns of a *, and says nothing of a name that is not there', () => {
   const { el, write } = form('s3', { s3Bucket: 'demo-reports', s3Region: 'eu-central-1' });
   assert.match(el.cloudReach.textContent, /^This entry is only for the bucket "demo-reports" in eu-central-1\./);
-  write('s3Bucket', '*');
+  write('s3Bucket', '*', 'change');
   assert.match(el.cloudReach.textContent, /^Warning: this entry is for every bucket that the key can open\./);
-  write('s3Bucket', ' ');
+  write('s3Bucket', ' ', 'change');
   assert.deepEqual([el.cloudReach.textContent, el.cloudReach.hidden], ['', true]);
 });
 
 test('a save keeps what was typed, for the chosen type alone, and refuses an entry without its bound', () => {
   const { posted } = form('s3', { s3Region: S3.region, s3KeyId: S3.keyId, s3Secret: ` ${S3.secret} `, s3Bucket: S3.scope, azureText: `AccountName=demo;AccountKey=${KEY}`, azureScope: 'files' });
-  assert.deepEqual(cloudSaved('s3', posted()), { ok: true, connection: writeS3(S3), cloudScope: undefined });
-  assert.deepEqual(cloudSaved('azureblob', posted()), { ok: true, connection: `AccountName=demo;AccountKey=${KEY}`, cloudScope: 'files' });
+  assert.deepEqual(cloudSaved('s3', posted()), { ok: true, connection: writeS3(S3), cloudScope: 'demo-reports', cloudSite: 's3.eu-central-1.amazonaws.com, key DEMOKEYID0000000' });
+  assert.deepEqual(cloudSaved('azureblob', posted()), { ok: true, connection: `AccountName=demo;AccountKey=${KEY}`, cloudScope: 'files', cloudSite: 'demo.blob.core.windows.net' });
   assert.equal(cloudSaved('postgres', posted()), undefined);
   assert.equal(cloudSaved('s3', { ...posted(), bucket: '' })?.ok, false);
   assert.equal(cloudSaved('azureblob', { ...posted(), scope: '' })?.ok, false);

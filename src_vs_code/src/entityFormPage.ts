@@ -623,7 +623,7 @@ ${formHeaderHtml({
   </fieldset>
 
   ${openSection('dbSection')}
-    <label for="dbType">Type</label>
+    <label for="dbType">Database type</label>
     <select id="dbType">${dbTypeOptions}</select>
     ${cloudFieldsHtml(stored)}
     <div id="dbFields">

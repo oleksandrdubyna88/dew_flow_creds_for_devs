@@ -16,18 +16,19 @@ interface Open {
 }
 
 const MAX_DEPTH = 20;
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const ENTITIES: ReadonlyMap<string, string> = new Map([['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"]]);
 const TOKEN = /<\?[^>]*\?>|<(\/?)([A-Za-z_][\w.:-]*)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>|([^<]+)/y;
 
 function entity(name: string): string {
   const [, hex, digits] = /^#(?:x([0-9a-f]{1,6})|(\d{1,7}))$/i.exec(name) ?? [];
   const point = hex === undefined ? Number(digits) : Number.parseInt(hex, 16);
-  const known = Number.isNaN(point) ? ENTITIES[name] : pointText(point);
+  const known = Number.isNaN(point) ? ENTITIES.get(name) : pointText(point);
   insist(known !== undefined);
   return known as string;
 }
 
-const pointText = (point: number): string | undefined => (point <= 0x10ffff ? String.fromCodePoint(point) : undefined);
+/** No NUL and no half of a letter: neither is a character of XML. */
+const pointText = (point: number): string | undefined => (point > 0x10ffff || /^[\0\p{Cs}]$/u.test(String.fromCodePoint(point)) ? undefined : String.fromCodePoint(point));
 
 const plain = (text: string): string => text.replace(/&([^;&]*);?/g, (_all, name: string) => entity(name));
 

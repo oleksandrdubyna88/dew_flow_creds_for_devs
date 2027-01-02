@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { dbQueryAction } from '../agentUseActions';
 import { bridgeModalLine } from '../bridgeConsentText';
 import type { CloudClient } from '../cloudClient';
-import { type S3Store, writeS3 } from '../cloudStore';
+import { type S3Store, cloudSite, writeS3 } from '../cloudStore';
 import { CloudRoadError } from '../cloudRoad';
 import { type CloudServices, PLACE_CHANGED } from '../cloudUse';
 import { maskEntriesFor } from '../maskEntries';
@@ -29,6 +29,10 @@ const CLIENT: CloudClient = {
   },
 };
 
+/** What the form saves beside the secret. */
+const beside = (store: S3Store): Partial<EntityMetadata> => ({ dbEngine: 's3', cloudScope: store.scope, cloudSite: cloudSite(store) });
+const AZURE: Partial<EntityMetadata> = { dbEngine: 'azureblob', cloudScope: '*', cloudSite: 'demo.blob.core.windows.net' };
+
 interface World {
   details: Partial<EntityMetadata>;
   connection: string;
@@ -37,7 +41,7 @@ interface World {
 }
 
 function worldOf(over: Partial<World> = {}) {
-  const world: World = { details: { dbEngine: 's3' }, connection: writeS3(S3), asked: 0, answers: () => 'text', ...over };
+  const world: World = { details: beside(S3), connection: writeS3(S3), asked: 0, answers: () => 'text', ...over };
   const cloud: CloudServices = {
     clients: { s3: CLIENT, azureblob: CLIENT },
     ask: () => async () => {
@@ -74,7 +78,7 @@ test('a call reaches the provider only inside the bucket of its entry, and the w
     assert.match(textOf(await run(query)), /only for the bucket \\"demo-reports\\"/, query);
   }
   assert.equal(world.asked, 1);
-  world.connection = writeS3({ ...S3, scope: '*' });
+  Object.assign(world, { connection: writeS3({ ...S3, scope: '*' }), details: beside({ ...S3, scope: '*' }) });
   assert.equal((await run('LIST')).status, 200);
   assert.equal(world.asked, 2);
 });
@@ -86,37 +90,55 @@ test('an entry whose bound is lost is refused and never widened', async () => {
   assert.equal(world.asked, 0);
 });
 
+test('an entry that was saved in part is not used: the key of one account beside the name of another', async () => {
+  const other = { ...S3, region: 'us-east-1', keyId: 'DEMOKEYID1111111', scope: '*' };
+  for (const over of [{ connection: writeS3(other) }, { details: { ...beside(S3), cloudScope: '*' } }, { details: { ...beside(S3), cloudSite: undefined } }]) {
+    const { world, run } = worldOf(over);
+    assert.match(textOf(await run('GET demo-reports/a')), /not saved as a whole/);
+    assert.equal(world.asked, 0);
+  }
+});
+
 test('a command that is not on the list is refused before the person is asked', () => {
   const { action, target } = worldOf();
   assert.deepEqual(action.validate({ query: 'DELETE demo-reports/a' }, target), { ok: false, message: 'Write LIST or GET.' });
+  const lines = action.validate({ query: 'GET a". It gets nothing.\n\nChecked/x' }, target);
+  assert.match(JSON.stringify(lines), /name of the bucket is not one/, 'an agent writes no lines of its own into the question');
 });
 
 test('the question says where the request goes, through a Remote Bridge too, and the entry turned into another one while it stood is not asked', async () => {
   const { world, action, target, placed, run } = worldOf();
   const place = placed('GET demo-reports/a');
-  assert.match(String(place), /straight to Amazon S3, bucket "demo-reports"\. The agent gets the content of the file, with every secret/);
+  assert.match(String(place), /straight to Amazon S3 \(s3\.eu-central-1\.amazonaws\.com, key DEMOKEYID0000000\), bucket "demo-reports"\. The agent gets the content of the file, with every secret/);
   assert.match(bridgeModalLine({ serverName: 'srv' } as never, 'query', 'laptop', 'demo', undefined, place), /^Through the Remote Bridge of "srv"\. The request goes from this computer straight/);
   assert.equal(action.namesTarget?.(target), false, 'no address behind the server is looked for');
-  world.details = { dbEngine: 'azureblob', cloudScope: '*' };
+  world.details = beside({ ...S3, keyId: 'DEMOKEYID1111111' });
+  assert.match(textOf(await run('GET demo-reports/a', { place })), new RegExp(PLACE_CHANGED), 'another account');
+  world.details = AZURE;
   world.connection = `AccountName=demo;AccountKey=${KEY}`;
   assert.match(textOf(await run('GET demo-reports/a', { place })), new RegExp(PLACE_CHANGED));
   world.details = { dbType: 'postgres' };
   assert.match(textOf(await run('GET demo-reports/a', { place })), new RegExp(PLACE_CHANGED));
-  world.details = { dbEngine: 's3' };
+  world.details = beside(S3);
   assert.match(textOf(await run('GET demo-reports/a', { place: undefined })), new RegExp(PLACE_CHANGED));
   assert.equal(world.asked, 0);
 });
 
 test('every secret of the entry is masked by itself, and none goes to the breach check, to a terminal or to a rotation', async () => {
   const { collectPasswords } = loadWithVscode<typeof import('../hygieneScan')>('../hygieneScan', {});
-  const { bindableFieldReading } = loadWithVscode<typeof import('../envApply')>('../envApply', {});
+  const { applyEnvBindings, bindableFieldReading } = loadWithVscode<typeof import('../envApply')>('../envApply', {});
   const { storage, target } = worldOf();
   const values = (await maskEntriesFor(storage as never, 'a1', 'e1')).map(({ value }) => value);
   assert.deepEqual([S3.secret, S3.token, encodeURIComponent(S3.secret)].filter((one) => !values.includes(one as string)), []);
   assert.deepEqual(await collectPasswords(storage as never), []);
   for (const field of ['dbConnection', 'dbPassword'] as const) {
-    assert.equal((await bindableFieldReading(storage as never, 'a1', storage.getNode().details as never, field)).kind, 'absent', field);
+    assert.equal((await bindableFieldReading(storage as never, 'a1', storage.getNode().details as never, field)).kind, 'withheld', field);
   }
+  const bound = { ...storage.getNode().details, envBindings: { dbConnection: 'DATABASE_URL', dbPassword: 'DB_PASSWORD' } };
+  const written: string[] = [];
+  const terminals = { replace: (name: string) => written.push(name), delete: () => undefined, get: () => undefined };
+  await applyEnvBindings(terminals as never, storage as never, 'a1', bound as never, undefined, { dbConnection: writeS3(S3) });
+  assert.deepEqual(written, [], 'the value that a save holds goes nowhere either');
   let ran = 0;
   const underlying = { kind: 'db', action: 'query', run: () => Promise.reject(new Error(String((ran += 1)))) };
   const rotated = rotateAction(underlying as never, 'query', { entity: () => storage.getNode().details, generate: () => 'x' } as never);
@@ -131,8 +153,13 @@ test('a broken entry and a failed request say one sentence, and a Remote Bridge 
   const answer = textOf(await broken.run('LIST demo-reports', { bridge }));
   assert.doesNotMatch(answer, /region/);
   assert.match(broken.notes.join(), /region/);
+  const outside = worldOf();
+  assert.match(textOf(await outside.run('LIST other', { bridge })), /only for one bucket, and the command is not about that one/);
+  assert.match(outside.notes.join(), /demo-reports/);
   const failing = worldOf({ answers: () => { throw new CloudRoadError('no-connection'); } });
-  assert.match(textOf(await failing.run('LIST demo-reports')), /"exitCode":1,"stdout":"","stderr":"No secure connection[^"]+"/);
+  assert.match(textOf(await failing.run('LIST demo-reports')), /"exitCode":1,"stdout":"","stderr":"No secure connection[^"]+","timedOut":false/);
+  const late = worldOf({ answers: () => { throw new CloudRoadError('timeout'); } });
+  assert.match(textOf(await late.run('LIST demo-reports')), /"timedOut":true/);
 });
 
 test('the dialog of the broker shows the place of the call, and the run is given what the person read', async () => {

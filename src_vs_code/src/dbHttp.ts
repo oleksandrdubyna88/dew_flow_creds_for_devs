@@ -36,14 +36,20 @@ export const fitsHeader = (value: string): boolean => /^(?:[!-~](?:[ -~]*[!-~])?
 /** HTTP Basic ends the user at the first ":", and has no place for a control character. */
 export const fitsBasicUser = (user: string): boolean => !/[:\p{Cc}]/u.test(user);
 
-const canBeSent = (target: string, lines: readonly (readonly [string, string])[]): boolean => /^\/[!-~]*$/.test(target) && lines.every(([, value]) => fitsHeader(value));
+/** What HTTP calls a token. A blank or a line end in a name or a method would begin another header, or another request. */
+const isToken = (text: string): boolean => /^[\w!#$%&'*+.^`|~-]+$/.test(text);
+
+/** The length is ours, so no body may be written in another way beside it. */
+const isHeader = ([name, value]: readonly [string, string]): boolean => isToken(name) && name.toLowerCase() !== 'transfer-encoding' && fitsHeader(value);
+
+const canBeSent = (method: string, target: string, lines: readonly (readonly [string, string])[]): boolean => isToken(method) && /^\/[!-~]*$/.test(target) && lines.every(isHeader);
 
 /** Each name once, whatever its case, and the last one wins: two hosts or two lengths are the way to make two readers see two requests. */
 const onceEach = (lines: readonly (readonly [string, string])[]): readonly (readonly [string, string])[] => [...new Map(lines.map((line) => [line[0].toLowerCase(), line])).values()];
 
 function written({ method, target, headers = {}, body = Buffer.alloc(0) }: HttpRequest): Buffer {
   const lines = onceEach([['Host', 'localhost'], ...Object.entries(headers), ['Content-Length', String(body.length)]]);
-  if (!canBeSent(target, lines)) {
+  if (!canBeSent(method, target, lines)) {
     throw new Error('a request holds a character that cannot be sent');
   }
   return Buffer.concat([Buffer.from([`${method} ${target} HTTP/1.1`, ...lines.map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'), 'latin1'), body]);

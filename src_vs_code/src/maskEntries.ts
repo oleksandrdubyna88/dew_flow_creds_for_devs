@@ -155,7 +155,7 @@ function loginFromConnection(connection: string): readonly string[] {
 /** The secrets inside a stored connection: the keys and signatures of a cloud storage, the login of a database. */
 function secretsIn(stored: string, details: CloudFields): readonly string[] {
   const engine = cloudEngineOf(details);
-  return engine === undefined ? loginFromConnection(stored) : cloudSecrets(engine, stored);
+  return engine === undefined ? loginFromConnection(stored) : cloudSecrets(stored);
 }
 
 /** What the linked table reads: a `SecretSource` whose node is a whole tree node, because `sshLinkOf` walks it. */

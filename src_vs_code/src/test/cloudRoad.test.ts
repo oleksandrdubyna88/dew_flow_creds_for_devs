@@ -14,13 +14,15 @@ after(() => scope.close());
 const SKIP = { skip: NO_OPENSSL };
 
 const HOST = 's3.eu-central-1.amazonaws.com';
-const REQUEST: HttpRequest = { method: 'GET', target: '/bucket/key', headers: { Authorization: 'sentinel-signature', host: 'other.example.test' } };
+const REQUEST: HttpRequest = { method: 'GET', target: '/bucket/key', headers: { Authorization: 'sentinel-signature', Host: 'one.example.test', host: 'other.example.test' } };
 
 interface Cloud {
   readonly port: number;
   /** What came inside TLS. */
   readonly got: () => string;
   readonly connections: () => number;
+  /** Resolves at the first bytes of a request. */
+  readonly received: Promise<void>;
   /** Resolves when the client has ended a connection. */
   readonly ended: Promise<void>;
 }
@@ -30,15 +32,17 @@ async function cloud(shows: MadeCertificate, answer: string): Promise<Cloud> {
   let connections = 0;
   let over = (): void => undefined;
   const ended = new Promise<void>((resolve) => { over = resolve; });
+  let came = (): void => undefined;
+  const received = new Promise<void>((resolve) => { came = resolve; });
   const server = tls.createServer({ key: shows.key, cert: shows.cert }, (socket) => {
     socket.on('error', () => undefined);
-    socket.on('data', (chunk: Buffer) => { got.push(chunk); socket.write(answer); });
+    socket.on('data', (chunk: Buffer) => { got.push(chunk); socket.write(answer); came(); });
   });
   server.on('connection', (raw) => { connections += 1; raw.on('close', () => over()); });
   server.on('tlsClientError', () => undefined);
   scope.after(() => { server.close(); });
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
-  return { port: (server.address() as net.AddressInfo).port, got: () => Buffer.concat(got).toString('latin1'), connections: () => connections, ended };
+  return { port: (server.address() as net.AddressInfo).port, got: () => Buffer.concat(got).toString('latin1'), connections: () => connections, received, ended };
 }
 
 /** The certificates of this file, made once: an authority of its own, and what it gave. */
@@ -122,9 +126,7 @@ test('an_abort_ends_the_socket_and_one_that_came_before_opens_none', SKIP, async
   const server = await cloud(made().good, 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n');
   const stop = new AbortController();
   const answer = reasonOf(asking(server.port, { signals: [stop.signal] })(HOST, REQUEST));
-  while (server.got() === '') {
-    await new Promise((resolve) => { setTimeout(resolve, 10); });
-  }
+  await Promise.race([server.received, answer]);
   stop.abort();
   assert.equal(await answer, 'aborted');
   await server.ended;
