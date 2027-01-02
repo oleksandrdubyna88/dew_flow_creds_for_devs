@@ -72,6 +72,25 @@ docker compose down >/dev/null 2>&1 ||
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DISPLACED=""
 STAGE=""
+FAILED="${DATA_DIR}.failed-restore-${STAMP}"
+
+# The unpacked archive holds the private keys of the certificate.
+drop_stage() {
+  [[ -z "$STAGE" ]] || rm -rf "$STAGE" || warn "delete ${STAGE} yourself: it holds the unpacked backup with private keys"
+  STAGE=""
+}
+
+# What a person does when the script cannot: the order matters, or the old folder lands inside the new one.
+# shellcheck disable=SC2317,SC2329
+by_hand() {
+  warn "the previous data is at ${DISPLACED:-$DATA_DIR}. By hand, in this order:"
+  warn "  docker compose down"
+  if [[ -n "$DISPLACED" ]]; then
+    warn "  mv ${DATA_DIR} ${FAILED}     (if ${DATA_DIR} is there)"
+    warn "  mv ${DISPLACED} ${DATA_DIR}"
+  fi
+  warn "  docker compose up -d"
+}
 
 # Past this line the service is DOWN and the data has been moved. Any failure
 # from here must put both back — found by rehearsing: the script died on a bad
@@ -80,34 +99,40 @@ STAGE=""
 # Invoked only by the EXIT trap below.
 # shellcheck disable=SC2317,SC2329
 rollback() {
-  local rc=$?
-  # The unpacked archive holds the private keys of the certificate.
-  [[ -n "$STAGE" ]] && rm -rf "$STAGE"
-  [[ $rc -eq 0 ]] && return 0
   warn "restore failed — putting everything back"
   # The stack may be up: a health check that never goes green is the commonest way to get here.
   if ! docker compose down >/dev/null 2>&1; then
     warn "the stack could NOT be stopped, so the data was not moved back."
-    [[ -n "$DISPLACED" ]] && warn "the previous data is at ${DISPLACED}"
-    warn "stop the stack by hand, move that folder back to ${DATA_DIR}, then start the stack."
-    return "$rc"
+    by_hand
+    return
   fi
   if [[ -n "$DISPLACED" && -d "$DISPLACED" ]]; then
     # Moved, then deleted: its files belong to the server's user by now, and only root may delete those.
-    mv "$DATA_DIR" "${DATA_DIR}.failed-restore-${STAMP}"
-    mv "$DISPLACED" "$DATA_DIR"
+    # It is missing when the restore failed between moving the old data and making the new folder.
+    if ! { { [[ ! -e "$DATA_DIR" ]] || mv "$DATA_DIR" "$FAILED"; } && mv "$DISPLACED" "$DATA_DIR"; }; then
+      warn "the data could NOT be moved back."
+      by_hand
+      return
+    fi
     warn "original data restored to ${DATA_DIR}"
-    rm -rf "${DATA_DIR}.failed-restore-${STAMP}" 2>/dev/null ||
-      warn "delete ${DATA_DIR}.failed-restore-${STAMP} as root: it holds the vaults of the failed restore"
+    rm -rf "$FAILED" 2>/dev/null || warn "delete ${FAILED} as root: it holds the vaults of the failed restore"
   fi
   if ! docker compose up -d >/dev/null 2>&1; then
     warn "the stack did NOT start again. Run 'docker compose up -d' here and read its output."
-    return "$rc"
+    return
   fi
   warn "the stack has been started again; nothing was lost"
-  return "$rc"
 }
-trap rollback EXIT
+# The old data first, the unpacked archive after it: deleting a big tree must not keep the service down. In
+# `|| true` a command that fails does not end the function, so each step there says itself what went wrong.
+# shellcheck disable=SC2317,SC2329
+on_exit() {
+  local rc=$?
+  [[ $rc -eq 0 ]] || rollback || true
+  drop_stage
+  exit "$rc"
+}
+trap on_exit EXIT
 
 if [[ -d "$DATA_DIR" ]]; then
   DISPLACED="${DATA_DIR}.before-restore-${STAMP}"
@@ -135,7 +160,7 @@ if [[ -n "$CERTS" && -d "$CERT_DIR" ]]; then
   cp -a "$(dirname "$CERTS")/." "${CERT_DIR}/conf/" 2>/dev/null || true
   log "certificates restored"
 fi
-rm -rf "$STAGE"
+drop_stage
 
 # The app runs unprivileged; restored files must belong to it.
 docker run --rm -v "$(realpath "$DATA_DIR")":/d alpine:3.20 chown -R 10001:10001 /d >/dev/null

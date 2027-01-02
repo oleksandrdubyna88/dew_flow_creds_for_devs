@@ -133,7 +133,7 @@ if [[ "$1" == "run" ]]; then
         mkdir -p "${scratch}/tree/vaults" "${scratch}/tree/org/backup"
         printf 'the vault from the archive' > "${scratch}/tree/vaults/alice.bin"
         printf '# a comment\nVault__LoginKey__Kek=SECRETVALUE=\nVault__DataDir=/data\nVault__AllowedDomains=example.com\nVault__MaxInboxItems=500\n' \
-          > "${scratch}/tree/$(cat "${WORLD}/snapshot-name")"
+          | tee "${WORLD}/expected-settings" > "${scratch}/tree/$(cat "${WORLD}/snapshot-name")"
         exit 0 ;;
     esac
   done
@@ -223,7 +223,7 @@ check "...the plaintext config snapshot is NOT left in the data directory" \
   "$(yesno test ! -f "${WORLD}/deploy/data/${SNAPSHOT_NAME}")"
 kept="${WORLD}/deploy/.env.snapshot.restored"
 check "...it is beside .env, whole, for the person who needs the old login key" \
-  "$(yesno grep -qx 'Vault__LoginKey__Kek=SECRETVALUE=' "$kept")" "$out"
+  "$(yesno cmp "${WORLD}/expected-settings" "$kept")" "$out"
 check "...and only its owner can read it" "$(yesno test "$(stat -c %a "$kept" 2>/dev/null)" = 600)"
 check "...the output names the file" "$(yesno grep -q '.env.snapshot.restored' <<<"$out")" "$out"
 check "...the setting that differs is named as it is in .env" "$(yesno grep -qx ' *LOGIN_KEY_KEK' <<<"$out")" "$out"
@@ -311,7 +311,27 @@ check "...and the stack was not stopped" \
   "$(yesno bash -c "! grep -q 'compose down' '$DOCKER_LOG'")" "$(cat "$DOCKER_LOG")"
 
 world; key
-printf '#!/bin/sh\ncase "$2" in *.part) printf half > "$2"; exit 1;; esac\nexec /bin/cp "$@"\n' > "${WORLD}/bin/cp"; chmod +x "${WORLD}/bin/cp"
+ln -s .env "${WORLD}/deploy/.env.snapshot.restored"
+out="$(run_restore)"
+check "a link in the place of the settings file is not followed" \
+  "$(yesno bash -c "grep -q 'LOGIN_KEY_KEK=OTHERVALUE' '${WORLD}/deploy/.env' && ! grep -q 'compose down' '$DOCKER_LOG'")" "$out"
+
+# Another restore ends while this one waits for the answer: its file appears after this one looked, just before it writes.
+world; key
+printf '#!/bin/sh\necho "Vault__LoginKey__Kek=AN-OLDER-ONE" > .env.snapshot.restored\nexec "$(PATH=/usr/bin:/bin command -v mktemp)" "$@"\n' > "${WORLD}/bin/mktemp"; chmod +x "${WORLD}/bin/mktemp"
+(cd "${WORLD}/deploy" && printf 'y\n' | TMPDIR="${WORLD}/tmp" ./restore-archive.sh "${WORLD}/archive.cvbk" --key-file "${WORLD}/key.txt" >/dev/null 2>&1)
+rm "${WORLD}/bin/mktemp"   # the worlds before stay on PATH
+check "settings that another restore wrote meanwhile are not replaced" \
+  "$(yesno grep -qx 'Vault__LoginKey__Kek=AN-OLDER-ONE' "${WORLD}/deploy/.env.snapshot.restored")"
+check "...and the stack was not stopped" "$(yesno test -z "$(grep 'compose down' "$DOCKER_LOG")")"
+
+world
+check "every setting the compose file takes from .env can be compared" \
+  "$(yesno test "$(grep -cE '^ +[A-Za-z]+(__[A-Za-z0-9]+)+:.*[$][{]' "${WORLD}/deploy/docker-compose.yml")" = \
+    "$(grep -cE '^ +([A-Za-z]+(__[A-Za-z0-9]+)+): "?[$][{]([A-Z0-9_]+)(:[-?]([^}]*))?[}]"?$' "${WORLD}/deploy/docker-compose.yml")")"
+
+world; key
+printf '#!/bin/sh\ncase "$2" in .env.snapshot.restored.*) printf half > "$2"; exit 1;; esac\nexec /bin/cp "$@"\n' > "${WORLD}/bin/cp"; chmod +x "${WORLD}/bin/cp"
 out="$(run_restore)"
 check "settings that cannot be written down stop the restore before the stack" \
   "$(yesno test -z "$(grep 'compose down' "$DOCKER_LOG")")" "$out"
@@ -340,6 +360,14 @@ check "...the archive's vault is in place" \
   "$(yesno grep -qx 'the vault from the archive' "${WORLD}/deploy/data/vaults/alice.bin")"
 nothing_unpacked
 
+# It fails between moving the old data away and making the new folder.
+tar_world
+printf '#!/bin/sh\n[ "$*" = "-p ./data" ] && exit 1\nexec /bin/mkdir "$@"\n' > "${WORLD}/bin/mkdir"; chmod +x "${WORLD}/bin/mkdir"
+out="$(run_tar_restore)"
+rm "${WORLD}/bin/mkdir"
+check "restore.sh: the old data comes back also when the new folder was never made" \
+  "$(yesno grep -qx 'the vault that is here now' "${WORLD}/deploy/data/vaults/alice.bin")" "$out"
+
 tar_world
 printf '1' > "${WORLD}/down-rc"
 out="$(run_tar_restore)"
@@ -363,7 +391,8 @@ out="$(run_tar_restore)"
 displaced_dir="$(find "${WORLD}/deploy" -maxdepth 1 -name 'data.before-restore-*' | head -1)"
 check "restore.sh: a rollback that cannot stop the stack leaves both copies alone" \
   "$(yesno bash -c "grep -qx 'the vault that is here now' '${displaced_dir}/vaults/alice.bin' && grep -qx 'the vault from the archive' '${WORLD}/deploy/data/vaults/alice.bin'")" "$out"
-check "...and says where the previous data is" "$(yesno grep -q "could NOT be stopped" <<<"$out")" "$out"
+check "...and says where the previous data is, and what to do in which order" \
+  "$(yesno bash -c "grep -A9 'could NOT be stopped' | grep -A1 'mv ./data ./data.failed' | grep -q 'mv ./${displaced_dir##*/} ./data'" <<<"$out")" "$out"
 nothing_unpacked
 
 printf '\n'
