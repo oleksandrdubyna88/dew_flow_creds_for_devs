@@ -476,7 +476,7 @@ async function putImageChecks({ seen, env }) {
     replyText(said, 107).slice(0, 300),
   );
 
-  // Through a Remote Bridge (here: the old road, a forwarded socket): the answer is the bridge's sentence, so the socket was not even tried.
+  // Through a Remote Bridge (here: a forwarded socket, named by the variable): the answer is the bridge's sentence, so the socket was not even tried.
   const posted = seen.length;
   const bridged = await speak({ ...env, CREDS_BROKER_SOCKET: path.join(plainDir('nosock'), 'broker.sock') }, [
     ...HANDSHAKE, { jsonrpc: '2.0', id: 108, method: 'tools/call', params: { name: 'creds_put_image', arguments: args } },

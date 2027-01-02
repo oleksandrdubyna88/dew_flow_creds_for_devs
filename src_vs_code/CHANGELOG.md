@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - You allow an agent's query by reading it. For every type of database a query is now refused when it holds a control or formatting character or another one that is not seen, a blank other than the ordinary space, more than 5 blank lines in a row, or a gap wider than 100 blanks within a line. Ordinary emoji are allowed. The same holds for the statement with which an agent changes a stored password. The agent is told what it is and where it stands.
 
+### Removed — the first way of opening a Remote Bridge (#590)
+
+- Since 1.36.0 *Open Remote Bridge…* opens the bridge with a scope that you pick and a connection of its own. The way before it, which gave the server the whole agent access of the window, was still in the code, switched off. It is gone now. Nothing changes in what you see.
+
 ## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
 
 **Reload every VS Code window after this update** (#582).
