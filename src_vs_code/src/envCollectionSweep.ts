@@ -1,5 +1,7 @@
 import { BINDABLE_FIELDS, BindableField, isBindableEnvName } from './envBinding';
+import { AGENT_SOCKET_ENV } from './sshProgram';
 import type { TreeNode } from './types';
+import { WINDOW_VARIABLE } from './windowVariable';
 
 /** Every variable name the stored entries bind, with the fields that bind it. */
 export type BoundFields = ReadonlyMap<string, readonly BindableField[]>;
@@ -46,7 +48,13 @@ function ownPathEntry(variable: string, mutator: { readonly type: number } | und
   return variable === 'PATH' && mutator?.type === APPEND;
 }
 
-/** Drop every refused name from the collection, once, at activation; answer the names dropped (the caller says them to the person). */
+/**
+ * What the extension sets itself, anew at every start. What the last run left is dropped like the others, but without
+ * a word: an old binding to one of these names cannot be told from it (#629).
+ */
+const OWN_NAMES: readonly string[] = [WINDOW_VARIABLE, AGENT_SOCKET_ENV];
+
+/** Drop every refused name from the collection, once, at activation; answer the names a person may have bound (the caller says them). */
 export function sweepEnvCollection(collection: SweepableCollection, bound?: BoundFields): string[] {
   // A stand-in collection that cannot list its names (a test's) has nothing to sweep.
   if (typeof collection.forEach !== 'function') {
@@ -60,7 +68,7 @@ export function sweepEnvCollection(collection: SweepableCollection, bound?: Boun
   });
   const dropped = namesToSweep(present, bound);
   dropped.forEach((name) => collection.delete(name));
-  return dropped;
+  return dropped.filter((name) => !OWN_NAMES.includes(name));
 }
 
 /** The sentence for the names dropped: by name, and what to do. */

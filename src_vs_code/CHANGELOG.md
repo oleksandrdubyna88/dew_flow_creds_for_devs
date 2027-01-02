@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a false warning at the start about terminal variables (#629)
+
+- The warning *CredsForDevs cleared $CREDS_WINDOW, $SSH_AUTH_SOCK from the terminal variables…* is gone. The extension sets both itself. If you once bound a field to `SSH_AUTH_SOCK`, choose another name in *Edit*: that name is refused.
+
 ### Added — a database entry can be a Cassandra, and an agent on a server can query it through a Remote Bridge (#519)
 
 The new database type `cassandra` takes a `cassandra://` address (port 9042 unless it names another), with a keyspace if you like. Measured with Cassandra 4.1 and 5.0:
@@ -62,7 +66,7 @@ The new database type `cassandra` takes a `cassandra://` address (port 9042 unle
 
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
 - **Every article has at least one picture**, and three of them move. All of them show an invented vault.
-- **Something does not work?** Paste the message into the search: the help has 326 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Something does not work?** Paste the message into the search: the help has 327 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
 - **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
 
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
