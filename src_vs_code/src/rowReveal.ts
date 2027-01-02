@@ -89,7 +89,7 @@ export function rowsAround(rows: readonly TreeElement[], row: NodeRow): readonly
     return [];
   }
   const reach = Math.min(at, rows.length - 1 - at); // as far on both sides, and never past an end
-  const distances = [...new Set(AROUND.map((far) => Math.min(far, reach)))];
+  const distances = [...new Set(AROUND.map((far) => Math.min(far, reach)))].filter((far) => far > 0);
   const pairs = distances.flatMap((far) => [nodeFrom(rows, at - far, 1), nodeFrom(rows, at + far, -1)]);
   return [...pairs.filter((one) => one !== undefined), row];
 }

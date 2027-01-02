@@ -50,16 +50,24 @@ test('the end of a filter goes once to the row clicked last under it', () => {
   assert.deepEqual(found.takeAfter('  '), sameIdElsewhere);
   assert.equal(found.takeAfter(''), undefined);
 
-  found.clicked(a, 'mail');
-  found.clicked(a, '');
-  assert.equal(found.takeAfter(''), undefined);
+  for (const elsewhere of [() => found.clicked(a, ''), () => found.selected(sameIdElsewhere, '')]) { // at the row they want already
+    found.clicked(a, 'mail');
+    elsewhere();
+    assert.equal(found.takeAfter(''), undefined);
+  }
 });
 
 const COUNT = 400;
 const ROWS = Array.from({ length: COUNT }, (_, at) => ({ kind: 'node', accountId: 'one', node: { id: `${at}`, name: `${at}` } }) as unknown as TreeElement & { node: TreeNode });
 
 /** A list that scrolls as little as it can, as the editor's tree does. Answers the first row on the screen after the reveal of one. */
-async function topAfter(target: number, height: number, from: number, onStep: (view: { selection: TreeElement[] }) => void = () => {}): Promise<number> {
+interface Meanwhile {
+  readonly view: { selection: TreeElement[] };
+  readonly tree: { searchQuery: string };
+  readonly reveal: (accountId: string, id: string) => Promise<void>;
+}
+
+async function topAfter(target: number, height: number, from: number, onStep: (now: Meanwhile) => void = () => {}): Promise<number> {
   let top = from;
   const view = {
     selection: [] as TreeElement[],
@@ -69,7 +77,7 @@ async function topAfter(target: number, height: number, from: number, onStep: (v
       if (options.select) {
         view.selection = [element];
       } else {
-        onStep(view);
+        onStep({ view, tree, reveal });
       }
     },
   };
@@ -96,8 +104,20 @@ test('a row near an end of the tree stays in sight, and the tree is then at that
   }
 });
 
-test('a click on another row ends the move to the middle', async () => {
-  let steps = 0;
-  await topAfter(200, 30, 0, (view) => { steps += 1; view.selection = [ROWS[7]]; });
-  assert.equal(steps, 1);
+test('a click on another row, a new search and a later arrival each end the move to the middle', async () => {
+  const enders: ((now: Meanwhile) => void)[] = [
+    ({ view }) => { view.selection = [ROWS[7]]; },
+    ({ tree }) => { tree.searchQuery = 'mail'; },
+    ({ reveal }) => { void reveal('one', '399'); }, // the last row: it has no move of its own
+  ];
+  for (const end of enders) {
+    let steps = 0;
+    await topAfter(200, 30, 0, (now) => {
+      steps += 1;
+      if (steps === 1) {
+        end(now);
+      }
+    });
+    assert.ok(steps <= 2, `${steps} steps`); // the second one is the last row itself
+  }
 });
