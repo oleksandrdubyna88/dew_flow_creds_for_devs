@@ -33,7 +33,7 @@ export interface Authenticator {
 
 /** One authenticator's item in a header. */
 export interface AuthenticatorItem extends KeyWrap {
-  /** The mark of the entry it was made for ({@link entryMark}), which whoever holds the entry key can check without a touch. */
+  /** The mark of the entry it was made for ({@link itemMark}), which whoever holds the entry key can check without a touch. */
   readonly entry?: string;
 }
 
@@ -59,8 +59,14 @@ export function entryPrfInput(accountId: string): Buffer {
   return crypto.createHash('sha256').update(`${PRF_CONTEXT}\u0000${accountId}`).digest();
 }
 
-/** The key an authenticator's released secret wraps with — bound to this use and to the account. */
+/** What a released secret has at least; WebAuthn PRF gives exactly this much. */
+const PRF_SECRET_BYTES = 32;
+
+/** The key an authenticator's released secret wraps with — bound to this use and to the account. An empty or cut secret would be one that can be guessed. */
 function wrappingKey(prfSecret: Buffer, salt: Buffer, accountId: string): Buffer {
+  if (prfSecret.length < PRF_SECRET_BYTES) {
+    throw new Error('The fingerprint or key did not release a whole secret. Nothing has been changed.');
+  }
   return Buffer.from(crypto.hkdfSync('sha256', prfSecret, salt, Buffer.from(`${CONTEXT}\u0000${accountId}`), 32));
 }
 
@@ -74,16 +80,22 @@ function boundTo({ accountId, entityId }: EntryOf, pinWrap: KeyWrap): Buffer {
   return Buffer.from(JSON.stringify([CONTEXT, accountId, entityId, salt, iv, tag, data, kdfN, kdfR, kdfP]));
 }
 
-/** The entry's mark under its own key: only who has the key can make it, so values that came from another entry are noticed. */
-function entryMark(key: Buffer, { accountId, entityId }: EntryOf): Buffer {
-  return crypto.createHmac('sha256', key).update(JSON.stringify([CONTEXT, 'entry', accountId, entityId])).digest();
+/** An item as it is stored, all but its mark. */
+type Unmarked = Omit<AuthenticatorItem, 'entry'>;
+
+/**
+ * An item's mark under the entry's own key: only who has the key can make it. It covers the entry, the PIN wrap beside the
+ * item and everything the item says, so one that came from another entry, and one that was changed, are both noticed.
+ */
+function itemMark(key: Buffer, pinWrap: KeyWrap, of: EntryOf, item: Unmarked): Buffer {
+  const { kind, id, label = null, rpId = null, createdAt, salt, iv, tag, data } = item;
+  return crypto.createHmac('sha256', key).update(boundTo(of, pinWrap)).update(JSON.stringify(['item', kind, id, label, rpId, createdAt, salt, iv, tag, data])).digest();
 }
 
-/** Whether this is the entry's own key: the header has an authenticator, and each one this version can read was added to this very entry. */
+/** Whether this is the entry's own key: the header has an authenticator, and each one is as it was when it was added to this very entry. */
 export function isOwnKey(key: Buffer, header: EntryHeader, of: EntryOf): boolean {
-  const mark = entryMark(key, of);
-  const items = authenticatorsOf(header);
-  return items.length > 0 && items.every((item: AuthenticatorItem) => isMark(item.entry, mark));
+  const items = storedAuthenticators(header);
+  return items.length > 0 && items.every((item) => isKeyWrap(item) && isMark((item as AuthenticatorItem).entry, itemMark(key, header.wrap, of, item)));
 }
 
 function isMark(given: unknown, mark: Buffer): boolean {
@@ -104,25 +116,26 @@ export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, of: EntryOf, authent
   wrapping.fill(0); // the cipher has its own copy of it now
   cipher.setAAD(boundTo(of, pinWrap));
   const data = Buffer.concat([cipher.update(key), cipher.final()]);
-  return {
+  const item: Unmarked = {
     kind: KIND,
     id: authenticator.credentialId,
     label: authenticator.label,
     rpId: authenticator.rpId,
     createdAt: now,
-    entry: entryMark(key, of).toString('base64'),
     salt: salt.toString('base64'),
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
     data: data.toString('base64'),
   };
+  return { ...item, entry: itemMark(key, pinWrap, of, item).toString('base64') };
 }
 
 /** The entry key an authenticator's released secret opens, or nothing — another entry's, a damaged item, another secret, another PIN wrap beside it. */
 export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, of: EntryOf, prfSecret: Buffer): Buffer | undefined {
-  const wrapping = wrappingKey(prfSecret, Buffer.from(item.salt, 'base64'), of.accountId);
+  let wrapping: Buffer | undefined;
   let key: Buffer | undefined;
   try {
+    wrapping = wrappingKey(prfSecret, Buffer.from(item.salt, 'base64'), of.accountId);
     const decipher = crypto.createDecipheriv('aes-256-gcm', wrapping, Buffer.from(item.iv, 'base64'), { authTagLength: TAG_BYTES });
     decipher.setAAD(boundTo(of, pinWrap));
     decipher.setAuthTag(Buffer.from(item.tag, 'base64')); // a tag of any other length throws
@@ -133,13 +146,27 @@ export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, of: EntryOf, p
     key?.fill(0);
     return undefined;
   } finally {
-    wrapping.fill(0);
+    wrapping?.fill(0);
   }
 }
 
 /** The authenticators of a header this version can use; an item of an unknown or damaged form is left out. */
 export function authenticatorsOf(header: EntryHeader | undefined): readonly KeyWrap[] {
   return (header?.keyWraps ?? []).filter(isKeyWrap).filter((item) => item.kind === KIND);
+}
+
+/** Every item that says it is an authenticator of this kind, a damaged one too. Items of another kind belong to a later version. */
+function storedAuthenticators(header: EntryHeader): readonly unknown[] {
+  return (header.keyWraps ?? []).filter((item) => (item as { readonly kind?: unknown } | null)?.kind === KIND);
+}
+
+/** The authenticators of a header by what a person calls them, a damaged one too. */
+export function namesIn(header: EntryHeader): readonly { readonly id: string; readonly name: string }[] {
+  return storedAuthenticators(header).map((item) => {
+    const { id, label } = item as { readonly id?: unknown; readonly label?: unknown };
+    const known = typeof id === 'string' ? id : '';
+    return { id: known, name: typeof label === 'string' ? label : known || 'a damaged one' };
+  });
 }
 
 /** The header with this authenticator — in place of its own older item, beside every other one, unknown ones too. */
@@ -191,20 +218,30 @@ export class EntryKey {
 
   /** The live header, seen again: the same key, perhaps with another authenticator since. Any other header is ignored. */
   saw(header: EntryHeader): void {
-    this.seen = this.opens(header.wrap) ? header : this.seen;
+    this.seen = this.sealed(header.wrap) ? header : this.seen;
   }
 
   /** The key as the sealed value's passphrase — the encoding `lockSecret` uses, so released versions open it. */
   text(): string {
-    if (!this.live) {
-      throw new EntryKeyForgotten();
-    }
+    this.mustBeHeld();
     return this.key.toString('base64');
   }
 
-  /** Whether this is the key of a value that carries `wrap`. */
-  opens(wrap: KeyWrap): boolean {
+  /** Whether a value that carries `wrap` was sealed under this key — also after the key was forgotten. */
+  sealed(wrap: KeyWrap): boolean {
     return sameWrap(this.header.wrap, wrap);
+  }
+
+  /** Whether this key still opens a value that carries `wrap`: a forgotten one opens nothing. */
+  opens(wrap: KeyWrap): boolean {
+    return this.live && this.sealed(wrap);
+  }
+
+  /** Throws once the key was forgotten: what was prepared with it before a lock is not to be finished after it. */
+  mustBeHeld(): void {
+    if (!this.live) {
+      throw new EntryKeyForgotten();
+    }
   }
 
   forget(): void {

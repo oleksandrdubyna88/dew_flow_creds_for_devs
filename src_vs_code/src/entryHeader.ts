@@ -92,12 +92,12 @@ export function decisionsOf(storage: StorageManager, accountId: string, entityId
   return storage.getNode(accountId, entityId)?.pinEpoch ?? 0;
 }
 
-/** Thrown under the lease when what a value was sealed under is no longer how the entry is protected. That value was not stored. */
+/** Thrown under the lease when what the entry was opened with is no longer how it is protected. Nothing was written. */
 export class EntryKeyOvertaken extends Error {
   constructor(name: string) {
     super(
-      `The protection of "${name}" was changed — in another window or by a sync — after it was opened here, so the new value was not `
-        + 'stored. Do it again from the entry, which will ask for its PIN.',
+      `The protection of "${name}" was changed — in another window or by a sync — after it was opened here, so this was not done. `
+        + 'Do it again from the entry, which will ask for its PIN.',
     );
     this.name = 'EntryKeyOvertaken';
   }
@@ -123,10 +123,10 @@ export function withLiveHeader(sealed: StoredSecret, by: Opener, header: EntryHe
 
 function isUnder(key: EntryKey, sealed: StoredSecret): boolean {
   const lock = lockOf(readSecret(sealed));
-  return lock !== undefined && key.opens(lock.wrap);
+  return lock !== undefined && key.sealed(lock.wrap); // a lock in the middle of the writing must not cost the rest its authenticators
 }
 
-/** The entry's header now, for a value sealed under its key; nothing for one under its PIN. Throws when either is overtaken. */
+/** The entry's header now, for a value sealed under its key; nothing for one under its PIN. Throws when either is overtaken, and when the key was forgotten. */
 export async function stillOpenedBy(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<EntryHeader | undefined> {
   const standing = await standingOf(storage, accountId, entityId, by);
   if (standing === undefined) {
@@ -136,10 +136,11 @@ export async function stillOpenedBy(storage: StorageManager, accountId: string, 
   return standing.header;
 }
 
-/** Nothing when the entry is not protected any more in the way `by` opened it. */
+/** Nothing when the entry is not protected any more in the way `by` opened it. Throws for a key that was forgotten. */
 async function standingOf(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<{ readonly header?: EntryHeader } | undefined> {
   if (typeof by === 'object') {
     const header = await headerIfCurrent(storage, accountId, entityId, by);
+    by.mustBeHeld(); // after the reading, so a lock during it counts
     return header === undefined ? undefined : { header };
   }
   return (await enrolledHeader(storage, accountId, entityId)) === undefined ? {} : undefined;
