@@ -30,10 +30,10 @@ export const EVERY_TYPE_ROWS: readonly string[] = [
   String.raw`[1,"asc\"ii",{"1":["1h30m"]},[[[1,2],"x"]],{"street":"y","No":null,"tags":null},[{"a":[1,2]}],{"2027-01-01T00:00:00.000Z":-0.5},9007199254740993,"0xff00",true,1.10,0.1,0.1,-2147483648,"2027-01-01T12:13:14.567Z","123e4567-e89b-12d3-a456-426614174000","ключ \"q\"",123456789012345678901234567890,"50554d6e-29bb-11e5-b345-feff819cdc9f","127.0.0.1","2027-01-01","08:12:54.123456789",-32768,-128,"1y2mo3d4h5m6s7ms8us9ns",["a","b"],{"\"":2,"k":1},[1,2,3],{"street":"x","No":7,"tags":["t"]},[1,null,[1,2]]]`,
   String.raw`[8,null,null,null,null,null,null,null,null,null,-1.5E-2147483000,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]`,
   String.raw`[2,"",null,null,null,null,null,-9223372036854775808,null,false,-1.5E-400,"NaN","-Infinity",0,"1969-12-31T23:59:59.999Z",null,"",-129,null,"2001:db8::1","-005000-01-01","00:00:00.000000000",0,0,"-2d",null,null,null,{"street":"","No":null,"tags":null},[null,null,null]]`,
-  String.raw`[4,null,null,null,null,null,null,null,null,null,-12300,1.7976931348623157e+308,1.1754944e-38,null,null,null,null,128,null,"::",2147483647,null,null,null,"89h4m48s",null,null,null,null,null]`,
+  String.raw`[4,null,null,null,null,null,null,null,null,null,-12300,1.7976931348623157e+308,1.1754944e-38,null,null,null,null,128,null,"::",4294967295,null,null,null,"89h4m48s",null,null,null,null,null]`,
   String.raw`[7,null,null,null,null,null,null,"",null,"","",null,null,"","","",null,"",null,"",null,null,null,null,null,null,null,null,null,null]`,
   String.raw`[6,null,null,null,null,null,null,null,null,null,0E-10,null,123456.79,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]`,
-  String.raw`[3,null,null,null,null,null,null,null,null,null,1E+5000,-0.0,3.4028235e+38,null,9000000000000000000,null,null,-340282366920938463463374607431768211456,null,"1.2.3.4",-2147483647,null,null,null,"0s",null,null,null,null,null]`,
+  String.raw`[3,null,null,null,null,null,null,null,null,null,1E+5000,-0.0,3.4028235e+38,null,9000000000000000000,null,null,-340282366920938463463374607431768211456,null,"1.2.3.4",1,null,null,null,"0s",null,null,null,null,null]`,
 ];
 
 /** Vectors of 5.0, which version 4 of the protocol describes by the class names of the server. */

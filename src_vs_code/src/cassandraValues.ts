@@ -108,7 +108,7 @@ function timestamp(value: Buffer): string {
 
 function date(value: Buffer): string {
   const days = value.readUInt32BE() - 2 ** 31;
-  return iso(days * DAY_MS, (text) => text.split('T')[0], String(days));
+  return iso(days * DAY_MS, (text) => text.split('T')[0], String(value.readUInt32BE())); // CQL counts such a day from 2^31, without a sign
 }
 
 const two = (count: bigint): string => count.toString().padStart(2, '0');

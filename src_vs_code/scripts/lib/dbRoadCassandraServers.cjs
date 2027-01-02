@@ -19,8 +19,8 @@ const TLS = ['client_encryption_options:', '  enabled: true', '  optional: false
 const MANY = 1001;
 const ONE_COPY = "with replication = {'class': 'SimpleStrategy', 'replication_factor': 1}";
 const SETUP = [
-  `create keyspace rig ${ONE_COPY};`, `create keyspace other ${ONE_COPY};`, 'create table rig.c (id int primary key, big bigint, long varint);', 'create table rig.written (word text primary key);',
-  'create table rig.many (part int, n int, primary key (part, n));', 'insert into rig.c (id, big, long) values (1, 9007199254740993, 123456789012345678901234567890);',
+  `create keyspace rig ${ONE_COPY};`, `create keyspace other ${ONE_COPY};`, 'create table rig.c (id int primary key, big bigint, long varint);', 'create table rig.written (word text primary key);', 'create table rig.days (day date primary key);',
+  'create table rig.many (part int, n int, primary key (part, n));', 'create table rig.pairs (part int, a int, b int, primary key (part, a, b));', 'insert into rig.pairs (part, a, b) values (1, 1, 1);', 'insert into rig.c (id, big, long) values (1, 9007199254740993, 123456789012345678901234567890);',
 ].join('\n');
 
 /** The first user signs in, which also says that the server is ready; then the tables, the rows and `road`, whose password goes in by standard input. */
@@ -30,7 +30,7 @@ const START = [
   'ask() { SSL_VALIDATE=false cqlsh $RIG_ASK -u cassandra -p cassandra "$@"; }',
   'if [ ! -e started ]; then', '  printf "\\n%s\\n" "$RIG_CONFIG" >> /etc/cassandra/cassandra.yaml',
   '  (until ask -e "select key from system.local" > /dev/null 2>&1; do sleep 1; done',
-  `   { printf "%s\\n" "$RIG_SETUP"; for n in $(seq ${MANY}); do echo "insert into rig.many (part, n) values (1, $n);"; done`,
+  `   { printf "%s\\n" "$RIG_SETUP"; for n in $(seq ${MANY}); do echo "insert into rig.many (part, n) values (1, $n); insert into rig.pairs (part, a, b) values (1, 0, $n);"; done`,
   '     printf "create role road with password = \'%s\' and superuser = true and login = true;\\n" "$(printf "%s" "$RIG_WORD" | sed "s/\'/\'\'/g")"; } | ask && touch /rig/ready) &', 'fi',
   'touch started', 'unset RIG_WORD', 'exec docker-entrypoint.sh cassandra -f',
 ].join('\n');

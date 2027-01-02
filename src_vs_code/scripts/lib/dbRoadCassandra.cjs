@@ -18,6 +18,8 @@ const FIND = 'SELECT big, long FROM c WHERE id = 1';
 /** A bigint and a varint that a JavaScript number cannot hold. */
 const DIGITS = '[[9007199254740993,123456789012345678901234567890]]';
 const PAGE = 1000;
+/** The last day a `date` can hold, as CQL writes it. */
+const FAR_DAY = 4294967295;
 /** The client's own sentence. */
 const NO_LOGIN = 'The login failed (Authentication error). The statement was not sent.';
 
@@ -93,6 +95,9 @@ async function answers(kit) {
     const wrote = await ask(kit, server, name, { query: `INSERT INTO written (word) VALUES ('${word}')` });
     const read = await ask(kit, server, name, { query: `SELECT word FROM written WHERE word = '${word}'` });
     need(answered(wrote) && answered(read) && read.body.stdout.includes(`"data":[["${word}"]]`), `${server}: a value was not written and read: ${told(wrote)} ${told(read)}`);
+    await ask(kit, server, name, { query: `INSERT INTO days (day) VALUES (${FAR_DAY})` });
+    const day = await ask(kit, server, name, { query: `SELECT day FROM days WHERE day = ${FAR_DAY}` });
+    need(answered(day) && day.body.stdout.includes(`"data":[[${FAR_DAY}]]`), `${server}: a day without a date is not read as it is written: ${told(day)}`);
     return `${server} ${result.ms} ms`;
   });
   return `answered with ${DIGITS}: ${facts.join(', ')}; a value was written and read on both`;
@@ -158,6 +163,12 @@ async function moreRows(kit) {
     need(answered(first) && first.body.stdout.endsWith(`"rows":${PAGE}}\n`) && first.body.stderr.startsWith('There can be more rows than these.'), `${server}: a full page was not told as one: ${told(first)}`);
     const rest = await ask(kit, server, name, { query: `SELECT n FROM many WHERE part = 1 AND n > ${PAGE}` });
     need(answered(rest) && rest.body.stdout.endsWith(`"data":[[${MANY}]],"rows":1}\n`) && rest.body.stderr === '', `${server}: the rest was not read, or has the word too: ${told(rest)}`);
+    const pairs = [];
+    for (const after of ['', ` AND a = 0 AND b > ${PAGE}`, ' AND a > 0']) {
+      pairs.push(await ask(kit, server, name, { query: `SELECT a, b FROM pairs WHERE part = 1${after}` }));
+    }
+    const ends = [`[0,${PAGE}]],"rows":${PAGE}}\n`, `"data":[[0,${MANY}]],"rows":1}\n`, '"data":[[1,1]],"rows":1}\n'];
+    need(pairs.every((one, at) => answered(one) && one.body.stdout.endsWith(ends[at])), `${server}: two clustering columns were not read to the end: ${pairs.map(told).join(' ')}`);
   });
   return `${SERVERS.join(' and ')}: ${PAGE} of ${MANY} rows with the word that there can be more, then the last one without it`;
 }
