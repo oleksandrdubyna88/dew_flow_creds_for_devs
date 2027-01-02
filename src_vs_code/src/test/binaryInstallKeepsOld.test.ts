@@ -31,3 +31,19 @@ test('T52 an update whose final rename fails keeps the old binary: the old file 
   assert.deepEqual(h.recorded, [], 'no new version was recorded');
   assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)], 'the staged file is gone');
 });
+
+test('a checksum that is missing or cannot be read refuses the install and keeps the old program (#611)', async () => {
+  const dir = ownedDir(scope, 'installNoSum');
+  const world = installerWorld(CREDS_CLI, RID, {});
+  const h = host(dir);
+  const target = oldInstall(world.subject, h);
+  const install = (sum: () => Response): Promise<unknown> => withDownload(() => world.subject.performInstall(h, CREDS_CLI, RID, VERSION), sum);
+
+  const unread = [(): Response => new Response('Not Found', { status: 404 }), (): Response => new Response('busy', { status: 503 }), (): Response => new Response('<html>Sign in to this network</html>'), (): Response => { throw new Error('connection reset'); },
+    (): Response => new Response(new ReadableStream({ start: (c): void => c.error(new Error('terminated')) }))];
+  for (const sum of unread) {
+    await assert.rejects(install(sum), /checksum of this release could not be read \(.+\), so the download was not checked and nothing was installed/);
+  }
+  assert.equal(fs.readFileSync(target, 'utf8'), 'OLD');
+  assert.deepEqual(h.recorded, [], 'no new version was recorded');
+});
