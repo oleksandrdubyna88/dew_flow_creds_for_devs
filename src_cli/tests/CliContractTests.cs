@@ -32,6 +32,18 @@ public sealed class CliContractTests
         }
     }
 
+    [Theory]
+    [InlineData("ssh", "exec")]
+    [InlineData("terminal", "terminal")]
+    [InlineData("run", "run")]
+    [InlineData("script", "run")]
+    [InlineData("db", "query")]
+    [InlineData("env", "exportEnv")]
+    [InlineData("vpn-up", "up")]
+    [InlineData("vpn-down", "down")]
+    public void Each_spoken_verb_has_the_alias_route_of_the_action_the_window_knows(string spoken, string action) =>
+        BrokerContract.Current.AliasRoute(CommandLine.WireVerb(spoken)).Should().Be("/v1/alias/" + action);
+
     [Fact]
     public void Every_exit_code_this_binary_names_exists_in_the_contract()
     {

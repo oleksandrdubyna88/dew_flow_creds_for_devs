@@ -23,6 +23,7 @@ public sealed record BrokerContract(
     [property: JsonPropertyName("limits")] Dictionary<string, int> Limits,
     [property: JsonPropertyName("routes")] Dictionary<string, string> Routes,
     [property: JsonPropertyName("reads")] Dictionary<string, ReadEndpoint>? Reads,
+    [property: JsonPropertyName("aliasPrefix")] string? AliasPrefix,
     [property: JsonPropertyName("mcpUsePrefix")] string? McpUsePrefix,
     [property: JsonPropertyName("mcpActions")] string[]? McpActions,
     [property: JsonPropertyName("mcpFolderPrefix")] string? McpFolderPrefix,
@@ -82,6 +83,18 @@ public sealed record BrokerContract(
 
     /// <summary>The route a verb posts to, or <c>null</c> when this build has no such verb.</summary>
     public string? RouteFor(string verb) => Routes.TryGetValue(verb, out var route) ? route : null;
+
+    /// <summary>
+    /// Where a verb is posted when the call names its entry instead of carrying a token.
+    /// </summary>
+    /// <remarks>
+    /// The window knows ACTIONS there, not the words a person types: <c>db</c> is <c>query</c>, <c>vpn-up</c> is <c>up</c>. The
+    /// action is the last part of the verb's own route, so the two doors cannot come to call one thing by two names.
+    /// </remarks>
+    public string? AliasRoute(string verb) =>
+        RouteFor(verb) is { } route
+            ? (AliasPrefix is { Length: > 0 } prefix ? prefix : "/v1/alias/") + route[(route.LastIndexOf('/') + 1)..]
+            : null;
 
     /// <summary>
     /// A read route by name — the GET endpoints that perform nothing and carry no token.
