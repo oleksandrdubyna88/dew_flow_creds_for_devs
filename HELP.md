@@ -606,7 +606,7 @@ Connection strings with passwords often end up in files and chats. Here the stri
 
 Right-click a folder, choose **Add Entity**, type a **Name** and choose the type **Database**.
 
-- Choose the **Database type**: postgres, mysql, mssql, mongodb, redis, clickhouse, elasticsearch or cassandra.
+- Choose the **Type**: postgres, mysql, mssql, mongodb, redis, clickhouse, elasticsearch or cassandra.
 - Paste a **Connection string**, or fill in **Host**, **Port**, **Database**, **User** and **Password**. Each side fills in the other.
 - For Cassandra the field **Database** is called **Keyspace**.
 - For ClickHouse, Elasticsearch and Cassandra tick **Require TLS** if the server uses TLS (HTTPS). Then an agent's query never sends the password without TLS.
@@ -2470,6 +2470,65 @@ If you edit a Redis, ClickHouse, Elasticsearch or Cassandra entry in a version o
 - **… cannot be used through a Remote Bridge, because Cassandra keeps password hashes or the statements of others there.**
   - Why: Cassandra keeps password hashes or the statements of others there. The name may not stand in the statement at all, not even in a text or a comment, and not in the field **Keyspace** of the entry.
   - What to do: Use another keyspace, and leave the name out of the statement. To see the users of Cassandra, sign in to it yourself.
+
+## Let an agent read cloud storage
+
+### What it is
+
+Lets an agent list and read what is in Amazon S3, without seeing the key. It can only read: it cannot change or delete anything.
+
+### Why
+
+Logs, reports and exports are often kept in cloud storage. The agent names a file, VS Code signs the request with your key, and only the answer goes back.
+
+### How to set it up
+
+Right-click a folder, choose **Add Entity**, type a **Name** and choose the type **Database**. Under **Database or cloud storage**, open **Type** and choose one of the group **Cloud storage**:
+
+- **Amazon S3**: fill in **Region**, **Access key ID**, **Secret access key** and **Bucket**. Under **More** there is a place for a session token, and for the account that must own the bucket. The key needs the right `s3:GetObject` for the files and `s3:ListBucket` for the bucket. It needs `s3:ListAllMyBuckets` only to list all buckets.
+
+An agent can use only the bucket that you name. Type `*` only if it needs all that the key can open. The sentence below the fields says what the entry is for.
+
+Make a key that can only read, and only what the agent needs. Its rights are the real limit.
+
+Then go to **Agent access** and turn on **Usable by agents**. How often VS Code asks you is described in *Answer an agent's question*.
+
+### How to use it
+
+The agent calls `creds_query` with one command, on this computer or on a server through a *Use your vault on a remote host*. The question shows the command, where the request goes and with which account, and what the agent gets.
+
+Through a bridge the agent is not told what the entry is for, so give it the name.
+
+- `LIST my-bucket/reports/` shows one folder: the folders in it, and the files with size and time. `LIST` alone shows all buckets, if the entry is for all.
+- `HEAD my-bucket/reports/june.csv` shows the size, the type and the time.
+- `GET my-bucket/reports/june.csv` gives the text, at most 200 KiB at a time. The answer says how to read on, such as `bytes=204800-`.
+
+Put a name with a space in double quotes. If a list is not complete, the answer gives `after=…`, and the agent repeats the command with it.
+
+The request goes from this computer straight to the provider, over HTTPS, also when the agent is on a server.
+
+### What can go wrong
+
+- The agent gets the content of a file, with every secret that stands in it. Only the secrets of this entry itself are masked, not others in the file. Do not rely on it: in another spelling they are not found.
+- Only text in UTF-8 is given. For other files the agent is told the type and the size.
+- No proxy is used. A network that lets HTTPS out only through a proxy, or one that reads the traffic with its own certificate, does not work.
+- Only Amazon S3 itself is used, not other services that are compatible with S3.
+- If you edit such an entry in an older version of the extension, it is saved as PostgreSQL. Choose the type and fill in the fields again.
+
+### Messages
+
+- **This entry is only for the … "…". / This entry is only for one …, and the command is not about that one.**
+  - Why: The agent named another bucket than the one in the entry. Or it asked for the list of all.
+  - What to do: Open the entry, look up the name and tell it to the agent: through a bridge the message does not give it. To allow another one, make an entry for it, or change the name in the entry.
+- **… did not allow it.**
+  - Why: The key of the entry is wrong, has ended, or lacks the right to do this. A rule or a firewall of the storage can also refuse this computer.
+  - What to do: Check the key and its rights on the page of the provider. For Amazon S3, check the region, the session token and the account of the bucket owner too.
+- **No secure connection to the cloud storage could be made.**
+  - Why: This computer cannot reach the provider straight over HTTPS. CredsForDevs uses no proxy for it.
+  - What to do: Check the network. In a network that allows only a proxy, a cloud storage cannot be used.
+- **The certificate shown for the cloud storage is not a valid one of a public authority, so nothing was sent: …**
+  - Why: The certificate could not be verified. Often a company proxy or a security program reads the traffic and shows its own one.
+  - What to do: Ask the administrator of the network to leave the address of the storage out of it. A company certificate installed on this computer does not help, and neither does the setting for self-signed certificates.
 
 ## See what agents did
 
