@@ -165,7 +165,7 @@ export const FORM_SECTIONS: readonly FormSection[] = [
 
   // --- the four the kind selects, never beside each other or the three above: colours reused ---
   { id: 'vpnSection', legend: 'VPN', group: 'main', color: 'depColor9', kinds: ['vpn'] },
-  { id: 'dbSection', legend: 'Database', group: 'main', color: 'depColor10', kinds: ['db'] },
+  { id: 'dbSection', legend: 'Database or cloud storage', group: 'main', color: 'depColor10', kinds: ['db'] },
   {
     id: 'terminalSection',
     legend: 'Terminal command',

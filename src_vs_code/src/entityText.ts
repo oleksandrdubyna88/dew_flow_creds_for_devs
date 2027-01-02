@@ -6,6 +6,8 @@
  * `sshCommand.ts` for the same reason.</p>
  */
 
+import { type CloudEngine, CLOUD_NAMES, cloudEngineOf } from './cloudStore';
+import { cloudParts, partLabelsOf } from './cloudView';
 import { dbEngineOf } from './dbEngine';
 import { defaultDbPort, parseDbConnectionString } from './dbConnString';
 import { sshLineFor } from './sshCommand';
@@ -13,6 +15,14 @@ import { CopiedLine, commandBlockOf } from './entityCommandRows';
 import { resolveScriptEnv } from './scriptRender';
 import { EntityMetadata } from './types';
 import { EntityFields } from './entityFields';
+
+/** An entry of a cloud storage, line by line. */
+function cloudLines(engine: CloudEngine, stored: string | undefined, details: EntityMetadata): string[] {
+  const parts = stored === undefined ? {} : cloudParts(engine, stored, details.cloudScope);
+  const labels = partLabelsOf(details);
+  const shown = (['host', 'database', 'user'] as const).flatMap((part) => (parts[part] ? [`${labels[part]}: ${parts[part]}`] : []));
+  return [`Type: ${CLOUD_NAMES[engine]}`, ...(stored ? [`Connection string: ${stored}`] : []), ...shown];
+}
 
 // eslint-disable-next-line complexity, max-lines-per-function
 export function formatEntityBlock(
@@ -24,6 +34,7 @@ export function formatEntityBlock(
   sshCopy?: CopiedLine,
 ): string {
   const lines = [`Name: ${details.name}`];
+  const cloud = details.isDb ? cloudEngineOf(details) : undefined;
   if (fields?.login !== undefined) {
     lines.push(`Login: ${fields.login}`);
   }
@@ -57,6 +68,8 @@ export function formatEntityBlock(
         }
       }
     }
+  } else if (cloud !== undefined) {
+    lines.push(...cloudLines(cloud, dbConnection, details));
   } else if (details.isDb) {
     const engine = dbEngineOf(details);
     lines.push(`DB type: ${engine ?? 'unknown'}`);

@@ -1,3 +1,4 @@
+import { cloudSaveRefusal, cloudSaved } from './cloudForm';
 import { engineFields } from './dbEngine';
 import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavingNow, switchNoticeFor } from './paymentSaveGate';
 import { firstControlCharacter } from './controlCharacters';
@@ -264,6 +265,7 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
     () => keyPathAccepted(data),
     () => forwardsAccepted(data, options),
     () => claudeTmuxAccepted(data, options),
+    () => cloudAccepted(data, options),
     () => envBindingsAccepted(data, options),
     () => paymentGates(data, options),
     () => confirmInvalidSave(data, options),
@@ -294,12 +296,11 @@ function beforeSaveAgreed(data: Record<string, unknown>, options: EntityFormOpti
  */
 function envBindingsAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
   const stored = options.initial?.envBindings;
-  const refusal = postedBindings(data.envBindings).map(([field, name]) => bindingRefusal(field, name, stored)).find((one) => one !== undefined);
-  if (refusal !== undefined) {
-    refuse(refusal);
-  }
-  return refusal === undefined;
+  return accepted(postedBindings(data.envBindings).map(([field, name]) => bindingRefusal(field, name, stored)).find((one) => one !== undefined));
 }
+
+/** Says the refusal of a gate to the person, when there is one. */
+const accepted = (refusal: string | undefined): boolean => refusal === undefined || (refuse(refusal), false);
 
 /** The sentence for one posted name this build refuses and the entry did not already store — or `undefined`. */
 function bindingRefusal(field: BindableField, name: string, stored: Record<string, string> | undefined): string | undefined {
@@ -307,14 +308,12 @@ function bindingRefusal(field: BindableField, name: string, stored: Record<strin
   return why === undefined ? undefined : `The variable name for "${field}" cannot be saved. ${why.replace(/ Nothing was written\.?$/, '')} Nothing has been saved.`;
 }
 
+/** A cloud storage with a part missing or wrong is refused, with the sentence an agent's call would end with. */
+const cloudAccepted = (data: Record<string, unknown>, options: EntityFormOptions): boolean =>
+  accepted((options.lockedKind ?? str(data, 'entityType')) === 'db' ? cloudSaveRefusal(str(data, 'dbType'), data.cloud) : undefined);
+
 /** *Keep in tmux and start Claude Code* with a name, a folder or a server that cannot run is refused before it is saved (#593). */
-function claudeTmuxAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
-  const refusal = claudeTmuxRefusal(data, options);
-  if (refusal !== undefined) {
-    refuse(refusal);
-  }
-  return refusal === undefined;
-}
+const claudeTmuxAccepted = (data: Record<string, unknown>, options: EntityFormOptions): boolean => accepted(claudeTmuxRefusal(data, options));
 
 /**
  * A forward that cannot be read would be gone after the save, and the person would learn it from a port that does not answer (#611).
@@ -322,10 +321,7 @@ function claudeTmuxAccepted(data: Record<string, unknown>, options: EntityFormOp
  */
 function forwardsAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
   const row = (options.lockedKind ?? str(data, 'entityType')) === 'ssh' ? unreadableForward(data) : 0;
-  if (row > 0) {
-    refuse(`Port forward ${row} cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.`);
-  }
-  return row === 0;
+  return accepted(row > 0 ? `Port forward ${row} cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.` : undefined);
 }
 
 /** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */
@@ -610,7 +606,8 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const clearVpnConfig = isVpn && bool(data, 'clearVpnConfig');
   const vpnFileName = str(data, 'vpnConfigFileName').trim();
   const dbType = str(data, 'dbType');
-  const dbConnection = str(data, 'dbConnection');
+  const cloud = isDb ? cloudSaved(dbType, data.cloud) : undefined;
+  const dbConnection = cloud === undefined ? str(data, 'dbConnection') : cloud.ok ? cloud.connection : '';
   const commandArgs = ownCommand ? normalizeArgs(readArgRows(data)) : undefined;
   const jumpEntity = str(data, 'jumpHostEntityId');
   // Not scrubbed by kind, unlike every field around it: anything can depend on anything, so
@@ -697,6 +694,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
         isVpn && !clearVpnConfig && vpnFileName.length > 0 ? vpnFileName : undefined,
       isDb: isDb || undefined,
       ...engineFields(isDb ? dbType : ''),
+      cloudScope: cloud?.ok === true ? cloud.cloudScope : undefined,
       isPayment: isPayment || undefined,
       // Defaulted rather than left absent, for `configFormat`'s reason: a payment whose form is
       // unknown cannot be rendered, validated, or cleared on a switch, and every one of those would

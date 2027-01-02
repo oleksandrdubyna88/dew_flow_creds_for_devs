@@ -47,7 +47,7 @@ test('no region, account or address builds another host', () => {
 test('an entry without a name is refused and never widened, and a signature for one container is for that one alone', () => {
   const key = `AccountName=demo;AccountKey=${KEY}`;
   const nameless = [azure(key, undefined), azure(key, ' '), readCloudStore('s3', writeS3({ ...S3, scope: '' }), undefined)];
-  assert.deepEqual(nameless.map(refused), [true, true, true]);
+  assert.deepEqual(nameless.map((read) => !read.ok && /names no (container|bucket)\. .*\* for all/.test(read.sentence)), [true, true, true]);
   assert.deepEqual([azure(key, '*'), azure(key, 'files')].map(refused), [false, false]);
   const address = `https://demo.blob.core.windows.net/files?${SIG.replace('ss=b&srt=co', 'sr=c')}`;
   assert.ok(azure(address, 'files').ok);
