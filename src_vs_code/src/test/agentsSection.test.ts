@@ -264,7 +264,7 @@ test('no fact about a row hides a menu item whose rule does not name that fact, 
   for (const value of folderValues()) {
     assert.deepEqual(on(value), expected(value), value);
   }
-  assert.deepEqual(on('trashFolder'), [], 'the Trash itself');
+  assert.deepEqual(['trashFolder', ...entityValues(), ...versionValues()].filter((value) => on(value).length > 0), [], 'the Trash itself, an entry and a kept version have none of them');
   for (const access of ['none', 'enrolled', 'dev', 'admin', 'officer'] as const) {
     assert.deepEqual(on(accountContextValue(access)), ['addEntity', 'addFolder'], access);
   }
