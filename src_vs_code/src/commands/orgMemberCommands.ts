@@ -38,7 +38,7 @@ export function registerOrgMemberCommands(host: OrgMemberCommandsHost): void {
 const ROLE_WORDS: Readonly<Record<MemberRole, string>> = {
   admin: 'Sees the roster and sets roles',
   member: "Today's behaviour — export, share with anyone in the domain",
-  dev: 'No export, backup or clone; shares inside projects only',
+  dev: 'No export, backup or clone; shares inside projects only, or not at all',
 };
 
 const SHARE_WORDS: Readonly<Record<ShareDefault, string>> = {

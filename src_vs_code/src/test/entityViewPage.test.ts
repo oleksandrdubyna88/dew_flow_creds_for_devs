@@ -72,13 +72,13 @@ test('the_viewer_copies_the_line_or_the_template_and_the_reason', async () => {
   assert.equal(await copyValueFor(refused, 'commandRefusal'), NAME_REFUSAL);
 });
 
-test('every line around the code follows the chosen language, the last one too (#611)', () => {
+test('the answer to a language change carries the last line under the code, and the page writes it (#611)', () => {
   const config = options({ details: { id: 'c1', name: 'app', isConfig: true } as EntityMetadata });
   const depth = (language: string): unknown => snippetAnswer(config, `${language}|`).depth;
   assert.match(String(depth('csharp')), /configuration system/);
   assert.match(String(depth('python')), /hands you the parsed document/);
   const page = renderEntityViewHtml(config);
   for (const id of ['snippetWhere', 'snippetDoes', 'snippetDepth']) {
-    assert.ok(page.includes(`id="${id}"`) && page.includes(`${id}: msg.`), `${id} is on the page and is written again`);
+    assert.ok(page.includes(`id="${id}"`) && page.includes(`${id}: msg.${id.slice(7).toLowerCase()}`), `${id} is on the page and is written from its own field`);
   }
 });

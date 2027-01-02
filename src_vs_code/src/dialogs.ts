@@ -81,7 +81,7 @@ export async function pickFolderType(
     ...kindItems().map((item) => ({ ...item, value: item.value as FolderType })),
     {
       label: '$(project) Project',
-      description: `creates ${DEFAULT_FOLDERS.length} folders inside (${DEFAULT_FOLDERS.map((folder) => folder.name).join(', ')})`,
+      description: current === undefined ? `creates ${DEFAULT_FOLDERS.length} folders inside (${DEFAULT_FOLDERS.map((folder) => folder.name).join(', ')})` : 'changes the type only, makes no folders',
       value: 'project' as FolderType,
     },
     { label: '$(folder) Any type', description: 'no restriction', value: 'any' as FolderType },

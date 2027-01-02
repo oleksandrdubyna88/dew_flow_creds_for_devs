@@ -3701,7 +3701,7 @@ Roles exist only on a server whose operator named recovery officers: see *Recove
 
 ### How to use it
 
-**To see your own role**, right-click your account -> **My Role and Policy…**. It shows your role, what is allowed, your projects and the offline time. The page says that the limits on sharing and moving are not applied yet. In fact they are applied.
+**To see your own role**, right-click your account -> **My Role and Policy…**. It shows your role, what is allowed, your projects and the offline time.
 
 **An administrator** opens **Team** and right-clicks a person:
 
