@@ -185,9 +185,9 @@ const SCENES = {
   },
   'corporate-roles-set-role': async (s, name) => {
     await s.run('helpShots.pick', `Role for ${BORIS}`, [
-      { label: 'admin', detail: 'Sees the roster, sets roles and the offline lease' },
+      { label: 'admin', detail: 'Sees the roster and sets roles' },
       { label: 'member', description: '(current)', detail: "Today's behaviour — export, share with anyone in the domain" },
-      { label: 'dev', detail: 'No export, backup or clone; shares inside projects only (applied by a later version)' },
+      { label: 'dev', detail: 'No export, backup or clone; shares inside projects only, or not at all' },
     ]);
     return list(s, name);
   },

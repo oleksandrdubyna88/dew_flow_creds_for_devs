@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — texts that were not true (#611)
+
+- **My Role and Policy…** and the list of **Set Role…** no longer say that sharing and moving are "not yet applied". They are.
+- The list of folder types names all nine folders of a **Project**.
+- The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
+- **Delete remote too** says that a computer which still has the account writes its copy there again.
+- **Read this from code**: the last line under the code changes with the language.
+- The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
+- The text field of a port forward has its full width again.
+
 ### Fixed — two things that went wrong without a word (#611)
 
 - **A port forward that cannot be read** is named when you save, and the form stays open. Until now the row was gone after the save.
