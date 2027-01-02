@@ -3,7 +3,7 @@
    was. The ceilings are a boundary for NEW code here; a handler meets them when it is next touched. */
 import { CorpPolicyState } from '../corpPolicy';
 import { refuseExit } from '../corpExits';
-import { BackupScheduler } from '../backupScheduler';
+import { BackupScheduler, snapshotSaid } from '../backupScheduler';
 import { GoogleAuthProvider } from '../googleAuthProvider';
 import { SyncReadiness } from '../syncReadiness';
 import { SharingManager } from '../sharingManager';
@@ -278,8 +278,8 @@ ${detail}
   });
 
   register('credSshManager.backupNow', async () => {
-    await backups.runDue(true);
-    void vscode.window.showInformationMessage('Vault snapshot taken.');
+    const { done, text } = snapshotSaid(await backups.takeNow());
+    void (done ? vscode.window.showInformationMessage(text) : vscode.window.showWarningMessage(text));
   });
 
   register('credSshManager.setAccountNasPath', async (target) => {

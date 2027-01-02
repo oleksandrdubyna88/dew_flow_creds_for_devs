@@ -312,3 +312,15 @@ test('T20 a binding the person switched off (the field absent from the post) is 
   assert.deepEqual(dialogs, []);
   assert.deepEqual(panel.toValues(off, oldEntryOptions()).details.envBindings, { dbConnection: 'DATABASE_URL' });
 });
+
+test('a port forward that cannot be read refuses the save and is named; it used to be gone without a word (#611)', async () => {
+  const { panel, dialogs } = gatedPanel();
+  const agreed = (rows: unknown[], kind: EntityKind = 'ssh'): Promise<boolean> =>
+    panel.agreed(posted(kind, { host: 'web.example', portForwards: rows }), { ...formOptions(), lockedKind: kind });
+  const good = { kind: 'local', rule: '5432:db.example.com:5432' };
+
+  assert.equal(await agreed([good, { kind: 'remote', rule: '5432:db' }]), false);
+  assert.match(dialogs[0].text, /The port forward "5432:db" cannot be read\. Write it as port:host:hostport/);
+  assert.equal(await agreed([good, { kind: 'local', rule: ' ' }]), true, 'a row nobody filled in is left out');
+  assert.equal(await agreed([{ kind: 'local', rule: '5432:db' }], 'credential'), true, 'an entry of another type stores no forward');
+});

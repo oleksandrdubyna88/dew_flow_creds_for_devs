@@ -193,3 +193,41 @@ test('an account with its OWN schedule keeps it when the global one is off', asy
 
   assert.equal(w.written.length, 1, 'its own schedule still runs');
 });
+
+test('Snapshot Vault Now says for which accounts a file was written, and why not for the others (#611)', async () => {
+  const w = world({ backupLocation: '/mnt/snap', backupIntervalHours: 0 });
+  const said = async (vaults: Record<string, string | undefined>, accounts = [A, B]): Promise<{ done: boolean; text: string }> => {
+    const scheduler = w.make(accounts, vaults);
+    await settle();
+    try {
+      return w.mod.snapshotSaid(await scheduler.takeNow());
+    } finally {
+      scheduler.dispose();
+    }
+  };
+
+  assert.deepEqual(await said({ a1: 'ONE', a2: 'TWO' }), { done: true, text: 'Vault snapshot taken.' });
+  assert.deepEqual(w.written.map((one) => one.content), ['ONE', 'TWO']);
+  assert.deepEqual(await said({ a1: 'ONE', a2: '' }), {
+    done: false,
+    text: 'Vault snapshot taken for me@corp.com. Not for work@corp.com: nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.',
+  });
+  assert.match((await said({})).text, /^No snapshot was taken\. me@corp\.com: nothing .* work@corp\.com: nothing /);
+  assert.equal((await said({}, [])).text, 'No snapshot was taken. No account is signed in.');
+  assert.equal(w.warnings.length, 0, 'the answer of the command is the one message');
+});
+
+test('a write that fails, a missing folder and a pass still running are all told to the person who asked (#611)', async () => {
+  const broken = world({ backupLocation: '/mnt/snap', backupIntervalHours: 0 });
+  const scheduler = broken.make([A, B], { a1: 'ONE', get a2(): string { throw new Error('folder unreachable'); } });
+  await settle();
+  const [first, second] = await Promise.all([scheduler.takeNow(), scheduler.takeNow()]);
+  scheduler.dispose();
+  assert.deepEqual(first, { written: ['me@corp.com'], notFor: ['work@corp.com: folder unreachable.'] });
+  assert.match(broken.mod.snapshotSaid(second).text, /^No snapshot was taken\. Another snapshot is still being written/);
+
+  const nowhere = world({ backupIntervalHours: 0 });
+  const idle = nowhere.make([A], { a1: 'ONE' });
+  assert.match(nowhere.mod.snapshotSaid(await idle.takeNow()).text, /^No snapshot was taken\. me@corp\.com: no snapshot folder is set/);
+  idle.dispose();
+});

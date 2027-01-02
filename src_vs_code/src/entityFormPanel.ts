@@ -3,7 +3,7 @@ import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavin
 import { firstControlCharacter } from './controlCharacters';
 import { FormMessage } from './formMessage';
 import { hasMixedField } from './mixedFieldGuard';
-import { readDependsOnRows, readForwardRows } from './formRowReaders';
+import { readDependsOnRows, readForwardRows, unreadableForward } from './formRowReaders';
 import { addressBlockFor, addressSplitAnswer, cardTypedAnswer } from './cardFormFields';
 import { exampleAnswer } from './weaveExample';
 import { passwordPairRefusal, unwovenWarning, wovenSave } from './wovenPasswordSave';
@@ -262,6 +262,7 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
   const gates: readonly (() => boolean | Promise<boolean>)[] = [
     () => passwordPairAccepted(data),
     () => keyPathAccepted(data),
+    () => forwardsAccepted(data, options),
     () => claudeTmuxAccepted(data, options),
     () => envBindingsAccepted(data, options),
     () => paymentGates(data, options),
@@ -313,6 +314,15 @@ function claudeTmuxAccepted(data: Record<string, unknown>, options: EntityFormOp
     refuse(refusal);
   }
   return refusal === undefined;
+}
+
+/** A forward that cannot be read would be gone after the save, and the person would learn it from a port that does not answer (#611). */
+function forwardsAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
+  const rule = (options.lockedKind ?? str(data, 'entityType')) === 'ssh' ? unreadableForward(data) : undefined;
+  if (rule !== undefined) {
+    refuse(`The port forward "${rule}" cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.`);
+  }
+  return rule === undefined;
 }
 
 /** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */

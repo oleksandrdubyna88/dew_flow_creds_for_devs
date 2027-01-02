@@ -1285,9 +1285,12 @@ To run one saved command on the server, see *Save and run terminal commands*.
 - **"…" has a double quote in its key path, jump host, known-hosts file or remote command, and a Windows ssh client would split it**
   - Why: A double quote cannot be given to `ssh` on Windows.
   - What to do: Remove the quotes from **Key path (alternative to key content)**. A path with spaces needs no quotes there.
-- **A port forward does not work, or its row is gone after I saved.**
-  - Why: The row could not be read and was left out without a message.
-  - What to do: Open **Edit**, press **+ Add forward** and write it as `port:host:hostport`, such as `5432:db.example.com:5432`. Save and open the form again: the row must be there.
+- **A port forward does not work.**
+  - Why: The port on your computer is in use, the row is switched off, or the entry was not connected with **Connect SSH**. Versions up to 1.37.0 also left out a row that they could not read, without a message.
+  - What to do: Open **Edit** and look at the row: it must be there, have its tick, and read `port:host:hostport`, such as `5432:db.example.com:5432`. Then run **Connect SSH** again and read what ssh prints.
+- **The port forward "…" cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.**
+  - Why: The row is not a port forward: a part is missing, or the port is not a number from 1 to 65535.
+  - What to do: Write `port:host:hostport`, such as `5432:db.example.com:5432`: the port on this side, and then the host and the port on the other side. To leave the row out, remove it.
 - **The server says "Permission denied (publickey)".**
   - Why: The server does not know this key for this user.
   - What to do: Check **User**. Then add **Public key (content)** of the key entry to `~/.ssh/authorized_keys` of that user on the server.
@@ -3415,7 +3418,7 @@ One folder for all accounts is `credSshManager.backupLocation`, and one schedule
 
 Nothing to do each day. While VS Code runs, the extension looks every 15 minutes whether a snapshot is due. If the vault did not change, it writes none.
 
-To take one now, open the **...** menu of the view -> **Snapshot Vault Now**. It always says **Vault snapshot taken.**, also when it wrote nothing. Look into the folder the first time. The file is called `vault_<account>_<provider>_<date>.enc`.
+To take one now, open the **...** menu of the view -> **Snapshot Vault Now**. It says **Vault snapshot taken.**, or for which account there is no snapshot, and why. The file is called `vault_<account>_<provider>_<date>.enc`.
 
 To get a vault back, see *Get a vault back from a snapshot*.
 
@@ -3436,9 +3439,12 @@ A company can forbid its developers to take snapshots: see *Roles and projects i
 - **nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.**
   - Why: A snapshot is a copy of the synced vault file, and there is no such file.
   - What to do: Set a sync location, run **Sync Now (NAS)**, and then **Snapshot Vault Now**.
-- **Vault snapshot taken.**
-  - Why: The message appears in every case. If the folder is empty, no backup location is set, the account has no sync location, or the vault could not be read.
-  - What to do: Set the folder with **Set Backup Location…**, sync once, run **Snapshot Vault Now** again, and look into the folder.
+- **No snapshot was taken. …**
+  - Why: No file was written. The message says the reason for each account.
+  - What to do: **No snapshot folder is set:** use **Set Backup Location…**. **Nothing has been synced yet:** set a sync location and run **Sync Now (NAS)** first. For any other reason, check that the folder can be reached and written to.
+- **Vault snapshot taken for …. Not for …: …**
+  - Why: One account got its file, and another one did not. The message says why.
+  - What to do: Do what it says for the account it names, and run **Snapshot Vault Now** again.
 - **That is inside the sync location.**
   - Why: You chose a snapshot folder inside the sync folder. One broken disk would take both.
   - What to do: Choose a folder on another disk. **Use it anyway** keeps your choice.
