@@ -4,12 +4,12 @@ import { StorageManager } from './storageManager';
 import type { ShareInboxDeps } from './shareInbox';
 import { recordOrigin, resolveOrigin } from './shareOrigin';
 import { InPlaceUpdate, updateInPlace } from './shareUpdateSeal';
-import { EntryWriter, writerFor, writerForNew } from './entryWriter';
+import { EntryWriter, whileAsDecided, writerFor, writerForNew } from './entryWriter';
 import { NOTHING_OPENED } from './editPrefill';
 import { isMarked, sealingForNew } from './sealingAtWrite';
 import { lockedSlotCount } from './entityPin';
 import { redactArrivedPayment } from './paymentRedaction';
-import { declinedMessage, forThisRecipient } from './shareRecipientPin';
+import { declinedMessage, forThisRecipient, ownPinForUpdate } from './shareRecipientPin';
 import { describeError } from './describeError';
 import { ArrivalPins, Landing, declinedLanding, folderNameOf, landingOf } from './arrivalPin';
 import { CreatePin, SettledPin, applyCreatePin } from './pinOnCreate';
@@ -89,7 +89,7 @@ export async function landShare(deps: ShareInboxDeps, share: OwnedShare, receive
   }
   const unreadablePayment = await writeArrival(deps, share, arrival);
   await changeIn<Record<string, string>>(deps.state, ORIGINS_KEY, (now = {}) => recordOrigin(now, share.item.fromEmail, payload.node.id, arrival.node.id));
-  await settleShare(deps, share, arrival.payload, arrival.node, unreadablePayment);
+  await settleShare(deps, share, arrival.node, unreadablePayment);
   return 'landed';
 }
 
@@ -133,31 +133,25 @@ const DISMISSED = 'dismissed';
 /**
  * *Update it*: the recipient's own PIN first when the sender had the entry protected — after the question,
  * not before it — then the update through the entry's door. `undefined` when the own PIN was declined (said
- * by `sealedForRecipient`), `dismissed` when the entry's door was.
+ * by `ownPinForUpdate`), `dismissed` when the entry's door was.
  */
 async function updatedInPlace(
   deps: ShareInboxDeps, share: OwnedShare, payload: SharePayload, landing: Landing, pins: ArrivalPins, previousId: string,
 ): Promise<Arrival | undefined | typeof DISMISSED> {
   // The chain is PLANNED, not written: a door declined below must leave no folder behind (finding 4).
   const chain = plannedChain(deps.storage, landing, pins);
-  const decision = await decideUpdate(deps, share, landing, pins, previousId, chain.parentId);
-  const arriving = await arrivingForUpdate(share, payload, decision);
-  if (arriving === undefined || decision === undefined) {
+  const decision = await decideUpdate(deps, share, payload, landing, pins, previousId, chain.parentId);
+  if (decision === undefined) {
     return undefined;
   }
-  const update = await updateInPlace(deps.storage, share.accountId, previousId, arriving, chain.parentId, pinOf(decision.folder));
-  return update === undefined ? DISMISSED : updatedArrival(deps, share, landing, chain, arriving, update, decision.folder);
+  const arriving = spentInstruction(payload); // whichever PIN was settled answers the sender's instruction
+  const update = await updateInPlace(deps.storage, share.accountId, previousId, arriving, chain.parentId, pinOf(decision));
+  return update === undefined ? DISMISSED : updatedArrival(deps, share, landing, chain, arriving, update, decision);
 }
 
-/** The folder's PIN an update protects the entry under — what its revision is sealed under before it is written. */
+/** The PIN an update protects the entry under, the folder's or the person's own — what its revision is sealed under before it is written. */
 function pinOf(folder: SettledPin): string | undefined {
   return folder.kind === 'pin' ? folder.pin : undefined;
-}
-
-/** What an update was decided with: the folder's answer, and whether the sender's instruction is spent. */
-interface UpdateDecision {
-  readonly folder: SettledPin;
-  readonly spend: boolean;
 }
 
 /**
@@ -165,14 +159,21 @@ interface UpdateDecision {
  * an entry already PROTECTED (a sealed slot, or the mark) answers the sender's `pinAskOnImport` with its own
  * PIN, through its door — no second, own PIN is offered, which used to seal the new values under a PIN the
  * entry's door does not use; an unprotected entry moved into a folder that asks is asked that folder's
- * question (finding 1). `undefined` when the folder's question was declined, said.
+ * question (finding 1); any other unprotected entry is asked for the recipient's own PIN, and the update seals under it
+ * as under a folder's — values that came wrapped looked protected by somebody else, and the update refused itself.
+ * `undefined` when a question was declined, said.
  */
 async function decideUpdate(
-  deps: ShareInboxDeps, share: OwnedShare, landing: Landing, pins: ArrivalPins, previousId: string, target: string | null,
-): Promise<UpdateDecision | undefined> {
+  deps: ShareInboxDeps, share: OwnedShare, payload: SharePayload, landing: Landing, pins: ArrivalPins, previousId: string, target: string | null,
+): Promise<SettledPin | undefined> {
   const guarded = await protectedNow(deps.storage, share.accountId, previousId);
   const folder = await folderPinForUpdate(deps, landing, pins, !guarded && movedTo(deps.storage, share.accountId, previousId, target));
-  return folder === undefined ? undefined : { folder, spend: guarded || folder.kind === 'pin' };
+  return guarded ? folder : folderPinOrOwn(folder, payload, share.item.fromEmail);
+}
+
+/** The folder's PIN where the folder asked for one; otherwise the recipient's own, when the sender had the entry protected. */
+async function folderPinOrOwn(folder: SettledPin | undefined, payload: SharePayload, from: string): Promise<SettledPin | undefined> {
+  return folder?.kind === 'none' ? ownPinForUpdate(payload, from) : folder;
 }
 
 /**
@@ -198,32 +199,33 @@ async function protectedNow(storage: StorageManager, accountId: string, id: stri
   return isMarked(storage, accountId, id) || (await lockedSlotCount(storage, accountId, id)).locked > 0;
 }
 
-/** What an update writes: a PIN already answers the sender's instruction (spent); otherwise the recipient's own offer. */
-async function arrivingForUpdate(share: OwnedShare, payload: SharePayload, decision: UpdateDecision | undefined): Promise<SharePayload | undefined> {
-  if (decision === undefined) {
-    return undefined;
-  }
-  return decision.spend ? spentInstruction(payload) : sealedForRecipient(share, payload);
-}
-
 /**
  * The update, decided and not yet written. The share's missing folders are written only if the entry is
  * placed in them — an entry that already sits in a folder keeps it — and only then, just before its node.
+ *
+ * <p>The one REMOVAL on this path: a payload without a password clears the one the entry had, after the node, which no
+ * longer claims it. `deletePassword`, not `setPassword(undefined)` — which KEEPS; for as long as that was written here, a
+ * password its sender had taken away stayed with the recipient. Node and removal stand in one turn with the check that the
+ * entry is still protected as the update was decided for (`whileAsDecided`, #290).</p>
  */
 function updatedArrival(
   deps: ShareInboxDeps, share: OwnedShare, landing: Landing, chain: PlannedChain, arriving: SharePayload, update: InPlaceUpdate, folder: SettledPin,
 ): Arrival {
+  const { accountId } = share;
+  const { id } = update.node;
+  // Moved into a folder that asks: sealed under the folder's PIN before the first write, and marked after
+  // the node (`applyCreatePin` — its sweep seals what the update left plain, its history pass the revision).
+  const sealing = folder.kind === 'pin' ? sealingForNew(folder) : update.sealing;
   const usesChain = landing.creates.length > 0 && update.node.parentId === chain.parentId;
   return {
     payload: arriving,
     node: update.node,
-    // Moved into a folder that asks: sealed under the folder's PIN before the first write, and marked after
-    // the node (`applyCreatePin` — its sweep seals what the update left plain, its history pass the revision).
-    store: folder.kind === 'pin' ? writerFor(deps.storage, share.accountId, update.node.id, sealingForNew(folder), NOTHING_OPENED) : update.store,
-    writeNode: async () => {
+    store: writerFor(deps.storage, accountId, id, sealing, NOTHING_OPENED),
+    writeNode: () => whileAsDecided(deps.storage, accountId, id, sealing, async () => {
       await (usesChain ? chain.write() : Promise.resolve());
-      await deps.storage.updateNode(share.accountId, update.node);
-    },
+      await deps.storage.updateNode(accountId, update.node);
+      await (arriving.secrets.password === undefined ? deps.storage.deletePassword(accountId, id) : Promise.resolve());
+    }),
     settled: folder,
   };
 }
@@ -389,20 +391,9 @@ async function writePayment(store: EntryWriter, accountId: string, id: string, p
 }
 
 /**
- * After the node: the one removal, then the share consumed — or KEPT, said, when its payment record could
- * not be read.
- *
- * <p>The one REMOVAL on this path: an update whose payload carries no password clears the one the entry had,
- * and by here the node no longer claims it. `deletePassword`, not `setPassword(undefined)` — which KEEPS. The
- * comment above was written as if it deleted, and for as long as that was wrong this branch did nothing at
- * all: a sender who removed a password and re-shared as an update left the old credential on the recipient's
- * machine indefinitely. Found by an audit of the write paths; the asymmetry is documented in
- * `storageManager.setPassword` and asserted in `writeOrderPaths.test.ts`.</p>
+ * After everything is written: the share consumed — or KEPT, said, when its payment record could not be read.
  */
-async function settleShare(deps: ShareInboxDeps, share: OwnedShare, payload: SharePayload, node: TreeNode, unreadablePayment: boolean): Promise<void> {
-  if (payload.secrets.password === undefined) {
-    await deps.storage.deletePassword(share.accountId, node.id);
-  }
+async function settleShare(deps: ShareInboxDeps, share: OwnedShare, node: TreeNode, unreadablePayment: boolean): Promise<void> {
   if (unreadablePayment) {
     // Reported, never silent. Both reviewers rejected the silent drop independently and were right about the
     // half I had wrong: keeping the ENTRY is justified, being quiet about a dropped card is not. And the

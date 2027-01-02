@@ -1,8 +1,12 @@
-import { lockSecret, readSecret } from './secretEnvelope';
+import type { Opener } from './entryKey';
+import { lockSecret, lockWithEntryKey, readSecret } from './secretEnvelope';
 import { StoredSecret, carried, stored } from './storedSecret';
 
 /**
- * One value about to be WRITTEN into a protected entry, sealed under its PIN.
+ * One value about to be WRITTEN into a protected entry, sealed under its PIN — or under the entry's own key, for an
+ * entry with a fingerprint or a security key (#290). Whoever seals hands in what this window opened the entry with;
+ * a live value is then committed through `entryHeader.asLive`, which checks that this is still how the entry is
+ * protected; the background sealing of kept versions checks the same itself (`historyHeal`).
  *
  * <p>Extracted from `lockOne` so that every writer into a protected entry — Edit, a restore, a share
  * update, the history rewrite — seals exactly the way Protect does, in memory and BEFORE its raw
@@ -23,8 +27,8 @@ import { StoredSecret, carried, stored } from './storedSecret';
  * `entityPin` opens the kept versions on *Remove PIN Protection…* — one module importing the other
  * both ways would be a cycle. `entityPin` re-exports it, so no caller moved.</p>
  */
-export async function sealValue(value: StoredSecret, accountId: string, pin: string): Promise<StoredSecret> {
-  return stored(await sealText(carried(value), accountId, pin));
+export async function sealValue(value: StoredSecret, accountId: string, by: Opener): Promise<StoredSecret> {
+  return stored(await sealText(carried(value), accountId, by));
 }
 
 /**
@@ -33,10 +37,14 @@ export async function sealValue(value: StoredSecret, accountId: string, pin: str
  * `StoredSecret | string` (E3 code round, finding 0): a StoredSecret IS a string at run time, so one body
  * could not tell the shapes apart and had to claim `string` for text while handing back a minted form.
  */
-export async function sealText(text: string, accountId: string, pin: string): Promise<string> {
+export async function sealText(text: string, accountId: string, by: Opener): Promise<string> {
   const read = readSecret(stored(text));
   if (read.kind === 'locked') {
     return text;
   }
-  return read.kind === 'value' ? lockSecret(read.value, accountId, pin, read.woven) : lockSecret(text, accountId, pin, false);
+  return read.kind === 'value' ? locked(read.value, accountId, by, read.woven) : locked(text, accountId, by, false);
+}
+
+function locked(value: string, accountId: string, by: Opener, woven: boolean): Promise<string> {
+  return typeof by === 'string' ? lockSecret(value, accountId, by, woven) : lockWithEntryKey(value, by, woven);
 }

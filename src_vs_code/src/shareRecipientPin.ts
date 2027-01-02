@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { SharePayload } from './types';
 import { lockSecret } from './secretEnvelope';
+import type { SettledPin } from './pinOnCreate';
 import { newPin } from './pinPrompt';
 
 /**
@@ -43,6 +44,19 @@ async function recipientPin(payload: SharePayload, from: string): Promise<Recipi
   // in quotes and which is the entry's name. (A reviewer's finding.)
   const typed = await newPin(payload.node.name, 'entry', `${from} sent this. ${RECIPIENT_PIN}`);
   return typed === undefined ? { kind: 'declined' } : { kind: 'wrap', pin: typed };
+}
+
+/**
+ * The same question for an *Update it* into an entry that is not protected here: the PIN is settled before any write, and
+ * the update's own writer seals under it. `undefined` when it was declined — said.
+ */
+export async function ownPinForUpdate(payload: SharePayload, from: string): Promise<SettledPin | undefined> {
+  const own = await recipientPin(payload, from);
+  if (own.kind === 'declined') {
+    void vscode.window.showInformationMessage(declinedMessage(payload.node.name));
+    return undefined;
+  }
+  return own.kind === 'wrap' ? { kind: 'pin', pin: own.pin } : { kind: 'none' };
 }
 
 /**

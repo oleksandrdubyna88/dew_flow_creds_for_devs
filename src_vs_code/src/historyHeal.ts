@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
-import { plainHistoryValues, protectHistory } from './historyPin';
-import { firstLockedStored } from './pinAdmission';
-import { grantedPin } from './pinSession';
+import { headerAmong, headersOf, liveValues, oneHeader } from './entryHeader';
+import { EntryHeader, Opener, sameWrap } from './entryKey';
+import { Through, plainHistoryValues, protectHistory } from './historyPin';
+import { retryGranted } from './pinAttempts';
+import { grantedOpener } from './pinSession';
 import type { StorageManager } from './storageManager';
 
 /**
@@ -25,31 +27,56 @@ import type { StorageManager } from './storageManager';
  * seconds and a sync or a Remove PIN can land inside them (review of 2026-09-30).</p>
  */
 export function healKeptVersions(storage: StorageManager, accountId: string, entityId: string, entryName: string): void {
-  const pin = grantedPin(accountId, entityId);
-  if (pin !== undefined) {
-    void sealInBackground(storage, accountId, entityId, entryName, pin);
+  const by = grantedOpener(accountId, entityId);
+  if (by !== undefined) {
+    void sealInBackground(storage, accountId, entityId, entryName, by);
   }
 }
 
-async function sealInBackground(storage: StorageManager, accountId: string, entityId: string, entryName: string, pin: string): Promise<void> {
+async function sealInBackground(storage: StorageManager, accountId: string, entityId: string, entryName: string, by: Opener): Promise<void> {
   try {
-    if (!(await needsSealing(storage, accountId, entityId))) {
+    if (plainHistoryValues(await storage.getHistory(accountId, entityId)) === 0) {
       return;
     }
-    // Asked again after the sealing, before the write: the entry may have been unprotected meanwhile.
-    const work = protectHistory(storage, accountId, entityId, pin, () => holdsLocked(storage, accountId, entityId));
-    vscode.window.setStatusBarMessage(`Sealing the kept versions of "${entryName}" under its PIN…`, work);
-    await work;
+    const still = await stillUnder(storage, accountId, entityId, by);
+    // Asked again after the sealing, in one step with the write: the entry may have been unprotected or re-keyed meanwhile.
+    const through: Through = (write) =>
+      storage.writes.run(async () => {
+        const wanted = await still();
+        await (wanted ? write() : Promise.resolve());
+        return wanted;
+      });
+    if (await still()) {
+      const work = protectHistory(storage, accountId, entityId, by, through);
+      vscode.window.setStatusBarMessage(`Sealing the kept versions of "${entryName}" under its PIN…`, work);
+      await work;
+    }
   } catch {
     /* said above: best-effort, and the next door tries again */
   }
 }
 
-/** A kept value in the clear, in an entry that is protected now — the two facts that make sealing right. */
-async function needsSealing(storage: StorageManager, accountId: string, entityId: string): Promise<boolean> {
-  return (await holdsLocked(storage, accountId, entityId)) && plainHistoryValues(await storage.getHistory(accountId, entityId)) > 0;
+/**
+ * Whether the entry is still sealed under what this window opened it with — not only whether it is locked (#290): a
+ * version sealed under a PIN or a key the entry has given up would open with neither of today's. For a key that is the
+ * header rule; for a PIN, a live value the PIN opened that still carries the same wrap.
+ */
+async function stillUnder(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<() => Promise<boolean>> {
+  const headers = async (): Promise<readonly EntryHeader[]> => headersOf(await liveValues(storage, accountId, entityId));
+  if (typeof by === 'object') {
+    return async () => {
+      const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));
+      return header !== undefined && by.opens(header.wrap);
+    };
+  }
+  const proven = await headerThePinOpens(storage, accountId, entityId, by);
+  return async () => proven !== undefined && (await headers()).some(({ wrap }) => sameWrap(wrap, proven.wrap));
 }
 
-async function holdsLocked(storage: StorageManager, accountId: string, entityId: string): Promise<boolean> {
-  return (await firstLockedStored(storage, accountId, entityId)) !== undefined;
+/** The header of the entry's first sealed value, if this PIN opens it — tried as a grant, never as a guess. */
+async function headerThePinOpens(storage: StorageManager, accountId: string, entityId: string, pin: string): Promise<EntryHeader | undefined> {
+  const live = await liveValues(storage, accountId, entityId);
+  const [first] = live.flatMap(({ read }) => (read.kind === 'locked' ? [read.envelope] : []));
+  const opened = first === undefined ? undefined : await retryGranted(first, accountId, entityId, pin);
+  return opened === undefined ? undefined : headersOf(live)[0];
 }

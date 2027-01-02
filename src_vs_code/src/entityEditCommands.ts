@@ -29,8 +29,8 @@ import { EntityMetadata } from './types';
 import type { EntityFormOptions, EntityFormValues } from './entityFormPanel';
 import { envCollection, showEnvNotice } from './envCollectionRef';
 import { EDIT_WORDS, EditPrefill, openEntryForEdit, pinForSave } from './editPrefill';
-import { EntryWriter, writerFor } from './entryWriter';
-import { Sealing, chosenOnce, sealingAtWrite } from './sealingAtWrite';
+import { EntryWriter, whileAsDecided, writerFor } from './entryWriter';
+import { Sealing, WritableSealing, chosenOnce, sealingAtWrite } from './sealingAtWrite';
 import { protectEntity } from './entityPin';
 import { parseFields } from './entityFields';
 import { PinGate } from './pinGate';
@@ -301,25 +301,30 @@ async function saveEdit(ctx: EditContext, door: Door, result: EntityFormValues):
  * <p>For a protected entry every addition goes through the sealing writer, and `protectEntity` runs
  * afterwards as an idempotent sweep. A seal that throws part-way leaves every slot either sealed or
  * not yet written, never plaintext — which is what the sentence says.</p>
+ *
+ * <p>The snapshot, and the node with the removals, each stand in one turn of the lease with the check that the entry is
+ * still protected as the save was decided for (`whileAsDecided`, #290): the node carries the mark it had then, and a
+ * cleared value reaches no setter of the writer. A save refused at its start keeps no version either.</p>
  */
 async function writeEdit(
   ctx: EditContext,
   result: EntityFormValues,
   writer: EntryWriter,
-  sealing: Sealing,
+  sealing: WritableSealing,
 ): Promise<EntityMetadata | undefined> {
   const { accountId, node, storage } = ctx;
-  await storage.recordRevision(
-    accountId,
-    node.id,
-    await snapshotForRevision(storage, accountId, { id: node.id, name: node.name, details: ctx.details }),
-  );
+  const asDecided = (work: () => Promise<void>): Promise<void> => whileAsDecided(storage, accountId, node.id, sealing, work);
   // The form's answer plus everything an edit must not lose — the PIN mark among it (D3).
   const written = carryThroughDetails(result, ctx.details, storage.getAccount(accountId)?.email, Date.now());
   try {
+    await asDecided(async () =>
+      storage.recordRevision(accountId, node.id, await snapshotForRevision(storage, accountId, { id: node.id, name: node.name, details: ctx.details })),
+    );
     await applyAdditions(writer, accountId, node.id, result);
-    await storage.updateNodeFields(accountId, node.id, { name: result.details.name, details: written });
-    await applyRemovals(storage, accountId, node.id, result);
+    await asDecided(async () => {
+      await storage.updateNodeFields(accountId, node.id, { name: result.details.name, details: written });
+      await applyRemovals(storage, accountId, node.id, result);
+    });
     await sweepIfSealed(ctx, sealing);
   } catch (error) {
     warn(
@@ -334,7 +339,7 @@ async function writeEdit(
 /** Idempotent, and cheap when everything is already sealed: it reads the slots and wraps only a plain one. */
 async function sweepIfSealed(ctx: EditContext, sealing: Sealing): Promise<void> {
   if (sealing.kind === 'sealed') {
-    await protectEntity(ctx.storage, ctx.accountId, ctx.node.id, sealing.pin);
+    await protectEntity(ctx.storage, ctx.accountId, ctx.node.id, sealing.by);
   }
 }
 

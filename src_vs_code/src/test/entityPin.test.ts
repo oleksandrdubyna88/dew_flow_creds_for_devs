@@ -70,6 +70,7 @@ function vault(initial: Record<string, string> = {}, kept: Revision[] = []): Sto
       history = revise(history);
       return Promise.resolve();
     },
+    updateNodeFields: () => Promise.resolve(), // the mark on the node; `entryKey.test.ts` checks the real one
   };
   return store as unknown as StorageManager;
 }

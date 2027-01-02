@@ -312,7 +312,6 @@ test('a refused rotation, then one that lands in the unprotected entry — the o
   const w = await world([], []);
   await w.rotate();
   await unprotectEntity(w.storage, ACCOUNT, ENTRY, PIN);
-  await w.storage.updateNodeFields(ACCOUNT, ENTRY, protectionDecision(false));
 
   const later = await w.store('dbConnection', 'mysql://app:LANDED-rotation-3c5a@db-01.example.internal:3306/orders');
 

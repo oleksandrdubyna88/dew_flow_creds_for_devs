@@ -1,6 +1,7 @@
 import { lockedSlotCount, protectEntity } from './entityPin';
-import { PinGate, PinOpen, openStored } from './pinGate';
-import { grantedPin } from './pinSession';
+import { PinGate, PinOpen, interruptedReason, openStored } from './pinGate';
+import { dropStaleKey, keepKeyNotPin } from './entryHeader';
+import { grantedOpener, pinEpoch } from './pinSession';
 import { SECRET_SLOTS } from './entitySlots';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
@@ -50,11 +51,18 @@ export async function admit(
     await repairFalseMark(storage, accountId, entityId);
     return released(storage, accountId, entityId, gate);
   }
+  await dropStaleKey(storage, accountId, entityId);
+  const since = pinEpoch(); // after the look at other windows that reading a grant takes: what it forgot, the door asks for
   const admission = decided(await openStored(locked, gate));
   if (admission.kind !== 'in') {
     return admission;
   }
+  await keepKeyNotPin(storage, accountId, entityId);
   await healProtected(storage, accountId, entityId);
+  // Both take their seconds (scrypt), and a lock during them closed the entry again: nothing is left to read it with.
+  if (pinEpoch() !== since) {
+    return { kind: 'refused', reason: interruptedReason(gate.entryName) };
+  }
   return released(storage, accountId, entityId, gate);
 }
 
@@ -88,9 +96,9 @@ async function released(storage: StorageManager, accountId: string, entityId: st
  */
 async function healProtected(storage: StorageManager, accountId: string, entityId: string): Promise<void> {
   await restoreMark(storage, accountId, entityId);
-  const pin = grantedPin(accountId, entityId);
-  if (pin !== undefined) {
-    await protectEntity(storage, accountId, entityId, pin).catch(() => undefined);
+  const by = grantedOpener(accountId, entityId);
+  if (by !== undefined) {
+    await protectEntity(storage, accountId, entityId, by).catch(() => undefined);
   }
 }
 

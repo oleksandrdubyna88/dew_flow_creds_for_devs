@@ -1,6 +1,8 @@
 import { NOTHING_OPENED, type EditPrefill } from './editPrefill';
 import { EntityFields, parseFields, serializeFields } from './entityFields';
 import { lockedSlotCount } from './entityPin';
+import { stillOpenedBy, withLiveHeader } from './entryHeader';
+import type { EntryHeader, Opener } from './entryKey';
 import { sealText } from './sealValue';
 import { PaymentFields, parsePaymentFields, serializePaymentFields } from './paymentFields';
 import type { SettledPin } from './pinOnCreate';
@@ -78,9 +80,28 @@ const UNGUARDED: CommitGuard = () => Promise.resolve();
  */
 export function writerFor(storage: StorageManager, accountId: string, entityId: string, sealing: WritableSealing, opened: EditPrefill, guard: CommitGuard = UNGUARDED): EntryWriter {
   if (sealing.kind === 'sealed') {
-    return sealingWriter(storage, accountId, entityId, sealing.pin, opened, guard);
+    return sealingWriter(storage, accountId, entityId, sealing.by, opened, guard);
   }
-  return plainWriter(storage, accountId, entityId, sealing.fresh ? freshVerified(storage, accountId, entityId) : recheckedEach(storage, accountId, entityId, sealing.marked, guard));
+  return plainWriter(storage, accountId, entityId, plainThrough(storage, accountId, entityId, sealing.marked, sealing.fresh, guard));
+}
+
+/**
+ * The rest of a write that goes through no setter of the writer: the node, and the values that are taken out after it. One turn
+ * of the lease holds the check the setters make and all of `work`, so what was decided for the values holds for these too: an
+ * entry that was locked again or protected otherwise meanwhile keeps its values and its node. Throws what the setters throw.
+ */
+export function whileAsDecided(storage: StorageManager, accountId: string, entityId: string, sealing: WritableSealing, work: () => Promise<void>): Promise<void> {
+  if (sealing.kind === 'sealed') {
+    return storage.writes.run(async () => {
+      await stillOpenedBy(storage, accountId, entityId, sealing.by);
+      await work();
+    });
+  }
+  return plainThrough(storage, accountId, entityId, sealing.marked, sealing.fresh, UNGUARDED)(work);
+}
+
+function plainThrough(storage: StorageManager, accountId: string, entityId: string, marked: boolean, fresh: boolean, guard: CommitGuard): Through {
+  return fresh ? freshVerified(storage, accountId, entityId) : recheckedEach(storage, accountId, entityId, marked, guard);
 }
 
 /**
@@ -229,7 +250,7 @@ function plainWriter(storage: StorageManager, a: string, e: string, through: Thr
 type Seal = (value: string) => Promise<StoredSecret>;
 
 /**
- * Every changed value sealed under `pin` before its raw setter runs. The rules per slot:
+ * Every changed value sealed under `by` — the entry's PIN, or its key (#290) — before its raw setter runs. The rules per slot:
  *
  * <ul>
  *   <li>the typed records (login/URL, payment, second values) are serialised with the module that owns
@@ -243,50 +264,59 @@ type Seal = (value: string) => Promise<StoredSecret>;
  * </ul>
  *
  * <p>Every raw setter call is committed under the storage's cross-window lease, as the plain writer's
- * are; the sealing itself runs before, outside it ({@link put}).</p>
+ * are; the sealing itself runs before, outside it ({@link put}). A value sealed under the entry's key is checked
+ * there too, and takes the entry's authenticators as they are at that moment (`entryHeader.withLiveHeader`).</p>
  */
-function sealingWriter(storage: StorageManager, a: string, e: string, pin: string, opened: EditPrefill, guard: CommitGuard): EntryWriter {
-  const seal: Seal = async (value) => stored(await sealText(value, a, pin));
+function sealingWriter(storage: StorageManager, a: string, e: string, by: Opener, opened: EditPrefill, guard: CommitGuard): EntryWriter {
+  const seal: Seal = async (value) => stored(await sealText(value, a, by));
   const maybe = async (value: string | undefined): Promise<StoredSecret | undefined> => (value === undefined ? undefined : seal(value));
-  const commit: Commit = (write) =>
+  const under: Under = (write) =>
     storage.writes.run(async () => {
       await guard();
-      await write();
+      await write(await stillOpenedBy(storage, a, e, by)); // for a value that is cleared or stands outside the PIN too: a key that was taken away changes nothing
     });
+  const commit: Commit = (sealed, write) => under((header) => write(sealed === undefined ? undefined : withLiveHeader(sealed, by, header)));
   return {
-    // An empty password means "keep" — nothing is sealed, and the setter keeps for `undefined` as it does for `''`.
-    setPassword: (_a, _e, v) => put(v === undefined || v.length === 0 ? Promise.resolve(undefined) : seal(v), commit, (s) => storage.setPassword(a, e, s)),
-    setPrivateKey: (_a, _e, v) => put(seal(v), commit, (s) => storage.setPrivateKey(a, e, s)),
-    setVpnConfig: (_a, _e, v) => put(seal(v), commit, (s) => storage.setVpnConfig(a, e, s)),
-    setTotp: (_a, _e, v) => sealIfChanged(opened.totp, v, seal, (sealed) => commit(() => storage.setTotp(a, e, sealed))),
-    setDbConnection: (_a, _e, v) => sealIfChanged(opened.dbConnection, v, seal, (sealed) => commit(() => storage.setDbConnection(a, e, sealed))),
-    setNotes: (_a, _e, v) => sealOrDelete(opened.notes, v, seal, (sealed) => commit(() => storage.setNotes(a, e, sealed))),
-    setConfigBody: (_a, _e, v) => sealOrDelete(opened.configBody, v, seal, (sealed) => commit(() => storage.setConfigBody(a, e, sealed))),
+    // An empty password means "keep" — nothing is sealed and nothing is written.
+    setPassword: (_a, _e, v) => (v === undefined || v.length === 0 ? Promise.resolve() : putValue(seal(v), commit, (s) => storage.setPassword(a, e, s))),
+    setPrivateKey: (_a, _e, v) => putValue(seal(v), commit, (s) => storage.setPrivateKey(a, e, s)),
+    setVpnConfig: (_a, _e, v) => putValue(seal(v), commit, (s) => storage.setVpnConfig(a, e, s)),
+    setTotp: (_a, _e, v) => sealIfChanged(opened.totp, v, seal, (sealed) => putValue(sealed, commit, (s) => storage.setTotp(a, e, s))),
+    setDbConnection: (_a, _e, v) => sealIfChanged(opened.dbConnection, v, seal, (sealed) => putValue(sealed, commit, (s) => storage.setDbConnection(a, e, s))),
+    setNotes: (_a, _e, v) => sealOrDelete(opened.notes, v, seal, (sealed) => commit(sealed, (s) => storage.setNotes(a, e, s))),
+    setConfigBody: (_a, _e, v) => sealOrDelete(opened.configBody, v, seal, (sealed) => commit(sealed, (s) => storage.setConfigBody(a, e, s))),
     setFields: (_a, _e, v) =>
-      sealOrDelete(canonicalFields(opened.fieldsRaw), serializeFields(v), seal, (sealed) => commit(() => storage.setFieldsRaw(a, e, sealed))),
+      sealOrDelete(canonicalFields(opened.fieldsRaw), serializeFields(v), seal, (sealed) => commit(sealed, (s) => storage.setFieldsRaw(a, e, s))),
     setPayment: (_a, _e, v) =>
-      sealOrDelete(canonicalPayment(opened.paymentRaw), serializePaymentFields(v), seal, (sealed) => commit(() => storage.setPaymentRaw(a, e, sealed))),
+      sealOrDelete(canonicalPayment(opened.paymentRaw), serializePaymentFields(v), seal, (sealed) => commit(sealed, (s) => storage.setPaymentRaw(a, e, s))),
     setSecond: (_a, _e, v) =>
-      sealOrDelete(canonicalSecond(opened.secondRaw), serializeSecondValues(v), seal, (sealed) => commit(() => storage.setSecondRaw(a, e, sealed))),
+      sealOrDelete(canonicalSecond(opened.secondRaw), serializeSecondValues(v), seal, (sealed) => commit(sealed, (s) => storage.setSecondRaw(a, e, s))),
     setFieldsRaw: (_a, _e, v) => put(maybe(v), commit, (s) => storage.setFieldsRaw(a, e, s)),
     setPaymentRaw: (_a, _e, v) => put(maybe(v), commit, (s) => storage.setPaymentRaw(a, e, s)),
     setSecondRaw: (_a, _e, v) => put(maybe(v), commit, (s) => storage.setSecondRaw(a, e, s)),
-    setAttachment: (_a, _e, v) => commit(() => storage.setAttachment(a, e, v)),
-    setImage: (_a, _e, v) => commit(() => storage.setImage(a, e, v)),
+    setAttachment: (_a, _e, v) => under(() => storage.setAttachment(a, e, v)),
+    setImage: (_a, _e, v) => under(() => storage.setImage(a, e, v)),
   };
 }
 
-/** One raw setter call under the storage's cross-window lease — the commit, and nothing slow, inside it. */
-type Commit = (write: () => Promise<void>) => Promise<void>;
+/** One raw setter call under the storage's cross-window lease — the commit, and nothing slow, inside it. It is given the entry's header as it is then. */
+type Under = (write: (header: EntryHeader | undefined) => Promise<void>) => Promise<void>;
+
+/** The same for a sealed value, handed to its setter in the form it may be stored in at that moment; nothing stays nothing. */
+type Commit = (sealed: StoredSecret | undefined, write: (value: StoredSecret | undefined) => Promise<void>) => Promise<void>;
 
 /**
  * Seal OUTSIDE the lease (scrypt, ~1 s), then commit INSIDE it (CodeRabbit on PR #177): a sealed value
  * written outside the lease could land between Protect's re-read and its write (`entityPin.sealIfStill`)
  * and be overwritten with the seal of the value Protect read before — an update lost.
  */
-async function put<T>(sealed: Promise<T>, commit: Commit, write: (value: T) => Promise<void>): Promise<void> {
-  const value = await sealed;
-  await commit(() => write(value));
+async function put(sealed: Promise<StoredSecret | undefined>, commit: Commit, write: (value: StoredSecret | undefined) => Promise<void>): Promise<void> {
+  await commit(await sealed, write);
+}
+
+/** The same for a setter that takes a value and nothing else. */
+async function putValue(sealed: StoredSecret | Promise<StoredSecret>, commit: Commit, write: (value: StoredSecret) => Promise<void>): Promise<void> {
+  await commit(await sealed, (value) => (value === undefined ? Promise.resolve() : write(value)));
 }
 
 /**

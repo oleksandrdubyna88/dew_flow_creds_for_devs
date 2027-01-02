@@ -1,4 +1,5 @@
-import { Revision, isRevisionList, pushRevision } from './revisionHistory';
+import { Revision, RevisionSecrets, SMALL_FIELDS, isRevisionList, pushRevision } from './revisionHistory';
+import { withKeyWraps } from './secretEnvelope';
 import { SecretChest } from './secretMaps';
 import { historySecretKey } from './secretKeys';
 
@@ -31,6 +32,21 @@ function parseHistory(raw: string): Revision[] {
   }
 }
 
+/**
+ * A kept version carries no authenticator (#290): its values keep their PIN wrap alone, whoever recorded it — an
+ * edit, a restore, the side a sync did not take. Otherwise a fingerprint that was removed would go on opening it.
+ */
+export function withoutAuthenticators(revision: Revision): Revision {
+  const secrets: RevisionSecrets = { ...revision.secrets };
+  for (const field of SMALL_FIELDS) {
+    const kept = secrets[field];
+    if (kept !== undefined) {
+      secrets[field] = withKeyWraps(kept, undefined);
+    }
+  }
+  return { ...revision, secrets };
+}
+
 /** Record the CURRENT state as a revision, before it is overwritten. */
 export async function writeRevision(
   chest: SecretChest,
@@ -39,7 +55,7 @@ export async function writeRevision(
   revision: Revision,
 ): Promise<void> {
   const next = pushRevision(await readHistory(chest, accountId, entityId), revision);
-  await chest.store(historySecretKey(accountId, entityId), JSON.stringify(next));
+  await chest.store(historySecretKey(accountId, entityId), JSON.stringify(next.map(withoutAuthenticators)));
 }
 
 /**
@@ -62,6 +78,6 @@ export async function writeHistory(
 ): Promise<void> {
   const kept = await readHistory(chest, accountId, entityId);
   if (kept.length > 0) {
-    await chest.store(historySecretKey(accountId, entityId), JSON.stringify(revise(kept)));
+    await chest.store(historySecretKey(accountId, entityId), JSON.stringify(revise(kept).map(withoutAuthenticators)));
   }
 }

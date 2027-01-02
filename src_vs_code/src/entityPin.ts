@@ -1,5 +1,9 @@
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
+import { EntryAsRead, LiveValue, asLive, entryAsRead, ifUnchanged, stillOpenedBy } from './entryHeader';
+import type { Opener } from './entryKey';
+import { protectionDecision } from './syncPinRule';
 import { OpenedHistory, firstSealedKept, openHistory, rewriteHistory } from './historyPin';
+import type { Revision } from './revisionHistory';
 import { SiblingTry, attemptAcross, attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
 import { sealValue } from './sealValue';
 import { StorageManager } from './storageManager';
@@ -48,7 +52,7 @@ export interface PinRunResult {
 }
 
 /**
- * Wrap every unwrapped slot of one entry under `pin`.
+ * Wrap every unwrapped slot of one entry under `by` — its PIN, or its own key when it has an authenticator (#290).
  *
  * <p>Slots that are already locked are left exactly as they are — including ones locked under a
  * DIFFERENT PIN, which this cannot open and must not silently replace.</p>
@@ -57,18 +61,18 @@ export async function protectEntity(
   storage: StorageManager,
   accountId: string,
   entityId: string,
-  pin: string,
+  by: Opener,
 ): Promise<PinRunResult> {
   // Exported and pure, so the input box's validator is not a guarantee about this function — and a
   // reviewer named the shape the failure would take: the entry locks under nothing, and every later
   // attempt to open it is answered "that PIN does not open this entry", which is true and useless.
-  if (pin.trim().length === 0) {
+  if (typeof by === 'string' && by.trim().length === 0) {
     throw new Error('An empty PIN cannot protect anything; nothing was changed.');
   }
   const changed: string[] = [];
   const skipped: string[] = [];
   for (const slot of SECRET_SLOTS) {
-    await lockOne(storage, accountId, entityId, slot, pin, changed, skipped);
+    await lockOne(storage, accountId, entityId, slot, by, changed, skipped);
   }
   return { changed, skipped };
 }
@@ -88,7 +92,7 @@ async function lockOne(
   accountId: string,
   entityId: string,
   slot: SecretSlot,
-  pin: string,
+  by: Opener,
   changed: string[],
   skipped: string[],
 ): Promise<void> {
@@ -100,8 +104,8 @@ async function lockOne(
     noteSkip(read.kind, slot, skipped);
     return;
   }
-  const sealed = await sealValue(stored, accountId, pin);
-  const kind = await storage.writes.run(() => sealIfStill(storage, accountId, entityId, slot, pin, { was: stored, sealed }));
+  const sealed = await sealValue(stored, accountId, by);
+  const kind = await storage.writes.run(() => sealIfStill(storage, accountId, entityId, slot, by, { was: stored, sealed }));
   noteRun(kind, slot, changed, skipped);
 }
 
@@ -118,7 +122,7 @@ async function sealIfStill(
   accountId: string,
   entityId: string,
   slot: SecretSlot,
-  pin: string,
+  by: Opener,
   made: { readonly was: StoredSecret; readonly sealed: StoredSecret },
 ): Promise<string> {
   const now = await slot.read(storage, accountId, entityId);
@@ -126,8 +130,14 @@ async function sealIfStill(
   if (now === undefined || read.kind !== 'value') {
     return read.kind;
   }
-  await slot.store(storage, accountId, entityId, now === made.was ? made.sealed : await sealValue(now, accountId, pin));
+  const sealed = now === made.was ? made.sealed : await sealValue(now, accountId, by);
+  await slot.store(storage, accountId, entityId, await overClear(storage, accountId, entityId, by, sealed));
   return 'value';
+}
+
+/** Under a PIN the seal goes in whatever the entry got meanwhile, because until then the value stands in the CLEAR. */
+function overClear(storage: StorageManager, accountId: string, entityId: string, by: Opener, sealed: StoredSecret): Promise<StoredSecret> {
+  return typeof by === 'string' ? Promise.resolve(sealed) : asLive(storage, accountId, entityId, by, sealed);
 }
 
 /** A slot this run sealed is changed; any other that held something was skipped. */
@@ -158,6 +168,14 @@ export class DamagedSlots extends Error {
   }
 }
 
+/** The PIN did not open a value — the one failure of a run that is about the PIN itself. */
+export class PinRefused extends Error {
+  constructor() {
+    super('The PIN was refused.');
+    this.name = 'PinRefused';
+  }
+}
+
 /** What *Remove PIN Protection…* did, beyond the live slots it unwrapped. */
 export interface UnprotectResult extends PinRunResult {
   /** Live slots left exactly as they were because their wrap is damaged (`keepDamaged`). */
@@ -174,26 +192,61 @@ export interface UnprotectResult extends PinRunResult {
  * live slot AND every kept value is opened in memory; a damaged live slot refuses the whole run with
  * `DamagedSlots` unless `keepDamaged` says to go ahead without it. Only then are the live slots
  * written — each with `plainSecret(value, woven)`, so a woven password comes back woven (D13) — and
- * then the history, with the list as it is at write time.</p>
+ * then the history.</p>
+ *
+ * <p>The writes are one step under the storage's lease, and only if the entry is still what was opened
+ * (`entryHeader.ifUnchanged`, #290): a value another window saved meanwhile is not written over by the
+ * older one opened here. Then everything is read and opened again — with a PIN that is no guess any more.</p>
+ *
+ * <p>It ends with the decision itself, the mark taken off and counted (`protectionDecision`), so no caller writes it.</p>
+ *
+ * <p>`by` is the PIN, or the entry's key an authenticator released. A key opens the live values and the kept
+ * versions sealed under it; a version from before it stays sealed and is counted in `foreignKept`.</p>
  */
 export async function unprotectEntity(
   storage: StorageManager,
   accountId: string,
   entityId: string,
-  pin: string,
+  by: Opener,
   options: { readonly keepDamaged?: boolean } = {},
 ): Promise<UnprotectResult> {
-  const live = await openedSlots(storage, accountId, entityId, pin);
-  const kept = await openedKeptVersions(storage, accountId, entityId, pin, live.opened.length > 0);
-  refuseDamaged(live.damaged, options.keepDamaged === true);
-  const changed: string[] = [];
-  for (const [slot, value] of live.opened) {
-    await slot.store(storage, accountId, entityId, value);
-    changed.push(slot.label);
+  for (let turn = 0; turn < TURNS; turn += 1) {
+    const before = await entryAsRead(storage, accountId, entityId);
+    await keyStillGood(storage, accountId, entityId, by); // here, so an old key is called that and not a wrong PIN
+    const { live, kept } = await openedEntry(before, accountId, entityId, by, turn > 0);
+    refuseDamaged(live.damaged, options.keepDamaged === true);
+    const wrote = await ifUnchanged(storage, accountId, entityId, before, async () => {
+      await keyStillGood(storage, accountId, entityId, by); // and again: the opening took a while
+      for (const [slot, value] of live.opened) {
+        await slot.store(storage, accountId, entityId, value);
+      }
+      await rewriteHistory(storage, accountId, entityId, kept.rewrite);
+      // The mark after the values it describes, and in the same lease: a window that still holds the entry's key sees
+      // the decision as soon as it can write (#290), and seals nothing into an entry that is open now.
+      await storage.updateNodeFields(accountId, entityId, protectionDecision(false));
+    });
+    if (wrote) {
+      return { changed: live.opened.map(([slot]) => slot.label), skipped: [], damaged: live.damaged, foreignKept: kept.foreign };
+    }
   }
-  await rewriteHistory(storage, accountId, entityId, kept.rewrite);
-  return { changed, skipped: [], damaged: live.damaged, foreignKept: kept.foreign };
+  throw new Error('It is being changed in another window. Nothing has been changed here — try again.');
 }
+
+/** An entry with nothing sealed left does not say whose key it is: one that another window took away must not take the protection off. */
+async function keyStillGood(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<void> {
+  if (typeof by === 'object') {
+    await stillOpenedBy(storage, accountId, entityId, by);
+  }
+}
+
+/** The entry opened in memory; `proven` once the PIN has opened it in an earlier turn. */
+async function openedEntry(before: EntryAsRead, accountId: string, entityId: string, by: Opener, proven: boolean): Promise<{ readonly live: OpenedSlots; readonly kept: OpenedHistory }> {
+  const live = await openedSlots(before.live, accountId, entityId, by, proven);
+  return { live, kept: await openedKeptVersions(before.kept, accountId, entityId, by, proven || live.opened.length > 0) };
+}
+
+/** How often a run starts again because the entry changed under it. Each time takes another window's write to happen. */
+const TURNS = 5;
 
 function refuseDamaged(damaged: readonly string[], keepDamaged: boolean): void {
   if (damaged.length > 0 && !keepDamaged) {
@@ -217,20 +270,26 @@ interface OpenedSlots {
  * they come, because an unprotect that half-succeeded would leave an entry whose PIN opens some of
  * it.</p>
  */
-async function openedSlots(storage: StorageManager, accountId: string, entityId: string, pin: string): Promise<OpenedSlots> {
-  refuseWhileCooling(accountId, entityId);
-  const reads = await Promise.all(SECRET_SLOTS.map(async (slot) => [slot, readSecret(await slot.read(storage, accountId, entityId))] as const));
-  const locked = reads.filter(([, read]) => read.kind === 'locked');
+async function openedSlots(live: readonly LiveValue[], accountId: string, entityId: string, by: Opener, proven: boolean): Promise<OpenedSlots> {
+  refuseWhileCooling(accountId, entityId, by);
+  const locked = live.filter(({ read }) => read.kind === 'locked');
   const opened: [SecretSlot, StoredSecret][] = [];
-  for (const [at, [slot, read]] of locked.entries()) {
-    const unlock = at === 0 ? attemptUnlock : retryGranted;
-    opened.push([slot, await openedOrThrow(read, (envelope) => unlock(envelope, accountId, entityId, pin))]);
+  for (const [at, { slot, read }] of locked.entries()) {
+    opened.push([slot, await openedOrThrow(read, tryOf(accountId, entityId, by, proven || at > 0))]);
   }
-  return { opened, damaged: reads.filter(([, read]) => read.kind === 'corrupt').map(([slot]) => slot.label) };
+  return { opened, damaged: live.filter(({ read }) => read.kind === 'corrupt').map(({ slot }) => slot.label) };
 }
 
-function refuseWhileCooling(accountId: string, entityId: string): void {
-  const cooling = cooldownMs(accountId, entityId, Date.now());
+/** A typed PIN is a guess until it has opened something (`proven`); an entry's key never is one. */
+function tryOf(accountId: string, entityId: string, by: Opener, proven: boolean): (envelope: SecretEnvelope) => Promise<string | undefined> {
+  return typeof by === 'string' && !proven
+    ? (envelope) => attemptUnlock(envelope, accountId, entityId, by)
+    : (envelope) => retryGranted(envelope, accountId, entityId, by);
+}
+
+/** The wait stops a PIN; the key an authenticator released opens during it. */
+function refuseWhileCooling(accountId: string, entityId: string, by: Opener): void {
+  const cooling = typeof by === 'string' ? cooldownMs(accountId, entityId, Date.now()) : 0;
   if (cooling > 0) {
     throw new Error(coolingReason(cooling));
   }
@@ -239,38 +298,32 @@ function refuseWhileCooling(accountId: string, entityId: string): void {
 /**
  * The choke point's answer, as the throw this module's callers report — in the form an unprotected
  * value is stored in, so the woven mark the lock kept survives the unwrap (D13). The sentence here is
- * what `pinCommands.removeOne` puts after <i>That PIN does not open</i>.
+ * what `pinCommands.refused` puts after <i>That PIN does not open</i>.
  */
 async function openedOrThrow(read: SecretRead, unlock: (envelope: SecretEnvelope) => Promise<string | undefined>): Promise<StoredSecret> {
   const value = read.kind === 'locked' ? await unlock(read.envelope) : undefined;
   if (value === undefined) {
-    throw new Error('The PIN was refused.');
+    throw new PinRefused();
   }
   return stored(plainSecret(value, read.kind === 'locked' && read.woven));
 }
 
 /**
  * The kept versions, opened in memory with the PIN. When no LIVE slot was locked there was nothing to
- * check the PIN against yet, so the first sealed kept value is that check — counted as a guess.
+ * check the PIN against yet, so the first sealed kept value is that check — counted as a guess. An entry's key is no
+ * guess, and a version from before it is one of those `foreignKept` counts.
  */
-async function openedKeptVersions(
-  storage: StorageManager,
-  accountId: string,
-  entityId: string,
-  pin: string,
-  checked: boolean,
-): Promise<OpenedHistory> {
-  const kept = await storage.getHistory(accountId, entityId);
-  if (!checked) {
-    await checkOnKept(kept, accountId, entityId, pin);
+async function openedKeptVersions(kept: readonly Revision[], accountId: string, entityId: string, by: Opener, checked: boolean): Promise<OpenedHistory> {
+  if (!checked && typeof by === 'string') {
+    await checkOnKept(kept, accountId, entityId, by);
   }
-  return openHistory(kept, accountId, entityId, pin);
+  return openHistory(kept, accountId, entityId, by);
 }
 
-async function checkOnKept(kept: Awaited<ReturnType<StorageManager['getHistory']>>, accountId: string, entityId: string, pin: string): Promise<void> {
+async function checkOnKept(kept: readonly Revision[], accountId: string, entityId: string, by: string): Promise<void> {
   const first = firstSealedKept(kept);
   if (first !== undefined) {
-    await openedOrThrow(first, (envelope) => attemptUnlock(envelope, accountId, entityId, pin));
+    await openedOrThrow(first, tryOf(accountId, entityId, by, false));
   }
 }
 

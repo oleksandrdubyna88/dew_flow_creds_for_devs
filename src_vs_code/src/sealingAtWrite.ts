@@ -1,8 +1,10 @@
 import { lockedSlotCount } from './entityPin';
 import { firstLockedStored } from './pinAdmission';
-import { PinGate, PinOpen, openStored, pinRefusalFor } from './pinGate';
+import { PinGate, PinOpen, interruptedReason, openStored, pinRefusalFor } from './pinGate';
 import type { CreatePin, SettledPin } from './pinOnCreate';
-import { grantedPin } from './pinSession';
+import type { Opener } from './entryKey';
+import { dropStaleKey, keepKeyNotPin } from './entryHeader';
+import { grantedOpener, pinEpoch } from './pinSession';
 import type { StorageManager } from './storageManager';
 
 /**
@@ -61,7 +63,7 @@ const PROOF: unique symbol = Symbol('a Sealing made by sealingAtWrite.ts');
  */
 export type Sealing =
   | { readonly kind: 'plain'; readonly marked: boolean; readonly fresh: boolean; readonly [PROOF]: true }
-  | { readonly kind: 'sealed'; readonly pin: string; readonly [PROOF]: true }
+  | { readonly kind: 'sealed'; readonly by: Opener; readonly [PROOF]: true }
   | { readonly kind: 'stopped'; readonly reason: string };
 
 /** A sealing a writer can be had for — `stopped` has none: its caller returns. */
@@ -132,8 +134,8 @@ function emptyAtOpen(opened: OpenedAs): boolean {
   return opened.marked && !opened.held;
 }
 
-function sealedWith(pin: string | undefined): Sealing {
-  return pin === undefined ? STOPPED : { kind: 'sealed', pin, [PROOF]: true };
+function sealedWith(by: Opener | undefined): Sealing {
+  return by === undefined ? STOPPED : { kind: 'sealed', by, [PROOF]: true };
 }
 
 /**
@@ -155,8 +157,8 @@ export function sealingForNew(settled: CreatePin): Sealing {
 
 /** How a share's *Update it* reaches a PIN: the live door, and the entry's FIRST PIN — `undefined` for a stop. */
 export interface UpdateDoors {
-  /** The live door (purpose "update it"), and the PIN it granted; `undefined` when it stopped (said by the door). */
-  readonly door: () => Promise<string | undefined>;
+  /** The live door (purpose "update it"), and what it opened the entry with; `undefined` when it stopped (said by the door). */
+  readonly door: () => Promise<Opener | undefined>;
   /** The entry's first PIN, chosen by the person (`pinOnCreate.firstPinFor`); `undefined` for a decline. */
   readonly firstPin: () => Promise<string | undefined>;
 }
@@ -243,7 +245,7 @@ async function firstSealing(
 }
 
 /**
- * The PIN a protected entry's write seals with, verified NOW — or nothing, and the person is told why
+ * What a protected entry's write seals with — its PIN, or its key (#290) — verified NOW — or nothing, and the person is told why
  * unless they declined. A grant taken early and spent late can be gone (the vault locked, the window
  * reloaded); read late, its absence is simply another question, asked with `words.purpose`.
  */
@@ -252,20 +254,32 @@ export async function pinAtWrite(
   gate: PinGate,
   words: WriterWords,
   report: (reason: string) => void,
-): Promise<string | undefined> {
+): Promise<Opener | undefined> {
   const locked = await firstLockedStored(storage, gate.accountId, gate.entityId);
   if (locked === undefined) {
     report(unprotectedMeanwhile(gate.entryName, words));
     return undefined;
   }
+  await dropStaleKey(storage, gate.accountId, gate.entityId);
+  const since = pinEpoch(); // as `pinAdmission.admit` takes it
   const opened = await openStored(locked, { ...gate, purpose: words.purpose });
   if (opened.kind === 'value') {
-    return grantedPin(gate.accountId, gate.entityId);
+    return openerSince(storage, gate, since, report);
   }
   const reason = refusalOf(opened);
   if (reason !== '') {
     report(reason);
   }
+  return undefined;
+}
+
+/** What the entry was just opened with. Making its key takes about a second (scrypt): a lock during it leaves nothing to seal with, and is said. */
+async function openerSince(storage: StorageManager, gate: PinGate, since: number, report: (reason: string) => void): Promise<Opener | undefined> {
+  await keepKeyNotPin(storage, gate.accountId, gate.entityId);
+  if (pinEpoch() === since) {
+    return grantedOpener(gate.accountId, gate.entityId);
+  }
+  report(interruptedReason(gate.entryName));
   return undefined;
 }
 

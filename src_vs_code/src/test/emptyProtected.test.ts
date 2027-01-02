@@ -106,7 +106,7 @@ async function world(
     written,
     node,
     edit: () => mod.editNode(ACCOUNT, node(), storage, () => undefined),
-    grant: () => session.grantedPin(ACCOUNT, details.id),
+    grant: () => session.grantedOpener(ACCOUNT, details.id) as string | undefined, // a PIN: this entry has no authenticator
   };
 }
 

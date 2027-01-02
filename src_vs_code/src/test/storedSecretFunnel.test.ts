@@ -32,7 +32,7 @@ const SRC = path.join(__dirname, '..', '..', 'src');
  * The funnel's functions, and the modules that define them (`entityPin` re-exports `sealValue`).
  * `storedRead` is the getters' mint.
  */
-const FUNNEL = ['stored', 'storedRead', 'carried', 'readSecret', 'isLockedSecret', 'isCorruptSecret', 'isWovenSecret', 'plainSecret', 'lockSecret', 'sealValue', 'sealText'];
+const FUNNEL = ['stored', 'storedRead', 'carried', 'readSecret', 'isLockedSecret', 'isCorruptSecret', 'isWovenSecret', 'plainSecret', 'lockSecret', 'lockWithEntryKey', 'unlockWithEntryKey', 'withKeyWraps', 'sealValue', 'sealText'];
 const DEFINED_IN = ['storedSecret', 'secretEnvelope', 'sealValue', 'entityPin'];
 
 /** The modules that may use the funnel, each with its reason (the plan's §3 table). */
@@ -56,6 +56,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'secretOpener.ts': 'the openers, and the two owner-less reads — `carried` in `unsealedText` is funnel-internal',
   'pinClick.ts': 'the click door: a sealed value needs the door',
   'entityPin.ts': 'Protect / Remove PIN: seals and opens in place',
+  'entryHeader.ts': 'the header rule over the sealed live values, and the last check of a sealed value under the lease',
+  'entryOpeners.ts': 'Add / Remove an authenticator: seals in place',
   'historyPin.ts': 'seals and opens kept versions in place',
   'restoreVersion.ts': 'Restore\'s writes, sealed in memory before the first one',
   'entitySlots.ts': 'the table: types only',
@@ -177,6 +179,7 @@ test('the companions: the setters come from the table, and the scan still finds 
 const SLOT_WRITERS: Readonly<Record<string, string>> = {
   'entityPin.ts#sealIfStill': 'Protect: the SEAL, written under the lease after the slot was read again',
   'entityPin.ts#unprotectEntity': 'Remove PIN Protection…: the values the person\'s own PIN opened, by the person\'s decision',
+  'entryOpeners.ts#storeEach': 'Add / Remove an authenticator: every value sealed in memory first, written under one lease (#290)',
   'restoreVersion.ts#writeSealed': 'Restore\'s sealed road: every value sealed in memory under the entry\'s PIN before the first write (R3)',
 };
 

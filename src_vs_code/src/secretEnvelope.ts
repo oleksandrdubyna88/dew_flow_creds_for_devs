@@ -1,4 +1,5 @@
 import { SealedBlob, openBlobAsync, sealBlobAsync } from './cryptoUtils';
+import { EntryHeader, EntryKey } from './entryKey';
 import { KeyWrap, isKeyWrap, newMasterKey, unwrapWithPinAsync, wrapWithPinAsync } from './keyWrap';
 import { StoredSecret, carried, stored } from './storedSecret';
 
@@ -67,6 +68,11 @@ export interface SecretLock {
   readonly wrap: KeyWrap;
   /** The value, sealed under the data key. */
   readonly sealed: SealedBlob;
+  /**
+   * The same data key once per authenticator, when the entry has one (`entryKey.ts`, #290). Not judged by
+   * `wellFormed`: whatever stands here, the value still opens with the PIN.
+   */
+  readonly keyWraps?: readonly unknown[];
 }
 
 export interface SecretEnvelope {
@@ -240,9 +246,62 @@ export async function unlockSecret(
 /** The two steps in order: the PIN opens the data key, the data key opens the value. */
 async function unsealed(lock: SecretLock, accountId: string, pin: string): Promise<string> {
   const dataKey = await unwrapWithPinAsync(lock.wrap, accountId, pin);
-  const value = await openBlobAsync(lock.sealed, dataKey.toString('base64'));
-  dataKey.fill(0);
+  try {
+    const value = await openBlobAsync(lock.sealed, dataKey.toString('base64'));
+    return typeof value === 'string' ? value : '';
+  } finally {
+    dataKey.fill(0); // a damaged value leaves no key behind either
+  }
+}
+
+/** The lock of a value that `readSecret` calls locked; nothing for every other answer. */
+export function lockOf(read: SecretRead): SecretLock | undefined {
+  return read.kind === 'locked' ? read.envelope.lock : undefined;
+}
+
+/** The header a locked value carries — its PIN wrap, and its authenticators when it has any. */
+export function headerOf(lock: SecretLock): EntryHeader {
+  return Array.isArray(lock.keyWraps) && lock.keyWraps.length > 0 ? { wrap: lock.wrap, keyWraps: lock.keyWraps } : { wrap: lock.wrap };
+}
+
+/** Lock a value under an entry's key, with the header the key is held under (#290). Opens with the entry's PIN too. */
+export async function lockWithEntryKey(value: string, key: EntryKey, woven = false): Promise<string> {
+  const passphrase = key.text(); // taken before the slow part: a key forgotten meanwhile must not seal under zeroes
+  const lock: SecretLock = { wrap: key.header.wrap, sealed: await sealBlobAsync(value, passphrase), ...authenticatorsPart(key.header.keyWraps) };
+  return JSON.stringify(woven ? { v: VERSION, woven: true, lock } : { v: VERSION, lock });
+}
+
+/** The value back, given the entry's key — or nothing for a value under any other key. */
+export async function unlockWithEntryKey(envelope: SecretEnvelope, key: EntryKey): Promise<string | undefined> {
+  const lock = envelope.lock;
+  if (lock === undefined || !key.opens(lock.wrap)) {
+    return undefined;
+  }
+  const value = await openBlobAsync(lock.sealed, key.text());
+  key.mustBeHeld(); // locked again while it opened: what was asked for before the lock is not handed out after it
   return typeof value === 'string' ? value : '';
+}
+
+/**
+ * The same stored value with other authenticators, or with none. Only `keyWraps` changes: the PIN wrap and the
+ * ciphertext it opens stay together, so this can never make a value that its PIN does not open. Anything that is
+ * not a whole locked value is given back as it is.
+ */
+export function withKeyWraps(raw: StoredSecret, keyWraps: readonly unknown[] | undefined): StoredSecret {
+  const read = readSecret(raw);
+  const lock = lockOf(read);
+  if (lock === undefined || (lock.keyWraps === undefined && keyWraps === undefined)) {
+    return raw;
+  }
+  return stored(JSON.stringify({ v: VERSION, ...wovenPart(read), lock: { wrap: lock.wrap, sealed: lock.sealed, ...authenticatorsPart(keyWraps) } }));
+}
+
+function wovenPart(read: SecretRead): Pick<SecretEnvelope, 'woven'> {
+  return 'woven' in read && read.woven ? { woven: true } : {};
+}
+
+function authenticatorsPart(keyWraps: readonly unknown[] | undefined): Pick<SecretLock, 'keyWraps'> {
+  return keyWraps === undefined || keyWraps.length === 0 ? {} : { keyWraps };
 }
 
 /** Whether what is stored needs a PIN before anything can be done with it. */

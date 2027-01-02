@@ -3,7 +3,7 @@ import { StorageManager } from './storageManager';
 import { TreeNode } from './types';
 import { entryPinGate, newPin, refusedWhileCooling } from './pinPrompt';
 import { forgetPin } from './pinSession';
-import { DamagedSlots, UnprotectResult, isProtected, lockedSlotCount, opensEverySealed, protectEntity, siblingsOpened, unprotectEntity } from './entityPin';
+import { DamagedSlots, PinRefused, UnprotectResult, isProtected, lockedSlotCount, opensEverySealed, protectEntity, siblingsOpened, unprotectEntity } from './entityPin';
 import { lockedHistoryValues, protectHistory } from './historyPin';
 import { pinValidator } from './pinInput';
 import { describeError } from './describeError';
@@ -187,7 +187,7 @@ function removeIfTyped(node: TreeNode, pin: string | undefined, deps: PinCommand
 }
 
 /**
- * The run, the mark, the grant — in that order, and the mark only after the values it describes.
+ * The run, which also takes the mark off, and then the grant.
  * `keepDamaged` is the person's answer to the damaged-value question below.
  */
 async function removeOne(node: TreeNode, pin: string, deps: PinCommandDeps, keepDamaged = false): Promise<void> {
@@ -195,7 +195,6 @@ async function removeOne(node: TreeNode, pin: string, deps: PinCommandDeps, keep
   if (result === undefined) {
     return;
   }
-  await markProtection(node, false, deps);
   forgetPin(deps.accountId, node.id);
   const waiting = await releaseWaiting(node, deps);
   deps.refresh();
@@ -221,13 +220,18 @@ const KEEP_DAMAGED = 'Remove the PIN from the rest';
  */
 async function refused(node: TreeNode, pin: string, deps: PinCommandDeps, error: unknown): Promise<void> {
   if (!(error instanceof DamagedSlots)) {
-    void vscode.window.showWarningMessage(`That PIN does not open "${node.name}". ${describeError(error)}`);
+    void vscode.window.showWarningMessage(`${notRemoved(node.name, error)} ${describeError(error)}`);
     return;
   }
   const answer = await vscode.window.showWarningMessage(damagedQuestion(node.name, error.labels), { modal: true }, KEEP_DAMAGED);
   if (answer === KEEP_DAMAGED) {
     await removeOne(node, pin, deps, true);
   }
+}
+
+/** Another window's change, a wait or a keychain that fails says nothing about the PIN, so the sentence does not either. */
+function notRemoved(name: string, error: unknown): string {
+  return error instanceof PinRefused ? `That PIN does not open "${name}".` : `The protection of "${name}" could not be removed.`;
 }
 
 function damagedQuestion(name: string, labels: readonly string[]): string {

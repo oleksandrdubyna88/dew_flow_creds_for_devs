@@ -1,4 +1,4 @@
-import { FallbackRule, decideProtection, fallbackRuleFor, fallbackValue, sealedIn } from './syncPinRule';
+import { FallbackRule, decideProtection, fallbackRuleFor, fallbackValue, sealedIn, settleBorrowed } from './syncPinRule';
 import { TreeNode } from './types';
 import {
   Tombstone,
@@ -325,6 +325,7 @@ export function mergeProfiles(
     copySecret(fields, id, primary.fields, fallback.fields, rule);
     copySecret(payments, id, primary.payments, fallback.payments, rule);
     copySecret(seconds, id, primary.seconds, fallback.seconds, rule);
+    settleBorrowed({ passwords, privateKeys, vpnConfigs, dbConnections, notes, totps, configs, fields, payments, seconds }, primary, id);
   }
 
   // Re-parent children whose parent did not survive the merge.

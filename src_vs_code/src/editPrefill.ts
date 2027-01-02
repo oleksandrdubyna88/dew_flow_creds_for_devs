@@ -2,6 +2,7 @@ import { lockedSlotCount } from './entityPin';
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
 import { PinGate, PinOpen, openStored, silentPinGate } from './pinGate';
 import type { RevisionSecrets } from './revisionHistory';
+import type { Opener } from './entryKey';
 import { WriterWords, pinAtWrite, refusalOf } from './sealingAtWrite';
 import type { StorageManager } from './storageManager';
 
@@ -187,6 +188,6 @@ export const EDIT_WORDS: WriterWords = {
  * no locked slot any more (unprotected in another window while this form was open) is refused too,
  * so the form stays open and the sentence says what to do.</p>
  */
-export function pinForSave(storage: StorageManager, gate: PinGate, report: (reason: string) => void): Promise<string | undefined> {
+export function pinForSave(storage: StorageManager, gate: PinGate, report: (reason: string) => void): Promise<Opener | undefined> {
   return pinAtWrite(storage, gate, EDIT_WORDS, report);
 }

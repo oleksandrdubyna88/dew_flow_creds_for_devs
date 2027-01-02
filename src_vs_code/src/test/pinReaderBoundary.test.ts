@@ -62,6 +62,7 @@ const READERS: Readonly<Record<string, ReaderKind | readonly ReaderKind[]>> = {
   'entityFlags.ts': 'automatic', // the tree's hints: a sealed body is not judged
   'entityPin.ts': 'carrier', // Protect / Remove PIN: the seal itself
   'entitySlots.ts': 'carrier', // the slot table
+  'entryHeader.ts': 'carrier', // the header the sealed live values share, and the entry re-read before a whole rewrite
   'entityViewerCommands.ts': 'door', // the viewer and the revision viewer
   'envApply.ts': 'automatic', // terminal variables
   'exportSecrets.ts': 'door', // export, after admitForExport

@@ -5,7 +5,7 @@ import { lockedSlotCount } from './entityPin';
 import { CommitGuard, EntryWriter, writerFor } from './entryWriter';
 import type { LeasedQueue } from './leasedQueue';
 import { openStored, silentPinGate } from './pinGate';
-import { grantedPin } from './pinSession';
+import { openerNow } from './entryHeader';
 import { Sealing, UpdateDoors, isMarked, sealingForUpdate, unattendedSealing } from './sealingAtWrite';
 import { plainText } from './secretOpener';
 import { rotationQuarantineSecretKey } from './secretKeys';
@@ -288,7 +288,7 @@ export type ReleaseProof = (storage: StorageManager, accountId: string, entityId
  * road answers nothing. A sealed slot seals with the grant (R3: sealed in memory, committed under the lease);
  * no sealed slot and no mark writes plain, re-checked under the lease; marked over nothing stops.
  */
-export const AT_THE_DOOR: ReleaseProof = (storage, accountId, entityId) => sealingForUpdate(storage, accountId, entityId, true, releaseDoors(accountId, entityId));
+export const AT_THE_DOOR: ReleaseProof = (storage, accountId, entityId) => sealingForUpdate(storage, accountId, entityId, true, releaseDoors(storage, accountId, entityId));
 
 /**
  * Without a door — the startup sweep, a pulled sync, *Remove PIN Protection…*: the unattended proof, exactly
@@ -297,8 +297,8 @@ export const AT_THE_DOOR: ReleaseProof = (storage, accountId, entityId) => seali
  */
 export const UNATTENDED: ReleaseProof = (storage, accountId, entityId, entryName) => unattendedSealing(storage, accountId, { id: entityId, name: entryName });
 
-function releaseDoors(accountId: string, entityId: string): UpdateDoors {
-  return { door: () => Promise.resolve(grantedPin(accountId, entityId)), firstPin: () => Promise.resolve(undefined) };
+function releaseDoors(storage: StorageManager, accountId: string, entityId: string): UpdateDoors {
+  return { door: () => openerNow(storage, accountId, entityId), firstPin: () => Promise.resolve(undefined) };
 }
 
 /**

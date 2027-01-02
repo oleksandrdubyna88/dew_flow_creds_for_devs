@@ -4,6 +4,22 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — *Update it* with a share whose sender had it protected (#290)
+
+When your copy of the entry had no PIN, *Update it* asked you to choose one and then stopped: the entry kept its old name and was
+left half updated. Now the update lands whole, under the PIN you chose, and the previous version is kept under it too.
+
+### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
+
+*Remove PIN Protection…* and *Restore This Version…* prepare an entry's new values first and write them a moment later. A value
+that another VS Code window saved into the same entry in that moment was written over, with no previous version kept. Now the
+removal starts again with the new value, and a restore keeps it as a previous version.
+
+When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
+that the PIN does not open the entry.
+
 ## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a restore from a file (#632)
