@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { BlockedAccounts } from '../../blockedAccounts';
 import { closeStorage, openStorage } from '../../sharedStateWiring';
+import { stored } from '../../storedSecret';
 import type { StoredAccount } from '../../types';
 import { VaultKeys } from '../../vaultKeys';
 import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
@@ -16,7 +17,7 @@ import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
  */
 interface Order {
   readonly id: number;
-  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit' | 'saveEntry' | 'openRow' | 'names';
+  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit' | 'saveEntry' | 'openRow' | 'names' | 'newPassword' | 'password';
 }
 
 const given = (name: string): string => process.env[name] ?? '';
@@ -56,6 +57,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     forgetPin: () => Promise.resolve(context.secrets.delete(`credSshManager.syncPin.${account.accountId}`)),
     saveEntry: () => shared.storage.addNode(account.accountId, entry()),
     openRow: () => Promise.resolve(shared.context.globalState.update('credSshManager.expandedRows', { [window]: true })),
+    newPassword: async () => {
+      const value = crypto.randomUUID();
+      await shared.storage.setPassword(account.accountId, 'A', stored(value));
+      return value;
+    },
+    password: () => Promise.resolve(shared.storage.getPassword(account.accountId, 'A')),
     names: () => Promise.resolve(shared.storage.getNodes(account.accountId).map((node) => node.name).sort()),
     quit: () => Promise.resolve(void setTimeout(() => void vscode.commands.executeCommand('workbench.action.quit'), 50)),
   };

@@ -23,6 +23,8 @@ const START_MS = 90_000;
 const ANSWER_MS = 20_000;
 /** Measured: 0.2 s between two windows of one editor. Far more here, because a busy runner is slow and a wrong state never becomes right. */
 const FOLLOW_MS = 10_000;
+/** Each window looks every 10 s, and the last one may have to come round again. */
+const TIDIED_MS = 45_000;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function until(ready, what, ms) {
@@ -142,6 +144,16 @@ async function saves(editor) {
   await A('openRow');
   assert.deepEqual([(await A('names')).value, (await B('names')).value], [both, both], 'a save was undone by another window');
   say('a save in one window outlives a write of another');
+
+  for (const [from, to] of [[A, B], [B, A], [A, B]]) {
+    const { value } = await from('newPassword');
+    assert.equal((await to('password')).value, value, 'a window took an old password for the new one'); // at once, too
+  }
+  say('a password changed in one window is never read as the old one in another');
+  const records = join(editor.userData, 'User', 'globalStorage', 'test.two-windows', 'secret-records');
+  assert.equal(fs.readdirSync(records).length, 3, 'the changes of one entry have one file, beside the two that stay');
+  await until(() => fs.readdirSync(records).length === 2, 'the file of a change that both windows have heard of stays', TIDIED_MS);
+  say('the file that tells of a change goes once both windows have heard');
 
   await restart(editor, A);
   assert.deepEqual((await (await open(editor, 'A'))('names')).value, both, 'a save did not outlive a restart');

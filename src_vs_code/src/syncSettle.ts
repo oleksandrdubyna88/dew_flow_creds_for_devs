@@ -8,8 +8,8 @@ import { ProtectionConflict, keepProtectionLosers } from './syncProtection';
  * <p>The apply writes the whole tree and every value, so a result computed from an older state undoes whatever was saved
  * meanwhile. So the change token is read before the snapshot and again under the storage's lease, and only an account
  * that did not move is replaced, in the same turn of the lease. This holds because every write of an account takes the lease
- * and moves the token after its last change, before it lets go. A window learns of another window's write by an event, so one
- * that is still on its way is not seen here.</p>
+ * and moves the token after its last change, before it lets go. A value that another window stored and this one has not heard of
+ * is not read as the old one: the read waits for it, and fails when it does not come (`freshSecrets.ts`).</p>
  *
  * <p>The snapshot and the merge stay outside: they read up to ten keychain values per entry, and every window would wait.</p>
  *

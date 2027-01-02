@@ -22,8 +22,10 @@ export interface StateFs {
   stampOf(file: string): string | undefined;
   /** MUST throw when the file cannot be read, also when it is not there. */
   read(file: string): string;
-  /** Replaces `file` as a whole, flushed to the disk, and makes its folder when it is missing. */
+  /** Replaces `file` as a whole, and makes its folder when it is missing. */
   write(file: string, text: string): Promise<void>;
+  /** A file that is not there is no error. */
+  remove(file: string): void;
   /** The names in the folder; none when it is not there. */
   list(dir: string): readonly string[];
 }
@@ -54,8 +56,10 @@ function isStateFile(value: unknown): value is StateFile {
   return isRecord(value) && value.v === 1 && typeof value.name === 'string' && isRecord(value.values);
 }
 
-export function nodeStateFs(): StateFs {
-  return { stampOf, read: (file) => fs.readFileSync(file, 'utf8'), write: replaceFlushed, list: stateFilesIn };
+/** Without `flush` a write is quicker, and may be lost when the computer loses its power. */
+/** `flush`: a written file is on the disk before it takes the place of the old one, so it outlives a power cut. */
+export function nodeStateFs(flush = true): StateFs {
+  return { stampOf, read: (file) => fs.readFileSync(file, 'utf8'), write: (file, text) => replace(file, text, flush), remove: (file) => fs.rmSync(file, { force: true }), list: stateFilesIn };
 }
 
 /** 64-bit numbers: the inode of a Windows file does not fit a double, and a time in whole milliseconds misses a second write. */
@@ -64,11 +68,11 @@ function stampOf(file: string): string | undefined {
   return stat === undefined ? undefined : `${stat.ino}.${stat.size}.${stat.mtimeNs}.${stat.ctimeNs}`;
 }
 
-async function replaceFlushed(file: string, text: string): Promise<void> {
+async function replace(file: string, text: string, flush: boolean): Promise<void> {
   await fs.promises.mkdir(nodePath.dirname(file), { recursive: true });
   const draft = `${file}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
   try {
-    await fs.promises.writeFile(draft, text, { flag: 'wx', mode: 0o600, flush: true });
+    await fs.promises.writeFile(draft, text, { flag: 'wx', mode: 0o600, flush });
     await renameWhenFree(draft, file);
   } catch (error) {
     await fs.promises.rm(draft, { force: true }).catch(() => undefined);

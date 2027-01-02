@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
 - **Every article has at least one picture**, and three of them move. All of them show an invented vault.
-- **Something does not work?** Paste the message into the search: the help has 325 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Something does not work?** Paste the message into the search: the help has 326 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
 - **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
 
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
@@ -106,7 +106,9 @@ and sees the work of another window at once.
   copy after a reinstall; you are asked again.
 - When a file cannot be read, its last copy is used and a message says that the latest changes may be missing.
 - Two windows that edit at the same moment no longer give their edits the same version number.
-- Not in this version yet: a password changed in one window can still be read as the old one in another for about half a second.
+- A password, a key or any other secret changed in one window is never taken for the old one in another: for the moment until VS Code has
+  told the other window (usually a fifth of a second) the reading waits. Until now a sync in that moment could send the old password as the
+  newest. When the new value does not come within ten seconds, the old one is neither shown nor synced, and a message says so.
 
 ### Added — a Terminal entry can keep Claude Code in tmux on a server (#593)
 
