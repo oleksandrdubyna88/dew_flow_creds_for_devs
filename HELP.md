@@ -3159,7 +3159,7 @@ Nothing to set up. The PIN needs at least 4 characters. It is not the sync PIN, 
 
 **A folder:** right-click it -> **Protect Every Entry with a PIN…**. Entries that already have a PIN keep it. From then on the folder asks for a PIN for every new entry, also one that you import or accept. **Stop Asking for a PIN Here** ends this. It does not change the entries.
 
-**Each day:** open, copy, connect or edit as usual. The window asks for the PIN once and remembers it until you lock the vault or close the window. **Save** seals your changes again.
+**Each day:** open, copy, connect or edit as usual. The window asks for the PIN once and remembers it until you lock the vault or close the window. The box has a green closed lock in its title row: it always means the PIN of an entry. **Save** seals your changes again.
 
 **With a fingerprint or a security key:** right-click the protected entry -> **Add Fingerprint or Security Key…**, type its PIN, choose the key and touch it in the browser tab that opens. The entry then asks how to open it, and the PIN goes on working. One touch opens only the entry you asked for. Windows Hello is offered on Windows only and works on that computer only. A security key works on every computer. Chrome or Edge is needed. For a folder there is **Add Fingerprint or Security Key to Every Protected Entry…**. **Remove Fingerprints and Security Keys…** takes them off again.
 

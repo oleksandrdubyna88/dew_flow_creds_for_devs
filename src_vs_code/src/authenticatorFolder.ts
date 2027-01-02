@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { AddingTo, withOneToAdd } from './authenticatorPick';
 import { liveValues } from './entryHeader';
+import { askInEntryPinBox } from './entryPinBox';
 import { HeaderChange, Released, TypedPin, addAuthenticator, checkTypedPin, releasedKey } from './entryOpeners';
 import { plainName } from './entryTouches';
 import { SiblingTry, attemptEach, coolingAmong, coolingReason } from './pinAttempts';
@@ -168,11 +169,9 @@ async function takeOver(opened: readonly Protected[], pin: string, since: number
 
 /** What was typed; empty for a box that was dismissed. */
 async function askFolderPin(folderName: string, prompt: string): Promise<string> {
-  const typed = await vscode.window.showInputBox({
+  const typed = await askInEntryPinBox({
     title: `A PIN used in "${folderName}"`,
     prompt,
-    password: true,
-    ignoreFocusOut: true,
     validateInput: pinValidator('entering', 'entry'),
   });
   return typed ?? '';

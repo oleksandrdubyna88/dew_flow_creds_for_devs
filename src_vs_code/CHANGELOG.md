@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — a green lock in the box that asks for an entry's PIN (#639)
+
+A green closed lock stands in the title row of every box that takes the PIN of an entry, and beside *Enter the PIN* in the list that
+asks how to open one. The boxes of the vault's PIN, the sync PIN and a share's PIN do not have it, so you see at once which PIN is asked.
+
 ### Added — open a PIN-protected entry with a fingerprint or a security key (#290)
 
 *Add Fingerprint or Security Key…* on a protected entry puts Windows Hello or a FIDO2 security key beside the entry's PIN. The PIN

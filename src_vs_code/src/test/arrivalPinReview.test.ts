@@ -133,7 +133,7 @@ test('declined, an Update it into a folder that asks writes nothing, and the sha
   assert.ok(w.s.infos.some((m) => m.includes('"Production" asks for a PIN on every entry in it')), infos(w));
 });
 
-/** The recipient's OWN PIN box for an entry its sender had protected (`shareRecipientPin` → `newPin`). */
+/** The recipient's OWN PIN box for an entry its sender had protected (`shareRecipientPin` → `newEntryPin`). */
 const OWN_PIN_BOX = /A PIN for "new-db"/;
 const OWN_PIN = 'recipient-own-9753';
 

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { describeError } from './describeError';
 import { askForEntries, withReleased } from './entryCeremony';
+import { entryPinLock } from './entryPinBox';
 import { Opener, PLATFORM } from './entryKey';
 import { offered, releasedKey } from './entryOpeners';
 import { Touch, touchesHere } from './entryTouches';
@@ -103,7 +104,7 @@ async function beforeTouch(touch: Touch, words: HowWords): Promise<'pin' | Touch
 function pickedRow(asked: Asked, touches: readonly Touch[], words: HowWords, failed: string | undefined): Thenable<Row | undefined> {
   const wait = cooldownMs(asked.accountId, asked.entityId, Date.now());
   const rows: Row[] = touches.map((touch) => ({ label: touch.label, detail: DETAILS[touch.kind], touch }));
-  return vscode.window.showQuickPick(wait > 0 ? rows : [...rows, { label: 'Enter the PIN', detail: 'The PIN of this entry.' }], {
+  return vscode.window.showQuickPick(wait > 0 ? rows : [...rows, { label: 'Enter the PIN', detail: 'The PIN of this entry.', iconPath: entryPinLock() }], {
     title: wait > 0 ? `Too many wrong PINs for "${asked.entryName}" — PIN again in ${Math.ceil(wait / 1000)} s` : words.title,
     placeHolder: failed,
     ignoreFocusOut: true,

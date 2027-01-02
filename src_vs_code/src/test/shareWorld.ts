@@ -97,6 +97,12 @@ interface FakeBox {
   [key: string]: unknown;
 }
 
+/** A released listener hears nothing any more, as in the editor. */
+function heard<T>(all: T[], listener: T): { dispose(): void } {
+  all.push(listener);
+  return { dispose: () => void all.splice(all.indexOf(listener), 1) };
+}
+
 /**
  * The InputBox VS Code would have handed the prompt, driven from `ui.inputs`.
  *
@@ -123,11 +129,11 @@ function makeInputBox(): FakeBox {
       current = next;
       changes.forEach((cb) => cb(next));
     },
-    onDidAccept: (cb: () => void) => (accepts.push(cb), { dispose(): void {} }),
-    onDidHide: (cb: () => void) => (hides.push(cb), { dispose(): void {} }),
-    onDidChangeValue: (cb: (v: string) => void) => (changes.push(cb), { dispose(): void {} }),
-    onDidTriggerButton: (cb: (b: { tooltip?: string }) => void) => (presses.push(cb), { dispose(): void {} }),
-    hide: (): void => hides.forEach((cb) => cb()),
+    onDidAccept: (cb: () => void) => heard(accepts, cb),
+    onDidHide: (cb: () => void) => heard(hides, cb),
+    onDidChangeValue: (cb: (v: string) => void) => heard(changes, cb),
+    onDidTriggerButton: (cb: (b: { tooltip?: string }) => void) => heard(presses, cb),
+    hide: (): void => [...hides].forEach((cb) => cb()),
     dispose: (): void => {},
     show: (): void => {
       void drive();
@@ -137,7 +143,7 @@ function makeInputBox(): FakeBox {
   async function drive(): Promise<void> {
     const next = ui.inputs.shift();
     if (next === undefined) {
-      hides.forEach((cb) => cb());
+      [...hides].forEach((cb) => cb());
       return;
     }
     if (next === GENERATE) {
@@ -153,7 +159,7 @@ function makeInputBox(): FakeBox {
     } else {
       box.value = next;
     }
-    accepts.forEach((cb) => cb());
+    [...accepts].forEach((cb) => cb());
   }
 
   return box;
@@ -203,6 +209,7 @@ const loaded = ((): {
   loader._load = function patched(request: string, ...rest: unknown[]): unknown {
     if (request === 'vscode') {
       return {
+        extensions: { getExtension: (): undefined => undefined },
         window: {
           // The share PIN's box is a createInputBox now, and the harness drives it the way a
           // person would: the next ui.inputs entry is TYPED into it, or, when it is the sentinel
