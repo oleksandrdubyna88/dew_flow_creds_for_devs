@@ -79,8 +79,20 @@ export function dbFormScript(): string {
     if (dbRest.type !== type) { return NO_REST; }
     if (!dbRest.srv || !port) { return dbRest; }
     // mongodb+srv allows no port and means TLS: with a port it is mongodb, and the demand is written out.
-    const query = dbRest.query.replace('?', '&');
-    return { ...dbRest, srv: false, query: /&(tls|ssl)=/i.test(query) ? dbRest.query : '?tls=true' + query };
+    const says = dbRest.query.slice(1).split('&').some((option) => /^(tls|ssl)=/i.test(decodedOr(option)));
+    return { ...dbRest, srv: false, query: says ? dbRest.query : '?tls=true' + dbRest.query.replace('?', '&') };
+  }
+  // PostgreSQL takes these before the address itself, so they go into the fields: left in the rest, they would undo every edit.
+  const FIELD_OF_OPTION = new Map([['host', 'host'], ['port', 'port'], ['dbname', 'database'], ['user', 'user'], ['password', 'password']]);
+  function takeOptions(query, fields) {
+    const kept = query.slice(1).split('&').filter((option) => {
+      const name = decodedOr(option.split('=')[0]), raw = option.slice(option.indexOf('=') + 1);
+      const field = FIELD_OF_OPTION.get(name), value = name === 'dbname' ? raw : decodedOr(raw);
+      if (!field || (name !== 'password' && /[/,]/.test(value))) { return name !== 'hostaddr'; } // no field holds a socket or a list of hosts
+      fields[field] = value;
+      return false;
+    }).join('&');
+    return kept && '?' + kept;
   }
   function parseConn(str) {
     str = str.trim();
@@ -93,9 +105,10 @@ export function dbFormScript(): string {
       const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
       let db = u.pathname;
       if (db.startsWith('/')) { db = db.slice(1); }
-      return { host: u.hostname, port: portIn(u, str), database: DB_TLS[val('dbType')] ? dec(db) : db.split('?')[0],
-               user: dec(u.username), password: dec(u.password),
-               rest: { ...NO_REST, type: TYPE_OF_SCHEME[u.protocol.slice(0, -1)] || '', query: u.search, hash: u.hash, srv: u.protocol === 'mongodb+srv:' } };
+      const fields = { host: u.hostname, port: portIn(u, str), database: DB_TLS[val('dbType')] ? dec(db) : db.split('?')[0], user: dec(u.username), password: dec(u.password) };
+      const type = TYPE_OF_SCHEME[u.protocol.slice(0, -1)] || '';
+      const query = type === 'postgres' ? takeOptions(u.search, fields) : u.search;
+      return { ...fields, rest: { ...NO_REST, type, query, hash: u.hash, srv: u.protocol === 'mongodb+srv:' } };
     } catch { return null; }
   }
   function parsePairs(str) {

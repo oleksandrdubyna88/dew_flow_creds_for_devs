@@ -151,11 +151,18 @@ test('an edit of any field keeps the options of the string', () => {
   }
 });
 
+test('a PostgreSQL option that says the same as a field is that field, and an edit of it counts', () => {
+  const page = form('postgres', 'postgresql://u@h/d?pass%77ord=o%2Fld&sslmode=require&user=u2&hostaddr=10.0.0.1');
+  assert.deepEqual([page.el.dbUser.value, page.el.dbPassword.value], ['u2', 'o/ld']);
+  assert.equal(page.write('dbPassword', 'new'), 'postgresql://u2:new@h/d?sslmode=require');
+  assert.equal(form('postgres', 'postgresql:///d?host=%2Fvar%2Frun&user=u').write('dbName', 'd2'), 'postgresql://u@/d2?host=%2Fvar%2Frun', 'a socket is no host name');
+});
+
 test('a MongoDB address found by its name, with a port typed in, is a plain one that says about TLS what it said before', () => {
   const page = form('mongodb', 'mongodb+srv://h/d?a=b');
   assert.equal(page.write('dbPort', '27017'), 'mongodb://h:27017/d?tls=true&a=b');
   assert.equal(page.write('dbPort', ''), 'mongodb+srv://h/d?a=b');
-  assert.equal(form('mongodb', 'mongodb+srv://h/d?ssl=false').write('dbPort', '1'), 'mongodb://h:1/d?ssl=false');
+  assert.equal(form('mongodb', 'mongodb+srv://h/d?s%73l=false').write('dbPort', '1'), 'mongodb://h:1/d?s%73l=false');
   assert.equal(form('mongodb', 'mongodb+srv://h/d#note&tls=false').write('dbPort', '1'), 'mongodb://h:1/d?tls=true#note&tls=false');
 });
 
