@@ -81,8 +81,9 @@ function kitOf({ rig, window, at, processes = commandLines }) {
     redisLog: async (name) => (await rig.tool.exec(rig.containers[name], REDIS_LOG)).out,
     clickhouse: { ch: { host: 'ch', port: 8443 }, 'ch-plain': { host: 'ch-plain', port: 8123 } },
     clickhouseTables: async (name) => (await rig.tool.exec(rig.containers[name], CLICKHOUSE_TABLES)).out,
+    elasticsearch: { es: { host: 'es', port: 9200 }, 'es-plain': { host: 'es-plain', port: 9200 } },
     /** An entry's connection, by the rig's own user and password unless the leg says another. */
-    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig', redis: '0', clickhouse: 'rig' }[dbType], ...given }),
+    stored: (dbType, given) => storedOf(dbType, { user: USER, word: rig.word, database: { postgres: 'postgres', mysql: '', mssql: 'master', mongodb: 'rig', redis: '0', clickhouse: 'rig', elasticsearch: '' }[dbType], ...given }),
     /** One query; `call.onStart` runs when its turn comes. */
     async ask(call) {
       const result = await window.ask(call);

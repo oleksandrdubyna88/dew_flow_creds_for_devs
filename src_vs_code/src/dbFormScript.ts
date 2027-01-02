@@ -34,7 +34,8 @@ export function dbFormScript(): string {
     document.getElementById('dbTlsName').textContent = tls ? tls.name : '';
     document.getElementById('dbConnection').placeholder = tls
       ? buildConn(type, { host: 'host', port, database: 'db', user: 'user', password: 'pass' }) : connPlaceholder;
-    document.getElementById('dbNameLabel').textContent = val('dbType') === 'redis' ? 'Database number' : 'Database';
+    document.getElementById('dbNameLabel').textContent = type === 'redis' ? 'Database number' : 'Database';
+    for (const id of ['dbNameLabel', 'dbName']) { show(id, type !== 'elasticsearch'); } // it has no databases
   }
 
   function cleanHostValue(h) {
@@ -119,7 +120,7 @@ export function dbFormScript(): string {
     }
     s += p.host || '';
     if (p.port) { s += ':' + p.port; }
-    if (p.database) { s += '/' + (tls ? encodeURIComponent(p.database) : p.database); }
+    if (p.database && type !== 'elasticsearch') { s += '/' + (tls ? encodeURIComponent(p.database) : p.database); }
     if (tls && tls.schemes[0] === tls.schemes[1] && tlsBox.checked) { s += '?tls=true'; }
     return s;
   }

@@ -97,4 +97,4 @@ export interface DbRoadPerson {
 }
 
 /** The default port of each type the road serves. */
-export const DB_DEFAULT_PORTS: Readonly<Partial<Record<DbEngine, number>>> = { postgres: 5432, mysql: 3306, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123 };
+export const DB_DEFAULT_PORTS: Readonly<Partial<Record<DbEngine, number>>> = { postgres: 5432, mysql: 3306, mssql: 1433, mongodb: 27017, redis: 6379, clickhouse: 8123, elasticsearch: 9200 };

@@ -21,7 +21,7 @@ export interface HttpRequest {
 
 export interface HttpAnswer {
   readonly status: number;
-  /** By the name in small letters. */
+  /** By the name in small letters; the values of a name that came more than once, with a comma between them. */
   readonly headers: ReadonlyMap<string, string>;
   readonly body: Buffer;
   /** The server ends the connection after this answer. */
@@ -30,6 +30,9 @@ export interface HttpAnswer {
 
 /** Visible ASCII, with spaces only inside: what a header carries without a change. */
 export const fitsHeader = (value: string): boolean => /^(?:[!-~](?:[ -~]*[!-~])?)?$/.test(value);
+
+/** HTTP Basic ends the user at the first ":", and has no place for a control character. */
+export const fitsBasicUser = (user: string): boolean => !/[:\p{Cc}]/u.test(user);
 
 const canBeSent = (target: string, lines: readonly (readonly [string, string])[]): boolean => /^\/[!-~]*$/.test(target) && lines.every(([, value]) => fitsHeader(value));
 
@@ -51,6 +54,8 @@ function headerIn(line: string): readonly [string, string] {
   return [name.toLowerCase(), value.trimEnd()];
 }
 
+const joined = (held: string | undefined, value: string): string => (held === undefined ? value : `${held}, ${value}`);
+
 /** Adds to `headers`: what stands after the last chunk belongs to the same answer. */
 async function headersFrom(link: DbLink, headers = new Map<string, string>()): Promise<Map<string, string>> {
   let left = MAX_HEADERS;
@@ -58,7 +63,7 @@ async function headersFrom(link: DbLink, headers = new Map<string, string>()): P
     const [name, value] = headerIn(line);
     left -= 1; // a name that comes again and again does not make the map larger
     insist(left >= 0 && !isDoubled(headers, name));
-    headers.set(name, value);
+    headers.set(name, joined(headers.get(name), value));
   }
   return headers;
 }
