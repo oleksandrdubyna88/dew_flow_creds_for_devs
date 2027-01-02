@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, test } from 'node:test';
 import { KeyWrap } from '../keyWrap';
-import { entryKeyByPin, wrapEntryKey } from '../entryKey';
+import { entryKeyByPin, entryPrfInput, wrapEntryKey } from '../entryKey';
 import { withKeyWraps } from '../secretEnvelope';
 import { carried, stored } from '../storedSecret';
 import { nameProblem, plainName } from '../entryTouches';
@@ -311,6 +311,10 @@ test('a name out of a stored header draws no icon, and a new key gets a name tha
   assert.deepEqual([nameProblem(' ', known), nameProblem('Green key', known)], ['Type a name.', undefined]);
   assert.match(nameProblem('blue key ', known) ?? '', /already/);
   assert.match(nameProblem('x'.repeat(61), known) ?? '', /60/);
+});
+
+test('what an authenticator is asked with stays the same in every version: another input releases another secret, and every added key would stop working', () => {
+  assert.equal(entryPrfInput('some-account').toString('hex'), '716fdf3560a0cd70a7350e01e2145b24982c536ac00002ce660f0e3e9da3b50c');
 });
 
 test('a known key that does not answer is never registered again by itself', async () => {
