@@ -121,6 +121,8 @@ interface Run {
   readonly closer: vscode.EventEmitter<number>;
   child: childProcess.ChildProcessWithoutNullStreams | undefined;
   over: boolean;
+  /** The command ended with code 0 and its output waits to be read: Enter closes the tab, nothing else is taken. */
+  read: boolean;
   /** The run's ONE once-only end (E3-D7): the first call destroys stdin and calls `onEnded`; later calls do nothing. */
   readonly ended: () => void;
 }
@@ -155,6 +157,7 @@ function maskedRun(options: MaskedRunOptions): { pty: vscode.Pseudoterminal; end
     closer,
     child: undefined,
     over: false,
+    read: false,
     ended: (): void => {
       if (run.over) {
         return;
@@ -169,7 +172,7 @@ function maskedRun(options: MaskedRunOptions): { pty: vscode.Pseudoterminal; end
     onDidClose: closer.event,
     open: () => openRun(run),
     close: () => closeRun(run),
-    handleInput: (data) => inputRun(run, data),
+    handleInput: (data) => (run.read ? closeOnEnter(run, data) : inputRun(run, data)),
   };
   return { pty, ended: run.ended };
 }
@@ -221,9 +224,24 @@ function listenToChild(run: Run, child: childProcess.ChildProcessWithoutNullStre
     // output would arrive after it — or not at all.
     run.writer.fire(forTerminal(masker.flush()));
     run.writer.fire(forTerminal(`\n[exit ${code ?? 'killed'}]\n`));
-    run.closer.fire(code ?? 1);
+    // The tab may now stay open for hours: a close then must not kill whatever got this process's number.
+    run.child = undefined;
     run.ended();
+    finish(run, code ?? 1);
   });
+}
+
+/**
+ * VS Code closes a tab at once when it is told code 0, and the output went with it (#611): after a 0 the tab waits for Enter. For
+ * any other code VS Code keeps the tab itself and names the code.
+ */
+function finish(run: Run, code: number): void {
+  if (code !== 0) {
+    run.closer.fire(code);
+    return;
+  }
+  run.read = true;
+  run.writer.fire(forTerminal('Press Enter to close this terminal.'));
 }
 
 function closeRun(run: Run): void {
@@ -247,6 +265,14 @@ function inputRun(run: Run, data: string): void {
   // Echo, because a pipe does not: without it typing into a prompt shows nothing.
   run.writer.fire(data === '\r' ? CRLF : data);
   writeToChild(run.child, data === '\r' ? '\n' : data);
+}
+
+/** Asked before `inputRun`: a run over SSH has its script on stdin and takes no key there. */
+function closeOnEnter(run: Run, data: string): void {
+  if (data === '\r' || data === '\n') {
+    run.read = false;
+    run.closer.fire(0);
+  }
 }
 
 /**

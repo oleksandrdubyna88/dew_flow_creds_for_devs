@@ -11,6 +11,7 @@ import {
   backupRetainDays,
 } from './backupPaths';
 import { dueForSnapshot, isSnapshotOf, snapshotFileName, snapshotsToPrune } from './backupSchedule';
+import { SnapshotPass } from './snapshotSaid';
 import { StorageManager } from './storageManager';
 import { TransportFactory } from './transportFactory';
 import { StoredAccount } from './types';
@@ -29,6 +30,17 @@ interface BackupState {
   lastRunIso?: string;
   lastHash?: string;
 }
+
+/** Why an account got no snapshot, and whether the timer must tell the person. */
+interface Skipped {
+  readonly why: string;
+  readonly tell: boolean;
+}
+
+const NOT_DUE: Skipped = { why: 'no snapshot is due', tell: false };
+const NO_SYNC_LOCATION = 'no sync location is set, so there is no vault file to copy. Use "Set Sync Location…".';
+const NOTHING_SYNCED = 'nothing has been synced yet, so there is nothing to snapshot. Run "Sync Now (NAS)" first.';
+const ALREADY_RUNNING = 'Another snapshot is still being written. Try again in a minute.';
 
 /**
  * Dated, encrypted snapshots of each account's vault, on a timer, into a folder the
@@ -90,43 +102,72 @@ export class BackupScheduler implements vscode.Disposable {
     void this.runDue();
   }
 
-  /** Snapshot every account whose window has elapsed. Called by the timer and by the command. */
-  // eslint-disable-next-line complexity
+  /** Snapshot every account whose window has elapsed. Called by the timer, and with `force` when a folder was chosen. */
   async runDue(force = false): Promise<void> {
+    await this.pass(force, (account, skipped) => {
+      if (skipped.tell) {
+        this.warnOnce(account, skipped.why);
+      }
+    });
+  }
+
+  /** **Snapshot Vault Now**: every account, and what came of it, for the person who asked. */
+  async takeNow(): Promise<SnapshotPass> {
+    const notFor: string[] = [];
+    const written = await this.pass(true, (account, { why }) => {
+      this.log(`backup skipped for ${account.email}: ${why}`);
+      notFor.push(`${account.email}: ${why.replace(/\.?$/, '.')}`);
+    });
+    return written === undefined ? { written: [], notFor: [ALREADY_RUNNING] } : { written, notFor };
+  }
+
+  /** The accounts a snapshot was written for, or nothing when another pass is still running. */
+  private async pass(force: boolean, onSkip: (account: StoredAccount, skipped: Skipped) => void): Promise<string[] | undefined> {
     if (this.running) {
-      return; // a slow network folder must not start a second pass on top of the first
+      return undefined; // a slow network folder must not start a second pass on top of the first
     }
     this.running = true;
     try {
+      const written: string[] = [];
       for (const account of this.storage.getAccounts()) {
-        // Per account, so one unreachable folder cannot stop the others. This is the
-        // "one failed unit is recorded and skipped" boundary.
-        try {
-          await this.snapshot(account, force);
-        } catch (error) {
-          this.warnOnce(account, describeError(error));
+        const skipped = await this.tried(account, force);
+        if (skipped === undefined) {
+          written.push(account.email);
+        } else {
+          onSkip(account, skipped);
         }
       }
+      return written;
     } finally {
       this.running = false;
     }
   }
 
+  /** Per account, so one unreachable folder cannot stop the others: the "one failed unit is recorded and skipped" boundary. */
+  private async tried(account: StoredAccount, force: boolean): Promise<Skipped | undefined> {
+    try {
+      return await this.snapshot(account, force);
+    } catch (error) {
+      return { why: describeError(error), tell: true };
+    }
+  }
+
+  /** Nothing when the file was written. */
   // eslint-disable-next-line complexity
-  private async snapshot(account: StoredAccount, force: boolean): Promise<void> {
+  private async snapshot(account: StoredAccount, force: boolean): Promise<Skipped | undefined> {
     const dir = backupDirFor(account);
     if (dir === undefined) {
-      return; // no backup location for this account: nothing was asked for
+      return { why: 'no snapshot folder is set. Use "Set Backup Location…".', tell: false }; // nothing was asked for
     }
 
     const state = this.stateFor(account);
     const last = state.lastRunIso === undefined ? undefined : new Date(state.lastRunIso);
     const hours = backupIntervalHoursFor(account);
     if (!force && hours <= 0) {
-      return; // snapshots switched off for this account
+      return NOT_DUE; // snapshots switched off for this account
     }
     if (!force && !dueForSnapshot(last, new Date(), hours)) {
-      return;
+      return NOT_DUE;
     }
 
     // A scheduled snapshot is the export ban's third route, and the only one nobody presses: it
@@ -135,13 +176,12 @@ export class BackupScheduler implements vscode.Disposable {
     // operator reading it can tell a policy refusal from a missing folder or a failed read.
     const refusal = refuseExit(this.corpPolicyOf?.(account.accountId), 'backup');
     if (refusal !== '') {
-      this.warnOnce(account, `scheduled backup skipped: ${refusal}`);
-      return;
+      return { why: `${force ? '' : 'scheduled backup skipped: '}${refusal}`, tell: true };
     }
 
     const transport = this.transports.forAccount(account);
     if (transport === undefined) {
-      return;
+      return { why: NO_SYNC_LOCATION, tell: false };
     }
 
     const content = await transport.readVault(account);
@@ -149,11 +189,7 @@ export class BackupScheduler implements vscode.Disposable {
       // Nothing synced yet. Writing an empty snapshot would put a useless file at the
       // TOP of a time-sorted list — the same trap the server's backup hit when it
       // archived an empty data directory after an outage and shadowed the good one.
-      this.warnOnce(
-        account,
-        'nothing has been synced yet, so there is nothing to snapshot. Set a sync location first.',
-      );
-      return;
+      return { why: NOTHING_SYNCED, tell: true };
     }
 
     const hash = crypto.createHash('sha256').update(content).digest('hex');
@@ -161,7 +197,7 @@ export class BackupScheduler implements vscode.Disposable {
       // Identical bytes. Re-writing them would fill a metered cloud folder with copies
       // of one unchanged vault, one per day, forever.
       await this.remember(account, { lastRunIso: new Date().toISOString(), lastHash: hash });
-      return;
+      return NOT_DUE;
     }
 
     await vscode.workspace.fs.createDirectory(dir);
@@ -178,7 +214,11 @@ export class BackupScheduler implements vscode.Disposable {
     await this.remember(account, { lastRunIso: new Date().toISOString(), lastHash: hash });
     this.warned.delete(account.accountId);
 
-    await this.prune(account, dir);
+    await this.prune(account, dir).catch((error: unknown) => {
+      // The new file is there: old ones that could not be removed must not turn it into "no snapshot".
+      this.warnOnce(account, `the snapshot was written, but old ones could not be removed: ${describeError(error)}`);
+    });
+    return undefined;
   }
 
   private async prune(account: StoredAccount, dir: vscode.Uri): Promise<void> {

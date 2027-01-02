@@ -18,12 +18,13 @@ import { CorpPolicyState } from './corpPolicy';
  */
 
 /** Which exit is being attempted — only for the wording; the permission is one. */
-export type Exit = 'export' | 'backup' | 'clone';
+export type Exit = 'export' | 'backup' | 'clone' | 'move';
 
 const WHAT: Record<Exit, string> = {
   export: 'Exporting',
   backup: 'Backing this account up to disk',
   clone: 'Cloning into another account',
+  move: 'Keeping the vault of this account in another place',
 };
 
 /**

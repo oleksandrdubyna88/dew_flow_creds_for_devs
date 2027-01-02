@@ -117,6 +117,7 @@ export function formStyleSheet(uiScale: number): string {
   .argRow { border: 1px solid var(--vscode-widget-border, #3c3c3c); border-radius: 4px; padding: 6px; margin-bottom: 6px; }
 .argTop { display: flex; gap: 6px; align-items: center; }
 .argTop input[type=text] { flex: 1; }
+.argTop select { flex: 0 0 auto; width: auto; }
 .argTop button { flex: 0 0 auto; min-width: 28px; }
 .argNote { width: 100%; margin-top: 4px; font-size: 0.9em; opacity: 0.85; }
 #commandPreview { font-family: var(--vscode-editor-font-family, monospace); opacity: 0.9; }

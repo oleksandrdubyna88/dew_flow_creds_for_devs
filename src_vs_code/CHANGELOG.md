@@ -15,6 +15,56 @@ The new database type `cassandra` takes a `cassandra://` address (port 9042 unle
 - Only a login with user and password is used. A server that asks for another one is sent nothing of the entry.
 - Cassandra is sent its password as it is, so the rules of Redis, ClickHouse and Elasticsearch hold, with the checkbox *Require TLS* too.
 
+### Fixed — the form keeps the options of a connection string (#608)
+
+- An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
+- A `mongodb+srv` address allows no port. If you type one, the string becomes `mongodb`, with `tls=true` written out unless it already says `tls` or `ssl`.
+
+### Fixed — an agent that changes a database password changes nothing else (#622)
+
+- The stored connection string keeps its options, such as `sslmode=require` or `Encrypt=True`, and the scheme `mongodb+srv`. Until now a rotation dropped them without a word. If an agent has rotated the password of a database entry for you, check that its options are still there; the version before it is under the entry.
+- A string in which the password cannot be replaced safely is refused before anything is changed, for example a MongoDB string with several hosts.
+
+### Fixed — three things a person could not do (#611)
+
+- **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the commands that change the sync location and the snapshots are refused, and removing the account leaves the vault on the company server. The VS Code settings for these places are not checked.
+- **Run with Secrets** keeps its terminal open after a command that ended well, until you press Enter. Until now the tab closed at once, with the output in it.
+- **The welcome text** of the empty view is shown. Three rows with nothing in them stood in its place.
+- **Set Sync PIN** on an account row is about that account, and no longer asks which one.
+
+### Fixed — texts that were not true (#611)
+
+- **My Role and Policy…** and the list of **Set Role…** no longer say that sharing and moving are "not yet applied". They are.
+- The list of folder types names all nine folders of a **Project**.
+- The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
+- **Delete remote too** says that a computer which still has the account writes its copy there again.
+- **Read this from code**: the last line under the code changes with the language. For a config in .env, YAML, XML, TOML or INI the text under the code says that the code reads JSON, and what to put in its place (not for Bash, which writes the text as it is). An agent that asks for the code is told the same.
+- The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
+- The text field of a port forward has its full width again.
+
+### Fixed — two things that went wrong without a word (#611)
+
+- **A port forward that cannot be read** is named when you save, and the form stays open. Until now the row was gone after the save.
+- **Snapshot Vault Now** says for which account no snapshot was taken, and why. Until now it always said that one was taken.
+
+### Fixed — security keys on a vault that is sealed to an organisation server (#611)
+
+- A **dev** can add a security key again, and remove the last one. Both failed, although the extension itself asks for the key to be registered again.
+- **Set Up Recovery Code** says at once that a sealed vault cannot have a printed code. Until now it went on and ended with an HTTP error.
+- When somebody is no longer a **dev**, the security keys that were sealed with the vault are taken out of it, and the person is told to register them again.
+
+### Fixed — a download is installed only when it was checked, and a print of a secret is noticed on every line of a script (#611)
+
+- **Install creds** and **Install the MCP Server…** stop when the checksum of the release cannot be read. Until now they installed the file with a warning.
+- The question before a script that prints a secret missed a print at the start of a later line, in Bash and PowerShell.
+
+### Changed — the help covers everything the product does, with pictures, and finds an answer from a pasted error message (#610)
+
+- **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
+- **Every article has at least one picture**, and three of them move. All of them show an invented vault.
+- **Something does not work?** Paste the message into the search: the help has 325 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
+
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)
 
 In a command of an agent, letters written as `\u0041` are refused, so that you read in the question what is sent. Behind an allowed one, such as `\u00fc`, they passed. No forbidden command got through that way.

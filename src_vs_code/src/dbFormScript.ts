@@ -62,32 +62,65 @@ export function dbFormScript(): string {
     const authority = str.slice(str.indexOf('://') + 3).split(/[/?#]/)[0];
     return u.port || (/:[0-9]+$/.test(authority) && OWN_PORTS[u.protocol]) || '';
   }
+  const isUrl = (str) => /^[a-z][a-z0-9+.:-]*:[/][/]/i.test(str);
+  // name=value;name=value: a value in quotes or braces may hold a ";", and a doubled quote stands for one.
+  const PAIR = /(?:^|;)([^;=]+)=(\\s*(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|[{](?:[^}]|[}][}])*[}])?[^;]*)/g;
+  // The names of each field, asked in this order; of a name written twice the last one counts. A pair with any other name is a part of the rest.
+  const PAIR_NAMES = {
+    server: ['server', 'host', 'data source', 'address', 'addr', 'network address'], port: ['port'], database: ['database', 'initial catalog'],
+    user: ['user id', 'uid', 'user', 'username'], password: ['password', 'pwd'],
+  };
+  const TYPE_OF_SCHEME = { postgres: 'postgres', postgresql: 'postgres', mysql: 'mysql', mariadb: 'mysql', mongodb: 'mongodb', 'mongodb+srv': 'mongodb' };
+  // What the string says and no field shows, a demand for TLS above all, and the type it says it for: an edit of a field writes it again.
+  // Redis and the types with the box have their own way to keep the demand.
+  const NO_REST = { type: '', query: '', hash: '', pairs: '', srv: false };
+  let dbRest = NO_REST;
+  function restFor(type, port) {
+    if (dbRest.type !== type) { return NO_REST; }
+    if (!dbRest.srv || !port) { return dbRest; }
+    // mongodb+srv allows no port and means TLS: with a port it is mongodb, and the demand is written out.
+    const says = dbRest.query.slice(1).split('&').some((option) => /^(tls|ssl)=/i.test(decodedOr(option)));
+    return { ...dbRest, srv: false, query: says ? dbRest.query : '?tls=true' + dbRest.query.replace('?', '&') };
+  }
+  // PostgreSQL takes these before the address itself, so they go into the fields: left in the rest, they would undo every edit.
+  const FIELD_OF_OPTION = new Map([['host', 'host'], ['port', 'port'], ['dbname', 'database'], ['user', 'user'], ['password', 'password']]);
+  function takeOptions(query, fields) {
+    const kept = query.slice(1).split('&').filter((option) => {
+      const name = decodedOr(option.split('=')[0]), raw = option.slice(option.indexOf('=') + 1);
+      const field = FIELD_OF_OPTION.get(name), value = name === 'dbname' ? raw : decodedOr(raw);
+      if (!field || (name !== 'password' && /[/,]/.test(value))) { return name !== 'hostaddr'; } // no field holds a socket or a list of hosts
+      fields[field] = value;
+      return false;
+    }).join('&');
+    return kept && '?' + kept;
+  }
   function parseConn(str) {
-    str = collapseDoubleScheme(str.trim());
-    const empty = { host: '', port: '', database: '', user: '', password: '' };
-    if (!str) { return empty; }
-    if (str.indexOf('://') > 0) {
-      try {
-        const u = new URL(str);
-        const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
-        let db = u.pathname;
-        if (db.startsWith('/')) { db = db.slice(1); }
-        return { host: u.hostname, port: portIn(u, str), database: DB_TLS[val('dbType')] ? dec(db) : db.split('?')[0],
-                 user: dec(u.username), password: dec(u.password) };
-      } catch { return null; }
-    }
-    const kv = {};
-    for (const part of str.split(';')) {
-      const i = part.indexOf('=');
-      if (i > 0) { kv[part.slice(0, i).trim().toLowerCase()] = part.slice(i + 1).trim(); }
-    }
-    const server = kv['server'] || kv['host'] || kv['data source'] || '';
-    let host = server, port = kv['port'] || '';
-    const m = server.match(new RegExp('^(.*?)[,:]([0-9]+)$'));
+    str = str.trim();
+    if (!str) { return { host: '', port: '', database: '', user: '', password: '', rest: NO_REST }; }
+    return isUrl(str) ? parseUrl(collapseDoubleScheme(str)) : parsePairs(str);
+  }
+  function parseUrl(str) {
+    try {
+      const u = new URL(str);
+      const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+      let db = u.pathname;
+      if (db.startsWith('/')) { db = db.slice(1); }
+      const fields = { host: u.hostname, port: portIn(u, str), database: DB_TLS[val('dbType')] ? dec(db) : db.split('?')[0], user: dec(u.username), password: dec(u.password) };
+      const type = TYPE_OF_SCHEME[u.protocol.slice(0, -1)] || '';
+      const query = type === 'postgres' ? takeOptions(u.search, fields) : u.search;
+      return { ...fields, rest: { ...NO_REST, type, query, hash: u.hash, srv: u.protocol === 'mongodb+srv:' } };
+    } catch { return null; }
+  }
+  function parsePairs(str) {
+    const pairs = [...str.matchAll(PAIR)].map(([, name, value]) => ({ key: name.trim().toLowerCase(), value: value.trim(), text: ';' + name.trim() + '=' + value.trim() }));
+    if (pairs.length === 0) { return null; } // half a word is no string yet
+    const field = (name) => PAIR_NAMES[name].map((key) => pairs.filter((pair) => pair.key === key).map((pair) => pair.value).pop()).find((value) => value) || '';
+    const known = Object.values(PAIR_NAMES).flat();
+    let host = field('server'), port = field('port');
+    const m = host.match(new RegExp('^(.*?)[,:]([0-9]+)$'));
     if (m) { host = m[1]; port = port || m[2]; }
-    return { host, port, database: kv['database'] || kv['initial catalog'] || '',
-             user: kv['user id'] || kv['uid'] || kv['user'] || kv['username'] || '',
-             password: kv['password'] || kv['pwd'] || '' };
+    return { host, port, database: field('database'), user: field('user'), password: field('password'),
+             rest: { ...NO_REST, type: 'mssql', pairs: pairs.filter((pair) => !known.includes(pair.key)).map((pair) => pair.text).join('') } };
   }
 
   function decodedOr(text) { try { return decodeURIComponent(text); } catch { return text; } }
@@ -100,18 +133,19 @@ export function dbFormScript(): string {
   function buildConn(type, p) {
     p = { ...p, host: cleanHostValue(p.host || '') };
     if (!p.host && !p.database && !p.user && !p.password) { return ''; }
+    const rest = restFor(type, p.port);
     if (type === 'mssql') {
       const out = [];
       if (p.host) { out.push('Server=' + p.host + (p.port ? ',' + p.port : '')); }
       if (p.database) { out.push('Database=' + p.database); }
       if (p.user) { out.push('User Id=' + p.user); }
       if (p.password) { out.push('Password=' + p.password); }
-      return out.join(';');
+      return out.join(';') + rest.pairs;
     }
     // Redis: a demand for TLS stays, now in the scheme, and a password may stand with no user.
     const redis = demandsTls(val('dbConnection').trim()) ? 'rediss' : 'redis';
     const tls = DB_TLS[type];
-    const scheme = tls ? sideOf(tls.schemes) : { postgres: 'postgresql', mongodb: 'mongodb', redis }[type] || 'mysql';
+    const scheme = tls ? sideOf(tls.schemes) : { postgres: 'postgresql', mongodb: rest.srv ? 'mongodb+srv' : 'mongodb', redis }[type] || 'mysql';
     let s = scheme + '://';
     if (p.user || (type === 'redis' && p.password)) {
       s += encodeURIComponent(p.user);
@@ -122,7 +156,7 @@ export function dbFormScript(): string {
     if (p.port) { s += ':' + p.port; }
     if (p.database && type !== 'elasticsearch') { s += '/' + (tls ? encodeURIComponent(p.database) : p.database); }
     if (tls && tls.schemes[0] === tls.schemes[1] && tlsBox.checked) { s += '?tls=true'; }
-    return s;
+    return s + (rest.query && !p.database ? '/' : '') + rest.query + rest.hash;
   }
 
   function dbPartValues() {
@@ -145,6 +179,7 @@ export function dbFormScript(): string {
     syncTlsFromString();
     const parsed = parseConn(val('dbConnection'));
     if (!parsed) { return; }
+    dbRest = parsed.rest;
     dbSyncing = true;
     for (const [part, id] of Object.entries(dbPartIds)) {
       const el = document.getElementById(id);

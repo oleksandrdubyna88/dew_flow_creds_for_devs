@@ -2,9 +2,7 @@ import { dbEngineOf } from './dbEngine';
 import { isSecondKey } from './secondValues';
 import { EntityViewOptions, portableSshCommand } from './entityViewPage';
 import { cliCommandFor } from './cliCommandText';
-import { DEFAULT_SNIPPET_LANGUAGE, snippetFor } from './configSnippet';
-import { CONFIG_KEY_ENV } from './configKey';
-import { configFileNameFor } from './configFile';
+import { DEFAULT_SNIPPET_LANGUAGE, snippetContextOf, snippetFor } from './configSnippet';
 import { normalizeArgs } from './commandLine';
 import { commandRowsOf } from './entityCommandRows';
 import { normalizeForwards, normalizeTags, renderForward } from './sshOptions';
@@ -103,10 +101,7 @@ export async function copyValueFor(
     return snippetFor(
       parts[1] ?? DEFAULT_SNIPPET_LANGUAGE,
       parts[2] ?? '',
-      {
-      envVar: CONFIG_KEY_ENV,
-      fileName: configFileNameFor(d.configFileName, d.configFormat ?? 'json', d.name),
-    },
+      snippetContextOf(d),
     ).code;
   }
   // A credential's second password (#52), read from its own record at the moment the button is

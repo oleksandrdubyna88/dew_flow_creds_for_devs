@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drives deploy/restore-archive.sh end to end, with `docker` replaced by a shim.
+# Drives deploy/restore-archive.sh end to end, and the stop and rollback of deploy/restore.sh, with `docker` replaced by a shim.
 #
 #   ./deploy/restore-archive-itest.sh
 #
@@ -33,6 +33,10 @@ fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="${HERE}/restore-archive.sh"
+# The name the server gives the settings in an archive, read from the server itself: this file and the script once
+# agreed on a name that no server ever wrote.
+SNAPSHOT_NAME="$(sed -nE 's/.*const string EntryName = "([^"]+)".*/\1/p' "${HERE}/../src_minimalapi_server/src/BackupConfigSnapshot.cs")"
+[[ -n "$SNAPSHOT_NAME" ]] || { echo "the name of the settings file was not found in BackupConfigSnapshot.cs"; exit 1; }
 FAILS=0
 
 # Every world is an owned folder (.github/scripts/lib/owned.sh): claimed first, removed by the helper's one exit trap,
@@ -53,9 +57,12 @@ yesno() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi }
 world() {
   owned_dir WORLD world || exit 1
   mkdir -p "${WORLD}/deploy" "${WORLD}/bin"
-  cp "$SCRIPT" "${WORLD}/deploy/restore-archive.sh"
-  chmod +x "${WORLD}/deploy/restore-archive.sh"
-  printf 'DATA_DIR=./data\nVAULT_IMAGE=vault:test\n' > "${WORLD}/deploy/.env"
+  # -p keeps the mode: the script must be executable as it is in the repository.
+  cp -p "$SCRIPT" "${HERE}/restore.sh" "${HERE}/docker-compose.yml" "${WORLD}/deploy/"
+  printf 'DATA_DIR=./data\nVAULT_IMAGE=vault:test\nALLOWED_DOMAINS=example.com\nLOGIN_KEY_KEK=OTHERVALUE\nMAX_INBOX_ITEMS=\n' > "${WORLD}/deploy/.env"
+  # The scratch folders of the scripts: a folder of their own, so that a check can say that nothing stayed.
+  mkdir -p "${WORLD}/tmp"
+  printf '%s' "$SNAPSHOT_NAME" > "${WORLD}/snapshot-name"
   mkdir -p "${WORLD}/deploy/data/vaults"
   printf 'the vault that is here now' > "${WORLD}/deploy/data/vaults/alice.bin"
   printf 'CVBK-not-really' > "${WORLD}/archive.cvbk"
@@ -106,6 +113,11 @@ if [[ "$1" == "run" ]]; then
   # write where the real binary would have written.
   scratch=""
   prev=""
+  # The image has a user of its own, and the scratch directory is closed to it: without --user the real
+  # binary finds no key there. Seen on a real stack, where no restore had ever worked.
+  case " $* " in
+    *"-archive "*) [[ " $* " == *" --user $(id -u):$(id -g) "* ]] || { echo "The key file '/scratch/key' does not exist." >&2; exit 1; } ;;
+  esac
   for arg in "$@"; do
     [[ "$prev" == "-v" && "$arg" == *":/scratch" ]] && scratch="${arg%:/scratch}"
     prev="$arg"
@@ -120,8 +132,8 @@ if [[ "$1" == "run" ]]; then
         # What a real decrypt produces: the tree, its vaults, and the plaintext config snapshot.
         mkdir -p "${scratch}/tree/vaults" "${scratch}/tree/org/backup"
         printf 'the vault from the archive' > "${scratch}/tree/vaults/alice.bin"
-        printf 'Vault__LoginKey__Kek=SECRETVALUE\nVault__DataDir=/data\n' \
-          > "${scratch}/tree/backup-config-snapshot.env"
+        printf '# a comment\nVault__LoginKey__Kek=SECRETVALUE=\nVault__DataDir=/data\nVault__AllowedDomains=example.com\nVault__MaxInboxItems=500\n' \
+          | tee "${WORLD}/expected-settings" > "${scratch}/tree/$(cat "${WORLD}/snapshot-name")"
         exit 0 ;;
     esac
   done
@@ -130,11 +142,13 @@ if [[ "$1" == "run" ]]; then
 fi
 exit 0
 SHIM
-  chmod +x "${WORLD}/bin/docker"
+  # The scripts ask forty times, two seconds apart, whether the stack is healthy. The shim's answer does not change.
+  printf '#!/bin/sh\nexit 0\n' > "${WORLD}/bin/sleep"
+  chmod +x "${WORLD}/bin/docker" "${WORLD}/bin/sleep"
 }
 
 run_restore() {
-  (cd "${WORLD}/deploy" && printf 'y\n' | TMPDIR="$WORLD" ./restore-archive.sh "${WORLD}/archive.cvbk" \
+  (cd "${WORLD}/deploy" && printf 'y\n' | TMPDIR="${WORLD}/tmp" ./restore-archive.sh "${WORLD}/archive.cvbk" \
     --key-file "${WORLD}/key.txt" "$@" 2>&1)
 }
 
@@ -145,10 +159,10 @@ printf '\nrestore-archive.sh, driven as a program (docker is a shim)\n\n'
 
 # ---- 1. the arguments --------------------------------------------------------------------------
 world; key
-out="$(cd "${WORLD}/deploy" && TMPDIR="$WORLD" ./restore-archive.sh 2>&1)"
+out="$(cd "${WORLD}/deploy" && TMPDIR="${WORLD}/tmp" ./restore-archive.sh 2>&1)"
 check "no archive named: refused with the usage" \
   "$(yesno grep -q 'which archive' <<<"$out")" "$out"
-out="$(cd "${WORLD}/deploy" && TMPDIR="$WORLD" ./restore-archive.sh /nope.cvbk --key-file "${WORLD}/key.txt" 2>&1)"
+out="$(cd "${WORLD}/deploy" && TMPDIR="${WORLD}/tmp" ./restore-archive.sh /nope.cvbk --key-file "${WORLD}/key.txt" 2>&1)"
 check "an archive that does not exist: refused by name" \
   "$(yesno grep -q 'does not exist' <<<"$out")" "$out"
 check "...and nothing was asked of docker" \
@@ -162,6 +176,7 @@ check "...and the stack was never stopped" \
   "$(yesno grep -qv 'compose down' "$DOCKER_LOG")" "$(cat "$DOCKER_LOG")"
 check "...and the live data is untouched" \
   "$(yesno grep -qx 'the vault that is here now' "${WORLD}/deploy/data/vaults/alice.bin")"
+check "...and the old settings were not written down" "$(yesno test ! -e "${WORLD}/deploy/.env.snapshot.restored")"
 
 # ---- 3. a key that does not open it: refused BEFORE anything is touched --------------------------
 world; key
@@ -205,7 +220,16 @@ check "...the previous data was moved aside, not deleted" \
 check "...the in-progress marker is gone" \
   "$(yesno test ! -f "${WORLD}/deploy/data.restore-in-progress")"
 check "...the plaintext config snapshot is NOT left in the data directory" \
-  "$(yesno test ! -f "${WORLD}/deploy/data/backup-config-snapshot.env")"
+  "$(yesno test ! -f "${WORLD}/deploy/data/${SNAPSHOT_NAME}")"
+kept="${WORLD}/deploy/.env.snapshot.restored"
+check "...it is beside .env, whole, for the person who needs the old login key" \
+  "$(yesno cmp "${WORLD}/expected-settings" "$kept")" "$out"
+check "...and only its owner can read it" "$(yesno test "$(stat -c %a "$kept" 2>/dev/null)" = 600)"
+check "...the output names the file" "$(yesno grep -q '.env.snapshot.restored' <<<"$out")" "$out"
+check "...the setting that differs is named as it is in .env" "$(yesno grep -qx ' *LOGIN_KEY_KEK' <<<"$out")" "$out"
+check "...one that is the same is not named" "$(yesno test -z "$(grep 'ALLOWED_DOMAINS' <<<"$out")")" "$out"
+check "...nor an empty one whose default is the same" "$(yesno test -z "$(grep 'MAX_INBOX_ITEMS' <<<"$out")")" "$out"
+check "...and no scratch folder is left" "$(yesno test -z "$(ls -A "${WORLD}/tmp")")"
 check "...and its SECRET was never printed" \
   "$(yesno bash -c "! grep -q 'SECRETVALUE' <<<\"\$(cat <<'EOF'
 $out
@@ -223,6 +247,12 @@ check "...the original data is back where it was" \
   "$(cat "${WORLD}/deploy/data/vaults/alice.bin" 2>/dev/null)"
 check "...and the marker was cleared, so a retry is not refused" \
   "$(yesno test ! -f "${WORLD}/deploy/data.restore-in-progress")"
+check "...and the old settings are still there: a missing key may be why it did not start" \
+  "$(yesno grep -q 'SECRETVALUE' "${WORLD}/deploy/.env.snapshot.restored")"
+: > "$DOCKER_LOG"
+printf 'healthy' > "${WORLD}/health"
+out="$(run_restore)"
+check "...a second try that finds them unchanged goes on" "$(yesno grep -q 'restored and healthy' <<<"$out")" "$out"
 
 # ---- 8. the rollback STOPS the stack before it touches the data ---------------------------------
 world; key
@@ -268,6 +298,104 @@ check "...so both copies exist and neither was destroyed" \
   "$(yesno bash -c "test -d '${displaced_dir}' && test -d '${WORLD}/deploy/data'")"
 check "...and leaves the marker, which names where the previous data is" \
   "$(yesno test -f "${WORLD}/deploy/data.restore-in-progress")"
+
+# ---- 10. somebody else's settings are never written over -----------------------------------------
+world; key
+printf 'Vault__LoginKey__Kek=AN-OLDER-ONE\n' > "${WORLD}/deploy/.env.snapshot.restored"
+out="$(run_restore)"
+check "an older settings file with other values stops the restore" \
+  "$(yesno grep -q 'other settings' <<<"$out")" "$out"
+check "...it is not written over" \
+  "$(yesno grep -qx 'Vault__LoginKey__Kek=AN-OLDER-ONE' "${WORLD}/deploy/.env.snapshot.restored")"
+check "...and the stack was not stopped" \
+  "$(yesno bash -c "! grep -q 'compose down' '$DOCKER_LOG'")" "$(cat "$DOCKER_LOG")"
+
+world; key
+ln -s .env "${WORLD}/deploy/.env.snapshot.restored"
+out="$(run_restore)"
+check "a link in the place of the settings file is not followed" \
+  "$(yesno bash -c "grep -q 'LOGIN_KEY_KEK=OTHERVALUE' '${WORLD}/deploy/.env' && ! grep -q 'compose down' '$DOCKER_LOG'")" "$out"
+
+# Another restore ends while this one waits for the answer: its file appears after this one looked, just before it writes.
+world; key
+# shellcheck disable=SC2016   # the shim expands them, not this line
+printf '#!/bin/sh\necho "Vault__LoginKey__Kek=AN-OLDER-ONE" > .env.snapshot.restored\nexec "$(PATH=/usr/bin:/bin command -v mktemp)" "$@"\n' > "${WORLD}/bin/mktemp"; chmod +x "${WORLD}/bin/mktemp"
+(cd "${WORLD}/deploy" && printf 'y\n' | TMPDIR="${WORLD}/tmp" ./restore-archive.sh "${WORLD}/archive.cvbk" --key-file "${WORLD}/key.txt" >/dev/null 2>&1)
+rm "${WORLD}/bin/mktemp"   # the worlds before stay on PATH
+check "settings that another restore wrote meanwhile are not replaced" \
+  "$(yesno grep -qx 'Vault__LoginKey__Kek=AN-OLDER-ONE' "${WORLD}/deploy/.env.snapshot.restored")"
+check "...and the stack was not stopped" "$(yesno test -z "$(grep 'compose down' "$DOCKER_LOG")")"
+
+world
+check "every setting the compose file takes from .env can be compared" \
+  "$(yesno test "$(grep -cE '^ +[A-Za-z]+(__[A-Za-z0-9]+)+:.*[$][{]' "${WORLD}/deploy/docker-compose.yml")" = \
+    "$(grep -cE '^ +([A-Za-z]+(__[A-Za-z0-9]+)+): "?[$][{]([A-Z0-9_]+)(:[-?]([^}]*))?[}]"?$' "${WORLD}/deploy/docker-compose.yml")")"
+
+world; key
+# shellcheck disable=SC2016   # the shim expands them, not this line
+printf '#!/bin/sh\ncase "$2" in .env.snapshot.restored.*) printf half > "$2"; exit 1;; esac\nexec /bin/cp "$@"\n' > "${WORLD}/bin/cp"; chmod +x "${WORLD}/bin/cp"
+out="$(run_restore)"
+check "settings that cannot be written down stop the restore before the stack" \
+  "$(yesno test -z "$(grep 'compose down' "$DOCKER_LOG")")" "$out"
+check "...and leave no half-written file" "$(yesno test -z "$(find "${WORLD}/deploy" -name '.env.snapshot*')")"
+rm "${WORLD}/bin/cp"
+out="$(run_restore)"
+check "...so the next try works" "$(yesno grep -q 'restored and healthy' <<<"$out")" "$out"
+
+# ---- 11. restore.sh, the one for the host's own .tar.gz ------------------------------------------
+tar_world() {
+  world
+  mkdir -p "${WORLD}/src/data/vaults" "${WORLD}/src/certs/conf/live"
+  printf 'the vault from the archive' > "${WORLD}/src/data/vaults/alice.bin"
+  printf 'PRIVATE' > "${WORLD}/src/certs/conf/live/privkey.pem"
+  tar -czf "${WORLD}/cred-vault-1.tar.gz" -C "${WORLD}/src" data certs
+}
+run_tar_restore() {
+  (cd "${WORLD}/deploy" && printf 'y\n' | TMPDIR="${WORLD}/tmp" ./restore.sh "${WORLD}/cred-vault-1.tar.gz" 2>&1)
+}
+nothing_unpacked() { check "...and nothing of the archive, which holds private keys, stays unpacked" "$(yesno test -z "$(ls -A "${WORLD}/tmp")")"; }
+
+tar_world
+out="$(run_tar_restore)"
+check "restore.sh: a good restore reports itself healthy" "$(yesno grep -q 'restored and healthy' <<<"$out")" "$out"
+check "...the archive's vault is in place" \
+  "$(yesno grep -qx 'the vault from the archive' "${WORLD}/deploy/data/vaults/alice.bin")"
+nothing_unpacked
+
+# It fails between moving the old data away and making the new folder.
+tar_world
+printf '#!/bin/sh\n[ "$*" = "-p ./data" ] && exit 1\nexec /bin/mkdir "$@"\n' > "${WORLD}/bin/mkdir"; chmod +x "${WORLD}/bin/mkdir"
+out="$(run_tar_restore)"
+rm "${WORLD}/bin/mkdir"
+check "restore.sh: the old data comes back also when the new folder was never made" \
+  "$(yesno grep -qx 'the vault that is here now' "${WORLD}/deploy/data/vaults/alice.bin")" "$out"
+
+tar_world
+printf '1' > "${WORLD}/down-rc"
+out="$(run_tar_restore)"
+check "restore.sh: a stack that will not stop refuses the restore" \
+  "$(yesno grep -q 'could not be stopped' <<<"$out")" "$out"
+check "...and the data was NOT moved out from under a live server" \
+  "$(yesno bash -c "grep -qx 'the vault that is here now' '${WORLD}/deploy/data/vaults/alice.bin' && ! ls -d '${WORLD}/deploy/data.before-restore-'*")"
+nothing_unpacked
+
+tar_world
+printf 'starting' > "${WORLD}/health"
+out="$(run_tar_restore)"
+check "restore.sh: a stack that never becomes healthy is rolled back" \
+  "$(yesno grep -qx 'the vault that is here now' "${WORLD}/deploy/data/vaults/alice.bin")" "$out"
+nothing_unpacked
+
+tar_world
+printf 'starting' > "${WORLD}/health"
+printf '1' > "${WORLD}/rollback-down-rc"
+out="$(run_tar_restore)"
+displaced_dir="$(find "${WORLD}/deploy" -maxdepth 1 -name 'data.before-restore-*' | head -1)"
+check "restore.sh: a rollback that cannot stop the stack leaves both copies alone" \
+  "$(yesno bash -c "grep -qx 'the vault that is here now' '${displaced_dir}/vaults/alice.bin' && grep -qx 'the vault from the archive' '${WORLD}/deploy/data/vaults/alice.bin'")" "$out"
+check "...and says where the previous data is, and what to do in which order" \
+  "$(yesno bash -c "grep -A9 'could NOT be stopped' | grep -A1 'mv ./data ./data.failed' | grep -q 'mv ./${displaced_dir##*/} ./data'" <<<"$out")" "$out"
+nothing_unpacked
 
 printf '\n'
 if [[ "$FAILS" -eq 0 ]]; then

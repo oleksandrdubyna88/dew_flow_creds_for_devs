@@ -1,14 +1,11 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildDbConnectionString, parseDbConnectionString } from '../dbConnString';
+import { parseDbConnectionString } from '../dbConnString';
 import { withoutPassword } from '../dbConnStringShown';
 import { dbDisplay } from '../viewerOptions';
 
-test('round-trips through build → parse for URI types', () => {
-  const parts = { host: 'h', port: '3306', database: 'db', user: 'u u', password: 'p@ss' };
-  const built = buildDbConnectionString('mysql', parts);
-  assert.equal(built, 'mysql://u%20u:p%40ss@h:3306/db');
-  assert.deepEqual(parseDbConnectionString(built), parts);
+test('the parts of a URL are read decoded', () => {
+  assert.deepEqual(parseDbConnectionString('mysql://u%20u:p%40ss@h:3306/db'), { host: 'h', port: '3306', database: 'db', user: 'u u', password: 'p@ss' });
 });
 
 test('the port shown is the one that is asked: one written out, also where it is the own port of the scheme, or else the standard one', () => {

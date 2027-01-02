@@ -47,7 +47,7 @@ function stringOr(value: unknown, fallback: string): string {
  * The forwarding rows as the webview posts them.
  *
  * <p>Read defensively and validated by the same function the command builders use: a row that
- * does not parse is DROPPED rather than stored, because a stored rule that cannot be rendered is
+ * does not parse is never stored (the save is refused first, see {@link unreadableForward}), because a stored rule that cannot be rendered is
  * a rule that silently does nothing on every future connection.</p>
  */
 export function readForwardRows(data: Record<string, unknown>): PortForward[] {
@@ -58,6 +58,12 @@ export function readForwardRows(data: Record<string, unknown>): PortForward[] {
   return raw
     .map((row) => forwardFromRow(row))
     .filter((forward): forward is PortForward => forward !== undefined);
+}
+
+/** The place (from 1) of the first row {@link readForwardRows} would drop, or 0. A row nobody filled in does not count. */
+export function unreadableForward(data: Record<string, unknown>): number {
+  const rows = Array.isArray(data.portForwards) ? data.portForwards : [];
+  return rows.findIndex((row) => forwardFromRow(row) === undefined && stringOr(asRecord(row)?.rule, '').trim() !== '') + 1;
 }
 
 /** One posted row, validated by the same parser the command builders use. */

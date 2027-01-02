@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { ALLOW_WINDOW } from '../agentConsent';
 import type { AgentKeyFacts, AgentWindow } from '../agentBoard';
 import { AgentView } from '../agentView';
+import { type OrgRecoveryAccess, accountContextValue } from '../orgRecoveryAccess';
 import type { AgentSource } from '../agentRows';
 import { clockAt } from '../requestTime';
 import { ExpansionMemory, expansionKey } from '../treeExpansion';
@@ -202,20 +203,51 @@ test('two windows with the same key: each action, through the row of A, changes 
   assert.equal(drawn(a.tree)[2], `    k1 name | ${short(a.agent.loadedKeys()[0].fingerprint)}`);
 
   Object.assign(entry.details as EntityMetadata, { pinProtected: true });
-  assert.match(press('agentKeyUnload', keyRow(a.tree)), /Add to SSH Agent serves it again/, 'a reload does not bring back a key with its own PIN');
+  assert.match(press('agentKeyUnload', keyRow(a.tree)), /To serve it again, choose Remove from SSH Agent and then Add to SSH Agent/, 'a reload does not bring back a key with its own PIN');
 
   await a.close();
   await until('a closed window leaves the list', async () => (await viewOfB.watch.poll(), viewOfB.watch.all().length === 0));
 });
 
-test('the three actions are on the keys of this window only, no command of another row is offered there, and none is in the Command Palette', () => {
-  const { contributes } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
-    contributes: { commands: { command: string }[]; menus: Record<string, { command: string; when?: string }[]> };
+test('with nothing to list the tree is empty, so that VS Code shows the welcome text; anything to list brings the rows back (#611)', () => {
+  const w = world({ also: ['../treeDataProvider'], vscode: VSCODE });
+  const own = { kind: 'live', pid: 1, here: true, at: 0, window: 'mine', socket: undefined, keys: [], more: 0 } as AgentWindow;
+  const rows = (given: { accounts?: unknown[]; shares?: unknown[]; bridges?: unknown[]; query?: string; windows?: AgentWindow[] }): number => {
+    const storage = { ...agentStorage({}), getAccounts: () => given.accounts ?? [] };
+    const tree = new (w.modules[0] as TreeModule).CredTreeDataProvider(storage as never, {} as never);
+    tree.sharing = { ownShares: given.shares ?? [] } as never;
+    tree.agentSource = { windows: () => given.windows ?? [], marked: () => [], nameOf: () => undefined, now: () => 0 };
+    tree.bridgeSource = { stateOf: () => undefined, rows: () => (given.bridges ?? []) as never };
+    tree.setSearchQuery(given.query ?? '');
+    const count = tree.getChildren().length;
+    tree.dispose();
+    return count;
   };
-  const offered = (viewItem: string): string[] =>
-    contributes.menus['view/item/context']
-      .filter(({ when = '' }) => when.split('&&').every((part) => holds(part.trim(), viewItem)))
-      .map(({ command }) => command.replace('credSshManager.', ''));
+  assert.deepEqual([rows({}), rows({ windows: [own] })], [0, 0], 'no agent at all, and an agent without a key');
+  const something = [
+    { accounts: agentStorage({}).getAccounts() },
+    { shares: [{}] },
+    { bridges: [{}] },
+    { query: 'web' },
+    { windows: [{ ...own, more: 1 } as AgentWindow] },
+    { windows: [own, { kind: 'unreported', pid: 2 } as AgentWindow] },
+  ];
+  assert.deepEqual(something.filter((given) => rows(given) === 0), []);
+});
+
+test('a company account has every item of an ordinary account, and its own beside them (#611)', () => {
+  const ordinary = offered('account');
+  assert.ok(ordinary.includes('removeAccount') && ordinary.includes('setAccountNasPath'), ordinary.join());
+  const own = (access: OrgRecoveryAccess): string[] => offered(accountContextValue(access)).filter((one) => !ordinary.includes(one));
+  for (const access of ['enrolled', 'dev', 'admin', 'officer'] as const) {
+    assert.deepEqual(ordinary.filter((one) => !offered(accountContextValue(access)).includes(one)), [], access);
+  }
+  assert.deepEqual(own('dev'), own('enrolled'));
+  assert.ok(own('officer').length > own('admin').length && own('admin').length > own('enrolled').length);
+  assert.deepEqual([...new Set(offered('folder').filter((one) => ordinary.includes(one)))], ['addEntity', 'addFolder']);
+});
+
+test('the three actions are on the keys of this window only, no command of another row is offered there, and none is in the Command Palette', () => {
   assert.deepEqual(offered('sshAgentKey:here:paused'), ['agentKeyAskAgain', 'agentKeyResume', 'agentKeyUnload']);
   assert.deepEqual(offered('sshAgentKey:here'), ['agentKeyAskAgain', 'agentKeyUnload']);
   assert.deepEqual(['sshAgentKey', 'sshAgentKey:paused', 'sshAgentWindow', 'sshAgentsRoot', 'sshAgentNote'].flatMap(offered), []);
@@ -225,11 +257,20 @@ test('the three actions are on the keys of this window only, no command of anoth
   }
 });
 
+const { contributes } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
+  contributes: { commands: { command: string }[]; menus: Record<string, { command: string; when?: string }[]> };
+};
+/** What the menu of a row with this `contextValue` offers. */
+const offered = (viewItem: string): string[] =>
+  contributes.menus['view/item/context']
+    .filter(({ when = '' }) => when.split('&&').every((part) => holds(part.trim(), viewItem)))
+    .map(({ command }) => command.replace('credSshManager.', ''));
+
 /** One condition of a `when` clause, as far as the menus of this view use them. */
 function holds(condition: string, viewItem: string): boolean {
   const pattern = /^(!\()?viewItem =~ \/(.*)\/\)?$/.exec(condition);
   if (pattern !== null) {
     return new RegExp(pattern[2]).test(viewItem) === (pattern[1] === undefined);
   }
-  return condition === 'view == credSshManagerView' || condition === `viewItem == ${viewItem}`;
+  return condition === 'view == credSshManagerView' || condition.replace(/^\(|\)$/g, '').split(' || ').includes(`viewItem == ${viewItem}`);
 }
