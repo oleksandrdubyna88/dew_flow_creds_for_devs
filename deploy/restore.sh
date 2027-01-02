@@ -62,28 +62,44 @@ fi
 read -r -p "Restore over ${DATA_DIR}? The current data is moved aside, not deleted. [y/N] " reply
 [[ "$reply" =~ ^[Yy]$ ]] || { log "aborted; nothing was changed"; exit 0; }
 
+# NOT '|| true': moving the data directory out from under a running server is how a half-written blob
+# is produced.
 log "stopping the stack"
-docker compose down >/dev/null 2>&1 || true
+docker compose down >/dev/null 2>&1 ||
+  die "the stack could not be stopped, so nothing was moved. Run 'docker compose down' here and read its output."
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DISPLACED=""
+STAGE=""
 
 # Past this line the service is DOWN and the data has been moved. Any failure
 # from here must put both back — found by rehearsing: the script died on a bad
 # archive and left the stack stopped with the data sitting under another name,
 # which is a worse position than the one the operator started in.
 # Invoked only by the EXIT trap below.
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 rollback() {
   local rc=$?
+  # The unpacked archive holds the private keys of the certificate.
+  [[ -n "$STAGE" ]] && rm -rf "$STAGE"
   [[ $rc -eq 0 ]] && return 0
   warn "restore failed — putting everything back"
+  # The stack may be up: a health check that never goes green is the commonest way to get here.
+  if ! docker compose down >/dev/null 2>&1; then
+    warn "the stack could NOT be stopped, so the data was not moved back."
+    [[ -n "$DISPLACED" ]] && warn "the previous data is at ${DISPLACED}"
+    warn "stop the stack by hand, move that folder back to ${DATA_DIR}, then start the stack."
+    return "$rc"
+  fi
   if [[ -n "$DISPLACED" && -d "$DISPLACED" ]]; then
     rm -rf "$DATA_DIR"
     mv "$DISPLACED" "$DATA_DIR"
     warn "original data restored to ${DATA_DIR}"
   fi
-  docker compose up -d >/dev/null 2>&1 || true
+  if ! docker compose up -d >/dev/null 2>&1; then
+    warn "the stack did NOT start again. Run 'docker compose up -d' here and read its output."
+    return "$rc"
+  fi
   warn "the stack has been started again; nothing was lost"
   return "$rc"
 }
@@ -138,4 +154,4 @@ fi
 
 warn "the stack did not become healthy after the restore:"
 docker compose logs --tail 30 vault >&2
-die "restore did not converge. The previous data is still at ${DATA_DIR}.before-restore-${STAMP}"
+die "restore did not converge"

@@ -318,7 +318,7 @@ jobs:
           # restore-archive.sh is here from the day it lands: it is the one script whose failure mode
           # is a stack that is down with the data moved aside, so a typo in it costs an outage. Its
           # harness is here too — one that cannot parse proves nothing and says so quietly.
-          $SHELLCHECK deploy/update.sh deploy/backup.sh deploy/restore-archive.sh
+          $SHELLCHECK deploy/update.sh deploy/backup.sh deploy/restore-archive.sh deploy/restore.sh
           # -x follows the one `source` of owned.sh (E2.4.S2).
           $SHELLCHECK -x deploy/restore-archive-itest.sh
           # The container entrypoints are POSIX sh, not bash.

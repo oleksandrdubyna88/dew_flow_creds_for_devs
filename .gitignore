@@ -111,6 +111,7 @@ Thumbs.db
 # Operator-authored compose environment: contains the tenant id, the allowed
 # domains, and (for the Local scheme) an HMAC signing key.
 deploy/.env
+deploy/.env.snapshot.restored*
 
 # Certificates and ACME account material fetched by certbot at runtime.
 # NOTE the -data suffix: deploy/certbot/ holds the committed entrypoint script, and

@@ -118,18 +118,33 @@ fi
 # The configuration the archive carries, against the one running here. Printed rather than applied:
 # a restore onto a fresh host needs these values, and a restore onto THIS host must not silently
 # rewrite an .env somebody has since changed.
-SNAPSHOT="${RESTORED}/backup-config-snapshot.env"
+SNAPSHOT="${RESTORED}/config-snapshot.env"   # BackupConfigSnapshot.EntryName
+KEPT=".env.snapshot.restored"
+
+# The snapshot says Vault__LoginKey__Kek and .env says LOGIN_KEY_KEK; docker-compose.yml holds the pairs.
+# Names only, never values: the snapshot holds the deployment KEK and the local signing key in clear,
+# and this output goes to a terminal, a CI log or somebody's scrollback.
+differing_settings() {
+  local line key name default was now
+  local pair='^ +([A-Za-z]+(__[A-Za-z0-9]+)+): \$\{([A-Z0-9_]+)(:[-?]([^}]*))?\}'
+  while IFS= read -r line; do
+    [[ "$line" =~ $pair ]] || continue
+    key="${BASH_REMATCH[1]}"; name="${BASH_REMATCH[3]}"; default="${BASH_REMATCH[5]}"
+    grep -q "^${key}=" "$SNAPSHOT" || continue
+    was="$(sed -n "s/^${key}=//p" "$SNAPSHOT")"
+    now="${!name:-$default}"
+    [[ "$was" == "$now" ]] || printf '    %s\n' "$name"
+  done < docker-compose.yml
+}
+
 if [[ -f "$SNAPSHOT" ]]; then
-  log "the archive's configuration differs from this host's in:"
-  # Keys only, never values: the snapshot holds the deployment KEK and the local signing key in
-  # clear, and this output goes to a terminal, a CI log or somebody's scrollback.
-  comm -3 \
-    <(grep -oE '^[A-Za-z0-9_]+' "$SNAPSHOT" | sort -u) \
-    <(grep -oE '^[A-Za-z0-9_]+' .env | sort -u) \
-    | sed 's/^/    /' || true
-  warn "the snapshot holds this deployment's SECRETS in clear. It is inside the restored tree at"
-  warn "  ${SNAPSHOT}"
-  warn "Copy what you need out of it and do not leave it on disk."
+  DIFFERS="$(differing_settings)"
+  if [[ -n "$DIFFERS" ]]; then
+    log "these settings of .env had other values on the server the archive was made on:"
+    printf '%s\n' "$DIFFERS"
+  else
+    log "the archive's settings are the same as in this .env"
+  fi
 fi
 
 if [[ "$VERIFY_ONLY" -eq 1 ]]; then
@@ -152,8 +167,30 @@ if [[ -f "$MARKER" ]]; then
        Nothing has been stopped and nothing has been moved."
 fi
 
+if [[ -f "$SNAPSHOT" && -e "$KEPT" ]] && ! cmp -s "$SNAPSHOT" "$KEPT"; then
+  die "${KEPT} is already here and holds other settings than this archive. It may be the only copy of
+       an older login key, so it is not written over. Move it away or delete it, and start again.
+       Nothing has been stopped and nothing has been moved."
+fi
+
 read -r -p "Restore over ${DATA_DIR}? The current data is moved aside, not deleted. [y/N] " reply
 [[ "$reply" =~ ^[Yy]$ ]] || { log "aborted; nothing was changed"; exit 0; }
+
+# The old settings are put beside .env, and BEFORE the stack is stopped: on a fresh host the login key in
+# them is what opens the vaults of developer accounts, and when it is missing the restore may end in a
+# rollback. So the file stays after a rollback too. Written whole or not at all: a half-written file
+# would look like the real one. The umask above makes it readable by its owner only.
+if [[ -f "$SNAPSHOT" ]]; then
+  cp "$SNAPSHOT" "${KEPT}.part" && mv "${KEPT}.part" "$KEPT" || {
+    rm -f "${KEPT}.part"
+    die "the archive's settings could not be written to ${KEPT}. Nothing was stopped and nothing was moved."
+  }
+  warn "the settings of the server the archive was made on are in $(pwd)/${KEPT}"
+  warn "They hold its SECRETS in clear. If developers' vaults do not open, copy the value of"
+  warn "Vault__LoginKey__Kek into .env as LOGIN_KEY_KEK. Delete the file when all is well."
+  # It must not go into the data directory, where everybody who can read the volume could read it.
+  rm -f "$SNAPSHOT"
+fi
 
 # ---- past this line the service is DOWN --------------------------------------------------------
 
@@ -222,11 +259,6 @@ if [[ -d "$DATA_DIR" ]]; then
 fi
 mkdir -p "$DATA_DIR"
 cp -a "${RESTORED}/." "${DATA_DIR}/"
-
-# The snapshot travels inside the archive so a restore onto a fresh host has the values it needs. It
-# must not be LEFT in the data directory: it is the deployment's secrets in plaintext, and the
-# server's own startup sweep would delete it anyway, which would be a surprise rather than a plan.
-rm -f "${DATA_DIR}/backup-config-snapshot.env"
 
 # The app runs unprivileged; restored files must belong to it.
 docker run --rm -v "$(realpath "$DATA_DIR")":/d alpine:3.20 chown -R 10001:10001 /d >/dev/null
