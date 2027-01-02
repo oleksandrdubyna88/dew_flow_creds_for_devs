@@ -8,8 +8,10 @@ import { AgentView } from '../agentView';
 import { type OrgRecoveryAccess, accountContextValue } from '../orgRecoveryAccess';
 import type { AgentSource } from '../agentRows';
 import { clockAt } from '../requestTime';
+import { stampKind } from '../entityKind';
 import { ExpansionMemory, expansionKey } from '../treeExpansion';
-import type { EntityMetadata, TreeElement, TreeNode } from '../types';
+import { entityContextValue, folderContextValue } from '../treeRowText';
+import { ENTITY_KINDS, type EntityMetadata, type TreeElement, type TreeNode } from '../types';
 import { World, agentEnv, agentStorage, keyEntity, realPrivateKey, storageDir, world } from './sshAgentWorld';
 
 /**
@@ -247,6 +249,27 @@ test('a company account has every item of an ordinary account, and its own besid
   assert.deepEqual([...new Set(offered('folder').filter((one) => ordinary.includes(one)))], ['addEntity', 'addFolder']);
 });
 
+test('no fact about a row hides a menu item whose rule does not name that fact, and the items of a folder are on every folder they belong to (#649)', () => {
+  const rows = [folderValues(), entityValues(), versionValues()];
+  const rules = contributes.menus['view/item/context'];
+  assert.deepEqual(rules.flatMap((rule) => rows.flatMap((values) => unnamedFact(rule.when, values).map((pair) => `${placeOf(rule)}: ${pair}`))), [], 'an item comes and goes with a fact its rule does not name');
+  const ofTheseRows = rules.filter(({ when }) => /:|folder|entity|revision/.test(when) && !when.includes('sshAgentKey'));
+  assert.deepEqual(ofTheseRows.filter(({ when }) => !rows.flat().some((value) => shown(when, value))).map(placeOf), [], 'an item no row can ever show');
+
+  const inMenu = ['addEntity', 'addFolder', 'folderDown', 'folderUp'];
+  const own = [...inMenu, 'changeFolderType', 'addEntity inline'];
+  const notOnLocked = ['addFolder', 'changeFolderType']; // of a company project: its type is not the person's, and an entry in a folder inside it could be moved out
+  const on = (value: string): string[] => rules.filter((rule) => own.includes(placeOf(rule)) && shown(rule.when, value)).map(placeOf).sort();
+  const expected = (value: string): string[] => (value.includes(':trashed') ? [] : own.filter((one) => !value.includes(':locked') || !notOnLocked.includes(one)).sort());
+  for (const value of folderValues()) {
+    assert.deepEqual(on(value), expected(value), value);
+  }
+  assert.deepEqual(['trashFolder', ...entityValues(), ...versionValues()].filter((value) => on(value).length > 0), [], 'the Trash itself, an entry and a kept version have none of them');
+  for (const access of ['none', 'enrolled', 'dev', 'admin', 'officer'] as const) {
+    assert.deepEqual(on(accountContextValue(access)), ['addEntity', 'addFolder'], access);
+  }
+});
+
 test('the three actions are on the keys of this window only, no command of another row is offered there, and none is in the Command Palette', () => {
   assert.deepEqual(offered('sshAgentKey:here:paused'), ['agentKeyAskAgain', 'agentKeyResume', 'agentKeyUnload']);
   assert.deepEqual(offered('sshAgentKey:here'), ['agentKeyAskAgain', 'agentKeyUnload']);
@@ -257,20 +280,77 @@ test('the three actions are on the keys of this window only, no command of anoth
   }
 });
 
+interface MenuRule {
+  command: string;
+  group: string;
+  when: string;
+}
 const { contributes } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
-  contributes: { commands: { command: string }[]; menus: Record<string, { command: string; when?: string }[]> };
+  contributes: { commands: { command: string }[]; menus: Record<string, MenuRule[]> };
 };
 /** What the menu of a row with this `contextValue` offers. */
 const offered = (viewItem: string): string[] =>
-  contributes.menus['view/item/context']
-    .filter(({ when = '' }) => when.split('&&').every((part) => holds(part.trim(), viewItem)))
-    .map(({ command }) => command.replace('credSshManager.', ''));
+  contributes.menus['view/item/context'].filter(({ when }) => shown(when, viewItem)).map(({ command }) => command.replace('credSshManager.', ''));
+const shown = (when: string, viewItem: string): boolean => when.split('&&').map((part) => holds(part.trim(), viewItem)).every(Boolean); // each condition is read, also after a false one
+/** The command, and whether it is the button on the row: one command can have both. */
+const placeOf = ({ command, group }: MenuRule): string => `${command.replace('credSshManager.', '')}${group.startsWith('inline') ? ' inline' : ''}`;
 
-/** One condition of a `when` clause, as far as the menus of this view use them. */
+/** One condition of a `when` clause, as far as the menus of this view use them. One that it cannot read is an error, never "not shown". */
 function holds(condition: string, viewItem: string): boolean {
-  const pattern = /^(!\()?viewItem =~ \/(.*)\/\)?$/.exec(condition);
-  if (pattern !== null) {
-    return new RegExp(pattern[2]).test(viewItem) === (pattern[1] === undefined);
+  const unwanted = /^!\((.*)\)$/.exec(condition);
+  if (unwanted !== null) {
+    return !holds(unwanted[1], viewItem);
   }
-  return condition === 'view == credSshManagerView' || condition.replace(/^\(|\)$/g, '').split(' || ').includes(`viewItem == ${viewItem}`);
+  const pattern = /^viewItem =~ \/((?:[^/\\]|\\.)*)\/$/.exec(condition);
+  if (pattern !== null) {
+    return new RegExp(pattern[1]).test(viewItem);
+  }
+  const values = condition.replace(/^\((.*)\)$/, '$1').split(' || ');
+  assert.ok(values.every((one) => /^(view == credSshManagerView|viewItem == [\w-]+)$/.test(one)), `cannot read: ${condition}`);
+  return values.some((one) => ['view == credSshManagerView', `viewItem == ${viewItem}`].includes(one));
+}
+
+/** The first two of `values` that are alike in every fact `when` names and get different answers. */
+function unnamedFact(when: string, values: string[]): string[] {
+  const answers = new Map<string, string>();
+  const pairs = values.map((value) => {
+    const named = value.split(':').filter((fact, i) => i === 0 || new RegExp(`:${fact}\\b`).test(when)).join(':');
+    const alike = answers.get(named) ?? value;
+    answers.set(named, alike);
+    return shown(when, alike) === shown(when, value) ? '' : `${alike} and ${value} differ`;
+  });
+  return pairs.filter(Boolean).slice(0, 1);
+}
+
+const BOTH = [false, true];
+
+/** Every value a folder's row can have. */
+function folderValues(): string[] {
+  const all = BOTH.flatMap((trashed) => BOTH.flatMap((asks) => BOTH.flatMap((locked) => (['any', 'terminal'] as const).map((type) => folderContextValue(trashed, asks, locked, type)))));
+  return [...new Set(all)];
+}
+
+/** An entry's row: each kind plain, with each fact alone, with all of them, and with all but one. */
+function entityValues(): string[] {
+  const facts: Partial<EntityMetadata>[] = [
+    { host: 'db.example.com', user: 'deploy' }, { vpnType: 'openvpn' }, { configKeyHash: 'a hash' }, { sshAgent: true },
+    { hasTotp: true }, { hasMixedField: true }, { notForExport: true }, { pinProtected: true }, { expiresAt: 1 },
+  ];
+  const live = [0, 1, 2, 3, 4, 5, 6];
+  const one = (details: EntityMetadata, on: number[]): string => {
+    const [password, bridged, trashed, url, signWindow, login, paused] = live.map((i) => on.includes(i));
+    return entityContextValue(details, password, bridged, trashed, url, signWindow, login, paused);
+  };
+  return ENTITY_KINDS.flatMap((kind) => {
+    const plain = stampKind({ id: 'e1', name: 'entry', kind, isSshEnabled: false });
+    const all = Object.assign({}, plain, ...facts) as EntityMetadata;
+    return [one(plain, []), ...facts.map((fact) => one({ ...plain, ...fact }, [])), ...live.map((i) => one(plain, [i])), one(all, live), ...facts.map((fact) => one(Object.assign({}, plain, ...facts.filter((other) => other !== fact)) as EntityMetadata, live)), ...live.map((i) => one(all, live.filter((other) => other !== i)))];
+  });
+}
+
+/** The row of a kept version: of a command, of a script, of anything else, and of one that is no longer kept. */
+function versionValues(): string[] {
+  const [{ revisionRowItem }] = world({ also: ['../revisionRowItem'], vscode: VSCODE }).modules as [typeof import('../revisionRowItem')];
+  const heads = [undefined, {}, { isTerminal: true }, { isScript: true }].map((details) => details && { at: 0, details });
+  return heads.map((head) => revisionRowItem({ kind: 'revision', accountId: 'a1', node: { id: 'e1' }, index: 0 } as never, head as never).contextValue as string);
 }

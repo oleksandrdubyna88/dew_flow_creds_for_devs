@@ -117,8 +117,8 @@ export function folderContextValue(
   folderType?: FolderType,
 ): string {
   // One token per fact, in a fixed order, so `folder`, `folder:trashed` and `folder:asksforpin`
-  // stay byte-identical to what every `viewItem` clause in package.json already matches. `:runall`
-  // is last, and the clauses that read a plain row exactly take `(:runall)?`, so a Terminal folder keeps every item of a plain one.
+  // stay byte-identical to what the `viewItem` clauses in package.json match. A clause that hides an item names the fact
+  // that hides it (`!(viewItem =~ /:trashed/)`) and never matches a row exactly: an exact one lost six items to `:asksforpin` (#649).
   return ['folder', flag('trashed', trashed), flag('asksforpin', asksForPin), flag('locked', locked), flag('runall', folderType === 'terminal' && !trashed)]
     .filter((token) => token !== '')
     .join(':');
