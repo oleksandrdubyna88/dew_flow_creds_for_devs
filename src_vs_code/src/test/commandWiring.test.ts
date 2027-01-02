@@ -33,16 +33,18 @@ function accountWorld(settings: { accountNasPaths: Record<string, string> }, may
   run: (command: string, ...args: unknown[]) => Promise<unknown>;
   forgotten: string[];
   config: ReturnType<typeof configStub>;
-  openDialog: { answer: () => string };
+  openDialog: { answer: () => string; press: (buttons: string[]) => string | undefined };
   /** Every warning and message shown, and what was done by the managers. */
   said: string[];
   done: string[];
   /** The role loses the right to export. */
   forbid: () => void;
+  allow: () => void;
 } {
   const forgotten: string[] = [];
   const config = configStub(settings);
-  const openDialog = { answer: (): string => '' };
+  // The last button of each question: Remove, Keep remote.
+  const openDialog = { answer: (): string => '', press: (buttons: string[]): string | undefined => buttons.at(-1) };
   const said: string[] = [];
   const done: string[] = [];
   const policy = { export: mayExport, share: 'project', moveOutOfProject: false };
@@ -54,8 +56,7 @@ function accountWorld(settings: { accountNasPaths: Record<string, string> }, may
         Promise.resolve(items.find((item) => item.mode === 'folder')),
       showOpenDialog: (): Promise<Array<{ fsPath: string }>> => Promise.resolve([{ fsPath: openDialog.answer() }]),
       showInformationMessage: (text: string): Promise<undefined> => (said.push(text), Promise.resolve(undefined)),
-      // The last button of each question: Remove, Keep remote.
-      showWarningMessage: (text: string, _modal?: unknown, ...buttons: string[]): Promise<string | undefined> => (said.push(text), Promise.resolve(buttons.at(-1))),
+      showWarningMessage: (text: string, _modal?: unknown, ...buttons: string[]): Promise<string | undefined> => (said.push(text), Promise.resolve(openDialog.press(buttons))),
       showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
     },
   });
@@ -72,10 +73,10 @@ function accountWorld(settings: { accountNasPaths: Record<string, string> }, may
     sharing: { reload: () => Promise.resolve() } as never,
     storage: { getAccounts: () => [ME, ME_TOO], removeAccount: (id: string) => (done.push(`removed ${id}`), Promise.resolve()) } as never,
     sync: { notifyChange: () => undefined, setPin: (account?: StoredAccount) => void done.push(`pin of ${account?.accountId ?? 'whom?'}`) } as never,
-    transports: { forAccount: () => ({ location: 'https://vault.example.com' }) } as never,
+    transports: { forAccount: () => ({ location: 'https://vault.example.com', deleteVault: () => void done.push('deleted remotely') }) } as never,
     vaultKeys: { clearCache: (accountId: string) => void forgotten.push(accountId) } as never,
   });
-  return { run, forgotten, config, openDialog, said, done, forbid: () => void (policy.export = false) };
+  return { run, forgotten, config, openDialog, said, done, forbid: () => void (policy.export = false), allow: () => void (policy.export = true) };
 }
 
 test('W3 the location saved while the dialog was open counts, and every account with the email forgets its key', async () => {
@@ -106,8 +107,16 @@ test('the row of a company account: a role that may not export gets no way out f
 
   const changed = accountWorld({ accountNasPaths: {} });
   changed.openDialog.answer = (): string => (changed.forbid(), '/elsewhere');
-  await changed.run('credSshManager.setAccountNasPath', row);
+  for (const command of ['setAccountNasPath', 'setBackupLocation']) {
+    changed.allow();
+    await changed.run(`credSshManager.${command}`, row);
+    assert.match(changed.said.pop() ?? '', /not allowed for your role/, command);
+  }
   assert.deepEqual(changed.config.values, { accountNasPaths: {} }, 'the role that changed while the dialog was open counts');
+  changed.allow();
+  changed.openDialog.press = (buttons): string | undefined => (buttons.includes('Delete remote too') ? (changed.forbid(), 'Delete remote too') : buttons[0]);
+  await changed.run('credSshManager.removeAccount', row);
+  assert.deepEqual(changed.done, [], 'nothing is deleted, neither there nor here');
 
   const member = accountWorld({ accountNasPaths: {} });
   member.openDialog.answer = (): string => '/elsewhere';
