@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { RotateDeps, rotateAction } from '../rotateAction';
 import {
   NEW_SECRET_PLACEHOLDER,
-  storedValueFor,
   substituteNewSecret,
 } from '../secretRotation';
 import type { UseAction, UseActionContext, UseActionResult } from '../useActions';
@@ -26,7 +25,6 @@ import { stored } from '../storedSecret';
  * placeholder.</p>
  */
 
-const OLD = 'old-password-9f2c';
 const CONN = 'mysql://app:old-password-9f2c@db-01.example.internal:3306/orders';
 
 interface Log {
@@ -210,18 +208,23 @@ test('a generated secret containing $& survives substitution intact', () => {
   assert.equal(substituteNewSecret(NEW_SECRET_PLACEHOLDER, value), value);
 });
 
-test('the rebuilt connection string keeps everything but the password', () => {
-  // A rotation must not quietly re-normalise a string somebody wrote by hand: the host, the
-  // port and the database are theirs, and only the password is ours to change.
-  const built = storedValueFor('dbConnection', CONN, 'NEW-secret', 'mysql');
+test('a database whose string would not hold the new password is refused before the statement runs', async () => {
+  // Several hosts: until now the store got "mongodb://", and the old string was only in the history (#622).
+  const { action, log } = world({ current: 'mongodb://u:old@a:27017,b:27017/d?replicaSet=x' });
 
-  assert.ok(built.ok);
-  const value = built.ok ? built.value : '';
-  assert.ok(value.includes('db-01.example.internal'));
-  assert.ok(value.includes('3306'));
-  assert.ok(value.includes('orders'));
-  assert.ok(value.includes('NEW-secret'));
-  assert.equal(value.includes(OLD), false, 'the old password is gone');
+  const result = await action.run(CTX, { statement: STATEMENT });
+
+  assert.equal(result.status, 400);
+  assert.match(JSON.stringify(result.body), /cannot be replaced safely.*was not run/);
+  assert.deepEqual([log.ran, log.stored], [[], []]);
+});
+
+test('what is stored after a rotation keeps the demand for TLS', async () => {
+  const { action, log } = world({ current: `${CONN}?ssl-mode=REQUIRED` });
+
+  assert.equal((await action.run(CTX, { statement: STATEMENT })).status, 200);
+
+  assert.match(JSON.stringify(log.stored), /mysql:[/][/]app:[^@]+@db-01[.]example[.]internal:3306[/]orders[?]ssl-mode=REQUIRED/);
 });
 
 /**

@@ -1,5 +1,4 @@
 import type { DbEngine } from './dbEngine';
-import { DbType } from './types';
 
 /** Well-known default ports, used when a connection string omits one. */
 export const DB_DEFAULT_PORTS: Record<DbEngine, string> = {
@@ -34,7 +33,7 @@ export function defaultDbPort(engine: DbEngine, connection: string): string {
 }
 
 /**
- * Parsing/building of DB connection strings — pure and unit-testable.
+ * Parsing of DB connection strings — pure and unit-testable.
  * Two dialects:
  *  - URI style (postgresql:// mysql:// mongodb:// mongodb+srv://…)
  *  - key-value style (Server=host,port;Database=db;User Id=u;Password=p)
@@ -111,44 +110,6 @@ export function parseDbConnectionString(value: string): DbConnParts {
     user: kv['user id'] ?? kv['uid'] ?? kv['user'] ?? kv['username'],
     password: kv['password'] ?? kv['pwd'],
   });
-}
-
-// eslint-disable-next-line complexity
-export function buildDbConnectionString(dbType: DbType, parts: DbConnParts): string {
-  parts = { ...parts, host: parts.host !== undefined ? cleanHost(parts.host) : undefined };
-  if (dbType === 'mssql') {
-    const out: string[] = [];
-    if (parts.host) {
-      out.push(`Server=${parts.host}${parts.port ? `,${parts.port}` : ''}`);
-    }
-    if (parts.database) {
-      out.push(`Database=${parts.database}`);
-    }
-    if (parts.user) {
-      out.push(`User Id=${parts.user}`);
-    }
-    if (parts.password) {
-      out.push(`Password=${parts.password}`);
-    }
-    return out.join(';');
-  }
-  const scheme = dbType === 'postgres' ? 'postgresql' : dbType === 'mongodb' ? 'mongodb' : 'mysql';
-  let s = `${scheme}://`;
-  if (parts.user) {
-    s += encodeURIComponent(parts.user);
-    if (parts.password) {
-      s += `:${encodeURIComponent(parts.password)}`;
-    }
-    s += '@';
-  }
-  s += parts.host ?? '';
-  if (parts.port) {
-    s += `:${parts.port}`;
-  }
-  if (parts.database) {
-    s += `/${parts.database}`;
-  }
-  return s;
 }
 
 /** Percent-decoding that gives a malformed value back as it is. */
