@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { StubInputBox } from './inputBoxStub';
@@ -13,6 +13,7 @@ import { loadWithVscode } from './vscodeStub';
  */
 
 const ROOT = join(__dirname, '..', '..');
+const { publisher, name } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { publisher: string; name: string };
 
 /** A window whose boxes are answered one after another: `1234` after a PIN that is one character too short. */
 function world(): { boxes: StubInputBox[]; prompts: typeof import('../pinPrompt') } {
@@ -23,7 +24,7 @@ function world(): { boxes: StubInputBox[]; prompts: typeof import('../pinPrompt'
   };
   const prompts = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', {
     window: { createInputBox: () => (boxes.push(new StubInputBox(typed)), boxes.at(-1)) },
-    extensions: { getExtension: () => ({ extensionUri: ROOT }) },
+    extensions: { getExtension: (id: string) => (id === `${publisher}.${name}` ? { extensionUri: ROOT } : undefined) },
     Uri: { joinPath: (root: string, ...parts: string[]) => join(root, ...parts) },
     InputBoxValidationSeverity: { Info: 1, Warning: 2, Error: 3 },
   });
