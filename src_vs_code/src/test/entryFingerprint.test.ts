@@ -305,6 +305,36 @@ test('a vault locked while a command still looks at the entry asks for nothing',
   }
 });
 
+test('Remove PIN Protection, when the vault locks while it asks, says so once and changes nothing', async () => {
+  const typing = (p: Person, lock: () => void): void => {
+    p.types.shift = () => {
+      lock();
+      return PIN;
+    };
+  };
+  const while_: Record<string, (p: Person, lock: () => void, browser: Browser) => void> = {
+    'the list is open, a key chosen': (p, lock) => void ((p.during.list = lock), p.picks.push('Security key')),
+    'the list is open, the PIN chosen': (p, lock) => void ((p.during.list = lock), p.picks.push('Enter the PIN')),
+    'the previous versions are asked about': (p, lock) => void (p.picks.push('Security key'), p.s.modalAnswers.push(async () => (lock(), 'Leave Them Sealed'))),
+    'the browser waits for the touch': (p, lock, browser) => {
+      p.picks.push('Security key');
+      p.s.modalAnswers.push('Leave Them Sealed');
+      browser.during = lock;
+    },
+    'the PIN box of the list is open': (p, lock) => (p.picks.push('Enter the PIN'), typing(p, lock)),
+  };
+  const saved = await entryWith([BLUE]);
+  for (const [moment, happens] of Object.entries(while_)) {
+    const on = disk(saved);
+    const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }]);
+    const p = personAt(on, browser);
+    happens(p, () => p.w.session.forgetAllPins(), browser);
+    await p.w.commands.unprotectEntry(nodeOf(p), depsOf(p));
+    assert.equal(p.s.warnings.filter((said) => /vaults were locked/.test(said)).length, 1, `${moment}: ${p.w.said()}`);
+    assert.equal(on.copies.length, 0, `${moment}: something was stored`);
+  }
+});
+
 test('a name out of a stored header draws no icon, and a new key gets a name that can be told from the others', () => {
   assert.deepEqual(['$(check) Key', '$$(check) Key', '$$$$(check)'].map(plainName), ['(check) Key', '(check) Key', '(check)']);
   const known = ['Blue key'];

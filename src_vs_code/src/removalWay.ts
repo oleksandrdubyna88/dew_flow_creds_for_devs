@@ -36,7 +36,26 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
   };
   const since = pinEpoch();
   const ways = await waysInto(asked, words, askEntryPin);
-  const given = lockedSince(since, entryName) ? undefined : await askedBy(ways, entryName); // locked while the entry was looked at: nothing is asked
+  if (lockedSince(since, entryName)) {
+    return undefined; // locked while the entry was looked at: nothing is asked
+  }
+  const given = await askedBy(ways, entryName);
+  if (lockedSince(since, entryName)) { // the list and the browser step end in silence then, and a PIN typed after it is not tried
+    forgotten(given);
+    return undefined;
+  }
+  return usable(given);
+}
+
+type Given = Awaited<ReturnType<NonNullable<Ways['choose']>>>;
+
+function forgotten(given: Given): void {
+  if (typeof given === 'object') {
+    given.forget();
+  }
+}
+
+function usable(given: Given): Opener | undefined {
   if (given === NOT_ITS_KEY) {
     void vscode.window.showWarningMessage(WRONG_KEY);
     return undefined;
@@ -44,7 +63,7 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
   return given === '' ? undefined : given;
 }
 
-function askedBy({ choose, why }: Ways, entryName: string): ReturnType<NonNullable<Ways['choose']>> {
+function askedBy({ choose, why }: Ways, entryName: string): Thenable<Given> {
   return (choose ?? askEntryPin)(why === undefined ? PROMPT : PROMPTS[why], entryName);
 }
 
