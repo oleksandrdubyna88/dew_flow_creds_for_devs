@@ -252,7 +252,7 @@ test('a company account has every item of an ordinary account, and its own besid
 test('no fact about a row hides a menu item whose rule does not name that fact, and the items of a folder are on every folder they belong to (#649)', () => {
   const rows = [folderValues(), entityValues(), versionValues()];
   const rules = contributes.menus['view/item/context'];
-  assert.deepEqual(rules.filter((rule) => rows.some((values) => readsUnnamedFact(rule.when, values))).map(placeOf), [], 'an item comes and goes with a fact its rule does not name');
+  assert.deepEqual(rules.flatMap((rule) => rows.flatMap((values) => unnamedFact(rule.when, values).map((pair) => `${placeOf(rule)}: ${pair}`))), [], 'an item comes and goes with a fact its rule does not name');
   const ofTheseRows = rules.filter(({ when }) => /:|folder|entity|revision/.test(when) && !when.includes('sshAgentKey'));
   assert.deepEqual(ofTheseRows.filter(({ when }) => !rows.flat().some((value) => shown(when, value))).map(placeOf), [], 'an item no row can ever show');
 
@@ -291,7 +291,7 @@ const { contributes } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.
 /** What the menu of a row with this `contextValue` offers. */
 const offered = (viewItem: string): string[] =>
   contributes.menus['view/item/context'].filter(({ when }) => shown(when, viewItem)).map(({ command }) => command.replace('credSshManager.', ''));
-const shown = (when: string, viewItem: string): boolean => when.split('&&').every((part) => holds(part.trim(), viewItem));
+const shown = (when: string, viewItem: string): boolean => when.split('&&').map((part) => holds(part.trim(), viewItem)).every(Boolean); // each condition is read, also after a false one
 /** The command, and whether it is the button on the row: one command can have both. */
 const placeOf = ({ command, group }: MenuRule): string => `${command.replace('credSshManager.', '')}${group.startsWith('inline') ? ' inline' : ''}`;
 
@@ -301,7 +301,7 @@ function holds(condition: string, viewItem: string): boolean {
   if (unwanted !== null) {
     return !holds(unwanted[1], viewItem);
   }
-  const pattern = /^viewItem =~ \/(.*)\/$/.exec(condition);
+  const pattern = /^viewItem =~ \/((?:[^/\\]|\\.)*)\/$/.exec(condition);
   if (pattern !== null) {
     return new RegExp(pattern[1]).test(viewItem);
   }
@@ -310,16 +310,16 @@ function holds(condition: string, viewItem: string): boolean {
   return values.some((one) => ['view == credSshManagerView', `viewItem == ${viewItem}`].includes(one));
 }
 
-/** Whether two of `values` that are alike in every fact `when` names get different answers. */
-function readsUnnamedFact(when: string, values: string[]): boolean {
-  const answers = new Map<string, boolean>();
-  return values.some((value) => {
+/** The first two of `values` that are alike in every fact `when` names and get different answers. */
+function unnamedFact(when: string, values: string[]): string[] {
+  const answers = new Map<string, string>();
+  const pairs = values.map((value) => {
     const named = value.split(':').filter((fact, i) => i === 0 || new RegExp(`:${fact}\\b`).test(when)).join(':');
-    const answer = shown(when, value);
-    const before = answers.get(named) ?? answer;
-    answers.set(named, answer);
-    return before !== answer;
+    const alike = answers.get(named) ?? value;
+    answers.set(named, alike);
+    return shown(when, alike) === shown(when, value) ? '' : `${alike} and ${value} differ`;
   });
+  return pairs.filter(Boolean).slice(0, 1);
 }
 
 const BOTH = [false, true];
