@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — *Update it* with a share whose sender had it protected (#290)
+
+When your copy of the entry had no PIN, *Update it* asked you to choose one and then stopped: the entry kept its old name and was
+left half updated. Now the update lands whole, under the PIN you chose, and the previous version is kept under it too.
+
 ### Fixed — a value saved in another window is not lost while a PIN is removed or a version is restored (#290)
 
 *Remove PIN Protection…* and *Restore This Version…* prepare an entry's new values first and write them a moment later. A value

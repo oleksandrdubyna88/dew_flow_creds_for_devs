@@ -9,7 +9,7 @@ import { NOTHING_OPENED } from './editPrefill';
 import { isMarked, sealingForNew } from './sealingAtWrite';
 import { lockedSlotCount } from './entityPin';
 import { redactArrivedPayment } from './paymentRedaction';
-import { declinedMessage, forThisRecipient } from './shareRecipientPin';
+import { declinedMessage, forThisRecipient, ownPinForUpdate } from './shareRecipientPin';
 import { describeError } from './describeError';
 import { ArrivalPins, Landing, declinedLanding, folderNameOf, landingOf } from './arrivalPin';
 import { CreatePin, SettledPin, applyCreatePin } from './pinOnCreate';
@@ -133,31 +133,25 @@ const DISMISSED = 'dismissed';
 /**
  * *Update it*: the recipient's own PIN first when the sender had the entry protected — after the question,
  * not before it — then the update through the entry's door. `undefined` when the own PIN was declined (said
- * by `sealedForRecipient`), `dismissed` when the entry's door was.
+ * by `ownPinForUpdate`), `dismissed` when the entry's door was.
  */
 async function updatedInPlace(
   deps: ShareInboxDeps, share: OwnedShare, payload: SharePayload, landing: Landing, pins: ArrivalPins, previousId: string,
 ): Promise<Arrival | undefined | typeof DISMISSED> {
   // The chain is PLANNED, not written: a door declined below must leave no folder behind (finding 4).
   const chain = plannedChain(deps.storage, landing, pins);
-  const decision = await decideUpdate(deps, share, landing, pins, previousId, chain.parentId);
-  const arriving = await arrivingForUpdate(share, payload, decision);
-  if (arriving === undefined || decision === undefined) {
+  const decision = await decideUpdate(deps, share, payload, landing, pins, previousId, chain.parentId);
+  if (decision === undefined) {
     return undefined;
   }
-  const update = await updateInPlace(deps.storage, share.accountId, previousId, arriving, chain.parentId, pinOf(decision.folder));
-  return update === undefined ? DISMISSED : updatedArrival(deps, share, landing, chain, arriving, update, decision.folder);
+  const arriving = spentInstruction(payload); // whichever PIN was settled answers the sender's instruction
+  const update = await updateInPlace(deps.storage, share.accountId, previousId, arriving, chain.parentId, pinOf(decision));
+  return update === undefined ? DISMISSED : updatedArrival(deps, share, landing, chain, arriving, update, decision);
 }
 
-/** The folder's PIN an update protects the entry under — what its revision is sealed under before it is written. */
+/** The PIN an update protects the entry under, the folder's or the person's own — what its revision is sealed under before it is written. */
 function pinOf(folder: SettledPin): string | undefined {
   return folder.kind === 'pin' ? folder.pin : undefined;
-}
-
-/** What an update was decided with: the folder's answer, and whether the sender's instruction is spent. */
-interface UpdateDecision {
-  readonly folder: SettledPin;
-  readonly spend: boolean;
 }
 
 /**
@@ -165,14 +159,21 @@ interface UpdateDecision {
  * an entry already PROTECTED (a sealed slot, or the mark) answers the sender's `pinAskOnImport` with its own
  * PIN, through its door — no second, own PIN is offered, which used to seal the new values under a PIN the
  * entry's door does not use; an unprotected entry moved into a folder that asks is asked that folder's
- * question (finding 1). `undefined` when the folder's question was declined, said.
+ * question (finding 1); any other unprotected entry is asked for the recipient's own PIN, and the update seals under it
+ * as under a folder's — values that came wrapped looked protected by somebody else, and the update refused itself.
+ * `undefined` when a question was declined, said.
  */
 async function decideUpdate(
-  deps: ShareInboxDeps, share: OwnedShare, landing: Landing, pins: ArrivalPins, previousId: string, target: string | null,
-): Promise<UpdateDecision | undefined> {
+  deps: ShareInboxDeps, share: OwnedShare, payload: SharePayload, landing: Landing, pins: ArrivalPins, previousId: string, target: string | null,
+): Promise<SettledPin | undefined> {
   const guarded = await protectedNow(deps.storage, share.accountId, previousId);
   const folder = await folderPinForUpdate(deps, landing, pins, !guarded && movedTo(deps.storage, share.accountId, previousId, target));
-  return folder === undefined ? undefined : { folder, spend: guarded || folder.kind === 'pin' };
+  return guarded ? folder : folderPinOrOwn(folder, payload, share.item.fromEmail);
+}
+
+/** The folder's PIN where the folder asked for one; otherwise the recipient's own, when the sender had the entry protected. */
+async function folderPinOrOwn(folder: SettledPin | undefined, payload: SharePayload, from: string): Promise<SettledPin | undefined> {
+  return folder?.kind === 'none' ? ownPinForUpdate(payload, from) : folder;
 }
 
 /**
@@ -196,14 +197,6 @@ function movedTo(storage: StorageManager, accountId: string, id: string, target:
 /** Protected now: a sealed slot, or the mark — the entry's own door owns its PIN then. */
 async function protectedNow(storage: StorageManager, accountId: string, id: string): Promise<boolean> {
   return isMarked(storage, accountId, id) || (await lockedSlotCount(storage, accountId, id)).locked > 0;
-}
-
-/** What an update writes: a PIN already answers the sender's instruction (spent); otherwise the recipient's own offer. */
-async function arrivingForUpdate(share: OwnedShare, payload: SharePayload, decision: UpdateDecision | undefined): Promise<SharePayload | undefined> {
-  if (decision === undefined) {
-    return undefined;
-  }
-  return decision.spend ? spentInstruction(payload) : sealedForRecipient(share, payload);
 }
 
 /**
