@@ -6,13 +6,13 @@ naming a loopback port in the VS Code window that minted it, authorizing exactly
 The window performs the action; this process relays the request and prints what comes back.
 
 ```
-creds ssh <token> -- uname -a          run a command on the remote host
-creds terminal <token>                 open an interactive terminal in VS Code
-creds run <token>                      run the saved command
-creds script <token>                   run the saved script
-creds db <token> -- "select 1"         run a query
-creds env <token>                      export the secret into new VS Code terminals
-creds vpn-up <token> / vpn-down        control the tunnel
+creds ssh <token|name> -- uname -a     run a command on the remote host
+creds terminal <token|name>            open an interactive terminal in VS Code
+creds run <token|name>                 run the saved command
+creds script <token|name>              run the saved script
+creds db <token|name> -- "select 1"    run a query
+creds env <token|name>                 export the secret into new VS Code terminals
+creds vpn-up <token|name> / vpn-down   control the tunnel
 creds config -                         print one config file; the key is read from stdin
 creds config                           the same, with the key from CREDSFORDEVS_KEY
 creds --version                        which build this file is
@@ -23,7 +23,8 @@ version of its `cli-v*` tag; a build that is not a release says `creds 0.0.0 (no
 Linux binary answers for itself; for the Windows half, run `creds.exe --version`.
 
 The token comes from **Share with Claude Code…** in VS Code. It stops working when that window
-closes, and the first call asks the human to allow it.
+closes, and the first call asks the human to allow it. A name comes from **Enable CLI Access…**,
+and every call by name asks.
 
 ## Why a separate binary rather than a script
 
