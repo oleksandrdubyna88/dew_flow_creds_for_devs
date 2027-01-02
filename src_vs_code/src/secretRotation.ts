@@ -95,7 +95,7 @@ const NOT_RUN = 'The statement was not run and nothing was changed.';
 /** The string holds another password well: then it is this one that does not fit. */
 function whyNot(current: string): string {
   return withNewPassword(current, 'x') === undefined
-    ? `The password in this connection string cannot be replaced safely: it has no user, gives the password twice or in quotes, or names several hosts. ${NOT_RUN} Ask the person to open the entry with Edit and to write the connection string in a simpler form.`
+    ? `The password in this connection string cannot be replaced safely: it has no user, gives the password twice, has a semicolon inside a value in quotes or braces, or names several hosts. ${NOT_RUN} Ask the person to open the entry with Edit and to write the connection string in a simpler form.`
     : `The password that was made cannot stand in this connection string. ${NOT_RUN} Ask for the rotation again, with \`symbols\` off.`;
 }
 

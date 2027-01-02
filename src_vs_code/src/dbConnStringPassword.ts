@@ -19,7 +19,7 @@ const isOnlyThePassword = (before: DbConnParts, after: DbConnParts, password: st
 /** The scheme (twice, where the parser forgives that), the authority, and the rest. */
 const URL_TEXT = /^(\s*(?:[a-z][a-z0-9+.-]*:\/\/){1,2})([^/?#]*)([\s\S]*)$/i;
 
-/** A password among the options wins over the one before the `@`. */
+/** A URL with a password among its options is refused: which of the two a client takes is the client's rule. */
 const PASSWORD_OPTION = /[?&;]\s*(?:password|passwd|pwd)\s*=/i;
 
 function urlWith([, scheme, authority, rest]: RegExpExecArray, password: string): string | undefined {
@@ -35,11 +35,12 @@ function authorityWith(authority: string, password: string): string | undefined 
   return user === '' ? undefined : `${user}:${encodeURIComponent(password)}${authority.slice(at)}`;
 }
 
-/** A value in quotes or braces with a `;` in it: the readers do not agree on where it ends. */
-const QUOTED_SEMICOLON = /=\s*(?:"[^"]*;|'[^']*;|\{[^}]*;)/;
+/** A value in quotes or braces with a `;` in it (a doubled quote stands for one): the readers do not agree on where it ends. */
+const QUOTED_SEMICOLON = /=\s*(?:"(?:[^"]|"")*;|'(?:[^']|'')*;|\{(?:[^}]|\}\})*;)/;
 
-/** Bare, such a value is the start of a quoted one, or `==`, which stands for a "=" in the name. */
+/** Bare, such a value is the start of a quoted one, or makes `==`, which stands for a "=" in the name. */
 const OPENS_A_QUOTE = /^["'{=]/;
+const LONGER_NAME = /(?:^|;)\s*(?:password|pwd)\s*==/i;
 
 const nameOf = (pair: string): string => pair.split('=', 1)[0].trim().toLowerCase();
 
@@ -47,18 +48,21 @@ const holdsPassword = (pair: string): boolean => pair.includes('=') && ['passwor
 
 const intoPair = (pair: string, password: string): string => `${pair.slice(0, pair.indexOf('=') + 1)}${password}`;
 
-/** What no reader of the string could tell from something else. */
-const isUnclear = (text: string, password: string): boolean => QUOTED_SEMICOLON.test(text) || OPENS_A_QUOTE.test(password);
+/** What a reader of the string could take for something else. */
+const isUnclear = (text: string, password: string): boolean => QUOTED_SEMICOLON.test(text) || LONGER_NAME.test(text) || OPENS_A_QUOTE.test(password);
+
+/** Without a user the string signs in some other way. */
+const hasUser = (text: string): boolean => parseDbConnectionString(text).user !== undefined;
 
 function pairsWith(text: string, password: string): string | undefined {
-  const pairs = text.split(';');
-  const found = pairs.filter(holdsPassword);
-  if (isUnclear(text, password) || found.length > 1) {
-    return undefined;
-  }
-  return found.length === 0 ? withPasswordAdded(text, password) : pairs.map((pair) => (pair === found[0] ? intoPair(pair, password) : pair)).join(';');
+  return hasUser(text) && !isUnclear(text, password) ? intoTheOne(text, password) : undefined;
 }
 
-/** Only beside a user: a string without one signs in some other way. */
-const withPasswordAdded = (text: string, password: string): string | undefined =>
-  parseDbConnectionString(text).user === undefined ? undefined : `${text.replace(/[;\s]*$/, '')};Password=${password}`;
+function intoTheOne(text: string, password: string): string | undefined {
+  const pairs = text.split(';');
+  const found = pairs.filter(holdsPassword);
+  if (found.length === 0) {
+    return `${text}${/;\s*$/.test(text) ? '' : ';'}Password=${password}`;
+  }
+  return found.length > 1 ? undefined : pairs.map((pair) => (pair === found[0] ? intoPair(pair, password) : pair)).join(';');
+}

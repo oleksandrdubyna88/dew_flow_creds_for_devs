@@ -18,7 +18,9 @@ test('a rotation changes the password and no other character', () => {
     ['Server=h,1433;Database=d;User Id=u;Password=old;Encrypt=True;', `Server=h,1433;Database=d;User Id=u;Password=${NEW};Encrypt=True;`],
     ['Driver={ODBC Driver 18};Server=h;Uid=u; PWD = {old} ;Encrypt=yes', `Driver={ODBC Driver 18};Server=h;Uid=u; PWD =${NEW};Encrypt=yes`],
     ['jdbc:sqlserver://h:1433;user=u;password=old;encrypt=true', `jdbc:sqlserver://h:1433;user=u;password=${NEW};encrypt=true`],
-    ['Server=h;User Id=u;', `Server=h;User Id=u;Password=${NEW}`],
+    ['Server=h;User Id=u;; ', `Server=h;User Id=u;; Password=${NEW}`],
+    ['Server=h;User Id=u', `Server=h;User Id=u;Password=${NEW}`],
+    ['Server=h;User Id=u;Application Name="a""b";Password="o""ld"', `Server=h;User Id=u;Application Name="a""b";Password=${NEW}`],
   ];
   for (const [stored, expected] of CHANGED) {
     assert.equal(withNewPassword(stored, NEW), expected, stored);
@@ -33,6 +35,9 @@ test('a string in which the password cannot be told for certain is not touched',
     ['mongodb://u:old@h/d?retryWrites=true&PassWord=other'],
     ['postgres://u:o/ld@h/d'],
     ['Server=h;Integrated Security=true'],
+    ['Server=h;Integrated Security=true;Password=old'],
+    ['Server=h;User Id=u;Password==Hint=keep'],
+    ['Server=h;User Id=u;Application Name="a""b;Password=old;c"'],
     ['Server=h;User Id=u;Password=a;Pwd=b'],
     ['Server=h;User Id=u;Password="a;b"'],
     ['Server=h;User Id=u;Application Name="x;Password=y"'],
