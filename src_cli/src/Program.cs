@@ -156,7 +156,7 @@ internal static class Program
         var token = GrantToken.Parse(use.Token);
         return token is not null
             ? await CallWithTokenAsync(token, route, wireVerb, use.Payload, contract, caller)
-            : await CallWithAliasAsync(use.Token, wireVerb, use.Payload, contract, caller);
+            : await CallWithAliasAsync(use.Token, contract.AliasRoute(wireVerb)!, wireVerb, use.Payload, contract, caller);
     }
 
     private static async Task<int> CallWithTokenAsync(
@@ -196,6 +196,7 @@ internal static class Program
     /// </remarks>
     private static async Task<int> CallWithAliasAsync(
         string alias,
+        string aliasRoute,
         string wireVerb,
         string? payload,
         BrokerContract contract,
@@ -225,7 +226,6 @@ internal static class Program
         }
 
         using var client = BrokerClient.Create(contract);
-        var aliasRoute = "/v1/alias/" + wireVerb;
         var body = AliasBody(alias, wireVerb, payload, caller);
 
         // A window whose process is provably gone is not dialled at all; the probe decides about the rest.

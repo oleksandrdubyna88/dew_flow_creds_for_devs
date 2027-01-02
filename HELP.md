@@ -2718,13 +2718,15 @@ Keep VS Code open with the vault unlocked. Then type in any terminal:
 
 VS Code asks for each call by name; only `creds ls` does not ask. Press **Allow**. See *Answer an agent's question*.
 
-**By name, only `ssh`, `terminal` and `run` work today.** The entry page and the message after **Enable CLI Access…** also show lines such as `creds db orders`, `creds script …`, `creds vpn-up …` and `creds env …`. These answer that the name is not enabled. Use them with a token instead: right-click the entry, choose **Share with Claude Code…** and take the token from the copied text. For a script, use `creds run` with the name.
+The other commands take a name too. The entry page shows the exact line for the entry:
 
-With a token, one **Allow** covers the later calls too:
+- `creds db orders -- "select 1"`: runs a query. See *Let an agent query a database*.
+- `creds env api-key`: puts the value into VS Code terminals opened later.
+- `creds vpn-up office` and `creds vpn-down office`: start and stop a VPN.
 
-- `creds db <token> -- "select 1"`: runs a query. See *Let an agent query a database*.
-- `creds env <token>`: puts the value into VS Code terminals opened later.
-- `creds vpn-up <token>` and `creds vpn-down <token>`: start and stop a VPN.
+Every command also takes a token in place of the name: right-click the entry, choose **Share with Claude Code…** and take the token from the copied text. With a token, one **Allow** covers the later calls too.
+
+**`creds` 0.7.1 and older** know only `ssh`, `terminal` and `run` by name. They answer to the other commands that the name is not enabled. `creds --version` shows yours; install it again to update it.
 
 The other commands, the exit codes and the variables are in *Commands, exit codes and variables of creds*.
 
@@ -2744,8 +2746,8 @@ A command stops after 30 seconds. For work that takes longer or needs typing, us
   - Why: No VS Code window with the extension is open on this computer. On a remote host, no bridge is open.
   - What to do: Open VS Code and unlock the vault. On a remote host, choose **Open Remote Bridge…** on your computer. Exit code 90.
 - **no running VS Code window has "…" enabled for the CLI. Enable it on the entry with "Enable CLI Access".**
-  - Why: The name does not exist, or the command does not work with names. `db`, `script`, `env`, `vpn-up` and `vpn-down` answer this even when the name is enabled.
-  - What to do: Check the name with `creds ls`. For those commands, take a token from **Share with Claude Code…**. For a script, use `creds run` with the name.
+  - Why: The name does not exist, or your `creds` is old: 0.7.1 and older answer this to `db`, `script`, `env`, `vpn-up` and `vpn-down` even when the name is enabled.
+  - What to do: Check the name with `creds ls`, and the version with `creds --version`. To update, install `creds` again. Until then, take a token from **Share with Claude Code…**.
 - **An agent cannot export a secret here: the value would land in the terminals of another computer …**
   - Why: The window is a Remote-SSH or container window, or the call came through a Remote Bridge.
   - What to do: Do it in a local window, or save a command that does the work and let the agent run that.
@@ -2771,7 +2773,7 @@ Nothing to set up. Install `creds` first: see *Use entries from a terminal*.
 
 **Other commands**
 
-- `creds --help`: shows all commands. It shows `<token>` for `terminal` and `run`, but a name works there too: see *Use entries from a terminal*.
+- `creds --help`: shows all commands. A name and a token both work: see *Use entries from a terminal*.
 - `creds --version`: shows the version of the program.
 - `creds config -`: prints one config file. The key is read from the input, never from the command line. `creds config` without an argument takes the key from `CREDSFORDEVS_KEY`. See *Keep config files with secrets*.
 - `creds relay`: only in WSL, gives `ssh` and `git` there the keys of the SSH agent. See *SSH keys from the vault in WSL*.
