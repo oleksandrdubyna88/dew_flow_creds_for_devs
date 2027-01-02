@@ -13,6 +13,7 @@ import { CONTAINER_NOT_READY, type ContainerDeps, containerCheck } from './conta
 import { type DbOwnClient, queryWithOwnClient } from './dbOwnRoad';
 import type { DbRoad, RoadAsked } from './dbRoadCall';
 import { queryFromServer } from './dbRoadQuery';
+import { CASSANDRA_CLIENT } from './cassandraClient';
 import { CLICKHOUSE_CLIENT } from './clickhouseClient';
 import { ELASTIC_CLIENT } from './elasticClient';
 import { MONGO_CLIENT } from './mongoClient';
@@ -72,7 +73,7 @@ function gateRefusal(deps: Pick<AgentUseDeps, 'note'> & { profiles?: readonly Db
   return pair.served ? undefined : refused(deps, ctx, pair.sentence);
 }
 
-const OWN_CLIENTS: Readonly<Record<OwnClientType, DbOwnClient>> = { mongodb: MONGO_CLIENT, redis: REDIS_CLIENT, clickhouse: CLICKHOUSE_CLIENT, elasticsearch: ELASTIC_CLIENT };
+const OWN_CLIENTS: Readonly<Record<OwnClientType, DbOwnClient>> = { mongodb: MONGO_CLIENT, redis: REDIS_CLIENT, clickhouse: CLICKHOUSE_CLIENT, elasticsearch: ELASTIC_CLIENT, cassandra: CASSANDRA_CLIENT };
 
 const queryRefusal = (dbType: DbEngine, query: string): string | undefined => (hasOwnClient(dbType) ? OWN_CLIENTS[dbType].refuseQuery(query) : refuseQuery(dbType, query));
 

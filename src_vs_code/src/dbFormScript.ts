@@ -34,7 +34,7 @@ export function dbFormScript(): string {
     document.getElementById('dbTlsName').textContent = tls ? tls.name : '';
     document.getElementById('dbConnection').placeholder = tls
       ? buildConn(type, { host: 'host', port, database: 'db', user: 'user', password: 'pass' }) : connPlaceholder;
-    document.getElementById('dbNameLabel').textContent = type === 'redis' ? 'Database number' : 'Database';
+    document.getElementById('dbNameLabel').textContent = ({ redis: 'Database number', cassandra: 'Keyspace' })[type] || 'Database';
     for (const id of ['dbNameLabel', 'dbName']) { show(id, type !== 'elasticsearch'); } // it has no databases
   }
 

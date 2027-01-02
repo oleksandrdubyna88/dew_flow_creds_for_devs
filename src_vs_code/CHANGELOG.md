@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The warning *CredsForDevs cleared $CREDS_WINDOW, $SSH_AUTH_SOCK from the terminal variables…* is gone. The extension sets both itself. If you once bound a field to `SSH_AUTH_SOCK`, choose another name in *Edit*: that name is refused.
 
+### Added — a database entry can be a Cassandra, and an agent on a server can query it through a Remote Bridge (#519)
+
+The new database type `cassandra` takes a `cassandra://` address (port 9042 unless it names another), with a keyspace if you like. Measured with Cassandra 4.1 and 5.0:
+
+- **One CQL statement.** The rights of the entry's user decide what it may do. The first 1000 rows are returned as JSON, and the answer says when there can be more. Large numbers keep their digits.
+- **`system_auth`, `system_traces`, `system_views` and `system.prepared_statements` are refused**: password hashes stand there, or the statements of others, a `CREATE ROLE` with its password among them.
+- Only a login with user and password is used. A server that asks for another one is sent nothing of the entry.
+- Cassandra is sent its password as it is, so the rules of Redis, ClickHouse and Elasticsearch hold, with the checkbox *Require TLS* too.
+
 ### Fixed — the form keeps the options of a connection string (#608)
 
 - An edit of Host, Port, Database, User or Password keeps what else the string says, such as `sslmode=require`, `authSource=admin`, `Encrypt=True` and the scheme `mongodb+srv`. Until now the first edit of a field dropped it without a word, a demand for TLS too.
@@ -57,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
 - **Every article has at least one picture**, and three of them move. All of them show an invented vault.
-- **Something does not work?** Paste the message into the search: the help has 326 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Something does not work?** Paste the message into the search: the help has 327 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
 - **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
 
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)

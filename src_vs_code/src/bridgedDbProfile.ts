@@ -1,6 +1,7 @@
 import { isIPv6 } from 'node:net';
 import type { DbEngine } from './dbEngine';
 import { DR1, DR2, DR3, DR4, DR5, DR6, DR6Container, DR6Header, DR6Instance, DR6NativePort, DR6Quoted, KeyDialect, OWN_CLIENT_NOT_HERE, clientNameOf, settingWords } from './bridgedDbSentences';
+import { isCassandraKeyspace } from './cassandraClosed';
 import { TLS_CHECKBOX, cleanHost } from './dbConnString';
 import { fitsBasicUser, fitsHeader } from './dbHttp';
 import type { DbVendor } from './bridgedDbClient';
@@ -110,8 +111,8 @@ const SERVED: readonly DbProfileRow[] = [...SERVED_HOSTS, CONTAINER_SQLCMD_ROW, 
 export const BRIDGED_DB_PROFILES: readonly DbProfileRow[] = CLIENTS.flatMap((client) => SYSTEMS.map((platform) => SERVED.find((row) => row.client === client && row.platform === platform) ?? { client, platform, served: false }));
 
 /** The types the extension asks itself (`dbOwnRoad.ts`), with no program and no image, and the systems where that road was measured. */
-export type OwnClientType = 'mongodb' | 'redis' | 'clickhouse' | 'elasticsearch';
-const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis', 'clickhouse', 'elasticsearch'] satisfies readonly OwnClientType[];
+export type OwnClientType = 'mongodb' | 'redis' | 'clickhouse' | 'elasticsearch' | 'cassandra';
+const OWN_CLIENT_TYPES: readonly DbEngine[] = ['mongodb', 'redis', 'clickhouse', 'elasticsearch', 'cassandra'] satisfies readonly OwnClientType[];
 const OWN_CLIENT_SYSTEMS: readonly DbPlatform[] = ['container', 'win32', 'linux'];
 
 export const hasOwnClient = (dbType: DbEngine): dbType is OwnClientType => OWN_CLIENT_TYPES.includes(dbType);
@@ -204,9 +205,10 @@ const DIALECTS: Readonly<Record<DbEngine, (text: string) => 'uri' | 'kv' | undef
   redis: (text) => (/^rediss?:\/\//i.test(text) ? 'uri' : undefined),
   clickhouse: (text) => (/^(?:https?|clickhouse):\/\//i.test(text) ? 'uri' : undefined),
   elasticsearch: (text) => (/^https?:\/\//i.test(text) ? 'uri' : undefined),
+  cassandra: (text) => (/^cassandra:\/\//i.test(text) ? 'uri' : undefined),
 };
 
-const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse', elasticsearch: 'elasticsearch' };
+const KEY_DIALECT: Readonly<Record<DbEngine, KeyDialect>> = { postgres: 'libpq', mysql: 'mysql', mssql: 'ado', mongodb: 'mongodb', redis: 'redis', clickhouse: 'clickhouse', elasticsearch: 'elasticsearch', cassandra: 'cassandra' };
 
 const unknownSetting = (ctx: Ctx, key: string): string => DR2(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
 const doubledSetting = (ctx: Ctx, key: string): string => DR3(ctx.entity, settingWords(KEY_DIALECT[ctx.dbType], key));
@@ -446,7 +448,7 @@ const MONGODB_SETTINGS: ReadonlyMap<string, Setting> = new Map([
 /** Only the one that asks for TLS: `tls=false` would say less than the road does by itself. */
 const ONLY_TLS: ReadonlyMap<string, Setting> = new Map([['tls', { ...carried(/^true$/), words: 'it can only be true' }]]);
 
-const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: ONLY_TLS, clickhouse: ONLY_TLS, elasticsearch: ONLY_TLS };
+const SETTINGS: Readonly<Record<DbEngine, ReadonlyMap<string, Setting>>> = { postgres: POSTGRES_SETTINGS, mysql: MYSQL_SETTINGS, mssql: MSSQL_SETTINGS, mongodb: MONGODB_SETTINGS, redis: ONLY_TLS, clickhouse: ONLY_TLS, elasticsearch: ONLY_TLS, cassandra: ONLY_TLS };
 
 /**
  * On the container road the entry's TLS setting is read for its shape, and for {@link entryTlsOf}; the client never gets it. SQL Server's two keys are dropped:
@@ -590,8 +592,8 @@ function inLogin(ctx: Ctx, field: string, value: string): string | Refusal {
 /** A name `psql` would read as a connection string: one that holds `=` or begins with a connection URI's scheme. */
 const LIBPQ_CONNECTION_STRING = /=|^\s*postgres(?:ql)?:\/\//i;
 
-/** Redis numbers its databases, and Elasticsearch has none: what stands there is a path, as of a proxy. */
-const UNFIT_DATABASE: Readonly<Partial<Record<DbEngine, (database: string) => boolean>>> = { redis: (database) => !/^\d{1,5}$/.test(database), elasticsearch: () => true };
+/** Redis numbers its databases, Elasticsearch has none (what stands there is a path, as of a proxy), and some keyspaces of Cassandra hold logins. */
+const UNFIT_DATABASE: Readonly<Partial<Record<DbEngine, (database: string) => boolean>>> = { redis: (database) => !/^\d{1,5}$/.test(database), elasticsearch: () => true, cassandra: (database) => !isCassandraKeyspace(database) };
 
 const unfitFor = (ctx: Ctx, database: string): boolean => UNFIT_DATABASE[ctx.dbType]?.(database) === true || unfitDatabase(ctx, database);
 

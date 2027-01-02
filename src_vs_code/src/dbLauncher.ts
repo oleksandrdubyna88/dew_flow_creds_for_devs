@@ -51,6 +51,7 @@ const DB_TARGETS: Record<DbEngine, DbTarget[]> = {
   redis: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
   clickhouse: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
   elasticsearch: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
+  cassandra: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
 };
 
 /** Known "open the add-connection flow" command per extension. */
