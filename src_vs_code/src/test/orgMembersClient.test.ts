@@ -6,6 +6,7 @@ import {
   isMemberSelf,
 } from '../orgMembersClient';
 import { StoredAccount } from '../types';
+import { serverLink } from '../vaultServerFetch';
 
 /**
  * The corporate members client against a stubbed `fetch`. What matters is what the client
@@ -16,9 +17,9 @@ import { StoredAccount } from '../types';
 
 const account: StoredAccount = { accountId: 'acct-1', email: 'anna@corp.com', provider: 'microsoft' };
 
-const realFetch = globalThis.fetch;
+const realFetch = serverLink.fetch;
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  serverLink.fetch = realFetch;
 });
 
 interface Seen {
@@ -39,7 +40,7 @@ function record(seen: Seen[], input: unknown, init: RequestInit): void {
 
 function respondWith(status: number, body: unknown, seen: Seen[] = []): Seen[] {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
-  globalThis.fetch = ((input: unknown, init: RequestInit = {}) => {
+  serverLink.fetch = ((input: unknown, init: RequestInit = {}) => {
     record(seen, input, init);
     return Promise.resolve(new Response(text, { status }));
   }) as typeof fetch;

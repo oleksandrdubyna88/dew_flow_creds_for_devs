@@ -6,6 +6,7 @@ import {
   OrgBackupClient,
 } from '../orgBackupClient';
 import { StoredAccount } from '../types';
+import { serverLink } from '../vaultServerFetch';
 
 /**
  * The backup client against a stubbed `fetch`: what it sends, and what it concludes from each
@@ -19,9 +20,9 @@ import { StoredAccount } from '../types';
 const account: StoredAccount = { accountId: 'acct-1', email: 'anna@corp.com', provider: 'microsoft' };
 
 
-const realFetch = globalThis.fetch;
+const realFetch = serverLink.fetch;
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  serverLink.fetch = realFetch;
 });
 
 interface Seen {
@@ -34,7 +35,7 @@ interface Seen {
 function respondWith(status: number, body: unknown, headers: Record<string, string> = {}): Seen[] {
   const seen: Seen[] = [];
   const text = typeof body === 'string' ? body : JSON.stringify(body);
-  globalThis.fetch = ((input: unknown, init: RequestInit = {}) => {
+  serverLink.fetch = ((input: unknown, init: RequestInit = {}) => {
     seen.push(sent(input, init));
     // A 204 is what a successful save answers, and the Response constructor refuses a body with one
     // — which is a fact about the real thing, so the stub honours it rather than working around it.

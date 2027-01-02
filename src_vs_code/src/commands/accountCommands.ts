@@ -33,6 +33,7 @@ import { parseGitRemote } from '../gitRemote';
 import { changeSyncLocation } from '../syncLocationChange';
 import { probeVaultServer } from '../vaultServerProbe';
 import { NAG_EVERY_MS, NAG_FIRST_MS, NAG_SET, nagText, unsyncedEmails } from '../syncLocationNag';
+import { serverLink } from '../vaultServerFetch';
 export interface AccountCommandsHost {
   readonly backups: BackupScheduler;
   /** This window's view of who each account is to its server; absent for a personal deployment. */
@@ -486,7 +487,7 @@ async function serverAccepted(location: string): Promise<boolean> {
   }
   const answer = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Checking ${location}…` },
-    () => probeVaultServer(location, (url, init) => fetch(url, init)),
+    () => probeVaultServer(location, (url, init) => serverLink.fetch(url, init)),
   );
   if (answer.kind === 'refused') {
     void vscode.window.showErrorMessage(answer.text);

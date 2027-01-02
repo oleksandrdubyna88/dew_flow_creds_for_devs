@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { ConfigStub, configStub, loadWithVscode } from './vscodeStub';
 import { EntityMetadata, StoredAccount } from '../types';
 import { clickVscode, locked, memoryStorage, seedEntry, sinks } from './pinWorld';
+import { serverLink } from '../vaultServerFetch';
 
 /**
  * Which backend an account's vault is written through (audit A3).
@@ -49,7 +50,7 @@ function build(settings: Record<string, unknown>, storageDir?: string): {
 } {
   listeners = [];
   const config = configStub(settings);
-  const mod = loadWithVscode<Factory>('../transportFactory', vscodeStub(config));
+  const mod = loadWithVscode<Factory>('../transportFactory', vscodeStub(config), { './vaultServerFetch': { serverLink } });
   const storage = { getAccounts: () => [ACCOUNT], getPrivateKey: () => Promise.resolve(undefined) };
   const factory = new mod.TransportFactory(storage as never, {} as never, storageDir);
   return {
@@ -111,13 +112,13 @@ test('only the server an account syncs to says whether that account is active', 
   (factory as unknown as { tokenFor: () => Promise<string> }).tokenFor = () => Promise.resolve('token');
   const heard: string[] = [];
   factory.onStanding = (account) => void heard.push(account.accountId);
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = () => Promise.resolve(new Response('no', { status: 200 })); // no list, so every account is tried
+  const realFetch = serverLink.fetch;
+  serverLink.fetch = () => Promise.resolve(new Response('no', { status: 200 })); // no list, so every account is tried
   try {
     await factory.forAccount(ACCOUNT)?.listTeam([other, ACCOUNT]).catch(() => undefined);
     await factory.forAccount(ACCOUNT)?.listTeam([ACCOUNT]).catch(() => undefined);
   } finally {
-    globalThis.fetch = realFetch;
+    serverLink.fetch = realFetch;
   }
   assert.deepEqual(heard.filter((id) => id === 'a2'), []);
   assert.ok(heard.includes('a1'));

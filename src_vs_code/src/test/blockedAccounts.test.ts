@@ -9,6 +9,7 @@ import { HearStanding, tellStanding } from '../serverStanding';
 import { ServerTransport } from '../serverTransport';
 import type { StoredAccount } from '../types';
 import { secretStorage } from './vaultKeysWorld';
+import { serverLink } from '../vaultServerFetch';
 
 /**
  * An organisation deactivates an account (#464): the first window that hears it locks every window, once; after that the account is only
@@ -76,8 +77,8 @@ test('any request to the server may be the first to hear of a deactivation: it l
   await window.session.resolve(WORK);
   const bodies = new Map([[403, { 'X-Creds-Reason': 'account-deactivated' }], [200, undefined]]);
   const answers = [403, 403, 200];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = () => {
+  const realFetch = serverLink.fetch;
+  serverLink.fetch = () => {
     const status = answers.shift() as number;
     return Promise.resolve(new Response('{}', { status, headers: bodies.get(status) }));
   };
@@ -91,7 +92,7 @@ test('any request to the server may be the first to hear of a deactivation: it l
     await server.readVault(WORK);
     assert.equal(said(window), '');
   } finally {
-    globalThis.fetch = realFetch;
+    serverLink.fetch = realFetch;
   }
 });
 
@@ -105,15 +106,15 @@ test('a lock drops the login keys this window holds, whoever locked', async () =
 
 test('the policy read hears a deactivation as well', async () => {
   const window = windowOver(new Map());
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = () => Promise.resolve(new Response('', { status: 403, headers: { 'X-Creds-Reason': 'account-deactivated' } }));
+  const realFetch = serverLink.fetch;
+  serverLink.fetch = () => Promise.resolve(new Response('', { status: 403, headers: { 'X-Creds-Reason': 'account-deactivated' } }));
   try {
     const client = new OrgMembersClient('https://vault.example.com', () => Promise.resolve('token'), undefined, window.transports.onStanding);
     await client.readMe(WORK).catch(() => undefined);
     assert.equal(window.locks, 1);
     assert.match(said(window), /deactivated/);
   } finally {
-    globalThis.fetch = realFetch;
+    serverLink.fetch = realFetch;
   }
 });
 
