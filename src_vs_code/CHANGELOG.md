@@ -4,6 +4,16 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — a restore from a file (#632)
+
+- **A file from before the key of the vault was changed opens again.** In an open window it was called altered, and no PIN was asked. It is now opened by its own PIN or key, and today's key and saved PIN stay as they are.
+- **After the system keychain was reset, sync goes on once a restore is done.** Until now it stayed paused until VS Code was started again.
+- A file written before version 0.20 keeps its notes.
+- A file whose notes, configs or login fields are malformed is refused before anything is written, in a sync too.
+- Every release now has to bring a vault back from a file in a second, empty VS Code. The help says what a file does not contain.
+
 ## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
 
 **Reload every VS Code window after this update** (#582).
