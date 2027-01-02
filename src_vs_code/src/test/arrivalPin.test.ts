@@ -87,7 +87,7 @@ test('acceptMany over three shares into one protected folder asks its PIN once �
 // B5 — the sender's protection and the folder's ask are one question.
 // ---------------------------------------------------------------------------------------------
 
-/** The recipient's OWN PIN box for an entry its sender had protected (`shareRecipientPin` → `newPin`). */
+/** The recipient's OWN PIN box for an entry its sender had protected (`shareRecipientPin` → `newEntryPin`). */
 const OWN_PIN_BOX = (name: string): RegExp => new RegExp(`A PIN for "${name}"$`);
 const OWN_PIN = 'recipient-own-9753';
 

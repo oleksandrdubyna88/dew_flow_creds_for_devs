@@ -1,9 +1,9 @@
 import * as vscode from 'vscode';
 import { PinGate } from './pinGate';
+import { askInEntryPinBox } from './entryPinBox';
 import { waysInto } from './entryWays';
 import { coolingAmong, coolingReason } from './pinAttempts';
 import { pinValidator } from './pinInput';
-import { PinScope } from './pinPolicy';
 import { admit } from './pinAdmission';
 import { healKeptVersions } from './historyHeal';
 import { settleRelease } from './rotationWaiting';
@@ -41,11 +41,9 @@ export function entryPinGate(storage: StorageManager, accountId: string, entityI
 
 /** The PIN box itself. */
 export function askEntryPin(prompt: string, name: string): Thenable<string | undefined> {
-  return vscode.window.showInputBox({
+  return askInEntryPinBox({
     title: `PIN for "${name}"`,
     prompt,
-    password: true,
-    ignoreFocusOut: true,
     // `entry`, not the vault default: the second lock has its own floor (issue #55, `pinPolicy.ts`).
     // `entering`, not `choosing`: this box takes a PIN that already exists, so it must not
     // lecture somebody about the strength of a value they cannot change from here.
@@ -54,7 +52,7 @@ export function askEntryPin(prompt: string, name: string): Thenable<string | und
 }
 
 /**
- * A NEW pin: typed twice, because there is nothing to check it against.
+ * A NEW pin of an entry: typed twice, because there is nothing to check it against.
  *
  * <p>Both boxes or nothing — a mismatch returns `undefined` rather than the first value, so a
  * caller cannot half-succeed into wrapping something under a PIN the person typed once by
@@ -64,22 +62,12 @@ export function askEntryPin(prompt: string, name: string): Thenable<string | und
  * <p>Here rather than in `pinCommands` because the accept flow needs the same two boxes with the
  * same wording, and a second copy is how the two would come to disagree about the stakes.</p>
  */
-export async function newPin(
-  subject: string,
-  scope: PinScope = 'vault',
-  prompt: string = NEW_PIN,
-  token?: vscode.CancellationToken,
-): Promise<string | undefined> {
-  const first = await vscode.window.showInputBox({
+export async function newEntryPin(subject: string, prompt: string = NEW_PIN, token?: vscode.CancellationToken): Promise<string | undefined> {
+  const first = await askInEntryPinBox({
     title: `A PIN for "${subject}"`,
     prompt,
-    password: true,
-    ignoreFocusOut: true,
-    // The scope is the CALLER's to state, and the default is the stricter one. This used to be
-    // hardcoded to `entry` because every caller was an entry PIN (issue #55) — and a caller added
-    // later that wanted the vault's floor would have got the four-character one in silence, which
-    // is the one direction a PIN policy must never drift in.
-    validateInput: pinValidator('choosing', scope),
+    // `entry`: the name says for whom this is. The vault's PIN has a stricter floor and a box without the lock (issue #55, #639).
+    validateInput: pinValidator('choosing', 'entry'),
   }, token);
   return typedNothing(first) ? undefined : confirmed(subject, first as string, token);
 }
@@ -91,11 +79,9 @@ function typedNothing(value: string | undefined): boolean {
 
 /** The second box. A mismatch answers `undefined`, so a caller can never half-succeed. */
 async function confirmed(subject: string, first: string, token?: vscode.CancellationToken): Promise<string | undefined> {
-  const again = await vscode.window.showInputBox({
+  const again = await askInEntryPinBox({
     title: `A PIN for "${subject}"`,
     prompt: 'Type it once more. There is no way to recover it.',
-    password: true,
-    ignoreFocusOut: true,
     validateInput: (value) => (value === first ? undefined : 'The two do not match.'),
   }, token);
   return again === first ? first : undefined;

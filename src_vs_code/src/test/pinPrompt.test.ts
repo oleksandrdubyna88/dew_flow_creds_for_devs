@@ -1,79 +1,47 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { StubInputBox } from './inputBoxStub';
 import { loadWithVscode } from './vscodeStub';
 
 /**
- * Issue #55 — the four boxes that ask for an ENTRY's PIN, driven through their REAL validators.
+ * The boxes that ask for an ENTRY's PIN, through their real validators (issue #55) and with the lock that says what they ask (#639).
  *
- * <p>The defect: every one of them handed `showInputBox` the vault's validator, so `1234` was refused
- * with <i>"this PIN guards data stored off your machine"</i> — a sentence about the first lock, shown
- * for the second. The fix is a scope on the validator, and a scope is exactly the kind of decision
- * that gets applied at SOME of its sites: the two boxes in `pinPrompt.ts` are the obvious ones, the
- * sibling checks in `pinCommands.ts` and `pinOnCreate.ts` are the ones a grep for `pinValidator` finds
- * and a reader of `pinPrompt.ts` does not. So each of the four is driven here, and the box's own
- * `validateInput` is what is asked — not the policy function, which is tested in `pinPolicy.test.ts`
- * and says nothing about which box calls it.</p>
- *
- * <p>Every test also asks the same validator about a PIN it MUST refuse. A box with no validator at
- * all answers `undefined` to everything, and a suite of "1234 is accepted" alone would be green over
- * it — the positive assertion is what proves the validator is live.</p>
+ * <p>Both the vault's floor in one of them and a box without the lock are the kind of slip that gets made at ONE of the places. The
+ * other places are held by a lint rule: a `showInputBox` may not take the validator of an entry's PIN.</p>
  */
 
-interface InputBoxOptions {
-  readonly title?: string;
-  readonly prompt?: string;
-  readonly validateInput?: (value: string) => unknown;
-}
+const ROOT = join(__dirname, '..', '..');
 
-interface Recorded {
-  /** Every `showInputBox` raised, in order, with the options it was handed. */
-  readonly boxes: InputBoxOptions[];
-  readonly stub: Record<string, unknown>;
-}
-
-/** A window whose input boxes are recorded and dismissed, and whose modals agree to everything. */
-function recording(): Recorded {
-  const boxes: InputBoxOptions[] = [];
-  return {
-    boxes,
-    stub: {
-      window: {
-        showInputBox: (options: InputBoxOptions): Promise<undefined> => {
-          boxes.push(options);
-          return Promise.resolve(undefined);
-        },
-        showWarningMessage: (): Promise<string> => Promise.resolve('Protect the rest'),
-        showInformationMessage: (): Promise<undefined> => Promise.resolve(undefined),
-        showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
-      },
-      InputBoxValidationSeverity: { Info: 1, Warning: 2, Error: 3 },
-    },
+/** A window whose boxes are answered one after another: `1234` after a PIN that is one character too short. */
+function world(): { boxes: StubInputBox[]; prompts: typeof import('../pinPrompt') } {
+  const boxes: StubInputBox[] = [];
+  const typed = (box: StubInputBox): void => {
+    box.enter('123');
+    box.enter('1234');
   };
+  const prompts = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', {
+    window: { createInputBox: () => (boxes.push(new StubInputBox(typed)), boxes.at(-1)) },
+    extensions: { getExtension: () => ({ extensionUri: ROOT }) },
+    Uri: { joinPath: (root: string, ...parts: string[]) => join(root, ...parts) },
+    InputBoxValidationSeverity: { Info: 1, Warning: 2, Error: 3 },
+  });
+  return { boxes, prompts };
 }
 
-/** What the box's own validator says about a value — `undefined` is acceptance. */
-function verdict(box: InputBoxOptions | undefined, value: string): unknown {
-  assert.ok(box !== undefined, 'no input box was shown');
-  const validate = box.validateInput;
-  assert.ok(validate !== undefined, 'the box carries no validator at all — it would accept anything');
-  return validate(value);
-}
+test('a box for an entry’s PIN takes 1234, refuses 123, and has the green lock of either theme', async () => {
+  const { boxes, prompts } = world();
 
-/** Accepts `1234`, refuses a three-character PIN: the entry scope, and a validator that is live. */
-function assertEntryScope(box: InputBoxOptions | undefined): void {
-  assert.equal(verdict(box, '1234'), undefined, `the box refused 1234: ${JSON.stringify(verdict(box, '1234'))}`);
-  assert.match(JSON.stringify(verdict(box, '123') ?? ''), /at least 4/, 'a three-character PIN is still refused');
-}
+  assert.equal(await prompts.askEntryPin('Type the PIN.', 'prod-db'), '1234');
+  assert.equal(await prompts.newEntryPin('new-db'), '1234');
 
-
-
-
-test('the box that OPENS a protected entry accepts 1234', async () => {
-  const w = recording();
-  const mod = loadWithVscode<typeof import('../pinPrompt')>('../pinPrompt', w.stub);
-
-  await mod.askEntryPin('Type the PIN.', 'prod-db');
-
-  assert.match(String(w.boxes[0]?.title), /PIN for "prod-db"/);
-  assertEntryScope(w.boxes[0]);
+  assert.deepEqual(boxes.map(({ title }) => title), ['PIN for "prod-db"', 'A PIN for "new-db"', 'A PIN for "new-db"']);
+  for (const { said, buttons } of boxes) {
+    assert.match(JSON.stringify(said), /at least 4|do not match/, 'a three-character PIN was not refused');
+    assert.deepEqual(buttons.map(({ tooltip }) => tooltip), ['The PIN of an entry']);
+    const { light, dark } = buttons[0].iconPath as { light: string; dark: string };
+    assert.notEqual(light, dark);
+    assert.ok(existsSync(light) && existsSync(dark), `no picture at ${light} or ${dark}`);
+  }
 });

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { EXTENSION } from './extensionId';
 import { HELP_LANGUAGES, HelpLanguage } from './helpContent';
 import { helpForAi } from './helpMarkdown';
 import { HelpPageOptions, renderHelpHtml } from './helpPage';
@@ -12,7 +13,6 @@ import { applyZoomDelta, currentUiScale, pushUiScaleTo } from './uiScaleHost';
 
 const SECTION = 'credSshManager';
 const LANGUAGE_KEY = 'helpLanguage';
-const EXTENSION = 'remsoftdev.creds-for-devs';
 
 let panel: vscode.WebviewPanel | undefined;
 

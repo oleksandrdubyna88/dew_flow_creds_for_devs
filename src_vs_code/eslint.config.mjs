@@ -22,7 +22,7 @@ const BOUNDARIES = [
       ] }],
     },
   },
-  { files: ['src/folderColors.ts', 'src/remoteLaunch.ts', 'src/terminalTitles.ts'], rules: { 'no-restricted-imports': ['error', { paths: [VSCODE] }] } },
+  { files: ['src/folderColors.ts', 'src/remoteLaunch.ts', 'src/signedBox.ts', 'src/terminalTitles.ts'], rules: { 'no-restricted-imports': ['error', { paths: [VSCODE] }] } },
   {
     files: ['src/wovenPicture.ts'],
     rules: {
@@ -73,6 +73,12 @@ const SYNTAX = [
     message: 'Only sharedStateWiring.ts touches the real globalState. Use the globalState of the context that openStorage() returns.',
     except: ['sharedStateWiring.ts'],
     tests: true,
+  },
+
+  {
+    // The green lock means "the PIN of an entry" only while every such box has it and no other one does (#639).
+    selector: ":matches(CallExpression[callee.property.name='showInputBox'] CallExpression[callee.name='pinValidator'][arguments.1.value='entry'], CallExpression[callee.name='askInEntryPinBox'] CallExpression[callee.name='pinValidator']:not([arguments.1.value='entry']))",
+    message: "An entry's PIN is asked with askInEntryPinBox (entryPinBox.ts), which shows the green lock; any other PIN is not.",
   },
 
   // --- rules about single modules ---

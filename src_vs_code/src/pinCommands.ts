@@ -3,7 +3,8 @@ import { StorageManager } from './storageManager';
 import { TreeNode } from './types';
 import type { Opener } from './entryKey';
 import { WRONG_KEY } from './pinGate';
-import { newPin, refusedWhileCooling } from './pinPrompt';
+import { askInEntryPinBox } from './entryPinBox';
+import { newEntryPin, refusedWhileCooling } from './pinPrompt';
 import { lockedSince } from './pinProgress';
 import { forgetPin, pinEpoch } from './pinSession';
 import { askedForRemoval } from './removalWay';
@@ -79,7 +80,7 @@ export async function protectEntry(node: TreeNode, deps: PinCommandDeps): Promis
   if (details === undefined || (await offeredRemoval(node, deps))) {
     return;
   }
-  const pin = await newPin(details.name, 'entry');
+  const pin = await newEntryPin(details.name);
   if (pin === undefined) {
     return;
   }
@@ -385,16 +386,14 @@ async function folderPin(
   deps: PinCommandDeps,
 ): Promise<string | undefined> {
   if (plan.alreadyProtected.length === 0) {
-    return newPin(folderName, 'entry');
+    return newEntryPin(folderName);
   }
   if (refusedWhileCooling(deps.accountId, plan.alreadyProtected)) {
     return undefined;
   }
-  const typed = await vscode.window.showInputBox({
+  const typed = await askInEntryPinBox({
     title: `PIN for the entries in "${folderName}"`,
     prompt: PIN_FOR_FOLDER,
-    password: true,
-    ignoreFocusOut: true,
     // The entry scope (issue #55): this PIN is checked against SIBLINGS, never against the vault's floor.
     validateInput: pinValidator('entering', 'entry'),
   });

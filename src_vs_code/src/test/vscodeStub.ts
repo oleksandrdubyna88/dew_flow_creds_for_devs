@@ -1,4 +1,5 @@
 import Module from 'node:module';
+import { withInputBoxes } from './inputBoxStub';
 
 /**
  * Loading a `vscode`-importing module under a stub, in one place.
@@ -44,6 +45,8 @@ export function loadEachWithVscode(
 ): unknown[] {
   const loader = Module as unknown as { _load(request: string, ...rest: unknown[]): unknown };
   const original = loader._load;
+  withInputBoxes(stub);
+  stub.extensions ??= { getExtension: (): undefined => undefined };
   // The WHOLE graph is evicted, not just the requested module, because `require` is cached
   // and these modules capture `vscode` at import time.
   //

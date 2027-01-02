@@ -5,7 +5,8 @@ import { isProtected, protectEntity, siblingsOpened } from './entityPin';
 import { protectHistory } from './historyPin';
 import { protectionDecision } from './syncPinRule';
 import { pinValidator } from './pinInput';
-import { newPin, refusedWhileCooling } from './pinPrompt';
+import { askInEntryPinBox } from './entryPinBox';
+import { newEntryPin, refusedWhileCooling } from './pinPrompt';
 import { grantPin, pinEpoch } from './pinSession';
 import { entriesUnder } from './pinFolderPlan';
 import type { FolderQuestion } from './arrivalPin';
@@ -175,7 +176,7 @@ export async function firstPinFor(
 }
 
 async function typedTwice(name: string): Promise<CreatePin> {
-  const typed = await newPin(name, 'entry', FIRST_VALUE);
+  const typed = await newEntryPin(name, FIRST_VALUE);
   return typed === undefined ? { kind: 'cancelled' } : { kind: 'pin', pin: typed };
 }
 
@@ -225,13 +226,13 @@ function above(node: TreeNode, storage: StorageManager, accountId: string): Tree
 
 /** The first PIN in a folder that asks: typed twice, because there is nothing here to check it against. */
 async function firstPinHere(token?: vscode.CancellationToken): Promise<CreatePin> {
-  const typed = await newPin('this entry', 'entry', FIRST_HERE, token);
+  const typed = await newEntryPin('this entry', FIRST_HERE, token);
   return typed === undefined ? { kind: 'cancelled' } : { kind: 'pin', pin: typed };
 }
 
 /** The first PIN of a folder an arrival recreates with the preference — the box names the folder it protects. */
 async function firstPinIn(folderName: string): Promise<CreatePin> {
-  const typed = await newPin(folderName, 'entry', FIRST_IN(folderName));
+  const typed = await newEntryPin(folderName, FIRST_IN(folderName));
   return typed === undefined ? { kind: 'cancelled' } : { kind: 'pin', pin: typed };
 }
 
@@ -242,11 +243,9 @@ async function askAndCheck(
   entry: string,
   ask: PinAsk,
 ): Promise<CreatePin> {
-  const typed = await vscode.window.showInputBox({
+  const typed = await askInEntryPinBox({
     title: 'This folder’s entries are protected',
     prompt: PROMPT,
-    password: true,
-    ignoreFocusOut: true,
     // The entry scope (issue #55): this PIN is checked against SIBLINGS, never against the vault's floor.
     validateInput: pinValidator('entering', 'entry'),
   }, ask.token);

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { SharePayload } from './types';
 import { lockSecret } from './secretEnvelope';
-import { newPin } from './pinPrompt';
+import { newEntryPin } from './pinPrompt';
 
 /**
  * What a PROTECTED share becomes at the far end.
@@ -39,9 +39,9 @@ async function recipientPin(payload: SharePayload, from: string): Promise<Recipi
     return { kind: 'none' };
   }
   // The sender is named because `acceptMany` walks several shares in a row and two people may well
-  // have sent something called `prod-db` — in the PROMPT rather than the title, which `newPin` puts
+  // have sent something called `prod-db` — in the PROMPT rather than the title, which `newEntryPin` puts
   // in quotes and which is the entry's name. (A reviewer's finding.)
-  const typed = await newPin(payload.node.name, 'entry', `${from} sent this. ${RECIPIENT_PIN}`);
+  const typed = await newEntryPin(payload.node.name, `${from} sent this. ${RECIPIENT_PIN}`);
   return typed === undefined ? { kind: 'declined' } : { kind: 'wrap', pin: typed };
 }
 
