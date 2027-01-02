@@ -743,6 +743,37 @@ jobs:
       - name: Assert the road of a bridged query to Cassandra, against real servers
         run: node scripts/bridged-db-road-itest.cjs cassandra
 
+  # The clients of the cloud storages (issue #519, step 4), which go straight from the person's computer: VersityGW for S3 and Microsoft's Azurite for Blob and Table, pinned by digest in
+  # `scripts/lib/cloudServers.cjs`. No real account and no secret of this repository is used: the keys are made in the run.
+  cloud-storage:
+    name: cloud storages · S3, Azure Blob, Azure Tables · linux
+    # FULL only (#501): skipped in a fast run; the verdict makes it must-pass in a full one.
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src_vs_code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: src_vs_code/package-lock.json
+
+      - name: Install
+        run: npm ci --ignore-scripts # tsc only: no dependency needs its install script here
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Assert the clients of the cloud storages, against real servers
+        run: node scripts/cloud-storage-itest.cjs
+
   # THE REQUIRED "typecheck · test · package" (#501): the verdict over every job of this file, so a job that runs only in a full
   # run (the release pull request, the tag, the nightly) blocks the release pull request without a branch-protection change.
   # Fail-closed: anything but success is red, except a SKIP of a FULL-only job in a fast run. `always()`, never `!cancelled()`:
@@ -752,14 +783,14 @@ jobs:
   verdict:
     name: typecheck · test · package
     if: always()
-    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container, bridged-db-clickhouse, bridged-db-elasticsearch, bridged-db-cassandra]
+    needs: [build-test, real-editor, bridged-ssh-images, runner-windows, wsl-windows, bridged-ps1-linux, bridged-db-container, bridged-db-clickhouse, bridged-db-elasticsearch, bridged-db-cassandra, cloud-storage]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job that had to run passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container", "bridged-db-clickhouse", "bridged-db-elasticsearch", "bridged-db-cassandra"]'
+          FULL_ONLY: '["real-editor", "bridged-ssh-images", "runner-windows", "wsl-windows", "bridged-ps1-linux", "bridged-db-container", "bridged-db-clickhouse", "bridged-db-elasticsearch", "bridged-db-cassandra", "cloud-storage"]'
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
