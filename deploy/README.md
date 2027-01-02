@@ -109,8 +109,8 @@ The two arrangements that *do* work:
   every machine's OS trust store, issue from it and use `TLS_MODE=custom`.
 
 `TLS_MODE=none` is the third option, and only honest behind another TLS terminator. Set
-`REQUIRE_HTTPS=false` with it, or keep it `true` and have the outer proxy send
-`X-Forwarded-Proto: https` — otherwise the app rejects every request.
+`REQUIRE_HTTPS=false` with it, otherwise the app rejects every request: the nginx of this stack then speaks
+plain HTTP and says so to the app, whatever `X-Forwarded-Proto` the outer proxy sent.
 
 > ### ⚠️ `none` and `custom` switch off more than TLS — read this before using either
 >

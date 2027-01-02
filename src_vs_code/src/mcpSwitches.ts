@@ -45,7 +45,7 @@ export const MCP_SWITCHES: readonly McpSwitch[] = [
   {
     id: 'mcpView',
     label: 'Visible to agents',
-    why: 'The agent learns this entry exists and sees its non-secret half — name, host, user, port, notes. Never a password, a key, or a connection string with one in it.',
+    why: 'The agent learns this entry exists and sees its non-secret half — name, host, user, port, and that there are notes, but not their text. Never a password, a key, or a connection string with one in it.',
     color: 'depColor5',
     on: (a) => a.view === true,
   },

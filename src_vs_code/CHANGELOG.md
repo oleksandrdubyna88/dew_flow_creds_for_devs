@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — texts that were not true (#611)
+
+- **My Role and Policy…** and the list of **Set Role…** no longer say that sharing and moving are "not yet applied". They are.
+- The list of folder types names all nine folders of a **Project**.
+- The question of an agent that makes an entry or a folder no longer speaks of a "stored credential".
+- **Delete remote too** says that a computer which still has the account writes its copy there again.
+- **Read this from code**: the last line under the code changes with the language.
+- The hint for a security key no longer suggests Windows Hello or Touch ID, which cannot be used there.
+- The text field of a port forward has its full width again.
+
 ### Changed — the help covers everything the product does, with pictures, and finds an answer from a pasted error message (#610)
 
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.

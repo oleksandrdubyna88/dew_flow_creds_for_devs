@@ -398,7 +398,6 @@ To set agent access for the whole project, right-click the project folder and ch
 
 ### What can go wrong
 
-- The list of types says that **Project** makes six folders. It makes nine.
 - **Change Folder Type…** with **Project** changes only the type of the folder. It adds no folders. To get them, add a new folder with the type **Project** and move your entries there.
 - A project folder is not a company project. Company projects are made on a server by an administrator, and they decide who may see what. See *Roles and projects in a company*.
 
@@ -2139,7 +2138,7 @@ What you set on a folder holds for everything inside it, unless an entry or fold
 
 **Switches for entries.** Each one also turns on the ones above it:
 
-- **Visible to agents**: the agent sees the name, host, user, port and other open fields. It also reads the text in **Command** of a saved command, so do not write a password there. It sees that there are notes, but not their text, although the hint under the switch names "notes".
+- **Visible to agents**: the agent sees the name, host, user, port and other open fields. It also reads the text in **Command** of a saved command, so do not write a password there. It sees that there are notes, but not their text.
 - **Usable by agents**: the agent can ask to run commands or queries with it.
 - **Agents may replace the secret**: the extension makes a new password, and the agent never sees it. Only for SSH entries and databases.
 - **Agents may create entries**: set it on a folder.
@@ -3706,7 +3705,7 @@ Roles exist only on a server whose operator named recovery officers: see *Recove
 
 **An administrator** opens **Team** and right-clicks a person:
 
-- **Set Role…**: choose the role. For **dev**, choose also whether the person may share inside projects or not at all. The list says that the limits of a **dev** are "applied by a later version". In fact they are applied.
+- **Set Role…**: choose the role. For **dev**, choose also whether the person may share inside projects or not at all.
 - **New Project…**: type a name. It is also on the **Team** row.
 - **Assign to Project…**: choose the project and what the person may share in it. A folder with the name of the project appears in their vault by itself.
 - **Remove from Project…**: choose what happens to their folder. You can leave it, or delete it from every computer of this person. A deleted folder cannot be restored.

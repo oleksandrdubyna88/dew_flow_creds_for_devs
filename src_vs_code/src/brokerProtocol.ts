@@ -511,6 +511,11 @@ export function parseMcpFolderRoute(pathname: string): string | undefined {
 /** Written out, so a verb this build does not serve is not routed to a door that cannot answer. */
 const FOLDER_ACTIONS: ReadonlySet<string> = new Set(['create', 'edit', 'delete']);
 
+/** An action on the tree (a folder, a new entry, the Trash): it uses no stored credential, and the question must not say it does. */
+export function changesTheTree(action: string): boolean {
+  return FOLDER_ACTIONS.has(action);
+}
+
 export function parseMcpUseRoute(pathname: string): string | undefined {
   const prefix = '/v1/mcp/use/';
   if (!pathname.startsWith(prefix)) {

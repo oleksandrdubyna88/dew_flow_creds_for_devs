@@ -379,7 +379,7 @@ ${detail}
     const transport = transports.forAccount(element.account);
     if (transport !== undefined) {
       const wipe = await vscode.window.showWarningMessage(
-        `Also delete ${element.account.email}'s encrypted vault from ${transport.location}? Other machines syncing this account will lose it too.`,
+        `Also delete ${element.account.email}'s encrypted vault from ${transport.location}? A computer that still has this account writes its own copy there again at its next sync, so remove the account there too.`,
         { modal: true },
         'Delete remote too',
         'Keep remote',
