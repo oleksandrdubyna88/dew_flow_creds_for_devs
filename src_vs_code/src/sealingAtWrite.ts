@@ -1,10 +1,10 @@
 import { lockedSlotCount } from './entityPin';
 import { firstLockedStored } from './pinAdmission';
-import { PinGate, PinOpen, openStored, pinRefusalFor } from './pinGate';
+import { PinGate, PinOpen, interruptedReason, openStored, pinRefusalFor } from './pinGate';
 import type { CreatePin, SettledPin } from './pinOnCreate';
 import type { Opener } from './entryKey';
 import { dropStaleKey, keepKeyNotPin } from './entryHeader';
-import { grantedOpener } from './pinSession';
+import { grantedOpener, pinEpoch } from './pinSession';
 import type { StorageManager } from './storageManager';
 
 /**
@@ -261,15 +261,25 @@ export async function pinAtWrite(
     return undefined;
   }
   await dropStaleKey(storage, gate.accountId, gate.entityId);
+  const since = pinEpoch(); // as `pinAdmission.admit` takes it
   const opened = await openStored(locked, { ...gate, purpose: words.purpose });
   if (opened.kind === 'value') {
-    await keepKeyNotPin(storage, gate.accountId, gate.entityId);
-    return grantedOpener(gate.accountId, gate.entityId);
+    return openerSince(storage, gate, since, report);
   }
   const reason = refusalOf(opened);
   if (reason !== '') {
     report(reason);
   }
+  return undefined;
+}
+
+/** What the entry was just opened with. Making its key takes about a second (scrypt): a lock during it leaves nothing to seal with, and is said. */
+async function openerSince(storage: StorageManager, gate: PinGate, since: number, report: (reason: string) => void): Promise<Opener | undefined> {
+  await keepKeyNotPin(storage, gate.accountId, gate.entityId);
+  if (pinEpoch() === since) {
+    return grantedOpener(gate.accountId, gate.entityId);
+  }
+  report(interruptedReason(gate.entryName));
   return undefined;
 }
 

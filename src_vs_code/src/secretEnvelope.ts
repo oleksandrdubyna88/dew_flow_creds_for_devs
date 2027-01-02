@@ -246,9 +246,12 @@ export async function unlockSecret(
 /** The two steps in order: the PIN opens the data key, the data key opens the value. */
 async function unsealed(lock: SecretLock, accountId: string, pin: string): Promise<string> {
   const dataKey = await unwrapWithPinAsync(lock.wrap, accountId, pin);
-  const value = await openBlobAsync(lock.sealed, dataKey.toString('base64'));
-  dataKey.fill(0);
-  return typeof value === 'string' ? value : '';
+  try {
+    const value = await openBlobAsync(lock.sealed, dataKey.toString('base64'));
+    return typeof value === 'string' ? value : '';
+  } finally {
+    dataKey.fill(0); // a damaged value leaves no key behind either
+  }
 }
 
 /** The lock of a value that `readSecret` calls locked; nothing for every other answer. */

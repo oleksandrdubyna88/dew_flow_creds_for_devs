@@ -4,6 +4,7 @@ import type { SettledPin } from '../pinOnCreate';
 import type { Revision } from '../revisionHistory';
 import type { StorageManager } from '../storageManager';
 import { carried, stored } from '../storedSecret';
+import type { EntityFormOptions, EntityFormValues } from '../entityFormShape';
 import { EntityMetadata } from '../types';
 import { ACCOUNT, Sinks, clickVscode, seedEntry, sinks } from './pinWorld';
 import { openedBy1352 } from './released1352';
@@ -70,7 +71,7 @@ export function disk(from: Saved = { secrets: new Map(), state: new Map() }): Di
   };
 }
 
-const MODULES = ['storageManager', 'entryOpeners', 'pinAdmission', 'pinSession', 'pinAttempts', 'entityPin', 'restoreVersion', 'sealingAtWrite', 'entryWriter', 'historyPin', 'historyHeal', 'pinGate', 'entryHeader', 'pinPrompt', 'helloCredentials', 'authenticatorCommands', 'pinCommands'] as const;
+const MODULES = ['storageManager', 'entryOpeners', 'pinAdmission', 'pinSession', 'pinAttempts', 'entityPin', 'restoreVersion', 'sealingAtWrite', 'entryWriter', 'historyPin', 'historyHeal', 'pinGate', 'entryHeader', 'pinPrompt', 'helloCredentials', 'authenticatorCommands', 'pinCommands', 'entityEditCommands', 'envCollectionRef'] as const;
 
 /** One VS Code window: its own module graph, so its own memory of what it opened, over a disk it may share. */
 export interface Window {
@@ -91,6 +92,9 @@ export interface Window {
   readonly hello: typeof import('../helloCredentials');
   readonly authenticators: typeof import('../authenticatorCommands');
   readonly commands: typeof import('../pinCommands');
+  readonly edit: typeof import('../entityEditCommands');
+  /** What the person does in the Edit form: it is given what the form shows, and answers what is saved. */
+  readonly form: { answer: (shown: EntityFormOptions) => EntityFormValues | undefined };
   /** Everything this window said to the person. */
   readonly said: () => string;
   /** The status bar's work: the background sealing of kept versions. */
@@ -99,10 +103,13 @@ export interface Window {
 
 /** `s` and `person`: what the window says, and the parts of `vscode` a person answers — for the tests that click. */
 export function windowOver(on: Disk, s: Sinks = sinks(), person: Record<string, unknown> = clickVscode([], s)): Window {
-  const [manager, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, prompts, hello, authenticators, commands] = loadEachWithVscode(MODULES.map((name) => `../${name}`), person);
+  const form: Window['form'] = { answer: () => undefined };
+  const mocks = { './entityFormPanel': { showEntityForm: (shown: EntityFormOptions) => Promise.resolve(form.answer(shown)) } };
+  const [manager, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, prompts, hello, authenticators, commands, edit, env] = loadEachWithVscode(MODULES.map((name) => `../${name}`), person, mocks);
+  (env as typeof import('../envCollectionRef')).setEnvCollection({ replace: () => undefined, delete: () => undefined } as never);
   const { StorageManager: Manager } = manager as typeof import('../storageManager');
   const storage = new Manager(on.memento as never, on.keychain as never);
-  return { storage, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, prompts, hello, authenticators, commands, background: s.statusBar, said: () => JSON.stringify([s.infos, s.warnings, s.errors, s.statusBar.map(({ text }) => text)]) } as Window;
+  return { storage, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, prompts, hello, authenticators, commands, edit, form, background: s.statusBar, said: () => JSON.stringify([s.infos, s.warnings, s.errors, s.statusBar.map(({ text }) => text)]) } as Window;
 }
 
 /** An authenticator: it releases one secret per input, as WebAuthn PRF does. */

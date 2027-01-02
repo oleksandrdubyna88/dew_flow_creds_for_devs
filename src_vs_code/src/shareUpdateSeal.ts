@@ -1,5 +1,4 @@
-import { NOTHING_OPENED } from './editPrefill';
-import { EntryWriter, writerFor } from './entryWriter';
+import { whileAsDecided } from './entryWriter';
 import { keepingMark } from './exportScope';
 import { firstPinFor } from './pinOnCreate';
 import { admitEntry } from './pinPrompt';
@@ -8,7 +7,7 @@ import { keepingSshLink } from './remoteLaunch';
 import { snapshotForRevision } from './revisionSnapshot';
 import { sealedRevision } from './historyPin';
 import type { Revision } from './revisionHistory';
-import { UpdateDoors, sealingForUpdate } from './sealingAtWrite';
+import { UpdateDoors, WritableSealing, sealingForUpdate } from './sealingAtWrite';
 import type { StorageManager } from './storageManager';
 import { SharePayload, TreeNode, withOwnId } from './types';
 
@@ -41,10 +40,10 @@ import { SharePayload, TreeNode, withOwnId } from './types';
  * site, this keeps the rule.</p>
  */
 
-/** What *Update it* writes: the node, and the writer its values go through. */
+/** What *Update it* writes: the node, and the proof its write was decided with. */
 export interface InPlaceUpdate {
   readonly node: TreeNode;
-  readonly store: EntryWriter;
+  readonly sealing: WritableSealing;
 }
 
 /**
@@ -72,8 +71,9 @@ export async function updateInPlace(
   }
   // Keep its place in the tree and its own id; record what it was first.
   const was = { id: previousId, name: current.name, details: current.details ?? payload.node.details! };
-  await storage.recordRevision(accountId, previousId, await keptVersion(storage, accountId, was, historyPin));
-  return { node: rebuilt(payload, existing, previousId, parentId), store: writerFor(storage, accountId, previousId, sealing, NOTHING_OPENED) };
+  const kept = await keptVersion(storage, accountId, was, historyPin);
+  await whileAsDecided(storage, accountId, previousId, sealing, () => storage.recordRevision(accountId, previousId, kept)); // a refused update keeps no version
+  return { node: rebuilt(payload, existing, previousId, parentId), sealing };
 }
 
 /** What it was, as a revision — sealed under `historyPin` in memory first when the update protects the entry. */

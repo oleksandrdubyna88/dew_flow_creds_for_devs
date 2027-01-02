@@ -82,7 +82,26 @@ export function writerFor(storage: StorageManager, accountId: string, entityId: 
   if (sealing.kind === 'sealed') {
     return sealingWriter(storage, accountId, entityId, sealing.by, opened, guard);
   }
-  return plainWriter(storage, accountId, entityId, sealing.fresh ? freshVerified(storage, accountId, entityId) : recheckedEach(storage, accountId, entityId, sealing.marked, guard));
+  return plainWriter(storage, accountId, entityId, plainThrough(storage, accountId, entityId, sealing.marked, sealing.fresh, guard));
+}
+
+/**
+ * The rest of a write that goes through no setter of the writer: the node, and the values that are taken out after it. One turn
+ * of the lease holds the check the setters make and all of `work`, so what was decided for the values holds for these too: an
+ * entry that was locked again or protected otherwise meanwhile keeps its values and its node. Throws what the setters throw.
+ */
+export function whileAsDecided(storage: StorageManager, accountId: string, entityId: string, sealing: WritableSealing, work: () => Promise<void>): Promise<void> {
+  if (sealing.kind === 'sealed') {
+    return storage.writes.run(async () => {
+      await stillOpenedBy(storage, accountId, entityId, sealing.by);
+      await work();
+    });
+  }
+  return plainThrough(storage, accountId, entityId, sealing.marked, sealing.fresh, UNGUARDED)(work);
+}
+
+function plainThrough(storage: StorageManager, accountId: string, entityId: string, marked: boolean, fresh: boolean, guard: CommitGuard): Through {
+  return fresh ? freshVerified(storage, accountId, entityId) : recheckedEach(storage, accountId, entityId, marked, guard);
 }
 
 /**
