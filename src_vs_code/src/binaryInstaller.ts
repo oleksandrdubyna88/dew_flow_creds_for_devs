@@ -199,19 +199,7 @@ async function download<T>(
   }
 
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const verdict = await verify(bytes, `${url}.sha256`);
-  if (verdict.kind === 'mismatch') {
-    throw new Error(
-      `the download does not match the checksum this release publishes — refusing to install it (expected ${verdict.expected}, got ${verdict.actual})`,
-    );
-  }
-  if (verdict.kind === 'unpublished') {
-    // Said out loud rather than skipped silently: a quiet skip is indistinguishable from a check
-    // that passed, which is the failure mode `install.sh` already carries a comment about.
-    void vscode.window.showWarningMessage(
-      `${product.label}: this release publishes no checksum, so the download was NOT verified.`,
-    );
-  }
+  await verify(bytes, `${url}.sha256`);
 
   const scratch = vscode.Uri.joinPath(host.storage, `.download-${product.binary}`);
   await vscode.workspace.fs.createDirectory(scratch);
@@ -248,36 +236,39 @@ async function placed(extracted: vscode.Uri, target: vscode.Uri, oldVersion: str
 }
 
 /**
- * Whether these bytes are what the release says they are.
+ * These bytes are what the release says they are, or nothing is installed.
  *
- * <p>Three outcomes and they are not the same. <b>Matched</b> is the ordinary one. <b>Mismatch</b>
- * refuses the install. <b>Unpublished</b> — a release cut before checksums existed, or a network
- * that answered the asset and not the sum — proceeds, because refusing would break installing a
- * real release over a file that was never published; the caller says so out loud.</p>
+ * <p>A sum that is missing or cannot be read refuses like one that differs: every release since checksums
+ * exist carries them, and only the newest one is ever offered, so "no checksum" is never an honest answer.
+ * Until #611 it was a warning, and whoever could hold back that one answer could have any file installed.</p>
  */
-async function verify(
-  bytes: Uint8Array,
-  sumUrl: string,
-): Promise<{ kind: 'matched' | 'unpublished' } | { kind: 'mismatch'; expected: string; actual: string }> {
+async function verify(bytes: Uint8Array, sumUrl: string): Promise<void> {
   const expected = await publishedSum(sumUrl);
-  if (expected === undefined) {
-    return { kind: 'unpublished' };
-  }
   const actual = crypto.createHash('sha256').update(bytes).digest('hex');
-  return actual === expected ? { kind: 'matched' } : { kind: 'mismatch', expected, actual };
+  if (actual !== expected) {
+    throw new Error(
+      `the download does not match the checksum this release publishes — refusing to install it (expected ${expected}, got ${actual})`,
+    );
+  }
 }
 
-/** The hex digest a `.sha256` file names, or nothing when the release publishes none. */
-async function publishedSum(sumUrl: string): Promise<string | undefined> {
-  try {
-    const response = await fetch(sumUrl, { headers: { 'User-Agent': 'creds-for-devs' } });
-    if (!response.ok) {
-      return undefined;
-    }
-    return digestIn(await response.text());
-  } catch {
-    return undefined;
+const unread = (why: string): Error =>
+  new Error(`the checksum of this release could not be read (${why}), so the download was not checked and nothing was installed. Try again`);
+
+/** The hex digest a `.sha256` file names. */
+async function publishedSum(sumUrl: string): Promise<string> {
+  const notRead = (error: unknown): never => {
+    throw unread(describeError(error));
+  };
+  const response = await fetch(sumUrl, { headers: { 'User-Agent': 'creds-for-devs' } }).catch(notRead);
+  if (!response.ok) {
+    throw unread(`HTTP ${response.status}`);
   }
+  const digest = digestIn(await response.text().catch(notRead)); // the line can also drop in the middle of the answer
+  if (digest === undefined) {
+    throw unread('the answer holds no checksum');
+  }
+  return digest;
 }
 
 /** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for; the system's own, by absolute path (`archiveExtract`). */

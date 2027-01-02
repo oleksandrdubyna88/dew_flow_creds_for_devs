@@ -8,13 +8,14 @@ import { SyncManager } from '../syncManager';
 import { TransportFactory } from '../transportFactory';
 import { VaultKeys } from '../vaultKeys';
 import { accountFromTargetOrPick } from '../accountPick';
-import { addSecurityKey } from '../securityKeyAdd';
+import { SEAL_UNREAD, addSecurityKey, sealOf } from '../securityKeyAdd';
+import { isBoundVault } from '../devLoginKeyOps';
 import { webauthnWraps } from '../keyWrap';
 import { readVaultWraps } from '../cryptoUtils';
 import { isKeyWrap } from '../keyWrap';
 import * as vscode from 'vscode';
 import { removalWouldRekey } from '../securityKeyOps';
-import { hasRecoveryCode } from '../securityKeyOps';
+import { hasRecoveryCode, vaultKeyWraps } from '../securityKeyOps';
 import { envelopeWithRemovedKey } from '../securityKeyOps';
 import { sharesFromEnvelope } from '../shareFormat';
 import { isSecurityKeyRefusal } from '../securityKeyOps';
@@ -124,6 +125,11 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       );
       return;
     }
+    const seal = wouldRekey ? await sealOf(vaultKeys, account, raw) : { binding: undefined };
+    if (seal === 'unread') {
+      void vscode.window.showErrorMessage(`${SEAL_UNREAD} Nothing was removed.`);
+      return;
+    }
     const next = await envelopeWithRemovedKey(
       {
         raw,
@@ -133,6 +139,7 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
         now: Date.now(),
         pendingShares: transport.embedsShares ? sharesFromEnvelope(raw) : undefined,
         decrypt: (r, k) => vaultKeys.decrypt(r, k),
+        binding: seal.binding,
       },
       picked.wrap.id,
     );
@@ -207,6 +214,12 @@ export function registerKeyCommands(host: KeyCommandsHost): void {
       return;
     }
     const { account, transport, raw } = found;
+    if (isBoundVault(vaultKeyWraps(raw))) {
+      void vscode.window.showErrorMessage(
+        'This vault is sealed to your organisation server, so it cannot have a printed recovery code: the paper would open it without the server.',
+      );
+      return;
+    }
     const regenerated = hasRecoveryCode(raw);
     if (regenerated) {
       const answer = await vscode.window.showWarningMessage(
