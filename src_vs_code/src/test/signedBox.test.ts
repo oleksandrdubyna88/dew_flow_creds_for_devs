@@ -53,6 +53,7 @@ test('every way out answers once, closes the box once and leaves nothing of what
     const { box, answers } = asked(atLeastFour, source.token);
     box.value = '5678';
     leave(box, source);
+    assert.equal(box.value, '', `${name}: what was typed is still in the closed box`);
     const said = box.said.length;
     source.cancel();
     box.enter('9999');
@@ -61,13 +62,6 @@ test('every way out answers once, closes the box once and leaves nothing of what
     assert.deepEqual([box.hidden, box.disposed], [1, 1], `${name}: closed more or less than once`);
     assert.equal(box.said.length, said, `${name}: the closed box was written to`);
   }
-});
-
-test('what was typed is gone from the closed box', async () => {
-  const { box, answer } = asked();
-  box.enter('1234');
-  await answer;
-  assert.equal(box.value, '');
 });
 
 test('a question cancelled before it was asked shows no box', async () => {

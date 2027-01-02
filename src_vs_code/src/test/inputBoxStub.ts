@@ -108,7 +108,7 @@ async function answeredBy(window: Window, box: StubInputBox): Promise<void> {
   }
   box.enter(answer);
   if (box.disposed === 0) {
-    box.escape();
+    // The box stays open: the test still waits for it, so the error fails that test and no other.
     throw new Error(`the box "${title}" refused the answer of the test: ${JSON.stringify(box.validationMessage)}`);
   }
 }
