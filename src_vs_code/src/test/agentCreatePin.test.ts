@@ -6,7 +6,7 @@ import type { StorageManager } from '../storageManager';
 import { StoredSecret, stored } from '../storedSecret';
 import type { TreeNode } from '../types';
 import { loadEachWithVscode } from './vscodeStub';
-import { ACCOUNT, Sinks, clickVscode, locked, sinks } from './pinWorld';
+import { ACCOUNT, PIN, Sinks, clickVscode, locked, sinks } from './pinWorld';
 import { call, code, message, share, world as broker } from './brokerWorld';
 
 /**
@@ -78,10 +78,10 @@ function memento(): object {
 }
 
 /**
- * One folder open to creation. `asks` sets the folder's preference; `sibling` puts a protected entry in
- * it under `PIN`, which is what makes a folder ask without the preference.
+ * One folder open to creation. `asks` sets the folder's preference; `others` puts one protected entry in
+ * it per PIN, which is what makes a folder ask without the preference.
  */
-async function world(folder: { asks?: boolean; sibling?: boolean }, inputs: (string | undefined)[]): Promise<World> {
+async function world(folder: { asks?: boolean; others?: readonly string[] }, inputs: (string | undefined)[]): Promise<World> {
   // A fresh module graph per world, so the wrong-PIN counts of `pinAttempts` start at zero too.
   const s = sinks();
   const stub = clickVscode([...inputs], s);
@@ -94,9 +94,10 @@ async function world(folder: { asks?: boolean; sibling?: boolean }, inputs: (str
   const storage = new storageModule.StorageManager(memento() as never, keychain(written) as never);
   await storage.upsertAccount({ accountId: ACCOUNT, email: 'me@example.com', provider: 'google' });
   await storage.addNode(ACCOUNT, { id: 'f1', name: 'Quotas', type: 'folder', parentId: null, mcp: { create: true }, ...(folder.asks === true ? { folderAsksForPin: true } : {}) });
-  if (folder.sibling === true) {
-    await storage.addNode(ACCOUNT, { id: 's1', name: 'grok key', type: 'entity', parentId: 'f1', details: { id: 's1', name: 'grok key', isSshEnabled: false, kind: 'credential', pinProtected: true } });
-    await storage.setPassword(ACCOUNT, 's1', stored(await locked('the sibling’s password')));
+  for (const [at, pin] of (folder.others ?? []).entries()) {
+    const id = `s${at + 1}`;
+    await storage.addNode(ACCOUNT, { id, name: id, type: 'entity', parentId: 'f1', details: { id, name: id, isSshEnabled: false, kind: 'credential', pinProtected: true } });
+    await storage.setPassword(ACCOUNT, id, stored(await locked('another password', pin)));
   }
   written.length = 0;
   return { storage, hooks: hooksModule.mcpCreateHooks(storage, () => undefined), s, stub, written, onCreate };
@@ -115,7 +116,7 @@ async function create(w: World, deadline: number = FAR()): Promise<CreateSettled
 }
 
 function made(w: World): TreeNode[] {
-  return w.storage.getNodes(ACCOUNT).filter((node) => node.type === 'entity' && node.id !== 's1');
+  return w.storage.getNodes(ACCOUNT).filter((node) => node.type === 'entity' && !/^s\d$/.test(node.id));
 }
 
 function onlyMade(w: World): TreeNode {
@@ -150,7 +151,7 @@ test('an agent’s entry in a folder that asks for a PIN is sealed before it is 
 });
 
 test('a declined PIN creates nothing and tells the agent', async () => {
-  const w = await world({ sibling: true }, [undefined]);
+  const w = await world({ others: [PIN] }, [undefined]);
 
   const settled = await create(w);
 
@@ -159,6 +160,31 @@ test('a declined PIN creates nothing and tells the agent', async () => {
   assert.match(settled.ok ? '' : settled.message, /"Quotas" asks for a PIN on every new entry.*Nothing was created/s);
   assert.deepEqual(made(w), [], 'nothing was created');
   assert.deepEqual(w.written, [], 'and nothing was written, not even for a moment');
+});
+
+test('the folder’s PIN for an agent’s entry: one that fits is taken without a word, one that fits some is said — and no modal is raised', async () => {
+  const fits = await world({ others: [PIN, PIN] }, [PIN]);
+  assert.equal((await create(fits)).ok, true);
+  onlyMade(fits);
+  assert.deepEqual([...fits.s.modals, ...fits.s.infos, ...fits.s.warnings], []);
+
+  const some = await world({ others: [PIN, '9753'] }, [PIN]);
+  assert.equal((await create(some)).ok, true);
+  onlyMade(some);
+  assert.deepEqual(some.s.modals, [], 'a modal cannot be closed when the agent’s time runs out');
+  assert.match(some.s.infos.join('\n'), /^This PIN fits 1 of the 2 protected entries in "Quotas"/);
+});
+
+test('three PINs that fit nothing create nothing, and neither the window nor the agent speaks of opening', async () => {
+  const w = await world({ others: [PIN] }, ['0001', '0002', '0003']);
+
+  const settled = await create(w);
+
+  assert.equal(w.s.boxes, 3);
+  assert.deepEqual(w.s.modals, []);
+  assert.match(w.s.warnings[0], /^This PIN does not fit the protected entry in "Quotas"\. Type the PIN that it uses\.$/);
+  assert.match(settled.ok ? '' : settled.message, /none of the 3 PINs typed fits its protected entries/);
+  assert.deepEqual(made(w), []);
 });
 
 test('a PIN nobody gives before the consent step’s time runs out creates nothing, and the agent hears it timed out', async () => {

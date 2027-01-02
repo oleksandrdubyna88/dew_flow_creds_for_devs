@@ -75,10 +75,10 @@ interface Window {
 
 /**
  * Boxes answered from a queue; the "Protect the rest" run question agreed to; the "Use this PIN"
- * question DECLINED — the charge is decided at the check, before that question, and declining keeps
- * the test off the write path.
+ * question DECLINED unless `agrees` — the charge is decided at the check, before that question, and declining
+ * keeps the test off the write path.
  */
-function windowAnswering(inputs: (string | undefined)[]): Window {
+function windowAnswering(inputs: (string | undefined)[], agrees = false): Window {
   const said = { boxes: 0, warnings: [] as string[] };
   return {
     get boxes() {
@@ -93,7 +93,7 @@ function windowAnswering(inputs: (string | undefined)[]): Window {
         },
         showWarningMessage: (message: string, ...rest: unknown[]): Promise<string | undefined> => {
           said.warnings.push(message);
-          return Promise.resolve(rest.includes('Protect the rest') ? 'Protect the rest' : undefined);
+          return Promise.resolve(rest.includes('Protect the rest') ? 'Protect the rest' : agrees && rest.includes('Use this PIN') ? 'Use this PIN' : undefined);
         },
         showInformationMessage: (): Promise<undefined> => Promise.resolve(undefined),
         showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
@@ -105,10 +105,15 @@ function windowAnswering(inputs: (string | undefined)[]): Window {
 
 /** Each named sibling one miss short of the wait: the next charge, and only a charge, cools it. */
 function chargedToTheEdge(...ids: string[]): void {
+  missed(FREE_TRIES - 1, ...ids);
+}
+
+/** Each named sibling with exactly this many misses. */
+function missed(times: number, ...ids: string[]): void {
   const attempts = attemptsOfLoaded();
   attempts.forgetAllAttempts();
   for (const id of ids) {
-    for (let i = 0; i < FREE_TRIES - 1; i += 1) {
+    for (let i = 0; i < times; i += 1) {
       attempts.noteWrong(ACCOUNT, id, Date.now());
     }
   }
@@ -167,6 +172,19 @@ test('Protect Folder: a PIN that opens NONE of the protected siblings is one wro
   await mod.protectFolder(nodes[0], { storage, accountId: ACCOUNT, refresh: () => undefined });
 
   assert.deepEqual([cooling('s1'), cooling('s2')], [true, true]);
+});
+
+test('Protect Folder: a PIN that fits none is typed again, which is no second guess; a different one then protects nothing', async () => {
+  const { nodes, storage } = await twoPinFolder(); // has no writer: a run that went on would throw
+  const w = windowAnswering([WRONG, PIN_P], true);
+  const mod = onFolder(w);
+  missed(FREE_TRIES - 2, 's1', 's2');
+
+  await mod.protectFolder(nodes[0], { storage, accountId: ACCOUNT, refresh: () => undefined });
+
+  assert.equal(w.boxes, 2, 'the PIN that fits nothing was not asked for a second time');
+  assert.match(w.warnings.join('\n'), /This PIN fits none of the 2 protected entries in "f1"\./);
+  assert.deepEqual([cooling('s1'), cooling('s2')], [false, false], 'the second typing was counted as one more wrong PIN');
 });
 
 test('Protect Folder: while any protected sibling is cooling, the run refuses BEFORE the box and protects nothing', async () => {

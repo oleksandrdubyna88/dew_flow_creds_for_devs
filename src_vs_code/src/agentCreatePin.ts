@@ -92,7 +92,7 @@ const NOT_GIVEN = (folder: string): string =>
   'are refusing PINs for a while after wrong ones. Nothing was created. Ask them to try again when they are ready.';
 
 const NOT_AGREED = (folder: string): string =>
-  `${ASKS(folder)}, and none of the ${AGENT_PIN_TRIES} PINs typed opens its protected entries. ` +
+  `${ASKS(folder)}, and none of the ${AGENT_PIN_TRIES} PINs typed fits its protected entries. ` +
   "Nothing was created. Ask the person to create it again with the PIN the folder's entries use.";
 
 const TIMED_OUT = (folder: string): string =>

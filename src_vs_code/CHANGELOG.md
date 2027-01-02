@@ -4,6 +4,14 @@ All notable changes to **CredsForDevs** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — adding an entry to a folder with a PIN no longer looks as if it opened the entries there (#641)
+
+- The box names the folder and says that the PIN is only for adding. The other entries stay locked, also when they have the same PIN. They did before too, but the words said "This PIN opens 1 of the 1 protected entries".
+- A PIN that fits every protected entry of the folder is taken at once, without a second question. This holds for an import, an accepted share and an entry made by an agent too.
+- A PIN that fits none of them is typed a second time before anything gets it, also in *Protect Every Entry with a PIN…*. A typing mistake would otherwise close the new entry, or a whole import, for good.
+
 ## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
 ### Fixed — a restore from a file (#632)

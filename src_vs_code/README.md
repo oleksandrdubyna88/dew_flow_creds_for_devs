@@ -524,8 +524,9 @@ that is already readable.
 depth. It does not encrypt the folder — a folder is a place, and the protection belongs to the
 entries. Entries that already have a PIN of their own are **named before the run starts and then
 skipped**: a folder may legitimately hold entries under two PINs, and when it already holds
-protected ones the PIN you type is checked against them and you are told how many it opens before
-anything is written.
+protected ones the PIN you type is checked against them and you are told how many it fits before
+anything is written. Adding an entry to such a folder asks for its PIN too, and opens none of the
+other entries. A PIN that fits none of them is typed twice.
 
 **Sharing one** asks you for its PIN: the values have to be unwrapped before they can travel,
 because the person receiving them does not have your PIN and never will. Their copy is therefore not

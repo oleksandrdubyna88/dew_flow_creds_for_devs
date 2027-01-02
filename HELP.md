@@ -3157,7 +3157,7 @@ Nothing to set up. The PIN needs at least 4 characters. It is not the sync PIN, 
 
 **One entry:** right-click it -> **Protect with a PIN…**, and type the PIN twice. Sealed are the password, the key, the login and its web address, notes, the one-time code, the connection string, the VPN configuration, the config text, card and bank details, second values, and the kept versions. **Not sealed** are the name, the server and user name of an SSH entry, commands, scripts, attachments and images.
 
-**A folder:** right-click it -> **Protect Every Entry with a PIN…**. Entries that already have a PIN keep it. From then on the folder asks for a PIN for every new entry, also one that you import or accept. **Stop Asking for a PIN Here** ends this. It does not change the entries.
+**A folder:** right-click it -> **Protect Every Entry with a PIN…**. Entries that already have a PIN keep it. From then on the folder asks for a PIN for every new entry, also one that you import or accept. This PIN is only for adding: it opens none of the other entries, also when they have the same PIN. If it fits none of them, you type it a second time. **Stop Asking for a PIN Here** ends this. It does not change the entries.
 
 **Each day:** open, copy, connect or edit as usual. The window asks for the PIN once and remembers it until you lock the vault or close the window. **Save** seals your changes again.
 
