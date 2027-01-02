@@ -1,4 +1,4 @@
-import { hidesLetters } from './plainText';
+import { isUnseen } from './cloudText';
 
 /** The words of an agent's command for a cloud storage (issue #519, step 4). Pure. */
 
@@ -30,13 +30,16 @@ interface Word {
   readonly text: string;
 }
 
-/** It is no letter, and can be written in no other way. */
-const DEL = /\\u007f/gi;
+/** Each escape as one, and the two halves of one sign together. */
+const ESCAPES = /\\(?:u[dD][89abAB]..\\u[dD][c-fC-F]..|u.{4}|.)/g;
+
+/** The person who is asked reads the command as it was written, so a number stands there only for what could not be seen. */
+const hidesLetters = (text: string): boolean => (text.match(ESCAPES) ?? []).some((escape) => escape[1] === 'u' && !isUnseen(JSON.parse(`"${escape}"`) as string));
 
 function unquoted(text: string): string | undefined {
   try {
     const value = JSON.parse(text) as string;
-    return /\p{Cs}/u.test(value) || hidesLetters(text.replace(DEL, '')) ? undefined : value;
+    return /\p{Cs}/u.test(value) || hidesLetters(text) ? undefined : value;
   } catch {
     return undefined;
   }

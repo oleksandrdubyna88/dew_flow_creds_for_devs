@@ -150,7 +150,9 @@ function shownPart(part: Part, type: string): CloudEnd {
 const escaped = (sign: string): string => Array.from({ length: sign.length }, (_, at) => `\\u${sign.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
 
 /** What a person would not see as what it is: a query with one of these is refused (`unreadable`), so a name is written with their numbers. */
-const UNSEEN = String.raw`\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u20e3`;
+const UNSEEN = String.raw`\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u20e3\u{13441}\u{13442}`;
+const ONE_UNSEEN = new RegExp(String.raw`^(?! )[\p{Z}${UNSEEN}]$`, 'u');
+export const isUnseen = (sign: string): boolean => ONE_UNSEEN.test(sign);
 const BARE = new RegExp(String.raw`^(?![a-z]+=)[^\s"\\\p{Z}${UNSEEN}]+$`, 'u');
 const TO_ESCAPE = new RegExp(String.raw`(?! )[\p{Z}${UNSEEN}]`, 'gu');
 

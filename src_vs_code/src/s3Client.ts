@@ -27,10 +27,9 @@ function send({ store, ask, now }: Call, asked: S3Ask): Promise<HttpAnswer> {
 
 // ---- Errors ----
 
-const OTHER_REGION = 'The bucket is in another region than the one of this entry.';
 const SENTENCES: Readonly<Record<number, string>> = {
-  301: OTHER_REGION,
-  307: OTHER_REGION,
+  301: 'The bucket is in another region than the one of this entry.',
+  307: 'Amazon S3 sends the request to another place for now, as it does for a new bucket. Try again later, or check the region of the entry.',
   400: 'Amazon S3 did not take the request. The region of the entry can be wrong, or its session token has expired.',
   403: 'Amazon S3 did not allow it. The key of the entry can be wrong or lack this right, or the bucket belongs to another account.',
   404: 'Amazon S3 has no bucket or no object of this name.',
@@ -56,19 +55,14 @@ function errorIn(body: Buffer): XmlElement | undefined {
   }
 }
 
-const isSecret = ({ secret, token = secret }: S3Store, value: string): boolean => value.includes(secret) || value.includes(token);
+const detail = (name: string, value: string | undefined, shape: RegExp): readonly string[] => (value !== undefined && shape.test(value) ? [`${name} ${value}`] : []);
 
-/** A secret key has the shape of a request id too. */
-function detail(store: S3Store, name: string, value: string | undefined, shape: RegExp): readonly string[] {
-  return value !== undefined && shape.test(value) && !isSecret(store, value) ? [`${name} ${value}`] : [];
-}
-
-function failed(store: S3Store, { status, headers, body }: HttpAnswer): CloudEnd {
+function failed({ status, headers, body }: HttpAnswer): CloudEnd {
   const error = errorIn(body);
   const details = [
     `status ${status}`,
-    ...detail(store, 'code', textOf(error, 'Code'), CODE),
-    ...detail(store, 'request id', headers.get('x-amz-request-id') ?? textOf(error, 'RequestId'), REQUEST_ID),
+    ...detail('code', textOf(error, 'Code'), CODE),
+    ...detail('request id', headers.get('x-amz-request-id') ?? textOf(error, 'RequestId'), REQUEST_ID),
   ];
   return failure(`${SENTENCES[status] ?? 'Amazon S3 answered with an error.'} (${details.join(', ')})`);
 }
@@ -198,7 +192,7 @@ const isTooLong = ({ stdout }: CloudEnd): boolean => Buffer.byteLength(stdout) >
 async function list(call: Call, listing: Listing, most = MOST_NAMES): Promise<CloudEnd> {
   const answer = await send(call, { method: 'GET', path: listing.path, query: listing.query(most) });
   if (answer.status !== 200) {
-    return failed(call.store, answer);
+    return failed(answer);
   }
   const end = listEnd(listing, pageIn(listing, answer.body, most));
   return isTooLong(end) ? shorter(call, listing, most) : end;
@@ -218,9 +212,9 @@ const SHOWN: readonly (readonly [string, string, RegExp])[] = [
 async function head(call: Call, path: string): Promise<CloudEnd> {
   const answer = await send(call, { method: 'HEAD', path });
   if (answer.status !== 200) {
-    return failed(call.store, answer);
+    return failed(answer);
   }
-  const lines = SHOWN.flatMap(([name, header, shape]) => detail(call.store, `${name}:`, answer.headers.get(header), shape));
+  const lines = SHOWN.flatMap(([name, header, shape]) => detail(`${name}:`, answer.headers.get(header), shape));
   return success([...lines, `type: ${shownType(answer.headers)}`, ''].join('\n'), '');
 }
 
@@ -230,7 +224,7 @@ const isGood = (status: number): boolean => status >= 200 && status < 300;
 
 async function get(call: Call, path: string, range: ByteRange): Promise<CloudEnd> {
   const answer = await send(call, { method: 'GET', path, headers: { range: `bytes=${range.from}-${range.to}` } });
-  return textEnd(answer, range) ?? (isGood(answer.status) ? failure(NOT_THE_RANGE) : failed(call.store, answer));
+  return textEnd(answer, range) ?? (isGood(answer.status) ? failure(NOT_THE_RANGE) : failed(answer));
 }
 
 // ---- The command ----

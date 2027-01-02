@@ -5,6 +5,7 @@ import type { CloudEnd } from '../cloudClient';
 import type { S3Store } from '../cloudStore';
 import { MAX_TEXT } from '../cloudText';
 import type { HttpAnswer, HttpRequest } from '../dbHttp';
+import { unreadable } from '../plainText';
 import { S3_CLIENT } from '../s3Client';
 
 /** The client of Amazon S3 against a small S3 that checks each signature from the request as it was sent (issue #519, step 4). All names and keys are made up. */
@@ -119,7 +120,7 @@ function world(objects: Readonly<Record<string, Buffer | string>>, pageSize = 10
 
 // ---- Names ----
 
-const NAMES = ['a//b', '...', 'x/../y', './z', '%2F', 'a+b', 'a b', 'what?x=1&y', 'имя/файл.txt', "it's(1)!*", 'quote"back\\slash', 'line\nbreak', '/first', '#1', '\u202Egnp.txt', '\u3164', 'a\u00a0b', '\u007f'];
+const NAMES = ['a//b', '...', 'x/../y', './z', '%2F', 'a+b', 'a b', 'what?x=1&y', 'имя/файл.txt', "it's(1)!*", 'quote"back\\slash', 'line\nbreak', '/first', '#1', '\u202Egnp.txt', '\u3164', 'a\u00a0b', '\u007f', '\u{e0041}', '\u{13441}'];
 
 test('a key reaches the server byte for byte, signed, and the name that a list shows can be sent back', async () => {
   const w = world(Object.fromEntries(NAMES.map((name) => [`shop-files/${name}`, `text of ${name}`])));
@@ -131,6 +132,7 @@ test('a key reaches the server byte for byte, signed, and the name that a list s
     const folder = name.slice(0, name.lastIndexOf('/') + 1);
     const { stdout } = await w.ask(`LIST ${JSON.stringify(`shop-files/${folder}`)}`);
     const shown = stdout.trimEnd().split('\n').map((line) => line.split('\t')[2]);
+    assert.deepEqual(shown.flatMap((word) => unreadable(`GET ${word}`, 'query') ?? []), [], 'the check of every query lets it through');
     const read = await Promise.all(shown.filter((word) => !word.replace(/"$/, '').endsWith('/')).map((word) => w.ask(`GET ${word}`)));
     assert.ok(read.some((end) => end.stdout === `text of ${name}`), name);
     assert.doesNotMatch(stdout, /\u202E/, 'a sign that turns the line around is written as its number');
@@ -293,7 +295,7 @@ test('the account of the owner goes with every request about a bucket', async ()
 
 test('what is not on the list is refused with the right form', () => {
   const refusals: readonly (readonly [string, RegExp])[] = [
-    ['GET "demo-reports/\\u0070ay"', /as they are/],
+    ...['\\u0070', '\\u0444', '\\ud83d\\ude00', '\\\\u007f\\u0041'].map((hidden) => [`GET "demo-reports/${hidden}"`, /as they are/] as const),
     ['GET demo-reports/../other/a', /leads out/],
     ['HEAD demo-reports/a/../../other/a', /leads out/],
     ['GET demo-reports//../other/a', /leads out/],
