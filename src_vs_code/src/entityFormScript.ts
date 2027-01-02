@@ -9,6 +9,7 @@ import { mcpSwitchScript } from './mcpSwitchScript';
 import { configTabsScript } from './configTabsScript';
 import { qrPasteScript } from './qrPasteScript';
 import { formWeaveScripts } from './formWeaveScripts';
+import { dbFormScript } from './dbFormScript';
 import { generateWiring, overlayEditorWiring } from './entityFormScriptGen';
 import { formVisibilityScript } from './formVisibilityScript';
 import { zoomScript } from './zoomControl';
@@ -339,138 +340,7 @@ export function formPageScript(
   }
   updateVisibility();
 
-  // ---- DB: connection string <-> parts, default port per type ----
-  const DB_DEFAULT_PORTS = { postgres: '5432', mysql: '3306', mssql: '1433', mongodb: '27017' };
-  const dbPartIds = { host: 'dbHost', port: 'dbPort', database: 'dbName', user: 'dbUser', password: 'dbPassword' };
-  let dbSyncing = false;
-
-  function updateDbPortPlaceholder() {
-    document.getElementById('dbPort').placeholder = DB_DEFAULT_PORTS[val('dbType')] || '';
-  }
-
-  function cleanHostValue(h) {
-    h = h.trim();
-    const s = h.indexOf('://');
-    if (s > 0) { h = h.slice(s + 3); }
-    return h.split('/')[0];
-  }
-  function collapseDoubleScheme(str) {
-    const first = str.indexOf('://');
-    if (first < 0) { return str; }
-    const second = str.indexOf('://', first + 3);
-    if (second < 0) { return str; }
-    const between = str.slice(first + 3, second);
-    // only collapse when the middle chunk looks like a bare scheme (http, https, …)
-    if (new RegExp('^[a-zA-Z][a-zA-Z0-9+.-]*$').test(between)) {
-      return str.slice(0, first + 3) + str.slice(second + 3);
-    }
-    return str;
-  }
-  function parseConn(str) {
-    str = collapseDoubleScheme(str.trim());
-    const empty = { host: '', port: '', database: '', user: '', password: '' };
-    if (!str) { return empty; }
-    if (str.indexOf('://') > 0) {
-      try {
-        const u = new URL(str);
-        const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
-        let db = u.pathname;
-        if (db.startsWith('/')) { db = db.slice(1); }
-        return { host: u.hostname, port: u.port, database: db.split('?')[0],
-                 user: dec(u.username), password: dec(u.password) };
-      } catch { return null; }
-    }
-    const kv = {};
-    for (const part of str.split(';')) {
-      const i = part.indexOf('=');
-      if (i > 0) { kv[part.slice(0, i).trim().toLowerCase()] = part.slice(i + 1).trim(); }
-    }
-    const server = kv['server'] || kv['host'] || kv['data source'] || '';
-    let host = server, port = kv['port'] || '';
-    const m = server.match(new RegExp('^(.*?)[,:]([0-9]+)$'));
-    if (m) { host = m[1]; port = port || m[2]; }
-    return { host, port, database: kv['database'] || kv['initial catalog'] || '',
-             user: kv['user id'] || kv['uid'] || kv['user'] || kv['username'] || '',
-             password: kv['password'] || kv['pwd'] || '' };
-  }
-
-  function buildConn(type, p) {
-    p = { ...p, host: cleanHostValue(p.host || '') };
-    if (!p.host && !p.database && !p.user && !p.password) { return ''; }
-    if (type === 'mssql') {
-      const out = [];
-      if (p.host) { out.push('Server=' + p.host + (p.port ? ',' + p.port : '')); }
-      if (p.database) { out.push('Database=' + p.database); }
-      if (p.user) { out.push('User Id=' + p.user); }
-      if (p.password) { out.push('Password=' + p.password); }
-      return out.join(';');
-    }
-    const scheme = type === 'postgres' ? 'postgresql' : type === 'mongodb' ? 'mongodb' : 'mysql';
-    let s = scheme + '://';
-    if (p.user) {
-      s += encodeURIComponent(p.user);
-      if (p.password) { s += ':' + encodeURIComponent(p.password); }
-      s += '@';
-    }
-    s += p.host || '';
-    if (p.port) { s += ':' + p.port; }
-    if (p.database) { s += '/' + p.database; }
-    return s;
-  }
-
-  function dbPartValues() {
-    const out = {};
-    for (const [part, id] of Object.entries(dbPartIds)) { out[part] = val(id).trim(); }
-    return out;
-  }
-  function syncPartsFromString() {
-    const parsed = parseConn(val('dbConnection'));
-    if (!parsed) { return; }
-    dbSyncing = true;
-    for (const [part, id] of Object.entries(dbPartIds)) {
-      const el = document.getElementById(id);
-      if (el) { el.value = parsed[part] || ''; }
-    }
-    dbSyncing = false;
-  }
-  document.getElementById('dbConnection').addEventListener('input', () => {
-    if (!dbSyncing) { syncPartsFromString(); }
-  });
-  document.getElementById('dbHost').addEventListener('change', () => {
-    // Users paste RDS endpoints as URLs — strip scheme/path, keep the port.
-    const raw = val('dbHost').trim();
-    let cleaned = cleanHostValue(raw);
-    const colon = cleaned.lastIndexOf(':');
-    if (colon > 0 && new RegExp('^[0-9]+$').test(cleaned.slice(colon + 1))) {
-      if (val('dbPort').trim() === '') {
-        document.getElementById('dbPort').value = cleaned.slice(colon + 1);
-      }
-      cleaned = cleaned.slice(0, colon);
-    }
-    if (cleaned !== raw) {
-      document.getElementById('dbHost').value = cleaned;
-      dbSyncing = true;
-      document.getElementById('dbConnection').value = buildConn(val('dbType'), dbPartValues());
-      dbSyncing = false;
-    }
-  });
-  for (const id of Object.values(dbPartIds)) {
-    document.getElementById(id).addEventListener('input', () => {
-      if (dbSyncing) { return; }
-      dbSyncing = true;
-      document.getElementById('dbConnection').value = buildConn(val('dbType'), dbPartValues());
-      dbSyncing = false;
-    });
-  }
-  document.getElementById('dbType').addEventListener('change', () => {
-    updateDbPortPlaceholder();
-    const parts = dbPartValues();
-    if (Object.values(parts).some((v) => v !== '')) {
-      document.getElementById('dbConnection').value = buildConn(val('dbType'), parts);
-    }
-  });
-  updateDbPortPlaceholder();
-  if (val('dbConnection').trim() !== '') { syncPartsFromString(); }
+  ${dbFormScript()}
 
   // ---- VPN config file: read locally, carried with the form ----
   let vpnConfigContent = '';
@@ -687,7 +557,7 @@ export function formPageScript(
       vpnType: val('vpnType'), vpnConfigContent, vpnConfigFileName: val('vpnConfigFileName'),
       clearVpnConfig: chk('clearVpnConfig'), vpnLauncherEntityId: val('vpnLauncherEntityId'),
       dbType: val('dbType'), dbConnection: val('dbConnection'),
-      command: val('command'), commandNote: val('commandNote'), commandArgs: argRows, terminalOs: val('terminalOs'), sshEntityId: val('sshEntityId'),
+      command: val('command'), commandNote: val('commandNote'), commandArgs: argRows, terminalOs: val('terminalOs'), sshEntityId: val('sshEntityId'), alwaysRun: chk('alwaysRun'), claudeTmux: claudeTmuxData(),
       envBindings: collectEnvBindings(), lifetime: val('lifetime'),
       scriptLanguage: val('scriptLanguage'), scriptBody: val('scriptBody'), scriptVars: scriptVarRows,
       configFormat: val('configFormat'), configFileName: val('configFileName'),

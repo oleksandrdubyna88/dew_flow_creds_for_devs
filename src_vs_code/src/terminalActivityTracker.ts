@@ -36,6 +36,11 @@ function apply(terminal: vscode.Terminal, event: ActivityEvent): void {
   states.set(terminal, nextActivity(states.get(terminal) ?? UNKNOWN, event));
 }
 
+/** Whether nothing was started in `terminal` and nothing typed by us, since this window started: its shell integration would have said so. */
+export function untouched(terminal: vscode.Terminal): boolean {
+  return terminal.shellIntegration !== undefined && !states.has(terminal);
+}
+
 /** What the tracker knows about `terminal` — `'unknown'` for one it has never heard of (a reload, no integration). */
 export function activityOf(terminal: vscode.Terminal): Activity {
   return readActivity(states.get(terminal));

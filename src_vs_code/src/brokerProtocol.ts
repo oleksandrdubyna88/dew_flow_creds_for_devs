@@ -203,7 +203,7 @@ export interface TerminalResponseBody {
   session?: string;
   sessionMode?: 'create-or-attach' | 'attach-only';
   /** What a new session was told to run, as the window checked it (`program`, and each other field that was sent, the ids in lower case): the echo that `creds-mcp` compares. */
-  start?: { program: 'claude'; resume?: string; folder?: string; name?: string; sessionId?: string; resumeIfSaved?: true; greet?: true };
+  start?: { program: 'claude'; resume?: string; folder?: string; name?: string; sessionId?: string; resumeIfSaved?: true; greet?: true; stayOpen?: true };
   reused?: boolean;
   terminal?: string;
   window?: TerminalWindow;
@@ -510,6 +510,11 @@ export function parseMcpFolderRoute(pathname: string): string | undefined {
 
 /** Written out, so a verb this build does not serve is not routed to a door that cannot answer. */
 const FOLDER_ACTIONS: ReadonlySet<string> = new Set(['create', 'edit', 'delete']);
+
+/** An action on the tree (a folder, a new entry, the Trash): it uses no stored credential, and the question must not say it does. */
+export function changesTheTree(action: string): boolean {
+  return FOLDER_ACTIONS.has(action);
+}
 
 export function parseMcpUseRoute(pathname: string): string | undefined {
   const prefix = '/v1/mcp/use/';

@@ -1,6 +1,7 @@
 import { CommandArg, EntityMetadata } from './types';
 import { hasOs, osLabel } from './hostShell';
 import { nameRefusal, substituteName, usesNameToken } from './commandName';
+import { CLAUDE_NEEDS_PERSON, claudeProblem, claudeShown } from './claudeTmux';
 
 /**
  * CLI commands, assembled from a base command and a list of arguments.
@@ -55,8 +56,8 @@ export function buildCommandLine(command: string, args: readonly CommandArg[] | 
   return [base, ...parts].join(' ');
 }
 
-/** What every road reads of an entry to know its line: `name` fills `{name}`. */
-export type CommandEntry = Pick<EntityMetadata, 'name' | 'command' | 'commandArgs'>;
+/** What every road reads of an entry to know its line: `name` fills `{name}`, and `claudeTmux` decides over the command (#593). */
+export type CommandEntry = Pick<EntityMetadata, 'name' | 'command' | 'commandArgs' | 'claudeTmux' | 'sshEntityId'>;
 
 /** A line's parts with `{name}` filled in. Enabled rows only; a disabled row stays as stored. */
 export interface CommandParts {
@@ -72,8 +73,15 @@ export type ResolvedCommand =
 /**
  * The ONE line of an entry. What is displayed, approved, fingerprinted and typed is this string, so `line` exists only
  * after narrowing: skipping a refusal does not compile. Only enabled parts are judged, so a disabled row cannot refuse.
+ *
+ * <p>An entry that keeps Claude Code in tmux has no command line: `planLaunch` composes its line for the roads with a person at a
+ * terminal, and every other road reads the refusal here.</p>
  */
 export function resolveCommand(entry: CommandEntry): ResolvedCommand {
+  return entry.claudeTmux === undefined ? resolveOwnCommand(entry) : { kind: 'refused', template: claudeShown(entry), reason: CLAUDE_NEEDS_PERSON };
+}
+
+function resolveOwnCommand(entry: CommandEntry): ResolvedCommand {
   const template = templateOf(entry);
   if (template.length === 0) {
     return { kind: 'empty' };
@@ -113,7 +121,7 @@ export function commandRefusal(entry: CommandEntry): string | undefined {
 
 /** The line every display adds under a refused template: one row, or none. */
 export function willNotRunLines(entry: CommandEntry): string[] {
-  const reason = commandRefusal(entry);
+  const reason = entry.claudeTmux === undefined ? commandRefusal(entry) : claudeProblem(entry);
   return reason === undefined ? [] : [`will not run: ${reason}`];
 }
 

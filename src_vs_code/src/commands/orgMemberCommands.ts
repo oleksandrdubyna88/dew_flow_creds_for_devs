@@ -34,11 +34,11 @@ export function registerOrgMemberCommands(host: OrgMemberCommandsHost): void {
   host.register('credSshManager.showMyRole', (target) => runShowMyRole(host, target));
 }
 
-/** What the picker says about each role — honest that the bans are a later version's. */
+/** What the picker says about each role. */
 const ROLE_WORDS: Readonly<Record<MemberRole, string>> = {
-  admin: 'Sees the roster, sets roles and the offline lease',
+  admin: 'Sees the roster and sets roles',
   member: "Today's behaviour — export, share with anyone in the domain",
-  dev: 'No export, backup or clone; shares inside projects only (applied by a later version)',
+  dev: 'No export, backup or clone; shares inside projects only, or not at all',
 };
 
 const SHARE_WORDS: Readonly<Record<ShareDefault, string>> = {

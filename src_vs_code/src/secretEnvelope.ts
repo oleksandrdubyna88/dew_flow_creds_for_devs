@@ -144,21 +144,25 @@ function looksLikeOurs(raw: string): boolean {
  * <p>`lock` and `value` are mutually exclusive BY CONSTRUCTION — a locked envelope holds
  * ciphertext and nothing else — so an envelope carrying both is not one of ours however well it
  * parses, and must never be unlocked by falling through to the plaintext it is carrying.</p>
+ *
+ * <p>The text is somebody's JSON, so `lock` and `sealed` can be `null` whatever the types say: damaged, never a
+ * throw — the sync reads every value of an account, and one that threw stopped all of them (#579).</p>
  */
 function wellFormed(envelope: SecretEnvelope): boolean {
   const lock = envelope.lock;
-  if (lock === undefined) {
-    return true;
-  }
-  return envelope.value === undefined && isKeyWrap(lock.wrap) && isSealed(lock.sealed);
+  return lock === undefined || (envelope.value === undefined && isLock(lock));
+}
+
+function isLock(lock: SecretLock | null): boolean {
+  return lock !== null && isKeyWrap(lock.wrap) && isSealed(lock.sealed);
 }
 
 /** The four fields `openBlob` needs. A wrap without them is a wrap that cannot be opened. */
 const SEALED_FIELDS: readonly (keyof SealedBlob)[] = ['salt', 'iv', 'tag', 'data'];
 
 function isSealed(sealed: SealedBlob | undefined): boolean {
-  const blob = sealed as Partial<SealedBlob> | undefined;
-  return blob !== undefined && SEALED_FIELDS.every((field) => typeof blob[field] === 'string');
+  const blob = sealed as Partial<SealedBlob> | null | undefined;
+  return blob !== undefined && blob !== null && SEALED_FIELDS.every((field) => typeof blob[field] === 'string');
 }
 
 /** One of ours, read: locked or in the clear, and woven either way or not. */

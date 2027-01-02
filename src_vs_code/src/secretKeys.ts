@@ -40,6 +40,11 @@ export function secretKey(accountId: string, entityId: string): string {
   return `${accountId}_${keyPart(entityId)}`;
 }
 
+/** What every key of one entity begins with: the key without its suffix. `keyPart` leaves no `:` in an id. */
+export function ownerPart(key: string): string {
+  return key.split(':', 1)[0];
+}
+
 /** One entity's key for one suffixed kind — every builder below is this, named. */
 function suffixed(accountId: string, entityId: string, suffix: string): string {
   return `${accountId}_${keyPart(entityId)}:${suffix}`;

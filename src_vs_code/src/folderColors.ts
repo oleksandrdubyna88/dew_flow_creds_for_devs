@@ -100,11 +100,7 @@ function folderOfEntry(storage: FolderColorStorage, accountId: string, entryId: 
  * something else repaints the tree. It is a parameter and not a module-level hook (this file keeps no state and imports no
  * `vscode`); a throw from it rejects the call like a failed write, so the caller's `noteColourFailure` logs it.</p>
  *
- * <p><b>Residuals, accepted by the plan.</b> (P1) The lease serializes the windows; it does not make a
- * window's `globalState` copy fresh. A window that takes the lease before another's write has arrived by
- * broadcast tallies an old list, so two folders can wear one colour (the folder form lets a person change it),
- * and that stale copy can drop the other window's write, as it can for every leased write. A dropped colour is picked
- * again at the folder's next terminal, possibly as a different key, while terminals already open keep the old one.
+ * <p><b>Residuals, accepted by the plan.</b> (P1, a tally of another window's old list, went with the shared state, #582.)
  * (P2) A call that loses a race, in two windows or in one when two calls for one uncoloured folder start together, changes no
  * field but stamps the folder once: three memento writes and one sync upload. (P3) The first open from an
  * uncoloured folder waits for the lease with no bound and no timer here: a dead holder is broken after 15 s,

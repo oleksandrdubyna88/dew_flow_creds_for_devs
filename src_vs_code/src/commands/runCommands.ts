@@ -19,8 +19,12 @@ import { pinnedShell, pinnedTerminal, shellContext } from '../pinnedTerminal';
 import { sendGuarded } from '../terminalGuard';
 import { EntryTerminalKey, entryTerminalKeyOf, entryTerminalTitle, maskedRunTitle } from '../terminalTitles';
 import { registerFolderRun } from './folderRunCommand';
+import { registerRestore } from './restoreTerminals';
+import { OpenTerminals, comesBack } from '../openTerminals';
+import { AlwaysRun, CHOICE_NOT_SAVED } from '../alwaysRun';
+import { describeError } from '../describeError';
 import { trackTerminalActivity } from '../terminalActivityTracker';
-import { commandTrustText } from '../commandTrust';
+import { commandFingerprint, commandTrustText } from '../commandTrust';
 import { confirmTrusted } from '../trustPrompt';
 import { DependencyRunRequest, dependencyRequest, runDependenciesFirst, withSshSteps } from '../dependencyRunHost';
 import { EntityMetadata, TreeNode } from '../types';
@@ -54,6 +58,10 @@ export interface RunCommandsHost {
     query(): string;
     childrenOf(accountId: string, parent: TreeNode | null): readonly TreeNode[];
   };
+  /** Which entries have a terminal open in this window, so that the next start can open them again (#470). */
+  readonly openTerminals: OpenTerminals;
+  /** The entries the person lets run by themselves after a restart, whatever their line does (#470). */
+  readonly alwaysRun: AlwaysRun;
 }
 
 /**
@@ -63,13 +71,26 @@ export interface RunCommandsHost {
  * <p>Each handler is a short sequence of named steps since issue #103, when they were touched
  * to add the entry's OS, the dependency chain and the pinned shell — the three used to be one
  * closure each, over the size limits and carrying their own copies of the trust modal.</p>
+ *
+ * @returns the window's `AlwaysRun`, for the entry's form
  */
-export function registerRunCommands(host: RunCommandsHost): void {
-  host.context.subscriptions.push(trackTerminalActivity());
+export function registerRunCommands(given: Omit<RunCommandsHost, 'openTerminals' | 'alwaysRun'>): AlwaysRun {
+  const host: RunCommandsHost = { ...given, openTerminals: new OpenTerminals(given.context.workspaceState, given.log), alwaysRun: alwaysRunOf(given) };
+  host.context.subscriptions.push(trackTerminalActivity(), host.openTerminals);
   host.register('credSshManager.runCommand', (target) => runCommand(host, target));
   host.register('credSshManager.runScript', (target) => runScript(host, target));
   host.register('credSshManager.runWithSecrets', (target) => runWithSecrets(host, target));
   registerFolderRun(host);
+  registerRestore(host);
+  return host.alwaysRun;
+}
+
+/** The window's one memory of the entries that always run; a write that failed is said and stops nothing. */
+function alwaysRunOf({ context, log }: Pick<RunCommandsHost, 'context' | 'log'>): AlwaysRun {
+  return new AlwaysRun(context.globalState, (error) => {
+    log.warn('terminals', `the entries that always run were not saved: ${describeError(error)}`);
+    warn(CHOICE_NOT_SAVED);
+  });
 }
 
 interface Entry {
@@ -152,10 +173,11 @@ async function runCommand(host: RunCommandsHost, target: unknown): Promise<void>
 
 /**
  * The order of the arrow (E2.S1): the line (no command and the `{name}` refusal in today's words, for a linked entry
- * too), then the SSH link, then the local road or the linked one.
+ * too), then the SSH link, then the local road or the linked one. An entry that keeps Claude Code in tmux (#593) has no line of its own and
+ * is always a linked one: `planLaunch` composes its line, or says why not.
  */
 async function runEntryLine(host: RunCommandsHost, entry: Entry): Promise<void> {
-  const line = arrowLine(entry);
+  const line = entry.details.claudeTmux === undefined ? arrowLine(entry) : '';
   if (line === undefined) {
     return;
   }
@@ -166,7 +188,7 @@ async function runEntryLine(host: RunCommandsHost, entry: Entry): Promise<void> 
 /** An entry with no link: today's road, unchanged — this window's terminal for its own *Runs on*. */
 async function runLocalLine(host: RunCommandsHost, entry: Entry, line: string): Promise<void> {
   if (await passGates(host, entry, commandTrustText(line, entry.details.terminalOs), windowRefusal(entry))) {
-    await typeIntoEntryTerminal(entry, line);
+    await typeIntoEntryTerminal(host, entry, line);
   }
 }
 
@@ -180,7 +202,7 @@ async function runLinkedEntry(host: RunCommandsHost, entry: Entry, link: SshLink
   if (plan.kind === 'refused') {
     warn(plan.reason);
   } else if (plan.kind === 'remote') {
-    await runOverSsh(host.sshRoad, entry.accountId, plan, () => entry.key, (trustLine) => passGates(host, entry, trustLine, undefined));
+    await runOverSsh(host.sshRoad, entry.accountId, plan, () => entry.key, (trustLine) => passGates(host, entry, trustLine, undefined), (terminal, trustLine) => remember(host, entry, trustLine, terminal));
   }
 }
 
@@ -197,11 +219,21 @@ function arrowLine(entry: Entry): string | undefined {
  * `entryTerminalTitle(key)`: the folder and `details.name`, as the folder run's and the launcher's are, so a share that split
  * the names cannot part their terminals.
  */
-async function typeIntoEntryTerminal(entry: Entry, line: string): Promise<void> {
-  const sent = await sendGuarded(entry.key, { kind: 'entry', terminalOs: entry.details.terminalOs }, () => line);
+async function typeIntoEntryTerminal(host: RunCommandsHost, entry: Entry, line: string): Promise<void> {
+  const approved = commandTrustText(line, entry.details.terminalOs);
+  const transient = comesBack(line, host.alwaysRun.has({ id: entry.id, line: approved }));
+  const sent = await sendGuarded(entry.key, { kind: 'entry', terminalOs: entry.details.terminalOs, transient }, () => line);
+  if (sent.kind === 'typed') {
+    remember(host, entry, approved, sent.terminal);
+  }
   if (sent.kind === 'refused') {
     warn(sent.reason);
   }
+}
+
+/** The entry's terminal is open in this window, by the text the person approved (#470). */
+function remember(host: RunCommandsHost, entry: Entry, approved: string, terminal: vscode.Terminal): void {
+  host.openTerminals.typed({ account: entry.accountId, entry: entry.id, print: commandFingerprint(entry.id, approved) }, terminal);
 }
 
 // ---------- Run Script ----------

@@ -45,6 +45,7 @@ function commands(storage: StorageManager, s: Sinks): Map<string, Handler> {
   ];
   const handlers = new Map<string, Handler>();
   registerTreeMutationCommands({
+    alwaysRun: undefined as never,
     announceArrival: () => Promise.resolve(),
     log: undefined as never,
     doorsFor: (() => undefined) as never,

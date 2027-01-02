@@ -1,6 +1,9 @@
+import { TRUSTED_COMMANDS_KEY as KEY } from './sharedStateKeys';
+import { changeIn } from './stateStore';
 import * as crypto from 'node:crypto';
 import { trustSafe } from './trustMarker';
 import { hasOs, osLabel } from './hostShell';
+import { claudeQuestion } from './claudeTmux';
 
 /**
  * Whether a stored terminal command has been vouched for on THIS machine.
@@ -34,7 +37,6 @@ export interface TrustStore {
   update(key: string, value: string[]): Thenable<void>;
 }
 
-const KEY = 'credSshManager.trustedCommands';
 
 /**
  * What a person approves when they allow an entry's OWN line to run on this machine: the line, verbatim and first, and — when the
@@ -88,18 +90,21 @@ export function trustCommand(store: TrustStore, entityId: string, line: string):
  * a hundred rewrites of the whole list.
  */
 export function trustCommands(store: TrustStore, lines: readonly TrustedLine[]): Thenable<void> {
-  const trusted = store.get(KEY) ?? [];
-  const known = new Set(trusted);
-  const added = [...new Set(lines.map((entry) => commandFingerprint(entry.id, entry.line)))].filter((print) => !known.has(print));
-  return added.length === 0 ? Promise.resolve() : store.update(KEY, [...trusted, ...added]);
+  const prints = [...new Set(lines.map((entry) => commandFingerprint(entry.id, entry.line)))];
+  const added = (trusted: readonly string[]): string[] => {
+    const known = new Set(trusted);
+    return prints.filter((print) => !known.has(print));
+  };
+  return added(store.get(KEY) ?? []).length === 0 ? Promise.resolve() : changeIn<string[]>(store, KEY, (trusted = []) => [...trusted, ...added(trusted)]);
 }
 
 /**
  * What the confirmation says. The whole line, verbatim: a summary is exactly what
- * an attacker would want shown instead.
+ * an attacker would want shown instead. An entry that keeps Claude Code in tmux has its facts instead: the extension
+ * makes its line from the checked name and folder.
  */
 export function confirmCommandMessage(entityName: string, line: string): string {
-  return (
+  return claudeQuestion(entityName, line) ?? (
     `Run this command from "${entityName}"?\n\n${line}\n\n` +
     'This entry has not been run on this machine before. Commands can arrive through ' +
     'sync or a shared item, so read the line above before allowing it. You will not be ' +

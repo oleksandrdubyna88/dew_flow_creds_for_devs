@@ -159,10 +159,19 @@ async function run(
   return w.written();
 }
 
+/** After a code 0 the tab waits for Enter; pressed here, so that a test about something else ends. */
+const ASKS = /Press Enter to close this terminal\.$/;
+function pressEnterIfAsked(w: World): void {
+  if (w.exitCode() === undefined && ASKS.test(w.written())) {
+    w.pty().handleInput('\r');
+  }
+}
+
 function closed(w: World): Promise<void> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const poll = setInterval(() => {
+      pressEnterIfAsked(w);
       if (w.exitCode() !== undefined) {
         clearInterval(poll);
         resolve();
@@ -221,6 +230,7 @@ function closedWithin(w: World, ms: number): Promise<void> {
 
 function checked(w: World, state: { killedAt: number | undefined }, deadline: number): 'waiting' | 'closed' | 'gave up' {
   const now = Date.now();
+  pressEnterIfAsked(w);
   if (state.killedAt !== undefined) {
     return afterKill(w, state.killedAt, now);
   }
@@ -288,6 +298,23 @@ function counter(): { count: () => number; ended: () => void } {
   let n = 0;
   return { count: () => n, ended: () => void (n += 1) };
 }
+
+test('after code 0 the output stays until Enter, also for a script on stdin, and closing the tab later kills nothing (#611)', REAL_CHILD, async (t) => {
+  for (const close of [(w: World): void => w.pty().handleInput('\r'), (w: World): void => w.pty().close()]) {
+    const w = world({ mocks: (one) => killSpy(one) });
+    const ended = counter();
+    runArgv(t, w, { argv: ['/bin/sh'], stdinText: 'echo done', onEnded: ended.ended });
+    await waitFor('the line that asks for Enter', () => ASKS.test(w.written()), 3_000);
+    const shown = w.written();
+    assert.match(shown, /done\r\n\r\n\[exit 0\]/);
+    assert.equal(ended.count(), 1, 'the run is over and cleaned before the tab is closed');
+    w.pty().handleInput('x');
+    assert.deepEqual([w.exitCode(), w.written()], [undefined, shown], 'another key does nothing');
+    close(w);
+    w.pty().handleInput('\r');
+    assert.deepEqual([w.exitCode(), w.kills, ended.count()], [0, [], 1], 'nothing is killed: the number of the ended process may be somebody else’s by now');
+  }
+});
 
 test('argv_mode_runs_no_shell', REAL_CHILD, async (t) => {
   const w = world();

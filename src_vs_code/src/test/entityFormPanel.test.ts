@@ -49,6 +49,15 @@ const posted = (kind: EntityKind, extra: Record<string, unknown> = {}): Record<s
 /** A real base32 seed, so `parseTotpSecret` has something valid to accept. */
 const SEED = 'JBSWY3DPEHPK3PXP';
 
+test('*Run again by itself* is the form\'s own answer, never part of the entry, and only where the form had the box', () => {
+  const panel = world();
+  const saved = (kind: EntityKind, had?: boolean): unknown[] => {
+    const values = panel.toValues(posted(kind, { command: 'ls', alwaysRun: true }), { entityId: 'e1', alwaysRun: had } as never);
+    return [values.alwaysRun, JSON.stringify(values.details).includes('alwaysRun')];
+  };
+  assert.deepEqual([saved('terminal', false), saved('credential', false), saved('terminal')], [[true, false], [false, false], [undefined, false]]);
+});
+
 test('a one-time-code seed is accepted for EVERY kind of entry', () => {
   // The feature: a second factor is not the property of a login. A saved terminal command that
   // runs `aws sso login`, a script that deploys, an SSH key behind a hardware token — each can
@@ -302,4 +311,17 @@ test('T20 a binding the person switched off (the field absent from the post) is 
   assert.equal(await panel.agreed(off, oldEntryOptions()), true);
   assert.deepEqual(dialogs, []);
   assert.deepEqual(panel.toValues(off, oldEntryOptions()).details.envBindings, { dbConnection: 'DATABASE_URL' });
+});
+
+test('a port forward that cannot be read refuses the save and is named by its place, never by its text; it used to be gone without a word (#611)', async () => {
+  const { panel, dialogs } = gatedPanel();
+  const agreed = (rows: unknown[], kind: EntityKind = 'ssh'): Promise<boolean> =>
+    panel.agreed(posted(kind, { host: 'web.example', portForwards: rows }), { ...formOptions(), lockedKind: kind });
+  const good = { kind: 'local', rule: '5432:db.example.com:5432' };
+
+  assert.equal(await agreed([good, { kind: 'remote', rule: '5432:db' }]), false);
+  assert.match(dialogs[0].text, /^Port forward 2 cannot be read\. Write it as port:host:hostport/);
+  assert.doesNotMatch(dialogs[0].text, /5432:db\b(?!\.)/, 'what was pasted by mistake may be a secret');
+  assert.equal(await agreed([good, { kind: 'local', rule: ' ' }]), true, 'a row nobody filled in is left out');
+  assert.equal(await agreed([{ kind: 'local', rule: '5432:db' }], 'credential'), true, 'an entry of another type stores no forward');
 });

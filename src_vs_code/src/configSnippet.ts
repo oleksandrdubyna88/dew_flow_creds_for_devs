@@ -22,7 +22,11 @@
  * <p>Free of `vscode`, so what the panel offers is a unit test rather than twenty things to click.</p>
  */
 
+import { configFileNameFor } from './configFile';
+import { CONFIG_FORMAT_LABELS, type ConfigFormat } from './configFormat';
+import { CONFIG_KEY_ENV } from './configKey';
 import { SNIPPET_BODIES } from './configSnippetBodies';
+import type { EntityMetadata } from './types';
 
 /** What the snippet actually gets you. */
 export type SnippetDepth =
@@ -59,6 +63,14 @@ export interface SnippetContext {
   readonly envVar: string;
   /** What a shell snippet writes the config to. Already safe for a path — see `configFile.ts`. */
   readonly fileName: string;
+  /** What the config is written in: every body but the one for a shell reads JSON. */
+  readonly format: ConfigFormat;
+}
+
+/** One for the page, its copy button and an agent, so that they cannot describe different files. */
+export function snippetContextOf(details: EntityMetadata): SnippetContext {
+  const format = details.configFormat ?? 'json';
+  return { envVar: CONFIG_KEY_ENV, fileName: configFileNameFor(details.configFileName, format, details.name), format };
 }
 
 export interface Snippet {
@@ -158,8 +170,14 @@ function builtSnippet(
     highlightAs: language.highlightAs,
     depth: language.depth,
     where: WHERE[language.id] ?? 'Wherever your program starts up, before it reads configuration.',
-    does: language.depth === 'framework' ? DOES_FRAMEWORK : DOES_PARSE,
+    does: (language.depth === 'framework' ? DOES_FRAMEWORK : DOES_PARSE) + formatNote(language.id, context.format),
   };
+}
+
+/** The shell one writes the text to a file as it is, so it is right for every format. */
+function formatNote(languageId: string, format: ConfigFormat): string {
+  const { label } = CONFIG_FORMAT_LABELS[format];
+  return format === 'json' || languageId === 'bash' ? '' : ` The code reads JSON and this config is ${label}: put your reader for ${label} where the code reads JSON.`;
 }
 
 /** Where each one goes, in the words of that ecosystem. */

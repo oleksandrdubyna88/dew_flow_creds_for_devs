@@ -2,6 +2,7 @@ import type { BurnPolicy } from './entityExpiry';
 import type { ConfigFormat } from './configFormat';
 import type { PaymentForm } from './paymentForm';
 import { McpAccess } from './mcpAccess';
+import type { AgentKeyFacts, AgentWindow, LiveAgentWindow } from './agentBoard';
 export type AuthProvider = 'microsoft' | 'google';
 
 export type NodeType = 'folder' | 'entity';
@@ -32,6 +33,12 @@ export interface CommandArg {
   value: string;
   note?: string;
   disabled?: boolean;
+}
+
+/** Where a Terminal entry keeps Claude Code in tmux (#593): a typed host, not there when `sshEntityId` names the server, and a folder on it. */
+export interface ClaudeTmux {
+  host?: string;
+  folder?: string;
 }
 
 /**
@@ -104,6 +111,8 @@ export interface EntityMetadata {
   /** Marks this entity as a database (type + connection string secret). */
   isDb?: boolean;
   dbType?: DbType;
+  /** A database that is no {@link DbType}; read it through `dbEngine.ts`, which says why. */
+  dbEngine?: string;
   /** Original filename of the uploaded VPN config (content is a secret). */
   vpnConfigFileName?: string;
   /**
@@ -170,6 +179,8 @@ export interface EntityMetadata {
    * remapped on a backup import. Not set (or `''`) means the entry runs on this machine.
    */
   sshEntityId?: string;
+  /** *Keep in tmux and start Claude Code* (#593): its presence is the checkbox, and it decides over `command` (`claudeTmux.ts`). */
+  claudeTmux?: ClaudeTmux;
   /**
    * When this entry stops existing (ms epoch). Absent means it lives until deleted.
    *
@@ -544,6 +555,12 @@ export type TreeElement =
   | { kind: 'bridgesRoot' }
   /** One row of that section; `row: undefined` is its inert "No bridge is open" row. */
   | { kind: 'bridgeRow'; row: BridgeRowData | undefined }
+  /** The SSH Agents section below it (#468): one row for each VS Code window whose agent has started, its keys inside. */
+  | { kind: 'agentsRoot' }
+  | { kind: 'agentWindow'; window: AgentWindow }
+  | { kind: 'agentKey'; window: LiveAgentWindow; key: AgentKeyFacts }
+  /** An inert row of that section: nothing serves an agent, keys not listed, a marked key that is not loaded. */
+  | { kind: 'agentNote'; id: string; label: string; description?: string }
   /** The filter row, pinned above the first account. Carries no data — the term lives on
    *  the provider, so typing does not rebuild the element identity. */
   | { kind: 'search' }

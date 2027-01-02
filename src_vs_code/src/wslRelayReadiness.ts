@@ -70,6 +70,6 @@ export function itDidNotAnswer(distro: string, detail: string): string {
   const where = distro.length > 0 ? distro : 'your default distribution';
   return (
     `The relay is running in ${where}, but the agent did not answer through it: ${detail.trim()}. ` +
-    'See the "CredsForDevs: Diagnostics" channel for what the relay reported.'
+    'Run "CredsForDevs: Show Diagnostics" to see what the relay reported.'
   );
 }

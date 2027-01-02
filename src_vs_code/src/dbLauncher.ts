@@ -1,7 +1,8 @@
+import { type DbEngine, dbEngineOf } from './dbEngine';
 import { describeError } from './describeError';
 import * as vscode from 'vscode';
 import { copySecret } from './secretClipboard';
-import { DbType, EntityMetadata } from './types';
+import { EntityMetadata } from './types';
 
 /**
  * Open a database entity in a dedicated DB extension. There is no universal
@@ -28,7 +29,7 @@ interface DbTarget {
 }
 
 /** Candidates in priority order; the first entry is the recommendation. */
-const DB_TARGETS: Record<DbType, DbTarget[]> = {
+const DB_TARGETS: Record<DbEngine, DbTarget[]> = {
   postgres: [
     { id: 'ms-ossdata.vscode-pgsql', label: 'PostgreSQL (Microsoft)' },
     { id: 'cweijan.vscode-postgresql-client2', label: 'Database Client (PostgreSQL)' },
@@ -47,6 +48,10 @@ const DB_TARGETS: Record<DbType, DbTarget[]> = {
     { id: 'mongodb.mongodb-vscode', label: 'MongoDB for VS Code (MongoDB Inc.)' },
     { id: 'cweijan.vscode-mysql-client2', label: 'Database Client' },
   ],
+  redis: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
+  clickhouse: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
+  elasticsearch: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
+  cassandra: [{ id: 'cweijan.vscode-mysql-client2', label: 'Database Client' }],
 };
 
 /** Known "open the add-connection flow" command per extension. */
@@ -84,7 +89,7 @@ function findExtension(candidates: DbTarget[]): {
   return { target: candidates[0] };
 }
 
-function resolveCandidates(dbType: DbType): DbTarget[] {
+function resolveCandidates(dbType: DbEngine): DbTarget[] {
   const overrides = vscode.workspace
     .getConfiguration(CONFIG_SECTION)
     .get<Record<string, string>>(DB_EXTENSIONS_SETTING, {});
@@ -121,7 +126,7 @@ export async function openInDbExtension(
   entity: EntityMetadata,
   connectionString: string | undefined,
 ): Promise<void> {
-  const dbType = entity.dbType ?? 'postgres';
+  const dbType = dbEngineOf(entity) ?? 'postgres';
   const { installed, target } = findExtension(resolveCandidates(dbType));
 
   if (installed === undefined) {

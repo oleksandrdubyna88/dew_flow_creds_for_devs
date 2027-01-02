@@ -1,3 +1,5 @@
+import { FORGOTTEN_KEY, STAMPS_KEY } from './sharedStateKeys';
+import { changeIn } from './stateStore';
 import { McpAskPolicy } from './mcpAccess';
 import { SerialQueue } from './serialQueue';
 import { withinAllowWindow } from './agentConsent';
@@ -40,7 +42,7 @@ export const ASK_WINDOW_MS = 12 * 60 * 60_000;
 export const MAX_STAMPS = 256;
 
 /** Where the record lives. Exported so a test reads it back rather than spelling it again. */
-export const STAMPS_KEY = 'credSshManager.mcpConsentStamps';
+export { STAMPS_KEY };
 
 /**
  * When Forget was last run on this machine — and the reason a second key exists.
@@ -53,7 +55,6 @@ export const STAMPS_KEY = 'credSshManager.mcpConsentStamps';
  *
  * <p>Written BEFORE the map is cleared, so a crash between the two leaves the stricter half.</p>
  */
-const FORGOTTEN_KEY = 'credSshManager.mcpConsentForgotten';
 
 /**
  * When a dialog was last answered for one entry, and what it covered.
@@ -163,17 +164,10 @@ function windowEnd(stamp: ConsentStamp, now: number): number | undefined {
  * next write, restores that stamp over the emptied store — silent use after an explicit
  * revocation, which is a different thing from being asked once too often.</p>
  *
- * <p><b>One queue, for the window's own concurrency.</b> `globalState.update` rewrites the whole
- * record, so two consents settling at the same moment each read the map, each add their own entry,
- * and the second write throws the first away — that entry then prompts again inside its own window.
- * Serialising the writes means the second one reads after the first has written.</p>
- *
- * <p><b>The other WINDOW is still not locked, and the residue is one dialog.</b> `leasedQueue.ts`
- * exists for this shape and is the right answer where losing a write loses data; here the only race
- * left is a read that crossed another window's write, which costs a prompt and cannot suppress one.
- * Paying a file lock, a heartbeat and a status-bar wait to be asked exactly as often as promised
- * rather than once more would put a cross-window wait in front of the call that is meant to be the
- * quiet one.</p>
+ * <p><b>One step for read and write.</b> Two consents settling at the same moment would each read the
+ * map, each add their own entry, and the second write would throw the first away. The queue orders
+ * the writes of this window, and `changeIn` takes the lease of every window of the profile
+ * (`sharedState.ts`, #582).</p>
  *
  * <p><b>Reverting a policy does not invalidate a stamp</b>, and that is a decision. Tightening an
  * entry to every-time and then setting `every12h` again inside the window reuses the earlier
@@ -201,7 +195,7 @@ export class ConsentStamps {
       // Read INSIDE the queue. Reading outside it is how the second of two concurrent writes
       // composes onto a map taken before the first one ran, and how a window that has been open
       // for an hour writes back a record another window forgot.
-      await this.store.update(STAMPS_KEY, prune({ ...this.live(), [key]: { at: now, rungs } }, now));
+      await changeIn<unknown>(this.store, STAMPS_KEY, (raw) => prune({ ...readStamps(raw, this.store.get(FORGOTTEN_KEY)), [key]: { at: now, rungs } }, now));
     });
   }
 
@@ -249,14 +243,10 @@ export class ConsentStamps {
  * a Forget that constructed its own `ConsentStamps` would queue against a different queue from the
  * one that writes stamps, which is the single thing this memo exists to prevent.</p>
  *
- * <p><b>What no memo can do is serialise one window against another.</b> `globalState` is
- * machine-wide, each window holds its own copy, and the last update written wins — so two windows
- * remembering different entries in the same moment can cost one of them its stamp. That costs one
- * more dialog, never a consent that should not have been granted, and the dangerous direction is
- * closed elsewhere: a stale window writing its map back cannot resurrect what a Forget cleared,
- * because `forgetAll` writes the tombstone first and `wasForgotten` drops every record taken at or
- * before it. What remains is that a window whose own copy has not yet seen the tombstone keeps
- * honouring its own stamps until it does.</p>
+ * <p><b>Between windows</b> the shared state does it (`sharedState.ts`, #582): a write of another window
+ * is seen at the next read. A window of an older version can still put an old map into `globalState`;
+ * that grants nothing here (`sharedStateFold.ts`), and `wasForgotten` drops every record taken at or
+ * before the mark that `forgetAll` writes first.</p>
  */
 const STAMP_STORES = new WeakMap<ConsentStampStore, ConsentStamps>();
 

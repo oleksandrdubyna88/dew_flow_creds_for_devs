@@ -1,8 +1,9 @@
+import { engineFields } from './dbEngine';
 import { answerCardValues, formOf, paymentGates, paymentRecordFor, paymentWeavingNow, switchNoticeFor } from './paymentSaveGate';
 import { firstControlCharacter } from './controlCharacters';
 import { FormMessage } from './formMessage';
 import { hasMixedField } from './mixedFieldGuard';
-import { readDependsOnRows, readForwardRows } from './formRowReaders';
+import { readDependsOnRows, readForwardRows, unreadableForward } from './formRowReaders';
 import { addressBlockFor, addressSplitAnswer, cardTypedAnswer } from './cardFormFields';
 import { exampleAnswer } from './weaveExample';
 import { passwordPairRefusal, unwovenWarning, wovenSave } from './wovenPasswordSave';
@@ -41,8 +42,6 @@ import { readMcpAccess } from './mcpAccess';
 import { normalizeDependsOn } from './depGraph';
 import {
   CommandArg,
-  DB_TYPES,
-  DbType,
   EntityKind,
   VPN_TYPES,
   VpnType,
@@ -66,6 +65,7 @@ import { pickFields } from './entityFields';
 // learn a second place to import from.
 export type { KeyCandidate, EntityFormOptions, EntityFormValues } from './entityFormShape';
 import type { EntityFormOptions, EntityFormValues } from './entityFormShape';
+import { claudeTmuxRefusal, keepsClaudeInForm } from './claudeTmuxFormFields';
 import { execDetails } from './execFormFields';
 
 /**
@@ -262,6 +262,8 @@ export async function agreed(data: Record<string, unknown>, options: EntityFormO
   const gates: readonly (() => boolean | Promise<boolean>)[] = [
     () => passwordPairAccepted(data),
     () => keyPathAccepted(data),
+    () => forwardsAccepted(data, options),
+    () => claudeTmuxAccepted(data, options),
     () => envBindingsAccepted(data, options),
     () => paymentGates(data, options),
     () => confirmInvalidSave(data, options),
@@ -303,6 +305,27 @@ function envBindingsAccepted(data: Record<string, unknown>, options: EntityFormO
 function bindingRefusal(field: BindableField, name: string, stored: Record<string, string> | undefined): string | undefined {
   const why = stored?.[field] === name ? undefined : nameRefusal(name, field);
   return why === undefined ? undefined : `The variable name for "${field}" cannot be saved. ${why.replace(/ Nothing was written\.?$/, '')} Nothing has been saved.`;
+}
+
+/** *Keep in tmux and start Claude Code* with a name, a folder or a server that cannot run is refused before it is saved (#593). */
+function claudeTmuxAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
+  const refusal = claudeTmuxRefusal(data, options);
+  if (refusal !== undefined) {
+    refuse(refusal);
+  }
+  return refusal === undefined;
+}
+
+/**
+ * A forward that cannot be read would be gone after the save, and the person would learn it from a port that does not answer (#611).
+ * The message names the row by its place, never by its text: what was pasted there by mistake may be a password.
+ */
+function forwardsAccepted(data: Record<string, unknown>, options: EntityFormOptions): boolean {
+  const row = (options.lockedKind ?? str(data, 'entityType')) === 'ssh' ? unreadableForward(data) : 0;
+  if (row > 0) {
+    refuse(`Port forward ${row} cannot be read. Write it as port:host:hostport, such as 5432:db.example.com:5432. Nothing has been saved.`);
+  }
+  return row === 0;
 }
 
 /** A key path is typed into a terminal line: one that holds a control character is refused before it is saved (finding H1). */
@@ -500,10 +523,6 @@ function isVpnType(value: string): value is VpnType {
   return (VPN_TYPES as readonly string[]).includes(value);
 }
 
-function isDbType(value: string): value is DbType {
-  return (DB_TYPES as readonly string[]).includes(value);
-}
-
 /** Bindings as posted by the webview — unknown fields and invalid names are dropped. */
 /** Variable rows as posted — same defensive read as the terminal args. */
 // eslint-disable-next-line complexity
@@ -564,6 +583,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const isVpn = kind === 'vpn';
   const isDb = kind === 'db';
   const isTerminal = kind === 'terminal';
+  const ownCommand = isTerminal && !keepsClaudeInForm(data, kind);
   const isConfig = kind === 'config';
   const isPayment = kind === 'payment';
   const paymentForm = str(data, 'paymentForm');
@@ -591,7 +611,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
   const vpnFileName = str(data, 'vpnConfigFileName').trim();
   const dbType = str(data, 'dbType');
   const dbConnection = str(data, 'dbConnection');
-  const commandArgs = isTerminal ? normalizeArgs(readArgRows(data)) : undefined;
+  const commandArgs = ownCommand ? normalizeArgs(readArgRows(data)) : undefined;
   const jumpEntity = str(data, 'jumpHostEntityId');
   // Not scrubbed by kind, unlike every field around it: anything can depend on anything, so
   // switching an entity from `ssh` to `credential` must not silently drop what it needs.
@@ -676,7 +696,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
       vpnConfigFileName:
         isVpn && !clearVpnConfig && vpnFileName.length > 0 ? vpnFileName : undefined,
       isDb: isDb || undefined,
-      dbType: isDb && isDbType(dbType) ? dbType : undefined,
+      ...engineFields(isDb ? dbType : ''),
       isPayment: isPayment || undefined,
       // Defaulted rather than left absent, for `configFormat`'s reason: a payment whose form is
       // unknown cannot be rendered, validated, or cleared on a switch, and every one of those would
@@ -692,8 +712,8 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
       configFormat: isConfig ? (isConfigFormat(configFormat) ? configFormat : 'json') : undefined,
       configFileName: isConfig ? str(data, 'configFileName').trim() || undefined : undefined,
       isTerminal: isTerminal || undefined,
-      command: isTerminal ? str(data, 'command').trim() || undefined : undefined,
-      commandArgs: isTerminal && commandArgs !== undefined && commandArgs.length > 0 ? commandArgs : undefined,
+      command: ownCommand ? str(data, 'command').trim() || undefined : undefined,
+      commandArgs: commandArgs !== undefined && commandArgs.length > 0 ? commandArgs : undefined,
       commandNote: isTerminal ? str(data, 'commandNote').trim() || undefined : undefined,
       notes: undefined, // notes now live in SecretStorage, never in metadata
       // Carried, not recomputed from a checkbox: typing nothing must keep a woven password woven,
@@ -739,6 +759,7 @@ export function toValues(data: Record<string, unknown>, options: EntityFormOptio
     newTotp: totpParsed?.uri,
     clearTotp,
     clearHostKey: bool(data, 'clearHostKey'),
+    alwaysRun: options.alwaysRun === undefined ? undefined : isTerminal && bool(data, 'alwaysRun'),
     // Only the rows whose colour is one this build knows. A row posting an unrecognised key
     // still creates the RELATIONSHIP above — it just does not restamp the target's colour,
     // which is the safe half to drop.

@@ -314,11 +314,17 @@ function hasValidKindDiscriminants(v: Record<string, unknown>): boolean {
   return (
     (v.dbType === undefined ||
       (typeof v.dbType === 'string' && (DB_TYPES as readonly string[]).includes(v.dbType))) &&
+    (v.dbEngine === undefined || typeof v.dbEngine === 'string') && // any word: a later version may know more of them
     (v.vpnType === undefined ||
       (typeof v.vpnType === 'string' && (VPN_TYPES as readonly string[]).includes(v.vpnType))) &&
     (v.vpnConfigFileName === undefined || typeof v.vpnConfigFileName === 'string') &&
     (v.configKeyHash === undefined || typeof v.configKeyHash === 'string')
   );
+}
+
+/** Any text passes, as a command's does: a host or a folder that cannot run is refused with a sentence when it is run (`claudeTmux.ts`). */
+function isClaudeTmux(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && ['host', 'folder'].map((key) => (value as Record<string, unknown>)[key]).every((text) => text === undefined || typeof text === 'string');
 }
 
 /** What an entity RUNS: a script with its variables, or a command with its arguments. */
@@ -336,6 +342,7 @@ function hasValidRunFields(v: Record<string, unknown>): boolean {
     (v.terminalOs === undefined || typeof v.terminalOs === 'string') &&
     (v.vpnLauncherEntityId === undefined || typeof v.vpnLauncherEntityId === 'string') &&
     (v.sshEntityId === undefined || typeof v.sshEntityId === 'string') &&
+    (v.claudeTmux === undefined || isClaudeTmux(v.claudeTmux)) &&
     (v.runDependencies === undefined || typeof v.runDependencies === 'boolean')
   );
 }

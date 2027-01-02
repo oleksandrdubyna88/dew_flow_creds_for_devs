@@ -101,6 +101,8 @@ export class WindowLock {
     private readonly dir: string,
     private readonly io: LockFs,
     private readonly newId: () => string = () => crypto.randomUUID(),
+    /** The process the holder file names; a test gives each of its windows one. */
+    private readonly pid: number = process.pid,
   ) {
     this.holderFile = nodePath.join(dir, 'holder.json');
     this.breakDir = dir + BREAK_SUFFIX;
@@ -271,7 +273,7 @@ export class WindowLock {
   }
 
   private holderText(id: string): string {
-    return JSON.stringify({ id, at: this.io.now(), pid: process.pid } satisfies Holder);
+    return JSON.stringify({ id, at: this.io.now(), pid: this.pid } satisfies Holder);
   }
 
   /** A holder file that is absent, empty or not JSON is no holder — never a throw. */
@@ -350,7 +352,7 @@ const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
  * of it open: `EPERM`, measured in VS Code's own Node 24. Without it, two windows that look at one stale lock could each stop the other
  * from breaking it, and neither would hold it.
  */
-async function renameWhenFree(from: string, to: string): Promise<void> {
+export async function renameWhenFree(from: string, to: string): Promise<void> {
   for (const pause of RENAME_PAUSES_MS) {
     const refused = await fsp.rename(from, to).then(() => undefined, (error: unknown) => error);
     if (refused === undefined) {

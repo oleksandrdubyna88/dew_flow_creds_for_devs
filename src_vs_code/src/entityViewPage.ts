@@ -1,3 +1,4 @@
+import { dbEngineOf } from './dbEngine';
 import { zoomControlHtml, zoomScript } from './zoomControl';
 import { COPY_ICON as SHARED_COPY_ICON, escapeHtml, jsonForScript } from './webviewHtml';
 import { cliCommandFor } from './cliCommandText';
@@ -8,18 +9,17 @@ import { mcpBarHtml } from './mcpSwitches';
 import { DbConnParts } from './dbConnString';
 import { CommandArg, EntityMetadata } from './types';
 import { commandRowLabel, normalizeArgs } from './commandLine';
-import { CopiedLine, commandRowsOf } from './entityCommandRows';
+import { CopiedLine, claudeRowsHtml, commandRowsOf, noteRowOf } from './entityCommandRows';
 import { highlightScript, resolveScriptEnv } from './scriptRender';
-import { configCodePanel, highlightSnippet } from './configCodePanel';
+import { configCodePanel, depthNote, highlightSnippet } from './configCodePanel';
 import {
   DEFAULT_SNIPPET_LANGUAGE,
-  SnippetContext,
   SnippetVariant,
+  snippetContextOf,
   snippetFor,
   snippetLanguage,
 } from './configSnippet';
 import { CONFIG_KEY_ENV } from './configKey';
-import { configFileNameFor } from './configFile';
 import { FORM_SECTIONS } from './formSections';
 import { AgentDoors, agentDoorRows } from './agentDoors';
 import { WINDOWS_OPENSSH_DIR } from './sshProgram';
@@ -179,21 +179,14 @@ export interface CopyMessage {
  */
 export function snippetAnswer(options: EntityViewOptions, field: string): Record<string, unknown> {
   const parts = field.split('|');
-  const snippet = snippetFor(parts[0], parts[1], snippetContextFor(options.details));
+  const snippet = snippetFor(parts[0], parts[1], snippetContextOf(options.details));
   return {
     type: 'snippet',
     html: highlightSnippet(snippet),
     where: snippet.where,
     does: snippet.does,
+    depth: depthNote(snippet),
     variants: variantsOf(parts[0]),
-  };
-}
-
-/** Shared by the first render and every later change, so the two cannot describe different files. */
-function snippetContextFor(details: EntityMetadata): SnippetContext {
-  return {
-    envVar: CONFIG_KEY_ENV,
-    fileName: configFileNameFor(details.configFileName, details.configFormat ?? 'json', details.name),
   };
 }
 
@@ -221,7 +214,7 @@ function codePanelFor(options: EntityViewOptions): string {
   const language = DEFAULT_SNIPPET_LANGUAGE;
   const variant = variantsOf(language)[0].id;
   return configCodePanel({
-    snippet: snippetFor(language, variant, snippetContextFor(details)),
+    snippet: snippetFor(language, variant, snippetContextOf(details)),
     languageId: language,
     variantId: variant,
     hasKey: details.configKeyHash !== undefined,
@@ -513,8 +506,8 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
     row('Runs over SSH', 'sshLink', d.isTerminal ? options.sshLinkName : undefined),
     row('What it is for', 'commandNote', d.isTerminal ? d.commandNote : undefined),
     ...(d.isTerminal ? normalizeArgs(d.commandArgs).map((a, i) => argRow(a, i)) : []),
-    row('Full command', 'fullCommand', d.isTerminal ? commandRowsOf(d, options.sshCopy).full : undefined),
-    row('About this line', 'sshCopyNote', d.isTerminal ? commandRowsOf(d, options.sshCopy).note : undefined),
+    claudeRowsHtml(d, options.sshCopy) || row('Full command', 'fullCommand', d.isTerminal ? commandRowsOf(d, options.sshCopy).full : undefined),
+    row('About this line', 'sshCopyNote', d.isTerminal ? noteRowOf(options.sshCopy) : undefined),
     row('Will not run', 'commandRefusal', d.isTerminal ? commandRowsOf(d, options.sshCopy).refusal : undefined),
     row('VPN type', 'vpnType', d.isVpn ? (d.vpnType ?? 'other') : undefined),
     row(
@@ -524,7 +517,7 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
       true,
       'download',
     ),
-    row('DB type', 'dbType', d.isDb ? (d.dbType ?? 'other') : undefined),
+    row('DB type', 'dbType', d.isDb ? (dbEngineOf(d) ?? 'other') : undefined),
     row('Connection string', 'dbConnection', options.hasDbConnection ? '•' : undefined, true),
     row('DB host', 'dbHost', options.dbParts?.host),
     row(
@@ -660,8 +653,8 @@ export function renderEntityViewHtml(options: EntityViewOptions): string {
       var msg = event.data;
       if (!msg || msg.type !== 'snippet') { return; }
       document.getElementById('snippetCode').innerHTML = msg.html;
-      document.getElementById('snippetWhere').textContent = msg.where;
-      document.getElementById('snippetDoes').textContent = msg.does;
+      var lines = { snippetWhere: msg.where, snippetDoes: msg.does, snippetDepth: msg.depth };
+      Object.keys(lines).forEach(function (id) { document.getElementById(id).textContent = lines[id]; });
       renderVariants(msg.variants);
     });
   }

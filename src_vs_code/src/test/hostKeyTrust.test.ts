@@ -111,6 +111,9 @@ test('a suffix reaches the REAL known_hosts name: known_hosts-<id>-<suffix>, bes
   const uuid = 'f47ac10b-58cc-4372-a567-0e02b2c3d479';
 
   const plain = mod.materializeKnownHosts(dir, pinned);
+  fs.utimesSync(plain ?? '', 1, 1);
+  mod.materializeKnownHosts(dir, pinned);
+  assert.equal(fs.statSync(plain ?? '').mtimeMs, 1_000, 'a running ssh may be reading it: the same key is not written again (#241)');
   const isolated = mod.materializeKnownHosts(dir, pinned, uuid);
 
   assert.ok(plain !== undefined && isolated !== undefined);

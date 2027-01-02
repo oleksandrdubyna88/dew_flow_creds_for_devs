@@ -1,3 +1,4 @@
+import { claudeTmuxDetails } from './claudeTmuxFormFields';
 import { EntityMetadata } from './types';
 import { OS_LABELS, OS_NAMES, OsName, asOsName, osLabel } from './hostShell';
 import { KeyCandidate, LauncherCandidate } from './entityFormShape';
@@ -83,9 +84,20 @@ export function sshLinkField(d: EntityMetadata | undefined, candidates: readonly
     id: 'sshEntityId',
     label: 'Runs over SSH',
     none: '— Do not use —',
-    hintHtml: 'One of your SSH entries. This version saves the choice but cannot run a command over SSH yet: while one is chosen, every way of running this entry refuses and says why.',
+    hintHtml: 'One of your SSH entries. The command then runs on that server, with the key, the port and the jump host of that entry.',
   };
   return entityPicker(text, d?.sshEntityId ?? '', candidates.map((c) => ({ id: c.id, label: c.name })));
+}
+
+/** Nothing where the form was given no state: an entry made for somebody else stays on no list of this computer. */
+export function alwaysRunField(ticked: boolean | undefined): string {
+  return ticked === undefined
+    ? ''
+    : `<div class="check">
+        <input id="alwaysRun" type="checkbox" ${ticked ? 'checked' : ''}>
+        <label for="alwaysRun">Run again by itself after a restart of VS Code</label>
+      </div>
+      <p class="hint">When the terminal of this entry was open. The whole command runs, so a command that creates something creates it again. A command that only attaches to tmux comes back without this. Kept on this computer, for exactly this command; not used while the entry runs over SSH.</p>`;
 }
 
 /** Inside the Depends-on body, so it is shown exactly while a dependency can be chosen. */
@@ -97,13 +109,13 @@ export function runDependenciesField(d: EntityMetadata | undefined): string {
       <p class="hint">Before Run in Terminal, Run Script, Run with Secrets or Start VPN, this entry's Terminal dependencies run in order, each waiting for the one before — and theirs too, where they ask for the same. Other dependencies stay notes; SSH connect does not run them.</p>`;
 }
 
-/** The four fields as the save writes them — the host half of the controls above. */
-type ExecDetails = Pick<EntityMetadata, 'terminalOs' | 'sshEntityId' | 'vpnLauncherEntityId' | 'runDependencies'>;
+/** The fields as the save writes them — the host half of the controls above. */
+type ExecDetails = Pick<EntityMetadata, 'terminalOs' | 'sshEntityId' | 'vpnLauncherEntityId' | 'runDependencies' | 'claudeTmux'>;
 
 /**
- * Read the four fields from a posted form, scrubbed by kind the way every field around them in
+ * Read the fields from a posted form, scrubbed by kind the way every field around them in
  * `toValues` is: an OS only on a Terminal entry, a launcher only on a VPN (and never itself), the
- * execute mark only while there is something to execute.
+ * execute mark only while there is something to execute. An entry that keeps Claude Code in tmux (#593) has its server and no system.
  *
  * <p>Spread into `toValues`'s literal, because that literal is what a save writes WHOLE — a field
  * absent from it is deleted from the entry on every edit.</p>
@@ -119,7 +131,12 @@ export function execDetails(
     sshEntityId: kind === 'terminal' ? otherEntityId(text(data.sshEntityId), selfId) : undefined,
     vpnLauncherEntityId: kind === 'vpn' ? otherEntityId(text(data.vpnLauncherEntityId), selfId) : undefined,
     runDependencies: runMark(dependsOnCount, data.runDependencies),
+    ...claudeDetails(claudeTmuxDetails(data, kind), selfId),
   };
+}
+
+function claudeDetails(claude: ReturnType<typeof claudeTmuxDetails>, selfId: string | undefined): Partial<ExecDetails> {
+  return claude === undefined ? {} : { claudeTmux: claude.claudeTmux, sshEntityId: otherEntityId(claude.sshEntityId ?? '', selfId), terminalOs: undefined };
 }
 
 /** Only while there is something to execute — an unchecked or orphaned mark is simply absent. */

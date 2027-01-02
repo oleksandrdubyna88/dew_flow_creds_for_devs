@@ -25,11 +25,11 @@ const LOCK_DIR = 'write.lock';
  * <p>Without a directory it is a plain `SerialQueue`, which is what tests get and what a build with
  * no writable storage falls back to: the behaviour this extension had until now, not a failure.</p>
  */
-export function leasedWrites(lockDir?: string): LeasedQueue {
+export function leasedWrites(lockDir?: string, taken?: () => void): LeasedQueue {
   if (lockDir === undefined || lockDir.length === 0) {
     return new LeasedQueue(undefined);
   }
-  return new LeasedQueue(new WindowLock(nodePath.join(lockDir, LOCK_DIR), nodeLockFs()), { notice: waiting });
+  return new LeasedQueue(new WindowLock(nodePath.join(lockDir, LOCK_DIR), nodeLockFs()), { notice: waiting, taken });
 }
 
 /**

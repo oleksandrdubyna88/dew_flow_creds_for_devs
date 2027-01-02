@@ -25,7 +25,7 @@ import { showEntityForm } from '../entityFormPanel';
 import { collectKeyCandidates } from '../entityEditCommands';
 import { buildDependencyCandidates } from '../depGraph';
 import { buildDependencyColorMap } from '../depGraph';
-import { collectJumpCandidates, collectLauncherCandidates, collectSshCandidates } from '../commandTargets';
+import { claudeTwinIn, collectJumpCandidates, collectLauncherCandidates, collectSshCandidates } from '../commandTargets';
 import { newEntryOs } from '../hostShell';
 import { carryThroughDetails } from '../attachmentMeta';
 import { applyAdditions, applyRemovals } from '../applyFormSecrets';
@@ -49,6 +49,7 @@ import { parseImport } from '../importFormats';
 import { importEntities, landBundle, notImported } from '../importCommands';
 import { decryptJson } from '../cryptoUtils';
 import { describeError } from '../describeError';
+import type { AlwaysRun } from '../alwaysRun';
 import { isExternalBundle } from '../externalBundle';
 import { remapExternalIds } from '../externalBundle';
 import { enableConfigAccess } from '../configAccess';
@@ -61,6 +62,8 @@ import { withdrawalMessage } from '../commandTargets';
 import { keyFingerprint } from '../shareSignature';
 import { lostWithDeletion } from '../rotationWaiting';
 export interface TreeMutationCommandsHost {
+  /** *Run again by itself after a restart* of a Terminal entry's form (#470). */
+  readonly alwaysRun: AlwaysRun;
   readonly announceArrival: (accountId: string, entityId: string) => Promise<void>;
   /** Where an import that failed says which of its three possible causes it was. */
   readonly log: DiagnosticWriter;
@@ -80,7 +83,7 @@ export interface TreeMutationCommandsHost {
 }
 
 export function registerTreeMutationCommands(host: TreeMutationCommandsHost): void {
-  const { announceArrival, doorsFor, mutated, policyOf, register, storage, transports, vaultKeys } = host;
+  const { alwaysRun, announceArrival, doorsFor, mutated, policyOf, register, storage, transports, vaultKeys } = host;
 
   /**
    * How long the trash keeps what is in it.
@@ -274,7 +277,9 @@ export function registerTreeMutationCommands(host: TreeMutationCommandsHost): vo
       jumpCandidates: collectJumpCandidates(storage, location.accountId, id),
       launcherCandidates: collectLauncherCandidates(storage, location.accountId, id),
       sshCandidates: collectSshCandidates(storage, location.accountId, id),
+      claudeTwin: claudeTwinIn(storage, location.accountId, id),
       hostOs: newEntryOs(vscode.env.remoteName, process.platform),
+      alwaysRun: false,
     });
     if (result === undefined) {
       return;
@@ -339,6 +344,7 @@ export function registerTreeMutationCommands(host: TreeMutationCommandsHost): vo
     // whether the person is told about it (the reviewer's finding on the pull request).
     showEnvNotice(envApplied);
     void warnIfTrackedCopy(result.details);
+    await alwaysRun.tick(result.details, result.alwaysRun);
     await applyDependencyColors(storage, location.accountId, result.dependsOnColors);
     mutated();
     await announceArrival(location.accountId, id);
@@ -356,7 +362,7 @@ export function registerTreeMutationCommands(host: TreeMutationCommandsHost): vo
       void vscode.window.showWarningMessage(locked);
       return;
     }
-    await editNode(element.accountId, element.node, storage, mutated, doorsFor);
+    await editNode(element.accountId, element.node, storage, mutated, doorsFor, alwaysRun);
   });
 
   register('credSshManager.deleteNode', async (target, selected) => {

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { EntityMetadata } from './types';
 import { SshSessionParts, SshSessionTerminal, SshTerminalPlace, buildSshCommand, openSshSessionTerminal, openSshTerminal } from './terminalManager';
-import { claimSshTerminal, isSshTerminalOf, runOnePerIdentity } from './sshTerminalOwners';
+import { runOnePerIdentity } from './sshTerminalOwners';
 import { entryTerminalKeyOf, sshSessionLabel, sshTerminalTitle } from './terminalTitles';
 import { requestGone, untilGone } from './requestLife';
 import { SessionRequest, sessionEndedSentence } from './sshSessionCommand';
@@ -249,14 +249,6 @@ function forgetWhenTheOpenThrows<T>(ready: ReadySsh, open: () => T): T {
   }
 }
 
-/**
- * This entry's earlier live terminal, found by account and entry and never by its tab: after a move its tab names the
- * old folder and it still holds the password; another entry may share the tab, and its session is not ours to end.
- */
-function disposeOwnLiveTerminal(accountId: string, entryId: string): void {
-  vscode.window.terminals.find((t) => t.exitStatus === undefined && isSshTerminalOf(t, accountId, entryId))?.dispose();
-}
-
 /** A password: its own terminal, whose ENVIRONMENT carries it. */
 function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean {
   const command = buildSshCommand(ready.entity, ready.platform, ready.options);
@@ -265,8 +257,8 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     return false;
   }
   // A FRESH terminal every time: the env carries this entity's password, and reusing
-  // one would run the new session with the previous entity's credentials.
-  disposeOwnLiveTerminal(place.accountId, ready.entity.id);
+  // one would run the new session with the previous entity's credentials. An earlier terminal of this entry
+  // stays open beside it: somebody, a person or an agent, may be at work in it (#241).
   const passTerminal = vscode.window.createTerminal({
     name: place.title,
     // Composed for `platform` — pinned in a local window, as `openSshTerminal` is (issue #103).
@@ -277,7 +269,6 @@ function openPasswordTerminal(ready: ReadySsh, place: SshTerminalPlace): boolean
     ...folderColorOption(place.color),
     ...keepFocusOption(place.keepFocus),
   });
-  claimSshTerminal(passTerminal, place.accountId, ready.entity.id);
   // The Retry is the person's own click, so that tab takes the keyboard whatever the first call asked.
   watchComposedStart(passTerminal, () => { openPasswordTerminal(ready, { ...place, keepFocus: undefined }); });
   showUnlessKept(passTerminal, place.keepFocus);

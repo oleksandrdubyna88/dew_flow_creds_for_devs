@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AlwaysRun } from '../alwaysRun';
 import { FieldReading } from '../fieldReading';
 import type { EnvDrop } from '../sshProgram';
 import { EntityMetadata, TreeNode } from '../types';
@@ -56,6 +57,23 @@ export interface ArrowWorld extends World {
   refreshed: { count: number };
 }
 
+/** `context.workspaceState`, as the extension uses it. What it holds went through JSON, as in VS Code. */
+export interface WindowMemory {
+  get(key: string): unknown;
+  update(key: string, value: unknown): Promise<void>;
+}
+
+export function windowMemory(): WindowMemory {
+  const kept = new Map<string, string>();
+  return {
+    get: (key) => (kept.has(key) ? JSON.parse(kept.get(key) ?? 'null') : undefined),
+    update: (key, value) => {
+      kept.set(key, JSON.stringify(value));
+      return Promise.resolve();
+    },
+  };
+}
+
 export type Handler = (target: unknown) => Promise<void>;
 
 export interface RunWorldHost {
@@ -81,6 +99,10 @@ export interface RunWorldHost {
   onMutated?: () => void;
   /** The vault's lock listeners (`vaultKeys.onDidLock`) are pushed here: a test fires them to lock. */
   lockListeners?: (() => void)[];
+  /** The vault's unlock listeners (`vaultKeys.onDidUnlock`), as `lockListeners`. */
+  unlockListeners?: (() => void)[];
+  /** The window's own memory (`context.workspaceState`): one that is handed on is the next start of the same window (#470). */
+  windowMemory?: WindowMemory;
   /** The tree as the person sees it (#463). Default: no search. */
   shownTree?: unknown;
   /** Whether the vault is locked (`vaultKeys.isLocked`). Default: never. */
@@ -115,6 +137,10 @@ function vaultKeysOf(host: RunWorldHost): unknown {
       host.lockListeners?.push(listener);
       return { dispose: () => undefined };
     },
+    onDidUnlock: (listener: () => void) => {
+      host.unlockListeners?.push(listener);
+      return { dispose: () => undefined };
+    },
   };
 }
 
@@ -132,6 +158,10 @@ const repaintOf = (host: RunWorldHost): (() => void) => host.onMutated ?? ((): v
 /** The diagnostic log of a world that was given none keeps nothing. */
 const logOf = (host: RunWorldHost): DiagnosticWriter => host.log ?? recordingLog().log;
 
+export const alwaysRunOver = (store: ReturnType<typeof memoryTrust>): AlwaysRun => new AlwaysRun(store as never, (error) => assert.fail(String(error)));
+
+const memoryOf = (host: RunWorldHost): WindowMemory => host.windowMemory ?? windowMemory();
+
 /** The nodes storage holds from the start, by id. */
 function seededNodes(others: readonly TreeNode[] | undefined): Record<string, unknown> {
   return Object.fromEntries((others ?? []).map((other) => [other.id, other]));
@@ -148,7 +178,7 @@ export function registerRunWorld(w: World, host: RunWorldHost): Record<string, H
   });
   const handlers: Record<string, Handler> = {};
   mod.registerRunCommands({
-    context: { globalState: host.store, subscriptions: host.subscriptions ?? [] },
+    context: { globalState: host.store, workspaceState: memoryOf(host), subscriptions: host.subscriptions ?? [] },
     refSource: host.refSource ?? {},
     register: (command: string, handler: Handler) => {
       handlers[command] = handler;

@@ -1,3 +1,4 @@
+import { changeIn } from './stateStore';
 import * as vscode from 'vscode';
 import { StorageManager } from './storageManager';
 import type { ShareInboxDeps } from './shareInbox';
@@ -13,6 +14,7 @@ import { describeError } from './describeError';
 import { ArrivalPins, Landing, declinedLanding, folderNameOf, landingOf } from './arrivalPin';
 import { CreatePin, SettledPin, applyCreatePin } from './pinOnCreate';
 import { OwnedShare, SharePayload, TreeNode, withOwnId } from './types';
+import { hasNoServer } from './claudeTmux';
 import { withoutSshLink } from './remoteLaunch';
 
 /**
@@ -86,7 +88,7 @@ export async function landShare(deps: ShareInboxDeps, share: OwnedShare, receive
     return 'left';
   }
   const unreadablePayment = await writeArrival(deps, share, arrival);
-  await deps.state.update(ORIGINS_KEY, recordOrigin(origins, share.item.fromEmail, payload.node.id, arrival.node.id));
+  await changeIn<Record<string, string>>(deps.state, ORIGINS_KEY, (now = {}) => recordOrigin(now, share.item.fromEmail, payload.node.id, arrival.node.id));
   await settleShare(deps, share, arrival.payload, arrival.node, unreadablePayment);
   return 'landed';
 }
@@ -413,5 +415,13 @@ async function settleShare(deps: ShareInboxDeps, share: OwnedShare, payload: Sha
     // 'accepted': the recipient took the secret. The other outcome is in shareCommands' decline.
     await deps.sharing.removeOwnShare(share, 'accepted');
   }
+  sayNoServer(node);
   deps.onArrived?.(share.accountId, node.id);
+}
+
+/** An entry that keeps Claude Code in tmux over an SSH entry of the sender arrives without that link (#593): said now, not at the first run. */
+function sayNoServer({ name, details }: TreeNode): void {
+  if (details !== undefined && hasNoServer(details)) {
+    void vscode.window.showWarningMessage(`"${name}" arrived without its server, which was an SSH entry of the sender. Edit it and choose one of yours, or type a host.`);
+  }
 }

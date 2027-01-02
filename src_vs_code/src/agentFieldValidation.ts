@@ -1,3 +1,4 @@
+import { engineFields } from './dbEngine';
 import { AGENT_FIELD_MAX_BYTES, AGENT_KINDS, AgentField, allowedFieldsSentence } from './agentKindFields';
 import { firstControlCharacter } from './controlCharacters';
 import { normalizeArgs } from './commandLine';
@@ -249,9 +250,12 @@ function place(values: AgentValues, field: AgentField, value: unknown): void {
   } else if (field.store === 'fields') {
     values.fields = { ...values.fields, [field.name]: value as string };
   } else {
-    (values.details as Record<string, unknown>)[field.key ?? field.name] = value;
+    Object.assign(values.details, detailOf(field, value));
   }
 }
+
+/** Redis must not become a `dbType`: `dbEngine.ts` says why. */
+const detailOf = (field: AgentField, value: unknown): object => (field.name === 'dbType' ? engineFields(value as string) : { [field.key ?? field.name]: value });
 
 /**
  * Whether `secretKind` can be honoured for this kind.

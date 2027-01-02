@@ -48,7 +48,7 @@ export interface ScopedBridgeHost {
 
 /** The words the person sees once a bridge is open: what works on the server, and the one thing that does not. */
 export const SCOPED_BRIDGE_OPEN = (serverName: string, count: number): string =>
-  `Remote Bridge open to "${serverName}": ${count} ${count === 1 ? 'entry' : 'entries'} in its scope. On the server, creds and creds-mcp find it by themselves; nothing to paste.`;
+  `Remote Bridge open to "${serverName}": ${count} ${count === 1 ? 'entry' : 'entries'} in its scope. On the server, creds (0.6.0 or later) and creds-mcp (0.12.0 or later) find it by themselves; nothing to paste.`;
 
 /** Where a connection's reasons go: to the person on the first open, to the log on a reconnect. */
 interface Tell {

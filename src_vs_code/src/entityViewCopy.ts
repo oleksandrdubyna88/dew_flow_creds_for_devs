@@ -1,9 +1,8 @@
+import { dbEngineOf } from './dbEngine';
 import { isSecondKey } from './secondValues';
 import { EntityViewOptions, portableSshCommand } from './entityViewPage';
 import { cliCommandFor } from './cliCommandText';
-import { DEFAULT_SNIPPET_LANGUAGE, snippetFor } from './configSnippet';
-import { CONFIG_KEY_ENV } from './configKey';
-import { configFileNameFor } from './configFile';
+import { DEFAULT_SNIPPET_LANGUAGE, snippetContextOf, snippetFor } from './configSnippet';
 import { normalizeArgs } from './commandLine';
 import { commandRowsOf } from './entityCommandRows';
 import { normalizeForwards, normalizeTags, renderForward } from './sshOptions';
@@ -102,10 +101,7 @@ export async function copyValueFor(
     return snippetFor(
       parts[1] ?? DEFAULT_SNIPPET_LANGUAGE,
       parts[2] ?? '',
-      {
-      envVar: CONFIG_KEY_ENV,
-      fileName: configFileNameFor(d.configFileName, d.configFormat ?? 'json', d.name),
-    },
+      snippetContextOf(d),
     ).code;
   }
   // A credential's second password (#52), read from its own record at the moment the button is
@@ -137,7 +133,7 @@ export async function copyValueFor(
     case 'url': value = options.fields?.url; break;
     case 'config': value = options.config; break;
     case 'vpnType': value = d.vpnType; break;
-    case 'dbType': value = d.dbType; break;
+    case 'dbType': value = dbEngineOf(d); break;
     case 'dbHost': value = options.dbParts?.host; break;
     case 'dbPort': value = options.dbParts?.port; break;
     case 'dbName': value = options.dbParts?.database; break;

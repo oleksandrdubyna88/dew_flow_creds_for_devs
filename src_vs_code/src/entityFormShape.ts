@@ -2,6 +2,7 @@ import { EntityKind, EntityMetadata } from './types';
 import { SecondValues } from './secondValues';
 import { EntityFields } from './entityFields';
 import { PaymentFields } from './paymentFields';
+import type { ClaudeTwin } from './claudeTmuxFormFields';
 import { AgentDoors } from './agentDoors';
 import type { InheritedAsk } from './mcpSwitches';
 import { DependencyFolderCandidate } from './depGraph';
@@ -147,6 +148,10 @@ export interface EntityFormOptions {
    * `launcherCandidates`, so cast fixtures keep compiling; absent means none.
    */
   sshCandidates?: KeyCandidate[];
+  /** Finds the entry that already has the same tmux session in another folder (#593). OPTIONAL: an entry for somebody else has no neighbours. */
+  claudeTwin?: ClaudeTwin;
+  /** *Run again by itself after a restart* as it stands on this computer (#470); absent where the form has no such box. */
+  alwaysRun?: boolean;
   /** This machine's OS — what a NEW Terminal entry's OS dropdown starts on. The webview cannot know it. */
   hostOs?: OsName;
   /** A host key is pinned for this entity, and this is its fingerprint (audit B10). */
@@ -170,6 +175,8 @@ export interface EntityFormOptions {
 
 export interface EntityFormValues {
   details: EntityMetadata;
+  /** Kept on this computer and never in `details`, which travel (`alwaysRun.ts`). `undefined`: the form had no such box. */
+  alwaysRun?: boolean;
   newPassword?: string;
   clearPassword: boolean;
   /** The second-values record to store (#52). An empty record DELETES the key. */

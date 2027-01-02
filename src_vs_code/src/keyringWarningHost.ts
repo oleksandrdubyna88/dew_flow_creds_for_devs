@@ -1,3 +1,4 @@
+import { KEYRING_WARNING_KEY as KEY } from './sharedStateKeys';
 import * as fs from 'node:fs';
 import * as vscode from 'vscode';
 import {
@@ -18,7 +19,6 @@ import {
  * preference anybody should have to find.</p>
  */
 export function warnIfKeyringMissing(context: vscode.ExtensionContext): void {
-  const KEY = 'credSshManager.keyringWarningShown';
   if (context.globalState.get<boolean>(KEY) === true) {
     return;
   }
